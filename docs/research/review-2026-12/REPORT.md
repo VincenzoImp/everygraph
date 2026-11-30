@@ -140,6 +140,7 @@ The review found four more:
 - Piped TSV escapes neither tabs nor newlines (`cli/src/table.rs:387-400`; r12 T6).
 - `.egmap` readers refuse unknown element codes (r4 F1).
 - Sampled components on directed out-lists read the data twice (`run.rs:824-827`; C17).
+- The storage probe exists only on Linux and guesses a kind from the device name; on macOS and Windows the plan writes `"free_bytes": 0` for "not known" (runner probe).
 
 ### 3.2 Cliffs and hard limits
 
@@ -321,6 +322,7 @@ All exploratory, on this host. Generality: **M** = a mechanism or count that hol
 | r7 E5 | Is the regression gate sound? | 47% false alarms; paired rounds 0–2% per case | replace with paired rounds | M (cause); S (rate) |
 | r7 E8 | Unused dependencies? | one in product code (`xxhash-rust`, CLI) | remove; `cargo machete` in CI | M |
 | r7 E10 | Do release builds differ on the fuzz corpora? | no: 4,253 inputs × 3 builds | keep the written fix | M (these corpora) |
+| r11 runner probe | Do bits, peaks, estimates and read modes hold on other machines? | free GitHub runners: ubuntu x86-64 (AMD, Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows, plus this host; PageRank and WCC on web-google and roadNet-CA. One hash per case on all five machines, every regime, 1 and default threads. Peaks under the estimate everywhere and equal across platforms to 0.1 MB. Time estimates fail on every runner: the storage kind is guessed from the device name (same runner label: NVMe in one run, HDD in the next, 0.41 GB/s measured in both), so one estimate moved 23×; in-memory estimates 4–22× low (no fixed cost per call). Direct reads change nothing on a throughput-capped disk; Windows direct reads drop cached pages; macOS `F_NOCACHE` still serves cached pages | measure the cold read rate in the profile, never guess a storage kind; add a fixed cost per call; storage probe on macOS and Windows; "unknown" never written as 0 | M (bits, peaks); S (two small graphs; no run waited on the drive) |
 | audit C1, C2 | Do the hard limits fire? | yes: 134,217,730-node path refused; D-01 at 8.4 M nodes | D-01, D-03 | M |
 
 Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 X1–X8; r5 E2–E8; r6 E-r6-2 to E-r6-8; r7 E1, E2, E6, E7, E9; r8 E2–E7; r9 E1–E3; r10 people studies; r11 E1, E5, E6; all of r12.
