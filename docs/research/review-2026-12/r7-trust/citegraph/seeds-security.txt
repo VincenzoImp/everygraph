@@ -1,0 +1,16 @@
+# readers, decoders, Rust safety, supply chain
+A better zip bomb
+10.1145/3377811.3380413
+10.1145/3385412.3386036
+10.1145/3477132.3483570
+10.1145/3466642
+Taxonomy of attacks on open-source software supply chains
+Backstabber's knife collection: A review of open source software supply chain attacks
+Reproducible builds: increasing the integrity of software supply chains
+Sigstore: Software signing for everybody
+RULF: Rust library fuzzing via API dependency graph traversal
+Security applications of formal language theory
+Tree Borrows
+Kani Rust verifier model checking
+10.1145/3385412.3385978
+Miri: Practical Undefined Behavior Detection for Rust
