@@ -58,7 +58,7 @@
 | Graphyti | arXiv 1907.03335 | earlier review | accepted (mhembere-2019-graphyti) |
 | Grappolo | 10.1016/j.parco.2015.03.003 | earlier review | accepted (lu-2015-grappolo) |
 | Parallel correlation clustering | 10.14778/3476249.3476282 | earlier review | accepted (shi-2021-parcorrclust) |
-| Sahu, HPDC'26 tracking | 10.1145/3806645.3807601 | seed | accepted (sahu-2026-tracking); ACM text missing |
+| Sahu, HPDC'26 tracking | 10.1145/3806645.3807601 | seed | accepted (sahu-2026-tracking); read in full (owner download, 2026-11-30) |
 | Sahu, HPDC'26 low-memory LPA | 10.1145/3806645.3807602 | OpenAlex author query | accepted (sahu-2026-lowmemlpa); ACM text missing |
 | Sahu, weighted sketches | 10.1109/ipdpsw71298.2026.00082 | OpenAlex author query | accepted (sahu-2024-sketches) |
 | Vertex reordering study | 10.1109/IISWC50251.2020.00031 | web search (reordering Louvain) | accepted (barik-2020-reordering) |

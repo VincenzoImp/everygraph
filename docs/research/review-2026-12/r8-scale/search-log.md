@@ -68,3 +68,4 @@ overshoot (DFOGraph); GraFBoost spends about 61% of PageRank time sorting (V-Par
 PageRank form barely matters on fast NVMe (Seraph); replication gains vanish with a strong
 interconnect (smart arrays); late failures cost PageRank compensation 22 iterations
 (Schelter).
+| 2026-11-30 | owner downloads (late papers) | Daly 2006 (read in full); TurboGraph++ (left to r1-ooc) | — | 2 PDFs | 1 card upgraded | takeaway 6's interval rule now from the primary source |

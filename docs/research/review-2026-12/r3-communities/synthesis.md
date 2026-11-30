@@ -3,8 +3,9 @@
 Status: checkpoint 2 of the area, 2026-11-30. It answers the area's central question (an
 I/O-aware deterministic Leiden), gives a quality protocol, and answers Q2 and Q3 of
 AREAS.md. Round 2 triaged both citation graphs and read the decision-carrying works in
-full: 51 cards — **27 full**, 9 partial, 1 code read, 10 secondary (read by the earlier
-reviews, not again here), 4 abstract. The 50-full-read target is **not reached**; the
+full: 51 cards — **28 full** (one added by the late-papers round of 2026-11-30: Sahu, HPDC 2026), 9
+partial, 1 code read, 9 secondary (read by the earlier reviews, not again here), 4
+abstract. The 50-full-read target is **not reached**; the
 frontier not expanded is listed in § 8 and in `queue.md`. Section 2.5 folds in r7-trust's
 T4 and corrects its premise. Every takeaway in § 7 says whether its sources were read in
 full.
@@ -334,7 +335,7 @@ E1 is the cheapest decisive test. E2 needs the coordinator's window.
 | T15 | Prolongation is the largest cheap quality lever in two independent works; it exists as `Options::prolong` | gilbert-2026 **full**; staudt-2016 **full** [P] | m4-01 (planned arm), D15 quality mode | experiment (bench spec `leiden.toml` already has it) |
 | T16 | Greedy refinement is not worse than randomized at one iteration (GVE), but forfeits the asymptotic guarantees | sahu-2024-gveleiden **full**; nguyen-2021 **full**; gilbert-2026 **full** | m4-01 quality mode | adopt (keep greedy default, randomized in quality mode) |
 | T17 | Report element-centric similarity, per-node frustration and block co-membership across seeds; NMI only beside them | gates-2019 **full**; riolo-2020 **full** | m4-05 protocol, m4-06 | adopt |
-| T18 | A published baseline for stable ids across rebuilds: mutual best Jaccard match, else a new id | lancichinetti-2012-consensus Methods **full** | m4-06, r9-dynamic | adopt as baseline; compare with sahu-2026-tracking when its text arrives |
+| T18 | A published baseline for stable ids across rebuilds: mutual best Jaccard match, else a new id. Second candidate: heaviest edge-weight overlap per community (Sahu's weighting), made deterministic by exact counts, an id tie-break and new ids in a fixed order; Sahu's procedure as published is not deterministic (parallel Boyer–Moore vote, random new-id probes) | lancichinetti-2012-consensus Methods **full**; sahu-2026-tracking **full** | m4-06, r9-dynamic | adopt Jaccard as baseline; compare the deterministic overlap match on a 1% change of lj |
 | T19 | Streaming clustering (CluStRE) stays 2–17 points of modularity below multilevel on social and web graphs (Friendster 0.587 vs our 0.605); a low-memory fallback only | chhabra-2025-clustre **full** [P] | r1-ooc, m4-04 | reject as replacement |
 | T20 | Plain label propagation collapses into giant clusters on social graphs (65% of LiveJournal); a poor map preview | traag-2023-flpa **full** [P] | m4-09 | prefer size-constrained or one Leiden level |
 

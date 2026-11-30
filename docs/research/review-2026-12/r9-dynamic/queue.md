@@ -84,7 +84,7 @@ The only record of the frontier. Decisions: `accepted: card <id>` (read and card
 | TVA: A Version-aware Temporal Graph Storage System for Real-time Analytics (2026) | arXiv:2607.00406 | seed list, earlier review, citation graph or pass 2 | accepted: card li-2026-tva (partial) |
 | Maintaining Leiden Communities in Large Dynamic Graphs (2026) | arXiv:2601.08554 | seed list, earlier review, citation graph or pass 2 | accepted: card lin-2026-hitleiden (partial) |
 | Parallel Batch-Dynamic Algorithms for k-Core Decomposition and Related Graph Problems (2022) | 10.1145/3490148.3538569 | seed list, earlier review, citation graph or pass 2 | accepted: card liu-2022-batchkcore (partial) |
-| LLAMA: Efficient graph analytics using Large Multiversioned Arrays (2015) | 10.1109/ICDE.2015.7113298 | seed list, earlier review, citation graph or pass 2 | accepted: card macko-2015-llama (code) |
+| LLAMA: Efficient graph analytics using Large Multiversioned Arrays (2015) | 10.1109/ICDE.2015.7113298 | seed list, earlier review, citation graph or pass 2 | accepted: card macko-2015-llama, read in full (owner download, 2026-11-30) plus code |
 | GraphBolt: Dependency-Driven Synchronous Processing of Streaming Graphs (2019) | 10.1145/3302424.3303974 | seed list, earlier review, citation graph or pass 2 | accepted: card mariappan-2019-graphbolt (full) |
 | DZiG: Sparsity-Aware Incremental Processing of Streaming Graphs (2021) | 10.1145/3447786.3456230 | seed list, earlier review, citation graph or pass 2 | accepted: card mariappan-2021-dzig (partial) |
 | Visualizing Dynamic Data with Maps (2011) | 10.1109/PACIFICVIS.2011.5742385 | seed list, earlier review, citation graph or pass 2 | accepted: card mashima-2011-dynamicmaps (partial) |
@@ -131,7 +131,8 @@ First triage by rule on the title, then by hand for every row an override names.
 |---|---|---|---|
 | A Comprehensive Survey on Dynamic Graph Processing: Storage and Analytics (2026) | 10.1109/TKDE.2026.3667713 | s2 2-hop, score 43.0, 20 links | missing: IEEE TKDE 2026, no open copy found (missing.md); high priority survey for coverage |
 | GraphOne (2020) | 10.1145/3364180 | s2 2-hop, score 42.62, 19 links | accepted: card kumar-2019-graphone |
-| The Current Landscape of Scalable Dynamic Graph Processing (2025) | 10.1109/ACCESS.2025.3596871 | s2 2-hop, score 35.94, 17 links | missing: IEEE Access is open access but the PDF endpoint blocks scripts (missing.md) |
+| The Current Landscape of Scalable Dynamic Graph Processing (2025) | 10.1109/ACCESS.2025.3596871 | s2 2-hop, score 35.94, 17 links | accepted: card dossantos-2025-landscape, read in full (owner download, 2026-11-30); coverage check |
+| LLTGraph (predicting initial values for incremental PageRank on Giraph), cited as [59] in dos Santos et al. 2025 | – | backward from dossantos-2025-landscape | rejected: speeds up a float iteration from history; history-keyed results only (§ 5), and the method changes bits |
 | LSGraph: A Locality-centric High-performance Streaming Graph Engine (2024) | 10.1145/3627703.3650076 | s2 2-hop, score 34.88, 16 links | accepted: card qi-2024-lsgraph |
 | Bubble: Towards Scalable Evolving Graph Processing via Mini-Batch Sorting (2025) | 10.1145/3712285.3759897 | s2 2-hop, score 31.94, 15 links | missing: ACM ICS 2025, no open copy found (missing.md) |
 | RadixGraph: A Fast, Space-Optimized Data Structure for Dynamic Graph Storage (2026) | 10.1145/3786686 | s2 2-hop, score 31.0, 13 links | accepted: card xie-2026-radixgraph |
@@ -408,7 +409,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | Graph Colouring as a Challenge Problem for Dynamic Graph Processing on Distributed Systems (2016) | 10.1109/SC.2016.29 | s2 2-hop, score 8.38, 3 links | rejected: distributed system; single-machine scope, only transferable ideas kept by override |
 | GraphJet: Real-Time Content Recommendations at Twitter (2016) | 10.14778/3007263.3007267 | s2 2-hop, score 8.38, 4 links | rejected: machine learning on dynamic graphs; not a storage, update or recomputation technique |
 | The LDBC Social Network Benchmark: Interactive Workload (2015) | 10.1145/2723372.2742786 | s2 2-hop, score 8.31, 4 links | rejected: benchmark; r7 scope |
-| LLAMA: A Persistent, Mutable Representation for Graphs (2015) | s2:992935cf57976198b0116fd07ea4289872720398 | s2 2-hop, score 8.31, 4 links | accepted: card macko-2015-llama (code only; paper missing) |
+| LLAMA: A Persistent, Mutable Representation for Graphs (2015) | s2:992935cf57976198b0116fd07ea4289872720398 | s2 2-hop, score 8.31, 4 links | accepted: same work as macko-2015-llama (the Macko thesis title); the ICDE paper is read |
 | GridGraph: Large-Scale Graph Processing on a Single Machine Using 2-Level Hierarchical Partitioning (2015) | s2:96f927ca20b614b3387b1187258e9a6877dbee53 | s2 2-hop, score 8.31, 4 links | rejected: static out-of-core system; r1 scope |
 | X-Stream: edge-centric graph processing using streaming partitions (2013) | 10.1145/2517349.2522740 | s2 2-hop, score 8.19, 4 links | rejected: static out-of-core system; r1 scope |
 | The adaptive radix tree: ARTful indexing for main-memory databases (2013) | 10.1109/ICDE.2013.6544812 | s2 2-hop, score 8.19, 4 links | rejected: general index structure; RadixGraph carded |
@@ -433,7 +434,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | Enhancing Interval-centric Distributed Computing to Support Incremental Graphs (2023) | 10.1109/CCGridW59191.2023.00072 | s2 2-hop, score 7.81, 2 links | rejected: distributed system; single-machine scope, only transferable ideas kept by override |
 | On Computing Optimal Temporal Branchings (2023) | 10.1007/978-3-031-43587-4_8 | s2 2-hop, score 7.81, 3 links | rejected: temporal or dynamic version of a specific problem outside the planned catalog (kept: temporal paths and core numbers via carded works) |
 | Clock-G: A temporal graph management system with space-efficient storage technique (2022) | 10.1109/icde53745.2022.00215 | s2 2-hop, score 7.75, 3 links | pending: temporal graph management with space-efficient snapshots (ICDE 2022) |
-| VeilGraph: incremental graph stream processing (2022) | 10.1186/s40537-022-00565-8 | s2 2-hop, score 7.75, 3 links | pending |
+| VeilGraph: incremental graph stream processing (2022) | 10.1186/s40537-022-00565-8 | s2 2-hop, score 7.75, 3 links; also dossantos-2025-landscape | rejected: approximate computation on a subset of vertices; outside the exactness contract |
 | Optimizing Vertex Pressure Dynamic Graph Partitioning in Many-Core Systems (2021) | 10.1109/TC.2021.3059386 | s2 2-hop, score 7.69, 3 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | Evaluating Complex Queries on Streaming Graphs (2021) | 10.48550/arXiv.2101.12305 | s2 2-hop, score 7.69, 3 links | rejected: continuous query processing over streams; outside the product's operations |
 | Chianina: an evolving graph system for flow- and context-sensitive analyses of million lines of C code (2021) | 10.1145/3453483.3454085 | s2 2-hop, score 7.69, 3 links | rejected: temporal or dynamic version of a specific problem outside the planned catalog (kept: temporal paths and core numbers via carded works) |

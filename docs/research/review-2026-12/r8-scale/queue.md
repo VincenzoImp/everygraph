@@ -72,7 +72,7 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | DFOGraph: distributed fully-out-of-core graph processing | 10.1145/3437801.3441622 | web search "TurboGraph++" (citer) | accepted: card yu-2021-dfograph |
 | PartitionedVC: partitioned external memory graph analytics for SSDs | arXiv:1905.04264 | web search "GraFBoost" (citer); citegraph row 246 | accepted: card matam-2019-partitionedvc (abstract); not read in full: the § 2 comparison rests on Chen, NXgraph, DFOGraph and V-Part, read in full (frontier) |
 | Algorithms and data structures for external memory (Vitter) | 10.1561/0400000014 | seed (theory) | accepted: card vitter-2008-emalgorithms |
-| TurboGraph++: a scalable and fast graph analytics system | 10.1145/3183713.3196915 | seed | missing (ACM DL; ResearchGate only; not in owner-downloads on 2026-11-30) |
+| TurboGraph++: a scalable and fast graph analytics system | 10.1145/3183713.3196915 | seed | owner download 2026-11-30; read by r1-ooc (its card); cited from there, not duplicated |
 | Seraph: fully-external graph computation via on-demand processing | FAST 2024 | seed | carded by r1-ooc as yang-2024-seraph; §1–4.3 read in full here (2026-11-30) for the m9-07 check |
 | GridGraph: 2-level hierarchical partitioning | ATC 2015 | seed | carded by r1-ooc as zhu-2015-gridgraph |
 | Mosaic: trillion-edge graph on a single machine | 10.1145/3064176.3064191 | seed | carded by r1-ooc as maass-2017-mosaic |
@@ -124,7 +124,7 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | Zorro: zero-cost reactive failure recovery | SoCC 2015 | seed | pending (frontier) |
 | Pregel | 10.1145/1807167.1807184 | seed | missing (ACM DL); checkpoint scheme known from citers |
 | Build systems à la carte | 10.1145/3236774 | adjacent community (build systems) | accepted: card mokhov-2018-buildsystems |
-| A higher order estimate of the optimum checkpoint interval (Daly) | 10.1016/j.future.2004.11.016 | seed (HPC) | accepted: card daly-2006-checkpoint (secondary); missing |
+| A higher order estimate of the optimum checkpoint interval (Daly) | 10.1016/j.future.2004.11.016 | seed (HPC) | accepted: card daly-2006-checkpoint, read in full (owner download, 2026-11-30) |
 | A first order approximation to the optimum checkpoint interval (Young) | 10.1145/361147.361115 | backward from Daly | missing (ACM DL) |
 | DMTCP: transparent checkpointing | 10.1109/IPDPS.2009.5161063 | adjacent community (HPC) | accepted: card ansel-2009-dmtcp (abstract; rejected technique) |
 | TeraHAC: HAC of trillion-edge graphs | 10.1145/3617341 | seed | accepted: card dhulipala-2024-terahac |

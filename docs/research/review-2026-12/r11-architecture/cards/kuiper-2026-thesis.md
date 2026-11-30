@@ -99,7 +99,7 @@ heuristic.
 
 **Citation leads.** Aguilar-Saborit et al., "Exploiting pipeline interruptions for
 efficient memory allocation", CIKM 2008 (static assignment before execution; missing.md);
-Nag and DeWitt, CIKM 1998 (missing.md); Storm et al., DB2 self-tuning memory, VLDB 2006
+Nag and DeWitt, CIKM 1998 (read: `nag-1998-memalloc`); Storm et al., DB2 self-tuning memory, VLDB 2006
 (workload-level, not per plan); Kuschewski et al., spilling on NVMe arrays, 2024 (r1-ooc).
 
 **Decision proposed.** adopt the cost-over-fractions division for T4, computed at plan

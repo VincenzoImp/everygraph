@@ -10,10 +10,10 @@ paper's, on that paper's machine; nothing was built, run or measured here.
 
 ## 1. What was covered, and how deeply
 
-- **75 cards** (`cards/`). Read depth, honestly: **15 read in full** (3 before the
-  continuation round of 2026-11-30, 12 in it), 59 read in part (named sections:
-  abstract, method, the tables or text that carry the numbers quoted), 1 read as code
-  (LLAMA, whose paper is closed). Two of the partial cards are the Iceberg and Delta
+- **76 cards** (`cards/`). Read depth, honestly: **17 read in full** (3 before the
+  continuation round of 2026-11-30, 12 in it, 2 late papers from the owner's downloads:
+  LLAMA and the 2025 landscape survey), 59 read in part (named sections: abstract,
+  method, the tables or text that carry the numbers quoted). Two of the partial cards are the Iceberg and Delta
   specifications, read in every section on versions, identity, lineage and deletes and
   not in the rest, by choice. The coordinator's target for this round is 15–25 full
   reads per area (2026-11-30), not the earlier 50; it is met at 15. The full reads are
@@ -29,6 +29,9 @@ paper's, on that paper's machine; nothing was built, run or measured here.
   (history independence, compact temporal graphs, LSM compaction, versioned data,
   dynamic graph drawing, reproducibility). Plus GitHub specifications of two table
   formats (Iceberg, Delta) and code of LLAMA and Raphtory.
+  A fourth, independent coverage check: the 2025 IEEE Access survey of dynamic graph
+  processing (`dossantos-2025-landscape`, read in full); every framework it groups as
+  relevant already had a card or a queue row.
 - **Plan issues mapped**: m7-05 (temporal windows; segments designed), m9-04 (segments and
   incremental appends), m9-11 (compaction never changes a result); and the dynamic parts
   of m2-01 (container § 13), m2-07/ADR 0008 (dictionary growth), m2-12 (artifact cache),
@@ -86,7 +89,7 @@ paper's, on that paper's machine; nothing was built, run or measured here.
 **Read depth behind each rule** (full = whole paper read; spec-full = every section of
 the specification on versions, identity, lineage and deletes):
 R1 — LSMGraph full, Iceberg and Delta spec-full; R2 — RisGraph full, KickStarter full,
-Khan et al. full; R3 — Iceberg and Delta spec-full, LLAMA as code; R4 — LSMGraph full,
+Khan et al. full; R3 — Iceberg and Delta spec-full, LLAMA full (paper and code); R4 — LSMGraph full,
 Graphsurge full (views must keep node ids, § 3.2); R5 — DBSP full, Khan et al. full,
 Halawa & Ripeanu full, Rost et al. partial; R6 — DBSP full, Raphtory full, Khan et al.
 full, Delta spec-full; R7 — **partial only** (Holme & Saramäki § II, Wu et al. § 2,
@@ -119,6 +122,13 @@ the layered dictionary S5; per-run `t_min`/`t_max`.
   § 6.5; 1 TiB host, so nothing was out of core). Sortledton's own and a third party's
   measurement differ by more than 2× (`fuchs-2022-sortledton`). Do not quote one of these
   without the other.
+- **Reads over several runs, out of core.** The one published measurement: in LLAMA, on
+  an SSD with Twitter-2010 out of memory, PageRank slowed about 1.2% per snapshot over
+  the first 11 snapshots and 0.08% per snapshot after; BFS 1.8%, then 0.25%
+  (`macko-2015-llama` §V-C, Fig. 4; one system, one graph, uncompressed lists). What grew
+  was space: a dense node index per version took the store from about 12 GB to 187 GB at
+  201 versions. So a few runs cost little time; the per-version index is what to avoid.
+  Everygraph keeps a sparse index per run, not a dense one per version.
 - **What Everygraph has that the field does not**: a compressed canonical run format
   (23.2 bits per entry on Friendster against 34.7 for PaC-trees and 45 for Aspen,
   `dhulipala-2022-pactrees` Table 4, arithmetic in the card) inside one crash-safe file
@@ -155,7 +165,11 @@ Rules that follow:
   the speed evidence is mixed — generic differential computation lost to recomputation on
   large differences (`sahu-2021-graphsurge` § 5, Table 2), a specialised delta PageRank
   won up to 20% changes (`gong-2021-ingress` § 6.3) — so the rule "recompute PageRank"
-  rests on the determinism contract. The choice can be a fitted cost model rather than a
+  rests on the determinism contract. The one third-party comparison read: on a single
+  10% batch, half deletions, Aspen recomputing BFS on a snapshot took 8.9 s and 11.4 GB on
+  Twitter-2010, against 34.5–41.3 s and 17.3–25.3 GB for dependency-based incremental
+  systems, whose deletions dominated their update time (`dossantos-2025-landscape`
+  Tables 4–5; one algorithm, one batch). The choice can be a fitted cost model rather than a
   threshold: Graphsurge fits two linear models (time from scratch against view size,
   differential time against difference size) at run time and picks the cheaper one per
   view (§ 5), which is the owner's "cost model that chooses".
@@ -278,7 +292,7 @@ extrapolations; and nothing in `.eg` or `.egmap` must change now (§ 3, last row
 
 | # | Question | Smallest test | Cost |
 |---|---|---|---|
-| E1 | Do reads over k runs stay close to one run? (m9-04, m9-11) | lj and orkut with a random time per edge; base 90% + ten 1% runs; PageRank iteration and BFS on 1, 2, 4, 11 runs vs compacted, 16 threads; plus the hash of results on split vs merged at 1 and 32 threads | a lab prototype of a multi-run source (estimate: 2–3 days of work); minutes of machine time per graph (estimate) |
+| E1 | Do reads over k runs stay close to one run? (m9-04, m9-11) | lj and orkut with a random time per edge; base 90% + ten 1% runs (prior: LLAMA lost 1–2% per run for the first ten, `macko-2015-llama`); PageRank iteration and BFS on 1, 2, 4, 11 runs vs compacted, 16 threads; plus the hash of results on split vs merged at 1 and 32 threads | a lab prototype of a multi-run source (estimate: 2–3 days of work); minutes of machine time per graph (estimate) |
 | E2 | How often does a real feed defeat the `t_min > T` carry-forward check? (R2a) | replay a SNAP temporal graph (sx-stackoverflow) in daily batches; count, for windows ending at past days, the batches that have events at or before T | a script over a CSV (estimate: under an hour); no engine code |
 | E3 | Safe-update rate for BFS/WCC carry-forward (R2b, R2c) | same replay; per batch, the fraction of edges that are safe for a fixed BFS source and for WCC | a Python script with union-find and stored distances (estimate: a few hours) |
 | E4 | One time permutation for four features | measure its size (4 or 8 bytes per event) and build time on the m8-06 blockchain sample | part of #240's temporal build; hours |
@@ -292,12 +306,12 @@ extrapolations; and nothing in `.eg` or `.egmap` must change now (§ 3, last row
   The Leiden, map and dynamic-drawing cards (§ 5 rows 5–6, § 7) are partial; their
   takeaways ("recompute", "anchored update or rebuild") are conservative defaults and
   would not change with a full read of the speed numbers.
-- **Missing** (17 rows in `missing.md`; 5 found by the owner this round): top five —
-  the 2026 TKDE survey of dynamic graph processing (coverage check, IEEE), LLAMA's
-  ICDE 2015 paper (code read instead), Postmortem PageRank on temporal graphs (PageRank at
-  many time points), Spruce, Naiad (OpenAlex lists an ACM open-access URL that blocks
-  scripts). `/home/tux/graphlab/papers/owner-downloads/` held no PDF at the start or the
-  end of this round.
+- **Missing** (`missing.md`; 5 found by the owner in the continuation round, 2 more in
+  the late-papers round): top four — the 2026 TKDE survey of dynamic graph processing
+  (coverage check, IEEE), Postmortem PageRank on temporal graphs (PageRank at many time
+  points), Spruce, Naiad (OpenAlex lists an ACM open-access URL that blocks scripts).
+  LLAMA's paper and the 2025 IEEE Access survey arrived in the owner's downloads on
+  2026-11-30 and are read in full.
 - **Saturation: reached for the decision-relevant questions.** PROTOCOL's rule needs two
   passes of different query families and a snowball from the most relevant works that
   find nothing new that matters. Done: pass 1 (Semantic Scholar graph), pass 2 (Crossref,

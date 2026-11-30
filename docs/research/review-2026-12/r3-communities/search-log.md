@@ -110,3 +110,4 @@ row without a decision change).
   algorithm side, because they publish most deterministic and parallel Leiden/Louvain
   engineering; the quality side is spread over Michigan, Leiden, UIUC, Virginia Tech,
   Northwestern.
+| owner downloads (late papers, 2026-11-30) | Sahu, HPDC 2026 (ACM text) | — | 1 | sahu-2026-tracking: read in full | T18 gains a second candidate; the tracking step as published is not deterministic |
