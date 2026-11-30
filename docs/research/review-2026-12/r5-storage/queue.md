@@ -39,8 +39,8 @@
   and the frontier below lists what was not expanded.
 - **State at checkpoint 1.** 37 cards (16 papers read in full, the rest partial, code or
   docs). The second wave (bundles F–I below) is prepared but not run: the concurrent
-  subagent limit of the session was reached when it was launched. The citation-graph run
-  is in progress (OpenAlex rate limits).
+  subagent limit of the session was reached when it was launched. The citation-graph pass
+  is pending: the shared OpenAlex budget was spent; the coordinator runs it with a key.
 
 ## Candidates
 
@@ -85,18 +85,18 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Title | Id or DOI | Found via | Decision |
 |---|---|---|---|
 | Stream VByte | arXiv 1709.08990 | seed | pending (bundle F) |
-| Ligra+ | 10.1109/DCC.2015.8 | seed | pending (F) |
-| Zuckerli | arXiv 2009.01353 | seed | pending (F) |
-| WebGraph: the next generation (is in Rust) | WWW'24 companion | seed | pending (F) |
-| Pibiri–Venturini, inverted index compression | arXiv 1908.10598 | earlier report | pending (F) |
-| Partitioned Elias–Fano | SIGIR 2014 | earlier report | pending (F) |
-| SIMD-BP128 | arXiv 1209.2137 | earlier report | pending (F) |
-| Log(Graph) | arXiv 2010.15879 | earlier report | pending (F) |
-| GBBS compressed graphs | arXiv 1805.05208 | earlier report | pending (F) |
-| Copy, predict, code the rest | arXiv 2605.21510 | earlier report | pending (F) |
-| HNSW graph compression (CIKM'26) | arXiv 2610.37176 | earlier report | pending (F) |
-| Graph compression by BFS (Apostolico–Drovandi) | Algorithms 2009 | chase (reader B) | pending (F) |
-| TurboPFor | github.com/powturbo/TurboPFor-Integer-Compression | seed | pending (F) |
+| Ligra+ | 10.1109/DCC.2015.8 | seed | accepted (bundle F) |
+| Zuckerli | arXiv 2009.01353 | seed | accepted (bundle F) |
+| WebGraph: the next generation (is in Rust) | WWW'24 companion | seed | accepted (bundle F) |
+| Pibiri–Venturini, inverted index compression | arXiv 1908.10598 | earlier report | accepted (bundle F) |
+| Partitioned Elias–Fano | SIGIR 2014 | earlier report | accepted (bundle F) |
+| SIMD-BP128 | arXiv 1209.2137 | earlier report | accepted (bundle F) |
+| Log(Graph) | arXiv 2010.15879 | earlier report | accepted (bundle F) |
+| GBBS compressed graphs | arXiv 1805.05208 | earlier report | accepted (bundle F) |
+| Copy, predict, code the rest | arXiv 2605.21510 | earlier report | accepted (bundle F) |
+| HNSW graph compression (CIKM'26) | arXiv 2610.37176 | earlier report | accepted (bundle F) |
+| Graph compression by BFS (Apostolico–Drovandi) | Algorithms 2009 | chase (reader B) | accepted (bundle F) |
+| TurboPFor | github.com/powturbo/TurboPFor-Integer-Compression | seed | accepted (bundle F) |
 | BP, recursive graph bisection | arXiv 1602.08820 | seed | pending (G) |
 | Faster BP; BP trade-offs; BP reproducibility | SIGIR 2021; TKDE 2022; ECIR 2019 | earlier report | pending (G) |
 | LLP | arXiv 1011.5425 | seed | pending (G) |
@@ -168,3 +168,51 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Traversing Large Compressed Graphs on GPUs (Gera, Kim, IPDPS 2023) | 10.1109/IPDPS54959.2023.00013 | search (Crossref, ParaGrapher query) | pending (low; GPU) |
 | FuseIM: Fusing Probabilistic Traversals for Influence Maximization on Exascale Systems (ICS 2024) | 10.1145/3650200.3656621 | chase (barik-2020-vertexreordering citer) | pending (low) |
 | Smooth Kronecker (GRADES-NDA 2020) | 10.1145/3398682.3399161 | search (Crossref, Mehrotra authors) | pending (low) |
+
+### Leads from bundle F (codecs)
+
+| Title | Id or DOI | Found via | Decision |
+|---|---|---|---|
+| Stream VByte: Faster byte-oriented integer compression | 10.1016/j.ipl.2017.09.011 | seed (bundle F) | accepted |
+| Decoding billions of integers per second through vectorization (SIMD-BP128) | 10.1002/spe.2203 | seed (bundle F) | accepted |
+| TurboPFor (code) | github powturbo/TurboPFor-Integer-Compression | seed (bundle F) | accepted |
+| Smaller and Faster: Parallel Processing of Compressed Graphs with Ligra+ | 10.1109/DCC.2015.8 | seed (bundle F) | accepted |
+| Theoretically Efficient Parallel Graph Algorithms Can Be Fast and Scalable (GBBS) | 10.1145/3210377.3210414 | seed (bundle F) | accepted |
+| Log(Graph): A Near-Optimal High-Performance Graph Representation | 10.1145/3243176.3243198 | seed (bundle F) | accepted |
+| Zuckerli: A New Compressed Representation for Graphs | 10.1109/ACCESS.2020.3040673 | seed (bundle F) | accepted |
+| WebGraph: The Next Generation (Is in Rust) | 10.1145/3589335.3651581 | seed (bundle F) | accepted |
+| Copy, Predict, Code the Rest (Dubuisson) | arXiv:2605.21510 | seed (bundle F) | accepted |
+| Graph Compression by BFS | 10.3390/a2031031 | seed (bundle F) | accepted |
+| Techniques for Inverted Index Compression | 10.1145/3415148 | seed (bundle F) | accepted |
+| Partitioned Elias-Fano Indexes | 10.1145/2600428.2609615 | seed (bundle F) | accepted |
+| Lossless Compression of Proximity Graph Indexes for Efficient ANN Search | 10.1145/3799682.3840116 | seed (bundle F) | accepted |
+| RISE: A Rust Library for Inverted Index Search Engines (CIKM 2026) | 10.1145/3799682.3840184 / arXiv:2606.07187 | chase (Stream VByte citers, S2) | pending (high: Rust codecs for sorted lists) |
+| GPU-Native Compressed Neighbor Lists with a Space-Filling-Curve Data Layout (IPDPS 2026) | arXiv:2602.19873 | chase (Stream VByte citers, S2) | pending (medium; GPU, but neighbor-list codec) |
+| LICO: SIMD-Aware Learned Inverted Index Compression (PACMMOD 2026) | 10.1145/3802079 | chase (Stream VByte citers, S2) | pending (medium) |
+| SFVInt: Simple, Fast and Generic Variable-Length Integer Decoding using BMI (DaMoN 2024) | arXiv:2403.06898 | chase (Stream VByte citers, S2) | pending (low; scalar varint) |
+| Apic: A Precomputation-Based Integer Compressor for OLTP Databases (DCC 2025) | 10.1109/DCC62719.2025.00038 | chase (Stream VByte citers, S2) | pending (low) |
+| Forward Index Compression for Learned Sparse Retrieval (ECIR 2026) | arXiv:2602.05445 | chase (Stream VByte citers, S2) | rejected: sparse-vector forward index, not sorted id lists |
+| GINGER: Spicing Up Graph-Based Vector Search | arXiv:2611.08306 | chase (Stream VByte and Ligra+ citers) | pending (low) |
+| Vertex Encoding for Edge Nonexistence Determination With SIMD Acceleration (TKDE 2024) | 10.1109/TKDE.2024.3350919 | chase (Stream VByte citers) | pending (low; edge-test filter) |
+| Efficient Immediate-Access Dynamic Indexing (IPM 2022) | arXiv:2211.06030 | chase (Stream VByte citers) | rejected: dynamic text index |
+| SLOW5, Echtvar, nanopore signal compression, RapidGKC, BurstZ+, NFVDC, PIM-CACHE, STC (Stream VByte citers) | various | chase (Stream VByte citers) | rejected: other domains (genomics, networking, FPGA, text) |
+| The FastLanes Compression Layout (PVLDB 16(9) 2023) | 10.14778/3598581.3598587 | search (Crossref, BP128 title query) | pending (medium; 1,024-value interleaved layout, portable without intrinsics) |
+| PaC-trees: supporting parallel and compressed purely-functional collections (CPAM, PLDI 2022) | 10.1145/3519939.3523733 | chase (Ligra+ citers); local PDF read in part (abstract, §graph processing) | pending (r9-dynamic; byte-coded blocks of B=64–128 in trees; 1.3–2.6× smaller than Aspen) |
+| CPMA: An Efficient Batch-Parallel Compressed Set Without Pointers (PPoPP 2024) | 10.1145/3627535.3638492 | chase (Ligra+ citers) | pending (r9-dynamic) |
+| Traversing Large Compressed Graphs on GPUs (IPDPS 2023) | 10.1109/IPDPS54959.2023.00013 | chase (Ligra+ citers) | pending (low; GPU) |
+| Compressed In-memory Graphs for Accelerating GPU-based Analytics (IA3 2022) | 10.1109/IA356718.2022.00011 | chase (Ligra+ citers) | pending (low; GPU) |
+| Computation-Friendly Compression of Matrices: Speeding up Linear and Boolean Algebra | arXiv:2610.35362 | chase (Ligra+ citers) | pending (medium) |
+| Spruce (SIGMOD 2024), RapidStore (PVLDB 2025), Revisiting In-Memory Dynamic Graph Storage (SIGMOD 2025), DCSR (EDBT 2026) | 10.1145/3639282; 10.14778/3748191.3748217; 10.1145/3709720; 10.48786/edbt.2026.29 | chase (Ligra+ citers) | rejected: dynamic graph stores, area r9-dynamic |
+| Graph Summarization: Compactness Meets Efficiency (SIGMOD 2024) | 10.1145/3654943 | chase (Ligra+ citers) | pending (low; lossy/lossless summaries) |
+| Parallel Techniques for Compressing and Querying Massive Social Networks (IPDPSW 2023) | 10.1109/IPDPSW59300.2023.00140 | chase (Ligra+ citers) | pending (medium) |
+| Speeding-Up Graph Algorithms via Parallel Randomized Clique Partitioning (TPDS 2026) | 10.1109/TPDS.2026.3743036 | chase (Ligra+ citers) | pending (medium; compression by cliques for kernels) |
+| Lossless Compression of Vector IDs for Approximate Nearest Neighbor Search (Severo et al.) | arXiv:2501.10479 | chase (Zuckerli citers); PDF fetched to papers/r5-storage/2025-severo-vectorids.pdf, skimmed | pending (medium; ROC/REC orderless coding, offline graph setting) |
+| Random Edge Coding: One-Shot Bits-Back Coding of Large Labeled Graphs | arXiv:2305.09705 | chase (Zuckerli citers) | pending (low; sequential archive only) |
+| Compressing bipartite graphs with a dual reordering scheme | arXiv:2209.12062 | chase (Zuckerli citers) | pending (medium; bipartite graph in m1-16 census) |
+| A k-Way Partitioning Framework for Compression on Social Networks (CSCI 2022) | 10.1109/CSCI58124.2022.00141 | chase (Zuckerli citers) | pending (low) |
+| Pool Compression for Undirected Graphs (IEEE Access 2022) | 10.1109/ACCESS.2022.3179505 | chase (Zuckerli citers) | pending (low) |
+| Space-Efficient Representation of Citation Datasets (JCDL 2024) | 10.1145/3677389.3702546 | chase (Zuckerli citers) | pending (low) |
+| Streaming Right Multiplication over Grammar-Compressed Matrices (GPU) | arXiv:2607.24971 | chase (Zuckerli citers) | rejected: genotype matrices on GPU |
+| On optimally partitioning variable-byte codes (Opt-VByte, Pibiri–Venturini, TKDE) | not resolved (search not run) | chase (pibiri-2020 §3) | pending (high; candidate row for the m1-16 census) |
+| Clustered Elias-Fano Indexes (TOIS 2017) | 10.1145/3052773 | search (Crossref, PEF title query) | pending (low) |
+| HyperFast (hyperbolic-embedding graph compression) | not resolved | chase (dubuisson-2026 baselines) | pending (low) |

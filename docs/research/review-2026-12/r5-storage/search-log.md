@@ -67,6 +67,22 @@ labelled.
 | E | Crossref query.bibliographic | 11 citation leads (Corder poster, Syze, TADOC, k²-tree Inf. Syst., Claude–Navarro, Boldi–Vigna codes, sparse transposition, GPOP, RADAR, FuseIM, Granskog–Strigér), rows=2-3 | 30 | 9 | DOIs for the leads in E.queue.md; GPOP, RADAR and Granskog–Strigér not matched |
 | E | local reference lists | grep of the reference sections of 20 local texts under /home/tux/graphlab/papers/*/txt/ for the titles of the other cards | 20 | 20 | cites/cited_by; local text overrides OpenAlex (removed PoTra → WebGraph I; added Carmona → k²-trees) |
 
+## Second wave, bundle F: codecs (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| F | arXiv API id_list | 1709.08990, 2009.01353, 2010.15879, 1805.05208, 2605.21510, 2610.37176, 1908.10598, 1401.6399; 2026-11-30 | 8 | 8 | titles, authors, journal_ref, DOIs; Dubuisson is at v3 (23 Nov 2026), no DOI |
+| F | Crossref query.bibliographic | titles of Ligra+, Zuckerli, PEF, SIMD-BP128, WebGraph-rs, Log(Graph), Apostolico–Drovandi; rows=2 | 14 | 7 | DOIs and venues; FastLanes and Clustered EF found as side hits |
+| F | Crossref works/<doi> | 10.1016/j.ipl.2017.09.011, 10.1145/3415148, 10.1145/3799682.3840116, 10.1145/3210377.3210414 | 4 | 4 | metadata check (Benocci CIKM pages 8153–8161) |
+| F | OpenAlex works/doi | 10.1016/j.ipl.2017.09.011 | 1 | 1 | record W2758508602, 69 citers |
+| F | Semantic Scholar citations | DOI:10.1016/j.ipl.2017.09.011 (Stream VByte), limit 100, year ≥ 2022 | 55 | 25 | chase 2022–2026; kept codec-relevant ones, rejected other domains |
+| F | Semantic Scholar citations | DOI:10.1109/DCC.2015.8 (Ligra+), limit 200, year ≥ 2022 | 147 | 44 | chase; most citers are dynamic stores or GPU systems |
+| F | Semantic Scholar citations | DOI:10.1109/ACCESS.2020.3040673 (Zuckerli), all | 12 | 10 | chase; no fast-decoding graph codec among citers |
+| F | GitHub API (gh) | powturbo/TurboPFor-Integer-Compression issue 96 | 1 | 1 | TurboBitByte vs Stream VByte benchmark conditions |
+| F | MDPI open access | Algorithms 2(3):1031 PDF | 1 | 1 | full text of Apostolico–Drovandi |
+| F | arXiv PDF | 2501.10479 (Severo et al.) | 1 | 0 | skimmed for the chase; not carded |
+| F | local reference lists | grep of local texts (Zuckerli, PEF, Pibiri, Log(Graph), CompressGraph, LACONIC, Besta survey, Carmona) for the card titles | 8 | 8 | cites/cited_by fields |
+
 ## Pass 2: citation graph
 
-See `citegraph/` and the section below, filled when the run ends.
+Pending. One run started on 2026-11-30 (`citegraph/seeds.txt`, 28 seeds, `--hops 2`, keywords on compression, ordering, CSR, ingest, residency) hit OpenAlex HTTP 429 repeatedly (the keyless budget is shared by all areas) and was stopped by PID before it wrote output. The coordinator runs the graph passes once a key is in place. One-hop chasing by the readers (OpenAlex, Crossref, Semantic Scholar) is logged above.

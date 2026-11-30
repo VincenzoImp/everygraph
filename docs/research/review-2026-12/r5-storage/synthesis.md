@@ -462,6 +462,6 @@ NVMe at about 7 GB/s), as labelled arithmetic from the cards; no run was made:
 - The second wave (bundles F–I: codecs, orderings, ingest and ids, containers; about 55
   works to read in full) is prepared in `/home/tux/graphlab/scratch/r5-storage-work/bundles/`.
   F is running; G, H and I wait for subagent slots.
-- The citation-graph run (`citegraph/seeds.txt`, 28 seeds, two hops) is still running
-  against OpenAlex rate limits; its output goes to `citegraph/candidates.tsv`.
+- The citation-graph pass (`citegraph/seeds.txt`, 28 seeds, two hops) is pending: the
+  shared OpenAlex budget was spent; the coordinator runs it with a key.
 - Anti-echo-chamber checks: not yet run; they come after the second wave.
