@@ -1,19 +1,29 @@
 ---
-title: Out-of-core query path: pinned offsets, frontier prefetch, block cache
-milestone: M7 · Queries and views
+title: Out-of-core query path: pinned offsets, frontier reads, point-to-point pruning
+milestone: 0.2 · Queries and the live map
 labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence
 ---
-**Why.** Queries must stay useful when the graph is five times RAM. Lab findings: a cold 4 KiB fault costs ~55–90 µs at queue depth 1; pinning offsets removes one of two I/Os per neighbour access; prefetching the whole frontier with `MADV_WILLNEED` cut an orkut 2-hop from 8.7 to 0.47 ms; default readahead hurts single lookups (~2×) but helps BFS; under a 3 GiB cgroup on Friendster (15 GB) neighbours stayed at 105 µs p50.
+**Goal.** Point queries and paths stay useful when the graph is several times the budget.
+
+**Context**
+- Lab findings: a cold 4 KiB read costs about 55–90 µs at queue depth 1; pinning offsets removes one of two reads per neighbour access; prefetching the whole frontier cut an orkut 2-hop from 8.7 to 0.47 ms; under a 3 GiB cgroup on Friendster (15 GB) neighbours stayed at 105 µs p50 (lab, FINDINGS).
+- `mmap` under eviction is 2–20× below direct reads (Crotty et al., CIDR 2022; about 2× with one SSD; review r1 T7).
+- Bound-based pruning (Gem, SIGMOD 2026) is for point-to-point queries only; it moved here from m3-03 (review r1 T10).
+- The block cache (`BlockCache` over a `ReadPool`, PR #178 era) has no product caller and read more bytes than `MADV_RANDOM` for Leiden (ADR 0029, amended). The F0 rework wires it where a gain is shown, or deletes it (REPORT § 6.13). This issue uses whatever survives, and builds no cache of its own.
+- Shortest path out of core: about 25 ms p50 on 10^8-edge graphs and 0.8 s on Friendster (lab, shared machine).
+
+**Design.** Graph databases keep their index pinned and read records by direct I/O through a buffer pool (Neo4j page cache, Kùzu buffer manager); FlashGraph and Graphene sort the frontier and coalesce reads. Simplest form: offsets pinned in the ledger; a frontier read API on the sealed source that sorts and coalesces; direct reads; Gem-style pruning for point-to-point paths.
 
 **Scope**
-- [ ] Offsets / block directory pinned in RAM (accounted), adjacency blocks through the block cache of {{#m2-23-block-cache}} (`BlockCache` with a `ReadPool`, a frontier's records advised with `AccessHint::WillNeed` before they are read); this issue builds no cache of its own
-- [ ] Frontier-at-once prefetch API in the I/O layer; later an `io_uring` backend for true parallel submission
-- [ ] Access-pattern hints per query type (random for point lookups, readahead for BFS)
-- [ ] The same cache over a browser `ByteSource`, for the browser tier ({{#m9-01-browser-tier}})
-- [ ] Honest limits: shortest path out of core is 25 ms p50 on 10^8-edge graphs and ~0.8 s on Friendster — document, and point to {{#m7-07-distance-index}}
+- [ ] Offsets pinned and reserved; adjacency read on demand with direct reads.
+- [ ] A frontier-at-once read: sort, coalesce byte ranges through the Elias–Fano offsets, read in parallel.
+- [ ] Gem's bound-based pruning for point-to-point paths ({{#m7-02-shortest-paths}}).
+- [ ] The same path over a browser `ByteSource` for the browser tier ({{#m9-01-browser-tier}}).
+- [ ] Limits stated in the docs, with a pointer to {{#m7-07-distance-index}}.
 
-**Acceptance**
-- Cold neighbours p50 < 0.3 ms and 2-hop p50 < 1 ms on orkut and twitter-2010 on the lab NVMe
-- Under `MemoryMax=3G` on Friendster: neighbours p50 < 0.15 ms, no OOM, throughput scales with concurrent queries
+**Acceptance criteria**
+- [ ] Results identical to in RAM for every query form (tests at two budgets).
+- [ ] No OOM under `MemoryMax` below the graph's size; the no-OOM suite covers the query path.
+- [ ] Cold p50 and p99 of neighbours, 2-hop and paths on orkut, twitter-2010 and Friendster, against the in-RAM path and against a mapped baseline, recorded with bytes read.
 
-**Depends on** {{#m7-01-point-queries}}, {{#m2-02-io-layer}}, {{#m2-23-block-cache}}
+**Depends on** {{#m7-02-shortest-paths}}, {{#f1-04-source-seal}}, {{#f2-01-read-mode-residency}}

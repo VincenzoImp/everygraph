@@ -9,6 +9,16 @@ PMTiles v3), ADR 0017 (nested discs), ADR 0016 with the map tree of #63 (its reg
 kinds), and the rows of `design/DECISIONS.md` on the viewer, the super level, the
 connections panel (#20) and WebGL 2 (#26).
 
+The freeze decisions of the review of 2026-12
+(`docs/research/review-2026-12/r4-maps/synthesis.md` § 2, items F1–F14) are written into
+this text: element codes and skipping (§ 5.1), second-level tables (§ 5.4), map order (§
+5.5), source and levels in the metadata (§ 2.2), layers and time (§ 5.6), reserved
+adjacency arrays (§ 5.3), u32 ids (§ 1), two levels of leaves (§ 2.3), radius as geometry
+(§ 3.3), an optional layer block (§ 4.2), the validator's memory (§ 9) and the writer's
+parallelism (§ 10). The code implements the version before them; `f4-03-egmap-code-to-spec`
+brings it to this text, and the readers' skip of unknown element codes is an audit defect
+fixed in F1. Open before the freeze, decided by `f4-01-egmap-freeze`: § 11.
+
 A map file is a **PMTiles v3 archive** of data tiles. A tile holds what is drawn at its
 zoom: regions and nodes as discs, and the labels chosen for it at build time. Besides the
 tiles, the file holds **arrays**: the region tree with its exact counts, node positions,
@@ -19,7 +29,7 @@ array, per request.
 
 Contents: 1 Conventions · 2 The container · 3 What the map holds · 4 The tile payload ·
 5 Arrays · 6 Zoom consistency · 7 Summary maps · 8 Versions · 9 Hostile input ·
-10 Decided here.
+10 Decided here · 11 Open before the freeze.
 
 ```
 offset 0       PMTiles v3 header          127 bytes
@@ -58,6 +68,9 @@ The order after byte 16384 is the writer's; a reader goes by the offsets.
 - "Refuse" means the reader returns an error for the item and does not use any of it.
 - **Arithmetic** on offsets, lengths and counts read from a file is checked: a sum or
   product that does not fit in 64 bits is a refusal, never a wrap.
+- **Ids are u32** in every 1.x file: node ids, region ids, map positions. A graph with
+  2^32 nodes or more, or a map tree with 2^32 regions or more, needs `.egmap` 2.0. A 1.x
+  writer refuses such an input with that reason, before it writes anything.
 
 ## 2. The container
 
@@ -100,11 +113,16 @@ The PMTiles metadata is a JSON object, gzip, at most the cap decoded. Its keys:
 | `attribution` | where the graph comes from, a string; in a summary map, a label only (§ 7) |
 | `zoom` | an object with four finite numbers, the thresholds of § 3.1: `region_px`, `open_px`, `node_px`, `label_off_px` |
 
-All six keys are required, and other keys are allowed, in the object and in `zoom`. The whole-file check (§ 2.4)
-refuses metadata that is not such an object. The metadata
-describes; it does not locate anything: everything a reader needs to find tiles and
-arrays is in the header and the section table, and the exact counts are in the arrays,
-not in the JSON.
+| `source` | an object: `graph` (the graph identity of `eg-container.md` § 6, 64 hexadecimal digits), `nodes` and `edges` (the graph's counts), `hierarchy` (the key and the 64-digit section hash of the community result the map draws), `layout` (an object of the layout's parameters), `engine` (the engine's version string), `seed` (the map's seed, a decimal string) |
+| `levels` | an array with one object per level of the map tree from the top: `modularity` (of the level's partition, a number), `baseline` (the same measure on a shuffled graph, a number or `null` when not computed), `weak` (`true` when the level's partition is weak, ADR 0016) |
+
+All eight keys are required, and other keys are allowed, in the object and in `zoom`. **A
+summary map** (§ 7) omits `graph` from `source`: the identity is a fingerprint that lets
+anyone holding a candidate graph confirm the match (r10 § 8.1, P5). It keeps `engine`,
+`layout` and `seed`. No metadata key holds a path or a modification time. The whole-file
+check (§ 2.4) refuses metadata that is not such an object. The metadata describes; it does
+not locate anything: everything a reader needs to find tiles and arrays is in the header
+and the section table, and the exact counts are in the arrays, not in the JSON.
 
 ### 2.3 Directories
 
@@ -119,13 +137,18 @@ The **tile id** of `(z, x, y)` is the number of tiles of zooms `0 … z − 1`,
 (PMTiles specification, "Tile IDs"). A map file narrows the rules:
 
 - Ids increase strictly within a directory, and each entry has length ≥ 1.
-- The root holds tile entries (run length 1) or leaf entries (run length 0). A leaf
-  holds tile entries only: one level of leaves, no runs of repeated tiles.
+- The root holds tile entries (run length 1) or leaf entries (run length 0). There are at
+  most **two levels of leaves**: a leaf of the first level holds tile entries, or leaf
+  entries of the second level; a leaf of the second level holds tile entries only. No
+  runs of repeated tiles. A 1.0 writer writes one level; readers accept two, so that a
+  1.x writer may use them for maps of more than about 10^8 tiles (the official
+  JavaScript reader follows up to four).
 - A leaf entry's id is the first id of its leaf, and a leaf holds only ids from its own
-  id up to, not including, the next root entry's id.
+  id up to, not including, the id of the next entry in the directory that points to it.
 - Leaves fill the leaf directories in id order, each byte once: the first starts at
   offset 0 of the leaf directories, each next one where the one before ended, and the
-  last ends at their end.
+  last ends at their end. With two levels, each first-level leaf is followed by its
+  second-level leaves, in id order.
 - Tiles fill the tile data in the same way, in tile-id order. No two entries share
   bytes.
 - A tile's payload names its own `(z, x, y)` (§ 4.1); it must be the tile its id stands
@@ -224,11 +247,15 @@ every other region its parent's.
 
 ### 3.3 Nodes
 
-A node record holds its node id in the graph, the deepest region that holds it, its
-disc, its original identifier as text (`name`), its degree in the undirected projection
-with a kept loop counted twice (`degree`, `graph-semantics.md`), the colour of its
-region, and its `zmin`. Its tree path is its region and that region's ancestors, from
-`regions.parent` (§ 5.3).
+A node record holds its node id in the graph (never renumbered: § 5.5), the deepest region
+that holds it, its disc, its original identifier as text (`name`), its degree in the
+undirected projection with a kept loop counted twice (`degree`, `graph-semantics.md`), the
+colour of its region, and its `zmin`. Its tree path is its region and that region's
+ancestors, from `regions.parent` (§ 5.3).
+
+A disc's radius `r` is **geometry, not a style**: containment and packing (§ 3.5) depend
+on it. A viewer that sizes nodes by a result draws a glyph inside the disc; it never
+changes `r`. The thresholds that turn radii into zooms are in the metadata (§ 2.2).
 
 ### 3.4 Labels
 
@@ -367,10 +394,12 @@ offset  size  field
 ```
 
 Block numbers start at 1 and increase strictly through the payload; a block number 0 is
-refused. A reader that does not know a block's number skips the block if bit 31 is
-clear and refuses the tile if it is set. The blocks of this version carry bit 31; one of
-their numbers without it is refused. A block of zero rows is not written; a missing
-block holds zero rows.
+refused. Block number 5 without bit 31 (tag `0x00000005`) is reserved for **layer
+values**: per-tile values of a layer (§ 5.6), so that colouring by a category needs no
+extra request. Readers of 1.0 skip it. A reader that does not know a block's number skips
+the block if bit 31 is clear and refuses the tile if it is set. The blocks of this version
+carry bit 31; one of their numbers without it is refused. A block of zero rows is not
+written; a missing block holds zero rows.
 
 A body is a sequence of **columns**, one value per row each, every column padded with
 zero bytes to `pad8` of its length. The length of a known block is exactly the sum of
@@ -441,7 +470,8 @@ An entry:
 ```
 offset  size  field
 0       32    name            1–32 bytes of a–z, 0–9, ".", "_", "-", then zero bytes
-32      1     element         1 u8, 3 u32, 4 u64, 5 f32
+32      1     element         1 u8, 2 u16, 3 u32, 4 u64, 5 f32, 6 i32, 7 i64, 8 f64,
+                              9 table (§ 5.4)
 33      3     reserved
 36      4     chunk           values per chunk, ≥ 1; chunk × width ≤ the cap
 40      8     count           values in all
@@ -451,7 +481,10 @@ offset  size  field
 
 Names increase strictly in byte order. A file whose table has another magic is not a
 map; another major version is a later format. A reader ignores arrays whose names it
-does not know.
+does not know, **whatever their element code**: an entry gives its offset and length, so
+it can be skipped without knowing its type. An element code the reader does not know is
+refused only on a name it knows. An entry whose name and code the reader does not know
+is still checked to lie inside the file and not to overlap another region (§ 2.1).
 
 ### 5.2 Chunked arrays
 
@@ -461,7 +494,8 @@ values' little-endian bytes, then the **chunk index**: `k + 1` u64 offsets, rela
 the start of the array, of the start of each chunk and of the end of the last. So the
 index starts at `length − 8 (k + 1)`; its first offset is 0, its offsets increase
 strictly, and its last is where the index starts. A chunk decodes to exactly
-`(values in it) × width` bytes; f32 values are finite and not −0.0.
+`(values in it) × width` bytes; f32 and f64 values are finite and not −0.0. The width of
+a `table` value is 64 bytes.
 
 To read values `i … j`, fetch index entries `i / chunk` to `j / chunk + 1` (16 bytes
 for one chunk), then the chunks between them.
@@ -529,6 +563,61 @@ the largest parent's block at 11.9 KB (`lab/m1-06-edge-rendering/results/overvie
 Search arrays (`search.*`) are #70's; attribute summaries (`attributes.*`) are optional
 and come with #79.
 
+**Reserved for edges with direction and weight**, optional, never in a summary map:
+`adjacency.dir` (u8, one per entry of `adjacency.targets`: 1 out, 2 in, 3 both) and
+`adjacency.weight` (u64 for a count of pairs or f32 for a weight, one per entry of
+`adjacency.targets`). The adjacency arrays above are the undirected projection; that is
+the 1.0 contract. Edge attributes such as dates and amounts come from the live engine,
+not from the file.
+
+### 5.4 Second-level tables
+
+The section table of § 5.1 lives in the first 16 KiB, and each entry costs 64 bytes of
+it. Families of arrays that can grow — `layers.*`, `attributes.*` and `time.*` — are
+listed in a **second-level table** instead: an entry named after the family (`layers`,
+`attributes`, `time`) with element `table` (code 9), whose values are entries in the
+layout of § 5.1, one per array of the family, with the array's full name, in increasing
+name order. A second-level table holds no table. Its arrays obey every rule of § 5.1 and
+§ 5.2.
+
+### 5.5 Map order
+
+A full map orders its nodes in **map order**: the depth-first order of the map tree,
+regions in id order, so that the nodes of every region are contiguous. Node ids stay the
+graph's ids: the map never renumbers the graph, because every stored result and map is
+indexed by node id and ids are never reused (ADR 0003). Three arrays, required in every
+map with nodes and never in a summary map:
+
+| Name | Element | Count | Values |
+|---|---|---|---|
+| `order.map` | u32 | `nodes` | the node id at each map position |
+| `order.inverse` | u32 | `nodes` | the map position of each node id |
+| `regions.first` | u64 | `regions` | the first map position of the region's nodes; with `regions.nodes`, its interval |
+
+`order.map` and `order.inverse` are inverse permutations. Node-level layers, selections
+as intervals and member tables use map positions.
+
+### 5.6 Layers and time
+
+**Layers** show a result on the map. A layer `<name>` is a set of arrays in the `layers`
+second-level table (§ 5.4), with a description in the metadata key `layers` (an object
+by name: `type`, `unit`, `legend` bins, and `provenance`, the key and hash of the result
+it shows):
+
+- `layers.<name>.node`: one value per node, by map position (§ 5.5);
+- `layers.<name>.region`: per region, by id, the **sufficient statistics** of the values
+  of its nodes — count, sum, mean-centred sum of squares, minimum, maximum — as five
+  arrays `layers.<name>.region.count`, `.sum`, `.m2`, `.min`, `.max`; so any union of
+  regions gives an exact count, mean and variance;
+- `layers.<name>.hist`: per region, the counts of its nodes in the legend's bins.
+
+A statistic that cannot be merged exactly (a quantile, a distinct count) is stored only
+with `"approximate": true` in the layer's description.
+
+**Time** is reserved: `time.*` arrays in the `time` second-level table hold per-region
+counts of events in time buckets, chunked by region, with the bucket definition in the
+metadata key `time`. Buckets are half-open.
+
 ## 6. Zoom consistency
 
 `Census` counts, over a set of tiles — a whole pyramid, or the tiles a scripted dive
@@ -579,15 +668,16 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
   file before it is read; a compressed item larger than the cap plus 4 KiB is refused
   unread (deflate stores incompressible data at 5 bytes per 65,535). The whole-file
   check reads each array forwards, so it inflates each chunk a bounded number of times
-  whatever the values point at; it keeps a few bytes per region and per entity it has
-  seen, reserved through the
-  memory budget.
-- **Nothing decodes past the cap.** The 32 KB budget of #69 bounds a tile's gzip size,
-  not what it decodes to. One DEFLATE stream cannot exceed a ratio of 1,032; the danger
-  is pointers that let entries share bytes: overlapping entries in a zip container
-  turned 42 kB into 5.5 GB (Fifield, WOOT'19). Hence one level of leaves, run length 1,
-  and tiles and leaves that fill their regions each byte once (§ 2.3): reading every
-  tile inflates each byte of the file once, at most 1,032 times its size.
+  whatever the values point at. It keeps dense arrays indexed by region and node id: a
+  fixed number of bytes per region and per node, which the validator states and reserves
+  through the memory budget before it reads, so its memory is known from the section
+  table alone.
+- **Nothing decodes past the cap.** The 32 KB budget of #69 bounds a tile's gzip size, not
+  what it decodes to. One DEFLATE stream cannot exceed a ratio of 1,032; the danger is
+  pointers that let entries share bytes: overlapping entries in a zip container turned 42
+  kB into 5.5 GB (Fifield, WOOT'19). Hence at most two levels of leaves, run length 1, and
+  tiles and leaves that fill their regions each byte once (§ 2.3): reading every tile
+  inflates each byte of the file once, at most 1,032 times its size.
 - **The fuzz target** `egmap` (`crates/everygraph-format/fuzz`) decodes tile payloads,
   whole files raw and damaged, and files it lays out itself from uncompressed root,
   leaf and tile bytes, so that the directory rules are reached behind gzip's check. A
@@ -640,3 +730,29 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
 - **Zoom 16 at most, binary32 coordinates** (§ 1), rather than quantized tile-local
   coordinates: one coordinate system for tiles, arrays and shaders.
 - **The cut is derived, not stored**, as in `eg-communities.md`.
+- **Readers skip unknown arrays whatever their type** (§ 5.1), and the element set is
+  defined wide now (u16, i32, i64, f64): a 1.x writer that adds an array of a new type
+  must not make 1.0 readers refuse the file.
+- **Map order through `order.map`, never by renumbering** (§ 5.5). Renumbering the graph
+  into map order would make the map's contract a reordered copy of the graph; after an
+  append and a new hierarchy the order changes, and every stored result would be lost
+  (`docs/research/review-2026-12/coherence.md` § 3.7).
+- **Layers hold sufficient statistics** (§ 5.6), not means: a minor version cannot make
+  old files exact later.
+- **Second-level tables** (§ 5.4): the first 16 KiB holds about 230 entries; layers would
+  use them up and lower the room for the root directory.
+- **The writer may compress tiles and chunks in parallel**; the bytes are those of a
+  writer that compresses them one by one.
+
+## 11. Open before the freeze
+
+- **Region colour** (`colour` 0–4, § 3.2): the viewer draws a hue family per top-level
+  region, derived from `regions.parent` (`design/DECISIONS.md`, "Region colours: a hue
+  family per top-level region"; no format change). What the baked `colour` field means
+  under that rule is decided at the freeze.
+- **The encoding of `adjacency.targets`** (a gap code in map order, or plain u32): by the
+  tile builder's measurement (#69).
+- **What `source.graph` names** (§ 2.2): the graph identity of `eg-container.md` § 6. That
+  identity is a hash of the graph's encoded sections today; whether it becomes a digest
+  of the logical graph, kept across re-encodes, is open there ("Open before the 1.0
+  freeze", § 10). `source.graph` follows that decision.

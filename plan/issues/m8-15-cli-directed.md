@@ -3,6 +3,8 @@ title: Command line on directed graphs through the in-adjacency
 milestone: M8 · CLI, docs and v0.1 launch
 labels: type:feature, area:cli, P1, risk:low, size:S
 ---
+**Closed by the review of 2026-12.** Scope moved to {{#f1-08-cli-planner}}: the CLI runs through the planner and the registry, directed files included (REPORT § 3.1, D-16). The text below is the scope that issue takes over; it is kept as its checklist.
+
 **Why.** A directed graph file now holds its in-adjacency ({{#m2-11-in-adjacency}}), but `everygraph run` still refuses what needs it: `pagerank` and `kcore` on a directed graph, and `bfs --direction in|both`, are `Unsupported` with the reason "no graph file holds yet". `everygraph_kernels::run::run` takes the out-lists only. The Python API already answers these (`crates/everygraph-py/src/kernels.rs`), so the two front ends disagree.
 
 **Scope**
@@ -18,4 +20,3 @@ labels: type:feature, area:cli, P1, risk:low, size:S
 - `crates/everygraph-cli/tests/commands.rs`: on a directed graph, `run pagerank`, `run kcore`, `run degrees` and `run bfs --direction in|both` give the values the Python API gives on the same file (the Python tests compare those with NetworkX)
 - A directed file built without its in-adjacency is still refused, with exit status 2
 
-**Depends on** {{#m2-11-in-adjacency}}, {{#m8-01-cli}}

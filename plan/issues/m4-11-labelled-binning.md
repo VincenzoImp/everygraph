@@ -1,7 +1,7 @@
 ---
 title: Map hierarchy: labelled binning for leaves that cannot be split
-milestone: M4 · Communities and hierarchy
-labels: type:feature, area:community, P1, risk:low, size:S, lab-evidence
+milestone: F3 · Communities and hierarchy
+labels: type:feature, area:community, P0, risk:low, size:S, lab-evidence
 ---
 **Why.** Some oversized leaves of the map hierarchy cannot be split: re-clustering returns one community, typically a star. On Friendster, `rec` leaves 8 such leaves, and the lab layout invents 99 unlabelled groups inside them (PR #225). These are the last artificial regions that the map does not label as such, against an acceptance criterion of {{#m1-05-hierarchy-shaping}} and {{#m4-07-map-hierarchy}}.
 
@@ -18,4 +18,4 @@ ASK-GraphView (2006) has a fallback for exactly this case. When the clusterer re
 
 **Pointers.** PR #225, "Prior art and follow-ups"; `docs/research/sota-communities.md` § 4 challenge 5; `docs/research/sota-maps.md` § 4 challenge 7.
 
-**Depends on** {{#m1-05-hierarchy-shaping}}
+**Depends on** {{#m1-05-hierarchy-shaping}}, {{#f0-02-one-node-array}}, {{#f0-08-leiden-variants}}

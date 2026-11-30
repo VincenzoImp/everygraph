@@ -14,7 +14,7 @@ reached), so all reading below is this agent's own.
 | # | Tool | Terms or target | Hits | Kept | Why |
 |---|---|---|---|---|---|
 | R1 | repo | docs/api-sketch.md, docs/ux-contract.md (headings, § 1-9), design/preview/api.md, cli.md, choices.md D5-D7, design/DECISIONS.md, ADR 0019, 0020, 0022, plan issues of M6, M8, m1-19, m5-10, m7-06, m7-09, m9-01, m9-06, crates/everygraph-py, -cli, -wasm | — | — | the area's starting material |
-| R2 | repo | docs/research/sota-coverage.md, sota-review-2026-11.md, README.md, sota-human-factors.md, sota-ingest-query.md (grep for interface topics); r6 card networkx-backends-2026; r10 scope | — | — | earlier reviews and neighbouring areas |
+| R2 | repo | sota-review-2026-11.md, README.md, sota-human-factors.md, sota-ingest-query.md (grep for interface topics); r6 card networkx-backends-2026; r10 scope | — | — | earlier reviews and neighbouring areas |
 | C1 | git clone | networkx, python-igraph, scikit-network, anywidget, duckdb-python, nx-cugraph, ripgrep, maturin, arro3, narwhals, rustworkx, petgraph, duckdb-wasm, ipywidgets | 14 repos | 14 | reference systems; commits in the cards |
 | C2 | code | existing clones: polars, duckdb, networkit, igraph, graph-tool, python-graphblas, nx-parallel, graphblas-algorithms | 8 | 6 | API, interruption, configuration, errors; graph-tool and graphblas only skimmed (pending) |
 | Q1 | Crossref | 20 seed titles (bibliographic query) | 20 | 17 resolved | 3 rate-limited (HTTP 429), resolved later by other routes |

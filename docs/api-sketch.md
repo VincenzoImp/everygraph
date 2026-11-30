@@ -1,7 +1,9 @@
 # API sketch for v0.1: Python, Rust and the command line
 
-Status: specification for v0.1 (issue #12). It is what #81 (Python API), #98 (command
-line) and the kernel, query and map issues of M2–M7 build and test against. Its companion
+Status: specification for v0.1 (issue #12). It is what `f5-01-python-core` (Python),
+`f1-08-cli-planner` (command line), `f1-01-engine-registry` (the operation table every
+surface is derived from) and the kernel, query and map issues build and test against.
+Its companion
 is `docs/ux-contract.md` (issue #13), which owns everything about plans, progress,
 interruption and the wording of messages; this document owns names, signatures, what
 comes back and what it prints.
@@ -12,6 +14,18 @@ comes back and what it prints.
 `design/preview/style/terminal.html` and `notebook.html`. This document turns that into a
 specification and does not reopen it. Where the previews were silent or disagreed, the
 choice made here is listed in § 9 "Decided here", and nowhere else.
+
+**After the review of 2026-12** (`docs/research/review-2026-12/REPORT.md` § 6.3, § 6.8,
+§ 6.10, § 4.9). The user works as in NetworkX or Polars: `eg.read` or `eg.open`, then
+`g.pagerank()`, `g.communities()`, `g.map().show()`. Nothing needs configuring; a
+memory budget is the one optional setting, per call (`memory=`) or for the process
+(`eg.config`). Every operation is one entry of the operation registry, and the Python
+methods, command-line options, help, completions and the JSON usage are derived from it,
+so they list the same operations. `explain` shows the plan — holders and bytes, regime,
+read mode, resident share, counted passes — and after a run the measured rates; it never
+shows a predicted time (`docs/ux-contract.md` P-19, P-20). Names may still change before
+the 0.1 freeze where the review asks (r12: next-step methods on results, a cross-library
+name map, "did you mean" errors); a renamed operation changes in the registry only.
 
 **Every figure in an example is invented.** Sizes, counts, scores and durations are
 carried over from the approved previews, or made up in their style, to show shape. None
@@ -146,10 +160,10 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      build on disk — the graph is 4.6× the memory budget
-  estimate  3 min 40 s · peak 5.9 GB · 61 GB scratch · result 9.3 GB
+  needs     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
   reading      ████████████████  1,830,402,118 rows                 1 min 41 s
   identifiers  ████████████████  212,418,907 addresses                    38 s
@@ -166,10 +180,10 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
 ```text
 transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      edges on disk, read in passes — the graph is 1.2× the memory budget
-  estimate  40 s · peak 3.4 GB · no scratch · result 1.7 GB in transfers.eg
+  needs     peak 3.4 GB · no scratch · result 1.7 GB in transfers.eg
 
   pagerank     ████████████████  38 passes over the edges                 41 s
 ```
@@ -319,7 +333,7 @@ Making a view reads nothing, and its text form never starts a pass: it shows the
 definition, and the counts only once they are known. The first access to `num_nodes` or
 `num_edges` is a planned operation like any other — one pass over the edges, the phase
 `counting`, with its plan and progress line when it is long. This one is not (its
-estimate is under `T_PLAN`, 5 s, `docs/ux-contract.md` § 1 and P-3), so it prints
+counted work is under `B_PLAN`, `docs/ux-contract.md` § 1 and P-3), so it prints
 nothing but the answer. The counts are then kept with the view (§ 3.3).
 
 ```console
@@ -370,10 +384,10 @@ Map of transfers.eg · 6 zoom levels · 83 regions at the top level
 $ everygraph map transfers.eg
 transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      edges on disk, read in passes — the graph is 1.2× the memory budget
-  estimate  about 4 min · peak 5.6 GB · 12 GB scratch · result 4.1 GB
+  needs     peak 5.6 GB · 12 GB scratch · result 4.1 GB
 
   communities  ████████████████  31,960 · modularity 0.603          2 min 11 s
   hierarchy    ████████████████  6 zoom levels                            18 s
@@ -527,7 +541,7 @@ Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
 
   why      212,418,907 nodes × 24 bytes = 5.1 GB of state
            the edges (9.3 GB) stay on disk and are read each pass
-  estimate about 2 min
+  reads    direct · what to hold in memory is decided after pass 1
 ```
 
 ```console
@@ -732,6 +746,8 @@ to it.
 | A call's subjects — what it is about: the data, a file, one or two nodes or node sets, a measure, a number of rows, a level, the bounds of a window, an operation — come first and are positional, at most two of them. Every other parameter is keyword-only. | `g.khop(a, k=2, limit=10_000)`, `g.top("degree", 100)`, `pr.top(5)`, `g.window(start, end)` |
 | A command-line option is the parameter's name with dashes. | `max_hops=5` ↔ `--max-hops 5` |
 | Column names of result tables are lowercase words with underscores, are part of the API, and are what the command prints as headers. | `node`, `pagerank`, `internal_edges` |
+| An operation's name, parameters and result columns are declared once, in its registry entry (`f1-01-engine-registry`); the Python method, the command-line subcommand and options, the help and `everygraph --json-usage` are derived from it. No surface has an operation the others lack. | `g.pagerank(damping=0.85)` ↔ `everygraph run pagerank --damping 0.85` |
+| An unknown method, parameter or column raises with the closest names from the registry; the documentation maps the names of NetworkX, igraph and NetworKit to ours (r12 T13, T14). | `g.page_rank` → `did you mean pagerank?` |
 
 ### 2.2 Identifiers in and out
 
@@ -811,7 +827,7 @@ tables handed to other tools are plain values with no formatting.
 
 | Parameter | Command line | Type | Default | Taken by | Meaning |
 |---|---|---|---|---|---|
-| `memory` | `--memory SIZE` | size (§ 2.3) | half of the memory free when the operation is planned | everything that is planned | The memory budget: the most memory the engine may own. Pages of the graph file that the operating system maps from disk are not counted, because it can drop them at any moment. An operation whose per-node state cannot fit is refused before it starts (`InsufficientBudget`); an operation that starts stays inside the budget. A budget larger than the machine's memory in all is a `ValueError` (a usage error, exit status 2, on the command line); one larger than what is free now is honoured, and the plan says so (`docs/ux-contract.md` P-16, P-17). The budget changes how an operation runs, never its result (§ 2.11). |
+| `memory` | `--memory SIZE` | size (§ 2.3) | the smaller of a share of the memory the process may use (the cgroup or job limit if set, else physical memory) and the memory available at run start, minus a reserve (`docs/ux-contract.md` P-11) | everything that is planned | The memory budget: the most memory the engine may own, shared by every graph and call of the process; a per-call value limits that call inside it. Memory the host program allocates itself is not the engine's. Pages of the graph file that the operating system maps from disk are not counted, because it can drop them at any moment. An operation whose per-node state cannot fit is refused before it starts (`InsufficientBudget`); an operation that starts stays inside the budget. A budget larger than the machine's memory in all is a `ValueError` (a usage error, exit status 2, on the command line); one larger than what is free now is honoured, and the plan says so (`docs/ux-contract.md` P-16, P-17). The budget changes how an operation runs, never its result (§ 2.11). |
 | `threads` | `--threads N` | `int` ≥ 1 | the physical cores the process may use | everything that is planned | The most worker threads to use. The planner may use fewer (a small input, a kernel that does not scale) and, only when `threads` is not given, may add the second hardware thread of each core for kernels that gain from it (`docs/DESIGN.md` D13). It never changes a deterministic result (§ 2.11). |
 | `temp_dir` | `--temp-dir DIR` | path | see the next column | everything that is planned | Where scratch goes (`design/DECISIONS.md`, "Where scratch goes"): the **scratch root**, the directory in which the job's hidden directory `.everygraph-ID` is created (`docs/ux-contract.md` § 1, § 5.3). `EVERYGRAPH_TEMP_DIR` gives it when the argument does not. When none is given, the scratch root is the directory of the output file; for an operation that writes no file, the directory of the graph file; for a graph held in memory, the system temporary directory, where scratch on a memory-backed file system counts against the memory budget. That is rule P-18 of `docs/ux-contract.md`, and it holds for any scratch root on `tmpfs`, which `/tmp` is on many systems. |
 | `deterministic` | `--deterministic` / `--fast` | `bool` | `True` | `communities`, `map` | `True`: the result is repeatable as § 2.11 promises. `False` is the faster mode: the result is as good on average but not repeatable. It is labelled `fast` wherever the result is printed or stored, and is never returned in place of a deterministic one. Every other operation is always deterministic and does not take the parameter. |
@@ -831,9 +847,9 @@ algorithm, the first count of a view's nodes or edges and `degrees()` on a view
 signatures of § 3.
 
 **Where a default comes from**, first match wins: the argument of the call; the value
-given to `eg.read` or `eg.open` when the graph was obtained; the environment
-(`EVERYGRAPH_MEMORY`, `EVERYGRAPH_THREADS`, `EVERYGRAPH_TEMP_DIR`); the built-in
-default. The plan always says which (`docs/ux-contract.md` § 3.4, the `budget` line).
+given to `eg.read` or `eg.open` when the graph was obtained; `eg.config()` for the
+process; the environment (`EVERYGRAPH_MEMORY`, `EVERYGRAPH_THREADS`,
+`EVERYGRAPH_TEMP_DIR`); the built-in default. The plan always says which (`docs/ux-contract.md` § 3.4, the `budget` line).
 
 ### 2.5 Results that are partial
 
@@ -850,6 +866,14 @@ in the documentation.
 | In `--json` and in Arrow | `"truncated": {…}` in the document; the same object in the schema metadata of the Arrow stream, so it survives into Parquet |
 | Exit status | 0 |
 | Repeatable | when cut by `limit`, yes (§ 2.12 says which rows are kept); when cut by `timeout`, no (§ 2.11) |
+
+**Partial means exact as far as it goes.** Every row of a partial result is a row of
+the full answer, with the full answer's values. Cut by `limit`, the rows are a prefix of
+the full answer in the order of § 2.12, the same on every run. Cut by `timeout`, they
+are a subset whose size depends on the machine, and `meta["truncated"]` says so. When
+the size of what is missing is known without further work it is given (`total`);
+otherwise the result says only that more exist. No partial result carries a value that
+the full run would change.
 
 A table of which only some rows are *displayed* is not cut short: its footer says
 `6 of 31,960 rows shown` and the object holds every row.
@@ -1221,6 +1245,13 @@ def from_edges(                                                    # ‡ #84
 
 def from_scipy(matrix, *, directed: bool | None = None) -> Graph: ...  # ‡ #84
 
+def config(                                       # ‡ f5-01-python-core
+    *,
+    memory: Size | None = None,
+    threads: int | None = None,
+    temp_dir: str | os.PathLike | None = None,
+) -> None: ...
+
 __version__: str
 ```
 
@@ -1230,6 +1261,7 @@ __version__: str
 | `eg.open` | Opens a `.eg` file. Reads its header and its table of contents only, whatever the file's size (#28). Raises `CorruptFile` if the quick integrity check fails (#41). | #81; #28, #41 |
 | `eg.from_edges` ‡ | A graph from two equal-length arrays of identifiers (NumPy or Arrow), with the same `self_loops` and `duplicates` as `eg.read`. Kept in memory below 100 MB of edges †; above, spilled to a hidden `.eg` in the scratch directory, removed when the graph object is released unless `g.save()` keeps it. | #84 |
 | `eg.from_scipy` ‡ | A graph from a SciPy sparse matrix; `directed=None` means directed unless the matrix is symmetric. | #84 |
+| `eg.config` ‡ | Sets the process-wide defaults of `memory`, `threads` and `temp_dir` (§ 2.4, "Where a default comes from"). A value given to a call, or to `eg.read` and `eg.open`, still wins. `None` restores the built-in default. Optional: nothing needs it. | `f5-01-python-core` |
 
 ### 3.2 `Graph`
 
@@ -1322,7 +1354,7 @@ file and returned from there the next time; on a view it is kept for the session
 
 | Method | Returns (columns) | Notes | Implemented by |
 |---|---|---|---|
-| `pagerank()` | `node`, `pagerank` | Scores sum to 1. Stops when the sum of absolute changes between two iterations is below `tol` — not scaled by the number of nodes, unlike NetworkX — or after `max_iter` iterations; `meta` has `iterations` and `converged`, except for a result read back from the file, which does not record them yet (#248). `personalize`: restart at these nodes only; such a result is not kept in the file. `precision="low"`: 32-bit state, labelled, never chosen for you (§ 2.4). | #47 |
+| `pagerank()` | `node`, `pagerank` | Scores sum to 1. Stops when the sum of absolute changes between two iterations is below `tol` — not scaled by the number of nodes, unlike NetworkX — or after `max_iter` iterations; `meta` has `iterations` and `converged`, except for a result read back from the file, which does not record them yet (`f1-02-result-model`). `personalize`: restart at these nodes only; such a result is not kept in the file. `precision="low"`: 32-bit state, labelled, never chosen for you (§ 2.4). | #47 |
 | `components()` | `node`, `component` | Weakly connected components; `strong=True` for strongly connected ones (directed graphs only). Numbered from 0 by decreasing size (§ 2.12). `.sizes()` gives `component`, `nodes`; `meta["components"]` is their number. | #48 |
 | `kcore()` | `node`, `core` | The core number of each node, direction ignored (§ 2.13). `.sizes()` gives `core`, `nodes`; `meta["largest_core"]` is the largest core number. | #50 |
 | `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. | #51 |
@@ -1649,6 +1681,7 @@ class Map:
                reveal: Literal["full", "summary"],
                overwrite: bool = False,
                **run: Unpack[Run]) -> pathlib.Path: ...
+    def show(self) -> None: ...                          # ‡ m8-12-cli-rest
     def highlight(self, nodes: Nodes | None) -> None: ...
 
 class Selection:
@@ -1659,7 +1692,8 @@ class Selection:
 | Member | Notes | Implemented by |
 |---|---|---|
 | `g.map()` | § 3.2. The working map is `NAME.egmap` beside the graph, and it is full: every identifier, for this computer (a view or a graph in memory keeps it in scratch until exported). Calling it again returns the same map without rebuilding. | #63, #67, #69 |
-| displaying `m` | In a notebook: the interactive map, the same viewer as `everygraph open`, with its caption strip. At a prompt: the text form of story 5. | #76, #71, #78 |
+| displaying `m` | In a notebook: the interactive map, the same viewer as `everygraph open`, with its caption strip. At a prompt: the text form of story 5. The notebook widget moved to 0.2 (`m5-10-jupyter-widget`); in 0.1 a notebook shows the text form and `m.show()` opens the viewer. `m.highlight` and `m.selection` need the widget and come with it. | #76, #71, #78 |
+| `m.show()` ‡ | Opens the map in the browser, from this computer only, as `everygraph open` does; returns once the page is served. The 0.1 way to look at a map from Python. | `m8-12-cli-rest` |
 | `m.export(path, reveal=…)` | Writes a map file for sharing, with `viewer.html` beside it: one static file to host anywhere. **`reveal` is required and has no default** (`design/DECISIONS.md`, "What a shared map reveals"): `"full"`, every node identifier and the links shown; `"summary"`, regions and counts only, no individual identifiers (`choices.md` C3). A map never contains more than it shows. Leaving `reveal` out raises a `TypeError` whose message gives the two ways forward (below). | #75 |
 | `m.highlight(nodes)` | Marks these nodes on the displayed map; `None` clears. A table's other columns are not used in 0.1. | #76 |
 | `m.selection` | What is selected on the displayed map right now. `kind` is `"none"` before anything is clicked. | #76 |
@@ -1691,8 +1725,10 @@ in `docs/ux-contract.md` § 3.
 class Plan:
     operation: str
     fits: bool
-    estimate: Mapping[str, object]    # seconds, peak_memory_bytes,
-                                      # scratch_bytes, output_bytes
+    estimate: Mapping[str, object]    # peak_memory_bytes, scratch_bytes,
+                                      # output_bytes; never a time
+    measured: Mapping[str, object] | None   # after a run: passes, bytes
+                                            # read, rates, changes
     refusal: Mapping[str, object] | None
 
     def to_dict(self) -> dict: ...    # the document of ux-contract § 3.6
@@ -1757,6 +1793,14 @@ belong to their own issues. Lifetimes, generic bounds and the exact module paths
 indicative; the names, the shape of the parameters and results, and which crate owns
 what are the specification. The Rust API is unstable in 0.1 (§ 2.10).
 
+**After the review of 2026-12.** Operations are entries of the registry in a new crate,
+`everygraph-engine`, above the kernels and community crates (`f1-01-engine-registry`).
+The per-operation functions and the `Operation` enum below become thin wrappers over
+it, or give way to a call by name with typed parameters; the registry entry decides.
+Parameter structs are `#[non_exhaustive]` with builders, and no arrow-rs type appears
+in a published signature, so an arrow major release does not break the API
+(`f5-02-api-stability`, r12 T11).
+
 ```rust
 // ---- everygraph-core: shared types, no file-system concepts (D2) ----------
 
@@ -1774,7 +1818,7 @@ pub enum Measure {                                   // g.top(by, n)
 /// What every planned operation takes: the `**run` of the Python API.
 /// `Run::default()` gives the documented defaults and discards events.
 pub struct Run<'a> {
-    pub memory: Option<u64>,             // bytes; None: half of free memory
+    pub memory: Option<u64>,             // bytes; None: the default (ux P-11)
     pub threads: Option<NonZeroUsize>,   // None: the planner chooses
     pub scratch: Option<&'a dyn Scratch>,// None: the caller's default (§ 2.4)
     pub events: &'a dyn Events,          // plan, progress, warnings
@@ -2143,12 +2187,12 @@ VIEW := [--window START END] [--edges EXPRESSION] [--nodes EXPRESSION]
 | `info GRAPH` | What the file holds and what was computed so far. | `g.info()` | #98; #39 |
 | `run NAME GRAPH` | A whole-graph algorithm. `NAME`: `pagerank`, `components`, `kcore`, `triangles`, `degrees`, `bfs` (takes one `NODE`), `communities`. Its options are the method's parameters (§ 3.2) with dashes. | `g.NAME(…)` | #98; #47–#51, #57 |
 | `query NAME GRAPH NODE …` | A question about particular nodes. `NAME`: `neighbors`, `khop`, `path` (takes two nodes). | `g.NAME(…)` | #98; #90, #91 |
-| `map GRAPH` | Builds whatever is missing and writes the working map `GRAPH.egmap`, full, beside the graph. With `--out FILE`, writes a map for sharing there instead, with `viewer.html` beside it; `--reveal` is then required. A map of a view needs `--out`, since only the whole graph's map is kept beside it (§ 2.8). | `g.map()`, `m.export(…)` | #98; #63, #67, #69, #75 |
+| `map GRAPH` | Builds whatever is missing and writes the working map `GRAPH.egmap`, full, beside the graph. With `--out FILE`, writes a map for sharing there instead, with `viewer.html` beside it; `--reveal` is then required. A map of a view needs `--out`, since only the whole graph's map is kept beside it (§ 2.8). | `g.map()`, `m.export(…)` | #247; #63, #67, #69, #75 |
 | `open GRAPH` | Serves the map to a browser on this computer only (`127.0.0.1`) until `Ctrl-C`. | displaying `m` | #74 |
 | `export GRAPH --out FILE` | Writes the graph, or a view of it, in the format of `FILE`'s extension. With `--topology-only`, only the structure: the edges, without any property column, so that a user can share a failing case without its properties (the feedback loop, #106). The output is **not anonymized**, and the command prints a one-line notice that says so: structure alone can identify people (`docs/research/README.md` H7). | `g.save(path)` | #85; #106 |
 | `compact FILE` | Writes a copy of the graph file that holds only what its newest commit uses, and so reclaims the bytes of replaced or removed results (`docs/spec/eg-container.md` § 9; ADR 0027). Without `--out`, the result replaces `FILE` in place: it is written as `FILE.partial` and renamed over `FILE` once durable, so a stop leaves `FILE` as it was. With `--out NEW`, `FILE` is not changed. `info` says how many bytes `compact` would reclaim. | — | #98; #28 |
 | `verify FILE` | Checks that a `.eg` or `.egmap` is intact: quickly, or with `--deep` every byte and every invariant. Exit status 5 if not. | — | #41 |
-| `doctor` | What this machine offers — cores, memory, storage, limits, graphics — and a memory budget that suits it. | — | #98; #45 |
+| `doctor` | What this machine offers — cores, memory, limits, the read modes the platform supports, graphics — and the default memory budget. | — | #247 |
 
 ### 5.2 Options
 
@@ -2241,7 +2285,9 @@ One result, three forms (`cli.md` Choice 6), chosen as in `docs/ux-contract.md` 
   shortened only if the table would pass 80 columns, and a dim footer (story 2). Without
   `--top`, the first ten rows and `10 of 212,418,907 rows shown`.
 - **Piped**: every row, tab-separated, with a header row; plain numbers; full
-  identifiers; no footer.
+  identifiers; no footer. A tab, a newline, a carriage return or a backslash inside a
+  value is written `\t`, `\n`, `\r` or `\\`, as PostgreSQL's text `COPY` does, so
+  every row is one line with one field per column (§ 9, item 27).
 - **`--json`**: standard output carries exactly one JSON document in every outcome
   (`docs/ux-contract.md` S-2) — for `run` and `query`, the result document below, with
   or without `--out`; for `ingest`, `map` and `export`, which make a file, the file
@@ -2364,7 +2410,7 @@ are `summary` and `meta`, whose keys depend on the operation, and the rows.
 | `meta` | The table's `meta` (§ 3.4), every key of it; the example above shows a few. |
 
 `info`, `doctor` and `verify` follow the same rule: with `--json`, one document on
-standard output with a `schema` key. The schema of `doctor` is #98's to write;
+standard output with a `schema` key. The schema of `doctor` is #247's to write;
 that of `info` is below, after the one of `verify`. That of `verify` (#41) holds the report whether the file is intact or not
 (exit status 0 or 5); a file that cannot be read gives the error document instead:
 
@@ -2682,6 +2728,7 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `eg.open` | #81; #28, #41 | 3 |
 | `eg.from_edges` ‡ | #84 | 10 |
 | `eg.from_scipy` ‡ | #84 | — |
+| `eg.config` ‡ | `f5-01-python-core` | — |
 | `eg.__version__` | #81 | — |
 | `Graph`: `g.num_nodes`, `g.num_edges`, `g.directed`, `g.file` | #81, #93 | 4 |
 | `g.columns` | #37 | — |
@@ -2737,9 +2784,10 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `Map`, displaying it | #76, #71, #78 | 5 |
 | `m.export()` | #75 | 5 |
 | `m.highlight()` | #76 | 5 |
+| `m.show()` ‡ | `m8-12-cli-rest` | — |
 | `m.selection`, `Selection.kind`, `Selection.nodes()` | #76 | 5 |
 | `m.hierarchy`, `m.file`, `m.levels` | #63, #69 | — |
-| `Plan.fits`, `Plan.operation`, `Plan.estimate`, `Plan.refusal`, `Plan.to_dict()` | #45, #40 | 8 |
+| `Plan.fits`, `Plan.operation`, `Plan.estimate`, `Plan.measured`, `Plan.refusal`, `Plan.to_dict()` | `f1-07-planner-v2`, #40 | 8 |
 | `EverygraphError.message`, `EverygraphError.why`, `EverygraphError.arithmetic`, `EverygraphError.ways_forward`, `EverygraphError.changed`, `EverygraphError.kept`, `EverygraphError.machine_memory_bytes`, `EverygraphError.to_dict()` | #81 | 8 |
 | `Way`, with `command`, `python`, `note`, `needs_bytes` | #81 | 8 |
 | `InsufficientBudget` | #31, #45 | 8 |
@@ -2789,11 +2837,11 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `everygraph run` with `pagerank`, `communities` | #98; #47, #57 | 1, 2, 4, 6, 8 |
 | `everygraph run` with `components`, `kcore`, `triangles`, `degrees`, `bfs` | #98; #48–#51 | — |
 | `everygraph query` with `neighbors`, `khop`, `path` | #98; #90, #91 | 3 |
-| `everygraph map` | #98; #63, #67, #69, #75 | 5 |
+| `everygraph map` | #247; #63, #67, #69, #75 | 5 |
 | `everygraph open` | #74 | 5 |
 | `everygraph export` | #98; #85 | 7 |
 | `everygraph verify`, `--deep` | #41 | — |
-| `everygraph doctor` | #98; #45 | — |
+| `everygraph doctor` | #247 | — |
 | `--json` and the result document | #98 | — |
 | `--top` | #98 | 2 |
 | `--window`, `--edges`, `--nodes` | #98; #93, #94 | 4, 7 |
@@ -2806,22 +2854,22 @@ The Rust names of § 4 map crate by crate: `everygraph-core` #2, #31, #44, #45;
 `everygraph-query` #90–#94; `everygraph-map` #63, #67–#69, #75. The stories exercise
 them through Python (#81) and the command (#98).
 
-Every story maps to issues in M2–M7, as the acceptance of #12 requires:
+Every story maps to the open issues that make it work, by the milestone each issue is
+in (`plan/milestones.json`). Issues already built are not listed. An issue not yet
+published is named by its file:
 
-| Story | M2 | M3 | M4 | M5 | M6 | M7 |
+| Story | F1 | F2 | F3 | F4 | F5 | 0.2 |
 |---|---|---|---|---|---|---|
-| 1 A file to communities | #32, #34, #35, #36 | | #57, #58, #62 | | #81, #83, #84 | |
-| 2 Larger than memory | #33, #35, #39, #40 | #45, #46, #47, #53 | | | #81 | |
-| 3 Neighbors and a path | #38 | #50 | | | #81 | #90, #91, #92 |
-| 4 Between two dates | #37 | #45 | #57 | | #81 | #93, #94 |
-| 5 Map and share | | | #57, #60, #63 | #67, #68, #69, #75, #78 | #76 | #74 |
-| 6 Joined with my table | #39 | #47 | #57 | | #83 | #95 |
-| 7 A piece to NetworkX | | | #62 | | #85 | #87, #90, #93 |
-| 8 Does not fit | #31 | #45, #53 | #60 | | #81 | |
-| 9 Interrupted, resumed | #28, #40 | | | | #81 | |
+| 1 A file to communities | `f1-01-engine-registry`, `f1-14-python-from-registry` | | `f3-01-leiden-registry` | | `f5-01-python-core`, #83, #84 | #81 |
+| 2 Larger than memory | `f1-07-planner-v2` | #33, #40, #53, `f2-01-read-mode-residency` | | | `f5-01-python-core` | #81 |
+| 3 Neighbors and a path | | `f2-07-expose-kernels` | | | | #81, #91, #92 |
+| 4 Between two dates | | `f2-07-expose-kernels` | | | | #81, #93, #94 |
+| 5 Map and share | | | #60, #63 | #67, #69, #75, #78 | #247 | #74, #76 |
+| 6 Joined with my table | | | | | #83 | #95 |
+| 7 A piece to NetworkX | | | | | #85 | #87, #93 |
+| 8 Does not fit | `f1-07-planner-v2` | #53 | #60 | | `f5-01-python-core` | #81 |
+| 9 Interrupted, resumed | | #40 | | | `f5-01-python-core` | #81 |
 | 10 From arrays | | #51 | | | #83, #84 | |
-
-(#76 and #74 are listed under the milestone they are scheduled in, M6 and M7.)
 
 ---
 
@@ -2845,7 +2893,7 @@ Gaps that an issue file now settles are not repeated here.
 
 | What | Issue | Here |
 |---|---|---|
-| Overrides of the planner's choices | #45 | Exposed: `memory`, `threads`, `temp_dir`, `precision` (PageRank), `deterministic`. Forcing a regime or a decode tier has no public name in 0.1. |
+| Overrides of the planner's choices | `f1-07-planner-v2` | Exposed: `memory`, `threads`, `temp_dir`, `precision` (PageRank), `deterministic`. Expert overrides (regime, read mode, raw tier) exist in Rust, off by default and always shown by `explain`; they get a public Python name only when a measured case shows the default is wrong (REPORT § 6.8). |
 | Parallel edges merged with "count, sum/min/max of a weight, first/last timestamp" | #36 | `duplicates="sum"`: the summed weight, the count and the first and last time. Minimum and maximum have no name in 0.1. |
 | Weighted single-source distances; multi-source traversal | #49 | `bfs` (hops) only, until a name is previewed. |
 | Betweenness, closeness, harmonic and eigenvector centrality | #52 (after 0.1); eigenvector #47 | Not in § 3. By the naming rule they are `g.betweenness()`, `g.closeness()`, `g.harmonic()`, `g.eigenvector()`. Eigenvector centrality is exact and in 0.1; the other three are sampled and mark their results as § 2.8 says. |
@@ -2869,6 +2917,8 @@ Gaps that an issue file now settles are not repeated here.
 | `duckdb.sql("select … from pr")` on an Everygraph table (`api.md` Choice 4) relies on DuckDB accepting any Arrow-stream object by variable name. | Kept as approved; #95 tests it, and documents `duckdb.from_arrow(pr)` if it does not hold. |
 | `docs/DESIGN.md` § 3 names no crate that a Rust user would depend on to get everything. | § 4 writes the functions under the crates that own them. |
 | Scratch "in /tmp" in the previews' plans and stop blocks. | Beside the output (`61 GB scratch`, `.everygraph-7c1e`), as `docs/ux-contract.md` § 3.4 and § 5.4 have it. |
+| § 3.3 and § 3.8 say a table's other columns are not used by `highlight()` in 0.1, while m5-10 asks to highlight by a result column; the viewer preview uses other words for selections. | `f4-02-selection-model` writes one model (clauses and a resolution, as Mosaic and Vega-Lite selections) into § 3.3 and § 3.8. Until then § 3.8 stands. |
+| The previews print a predicted time in every plan (`estimate  3 min 40 s`) and `NVMe` on the `machine` line. | No predicted time and no storage kind (`docs/ux-contract.md` P-19, § 9 items 29, 30); the plan's last line is `needs`. |
 | The previews' shared-map hint, `share it: upload transfers.egmap and viewer.html to any static host`, points at the working map, which is full. | The hint is the export command with `--reveal summary` (story 5, § 9 item 21). |
 
 ---
@@ -2881,7 +2931,7 @@ Decided, and deliberately absent from everything above.
 |---|---|
 | **Changing a graph**: adding or removing nodes or edges, editing a column, appending new data to a file. | A graph is immutable and file-backed (#81, `docs/DESIGN.md` § 2: not a transactional database). A changed input is read again. Appends are designed in #94 and built after 0.1 (#111); the 0.1 format already reserves room for them (ADR 0028, `docs/spec/eg-container.md` § 13). |
 | **A query language** (GQL, Cypher, SQL over paths). | `docs/DESIGN.md` D21: traversal calls with limits in 0.1; a GQL subset later (#110). Filters are short comparisons, not a language (§ 3.3). |
-| **A NetworkX backend** (`eg.nx`, `nx-everygraph`, `nx.pagerank(G)` running in Everygraph). | Deferred by decision (`choices.md` D5, `DECISIONS.md`; #86 is in M9). The hand-over goes the other way in 0.1 (story 7). |
+| **A NetworkX backend** (`eg.nx`, `nx-everygraph`, `nx.pagerank(G)` running in Everygraph). | Deferred by decision (`choices.md` D5, `DECISIONS.md`; #86 is in 0.x · Interfaces). The hand-over goes the other way in 0.1 (story 7). |
 | Expression objects for filters (`eg.col("value") > 10`). | `api.md` Choice 9: text only. |
 | Functions instead of methods (`eg.pagerank(g)`), grouped namespaces (`g.centrality.…`), NetworkX-style long names. | `api.md` Choices 3 and 13. |
 | Asking before a long job; a short command alias; translated messages; telemetry of any kind. | `api.md` Choice 2, `cli.md` Choices 1, 3 and 10, `choices.md` D7. |
@@ -3040,12 +3090,21 @@ approved preview says so, with its reason.
 26. **`khop` cut at `limit`** keeps the first `limit` rows by distance, then discovery
     order, and stops there (§ 2.12). *The rows are the same on every run, and the cost
     is bounded by what is returned, which is what `limit` is for.*
+27. **Piped values are escaped** (§ 5.3): `\t`, `\n`, `\r`, `\\`. The previews were
+    silent, and the command wrote tabs and newlines inside values as they were, which
+    breaks the row and column count of the output (r12 T6). *PostgreSQL's text `COPY`
+    is the escape most tools that read tab-separated data already know.*
+28. **One operation table for every surface** (§ 2.1). The previews list operations
+    per surface. *Five of eleven built algorithms reached the command line and Python
+    because each surface was wired by hand (REPORT § 1, item 4).*
 
 **B. Names taken from issue files** (marked ‡; not shown in an approved preview)
 
 | Name | From | Kept because |
 |---|---|---|
 | `eg.from_edges`, `eg.from_scipy`, `g.save` | #84 | Story 10 needs the first; the names are already in the plan. |
+| `m.show` | `f5-00-epic`, `m8-12-cli-rest` | The owner's contract for 0.1 ends in `g.map().show()`; the widget is 0.2. |
+| `eg.config` | `f5-01-python-core` | The one place to set a budget for a whole session, as DuckDB's `SET memory_limit` and Polars' `pl.Config` do. |
 | `g.has_edge`, `g.common_neighbors`, `g.edges_between` | #90 | Named in the plan; they follow the short-name rule. |
 | `g.to_networkx`, `g.to_igraph`, `g.to_scipy` | #85 | Story 7 needs the first. |
 | `InvalidInput` | #81 | |
@@ -3061,7 +3120,7 @@ that makes a previewed feature usable)
 | `c.nodes()`, `c.levels`, `c.modularity`, `c.meta`, `Community`, `Community.id`, `Community.nodes()` | The membership table of story 1 has no call in the previews (`c.table()` is per community); `nodes()` follows `m.selection.nodes()`. |
 | `Table.write`, `Table.meta`, `Table.columns`, `Table.num_rows`, `Table.truncated`, `Table.head`, `Table.sizes`, `Table.to_arrow` | § 2.5, § 2.8 and the `--out` of the command; `to_arrow()` because users of Polars and DuckDB expect it. |
 | `p.found`, `p.hops`, `p.truncated`, `p.meta`, `p.nodes()`, `p.edges()`, `p.on_map()` | The `Path` object the issue asks for; `on_map()` mirrors `Table.on_map()`. |
-| `Selection.kind`; `m.file`, `m.levels`, `m.hierarchy`; `Hierarchy.depth`, `Hierarchy.table()`, `Hierarchy.siblings()`, `Hierarchy.of()`; `Plan.operation`, `Plan.fits`, `Plan.estimate`, `Plan.refusal`, `Plan.to_dict()` | The object model the issue asks for. |
+| `Selection.kind`; `m.file`, `m.levels`, `m.hierarchy`; `Hierarchy.depth`, `Hierarchy.table()`, `Hierarchy.siblings()`, `Hierarchy.of()`; `Plan.operation`, `Plan.fits`, `Plan.estimate`, `Plan.measured`, `Plan.refusal`, `Plan.to_dict()` | The object model the issue asks for; `measured` is what `explain` shows after a run (`docs/ux-contract.md` P-20). |
 | `progress=`, `temp_dir=`, `out=`, `overwrite=`, `reveal=`, `strong=`, `method=`, `resolution=`, `objective=`, `iterations=`, `use_direction=`, `personalize=`, `damping=`, `tol=`, `max_iter=`, `max_edges=`, `self_loops=`, `duplicates=`, `communities=` of `g.map()`, `seed=`, `weight=` of `degrees` and `to_scipy` | Parameters the implementing issues describe without naming (#36, #47, #48, #57, #58, #63, #81, #85), and `overwrite=` for § 2.7. |
 | `InsufficientDisk`, `InvalidExpression`, `UnknownNode`, `Unsupported`, `OutputExists`, `CorruptFile`, `EverygraphError` and its attributes `message`, `why`, `arithmetic`, `ways_forward`, `changed`, `kept`, `machine_memory_bytes`, `to_dict()`, `Way` and its fields `command`, `python`, `note`, `needs_bytes`, `TruncatedWarning` | § 2.7 and § 2.5; the attributes and fields are the keys of the error document of `docs/ux-contract.md` § 6.1. |
 | `--window`, `--edges`, `--nodes`, `--avoid-hubs`, `--reveal`, `--deep`, `--no-weight`, `--directed`, `--undirected`, `--strong`, `--use-direction`, `--self-loops`, `--duplicates`, `--overwrite`, `--personalize`, `--precision` of `run pagerank` | Items 9, 16, 18 and 10. |

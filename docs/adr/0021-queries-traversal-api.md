@@ -3,6 +3,8 @@
 - **Status:** accepted, partly validated
 - **Decision:** D21 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (r6 T1): a bridge to an external engine
+  copies node ids to u64.
 
 ## Context
 
@@ -46,24 +48,28 @@ review, `docs/research/sota-review-2026-11.md` S13).
   and twitter-2010 the default costs 1.13–1.41× at p50 for bidirectional BFS and 2.5–4.2×
   (+0.02–0.11 µs per call, timer-free batch means) for neighbour lookups. The
   shared-machine figures above are 1.5–2.8× pessimistic. Point-query throughput at
-  16 threads on the default is measured only exploratory (the pull request of #90; lj and
-  orkut, loaded machine): neighbours 2.1–2.5× slower than raw on orkut without the decode
-  tier, 3-hop 1.0–1.2×; the idle-machine run is #337's.
+  16 threads on the default is measured only exploratory: the review of 2026-12 measured
+  neighbour throughput on compressed lists at 1.06× of raw on orkut and 0.98× on
+  twitter-sym (FINDINGS, row N1; ADR 0004). The idle-machine run is #337's.
 
 ## Consequences
 
 - #90 (point queries) and #91 (shortest paths) build the API; `limit` is the word for
   traversal budgets, "budget" is kept for memory (`design/DECISIONS.md`).
-- No query-language parsing before v0.1; #110 is in M9.
+- No query-language parsing before v0.1; #110 is in 0.x · Interfaces.
 - #83 lends the structure as Arrow `indptr`/`indices` arrays; #110 runs two short spikes
   (LadybugDB on Arrow CSR, Grafeo over `.eg`) and chooses one. Results through an external
   engine are outside D14, and the docs say so.
+- A bridge to LadybugDB copies the structure: it accepts Arrow CSR only with `UINT64`
+  ids (`ladybug/src/storage/table/arrow_rel_table.cpp`, r6 T1, code read), and
+  zero-copy is possible only from u32 targets (r5 T3). The copy is counted in the
+  budget like any holder: about 29 GB for Friendster (arithmetic). #110 states it.
 
 ## What would change our mind
 
-- #118 shows bidirectional BFS or neighbours on the default format more than 5× slower
-  than raw, so that #91's p50 < 2 ms on twitter-2010 needs a resident raw copy. (Not
-  triggered on 2026-11-25: 1.13–1.41× and 2.5–4.2×, single thread; see Evidence.)
+- Point queries on the default format stay slower than raw at the query level after
+  the flat-index tier and a leaner single-list decode (ADR 0004, #337), so that
+  traversal queries need a resident raw copy.
 - Feedback collected after release (#106) shows that most target users cannot express
   their questions with the traversal API.
 

@@ -254,12 +254,28 @@ results hold (kinds 11 to 13, "Parts of a result" below) are left out by their k
 a result never changes the identity it is keyed by. A kind added
 later that defines the graph is announced with a required feature bit (§ 10), so that a
 reader that does not know it refuses the file instead of computing an identity without
-it. For a segmented file (§ 13) the identity is BLAKE3 of
-the manifest's `(kind, name length, name, hash)` alone, since the manifest lists the
-hashes of every run's sections. A reader serves a stored result only for a graph with
-that identity: after an append the graph has a new identity, and results stored before
-it remain what they are, results as of the earlier graph, never served as results of
-the new one.
+it.
+
+**The identity of a segmented file is a chain over its batches** (§ 13; ADR 0028, S6).
+`id_0` is the identity of the base run, computed as above over the base's sections, and
+recorded in the manifest when the first segment is appended. After the append of batch
+`k`, the identity is `id_k = BLAKE3(id_{k−1} ‖ digest_k)`, the two values as 32 bytes
+each, where `digest_k` is the **batch digest**: BLAKE3, by the rule above, over the graph
+sections of batch `k`'s run as the append first wrote them. The manifest records each
+batch digest at the append; it is never recomputed. A merge or a compaction writes new
+runs but keeps the manifest's batch digests, so it never changes the identity: a file
+whose runs were all merged keeps its manifest, required bit 0 and `id_k`. `verify` checks
+a merged run byte for byte against the runs it replaced (ADR 0028, A3); that check, not
+the identity, protects stored results against a faulty merge. A result keyed by `id_j`,
+with `j < k`, is a result about a prefix of the current graph.
+
+A reader serves a stored result only for a graph with the identity in its key: after an
+append the graph has a new identity, and results stored before it remain what they are,
+results as of the earlier graph, never served as results of the new one.
+
+**Ids are never reused** (ADR 0003). A node or edge id names the same node or edge for
+the life of the file, through appends, merges and compaction; a node whose events were
+all retracted keeps its id. Every stored result is indexed by these ids.
 
 **Results.** A result on the whole graph (`docs/api-sketch.md` § 2.8) is a section of
 kind 10 named `results/<operation>/<key>`, with a provenance record of its own named
@@ -288,8 +304,19 @@ offset  size  field
 ```
 
 The values start 16 bytes into a section that starts at a multiple of 4096, so a memory
-map serves them aligned for their type. Floating-point values follow § 1: canonical NaN,
+map serves them aligned for their type. **Node ids in a result** are `u32` (value type 1)
+while the graph has fewer than 2^32 nodes, and `u64` (value type 2) otherwise; every
+reader of version 1 accepts both for a column of node ids, and returns them to the user
+as u64-capable ids (ADR 0003, ADR 0033). Floating-point values follow § 1: canonical NaN,
 no −0.0.
+
+**Results derived from results.** A result computed from other stored results (a layout
+from a hierarchy, a hierarchy from a community partition) lists them in its record's
+`inputs`, in the order the operation read them: `name` is the input result's section
+name, `bytes` its length, `modified` not known, `algorithm` `"blake3"`, and `digest` the
+input section's 32-byte hash. So a reader can walk the chain of a result, and a result
+whose inputs were replaced is found stale without recomputing it (rule R8 of
+`docs/research/review-2026-12/r9-dynamic/synthesis.md` § 3).
 
 **Parts of a result.** A result that needs more than one array (the levels of a
 community hierarchy, `eg-communities.md`) keeps the others as **parts**: sections named
@@ -531,6 +558,19 @@ from the TOC alone (`Container::reclaimable_bytes`).
   announced with a required feature bit.
   **Unknown codecs** make a section unreadable but not unverifiable (§ 5).
 
+**Open before the 1.0 freeze.** Two choices of this version are expensive to change once
+files are frozen, and are taken first (`plan/issues/f1-15-eg-identity-and-results.md`):
+
+- **The graph identity** of § 6 is a hash of encoded sections, so a codec change, a
+  re-encode of long lists or one added property column changes it, and every stored
+  result and every map's `source.graph` (`egmap.md` § 2.2) with it. The alternative is a
+  digest of the logical graph computed at build, with one digest per property column
+  named by the results that read it.
+- **The results' encoding** of § 6 (EGRES: four value types, no column descriptor, no
+  null rule) sits beside the Arrow-compatible columns of kinds 7–9 (`eg-columns.md`).
+  The alternative is to store results as such columns, with a descriptor and a null
+  rule.
+
 ## 11. Memory maps and concurrent use
 
 A writer only ever writes the header block of step 3 and bytes at or after the
@@ -617,6 +657,11 @@ so a crash leaves no stale lock.
   is the share mode of the writer's open (no other handle may write), not
   `File::try_lock`: that is `LockFileEx`, a mandatory lock, under which readers in
   other processes could not read the file either.
+- **The identity of a segmented file is a chain over its batches** (§ 6), not a hash of
+  its current runs. Merging is a physical change; it keeps every result's bits (ADR 0028,
+  S4), so it must keep the identity those results are keyed by. Iceberg and Delta make
+  the same choice: a compaction is marked as not changing data, and data sequence
+  numbers survive rewrites.
 - **Segments are reserved now, built later** (§ 13): required bit 0, the `seg/` names,
   kind 6 and the graph identity cost nothing in an unsegmented file, and let
   appends (m9-04) arrive without a new major version
@@ -635,7 +680,14 @@ is the union of the events of all runs; a pair's aggregates are computed over it
 events in every run. Appending writes one segment and commits; merging writes a merged
 run and commits a TOC without the runs it replaces; `compact` reclaims their bytes.
 
+The manifest also records `id_0` and, per batch, its **batch digest** (§ 6, "Graph
+identity"), written once at the append and copied unchanged by every merge and compaction.
+An edge id is assigned once: the edge id of an event is its run's first edge id plus its
+position in the batch's input order; merges and compaction copy it, and a retracted event
+leaves a gap (ADR 0028, S7; `eg-columns.md` § 6).
+
 What 1.0 fixes of this, and nothing more: a file with segments sets required bit 0
 (§ 10), names its segments' sections `seg/NNNNNNNN/…` (§ 4), stores the manifest as
-kind 6, and gives results the graph identity of § 6. The manifest's byte layout, the
+kind 6, records a batch digest per batch, and gives results the chained graph identity
+of § 6. The manifest's byte layout, the
 merge policy and the reading rules are specified with the issue that builds segments.

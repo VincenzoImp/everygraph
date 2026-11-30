@@ -51,8 +51,7 @@ More states: [first open](https://github.com/VincenzoImp/everygraph/blob/design-
 [share](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/s-21-viewer-16-share-dialog.webp?raw=true) ·
 [about this map](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/s-21-viewer-17-about-this-map.webp?raw=true) ·
 [compact](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/s-21-viewer-18-compact.webp?raw=true) ·
-[narrow window](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/s-21-viewer-19-narrow-1024x700.webp?raw=true) ·
-[one colour per region](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/s-21-viewer-20-region-colours-one-per-region.webp?raw=true)
+[narrow window](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/s-21-viewer-19-narrow-1024x700.webp?raw=true)
 
 ## Foundations
 
@@ -99,9 +98,9 @@ Also: [inputs](https://github.com/VincenzoImp/everygraph/blob/design-previews-ar
 
 ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/g-data-01-s1.webp?raw=true)
 
-**How regions are coloured** — the one open question with real consequences
-
-![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/g-data-02-s2.webp?raw=true)
+**How regions are coloured** — a hue family per top-level region, measured for every
+pair of regions that touch ([`data.html`](data.html) § 2; `design/DECISIONS.md`, "Region
+colours: a hue family per top-level region"). It has no screenshot; open the page.
 
 **Anatomy of the map**
 
@@ -188,7 +187,7 @@ round 2").
 
 - The first data palette I picked by eye failed measurement and was replaced by a measured one.
 - Contrast of text and control borders was adjusted until it passed; borders are a little heavier for it.
-- Regions on the map use five colours, reused where regions do not touch.
+- Each top-level region has a hue family; nine hues are reused only by regions that do not touch.
 - Numbers in monospace, units and column headers in the text face; no ligatures in code.
 - In the terminal, the suggested next command is bold rather than blue; lines fit 80 columns.
 - "Budget" means memory only; traversal limits are called `limit`.

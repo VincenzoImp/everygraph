@@ -1,18 +1,23 @@
 ---
 title: Showcase map 2: the OpenAlex citation graph
-milestone: M8 · CLI, docs and v0.1 launch
+milestone: 0.2 · Queries and the live map
 labels: type:feature, area:launch, P1, risk:medium, size:L
 ---
-**Why.** "A map of science" at full scale — roughly 250 M works and on the order of 2 B citations in OpenAlex — is a billion-edge demonstration on open data (CC0) that no free tool renders today, and it speaks to the scientometrics community, which lacks an open tool at that scale.
+**Goal.** A map of science at full scale on open data: a billion-edge citation graph, directed, with years, built on one machine under a budget.
 
-**Scope**
-- [ ] Ingest from the OpenAlex snapshot (work ids, referenced works, year, field) — directed, with year as a temporal property
-- [ ] Communities on the symmetrized graph; region labels from fields/concepts; colour by field; time slider by publication year if {{#m5-13-attribute-overlays}} is ready
-- [ ] Build under a 16 GiB budget and report every stage — this is the public version of {{#m1-01-e2e-tracer}}
-- [ ] Static hosting of a multi-GB map file with range requests; cost estimate for bandwidth
-- [ ] Write-up with method, limits and how to reproduce
+**Context**
+- OpenAlex has about 250 M works and about 2 B citations (estimate from its documentation), under CC0. No free tool renders it as a map; scientometrics lacks an open tool at that scale.
+- Citation graphs are a family of the validation matrix (DAG-like, directed; REPORT § 8.1); this showcase is its largest real case.
+- 0.2 adds the time slider and overlays ({{#m5-13-attribute-overlays}}), which this map uses for publication years.
 
-**Acceptance**
-- Published map with search by DOI/title; build log showing no stage exceeded the budget
+**Design**
+- A script: the OpenAlex snapshot (work ids, referenced works, year, field) → a directed `.eg` with the year as a time column → communities on the symmetrized graph → map with region labels from fields, colour by field, time slider by year.
+- Every phase under one budget smaller than the in-memory need, stated in the write-up.
+- Static hosting of a multi-GB map with range requests; the bandwidth cost estimated from the hosting price list (labelled estimate).
 
-**Depends on** {{#m8-01-cli}}, {{#m4-04-ooc-leiden}}, {{#m5-04-search-index}}
+**Acceptance criteria**
+- [ ] The script rebuilds the map; the build log shows the budget and each phase's peak under it.
+- [ ] The published map searches by DOI and title (scripted check).
+- [ ] A write-up with method, limits and how to reproduce.
+
+**Depends on** {{#m8-04-showcase-wikipedia}}, {{#m4-04-ooc-leiden}}, {{#m5-13-attribute-overlays}}, {{#m8-08-release}}

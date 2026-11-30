@@ -23,7 +23,7 @@ of six tile types, can they form an n × n grid with matching sides?
 **Results.** A characterization of compatible multiplicities for sets of at most three
 tile types (Table 1).
 
-**Takeaways for Everygraph.** None. The earlier review flagged it (sota-coverage.md) for
+**Takeaways for Everygraph.** None. The coverage audit of 2026-11-25 flagged it for
 its name only; it has nothing to do with map tiles, so it does not touch the novelty
 claims of sota-maps § 5. The gap is closed.
 

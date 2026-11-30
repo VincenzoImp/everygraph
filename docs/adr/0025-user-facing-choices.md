@@ -15,7 +15,7 @@ accident.
 
 User-facing choices are fixed in `design/DECISIONS.md`: API shape and names, CLI
 messages, graph-semantics defaults, map style (bubbles on a dark canvas, links for the
-selection only, five reused region colours, artefact regions drawn as such). A choice is
+selection only, a hue family per top-level region, artefact regions drawn as such). A choice is
 changed by adding a row there, not by building something different.
 
 ## Evidence

@@ -8,8 +8,10 @@ usage: python3 docs/tools/check_api_sketch.py [FILE]   (from the repository root
     and a line naming its issues;
   * the Python blocks parse, and the JSON blocks parse;
   * every issue number cited exists in plan/published.json;
-  * in the table "story -> milestone", every issue sits under the milestone
-    its file declares, and every story has at least one issue in M2-M7;
+  * in the table "story -> milestone", whose columns are milestones of
+    plan/milestones.json (the part of the title before " · "), every issue
+    (#N, or an issue file's name in backticks) sits under the milestone its
+    file declares, and every story has at least one issue;
   * every function, method and attribute of the stubs in section 3 is named
     in the tables of section 6 by its qualified name (`g.top(`,
     `Table.top(`, `c.of(`, `Hierarchy.of(`), every exception class by its
@@ -104,13 +106,17 @@ def stub_items(stubs):
 def main(doc):
     text = open(doc, encoding="utf-8").read()
     published = json.load(open("plan/published.json"))
-    milestone = {}
+    short = {m["title"]: m["title"].split(" · ")[0]
+             for m in json.load(open("plan/milestones.json"))}
+    milestone, by_slug = {}, {}
     for path in glob.glob("plan/issues/*.md"):
         key = path.split("/")[-1][:-3]
-        m = re.search(r"^milestone: (M\d)", open(path, encoding="utf-8").read(),
+        m = re.search(r"^milestone: (.+?)\s*$", open(path, encoding="utf-8").read(),
                       re.M)
-        if key in published and m:
-            milestone[published[key]] = m.group(1)
+        if m:
+            by_slug[key] = short.get(m.group(1))
+            if key in published:
+                milestone[published[key]] = by_slug[key]
     problems = []
 
     stories = re.split(r"^### Story ", section(
@@ -143,18 +149,27 @@ def main(doc):
     if unknown:
         problems.append(f"issues cited but not in the plan: {unknown}")
 
-    table = text[text.index("| Story | M2 | M3 | M4 | M5 | M6 | M7 |"):]
+    table = text[text.index("\n| Story | ") + 1:]
     table = table[:table.index("\n\n")]
+    columns = [c.strip() for c in table.split("\n")[0].split("|")[2:-1]]
+    for column in columns:
+        if column not in short.values():
+            problems.append(f"story table: column {column!r} is not a milestone")
     rows = table.split("\n")[2:]
     for row in rows:
         cells = [c.strip() for c in row.split("|")[1:-1]]
         found = 0
-        for column, cell in zip(("M2", "M3", "M4", "M5", "M6", "M7"), cells[1:]):
-            for n in re.findall(r"#(\d+)", cell):
+        for column, cell in zip(columns, cells[1:]):
+            refs = [(f"#{n}", milestone.get(int(n))) for n in re.findall(r"#(\d+)", cell)]
+            for slug in re.findall(r"`([a-z0-9-]+)`", cell):
+                if slug not in by_slug:
+                    problems.append(f"story {cells[0]!r}: no issue file {slug}")
+                refs.append((slug, by_slug.get(slug)))
+            for name, actual in refs:
                 found += 1
-                if milestone.get(int(n)) != column:
-                    problems.append(f"story {cells[0]!r}: #{n} is in "
-                                    f"{milestone.get(int(n))}, not {column}")
+                if actual != column:
+                    problems.append(f"story {cells[0]!r}: {name} is in "
+                                    f"{actual}, not {column}")
         if not found:
             problems.append(f"story {cells[0]!r} maps to no issue")
 

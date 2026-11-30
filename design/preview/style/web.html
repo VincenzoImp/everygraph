@@ -465,7 +465,7 @@ body.only main { display: none; }
       <figcaption class="mapcap">
         <span class="what"><b>transfers.eg</b> · <span class="num">212,418,907</span> addresses · <span class="num">1,830,397,917</span> transfers · <span class="num">83</span> regions at this level: the <span class="num">74</span> largest communities and <span class="num">9</span> groups holding the other <span class="num">31,886</span></span>
         <span class="hint">Drag to move · scroll to zoom · click a region for its numbers</span>
-        <span class="how">Each circle is a community of addresses; area is proportional to the number of addresses. Dashed circles are subdivisions made for readability; hatched circles stand for many small communities. Position keeps strongly connected regions close and has no other meaning. Links are not drawn. Invented data, drawn for this preview.</span>
+        <span class="how">Each circle is a community of addresses; area is proportional to the number of addresses. Dashed circles are subdivisions made for readability; hatched circles stand for many small communities. Between top-level regions position means nothing; inside a region, sub-regions that exchange more tend to sit closer. Links are not drawn. Invented data, drawn for this preview.</span>
       </figcaption>
     </figure>
 
@@ -502,7 +502,7 @@ m.export("shared.egmap", reveal="summary")  # to share: no node ids</pre></div>
         <div>
           <div class="overline">What happens</div>
           <ol class="steps" style="margin-top: var(--space-3)">
-            <li><div><b>It says what it is about to do.</b><span>What it read, the plan and the estimate are printed before anything long runs.</span></div></li>
+            <li><div><b>It says what it is about to do.</b><span>What it read, the plan and what it needs are printed before anything long runs.</span></div></li>
             <li><div><b>The file is read once.</b><span>The prepared graph is written next to the input as <code>transfers.eg</code>; opening that later does not repeat the work.</span></div></li>
             <li><div><b>Analyses return tables.</b><span>Each result is an Arrow table with your own identifiers. Polars, pandas and DuckDB read it without copying.</span></div></li>
             <li><div><b>The map is a file.</b><span>No server: put <code>transfers.egmap</code> on any static host, or open it on your own computer.</span></div></li>
@@ -581,14 +581,15 @@ m.export("shared.egmap", reveal="summary")  # to share: no node ids</pre></div>
 g = eg.open("transfers.eg")
 c = g.communities(memory="6GB")     # this call may use up to 6 GB</pre></div>
       <div class="code"><div class="code-h"><span>Shell</span><button class="btn sm" data-copy>Copy</button></div><pre data-lang="sh">$ everygraph run communities transfers.eg --memory 6GB</pre></div>
-      <p>When you do not set one, the default is half of the memory that is free when the job starts. <code>everygraph doctor</code> suggests a budget for the machine it runs on. Sizes are decimal: <span class="num">1</span>&#8239;GB is <span class="num">10⁹</span> bytes, as disks show it.</p>
+      <p>When you do not set one, the default is the smaller of a share of the memory this process may use (the container's limit when there is one, otherwise the computer's memory) and the memory available when the run starts, less a reserve for memory the engine does not count. One budget covers the whole process: every graph and every call share it; <code>eg.config(memory=)</code> sets it, and <code>memory=</code> on a call limits that call inside it. <code>everygraph doctor</code> shows the default on the machine it runs on. Sizes are decimal: <span class="num">1</span>&#8239;GB is <span class="num">10⁹</span> bytes, as disks show it.</p>
 
       <h2 id="planner">What the planner decides</h2>
-      <p>Given the graph and the budget, the planner settles three things before the first byte is read:</p>
+      <p>Given the graph and the budget, the planner settles four things before the first byte is read, and revisits the last one after the first pass:</p>
       <ol>
         <li><b>Where the work happens.</b> A graph that fits in the budget is built in memory. A larger one is built on disk, in parts.</li>
         <li><b>What must stay in memory.</b> Edges can stay on disk. What an analysis remembers for every node cannot, and that sets the smallest budget that works.</li>
         <li><b>How much scratch space it needs</b>, and where it will be written.</li>
+        <li><b>How the edges are read:</b> directly from disk where the system allows it. After the first pass the engine knows the read rate it measured, and may keep the most re-read part of the edges in memory if budget is left. The result is the same either way.</li>
       </ol>
       <p>For <code>transfers.eg</code>, with <span class="num">212,418,907</span> nodes:</p>
       <table class="t">
@@ -610,10 +611,10 @@ c = g.communities(memory="6GB")     # this call may use up to 6 GB</pre></div>
   <span class="dim">edges</span>     directed · duplicates kept as events · self-loops dropped
   <span class="dim">columns</span>   value → weight · block_time → time · ignored: gas, nonce, input
 
-  <span class="dim">machine</span>   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  <span class="dim">budget</span>    8.0 GB memory (default: half of free RAM)
+  <span class="dim">machine</span>   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  <span class="dim">budget</span>    8.0 GB memory (default)
   <span class="dim">plan</span>      build on disk — the graph is 4.6× the memory budget
-  <span class="dim">estimate</span>  3 min 40 s · peak 5.9 GB · 61 GB scratch · result 9.3 GB
+  <span class="dim">needs</span>     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
   <span class="dim">phases</span>    reading → identifiers → building → checking
   <span class="dim">result</span>    transfers.eg, beside the input
@@ -623,7 +624,8 @@ Dry run: nothing was written.
       <ul>
         <li><b>budget</b> is the limit in force and the rule that chose it.</li>
         <li><b>plan</b> says where the work happens, and why.</li>
-        <li><b>estimate</b> gives the expected time, the peak memory, the scratch space and the size of the result. The peak is always below the budget; if it could not be, there would be no plan.</li>
+        <li><b>needs</b> gives the peak memory, the scratch space and the size of the result. The peak is always below the budget; if it could not be, there would be no plan.</li>
+        <li><b>No time is predicted.</b> Time is shown as it is measured: the time each phase took and the time left in the running one, and after a run, the read rate in <code>g.explain()</code>.</li>
       </ul>
       <figure class="fig">
         <svg class="bud" viewBox="0 0 720 236" role="img" aria-label="Two bars comparing the memory a step needs with its budget">
@@ -663,9 +665,9 @@ Nothing was changed.</pre></div>
       <dl>
         <dt>Memory budget</dt><dd>The most memory a job may hold at once. <code>memory="8GB"</code> in Python, <code>--memory 8GB</code> on the command line.</dd>
         <dt>Per-node state</dt><dd>What an analysis remembers for every node while it runs. It stays in memory, so it sets the smallest budget that works.</dd>
-        <dt>Scratch space</dt><dd>Temporary files written while building on disk. The estimate says how much and where.</dd>
+        <dt>Scratch space</dt><dd>Temporary files written while building on disk. The plan says how much and where.</dd>
         <dt>Plan</dt><dd>What the engine will do: in memory or on disk, and why.</dd>
-        <dt>Estimate</dt><dd>Expected time, peak memory, scratch space and size of the result, printed with the plan.</dd>
+        <dt>Needs</dt><dd>Peak memory, scratch space and size of the result, printed with the plan. Never a time.</dd>
       </dl>
 
       <h2 id="stop">Stopping a job</h2>
@@ -791,12 +793,12 @@ g.subgraph(c[0]).pagerank()    # any analysis inside one community</pre></div>
       <h3>Added</h3>
       <ul>
         <li><code>m.export("transfers.egmap")</code> can write a summary-only map: regions and counts, no individual node ids.</li>
-        <li><code>everygraph doctor</code> now suggests a memory budget for the machine it runs on.</li>
-        <li><code>eg.read(…, dry_run=True)</code> prints the plan and the estimate without running.</li>
+        <li><code>everygraph doctor</code> now shows the default memory budget on the machine it runs on.</li>
+        <li><code>eg.read(…, dry_run=True)</code> prints the plan and what it needs without running.</li>
       </ul>
       <h3>Changed <span class="tag err">Breaking</span></h3>
       <ul>
-        <li>The default memory budget is now half of free RAM. It was a fifth. To keep the old behaviour, set the budget yourself:
+        <li>The default memory budget is now the smaller of a share of the memory the process may use (the container's limit when there is one) and the memory available when the run starts. It was half of free RAM. To keep the old behaviour, set the budget yourself:
           <div class="code"><div class="code-h"><span>Shell</span><button class="btn sm" data-copy>Copy</button></div><pre data-lang="sh">$ everygraph ingest transfers.parquet --memory 8GB</pre></div></li>
       </ul>
       <h3>Fixed</h3>
@@ -830,7 +832,7 @@ g.subgraph(c[0]).pagerank()    # any analysis inside one community</pre></div>
 <script>/*EGMAP-BEGIN*/
 /* egMap — a deterministic stand-in for the Everygraph map, for the style preview only.
    It draws the invented transactions graph (212,418,907 addresses in 31,960 communities) as nested
-   bubbles following SPEC.md "The map": 1.5 px outline in the data colour with a light tint, solid =
+   bubbles following SPEC.md "The map": outlines of 2, 1.5 and 1 px by rank in the colour of the top-level region, with a light tint, solid =
    found community, dashed = subdivision made for readability, hatched = many small communities shown
    as one; labels with a halo; selection = double ring in the ink colour, the rest at 60%.
    Usage: var info = egMap(svgElement, { w, h, zoom, focus, select, links, labels, detail, print, fs });
@@ -848,11 +850,11 @@ function egMap(svg, o) {
   function R(r) { return +(r * s).toFixed(1); }
   function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   var sel = o.select, out = [], lab = [];
-  var sw = o.print ? (o.stroke || 1) : 1.5;
+  var sw = o.print ? (o.stroke || 1) : 2, sw2 = o.print ? sw * 0.67 : 1.5, sw3 = o.print ? sw * 0.5 : 1;   /* the stroke hierarchy: top-level regions and the selection 2 px, below 1.5 px, the third level 1 px */
   out.push('<style>' +
     '.' + uid + ' .r{fill:var(--c);fill-opacity:' + (o.print ? 0.08 : 0.11) + ';stroke:var(--c);stroke-width:' + sw + 'px}' +
-    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + (sw * 0.67).toFixed(2) + 'px}' +
-    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + (sw * 0.5).toFixed(2) + 'px}' +
+    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + sw2.toFixed(2) + 'px}' +
+    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + sw3.toFixed(2) + 'px}' +
     '.' + uid + ' .dash{stroke-dasharray:' + (o.print ? '3 2' : '4 3') + '}' +
     '.' + uid + ' .agg{fill:url(#' + uid + 'h);fill-opacity:1}' +
     '.' + uid + ' .dimmed{opacity:0.6}' +
@@ -961,7 +963,7 @@ egMap.layout = function (seed, aspect) {
     }
     placed.push(g);
   });
-  /* colours d1…d9, chosen so that neighbours differ; d10 (neutral) is kept for the hatched groups */
+  /* a hue per top-level region: d1…d9, reused only away from its neighbours; d10 (neutral) for the hatched groups; sub-regions keep the hue */
   var use = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   order.forEach(function (g) {
     if (g.kind === 'aggregate') { g.c = 10; return; }

@@ -22,5 +22,5 @@ Where to look first, and what was hardest to get right.
 
 State graph, threads, memory limit, precision, storage format, warm/cold, and whether the
 machine was idle. Link the result files. Numbers are exploratory unless they come from an
-official run; a speed target missed in exploratory runs moves to the milestone's
-performance-pass issue (CLAUDE.md § 6).
+official run. There are no numeric targets: a gap to the best known implementation is
+recorded with its cause in an issue (CLAUDE.md § 3).

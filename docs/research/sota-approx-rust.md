@@ -1,8 +1,7 @@
 # State of the art: approximation under a budget, and Rust parallel practice
 
-Second wave, area **approx-rust**. Part A covers topic 5 of `docs/research/sota-coverage.md`
-§ (c), approximation and sketching under a memory budget. Part B covers topic 9, Rust
-parallel practice.
+Literature review, area **approx-rust**. Part A covers approximation and sketching under a
+memory budget. Part B covers Rust parallel practice.
 
 This report builds on two earlier ones and does not repeat them:
 - `docs/research/memory-bounded-algorithms.md` § F, which recommended HyperBall, RK and KADABRA-later;

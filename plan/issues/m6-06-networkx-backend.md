@@ -1,31 +1,35 @@
 ---
-title: NetworkX backend package
-milestone: M9 · After v0.1
+title: NetworkX backend package with a lazy graph subclass
+milestone: 0.x · Interfaces
 labels: type:feature, area:python, P2, risk:medium, size:L, lab-evidence
 ---
-**Why.** NetworkX dispatches to third-party backends; the only thriving one is GPU-only (nx-cugraph, 134 of 797 dispatchable functions). A CPU backend that runs anywhere is an unclaimed adoption channel — with an honest caveat the lab measured: on an existing `nx.Graph`, conversion dominates (lj: 23.4 s to convert; PageRank 2.0× including conversion, 29–38× on the cached graph; components 0.92× including conversion).
+**Goal.** NetworkX users keep their call sites and get Everygraph's kernels where we implement the call, with NetworkX's exact semantics and exceptions, and a correct (slower) path where we do not.
 
-**Scope**
-- [ ] Separate package (`nx-everygraph`) registered through the `networkx.backends` entry points; conversion cache; correct fallback
-- [ ] Native graph objects (`read_edgelist`, `from_pandas_edgelist` equivalents) so users keep NetworkX call sites and skip conversion
-- [ ] First 60 functions by usage: centralities, components, shortest paths/BFS, clustering/triangles/k-core, community (Louvain, Leiden, label propagation), degree functions, the conversion utilities the backend test-suite needs
-- [ ] Reproduce NetworkX semantics exactly, including the traps found in the lab: PageRank `tol` compared with `N·tol` (stops after one iteration above 2 M nodes), default `weight="weight"`, arbitrary hashable labels (`1 == 1.0 == True`), insertion order of results, generator/set/dict return types
-- [ ] Run NetworkX's backend test-suite in CI (lab: 59/59 with fallback, but only 18 calls actually ran in the backend)
-- [ ] Degenerate graphs and exception parity (added 2026-11-25, `docs/research/README.md` T5; `docs/research/sota-testing.md` challenge 9). NetworkX's own suite does not cover degenerate inputs: 18 of the 25 NetworkX bugs Graph-cutting found (SIGMOD'25) are on graphs with no edges, one node, one edge, fewer than 3 nodes or a looped single node (the report's count of the artifact's `found-bugs/overall.csv`; e.g. a `ZeroDivisionError` in `current_flow_betweenness_centrality` on a one-node graph). Every dispatched function runs on the oracle's degenerate graphs and on the bounded-exhaustive tiny graphs through NetworkX's implementation and through the backend; results **and exception types** are compared — a drop-in raises what NetworkX raises
-- [ ] The metamorphic relations R1–R4 of {{#m3-16-metamorphic-oracle}} applied through the public `nx.*` API, so one relation covers many functions
-- [ ] A rule in `oracle/SEMANTICS.md` for NetworkX's own bugs: follow the fixed upstream behaviour, name the version, keep a test
-- [ ] Documentation that states plainly where the speed-up comes from
+**Context**
+- NetworkX dispatches to third-party backends. nx-cugraph, the only large one, is GPU-only and deprecated after RAPIDS 26.12, so the slot is open (r12 § 2.2).
+- Since NetworkX 3.6, readers and `nx.Graph(...)` can return a backend graph. But a backend graph passed to a function the backend lacks raises by default, and with `fallback_to_nx` it is converted back into Python dicts: the conversion moves, it does not vanish (`networkx-dispatch-2026`). That fallback is a silent break of the budget (r12 § 4).
+- nx-cugraph's answer: a graph class that subclasses `nx.Graph` and builds the dicts only when Python code touches them (`nxcugraph-2026`). Unimplemented functions then work, paying the conversion only on that path.
+- Code written against a portable interface ran 12–25× slower than code using one library's internals (`meurer-2023-arrayapi` Fig. 2d): a backend is fast only where it implements the call, so real scripts must be measured ({{#m1-19-networkx-dispatch}}, r12 T1).
+- Lab (`lab/f2-python`, lj, shared machine): on an existing `nx.Graph`, conversion dominates (23.4 s to convert; PageRank 2.0× faster including conversion); NetworkX's own backend suite passed 59/59 with fallback, but only 18 calls ran in the backend.
+- NetworkX 3.7 has a native Leiden and a `describe()` profile; a backend must raise NetworkX's exceptions (`PowerIterationFailedConvergence`, `NetworkXNoPath`) where Everygraph returns flagged results (r12 § 2.2).
+- Degenerate graphs: 18 of the 25 NetworkX bugs Graph-cutting found (SIGMOD'25) are on graphs with no edges, one node, one edge, fewer than 3 nodes or a looped single node.
 
-**Acceptance**
-- NetworkX backend tests pass for the covered functions without fallback
-- On every degenerate graph of the oracle, each covered function returns NetworkX's result or raises NetworkX's exception type
-- On a natively loaded lj: PageRank ≥ 25× and components ≥ 20× faster than NetworkX, loading excluded; with loading included, report the ratio (lab: 9.0× and 5.9×)
-- No claim of "N× faster NetworkX" without the conversion caveat next to it
+**Design**
+- Production practice: nx-cugraph's lazy compat graph class and its dispatch entry points.
+- A separate package, `nx-everygraph`, registered through the `networkx.backends` entry points.
+- A graph class that subclasses `nx.Graph` (and `DiGraph`, `MultiGraph`) over an Everygraph graph. It builds NetworkX's dicts only when Python code touches them, and before it does, applies the size guard of story 7 and warns.
+- Dispatched readers and constructors return this class, so scripts that load through NetworkX skip the conversion.
+- The first functions are chosen by recorded use in downstream test suites (the array-API consortium's method, r12 T2), up to about 60: the list and its counts are committed with the package.
+- NetworkX semantics exactly, including the lab's traps: PageRank's `tol` compared with `N·tol`, default `weight="weight"`, hashable labels (`1 == 1.0 == True`), insertion order of results, return types. NetworkX's exceptions, mapped from our flags.
+- A rule in `oracle/SEMANTICS.md` for NetworkX's own bugs: follow the fixed upstream behaviour, name the version, keep a test.
 
-**Timing under review (2026-11-25).** Since NetworkX 3.5/3.6, dispatchable readers and constructors can return a backend graph, which may remove the conversion for scripts that load through them. That is the case ADR 0020 named as a reason to change its mind. {{#m1-19-networkx-dispatch}} measures it; if it fires, this issue's milestone is re-decided by ADR (`docs/research/sota-ingest-query.md` C3).
+**Acceptance criteria**
+- [ ] NetworkX's backend test suite passes for the covered functions, and a counter shows each covered call ran in the backend.
+- [ ] On every degenerate graph of the oracle, each covered function returns NetworkX's result or raises NetworkX's exception type (test).
+- [ ] The metamorphic relations of {{#m3-16-metamorphic-oracle}} run through the public `nx.*` API for the covered functions.
+- [ ] A script with one unimplemented call runs correctly; the reification shows in a warning and in the measured peak (test from {{#m1-19-networkx-dispatch}}'s scripts).
+- [ ] A like-for-like comparison with NetworkX and, where it runs, nx-cugraph's CPU fallback: loading included and excluded, same graph and thread count, recorded in the docs with the conversion caveat next to every ratio.
 
-**Estimate from the lab.** 2–3 engineer-months for ~60 functions; ongoing cost tracking NetworkX releases.
+**Depends on** {{#m1-19-networkx-dispatch}}, {{#f5-01-python-core}}, {{#m8-08-release}}
 
-**Depends on** {{#m6-01-python-api}}
-
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Deferred to after 0.1 by the approved choice D5 in `design/preview/choices.md`; it stays a separate optional package and is never advertised without the conversion caveat.
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** After 0.1 by the approved choice D5 in `design/preview/choices.md`; a separate optional package, never advertised without the conversion caveat. ADR 0020 as amended for the lazy subclass.

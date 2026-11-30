@@ -1,7 +1,6 @@
 # State of the art: testing a graph engine (oracles, fuzzing, crash consistency, budgets)
 
-Second-wave review W2 (`docs/research/sota-coverage.md` § (c) topic 2, § (d) W2), 2026-11-25,
-Opus. Scope: differential and metamorphic testing of graph kernels and of the NetworkX backend;
+Literature review, 2026-11-25, Opus. Scope: differential and metamorphic testing of graph kernels and of the NetworkX backend;
 property-based graph generation; structure-aware fuzzing of the readers, the `.eg` container,
 the adjacency and tile decoders; decompression bombs; crash consistency of append-and-commit
 files; fault injection (ENOSPC, EIO, memory limits) for the no-OOM promise; mutation testing;

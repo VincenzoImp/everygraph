@@ -3,6 +3,8 @@
 - **Status:** accepted
 - **Decision:** D19 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (r12 T3, PEP 803): two stable-ABI wheels
+  per platform.
 
 ## Context
 
@@ -32,7 +34,11 @@ From the Python experiment (FINDINGS § F2; shared machine; lj):
 
 - Every per-node operation has a bulk form; per-call methods exist for convenience only.
 - #81 builds the API, #82 the wheels, #83 the Arrow interop.
-- Free-threaded builds are an extra wheel per version when they are supported.
+- Two stable-ABI wheels per platform: `cp310-abi3` for the GIL builds of CPython 3.10
+  and later, and `cp315-abi3.abi3t` for the free-threaded builds (PEP 803). No wheel per
+  CPython version. A free-threaded test job runs in CI (r12 T3, read in full).
+- The Python methods, their options and their help are derived from the operation
+  registry (ADR 0032), not written per operation.
 
 ## What would change our mind
 

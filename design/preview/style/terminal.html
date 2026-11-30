@@ -50,6 +50,8 @@
 .sw { background: var(--term-bg); color: var(--term-ink); font-family: var(--font-mono); white-space: nowrap; }
 table.t td.sw { border-bottom-color: transparent; }
 .sw .ratio { color: var(--term-dim); margin-left: var(--space-3); font-size: var(--text-xs); }
+#nextstep .ratio { display: block; margin: 2px 0 0; }
+@media (max-width: 1000px) { table.t.ansi { display: block; overflow-x: auto; } }
 table.t tr:hover td.sw { background: var(--term-bg); }
 .ansi td, .ansi th { font-size: var(--text-sm); }
 .ansi td:first-child, .ansi td:nth-child(2), .ansi td:nth-child(3) { white-space: nowrap; }
@@ -102,7 +104,7 @@ table.t td.mono { font-family: var(--font-mono); font-size: var(--text-sm); whit
         <tbody>
           <tr><td>Colour and Unicode</td><td>The output is a terminal, it accepts UTF-8 and colour has not been turned off.</td><td>Nothing: this is the full form.</td></tr>
           <tr><td>No colour</td><td>The <code>NO_COLOR</code> environment variable is set, or the terminal reports that it has no colour.</td><td>Colour, bold and dim are removed. Symbols and words carry the status.</td></tr>
-          <tr><td>ASCII only</td><td>The terminal's encoding is not UTF-8.</td><td>Every symbol is replaced as in the <a href="#symbols">table of fallbacks</a>. Colour is decided separately.</td></tr>
+          <tr><td>ASCII only</td><td>The terminal's encoding is not UTF-8, or <code>TERM=dumb</code>, or <code>--progress=plain</code> is given: a screen reader speaks <code>✓ ✗ · → … —</code> as noise.</td><td>Every symbol is replaced as in the <a href="#symbols">table of fallbacks</a>. Colour is decided separately.</td></tr>
           <tr><td>Piped</td><td>The output is not a terminal: a pipe, a file, a job log.</td><td>ASCII, no colour, no bars; tables become tab-separated. See <a href="#scripts">For scripts</a>.</td></tr>
         </tbody>
       </table>
@@ -175,7 +177,7 @@ table.t td.mono { font-family: var(--font-mono); font-size: var(--text-sm); whit
         <dt>1</dt><dd><b>Indent, 2 columns.</b> Phases belong to the command above them.</dd>
         <dt>2</dt><dd><b>Phase name, 13 columns.</b> One lowercase word, left-aligned: the longest name plus two.</dd>
         <dt>3</dt><dd><b>Bar, 16 cells.</b> A cell fills when its sixteenth is complete. Whole blocks only — no partial blocks, brackets, spinners or colour. With 20 cells the longest line of <code>map</code> would be 82 columns.</dd>
-        <dt>4</dt><dd><b>Detail, up to 32 columns.</b> While running: percent, rate, time left. When finished: the exact count of what was made.</dd>
+        <dt>4</dt><dd><b>Detail, up to 32 columns.</b> While running: percent, rate, time left in this phase (never a time for later phases). When finished: the exact count of what was made.</dd>
         <dt>5</dt><dd><b>Elapsed time, right-aligned to column 78.</b> Units are written out on every line.</dd>
       </dl>
       <div class="cols2" style="margin-top:var(--space-5)">
@@ -339,10 +341,10 @@ table.t td.mono { font-family: var(--font-mono); font-size: var(--text-sm); whit
   <d>edges</d>     directed · duplicates kept as events · 4,201 self-loops dropped
   <d>columns</d>   value → weight · block_time → time · ignored: gas, nonce, input
 
-  <d>machine</d>   16 cores · 61 GB RAM (44 GB free) · NVMe, 1.4 TB free
-  <d>budget</d>    8.0 GB memory (default: a fifth of free RAM, at least 2 GB)
+  <d>machine</d>   16 cores · 61 GB RAM (44 GB free) · 1.4 TB free on disk
+  <d>budget</d>    8.0 GB memory (default)
   <d>plan</d>      build on disk — the graph is 4.6× the memory budget
-  <d>estimate</d>  3 min 40 s · peak 5.9 GB · 61 GB scratch in /tmp · result 9.3 GB
+  <d>needs</d>     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
 @phase done|reading|1,830,402,118 rows|1 min 41 s
 @phase done|identifiers|212,418,907 addresses|38 s
@@ -362,10 +364,10 @@ table.t td.mono { font-family: var(--font-mono); font-size: var(--text-sm); whit
   <d>edges</d>     directed · duplicates kept as events · 4,201 self-loops dropped
   <d>columns</d>   value → weight · block_time → time · ignored: gas, nonce, input
 
-  <d>machine</d>   16 cores · 61 GB RAM (44 GB free) · NVMe, 1.4 TB free
-  <d>budget</d>    8.0 GB memory (default: a fifth of free RAM, at least 2 GB)
+  <d>machine</d>   16 cores · 61 GB RAM (44 GB free) · 1.4 TB free on disk
+  <d>budget</d>    8.0 GB memory (default)
   <d>plan</d>      build on disk — the graph is 4.6× the memory budget
-  <d>estimate</d>  3 min 40 s · peak 5.9 GB · 61 GB scratch in /tmp · result 9.3 GB
+  <d>needs</d>     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
 @phase done|reading|1,830,402,118 rows|1 min 41 s
 @phase run:9|identifiers|61% · 5.6 M/s · about 15 s left|23 s
@@ -409,7 +411,7 @@ Everygraph 0.1.0 — ingest, analyze, query and map a graph on one machine.
 
 <b>Options</b>
   --memory SIZE         the memory budget, for example 8GB
-  --dry-run             print the plan and the estimate, then stop
+  --dry-run             print the plan and what it needs, then stop
   --json                print the result as JSON, with nothing around it
   --out FILE            write the result to a file, for example pr.parquet
   -h, --help            this text; after a command, the help for that command
@@ -434,7 +436,7 @@ Read a file of edges and build a graph beside it: FILE becomes FILE.eg.
 
 <b>Options</b>
   --memory SIZE         the memory budget, for example 8GB
-  --dry-run             print what was detected, the plan and the estimate
+  --dry-run             print what was detected, the plan and what it needs
   -h, --help            this text
 
 Nothing is asked: the plan is printed and the work starts.
@@ -481,16 +483,17 @@ Ctrl-C stops it safely; the same command then continues where it stopped.
     <d>map</d>                               transfers.egmap · 4.1 GB
 </script>
 
-<script type="text/x-eg-term" id="t-doctor" data-title="`everygraph doctor`" data-note="Wording from cli.md, with the label column narrowed to the longest label plus two; as written there the storage line is 80 columns, 81 in ASCII.">
+<script type="text/x-eg-term" id="t-doctor" data-title="`everygraph doctor`" data-note="Wording from cli.md, with the label column narrowed to the longest label plus two. No storage kind and no speed: the read rate is measured during a run, not guessed before it.">
 <d>$</d> everygraph doctor
   <d>cores</d>     16 physical (32 threads)         <ok>✓</ok>
   <d>memory</d>    61 GB · 44 GB free               <ok>✓</ok>
-  <d>storage</d>   NVMe · 5.4 GB/s sequential read  <ok>✓</ok>  <d>out-of-core work will be fast</d>
   <d>scratch</d>   /tmp on the same disk · 1.4 TB   <ok>✓</ok>
   <d>limits</d>    no container memory limit        <ok>✓</ok>
   <d>graphics</d>  discrete GPU found               <ok>✓</ok>  <d>the map will be smooth</d>
 
-  Suggested: <a>--memory 22GB</a> for single jobs on this machine.
+  Default budget: 8.0 GB, the smaller of a share of the 61 GB this process may
+  use and the 44 GB free now, less a reserve.
+  <d>Read rates are measured during each run; explain shows them after it.</d>
 </script>
 
 <script type="text/x-eg-term" id="t-refusal" data-title="Not enough memory" data-note="Wording from cli.md. The cross is red; the sentence is bold in the default colour, so the second column loses nothing.">
@@ -530,7 +533,7 @@ Nothing was written.
 <d>$</d> everygraph ingest transfers.csv.gz --source from --target to
 <w>⚑</w> <b>transfers.csv.gz is gzip, which can only be read on one core.</b>
 
-  Reading will take about 24 min instead of about 2 min.
+  Reading it uses 1 of 16 cores; an uncompressed copy is read on all 16.
 
   Faster, if 71.4 GB of disk can be spared (1.4 TB are free):
     <a>gunzip -k transfers.csv.gz</a>
@@ -577,10 +580,10 @@ Stopped at your request, during identifiers.
   <d>edges</d>     directed · duplicates kept as events · 4,201 self-loops dropped
   <d>columns</d>   value → weight · block_time → time · ignored: gas, nonce, input
 
-  <d>machine</d>   16 cores · 61 GB RAM (44 GB free) · NVMe, 1.4 TB free
-  <d>budget</d>    8.0 GB memory (default: a fifth of free RAM, at least 2 GB)
+  <d>machine</d>   16 cores · 61 GB RAM (44 GB free) · 1.4 TB free on disk
+  <d>budget</d>    8.0 GB memory (default)
   <d>plan</d>      build on disk — the graph is 4.6× the memory budget
-  <d>estimate</d>  3 min 40 s · peak 5.9 GB · 61 GB scratch in /tmp · result 9.3 GB
+  <d>needs</d>     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
   <d>phases</d>    reading → identifiers → building → checking
   <d>result</d>    transfers.eg, beside the input
@@ -643,10 +646,10 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   edges     directed · duplicates kept as events · 4,201 self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
-  machine   16 cores · 61 GB RAM (44 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: a fifth of free RAM, at least 2 GB)
+  machine   16 cores · 61 GB RAM (44 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      build on disk — the graph is 4.6× the memory budget
-  estimate  3 min 40 s · peak 5.9 GB · 61 GB scratch in /tmp · result 9.3 GB
+  needs     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
 @line reading|1,830,402,118 rows|1 min 41 s
 @line identifiers|212,418,907 addresses|38 s
@@ -692,7 +695,7 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
 <script type="text/x-eg-term" id="p-width-lines">
 @phase done|communities|31,960 groups · modularity 0.603|2 min 11 s
 <ok>✓</ok> <b>transfers.eg</b> · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 3 min 30 s
-  <d>estimate</d>  3 min 40 s · peak 5.9 GB · 61 GB scratch in /tmp · result 9.3 GB
+  <d>needs</d>     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 </script>
 <script type="text/x-eg-term" id="p-narrow-60">
   reading       1,830,402,118 rows                1 min 41 s
@@ -715,7 +718,7 @@ Nothing was changed.
 <d>$</d> everygraph ingest transfers.csv.gz --source from --target to
 <w>⚑</w> <b>transfers.csv.gz is gzip, which can only be read on one core.</b>
 
-  Reading will take about 24 min instead of about 2 min.
+  Reading it uses 1 of 16 cores; an uncompressed copy is read on all 16.
 
   Faster, if 71.4 GB of disk can be spared (1.4 TB are free):
     <a>gunzip -k transfers.csv.gz</a>
@@ -891,7 +894,7 @@ Nothing was changed.
   var roles = [
     ['Default text', '<span class="num">0</span> (reset)', 'color:var(--term-ink)', 'transfers.eg', 'Everything that is not one of the rows below.'],
     ['Bold', '<span class="num">1</span>', 'color:var(--term-ink);font-weight:700', 'transfers.eg', 'The file a block is about; the sentence of an error or warning; help headings.'],
-    ['Dim', '<span class="num">2</span> (faint)', 'color:var(--term-dim)', 'estimate', 'Labels, the prompt, table headers, finished bars and empty cells, remarks.'],
+    ['Dim', '<span class="num">2</span> (faint)', 'color:var(--term-dim)', 'needs', 'Labels, the prompt, table headers, finished bars and empty cells, remarks.'],
     ['Done', '<span class="num">32</span> green', 'color:var(--term-ok)', '✓', 'The check mark, and only the check mark.'],
     ['Warning', '<span class="num">33</span> yellow', 'color:var(--term-warn)', '!', 'The warning sign.'],
     ['Failure', '<span class="num">31</span> red', 'color:var(--term-err)', '✗ ^^^', 'The cross, and carets under bad input.'],

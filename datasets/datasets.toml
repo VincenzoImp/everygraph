@@ -101,7 +101,7 @@ page = "https://snap.stanford.edu/data/roadNet-CA.html"
 licence = "No licence stated by SNAP. SNAP asks that the dataset be cited."
 licence_url = "https://snap.stanford.edu/data/index.html"
 citation = "J. Leskovec, K. Lang, A. Dasgupta, M. Mahoney. Community Structure in Large Networks: Natural Cluster Sizes and the Absence of Large Well-Defined Clusters. Internet Mathematics 6(1) 29-123, 2009."
-notes = "High diameter, degree about 2 to 3: the weak case of direction-optimizing BFS (issue #25)."
+notes = "High diameter, degree about 2 to 3: the weak case of direction-optimizing BFS."
 unverified = ["licence"]
 
 [[dataset.file]]

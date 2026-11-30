@@ -1,6 +1,6 @@
 ---
 title: Viewer core: WebGL2 renderer and tile loader
-milestone: M5 · The map
+milestone: F4 · The map
 labels: type:feature, area:viewer, P0, risk:medium, size:L, lab-evidence
 ---
 **Why.** The lab viewer shows a dependency-free WebGL2 page is enough for regions, nodes and edges with smooth zoom. It also showed what to fix: animated zooms fetch every intermediate level (up to 146 tiles per step) and there is no usable software-rendering path.
@@ -12,17 +12,22 @@ labels: type:feature, area:viewer, P0, risk:medium, size:L, lab-evidence
 - [ ] Level-of-detail transitions (cross-fade parent → children) so zooming feels continuous
 - [ ] Pluggable data source: static file, local file via `File` API, live engine ({{#m5-08-live-mode}})
 - [ ] Adaptive budgets per frame from measured frame time ({{#m5-11-perf-accessibility}})
+- [ ] GPU memory: tile and chunk caches sized to the device; `webglcontextlost` and `webglcontextrestored` handled, with the view rebuilt from the caches (sengupta-2025-webgpu: WebGL loses its context when GPU memory runs out; r4 § 6). The imposter rule (draw the nearest cached ancestor) degrades the picture, never the interaction
+- [ ] Tile decode off the main thread, in workers (r4 § 6: still unplanned)
+- [ ] Three techniques taken from production renderers (r4 § 6): a GPU attribute filter with a soft range (deck.gl's data filter), drawing as a pure function of state (sigma.js reducers), per-channel typed arrays per tile (cosmos.gl). MapLibre and deck.gl are not the core renderer (bundle size; `docs/spec/egmap.md` § 10)
 - [ ] Embeddable as a web component and as an ES module; no build step required to use it
 - [ ] Hi-DPI, touch and trackpad gestures
 - [ ] Styles, fonts, icons and the mark come from `@everygraph/style` (`design/system/`, {{#m5-14-design-system}}); the canvas reads the same tokens; no literal colour in the viewer's stylesheets (`design/system/tools/lint_colours.py` passes)
 
 **Acceptance**
-- First view ≤ 250 KB transferred and ≤ 25 requests on a 4 M-node map
-- Zoom animation fetches ≤ 20 tiles per step
-- 60 fps on a discrete GPU (the integrated-GPU and Safari budgets are checked in {{#m5-11-perf-accessibility}})
+- Bytes and requests of the first view on lj and on the Friendster map recorded, against the lab viewer's 152 KB in 18 requests on lj
+- An animated zoom fetches only tiles of the target zoom that cover the viewport, never intermediate levels (request-log test in Playwright)
+- Forcing a context loss (`WEBGL_lose_context`) in Playwright: the view comes back with no reload
+- The TypeScript reader gives the same values as `tools/egmap.py` on every sample of `tools/check_egmap_readers.py`
+- Frame times are measured by {{#m5-11-perf-accessibility}}
 
 **Pointers.** `lab/e-map` viewer; GPU in headless Chromium needed `--use-angle=gl-egl`.
 
-**Depends on** {{#m5-03-tile-builder}}, {{#m5-14-design-system}}
+**Depends on** {{#m5-03-tile-builder}}, {{#m5-14-design-system}}, {{#f4-02-selection-model}}
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The visual target is `design/preview/style/viewer.html` (navigable) with the tokens in `design/system/tokens.css`: dark canvas by default, bubbles, region outline 1.5 px with a tint of 12% / 5% when open / none when covering the view, labels with the count in monospace and a canvas-colour halo, smallest map text 12 px, selection as a double ink ring with the rest dimmed to 60%.
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The visual target is `design/preview/style/viewer.html` (navigable) with the tokens in `design/system/tokens.css`: dark canvas by default, bubbles, region outlines by rank (2 px top-level, 1.5 px below, 1 px for leaf communities) in the hue family of the top-level region, with a tint of 12% / 5% when open / none when covering the view, weak splits dashed over half the tint, labels with the count in monospace and a canvas-colour halo, smallest map text 12 px, each clause of a selection as a double ink ring of 2 px rings with the rest dimmed to 60% (`design/DECISIONS.md`, rows of 2026-11-30).

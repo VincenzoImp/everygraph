@@ -5,8 +5,8 @@ All queries on 2026-11-30. "Kept" names the card or queue row it fed.
 ## Starting material (read before searching)
 
 - `docs/research/sota-communities.md`, `/home/tux/graphlab/sota-2026-11-26/communities.md`,
-  `docs/research/sota-review-2026-11.md` (§ 0, § 1, S8, § 9), `docs/research/sota-coverage.md`
-  (community rows), the audit `/home/tux/graphlab/review-2026-12/community.txt`, the handoff.
+  `docs/research/sota-review-2026-11.md` (§ 0, § 1, S8, § 9), the coverage audit of 2026-11-25
+  (community rows; in git history), the audit `/home/tux/graphlab/review-2026-12/community.txt`, the handoff.
 - ADR 0029 (whole, with "The cache as built"), ADR 0015, FINDINGS § B2 and § M1-02,
   `lab/m1-04-det-leiden-scaling/README.md` and `results/seeds-lj-orkut.jsonl`,
   `lab/m1-09-hierarchy-order/results/README.md`, plan issues m1-04, m1-09, m1-14, m2-23,

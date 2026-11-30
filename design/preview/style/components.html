@@ -683,7 +683,7 @@ table.t td.num { white-space: nowrap; }
         <div class="lab wide"><span class="sl">confirm</span>
           <div class="stage"><div class="dialog" role="dialog" aria-modal="true">
             <header><h3>Find communities again?</h3><button class="btn icon sm bare" aria-label="Close" tabindex="-1"><i data-i="close"></i></button></header>
-            <div class="body"><p>This replaces the <span class="num">6</span> levels of the map with new ones. Links to regions of the current map will stop working.</p><p>It takes about <span class="num">2&#8239;min 10&#8239;s</span> and stays inside the <span class="num">8&#8239;GB</span> budget.</p></div>
+            <div class="body"><p>This replaces the <span class="num">6</span> levels of the map with new ones. Links to regions of the current map will stop working.</p><p>It needs <span class="num">5.6&#8239;GB</span>, inside the <span class="num">8&#8239;GB</span> budget, and about <span class="num">12</span> passes over the edges.</p></div>
             <footer><button class="btn quiet" tabindex="-1">Cancel</button><button class="btn primary" tabindex="-1">Find communities</button></footer>
           </div></div>
         </div>
@@ -776,9 +776,9 @@ g.since(<span class="tok-s">"2023-01-01"</span>).communities()</code></pre></div
             <span class="ph"><i data-i="success"></i>Reading</span><div class="bar"><i style="width:100%"></i></div><span class="num">1,830,402,118 rows</span><span class="num">1&#8239;min 41&#8239;s</span>
             <span class="ph"><i data-i="success"></i>Identifiers</span><div class="bar"><i style="width:100%"></i></div><span class="num">212,418,907 addresses</span><span class="num">38&#8239;s</span>
             <span class="ph now"><span class="spin"></span>Building</span><div class="bar"><i style="width:62%"></i></div><span class="num">1,270 of 2,048 parts</span><span class="num">37&#8239;s</span>
-            <span class="ph wait"><span class="dash">–</span>Checking</span><div class="bar"></div><span class="num">waiting</span><span class="num">about 12&#8239;s</span>
+            <span class="ph wait"><span class="dash">–</span>Checking</span><div class="bar"></div><span class="num">waiting</span><span class="num"></span>
           </div>
-          <p class="small ink2" style="margin-top:var(--space-1)">Step <span class="num">3</span> of <span class="num">4</span> · <span class="num">2&#8239;min 56&#8239;s</span> so far · about <span class="num">34&#8239;s</span> left · peak memory <span class="num">5.9&#8239;GB</span> of <span class="num">8&#8239;GB</span></p>
+          <p class="small ink2" style="margin-top:var(--space-1)">Step <span class="num">3</span> of <span class="num">4</span>, about <span class="num">22&#8239;s</span> left · <span class="num">2&#8239;min 56&#8239;s</span> so far · peak memory <span class="num">5.9&#8239;GB</span> of <span class="num">8&#8239;GB</span></p>
         </div>
       </div>
     </div>
@@ -1017,8 +1017,8 @@ comm.top(<span class="tok-n">20</span>)</code></pre></div>
             <div class="ln del"><span>−</span><span>result</span><span><b>does not fit</b> · short by 1.6&#8239;GB</span></div>
             <div class="ln add"><span>+</span><span>result</span><span><b>fits</b> · 0.4&#8239;GB spare</span></div>
             <div class="ln"><span> </span><span>edges</span><span>streamed from disk, 1 pass per round</span></div>
-            <div class="ln del"><span>−</span><span>estimate</span><span><b>—</b></span></div>
-            <div class="ln add"><span>+</span><span>estimate</span><span><b>about 2&#8239;min 10&#8239;s</b></span></div>
+            <div class="ln del"><span>−</span><span>reads</span><span><b>—</b></span></div>
+            <div class="ln add"><span>+</span><span>reads</span><span><b>direct</b> from disk</span></div>
           </div>
         </div>
       </div>
@@ -1050,7 +1050,7 @@ comm.top(<span class="tok-n">20</span>)</code></pre></div>
           </div>
         </div>
         <div class="lab wide"><span class="sl">caption strip, on the page — in a narrow place it wraps; it is never cut</span>
-          <div class="strip"><b>transfers.eg</b><div class="si"><span><span class="num">6</span> of <span class="num">1,211</span> sub-regions on screen</span><span>links for the selection only</span><span>area = addresses</span><span>position groups related regions — <b>distance is not a measurement</b></span></div></div>
+          <div class="strip"><b>transfers.eg</b><div class="si"><span><span class="num">6</span> of <span class="num">1,211</span> sub-regions on screen</span><span>links for the selection only</span><span>area = addresses</span><span>nearby often means linked — <b>distance is not a measurement</b></span></div></div>
         </div>
         <div class="lab wide"><span class="sl">caption strip, on the map canvas, with something cut short</span>
           <div data-theme="dark"><div class="strip onmap"><b>transfers.eg</b><div class="si"><span>level <span class="num">2</span> of <span class="num">6</span></span><span><span class="num">200</span> of <span class="num">883,457</span> links drawn, the strongest</span><span><span class="num">1,206</span> small communities shown as one</span></div><a href="#c-phead">About this map</a></div></div>
@@ -1145,7 +1145,7 @@ comm.top(<span class="tok-n">20</span>)</code></pre></div>
             </dl>
           </section>
         </aside>
-        <div class="strip"><div class="si"><span><span class="num">8</span> of <span class="num">1,312</span> regions on screen</span><span><span class="num">4</span> of <span class="num">38</span> links drawn, for the selection only</span><span>area = addresses</span><span>position groups related regions — <b>distance is not a measurement</b></span></div><a href="#assembled">About this map</a></div>
+        <div class="strip"><div class="si"><span><span class="num">8</span> of <span class="num">1,312</span> regions on screen</span><span><span class="num">4</span> of <span class="num">38</span> links drawn, for the selection only</span><span>area = addresses</span><span>top-level positions mean nothing — <b>distance is not a measurement</b></span></div><a href="#assembled">About this map</a></div>
       </div>
     </div>
   </section>

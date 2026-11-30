@@ -1,18 +1,25 @@
 ---
-title: Beyond social networks: web, road, bipartite, weighted and directed graphs
-milestone: M1 · De-risking lab, round 2
-labels: type:experiment, area:bench, P0, risk:medium, size:L
+title: The graphs of the validation matrix: every family registered, fetched, ingested and verified
+milestone: F1 · Foundations
+labels: type:infra, area:bench, P0, risk:medium, size:L
 ---
-**Question.** Every quality and layout conclusion so far rests on two undirected, unweighted social graphs. Do they hold elsewhere?
+**Goal.** Every graph family of the validation matrix is in the dataset registry, on disk, ingested by the product to a verified `.eg` file, and ready for {{#f1-09-validation-matrix}}. No default of the product rests on four social graphs.
 
-**Scope**
-- [ ] Families: web (uk-2005, and the Web Data Commons 2012 host graph: 101 M nodes, 2,043 M arcs, real web topology, Common Crawl terms of use; `docs/research/memory-bounded-algorithms.md` addendum item 18), road (europe_osm — high diameter, degree ≈ 2), bipartite (user–item), weighted (e.g. a co-occurrence graph), directed social (twitter-2010), a transaction-style multigraph with timestamps
-- [ ] Per family: ingest rate and bits/edge; kernel times and scaling (BFS on high-diameter graphs is a known weak spot for direction-optimizing BFS); Leiden modularity vs the best reference and number of iterations; hierarchy fan-out; a layout image
-- [ ] Directed graphs: decide the community objective (symmetrize vs directed modularity) and what PageRank/WCC/SCC mean in the API
-- [ ] Bipartite: does the map make sense, or does it need a projection?
+**Context**
+- Almost every ratio of the review comes from lj, orkut, twitter-sym and Friendster: symmetric, one giant component each. Never used: a web graph in crawl order, a road graph as a kernel input, a graph without a giant component, a bipartite, temporal or Kronecker graph, a tiny graph (REPORT § 2.2; `docs/research/review-2026-12/coherence.md` § 4).
+- The registry (`datasets/datasets.toml`) has tier-2 entries for uk-2005, europe-osm and sx-stackoverflow (#5), and a synthetic bipartite only (`synth-bipartite-300x200`, l. 266–278: "No real bipartite graph"; #130, merged here). SNAP rows carry `unverified = ["licence"]` (audit `issues.md` § 6, #5).
+- REPORT § 8.1 lists the families: social/skewed (lj, orkut, twitter-sym, Friendster); web in crawl order (web-google, uk-2005, the Web Data Commons 2012 host graph); road (roadNet-CA, europe-osm); bipartite (a real one); citation/DAG (cit-Patents, an OpenAlex extract); natural weights (an OpenStreetMap extract); Kronecker/R-MAT with swept skew; uniform random; lattice and path; many components with none giant. Sizes from 10^3 edges to 10^9 and above 2^27 nodes.
+- The community objective and the API meaning of directed PageRank, WCC and SCC are settled in `docs/spec/graph-semantics.md`; this issue does not reopen them.
 
-**Decision it feeds.** Quality gates in {{#m4-05-quality-gates}} ("six graph families") and default behaviours for directed and weighted inputs.
+**Design.**
+- Register every real dataset in `datasets/datasets.toml` with source, checksum and licence, checked against the rule "terms allow use by anyone"; resolve the `unverified` licences or mark the dataset local-only.
+- Fetch them with `everygraph-bench fetch` under `$EVERYGRAPH_DATA` (raw files read-only).
+- Synthetic families come from generators with a seed and a size parameter: the oracle's generators (`crates/everygraph-oracle/src/generators.rs`) where they exist; Kronecker/R-MAT with a skew parameter and the Graph500 parameters added if missing.
+- Ingest each with the product (`everygraph ingest`) under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`, then `verify --deep`. A family the product cannot ingest is an issue, not a skip.
+- Name the families and sizes that enter the calibration and validation subsets of {{#f1-09-validation-matrix}}.
 
-**Done when.** A per-family table in FINDINGS and a list of family-specific defects filed as issues.
-
-**Depends on** {{#m0-04-datasets}}
+**Acceptance criteria**
+- [ ] Each family of REPORT § 8.1 has at least one registered dataset or generator, with its licence checked
+- [ ] Each real dataset is fetched and verified (`everygraph-bench verify`); each `.eg` passes `verify --deep`
+- [ ] A table in `datasets/README.md`: family, dataset, nodes, edges, directed, weighted, components, `.eg` size
+- [ ] Each family-specific defect found while ingesting is filed as an issue

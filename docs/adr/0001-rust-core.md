@@ -49,7 +49,8 @@ default (ADR 0004, #118).
 
 ## What would change our mind
 
-- A capability needed for v0.1 exists only as a C/C++ library and no Rust implementation
-  comes within 2× of its speed on the lab graphs.
+- A capability needed for v0.1 exists only as a C/C++ library, and every Rust
+  implementation is clearly slower than it in a like-for-like comparison on the
+  validation matrix (ADR 0030).
 - The production kernels (#47, #48), on an idle machine at equal thread counts, end up
   slower than NetworKit on orkut.

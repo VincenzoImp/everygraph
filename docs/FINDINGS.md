@@ -30,6 +30,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § M1-05 | A hierarchy the map can use (#19) | official rows idle, others exploratory |
 | § M1-18 | Our layout against published large-graph layouts (#175) | shared; deterministic metrics |
 | § M1-03 | The async Louvain collapse on Friendster (#17) | shared; exploratory |
+| § Review 2026-12 | Which numbers above the review refuted, corrected or narrowed, and its own experiments | exploratory; one official file cited |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
 section are reported in their own README (`lab/README.md` lists them).
@@ -53,8 +54,10 @@ section are reported in their own README (`lab/README.md` lists them).
    - seeded relabelling (DSLM 2018);
    - refusal before a run (Neo4j GDS).
 
-   What remains ours is the combination. Within it, three properties were found nowhere
-   else:
+   What remains ours is the combination. *Note 2026-12:* the review narrowed the list
+   below; identity across threads and platforms in RAM exists elsewhere (item 3), and
+   so does a resident set sized from the budget (§ Review 2026-12). Within it, three
+   properties were found nowhere else:
    - identity across threads, budgets, regimes and view representations;
    - a deterministic, budgeted text → CSR build;
    - a 1.8 B-edge map under a budget with declared omissions (an aim; not yet run end
@@ -70,7 +73,10 @@ section are reported in their own README (`lab/README.md` lists them).
    `sota-communities.md`):* LD-Leiden is repeatable only per thread count, not
    deterministic. Deterministic sub-round local moving is itself prior art (Mt-KaHyPar-SDet
    2022, DSLM 2018). What no work read offers is a Leiden, refinement included, that gives
-   identical bytes for any thread count, platform and memory budget.
+   identical bytes for any thread count, platform and memory budget. *Note 2026-12
+   (corrected):* clust-libreville-rs gives thread- and platform-identical Leiden in RAM
+   (review r3 T11). What stays ours is identity across memory budgets and storage tiers,
+   out of core (§ Review 2026-12, row N3).
 4. **Beyond-RAM is backed by literature.** ACGraph (PACMMOD 3(6), December 2025, presented at SIGMOD 2026; its PageRank is forward push, not power iteration, so its numbers are not comparable with ours): semi-external, 4 KB blocks,
    async io_uring. GBBS: compression lets 225B edges fit in 330 GB. Cologni & Vigna (WAW
    2026): new webgraph-rs codecs up to 15% smaller than BV, up to 54% faster random access
@@ -301,6 +307,8 @@ triangles 57.5 s.
 | 8 GB | 5.12 / 5.17 | 1.47 GB / 7.96 GB |
 | 2 GB | 4.26 / – | 1.35 GB |
 
+- *Note 2026-12:* these are lab figures on raw arrays. The product's official streamed
+  PageRank on Friendster under 2 GiB is 1.35–1.47× of in RAM (§ Review 2026-12, row N2).
 - Going out-of-core costs 0–35% for PageRank, whose per-iteration cost in RAM happens to
   be close to the time needed to read the adjacency from this NVMe. It is **not** a general
   figure: a kernel that is cheap in RAM pays for the read (WCC: 0.34–0.55 s in RAM,
@@ -723,6 +731,10 @@ steps):
 | 3-hop, 10k budget | 37.9 → 40.9 | 48.0 → 50.8 | 34.8 → 72.6 | 35.7 → 41.0 | 35.9 → 46.5 |
 | bidirectional BFS | 128 → 161 | 341 → 450 | 2,982 → 3,361 | 1,653 → 2,334 | 465 → 562 |
 
+- *Note 2026-12:* these are single-thread latencies. At the query level ADR 0004 names
+  (neighbour throughput at 16 threads) the review measured compressed at 1.06× raw on
+  orkut and 0.98× on twitter-sym; the 2.1–2.5× of #307 did not reproduce (§ Review
+  2026-12, row N1).
 - Neighbour lookups cost +0.02–0.11 µs per call on the batch means (2.5–4.2×); bidirectional
   BFS p50 1.13–1.41×; 2-hop count p50 0.99–1.35×; 3-hop with a 10k budget p50 1.06–1.30×
   except twitter-sym, 2.1× at p50 and 2.7× at p95 (twitter-2010 directed: 3.1× at p95).
@@ -1549,3 +1561,43 @@ cannot exclude a rare collapse.
 (θ = 0.001), in Louvain and Leiden local moving. The iteration cap stays as a bound on work,
 not as a guard. Not done: 32 threads, unlimited memory, an idle full-graph run, the rule in
 the deterministic branch, θ other than 0.01 and 0.001, non-social graphs.
+
+---
+
+## Review 2026-12 — numbers refuted, corrected or narrowed, and the review's experiments
+
+The review of 2026-12 (`docs/research/review-2026-12/REPORT.md`) re-measured some of
+the figures above and read the sources of others. All its runs are exploratory, on this
+host unless a row says otherwise; one official file is cited. Each row links the
+write-up that holds the raw data. **M** marks a mechanism or a count that holds on any
+graph and machine; **S** a ratio from the named graphs and this host only.
+
+**Refuted, corrected or narrowed.** Do not quote the old figure.
+
+| # | Old figure or claim | Where it was | What holds now | Evidence |
+|---|---|---|---|---|
+| N1 | Compressed neighbour throughput 2.1–2.5× slower than raw at 16 threads on orkut | #307, m7-08, ADR 0004 | **Refuted.** At the query level: 1.06× (orkut) and 0.98× (twitter-sym) with the Elias–Fano index; p50 at 16 concurrent queries passes ADR 0004's 1.5× on twitter-sym only with a flat index. Single-list latency fails it on both (1.66×, 2.18×). The source of #307's numbers is unknown. S | [r5 E1](research/review-2026-12/r5-storage/experiments/e1.md) |
+| N2 | Out of core "close to in-RAM cost" (lab raw stream 1.08×, § Idle re-runs) | DESIGN § 2, promise 2 | **Lab only.** Product, official: 1.35–1.47× at 2 GiB, Friendster PageRank (`bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl`). The gap is buffered reads: direct reads give 1.07–1.11× for this compute-bound kernel (exploratory). A drive-bound kernel is not close: components 3.40× with direct reads, 1.44× fully resident. M (mechanism), S (ratios) | [r1 P1–P3](research/review-2026-12/r1-ooc/experiments/p1-p3.md), [r1 P2](research/review-2026-12/r1-ooc/experiments/p2.md), [r1 E4](research/review-2026-12/r1-ooc/experiments/e4.md), [r11 E2](research/review-2026-12/r11-architecture/experiments/e2.md) |
+| N3 | No deterministic parallel Leiden exists (§ R item 3) | README, DESIGN | **Narrowed.** Thread- and platform-identical Leiden exists in RAM (clust-libreville-rs). Ours: identical also across budgets and storage tiers, out of core | REPORT § 4.3 (r3 T11) |
+| N4 | No competitor offers partial residency | README, DESIGN | **Narrowed.** GraphMP, NXgraph, G-Store, ChunkGraph and TurboGraph++ size a resident set from the budget. Ours: out of core under a hard budget with results that do not depend on it | REPORT § 4.1 (r1 T14) |
+| N5 | The planner's time constants (fit on orkut, `cost.rs`) | planner, `explain` | **Refuted out of sample:** off by 0.36–7.8×; two pass counts wrong; per-entry cost of random-state kernels grows 11× from orkut to Friendster. On the GitHub runners the guessed storage kind moved one estimate 23×, and in-memory estimates were 4–22× low. The time model is deleted; the plan shows no seconds | [r11 E3](research/review-2026-12/r11-architecture/experiments/e3.md), [runner probe](research/review-2026-12/r11-architecture/experiments/runner-probe.md) |
+| N6 | The product block cache reads fewer bytes than `MADV_RANDOM` (ADR 0029's premise) | ADR 0029, #172 | **Refuted by its own table:** deterministic Leiden at 8 GiB read 305–331 GB against 263 GB with `MADV_RANDOM` | ADR 0029; REPORT § 4.3 |
+| N7 | Regression gate: a threshold from one A/A run | bench gate, earlier "no regression" statements | **Unsound:** 47% false alarms on unchanged code; paired rounds inside one run give 0–2% per case. M (cause), S (rate) | [r7 E5](research/review-2026-12/r7-trust/experiments/e5.md) |
+| N8 | The oracle's invariant checkers catch wrong outputs | oracle | **Too weak alone:** they accepted 10 of 10 seeded wrong outputs; certificates are needed. The oracle also refused zero weights that the semantics allow. M | [r7 E3](research/review-2026-12/r7-trust/experiments/e3.md) |
+| N9 | Literature figures: Toggle Tree 2× over Liu for k-core; FastCC 10–55× over Afforest | issue texts | **Corrected at the source:** Toggle Tree 1.18× (Friendster) and 1.33× (Twitter), preprint, 4 sockets; FastCC 1.3–3.5× at 64–96 cores | REPORT § 4.2 (r2 T18), `coherence.md` |
+
+**New measurements of the review** (not repeated above; the write-ups hold the numbers):
+
+| Question | Result, in short | Write-up |
+|---|---|---|
+| Sampled or one-pass components when streamed? | directed out-lists: one pass is exact and 22% faster; symmetric lists: sampling 2.15× faster. M (bytes), S (speed) | [r2 C17](research/review-2026-12/r2-kernels/experiments/c17.md) |
+| Is there a cliff where the estimate is smooth? | PageRank 1.20× from 10.75 to 11 GiB (streamed → in memory) on Friendster; components none. S | [r11 E4b](research/review-2026-12/r11-architecture/experiments/e4b.md) |
+| One large segment or 1 GiB segments? | PageRank 1.00×, union–find 1.47–1.56× slower with segments; one segment runs 2^29-node WCC and PageRank in memory, peaks within 0.3% of the plan. M; S | [r8 E1](research/review-2026-12/r8-scale/experiments/e1.md) |
+| Are memory estimates monotone in the budget? | yes, over 48,384 steps. M | [r7 E4a](research/review-2026-12/r7-trust/experiments/e4a.md) |
+| Same bits and peaks on other machines? | one hash per case on five machines (this host, Linux x86-64 AMD and Intel, Linux arm64, macOS arm64 with 16 KiB pages, Windows); peaks under the estimate everywhere, equal across platforms to 0.1 MB. M (bits, peaks); S (two small graphs) | [runner probe](research/review-2026-12/r11-architecture/experiments/runner-probe.md) |
+| Unused dependencies? Do release builds differ on the fuzz corpora? | one unused dependency (`xxhash-rust`, CLI); no difference over 4,253 inputs × 3 builds. M | [r7 E8](research/review-2026-12/r7-trust/experiments/e8.md), [r7 E10](research/review-2026-12/r7-trust/experiments/e10.md) |
+
+Generality: almost every ratio above, old and new, comes from four symmetric social
+graphs and this host. The validation matrix (REPORT § 8) is where they are checked on
+other graph families, sizes, budgets and machines.
+

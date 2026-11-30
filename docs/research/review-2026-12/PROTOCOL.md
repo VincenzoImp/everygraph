@@ -90,7 +90,9 @@ docs/research/review-2026-12/
     queue.md        the frontier: Scope block (question, terms, inclusion and exclusion
                     criteria, stopping rule), then one row per candidate: title | id |
                     found via | decision (pending, accepted, rejected: reason, missing)
-    citegraph/      seeds and outputs of the citation-graph tool
+    citegraph/      the seeds of the citation-graph tool; its raw outputs (TSV, logs)
+                    are in git history only (`git log -- '*/citegraph/*.tsv'`), and
+                    their triage is in queue.md
     references.bib  the area's bibliography: one entry per card, from a scholarly API
     cards/<id>.md   one card per source (format below)
     synthesis.md    the area's answer: findings, takeaways table, open doubts
@@ -166,7 +168,7 @@ An area counts as covered when all four hold:
 
 1. Every gap the earlier reviews named for the area is closed: read in full, or listed in
    `missing.md` with the search done and the decision it blocks. The earlier reviews are
-   `docs/research/*.md`, `sota-review-2026-11.md` § 9 and `sota-coverage.md`.
+   `docs/research/*.md` and `sota-review-2026-11.md` § 9.
 2. Two search passes in a row find no new technique that matters for a decision. The
    passes differ in their query families, and they snowball backward and forward from the
    five most relevant works. The search log shows both passes.
