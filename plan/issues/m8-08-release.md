@@ -30,6 +30,6 @@ labels: type:infra, area:launch, P0, risk:low, size:M
 - [ ] The owner's decision on the second release-rights holder (REPORT § 10 item 9) is recorded, and GOVERNANCE.md says what it decided.
 - [ ] `docs/STATE.md` announced the release in an earlier session.
 
-**Depends on** {{#f5-05-close}}, {{#m6-02-wheels}}, {{#m8-12-cli-rest}}, {{#m8-02-docs-site}}, {{#m8-03-public-benchmarks}}, {{#m8-04-showcase-wikipedia}}, {{#m8-10-legal-opinions}}, {{#m2-36-format-freeze}}, {{#f4-01-egmap-freeze}}, {{#f5-02-api-stability}}, {{#f5-04-v01-acceptance}}, {{#f0-11-close}}, {{#f1-12-close}}, {{#f2-99-close}}, {{#f3-99-close}}, {{#f4-99-close}}
+**Depends on** {{#f5-05-close}}, {{#m6-02-wheels}}, {{#m8-12-cli-rest}}, {{#m8-02-docs-site}}, {{#m8-03-public-benchmarks}}, {{#m8-04-showcase-wikipedia}}, {{#m2-36-format-freeze}}, {{#f4-01-egmap-freeze}}, {{#f5-02-api-stability}}, {{#f5-04-v01-acceptance}}, {{#f0-11-close}}, {{#f1-12-close}}, {{#f2-99-close}}, {{#f3-99-close}}, {{#f4-99-close}}
 
 **Design reference (decided 2026-11-25, `design/DECISIONS.md`).** `design/preview/choices.md` D1, D4, D7: 0.1 is announced with benchmarks and one showcase map; Apache-2.0 or MIT at the user's choice; no telemetry, stated in the README. The visual identity is `design/preview/style/`. The repository is public since 2026-11-25 ("When the repository becomes public").

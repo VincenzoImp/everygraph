@@ -1,5 +1,5 @@
 ---
-title: Statistical rigor: significance of communities, description length per level, SBM on the coarsened graph
+title: Statistical rigor: significance of communities and SBM on the coarsened graph
 milestone: 0.x · Analytics
 labels: type:experiment, area:community, P2, risk:medium, size:L
 ---
@@ -12,13 +12,12 @@ labels: type:experiment, area:community, P2, risk:medium, size:L
 
 **Design**
 - Production practice: graph-tool's nested SBM and its description length; NetworKit's community quality measures.
-- Description length per level from the stored quotient graphs, as a registry operation that reads results and no adjacency.
+- Description length per level is built in {{#f3-04-level-strength}}; this issue uses it.
 - Null-model comparison: modularity of the found partition against degree-preserving randomizations, per level; per-community significance against the configuration model; the known blind spot on spatial graphs stated.
 - Export of the level-k quotient graph to graph-tool for a nested SBM; compare its hierarchy with ours (element-centric similarity, as in {{#m4-05-quality-gates}}).
 - Consensus across seeds as an uncertainty measure that the map can show.
 
 **Acceptance criteria**
-- [ ] The description length per level equals a reference computation on the oracle graphs (test).
 - [ ] A documented recipe "when you need statistical evidence", run on lj and one road and one web graph of the matrix.
 - [ ] A recorded decision on native support for each measure.
 
