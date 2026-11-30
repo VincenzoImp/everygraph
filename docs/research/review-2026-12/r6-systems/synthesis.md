@@ -315,6 +315,14 @@ labelling is deterministic and independent of landmark order (Lemma 3.11), so a
 parallel build fits D14; and uncovered queries run a bounded bidirectional BFS on the
 graph minus the landmarks (Algorithm 2), so out of core each such query reads adjacency
 blocks. QbS returns the all-shortest-paths subgraph, the GQL ALL SHORTEST answer.
+Late papers f (owner downloads, both read in full): Hayashi et al. 2016 answer Friendster
+distance queries in 0.82 ms in RAM with a 9.8 GB index (one-thread build 3,067 s; card
+`hayashi-2016-dynamicdistance`): the same landmark-plus-search shape as HL, with a larger
+index. Li et al. 2020 prove that 2-hop labels need about n × treewidth and index only an
+MDE core plus tree labels; on a 0.94 B-edge web graph that is still 29 GB at bandwidth 100
+(card `li-2020-coretree`). So m7-07's "PLL on the k-core" arm is mis-specified (the core
+is an MDE core, not a k-core) and does not fit 16 GiB at billion-edge scale. Our lab
+bidirectional BFS already has Hayashi's level-synchronous, smaller-side expansion.
 
 **Takeaways for the query side.**
 
@@ -324,7 +332,7 @@ blocks. QbS returns the all-shortest-paths subgraph, the GQL ALL SHORTEST answer
 | T7 | Read both ends of a list with one select plus a scan to the next one bit | ef.rs | m7-08 | an EF `get_pair` microbench | pending |
 | T8 | m7-06's DuckPGQ re-run must test the bounded functions; unbounded paths will run out of memory by construction | shortest_path.cpp:80-85 (checked) | m7-06 scope line | the re-run itself | pending |
 | T9 | m9-03 spike B: override `degree` and `neighbors`, synthesize EdgeIds; the bridge must not build objects per hop | grafeo traits.rs:228-230, 638-655; ArcadeDB GAVFusedChainOperator.java:53-80 | m9-03 scope | count allocations per 2-hop | pending |
-| T10 | m7-07: start from 20-landmark labelling (HL or QbS); drop CH/CCH and full PLL for social graphs. HL's labels are order-invariant, so a parallel build meets D14 | farhan-2019 Tables 2-3, Lemma 3.11 (full read); wang-2021 Table 2 (partial); ArcadeDB GlobalConfiguration.java:3838-3848 | m7-07 design | 20 BFS on orkut; Friendster queries under a cgroup, blocks touched against bidirectional BFS | pending |
+| T10 | m7-07: start from 20-landmark labelling (HL or QbS); drop CH/CCH and full PLL for social graphs. **Late papers f:** also drop the k-core PLL arm (li-2020-coretree: 29 GB at d = 100 on UK05; the core is an MDE core); Hayashi's bit-parallel trees only if 20 plain landmarks prune too little (hayashi-2016-dynamicdistance, full). HL's labels are order-invariant, so a parallel build meets D14 | farhan-2019 Tables 2-3, Lemma 3.11 (full read); wang-2021 Table 2 (partial); ArcadeDB GlobalConfiguration.java:3838-3848 | m7-07 design | 20 BFS on orkut; Friendster queries under a cgroup, blocks touched against bidirectional BFS | pending |
 | T11 | A GQL subset under D14 offers ALL SHORTEST and ANY SHORTEST only with our tie rule | deutsch-2022 Fig. 8 (partial: § 5.1-5.2); francis-2023-gpc (partial: § 1-3, Theorem 10) | m9-03 "what the language does not promise" | – | pending |
 
 Read status of T6-T11: T6, T7 and T8 rest on our code and DuckPGQ's code, checked; the
