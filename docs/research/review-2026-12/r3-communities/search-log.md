@@ -56,6 +56,7 @@ Lancichinetti 2010 (queue).
 | author page | eecs.wsu.edu/~ananth/papers/Barik_IISWC20.pdf; davidbader.net/…/2026-drubypcwb.pdf | — | 2 PDFs | barik-2020-reordering, dindoost-2026-wcc | — |
 | WebSearch (failures and reproductions) | Leiden algorithm results not reproducible nondeterministic different runs thread count issue | — | 9 | clustlibreville-2026 | finds a deterministic parallel Leiden that contradicts our novelty claim; scanpy issues on CPU-dependent results (not kept: anecdotes) |
 | GitHub | btraven00/clust-libreville-rs, shallow clone @ f78346f | — | 1 | clustlibreville-2026 | code read |
+| WebSearch (failures) | parallel Louvain Leiden poor quality road networks mesh graphs synchronous moves oscillation negative result | — | 9 | queue (Verweij 2020 thesis) | no published negative result on road graphs found; GVE reports only higher runtime per edge on road graphs |
 | citegraph.py | seeds `citegraph/seeds-quality.txt` (17) | — | not yet run | — | queued behind the algorithms run |
 
 ## Anti-echo-chamber checks (status at checkpoint 1)
@@ -66,8 +67,9 @@ Lancichinetti 2010 (queue).
   (block-asynchronous relaxation), single-cell analysis (reproducibility issues): yes, at
   query level; their texts are still in the queue.
 - Failures and negative results: one query (reproducibility); it found the most important
-  new item. More needed (e.g. "synchronous label propagation oscillation", "Leiden quality
-  road networks").
+  new item. A second query on road graphs found no published negative result: our
+  roadNet-CA count (§ 1.4 of the synthesis) is so far the only evidence, which makes E1's road arm
+  necessary.
 - Rejected near-misses re-examined: not yet.
 - Dominance: Sahu (5 cards) and the KIT group (Mt-KaHyPar, DSLM, KaHIP family) dominate
   the algorithm side; this reflects who publishes parallel Leiden/Louvain engineering, but

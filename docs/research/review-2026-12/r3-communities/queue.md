@@ -34,7 +34,7 @@
 - **Stopping rule.** Two search passes in a row with different query families and
   one-hop forward/backward chasing from the five most relevant works find no technique
   that changes a decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status at checkpoint 1 (2026-11-30).** Not saturated. 38 cards. Pass 1 (out of core,
+- **Status at checkpoint 1 (2026-11-30).** Not saturated. 40 cards. Pass 1 (out of core,
   deterministic schedules) done; pass 2 (quality, significance, maps) partly done; the
   citation-graph run (`citegraph/`) was still running; one-hop chasing done by hand for
   pLeiden, DSLM, Mt-KaHyPar, Zhang–Moore, clust-libreville-rs. The pending rows below are
@@ -95,10 +95,10 @@
 | Reichardt, Bornholdt: When are networks truly modular? | 10.1016/j.physd.2006.09.009 | guimera-2004 | pending |
 | Riolo, Newman: consistency of community structure | 10.1103/PhysRevE.101.052306 | seed list | pending |
 | Cordasco, Gargano: semi-synchronous LPA | arXiv 1103.4550 | web search (block hybrid) | accepted (cordasco-2011-semisync) |
-| Anzt, Dongarra et al.: block-asynchronous relaxation on GPUs | Euro-Par 2012 | web search (block hybrid) | pending (evidence for option B) |
+| Anzt, Dongarra et al.: block-asynchronous relaxation on GPUs | Euro-Par 2012 | web search (block hybrid) | accepted (anzt-2012-blockasync), abstract level: asynchronous across blocks, only an analogy |
 | Arai et al.: Rabbit Order | 10.1109/IPDPS.2016.110 | barik-2020 | pending |
 | KaMinPar (Gottesbüren et al.) | arXiv 2105.02022 | earlier review (abstract) | pending (deterministic LP in KaMinPar?) |
-| TeraPart (Salwasser et al.) | arXiv 2410.19119 | earlier review | pending (compressed-graph LP, two-phase hashing) |
+| TeraPart (Salwasser et al.) | arXiv 2410.19119 | earlier review | accepted (salwasser-2024-terapart) |
 | HeiStream (Faraj, Schulz) | 10.1145/3546911 (arXiv 2102.09384) | web search (buffered streaming) | pending |
 | BuffCut | arXiv 2602.21248 | web search | pending |
 | Nguyen: NetworKit ParallelLeiden thesis | KIT BSc 2021 | earlier review | pending (re-read for the refinement) |
@@ -112,6 +112,7 @@
 | Fortunato, Newman: 20 years of network community detection | 10.1038/s41567-022-01716-7 | seed list | pending |
 | Traag, Šubelj: fast label propagation (FLPA) | 10.1038/s41598-023-29610-z | adjacent (m4-09) | pending |
 | Raghavan et al.: LPA | arXiv 0709.2938 | earlier review | pending (m4-09) |
+| Verweij: Faster community detection without loss of quality (lock-free parallel Leiden, LIACS MSc 2020) | theses.liacs.nl/pdf/2019-2020-VerweijGeerten.pdf | web search (failures) | pending |
 | Ghosh et al.: Vite distributed Louvain | IPDPS 2018 | web search | rejected: distributed; the colouring lesson is in lu-2015-grappolo |
 | Que et al.: distributed Louvain | 10.1109/IPDPS.2015.59 | web search | rejected: distributed (BlueGene), no single-machine lesson beyond DSLM |
 | GNN community detection | — | scope | rejected: no deterministic, budgeted form |
