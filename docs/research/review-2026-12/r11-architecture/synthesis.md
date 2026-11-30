@@ -234,14 +234,13 @@ Rules:
    today (P-13, P-14).
 2. **Divide the rest greedily by saving per byte.** DuckDB's greedy gradient
    (`temporary_memory_manager.cpp:250-294`) is enough. Our holders are few, and their
-   savings are linear in the bytes they hold (O1) or a step (raw copy).
-Oracle's rule 3 generalizes here: give no memory where a holder's curve is flat (a sort
-between its one-pass and cache sizes), and give it to a holder whose curve slopes
-(`dageville-2002-oracle` §4.2.1). Figs. 1–2 of that paper name the cause of cliffs: an
-operator with a flat middle (a sort; `pang-1993-sort` Table 6 shows the same in
-simulation). The cure is an operator whose curve slopes: hybrid hash join's partitions,
-or here a resident fraction.
-
+   savings are linear in the bytes they hold (O1) or a step (raw copy). Oracle's rule 3
+   generalizes: give no memory where a holder's curve is flat (a sort between its
+   one-pass and cache sizes), and give it to a holder whose curve slopes
+   (`dageville-2002-oracle` §4.2.1). Figs. 1–2 of that paper name the cause of cliffs:
+   an operator with a flat middle (`pang-1993-sort` Table 6 shows the same in
+   simulation). The cure is an operator whose curve slopes: hybrid hash join's
+   partitions, or here a resident fraction.
 3. **Do not force use.** Give a holder bytes only while its saving per GiB exceeds a
    threshold:
    - a fraction of the run's estimated time, such as 1%;
@@ -267,9 +266,10 @@ Keep the time arms piecewise-linear in the budget on purpose: then crossings, ra
 the cliff test E1 are exact (`hulgeri-2002-pqo`). Prefer one plan within a few percent of
 the best over a wide budget interval to many fragile switches (`hulgeri-2003-anipqo`).
 Our sizes are exact, so a simple calibrated model is enough; the effort belongs to the
-shape of the memory curve (`leis-2015-optimizers`). It also gives the user a reason for
-the chosen fraction. The search is a scan of a small grid: thread counts × resident bytes in
-steps of 1/64 of D × tier. The cost is closed-form, so the search takes microseconds, and
+shape of the memory curve (`leis-2015-optimizers`).
+
+The search is a scan of a small grid: thread counts × resident bytes in steps of 1/64 of
+D × tier. The cost is closed-form, so the search takes microseconds, and
 the runner-up can be printed beside the choice.
 
 The cost per byte c_s must be measured per machine and storage. Today
