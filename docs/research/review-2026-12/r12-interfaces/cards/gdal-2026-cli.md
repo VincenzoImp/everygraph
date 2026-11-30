@@ -5,8 +5,8 @@ authors: Even Rouault and GDAL contributors
 year: 2026
 venue: software documentation (GDAL 3.11 and later; RFC 104)
 fulltext: https://gdal.org/en/latest/development/rfc/rfc104_gdal_cli.html ; https://gdal.org/en/latest/programs/index.html ; https://gdal.org/en/latest/programs/gdal_syntax.html
-read: secondary
-read_parts: [RFC 104 motivation and design (WebFetch summary with quotes); programs index; syntax page]
+read: full
+read_parts: [RFC 104 full reStructuredText source (OSGeo/gdal master, doc/source/development/rfc/rfc104_gdal_cli.rst, local /home/tux/graphlab/scratch/r12/dl2/), read 2026-11-30: summary, motivation, CLI specification, implementation details (GDALAlgorithm, GDALAlgorithmArg, registry, C API, SWIG), scope, compatibility, testing; the per-command examples skimmed; programs index and syntax page through WebFetch summaries]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (software documentation)
@@ -28,10 +28,25 @@ prints a command's usage as JSON "for applications that generate graphical inter
 `GDALAlgorithm` in a `GDALAlgorithmRegistry`; the C API and the SWIG (Python) bindings
 map the same classes, and plugins can extend the registry (RFC 104).
 
+**What the full RFC adds.** The motivation cites the GDAL user survey of Oct-Nov 2024:
+"a significant proportion" of users use the CLI "and they suffer from inconsistencies"
+(the survey itself is not in the RFC). `GDALAlgorithmArg` holds, per argument: long
+name, one-letter short name, description, advertised aliases and **hidden aliases** for
+old spellings and common typos ("srs" vs "crs"), a type, a help category (Common, Basic,
+Advanced, Esoteric), a mutual-exclusion group, min and max counts, choices, a default,
+and validation callbacks. `ValidateArguments()` runs both on CLI parsing and on
+programmatic use, so the CLI and the API share one set of checks. `Run(progress, data)`
+takes one progress callback for every front end. The C API exposes all of this,
+including `GDALAlgorithmGetUsageAsJSON`; SWIG maps it to Python, and most tests run
+through Python. The `gdal` binary is a ~50-line launcher. Cost signal: the first
+candidate implementation was "already 10,000 new lines of code"; the author wrote the
+parser by hand because extending argparser was harder. New commands were released as
+experimental first, "before stabilizing command and option names".
+
 **Results, with their conditions.** Not applicable.
 
-**Limits.** Read through fetched summaries of three pages; the pipeline syntax page was
-not read.
+**Limits.** The RFC is a design document; adoption and user effect are not measured.
+The pipeline syntax page was not read.
 
 **Takeaways for Everygraph.**
 - GDAL's redesign is the strongest outside evidence for the approved shape of the
@@ -47,6 +62,12 @@ not read.
   generated is the extension point r11 asks about ("capability sheet the planner can
   read"). Where: r11 architecture note; m8-12; m6-01. Cost: medium, risk of a code
   generator. Test: adding one algorithm touches one file plus its kernel.
+- The full read adds three concrete parts for T9: one validation function shared by the
+  CLI and the API (Everygraph checks options in clap and again in Python); hidden aliases
+  for renamed options (the cheap way to keep the CLI stable while names change before
+  1.0); and the cost: GDAL's registry took about 10,000 lines at first. For Everygraph
+  the table can be much smaller (one Rust `const` table of operations), but T9 stays
+  "medium" and needs the duplication count of synthesis § 6 first.
 - `--json-usage` style output would let the desktop shell (m9-06) and notebook
   widgets build forms without duplicating option lists.
 

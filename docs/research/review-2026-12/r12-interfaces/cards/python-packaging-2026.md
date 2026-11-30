@@ -6,8 +6,8 @@ year: 2026
 venue: Python Enhancement Proposals; software documentation and changelogs
 fulltext: https://peps.python.org/pep-0803/ ; https://peps.python.org/pep-0783/ ; https://peps.python.org/pep-0740/ ; https://pyo3.rs/main/free-threading.html
 code: https://github.com/PyO3/maturin @ 0796ba6b87ae6d0d769b35f735f1d4afaf7ab2f4 (Apache-2.0 OR MIT); Changelog.md:1-130, 363, 437, 440, 621; src/ci/mod.rs:40-110; src/util.rs:40-44; src/sbom.rs
-read: secondary
-read_parts: [PEP 803, 783, 740 pages through WebFetch summaries (status lines quoted); PyO3 free-threading guide (WebFetch); maturin changelog and sources read directly]
+read: full
+read_parts: [PEP 803 and PEP 783: full reStructuredText sources read 2026-11-30 (python/peps main, local /home/tux/graphlab/scratch/r12/dl2/); PEP 740 through a WebFetch summary (status line quoted); PyO3 free-threading guide; maturin changelog and code lines listed; PyPI JSON of polars-runtime-32/64 2.2.0]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (standards and software)
@@ -23,14 +23,26 @@ cited_by: [pypi-wheels-2026]
   target both ABIs with the wheel tag `abi3.abi3t`. Not available for 3.14t and earlier;
   free-threaded builds refuse plain abi3 extensions. It makes modules loadable, not
   thread-safe.
+  The full text adds what the summary missed. The compatibility table: a
+  `cp315-abi3.abi3t` wheel loads on 3.15+ only, GIL and free-threaded; `cp314-abi3.abi3t`
+  is "reserved" and cannot be built with CPython's headers. An `abi3t` extension "will
+  not be backwards-compatible with older CPython releases, neither at the source level
+  nor in compiled form" (it needs PEP 793's `PyModExport`). So a package that supports
+  3.10-3.14 needs **two** wheels per platform: `cp310-abi3` for GIL 3.10+ and
+  `cp315-abi3.abi3t` for every 3.15+ interpreter. Free-threaded 3.15 refuses plain
+  `abi3` extensions with a message and an exception.
 - **PyO3**: free-threaded builds supported since 0.23; since 0.28 modules are assumed
   thread-safe by default (`gil_used = false`); `#[pyclass]` mutable borrows can raise
   "Already borrowed" under true concurrency. The main-branch guide still says abi3 is
   ignored for free-threaded builds; maturin's changelog shows abi3t support "on Python
   3.15 and PyO3 0.29" (maturin 1.14.0, #3113), so the guide lags the code. Polars' HEAD
   already enables `abi3-py311` and `abi3t-py315` together
-  (py-polars/runtime/polars-runtime-64/Cargo.toml:15).
-- **PEP 783, Emscripten packaging.** Status Accepted (2026-04-06). Tag
+  (py-polars/runtime/polars-runtime-64/Cargo.toml:15), but its released 2.2.0 runtime
+  wheels on PyPI are `cp311-abi3` only (checked 2026-11-30): no project read here ships
+  an `abi3t` wheel yet.
+- **PEP 783, Emscripten packaging.** Status Accepted (2026-04-06). One platform tag per
+  Emscripten ABI, each tied to one Python version (`pyemscripten_2026_0` for 3.14), so
+  a Pyodide wheel is rebuilt for each Pyodide platform; there is no stable ABI there. Tag
   `pyemscripten_<year>_<patch>_wasm32`; PyPI accepts such wheels; **no `-pthread`**.
   maturin builds and uploads them (changelog 1.16: "upload emscripten wheels to pypi";
   `generate-ci` has an Emscripten platform, src/ci/mod.rs:40-108); rustworkx builds a
@@ -45,14 +57,16 @@ cited_by: [pypi-wheels-2026]
 
 **Results, with their conditions.** None measured.
 
-**Limits.** PEP pages read through a fetch tool; PyO3 docs lag the release; free-threaded
+**Limits.** PEP 740 read through a fetch tool; PyO3 docs lag the release; free-threaded
 safety of Everygraph's `#[pyclass]` types not checked.
 
 **Takeaways for Everygraph.**
 - ADR 0019's "what would change our mind" (free-threaded CPython needs per-version
-  wheels) is now answered: build `abi3` (3.10+) plus `abi3t` (3.15+) as one `abi3.abi3t`
-  wheel per platform when PyO3 ≥ 0.29 is used; only 3.13t and 3.14t would need
-  per-version wheels, and they can be skipped. Where: ADR 0019, m6-02 scope (replace
+  wheels) is now answered: build two stable-ABI wheels per platform: `cp310-abi3` (GIL
+  3.10+) and `cp315-abi3.abi3t` (all 3.15+, GIL and free-threaded), with PyO3 ≥ 0.29.
+  Only 3.13t and 3.14t would need per-version wheels, and they can be skipped. (The
+  first version of this card said "one wheel per platform"; the full PEP text shows an
+  `abi3t` build cannot load on 3.14 or earlier.) Where: ADR 0019, m6-02 scope (replace
   "separate free-threaded wheels"). Test: import and run the story-10 script on 3.15t.
   Everygraph's module already builds with PyO3 0.30 (crates/everygraph-py/Cargo.toml),
   so it declares itself free-threading safe by PyO3's default; both its classes are

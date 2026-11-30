@@ -6,8 +6,8 @@ year: 2026
 venue: specification (Arrow documentation) and software
 fulltext: https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html
 code: arro3 @ d10965717f358fe7b034be54447c8cb604d4092d (Apache-2.0 OR MIT; pyo3-arrow/README.md, pyo3-arrow/src/ffi/to_python/utils.rs:67-95, pyo3-arrow/src/array_reader.rs:154-166); narwhals @ 9b7dad9284d5ac855e9e56d0a1f5d9d16b67fd0e (MIT; src/narwhals/functions.py:442-470); Everygraph crates/everygraph-py/python/everygraph/_table.py:92-106
-read: secondary
-read_parts: [specification page (WebFetch summary with quotes); the code lines listed]
+read: full
+read_parts: [the specification's full reStructuredText source (apache/arrow main, docs/source/format/CDataInterface/PyCapsuleInterface.rst, local /home/tux/graphlab/scratch/r12/dl2/), read 2026-11-30; the code lines listed]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (specification and software)
