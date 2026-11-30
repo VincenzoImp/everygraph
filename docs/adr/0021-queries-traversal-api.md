@@ -3,6 +3,8 @@
 - **Status:** accepted, partly validated
 - **Decision:** D21 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (r6 T1): a bridge to an external engine
+  copies node ids to u64.
 
 ## Context
 
@@ -58,12 +60,16 @@ review, `docs/research/sota-review-2026-11.md` S13).
 - #83 lends the structure as Arrow `indptr`/`indices` arrays; #110 runs two short spikes
   (LadybugDB on Arrow CSR, Grafeo over `.eg`) and chooses one. Results through an external
   engine are outside D14, and the docs say so.
+- A bridge to LadybugDB copies the structure: it accepts Arrow CSR only with `UINT64`
+  ids (`ladybug/src/storage/table/arrow_rel_table.cpp`, r6 T1, code read), and
+  zero-copy is possible only from u32 targets (r5 T3). The copy is counted in the
+  budget like any holder: about 29 GB for Friendster (arithmetic). #110 states it.
 
 ## What would change our mind
 
-- #118 shows bidirectional BFS or neighbours on the default format more than 5× slower
-  than raw, so that #91's p50 < 2 ms on twitter-2010 needs a resident raw copy. (Not
-  triggered on 2026-11-25: 1.13–1.41× and 2.5–4.2×, single thread; see Evidence.)
+- Point queries on the default format stay slower than raw at the query level after
+  the flat-index tier and a leaner single-list decode (ADR 0004, #337), so that
+  traversal queries need a resident raw copy.
 - Feedback collected after release (#106) shows that most target users cannot express
   their questions with the traversal API.
 

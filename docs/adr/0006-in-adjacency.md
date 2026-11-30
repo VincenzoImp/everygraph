@@ -33,13 +33,14 @@ and cached in the `.eg` file, its in-adjacency.
 
 ## Consequences
 
-- It is a derived artifact (#38). Its speed target (twitter-2010 transpose ≤ 15 s at 16
-  threads, in line with the lab's 12.3 s at 32 threads) is #240's.
+- It is a derived artifact (#38). Its build time on twitter-2010 is measured with the
+  product ingest (`f2-06-ingest-product`) and compared with the lab's transpose (12.3 s at
+  32 threads, shared machine).
 - Undirected graphs store one symmetric adjacency and no transpose.
 
 ## What would change our mind
 
-- The build of #38 cannot make it within 15 s on twitter-2010 at 16 threads in RAM (#240),
-  or its compressed
+- Building it costs more, on the validation matrix, than transposing on demand in every
+  session that needs it, or its compressed
   size exceeds the out-adjacency's, making an on-demand transpose per session cheaper than
   storing it.

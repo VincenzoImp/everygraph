@@ -107,6 +107,13 @@ exploratory-deterministic (shared machine, deterministic metrics) under
   builds a cut graph per round, which streams the whole store every round.
 - Follow-ups: #181 (m4-10, each oversized region solved as its own job), #182 (m4-11,
   labelled binning for leaves that cannot be split).
+- **Weak and forced splits are kept and labelled** (amended 2026-11-30, by the review of
+  2026-12; r3 T8, read in full: maps are descriptive). A region below T that is a weak
+  partition, or a split forced by the fan-out bound, stays on the map; the map's levels
+  carry a "weak" flag, and the caption says so (#78, #61). Honesty comes from the
+  labels, not from removing regions. The flag is computed from counts the hierarchy
+  already stores (description length per level, r3 T7 and T12), not from a fixed
+  threshold tuned on the social graphs.
 
 ## What would change our mind
 

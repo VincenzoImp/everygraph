@@ -3,6 +3,9 @@
 - **Status:** accepted, partly validated
 - **Decision:** D9 in [DESIGN.md](../DESIGN.md#4-decisions) (amends ADR 0009: hot columns are per event or per pair, not "per adjacency entry"), with the storage of D4 (`docs/spec/eg-adjacency.md` revision 2) and rules under D14 for files built by appends
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (r9 R1, R3, R4, R8): S6–S8 below. The
+  identity of a segmented file is a chain over its batches; edge ids are assigned once
+  and kept; ids are never reused.
 
 ## Context
 
@@ -89,6 +92,27 @@ segments themselves are not built, #111 builds them):
 - **S5.** The dictionary of a segmented file is layered, and a merge that rebuilds it
   keeps every id (ADR 0008, as a rule for #111).
 
+Adopted with the review of 2026-12 (`docs/research/review-2026-12/r9-dynamic/synthesis.md`
+§ 3; text now, code with segments, #111):
+
+- **S6 (R1).** The graph identity of a segmented file is a chain over its batches:
+  `id_0` is the identity of the base, as for an unsegmented file, and
+  `id_k = BLAKE3(id_{k−1} ‖ digest_k)`, where `digest_k` is the hash of batch k's run as
+  first written, recorded in the manifest at the append and never recomputed. A merge or
+  a compaction never changes the identity (`eg-container.md` § 6, § 13). Without this,
+  S4 kept the bits of every result but every merge changed the identity, and so lost
+  every stored result. Iceberg and Delta keep the same rule: a compaction is marked as
+  not changing data and keeps the data's sequence numbers. The protection the old
+  definition gave against a faulty merge moves to A3 and to `verify`, which checks merged
+  runs byte for byte. A result keyed by `id_j`, j < k, is about a prefix of the graph.
+- **S7 (R3).** An edge id is assigned once and kept: in a segmented file, the edge id of
+  an event is its run's first edge id plus its position in the batch's input order;
+  merges and compaction copy it; a retracted event leaves a gap. An edge-id column is
+  `u64` in every run of a segmented file (`eg-columns.md` § 6). Iceberg v3 copies its row
+  ids on rewrite for the same reason.
+- **S8 (R4, R8).** Node and edge ids are never reused (ADR 0003). A derived result names
+  the results it was computed from, by key and section hash (`eg-container.md` § 6).
+
 **Versions.** The index and data keep version 1. Revision 1's own text already required
 strictly increasing lists, so an equal neighbour was never a valid version-1 list,
 whoever wrote it, and revision 2 reads every valid revision-1 file as before. What it adds
@@ -162,9 +186,9 @@ format, and the earlier measurement that still carries D9.
   pair's range. The streaming `.events` writer is #35's; `encode` of #30 keeps refusing
   equal neighbours, which is now correct. A graph with repeated pairs becomes writable.
 - **#37 (columns)** distinguishes per-event from per-pair columns, indexes them by event
-  or entry offset, decides which aggregates are stored per pair (the pair sum of a weight
-  column is), and keeps its acceptance (weighted PageRank on a per-pair weight column
-  within 15% of unweighted on orkut).
+  or entry offset, and decides which aggregates are stored per pair (the pair sum of a
+  weight column is). Weighted PageRank on a per-pair weight column is compared with the
+  unweighted kernel on the weighted graphs of the validation matrix (ADR 0009).
 - **Kernels** (#44 onwards) read pairs, multiplicities (from the `.events` sequence or a
   per-pair column, as #37 decides) and per-pair columns, never per-event columns; their
   reductions follow framework node ranges, never file blocks (A2).
@@ -174,13 +198,15 @@ format, and the earlier measurement that still carries D9.
   pairs it touches; the base is not rewritten; a pair's aggregates are computed over its
   events in every run (S1, S2); graph order and the dictionary grow by layers (S3, S5);
   merges are checkable byte for byte (A3); results do not depend on how runs are merged
-  (S4). The sparse index flag (A1) keeps a small run small.
+  (S4), and neither does the identity they are keyed by (S6). The sparse index flag (A1)
+  keeps a small run small.
 - Per-pair columns are indexed by `entry_offset`, per-event columns by the event offset
   (`crates/everygraph-format/src/adjacency/index.rs`).
 
 ## What would change our mind
 
-- #240, on a temporal graph with repeated pairs, measures the `.events` section above
+- The product build (`f2-06-ingest-product`), on a temporal graph with repeated pairs,
+  measures the `.events` section above
   `3 + log2 r` bits per pair, or a window over it slower than scanning a per-entry event
   list by more than the kernels gain.
 - A kernel that must see events one by one (beyond `num_edges`, `edges()`, event counts
@@ -189,4 +215,6 @@ format, and the earlier measurement that still carries D9.
 
 ## Closed by
 
-#240 measures the cost of the `.events` section in the build.
+#24 (the temporal and multigraph datasets of the validation matrix) and
+`f2-06-ingest-product` measure the cost of the `.events` section in the build; #111 builds
+segments with S1–S8.

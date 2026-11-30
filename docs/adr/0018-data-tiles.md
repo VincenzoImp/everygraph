@@ -33,7 +33,7 @@ load; `lab/e-map/results/tiles_lj_t32.json`, `lab/e-map/results/tiles_orkut_t32.
 - **Drawing**: 16.67 ms frames on the RTX 4090 (vsync-capped); with software rendering
   (SwiftShader) 29–136 ms mean and 567 ms worst — not interactive without a GPU.
 - **What does not work yet**: edges become fog inside giant communities; 47% of edge weight
-  undrawn at the deepest zoom on lj, 90% on orkut (DESIGN § 5, item 3).
+  undrawn at the deepest zoom on lj, 90% on orkut (DESIGN § 5, item 4).
 - **Not measured**: live mode; Firefox and Safari; integrated GPUs; any graph above
   117 M edges. At 10^9 edges, 9–13 GB of tiles is an extrapolation (FINDINGS § E).
 - **Friendster, measured 2026-11-25** (#15, FINDINGS § M1-01; idle; 1.8 B edges, 32
@@ -53,16 +53,17 @@ load; `lab/e-map/results/tiles_lj_t32.json`, `lab/e-map/results/tiles_orkut_t32.
 - The tile format is `docs/spec/egmap.md` (#68); #69 builds tiles, #71 the viewer, #74
   live mode.
 - The edge strategy is a separate decision fed by #20.
-- The first-view target of DESIGN § 6 (< 250 KB for a 1 B-edge graph) is checked on the
-  Friendster tracer (#15), not assumed from lj.
+- The first view of a 1 B-edge graph is measured on the Friendster map and compared
+  with the best known map viewers, not assumed from lj. The tracer (#15) measured
+  163,184 B in 18 requests.
 
 ## What would change our mind
 
 - #77 shows integrated GPUs cannot hold 30 fps with data tiles under any per-frame cap
   (#26 set the software-renderer caps, `design/DECISIONS.md`),
   so an overview of pre-rendered pixels becomes necessary.
-- #15 measures a first view above 250 KB on Friendster. *(2026-11-25: it measured
-  163,184 B; this did not fire.)*
+- The first view of the Friendster map costs more bytes and requests than a viewer of
+  pre-rendered pixels for the same map, in a like-for-like comparison.
 
 ## Closed by
 

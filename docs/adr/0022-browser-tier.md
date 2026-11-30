@@ -3,6 +3,8 @@
 - **Status:** accepted, partly validated
 - **Decision:** D22 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (r4 § 6, r12): a single-thread
+  fallback, and limits measured before they are fixed.
 
 ## Context
 
@@ -29,7 +31,7 @@ From the browser experiment (FINDINGS § G; shared machine; `lab/g-wasm/results/
 - **Traps**: a kernel run as one long call stays in V8's baseline tier (4.6× slower on lj
   in the measured case, ADR 0012); memory64 is ~3× slower and absent from Safari; threads
   need COOP/COEP headers and a pinned nightly toolchain.
-- **Not measured**: Firefox, Safari, a laptop (DESIGN § 5, item 7); OPFS only as a spill
+- **Not measured**: Firefox, Safari, a laptop (DESIGN § 5, item 8); OPFS only as a spill
   layer (684 MB/s write), with no mmap.
 - Results agree with native (ADR 0014).
 
@@ -37,13 +39,16 @@ From the browser experiment (FINDINGS § G; shared machine; `lab/g-wasm/results/
 
 - The core keeps the portability rules of ADR 0002 from M0, so the browser tier needs a
   shell, not a port.
-- #108 builds it after v0.1; its acceptance (10 M-edge CSV → interactive map in < 10 s on a
-  mid-range laptop in Chromium and Firefox, hash-identical to native) closes the gaps.
+- #108 builds it after v0.1. Its acceptance: a CSV becomes an interactive map in
+  Chromium and Firefox on a laptop, hash-identical to native, compared with the native
+  build on the same machine. The memory limits of the tier are measured before they are
+  fixed (r4 § 6 rests on vendor and single-benchmark facts). A single-thread build is the
+  fallback where the page cannot have COOP/COEP headers (r12).
 
 ## What would change our mind
 
-- #108 cannot meet its acceptance in Firefox, or the 10 M-edge target needs more than the
-  wasm32 limits allow.
+- #108 cannot meet its acceptance in Firefox, or the graphs users bring to the browser
+  need more than the measured wasm32 limits allow.
 - Browsers ship memory64 at wasm32 speed in all three engines, lifting the 100 M ceiling.
 
 ## Closed by

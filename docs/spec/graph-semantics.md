@@ -93,6 +93,11 @@ report. *The node set does not change with an option that is about edges, and no
 identifier the user gave disappears without being counted.* Graph order (the order of
 `g.nodes()`, `docs/api-sketch.md` § 2.2) is #34's.
 
+**Ids are never reused** (ADR 0003). A node id, once given, names the same identifier
+for the life of the file: through appends, merges and compaction. A node whose events
+were all retracted keeps its id and stays in the node set, with no edges. The same holds
+for edge ids (`eg-columns.md` § 6).
+
 **Graph order after appends** (segments, #111; not in 0.1). In a file built by appends,
 graph order is the order of the base followed, for each segment in turn, by its new
 identifiers in the order that segment's input first names them. A fresh ingest of the

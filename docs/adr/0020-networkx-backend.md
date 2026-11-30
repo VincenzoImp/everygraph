@@ -3,6 +3,8 @@
 - **Status:** accepted
 - **Decision:** D20 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (r12 T1, T2): a lazy subclass, and
+  functions chosen by recorded use.
 
 ## Context
 
@@ -36,11 +38,17 @@ From the backend prototype (FINDINGS § F2; shared machine; lj; 3 Rayon threads;
 - No "N× faster NetworkX" claim appears without the conversion caveat next to it (#86's
   acceptance).
 - The public speed story uses native loading through Everygraph's API (#81).
-- #86's target (natively loaded lj: PageRank ≥ 25×, components ≥ 20× faster "end to end")
-  is consistent with the measured kernel ratios only if loading is excluded. With loading
-  included (NetworkX builds from CSV in 51.5 s, the native reader in 10.6 s), the same file
-  gives 9.0× for PageRank at default tolerance (11.3 vs 101.9 s) and 5.9× for components
-  (11.2 vs 66.0 s).
+- A NetworkX backend that lacks a function hands the graph back to NetworkX, which
+  converts it (`networkx/utils/backends.py`; r12 T1, code read). So the backend is a
+  lazy `nx.Graph` subclass: it holds the Everygraph graph and builds NetworkX's
+  dictionaries only when a call needs them, with a warning. #176 measures a script with
+  one unimplemented call and prototypes the subclass. The functions the backend
+  implements are chosen by recorded use in real scripts (r12 T2), not by the size of
+  NetworkX's catalog.
+- The kernel ratios (natively loaded lj: PageRank 15.6–70×, components 24–53×) hold only
+  if loading is excluded. With loading included (NetworkX builds from CSV in 51.5 s, the
+  native reader in 10.6 s), the same file gives 9.0× for PageRank at default tolerance
+  (11.3 vs 101.9 s) and 5.9× for components (11.2 vs 66.0 s).
 
 ## What would change our mind
 

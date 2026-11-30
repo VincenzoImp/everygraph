@@ -41,7 +41,7 @@ All idle, 16 threads, async mode unless noted (FINDINGS § B2 and "Idle-machine 
   (lj) and 18 (orkut). The split-last step fired: +27 communities on lj, +476 on
   Friendster (FINDINGS § B2; shared).
 - **Narrowness**: two undirected, unweighted social graphs. No web, road, bipartite,
-  weighted or directed graph (DESIGN § 5, item 7).
+  weighted or directed graph (DESIGN § 5, item 8).
 - *Added 2026-11-25 (#16, FINDINGS § M1-02):* a seeded relabelling of ids at ingest with
   storage-order visits (L1) was measured promising on Friendster (async, 1 iteration, 16
   threads, idle: Q 0.611 against 0.605, and level-0 local moving at its in-RAM cost under
@@ -59,10 +59,12 @@ All idle, 16 threads, async mode unless noted (FINDINGS § B2 and "Idle-machine 
 
 ## What would change our mind
 
-- On #24's graph families, block-permuted order does not beat id order by at least one
-  modularity point, or costs more than 2× the time.
-- Three iterations fall more than 1% below the best reference on any of the six families
-  (the target in DESIGN § 6).
+- On #24's graph families, block-permuted order does not beat id order in modularity by
+  more than the spread from seed to seed, or its time costs more than its quality gains
+  against the best references (#61).
+- Three iterations fall below the best reference on a family by more than the spread
+  from seed to seed (#61 records the comparison). The schedule chosen by r3 E1
+  (`f3-02-leiden-schedule`) may amend this ADR.
 
 ## Closed by
 

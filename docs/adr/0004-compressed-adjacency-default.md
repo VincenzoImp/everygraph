@@ -5,10 +5,14 @@
 - **Date:** 2026-11-25
 - **Amended:** 2026-11-25, with the result of #118 (conditions added to the decision);
   2026-11-25, by #30 (no degree before each record: the degree comes from the entry-offset
-  index of condition 4)
+  index of condition 4); 2026-11-30, by the review of 2026-12 (condition 6, the flat
+  index; the trigger states its measurement level and compares instead of using a fixed
+  ratio; the unreproduced 2.1–2.5× of pull request 307 removed; the speed claim tied to
+  its conditions)
 - **Validated:** four social graphs in RAM (lj, orkut, twitter-sym, Friendster; idle
-  machine). Not validated: web graphs, weighted or directed kernels (#24); ingest writing
-  the format under a budget (#35); out-of-core streaming on the format (#46).
+  machine); point queries at the query level on orkut and twitter-sym (exploratory, r5 E1).
+  Not validated: web graphs, weighted or directed kernels (#24, ADR 0030); the read modes
+  of the streamed source on the format (`f2-01-read-mode-residency`).
 
 ## Context
 
@@ -35,6 +39,12 @@ measured by #118:
    that does not touch the data (#30).
 5. **A raw CSR is an in-RAM decode cache, a planner tier (#45)**, built only by the rule
    in "Result of #118", with its break-even.
+6. **A flat index is a derived representation**, 16 bytes per node, built under the
+   budget for point queries and frontier work when the Elias–Fano index does not fit the
+   CPU's last-level cache (a count the planner reads from the graph and the operating
+   system, not a timer). It comes before the raw tier, which costs far more memory. It is
+   one per-node array (ADR 0034), so the 1 GiB segment rule does not limit it on 64-bit
+   targets.
 
 Per-list framing costs short-list graphs 1.24–1.40× on single-thread PageRank (lj); a
 block-framed stream would decode without a per-list branch but complicate random access.
@@ -118,7 +128,7 @@ BFS on twitter-sym is 1.5× slower compressed (its entries stay resident even fo
 decoding to raw is killed. Under 2 GB on Friendster, through plain mmap, compressed and
 raw are equal (4.31 vs 4.42 s/iteration, one repetition, 5 iterations including the
 initial degree pass), which is 1.35× the in-RAM 3.19 s/iteration (arithmetic); the format
-has no streaming reader yet (#46).
+had no streaming reader then (#46 built one).
 
 **Planner rule** (for #45). Run on the compressed store by default for every kernel.
 Build the raw decode cache only when it fits the budget together with the kernel's state
@@ -156,14 +166,16 @@ Friendster WCC slowdown of 1.36–1.57× (not explained).
 - The planner (#45) gets the decode tier with the rule above.
 - Point queries (#90) read lists in parts (`Source::list_part`,
   `crates/everygraph-query/src/graph.rs`). Their throughput at 16 threads on the default
-  storage is #337's.
-- The streaming regime (#46) reads the compressed format through `ByteSource`.
-  The "within 1.35× under 2 GB" target of DESIGN § 6 is #46's; through plain mmap #118
-  measured 1.35×, with no margin.
+  storage, the flat-index tier and a leaner single-list decode are #337's.
+- The streamed source reads the compressed format through `ByteSource` (built by #46). Its
+  read modes, buffered and direct, are ADR 0011's and `f2-01-read-mode-residency`'s.
 - Ingest (#35) writes the format with a streaming encoder under the memory budget (tests);
-  its speed is #240's.
+  its speed on Friendster is `f2-06-ingest-product`'s.
 - Public performance claims (#100) may quote the default-storage numbers of FINDINGS
-  § M1-13 with their conditions; raw-array numbers are quoted as such.
+  § M1-13 with their conditions; raw-array numbers are quoted as such. "Compressed is
+  faster than raw" is said only with its conditions: our codec, batched decode, 16
+  threads, this host, PageRank 0.73–0.97×. BYO (PVLDB 2024) finds compressed CSR 1.23×
+  slower than raw on 64 cores with its codec (r5 T16). Both can hold; neither is general.
 - **Not to implement** (the review of 2026-11-26, [sota-review-2026-11.md](../research/sota-review-2026-11.md) (index in [docs/research/README.md](../research/README.md))):
   - a chunk layout of the whole graph (ChunkGraph). It fixes raw 4-byte lists read through
     4 KiB pages; our records are compressed and an average Friendster record (about
@@ -176,24 +188,53 @@ Friendster WCC slowdown of 1.36–1.57× (not explained).
     frontiers and spreads each group over partitions, which works against gap compression
     (inference from its code). BFS order is already measured in m1-09 (#23).
 
+## Review of 2026-12: the trigger and the flat index
+
+r5 E1 (exploratory, warm, in RAM; orkut and twitter-sym; raw, Elias–Fano and flat index
+arms in one binary; `docs/research/review-2026-12/r5-storage/experiments/e1.md`):
+
+- **Locating or decoding.** The flat index (16 B per node, built in 0.23 s on
+  twitter-sym) locates a list 4–6× faster than the Elias–Fano index. Locating is 3% of
+  the gap to raw for one `Source::list` call on orkut, whose index (7.5 MB) stays in the
+  L3 cache, and 41% on twitter-sym, whose index (96.9 MB) does not (arithmetic from the
+  1-thread times). The rest is decoding: 1,583–1,805 instructions per list with the flat
+  index against 167–210 raw, at the same number of cache misses.
+- **The measurement level decides the answer.** At the query level (`neighbors()` and
+  3-hop through `everygraph-query`, 16 threads), the default with the Elias–Fano index is
+  within 1.06–1.28× of raw in throughput; neighbour p50 with 16 threads querying is 1.18×
+  on orkut and 1.83× on twitter-sym, 1.26× with the flat index. At the source level
+  (`Source::list` plus a use of the targets, 16 threads), the default is 1.73× and 2.95×
+  of raw, and 1.66× and 2.18× with the flat index.
+- **The 2.1–2.5× of pull request 307 does not reproduce.** No arm does a query in less
+  than 0.4 µs, so the reported 113–136 M queries per second at 16 threads cannot be the
+  same call. That number is not quoted again.
+
+So the default holds for point queries at the query level, with the flat-index tier on
+graphs whose index leaves the cache. For kernels that make many random single-list reads,
+the remaining gap is the per-list decode path; a leaner single-list decode is the next
+lever (#337).
+
 ## What would change our mind
 
-If, on graphs that fit in RAM, the default configuration (compressed on disk, with whatever
-decode tier the planner picks within the memory budget) is more than 1.5× slower than raw
-arrays for PageRank, Leiden or point queries at 16 threads on an idle machine, then either
-the in-RAM default becomes raw (compressed stays the on-disk and out-of-core form) or the
-public claims are restated — by a new ADR. The 1.5× threshold is set by this ADR, not
-measured. #118 did not trigger it for PageRank or Leiden; for point queries the 16-thread
-measurement is exploratory only (the pull request of #90: neighbours 2.1–2.5× slower on the
-compressed lists than on raw arrays on orkut, 3-hop 1.0–1.2×, on a loaded machine, with no
-decode tier); the idle-machine run is #337's, and the same test applies to it.
+The question is always asked at a stated measurement level: an in-process kernel, a
+single list read from the source, or a call through the query interface. The test
+compares, at the same memory budget, the default (compressed, with the tiers the planner
+builds: decode cache, flat index) against raw arrays, on the validation matrix (ADR 0030):
 
-Also: web graphs (#24) showing the byte codec more than 1.5× slower than raw for the same
-kernels, or a streaming reader (#46) that cannot bring Friendster PageRank under 2 GB
-within 1.35× of in-RAM on this format.
+- If raw arrays are faster for PageRank, Leiden or query-level point queries on graphs
+  that fit in RAM, and no tier of the planner closes the gap within the same budget, the
+  in-RAM default becomes raw (compressed stays the on-disk and out-of-core form), or the
+  public claims are restated, by a new ADR.
+- If kernels that read single lists at random (BFS, k-hop, Leiden's refinement) stay
+  slower on the default than raw at the source level after a leaner single-list decode,
+  the planner builds the raw tier for them whenever it fits, by an amendment.
+
+#118 did not trigger the first bullet for PageRank or Leiden. r5 E1 did not trigger it
+for point queries at the query level on orkut and twitter-sym.
 
 ## Closed by
 
-#46 (streaming reader on the compressed format), #240 (the speed of ingest writing the format
-under a budget), #24 (web, weighted and directed graphs); #337 for
-point-query throughput at 16 threads. The decode-tier evidence on twitter-sym is in #240.
+#24 (web, weighted and directed graphs, the datasets of the validation matrix); #337
+(point queries: the flat-index tier, a leaner single-list decode, the official run). The
+read modes of the streamed source are `f2-01-read-mode-residency`; the speed of ingest
+writing the format is `f2-06-ingest-product`.

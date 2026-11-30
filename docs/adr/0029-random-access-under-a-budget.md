@@ -1,7 +1,12 @@
-# ADR 0029 — Random access under a budget: an explicit cache, not plain mmap
+# ADR 0029 — Random access under a budget: per-phase advice, not plain mmap
 
-- **Status:** accepted
-- **Accepted:** 2026-11-26, on the load-independent byte counts of m1-15; times stay exploratory until the M3 milestone window (CLAUDE.md § 6).
+- **Status:** accepted, partly validated
+- **Accepted:** 2026-11-26, on the load-independent byte counts of m1-15.
+- **Amended:** 2026-11-30, by the review of 2026-12 (audit D-21;
+  `docs/research/review-2026-12/REPORT.md` § 3.3, § 6.13): the premise of the cache
+  failed. At equal memory it read more bytes than per-phase `MADV_RANDOM`, and no product
+  path uses it. Per-phase advice is the decision; the cache stays only where a measured
+  comparison shows fewer bytes.
 - **Decision:** D11 in [DESIGN.md](../DESIGN.md#4-decisions) (amends ADR 0011: regime 2, "mmap under pressure", for random access)
 - **Date:** 2026-11-26
 
@@ -30,21 +35,21 @@ are exploratory. The official `mmap-hints` run (the commands at the end of
 
 ## Decision
 
-**Regime 2 for random access whose working set exceeds the budget is an explicit,
-budgeted cache over `ByteSource`, not plain mmap.** The cache holds fixed-size frames in
-anonymous memory reserved from `Budget`, evicts with CLOCK, and reads misses with
-`pread` (`O_DIRECT` where the backend has it). Its memory is in the ledger, and global
-reclaim cannot take it. mmap stays for warm data (regime 1) and for scans, including
-scans under pressure.
+**Random access whose working set exceeds its budget is not plain mmap.** On a local file
+that can be mapped, such a phase uses **`MADV_RANDOM`, set per phase**, not per run, and
+reset to `MADV_NORMAL` before a scan phase. It is **never** set when the working set fits
+the budget. `MADV_SEQUENTIAL` was not tested and is not part of this decision. The
+working set of each phase comes from the registry's counted work (ADR 0031, ADR 0032).
 
-**Where the cache is not shown to read fewer bytes at equal memory, a random-access phase
-whose working set exceeds its budget uses `MADV_RANDOM`** (on local files, on the evidence
-of "The cache as built", below). The advice is set per phase, not per run, and is reset to
-`MADV_NORMAL` before a scan phase. It is **never** set when the working set fits the
-budget. `MADV_SEQUENTIAL` was not tested and is not part of this decision.
+**The explicit budgeted cache over `ByteSource`** (`BlockCache`: frames in memory
+reserved from the budget, CLOCK eviction, misses read with `pread`) is not the default.
+At equal memory it read more bytes than per-phase `MADV_RANDOM` ("The cache as built",
+below). It is kept only for a source where a measured comparison at equal memory shows it
+reads fewer bytes: sources that cannot be mapped (HTTP range requests, the browser) are
+the candidates. The F0 rework (REPORT § 6.13) wires it to such a product user or deletes
+it.
 
-The choice between the two needs a working-set estimate per phase. That is the size-based
-planning that D11 already requires.
+Neither the advice nor the cache changes a result (ADR 0014).
 
 ## Evidence
 
@@ -151,9 +156,9 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
 ## Consequences
 
 - **m2-23 (#178), the block cache,** is built, with asynchronous read-ahead of the next
-  blocks (a pool of `pread` threads) from the start, not as a later step.
-  Its acceptance includes: **level-0 local moving on Friendster at 8 GiB within 1.5× of
-  the same algorithm in RAM**, measured as in m1-15 (16 threads, same session).
+  blocks (a pool of `pread` threads). Its time against the same algorithm in RAM was
+  never measured on an idle machine; at equal memory it read more bytes than the advice.
+  No product path uses it (audit; REPORT § 6.13).
 - **Advice is chosen per phase.** The callers of `advise()` that m2-02 (#29) provided —
   the edge-map framework, out-of-core Leiden, the layout, the tile builder, point queries
   — take the advice from the plan for each phase. The planner (m3-02, #45) sets
@@ -257,21 +262,18 @@ The in-RAM run took 115.2 s at load 16 (hash `753f4fff229657f6`, Q 0.57281).
 
 ## What would change our mind
 
-- The official `mmap-hints` run of the milestone window shows per-phase `MADV_RANDOM` does not cut the bytes read
-  under 16G (layout) or 8G (Leiden local moving) by more than half, or makes local moving
-  slower than the default: the advice is dropped, and regime 2 for random access uses the
-  cache.
-- m2-23 with asynchronous read-ahead cannot bring level-0 local moving at 8 GiB within
-  1.5× of in RAM, and is not faster than per-phase `MADV_RANDOM` on the same run: the
-  cache is kept only for sources that cannot be mapped, and regime 2 on local files is
-  mmap with per-phase advice, by a new ADR.
+- An official run shows per-phase `MADV_RANDOM` reading as many bytes as the default
+  advice, or making local moving slower than the default, on the matrix's graphs: the
+  advice is dropped.
+- A cache, at equal memory, reads fewer bytes than the advice on a local file (for
+  example with an order that keeps a frame's nodes in one sub-round): it replaces the
+  advice for that phase, by an amendment.
 - An idle-machine run of the 32G layout with `MADV_RANDOM` shows no slowdown: this does
   not change the rule (the advice has nothing to gain when the data fits), but the 2.9×
   is then reported as a case of global memory pressure only.
 
 ## Closed by
 
-Accepted on 2026-11-26 on the bytes read of m1-15. The block cache is built ("The cache
-as built", above), and D11's text names it. Its time target, level-0 local moving at
-8 GiB within 1.5× of in RAM, is not shown: the official run of the milestone window
-decides it (#240).
+#60 (out-of-core Leiden in the product, the main random-access user under a budget); the
+F0 item on `BlockCache` (REPORT § 6.13: wire it where a comparison at equal memory shows
+fewer bytes, else delete it).
