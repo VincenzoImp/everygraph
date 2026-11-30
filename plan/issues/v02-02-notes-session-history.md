@@ -9,7 +9,7 @@ labels: type:feature, area:viewer, P2, risk:low, size:M
 - REPORT § 9.3 puts "annotate and session history (r10 W1–W3)" in 0.2.
 - r10 W1: Back and Forward as undo over view states, the map id in the URL (`heer-2008-collaborative`, Trrack's code). The viewer experience ({{#m5-06-viewer-ux}}) builds W1 inside one session.
 - r10 W3: notes and flags in a side file keyed by stable ids (`li-2023-kgpractice` § 5; `bounegru-2017-narrating`). Region ids are stable ({{#m4-06-hierarchy-artifact}}); node ids are never reused (r9 R4).
-- r10 W2, "copy the selection as code", is built in the 0.1 viewer by {{#m5-06-viewer-core}}; this issue adds the session history around it.
+- r10 W2, "copy the selection as code", is built in the 0.1 viewer by {{#m5-06-viewer-ux}}; this issue adds the session history around it.
 
 **Design**
 - Production practice: Trrack (provenance graph of view states), Observable and Kepler.gl (state in a file next to the data).
