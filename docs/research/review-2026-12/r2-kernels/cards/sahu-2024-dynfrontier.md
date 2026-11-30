@@ -1,7 +1,7 @@
 ---
 id: sahu-2024-dynfrontier
-title: Dynamic Frontier PageRank / DF* PageRank (two papers)
-authors: Subhajit Sahu, Kishore Kothapalli, Dip Sankar Banerjee
+title: An Incrementally Expanding Approach for Updating PageRank on Dynamic Graphs (arXiv 2401.03256, Dynamic Frontier) and its DF* companion (arXiv 2401.15870)
+authors: Subhajit Sahu (2401.03256, per the arXiv API); the companion paper not re-checked
 year: 2024
 venue: arXiv 2401.03256 v3; arXiv 2401.15870 v2
 arxiv: 2401.03256; 2401.15870

@@ -1,0 +1,29 @@
+# r10-users seeds, pass 1 (2026-11-30). Spread: project-specific, seminal, recent.
+10.1145/1168149.1168168        # Lee et al. 2006, task taxonomy for graph visualization (seminal)
+10.1109/TVCG.2013.124          # Brehmer, Munzner 2013, typology of abstract visualization tasks (seminal)
+10.1109/TVCG.2022.3209487      # AlKadi et al. 2022, barriers to network exploration (recent)
+arXiv:2304.01311               # Li et al. 2023, knowledge graphs in practice (recent)
+arXiv:1709.03188               # Sahu et al. 2017, ubiquity of large graphs (project-specific)
+10.1109/35021BIGCOMP.2015.7072812  # Pienta et al. 2015, sensemaking of large graphs
+10.1177/20539517211018488      # Venturini, Jacomy, Jensen 2021, what we see in networks
+10.1016/S0378-8733(96)00299-7  # McGrath, Blythe, Krackhardt 1997, spatial arrangement and judgments
+10.1109/MCG.2006.90            # Fabrikant, Montello, Mark 2006, distance-similarity metaphor
+10.1109/TVCG.2014.2346422      # Saket et al. 2014, node, node-link and node-link-group diagrams
+10.1111/cgf.14519              # Zong et al. 2022, rich screen reader experiences
+arXiv:2311.04502               # Zhao et al. 2024, TADA
+10.1111/cgf.14522              # Elavsky et al. 2022, Chartability
+10.1109/TVCG.2021.3114770      # Lundgard, Satyanarayan 2022, semantic content of descriptions
+10.1109/TVCG.2015.2467551      # Ragan et al. 2016, provenance types and purposes
+10.1111/cgf.12925              # Gratzl et al. 2016, CLUE
+10.1109/TVCG.2008.137          # Heer et al. 2008, graphical histories
+10.1109/TVCG.2011.279          # Lam et al. 2012, seven scenarios
+10.1145/3544548.3580688        # Hamalainen et al. 2023, LLMs as synthetic HCI data
+10.1145/1242572.1242598        # Backstrom, Dwork, Kleinberg 2007, structural attacks
+10.1111/cgf.14032              # Dasgupta et al., privacy-preserving visualization
+10.1109/TVCG.2018.2865021      # GraphProtector
+arXiv:2404.16130               # Edge et al. 2024, GraphRAG
+arXiv:2409.19667               # Li et al. 2024, ProGraph
+10.1145/2207676.2208293        # Dunne et al. 2012, GraphTrail
+10.1145/3173574.3173606        # Rule et al. 2018, exploration and explanation in notebooks
+10.1109/TVCG.2018.2865146      # Wall et al. 2019, ICE-T value-driven heuristics
+10.1177/154193120504902407   # Sauro, Lewis 2005, completion rates from small samples (verify)

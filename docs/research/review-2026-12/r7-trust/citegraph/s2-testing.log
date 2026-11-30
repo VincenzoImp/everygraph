@@ -1,0 +1,21 @@
+seed: 2025 Finding Logic Bugs in Graph-processing Systems via Graph-cutting
+failed: https://api.semanticscholar.org/graph/v1/paper/ARXIV:2502.15160?fields=paperId,title,year,venue,externalIds,citationCount,openAccessPdf
+unresolved seed: arXiv:2502.15160
+seed: 2023 Testing Graph Database Systems via Graph-Aware Metamorphic Relations
+seed: 2018 Metamorphic Testing
+seed: 2017 Targeted property-based testing
+seed: 2012 Swarm testing
+seed: 2020 MemLock
+seed: 2018 PerfFuzz: automatically generating pathological inputs
+seed: 2018 Singularity: pattern fuzzing for worst case complexity
+seed: 2018 Evaluating Fuzz Testing
+seed: 2014 Are mutants a valid substitute for real faults in software testing?
+failed: https://api.semanticscholar.org/graph/v1/paper/ARXIV:2102.11378?fields=paperId,title,year,venue,externalIds,citationCount,openAccessPdf
+unresolved seed: arXiv:2102.11378
+seed: 2021 FoundationDB: A Distributed Unbundled Transactional Key Value Store
+seed: 2020 Finding bugs in database systems via query partitioning
+seed: 2020 Detecting optimization bugs in database engines via non-optimizing reference engine construction
+seed: 2011 Certifying algorithms
+seed: 2000 QuickCheck: a lightweight tool for random testing of Haskell programs
+seed: 2020 Test-Case Reduction via Test-Case Generation: Insights from the Hypothesis Reducer (Tool Insights Paper)
+2161 candidates
