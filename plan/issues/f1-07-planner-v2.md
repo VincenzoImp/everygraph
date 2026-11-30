@@ -30,7 +30,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - **Deleted:** the fixed thresholds that steps 1–2 replace.
 
 **Acceptance criteria**
-- [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: the tests `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-kernels/tests/planner.rs) run again (its ignore mark removed), and the Python tests check plans and plan events again (the early return in `validate`, crates/everygraph-py/tests/conftest.py, removed).
+- [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: the tests `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-kernels/tests/planner.rs) run again (its ignore mark removed), and the Python tests check plans and events again (the early return in `validate`, crates/everygraph-py/tests/conftest.py, removed).
 - [ ] On the oracle corpus: every refusal names a smallest budget, and a run at that budget succeeds; the memory bound holds against `Budget::peak`, exactly for exact holders and from above for upper bounds
 - [ ] Estimates are monotone in the budget, and a view never needs more than its parent (r7 E4a kept as a test, over 1% budget steps)
 - [ ] `explain` before a run shows holders, bytes and bound kinds, derived representations, regime, read mode with its reason, counted passes; no seconds (a snapshot test of text and JSON forms)
