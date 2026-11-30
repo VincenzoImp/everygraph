@@ -14,26 +14,6 @@
 <link rel="stylesheet" href="../../system/fonts.css">
 <link rel="stylesheet" href="../../system/tokens.css">
 <style>
-/* =====================================================================
-   LOCAL OVERRIDE — curated data palette (identical block in data.html).
-   The palette in tokens.css failed measurement (worst pair under protanopia: ΔE 0.5 light,
-   0.1 dark). This set measures 7.3 in both themes, 15.0 or more in normal vision, and
-   --d1…--d5 are the region set (worst pair 11.6 light, 9.7 dark). tokens.css is not edited;
-   if the owner accepts the set, these values move there and this block is deleted.
-   ===================================================================== */
-html[data-theme="light"] {
-  --d1: #7861cb; --d2: #604100; --d3: #739400; --d4: #522e95; --d5: #c36f8b;
-  --d6: #0091bc; --d7: #007122; --d8: #005369; --d9: #8e1953; --d10: #766d5f;
-  --s1: #dde4f9; --s2: #b9c6ef; --s3: #97a8e4; --s4: #768ad8; --s5: #576bcb; --s6: #3d4cb8; --s7: #2a3590;
-  --v1: #8c3700; --v2: #c16d45; --v3: #e2ad96; --v4: #e8e4dc; --v5: #a7bae9; --v6: #6782ce; --v7: #324ca7;
-}
-html[data-theme="dark"] {
-  --d1: #9383dc; --d2: #f1b959; --d3: #6e8a25; --d4: #d9d0ff; --d5: #c26083;
-  --d6: #52c0eb; --d7: #a0eca6; --d8: #008bad; --d9: #fa94bb; --d10: #a69b89;
-  --s1: #222741; --s2: #343b6a; --s3: #475195; --s4: #5c69bc; --s5: #7483e0; --s6: #90a0f9; --s7: #b3c0ff;
-  --v1: #f2ab83; --v2: #c67544; --v3: #864d2b; --v4: #35332e; --v5: #4a5996; --v6: #7186db; --v7: #a7baff;
-}
-
 /* ---------- base (the looks of assets/base.css, re-declared: its .row/.btn/.card/.tag/.note
    class names collide with this application's own, so the file is not loaded) ---------- */
 *, *::before, *::after { box-sizing: border-box; }
@@ -946,7 +926,7 @@ const DEF = { screen: 'map', theme: 'dark', style: 'bubbles', edges: 'none', den
 const state = Object.assign({}, DEF);
 const on = k => state[k] === '1';
 
-/* Colours, fonts and durations are read from the design tokens (design/system/tokens.css plus the local data-palette override),
+/* Colours, fonts and durations are read from the design tokens (design/system/tokens.css),
    once per theme. Nothing on the canvas is a literal colour. */
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const _norm = document.createElement('canvas').getContext('2d');
