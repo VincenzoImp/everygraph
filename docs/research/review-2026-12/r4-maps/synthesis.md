@@ -2,7 +2,7 @@
 
 Status: **checkpoint 1, not covered.** This pass read the large-graph map systems from
 their code, the tile-pipeline tools, the PMTiles specification, the `.egmap` code, and a
-first set of visual-analytics papers and tools. 33 cards. The full survey that PROTOCOL.md
+first set of visual-analytics papers and tools. 34 cards. The full survey that PROTOCOL.md
 now asks for (50+ full reads, saturation, anti-echo-chamber checks) is not done; the
 frontier is in [queue.md](queue.md). Earlier work this builds on and does not repeat:
 `docs/research/sota-maps.md` (2026-11-25), `/home/tux/graphlab/sota-2026-11-26/maps.md`,
@@ -49,7 +49,10 @@ and they are the right model for our builder ([tippecanoe](cards/tippecanoe-2026
    tile order of every zoom. Build each zoom into its own stream and concatenate the
    streams in zoom order: this is PMTiles' clustered order with one open tile per zoom.
    A DFS over the quadtree (the box "per quadtree subtree" of #69) mixes zooms, so it
-   needs the same per-zoom streams.
+   needs the same per-zoom streams. If the per-tile budget ever binds, decide the deepest
+   zoom first and restrict each coarser tile to entities kept below it: MSAGL.js builds
+   its levels this way to keep "V_k ⊆ V_{k+1}", after finding that a greedy per level
+   breaks nesting ([card](cards/msagljs-2026.md)).
 3. **Builder memory for Friendster is a few GiB without edges [arith].** Per node:
    x, y, r (12 B), region (4 B), degree (8 B), zmin and colour (2 B) ≈ 26 B → 1.7 GB for
    65.6 M nodes; regions 11.3 M × ~27 B ≈ 0.3 GB; sort keys (u64 key + u32 id) ≈ 0.8 GB;

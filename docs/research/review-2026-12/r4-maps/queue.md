@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 33 cards; pass 1 not complete; citation graph running.
+- **Status (checkpoint 1).** 34 cards; pass 1 not complete; citation graph running.
 
 ## Candidates
 
@@ -104,7 +104,7 @@ missing.md). "via" names how it was found.
 | Cytoscape desktop; Cytoscape.js | cytoscape.org | AREAS seed | accepted (Cytoscape.js docs); desktop pending |
 | Graphistry / PyGraphistry | github graphistry/pygraphistry | AREAS seed | accepted (docs) |
 | Tulip, Pajek, visone, yEd, Graphviz | — | AREAS seed | pending (docs; low priority: small-graph tools) |
-| MSAGL.js (code of tile generation) | github microsoft/msagljs | AREAS seed | pending (paper read in full earlier) |
+| MSAGL.js (code of tile generation) | github microsoft/msagljs | AREAS seed | accepted |
 | Blelloch–Fineman–Shun, greedy MIS parallel (SPAA 2012) | doi:10.1145/2312005.2312058 | our label rule (deterministic parallel greedy) | accepted |
 | COPC / untwine / Potree converter (out-of-core LOD of points) | — | adjacent community (sci-vis) | pending |
 | Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 ; doi:10.1016/j.comgeo.2009.03.006 | label consistency (earlier review: abstracts) | missing (M11, M12): spec § 3.4 rests on them |
