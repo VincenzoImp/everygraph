@@ -77,6 +77,26 @@ def main():
             print(f"| {r} | {k[0]} | {k[1]} | {k[2]} | {regimes} | {est:.4f} | {s:.4f} | {s / est:.1f} | {t1s:.3f} | "
                   f"{read:.1f}{'*' if 'ru_inblock' in io else ''} | {med([c['peak_memory_bytes'] for c in ok]) / 1e6:.1f} | "
                   f"{ok[0]['estimate_peak'] / 1e6:.1f} | {','.join(hs)} |")
+    print('\n## Ratios within one job (measured / estimated)\n')
+    print('small / large budget: time at the small budget over time at 2GiB (medians of rounds); '
+          'threads: time at 1 thread over time at the default threads (one call each budget, large budget).\n')
+    print('| Runner | graph | op | small/large measured | small/large estimated | 1t/default measured | 1t/default estimated |')
+    print('|---|---|---|---|---|---|---|')
+    for r, recs in rows.items():
+        calls = [x for x in recs if x['kind'] == 'call' and 'error' not in x]
+        for g_ in ('web-google', 'roadnet-ca'):
+            for op in ('pagerank', 'components'):
+                cs = [c for c in calls if c['graph'] == g_ and c['operation'] == op]
+                if not cs:
+                    continue
+                big = [c for c in cs if c['budget'] == '2GiB']
+                small = [c for c in cs if c['budget'] != '2GiB']
+                sm = lambda xs: med([c['seconds'] for c in xs if c['round'] != 'threads1'])
+                t1 = [c for c in big if c['round'] == 'threads1']
+                dflt = [c for c in big if c['round'] != 'threads1']
+                print(f"| {r} | {g_} | {op} | {sm(small) / sm(big):.2f} | "
+                      f"{small[0]['estimate_seconds'] / big[0]['estimate_seconds']:.2f} | "
+                      f"{t1[0]['seconds'] / sm(dflt):.2f} | {t1[0]['estimate_seconds'] / dflt[0]['estimate_seconds']:.2f} |")
     print('\n## Hashes across runners\n')
     for k, hs in sorted(hashes.items()):
         print(f"- {k[0]} {k[1]}: {len(hs)} distinct: {', '.join(sorted(hs))}")
