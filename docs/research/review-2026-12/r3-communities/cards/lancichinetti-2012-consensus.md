@@ -10,8 +10,8 @@ record: openalex W2070746915 (arXiv 1203.6093)
 fulltext: https://arxiv.org/pdf/1203.6093
 local: /home/tux/graphlab/papers/r3-communities/2012-lancichinetti-consensus.pdf sha256:a1b8aca40e4c74b7c83b9190eea846a52270f79234e89d786091cbd5eb5c44cb
 code: none
-read: abstract
-read_parts: [abstract, introduction, method outline (threshold τ on the consensus matrix)]
+read: full
+read_parts: [whole paper: §I–§III, Methods, Appendices A–C, Figs. 1–12]
 retrieved: 2026-11-30
 cites: []
 cited_by: [jeub-2018-consensus, tabatabaee-2025-fastensemble]
@@ -26,3 +26,15 @@ is affordable at Friendster scale.
 **Citation leads.** ECG; FastConsensus; jeub-2018-consensus.
 
 **Decision proposed.** defer (offline).
+
+**Full read (round 2, 2026-11-30).** Whole paper with Methods and Appendices A–C read. The consensus matrix is n × n
+(co-occurrence fraction over n_P runs), thresholded at τ, re-clustered until
+block-diagonal; usually one iteration. Needs r ≈ 50 runs to stabilize (Fig. 7); τ is
+method-dependent (low for Louvain). Tests: LFR with 1,000 and 5,000 nodes; stability on
+C. elegans (453 nodes) and an APS subset (5,696 nodes) because the full APS graph
+(445 k nodes) was "too computationally expensive". So the matrix form does not scale,
+which the synthesis already says; the edge-restricted form (only pairs that are edges,
+tabatabaee-2025-fastensemble) is the scalable variant. Useful for m4-06: clusters of
+consecutive snapshots are matched by best Jaccard index in both directions, and a match
+that is not mutual starts a new cluster — a simple, published rule for stable ids
+across rebuilds.

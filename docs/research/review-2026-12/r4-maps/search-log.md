@@ -49,9 +49,36 @@ repositories.
 | 2026-11-30 | Compressed size of a PMTiles root of leaf entries (`serialize_directory`) | ≈ 6.0 B per entry for 1,000–3,000 entries |
 | 2026-11-30 | `.egmap` readers on unknown element codes | Rust `parse_table` and `tools/egmap.py` line 355 both refuse |
 
-## Pass 2
+## Round 2 (2026-11-30): citation graph and the cells-vs-discs question
 
-Not started. Planned query families: (1) adjacent-community terms (cartographic
+Query family: adjacent-community and user-study terms (treemap perception, map-like
+visualization, Voronoi treemaps, circle packing), plus the coordinator's citation graph.
+
+| Date | Tool | Terms / target | Filters | Hits | Kept | Why |
+|---|---|---|---|---|---|---|
+| 2026-11-30 | citegraph.py (OpenAlex, run by the coordinator) | 27 seeds (citegraph/seeds.txt), 2 hops | — | 400 rows (citegraph/r4-maps-seeds.tsv) | 27 rows to read, rest triaged in queue.md | required citation-graph pass; skewed to progressive/DB seeds |
+| 2026-11-30 | found.tsv (owner downloads) | DOIs of M1, M5, M7, M8 | — | 4 PDFs | 4 full reads | closes missing items |
+| 2026-11-30 | /home/tux/graphlab/papers/owner-downloads | directory listing, start and end of round | — | LINKS.html, LINKS.txt only | 0 | nothing for r4 yet |
+| 2026-11-30 | papers/maps (earlier review) | Nocaj 2012, Görtler 2018, Paetzold 2025, NCP 2026, GMap 2010, Muelder 2008, GosperMap 2013, Langevin 2015 | downloaded, not read in full before | 8 | 8 full reads | cells vs discs (pending item) |
+| 2026-11-30 | OpenAlex search (keyed) | "spatialization design comparing points and landscapes" | — | 6 | Tory 2007 record (no OA) | user evidence on filled regions vs points |
+| 2026-11-30 | OpenAlex search | "comparing dot and landscape spatializations visual memory" | — | 6 | Tory 2009 record (no OA) | same |
+| 2026-11-30 | OpenAlex search | "perceptual guidelines for creating rectangular treemaps" | — | 6 | Kong 2010 (author PDF) | area perception |
+| 2026-11-30 | OpenAlex search | "quantifying the space-efficiency of 2D graphical representations of trees" | — | 6 | McGuffin–Robert 2010 record (no OA) | space efficiency of nested circles |
+| 2026-11-30 | OpenAlex search | "circle packing treemap user study hierarchy comparison accuracy" | — | 6 | Fiedler 2020 survey (ACM) | find user studies of circle packing |
+| 2026-11-30 | OpenAlex search | "Voronoi treemap user study evaluation perception" | — | 6 | Pang 2019 (arXiv) | find user studies of non-rectangular containment |
+| 2026-11-30 | arXiv API | ti:"hierarchical quantitative data"; all:"circle packing" AND hierarchical | — | 1; 2 | Woodburn 2019 | containment vs adjacency study |
+| 2026-11-30 | Unpaywall | 10.1109/TVCG.2007.70596, 10.1057/ivs.2009.4, 10.1109/TVCG.2009.127 | — | 3, all is_oa false | 0 | missing.md M13–M15 |
+| 2026-11-30 | author pages | idl.cs.washington.edu (Kong 2010, Heer–Bostock 2010); UBC imager and ~tmm (Tory 2007, two guessed URLs); michaelmcguffin.com (guessed URL) | — | 2 PDFs; 3 HTML | 2 | — |
+| 2026-11-30 | Crossref API | 10 DOIs of the new cards; 10.1145/3430036.3430054; bibliographic search for Langevin 2015 | — | 11; no match | references.bib | bibliographic records |
+
+Failure and negative-result query (anti-echo): the "user study" searches above looked
+for evidence *against* each design; the negative results found are recorded in the cards
+(treemap slower than icicle, map-like slower than treemaps, irregular regions harder to
+compare, compaction pulls outliers in, neighbourhood preservation collapsing with depth).
+
+## Pass 2 (remaining)
+
+Planned query families still not run: (1) adjacent-community terms (cartographic
 generalization, out-of-core point-cloud LOD, database-backed zoomable visualization:
 Kyrix, ForeCache); (2) failures and reproductions (layout evaluations that fail to
 reproduce, user studies with negative results on bundling and on node-link at scale);

@@ -23,3 +23,7 @@ page. It is an IEEE Xplore copy with a "CMU Libraries" licence stamp, so the cou
 may not be an authorized distribution. DOI 10.1109/IISWC.2018.8573478; the authors' slides
 are at https://bvignesh.github.io/papers/Reordering-IISWC18.pdf. The coordinator decides
 whether to keep the copy or replace it with one the owner downloads.
+
+| # | Work | DOI and URLs | Priority | Why it matters, part missing | Searched | Blocks |
+|---|---|---|---|---|---|---|
+| 11 | Wheatman, Burns, Xu, "Batch-parallel CSR", HPEC 2024 | 10.1109/HPEC62836.2024.10938461 (IEEE) | medium | batch updates on a CSR; whole text | Semantic Scholar (closed), Crossref | the merge cost of segments for m9-04 |
