@@ -1,0 +1,59 @@
+# r5-storage: search log
+
+Every query of the area, in order. Columns: date, tool, terms and filters, hits, kept, why.
+Pass 1 is the gap-closing pass (the sources the earlier reviews could not read, by name).
+Pass 2 is the citation graph (backward and forward, two hops, from 28 seeds). The readers
+A–D were Opus subagents with the brief in this area's protocol; their queries are
+labelled.
+
+## Pass 1: known gaps, by name (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| A | OpenAlex, Unpaywall | doi:10.1145/3588684 (CompressGraph) | 1 | 0 | bronze OA on ACM; ACM returns 403 to scripts |
+| A | Semantic Scholar API | same DOI | 1 | 0 | openAccessPdf closed |
+| A | WebSearch | "CompressGraph … Rule-Based Compression pdf" | 10 | 1 | co-author's Tsinghua page has the PDF; read in full |
+| A | WebSearch | rule-based graph compression 2025 Feng Zhang | 10 | 1 | lead: Feng et al., SIGMOD 2026 (updates); closed |
+| A | OpenAlex | works citing CompressGraph (W4380433106) | 37 | 5 leads | Feng 2026, CompressGNN, Par-RCP, C²graph, ICDE 2025 compact representations; rest off topic |
+| A | OpenAlex | works citing Laconic (W4401352035) | 13 | 0 | no new rule-based graph work |
+| A | WebSearch | "Enabling Efficient Update on Rule-Based Compressed Graph" pdf OR github | 1 | 0 | ACM page only |
+| B | WebSearch | Cologni Vigna "Fast, parallel, and scalable differential graph compression" | 10 | 4 | venue, abstract claims; no full text |
+| B | arXiv API | au:Vigna AND ti:differential AND ti:compression; all:"differential graph compression" | 0 | 0 | no preprint |
+| B | vigna.di.unimi.it/papers.php | listing | 1 | 0 | DOI only |
+| B | Unpaywall, Semantic Scholar | 10.1007/978-3-032-27193-8_7 | 1 | 0 | IRIS unive preprint embargoed to 2027-06-30 |
+| B | OpenAlex | same DOI | – | – | HTTP 429, no result |
+| B | git | colobrodo/webgraph-rs, vigna/webgraph-rs fresh clones | 2 | 2 | Huffman code still not in webgraph-rs main; colobrodo still unlicensed |
+| B | arXiv | 1402.6407 (Roaring, Chambi et al.) | 1 | 1 | the local "roaring" PDF was a different paper (1603.06549) |
+| C | Unpaywall API | 6 DOIs (FrontOrder ICDE, poster, Corder, Rebo, Li–Kuo, Barik) | 6 | 1 | only Li–Kuo open (CC BY), still behind ACM's wall |
+| C | OpenAlex, Semantic Scholar | the same DOIs | 7 | 0 | metadata, licence status |
+| C | WebSearch | "FrontOrder frontier-guided ICDE 2025 pdf" | 9 | 0 | no PDF; ACM poster 403 |
+| C | WebSearch | "GraphCSR … vldb.org pvldb" | 10 | 1 | open VLDB PDF p4255-gan |
+| C | WebSearch | "When is Graph Reordering an Optimization pdf" | 10 | 1 | course-page copy (see missing.md about its status) |
+| C | WebSearch | Barik IISWC 2020 OSTI | 10 | 0 | OSTI 1755111 has no full text |
+| C | WebSearch | "Amortized Cost in Graph Reordering" | 10 | 0 | ACM 403; no author copy |
+| C | WebSearch, GitHub API | Corder, Rebo code | 2 | 2 | Corder-TPDS-21, Rebo-IPDPS26 repositories (no licence files) |
+| C | arXiv API | FrontOrder; amortized cost graph reordering; Barik | 0 | 0 | – |
+| C | OpenAlex cites: (from 2023) | Balaji 55, Corder 22, Barik 24, Li–Kuo 0 | 101 | 1 | SoK on graph benchmarks (arXiv 2404.00766); leads in synthesis § 9 |
+| D | crates.io API | rapidgzip-core, rapidgzip, zlib-rs, libdeflater, miniz_oxide, ruzstd, libdeflate-sys, gzp, gzippy | 9 | 5 | the pure-Rust options |
+| D | git | COMBINE-lab/rapidgzip-rust, alekseizarubin/rapidgzip-rs, mxmlnkn/rapidgzip | 3 | 2 | licence, benchmarks, `unsafe`; rapidgzip-rs is a C++ wrapper |
+| D | WebFetch | github.com/ebiggers/libdeflate | 1 | 1 | licence, whole-buffer API |
+| D | WebSearch | zlib-rs decompression benchmark zlib-ng 2025 trifectatech blog | 9 | 2 | vendor benchmark posts |
+| D | WebFetch | KillingSpark/zstd-rs README; zstd seekable format spec | 2 | 2 | ruzstd speed against libzstd; seekable format |
+| D | curl | arXiv 1905.07224 (pugz) | 1 | 1 | read §I, §VI-C, §VII |
+| D | WebSearch | fast graph loading edge list text to CSR parallel 2025 arXiv | 10 | 0 | GVEL, ParaGrapher, Sahu 2502.13862 only |
+| D | WebSearch | Sahu 2024 faster than GVEL PIGO | 10 | 0 | no load rates in the abstract of 2502.13862 |
+| D | WebSearch | graph ingestion billion edges per second loading 2025 VLDB/SIGMOD/HPDC | 9 | 0 | none about text → CSR |
+| self | git | Ladybug-Memory/icebug (r6's clone), icebug-format, LadybugDB (r6's clone), apache/incubator-graphar | 4 | 4 | external CSR execution: what is zero-copy and what is decode |
+| self | GitHub API | apache/arrow format/SparseTensor.fbs; apache/parquet-format Encodings.md | 2 | 2 | Arrow CSR options; DELTA_BINARY_PACKED rules |
+| self | Crossref API | 10.1002/spe.2560, spe.2325, spe.2402, spe.2326 | 4 | 4 | checked the SPE DOIs reader B wrote from memory: all correct |
+
+## Measurements made for this area (sizes only, load-independent)
+
+| Script (in `/home/tux/graphlab/scratch/r5-storage-work/`) | What | Output |
+|---|---|---|
+| `parquet_count.py`, `zcount.sh` | Parquet DELTA_BINARY_PACKED and PLAIN `u64` + zstd per 1 MiB page, CSR target column; lj, web-google, roadnet-ca; `MemoryMax=4G` | synthesis § 4 |
+| `residency.py` | raw bytes and entry share of lists above a degree threshold; lj, orkut, twitter-sym, Friendster; `MemoryMax=8G` | synthesis § 6 |
+
+## Pass 2: citation graph
+
+See `citegraph/` and the section below, filled when the run ends.
