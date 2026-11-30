@@ -106,10 +106,13 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 
 | Field | Content |
 |---|---|
-| Best algorithm | Degree-ordered forward + merge; LOTUS hub split on skewed graphs. |
+| Best algorithm | Degree-ordered forward + merge (merge beats hash 1.3–2.5×, shun-2015-triangles); LOTUS hub split on skewed graphs (no code released). |
 | Best implementation | R, orkut: GAP 3.03 s, GBBS 3.44, NetworKit 13.57. |
 | Our distance | No kernel. The lab's Friendster count was 67.5–75.8 s (sota-kernels). |
-| Cheapest experiment | Build #51 on the intersection primitive; compare with GAP on orkut and twitter-sym. |
+| Out of core | MGT's external listing maps onto the same forward-merge kernel as chunked passes over the oriented CSR (Θ(m/M) passes; 4–5 for Friendster at 2 GB, arithmetic; hu-2013-mgt). |
+| Determinism | Integer counts: order-free; coefficients per node from integers. |
+| Reference counts | lj 177,820,130; orkut 627,584,181 (shun-2015-triangles Table II); Friendster 4,173,724,142 (koohi-2022-lotus Table 4). |
+| Cheapest experiment | Build #51 on the intersection primitive (merge, galloping threshold tested); compare with GAP on orkut and twitter-sym; LOTUS-style hub path only if the hub-edge share exceeds about 40%. |
 
 ## Biconnected components, articulation points, bridges (not built; portfolio rank 5)
 

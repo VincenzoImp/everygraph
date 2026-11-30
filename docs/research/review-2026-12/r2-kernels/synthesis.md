@@ -9,7 +9,7 @@ with several strategies, smooth use of the budget), `portfolio.md` (ranked algor
 
 ## 1. What is covered
 
-- **Read in full (method and evaluation) or as code, with a card:** see `cards/` and
+- **Cards: 99** (read depth: 55 full, 32 partial, 9 abstract, 2 secondary, 1 code); see `cards/` and
   the queue's `accepted` rows. Read depth is in each card; most full reads were done by
   reader agents and their decision-relevant numbers were re-checked by the area author
   where a card says so (GPOP, PCPM, propagation blocking, GraphIt, GAP's BFS code,
