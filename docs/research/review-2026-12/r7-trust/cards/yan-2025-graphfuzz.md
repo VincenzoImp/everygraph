@@ -12,7 +12,7 @@ read: full
 read_parts: [§1–9; Tables 1, 3, 4; Findings 1–5; Appendix A table of bugs not read]
 retrieved: 2026-11-30
 area: r7-trust
-cites: [klees-2018-evaluating-fuzz]
+cites: [klees-2018-fuzzing]
 cited_by: []
 ---
 **Problem and contract.** Find logic bugs and crashes in graph-algorithm implementations

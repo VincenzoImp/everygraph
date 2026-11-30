@@ -13,7 +13,7 @@ read: full
 read_parts: [abstract, §1–2 (motivational study, Table 1), §3 (rules, Table 2), §4 Q1–Q4 (Tables 3–5), §5–6]
 retrieved: 2026-11-30
 area: r7-trust
-cites: [liu-2022-amoeba, rigger-2020-tlp]
+cites: [rigger-2020-tlp]
 cited_by: []
 ---
 **Problem and contract.** Performance bugs in a query optimizer have no ground truth: no
