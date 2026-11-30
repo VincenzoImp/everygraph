@@ -69,10 +69,10 @@
 | Chou, DeWitt, VLDB 1985 | chou-1985-dbmin | search: buffer allocation per query | accepted: card |
 | Sacco, Schkolnick, VLDB 1982 | sacco-1982-hotset | backward from chou-1985-dbmin | accepted: card |
 | Sacco, Schkolnick, TODS 1986 | doi:10.1145/7239.7336 | backward from chou-1985-dbmin | missing (ACM only) |
-| Belady, IBM Sys. J. 1966 | belady-1966-min | search: optimal replacement | accepted: card (copy deleted, licence unclear) |
+| Belady, IBM Sys. J. 1966 | belady-1966-min | search: optimal replacement | accepted: card, read in full (owner download, late papers) |
 | Mattson et al. 1970, stack algorithms | doi:10.1147/sj.92.0078 | backward from belady | rejected: the cyclic-scan bound we use (MIN = pinned subset) needs no stack-distance analysis; frontier, not expanded |
 | Thorington, Irwin 1972 (MRU for cycles) | – | backward from chou-1985-dbmin | rejected: the MRU claim is carried by DBMIN (read in full); frontier, not expanded |
-| O'Neil et al., LRU-K, SIGMOD 1993 | oneil-1993-lruk | search: scan resistance | accepted: card (rejected for our case) |
+| O'Neil et al., LRU-K, SIGMOD 1993 | oneil-1993-lruk | search: scan resistance | accepted: card, read in full (owner download); rejected for our case |
 | Johnson, Shasha, 2Q, VLDB 1994 | johnson-1994-2q | forward from LRU-K | accepted: card (rejected for our case) |
 | Megiddo, Modha, ARC, FAST 2003 | megiddo-2003-arc | forward from 2Q | accepted: card (rejected for our case) |
 | Zukowski et al., cooperative scans, VLDB 2007 | zukowski-2007-cscans | search: shared scans | accepted: card |
@@ -89,7 +89,7 @@
 | Pang, Carey, Livny, partially preemptible hash joins, SIGMOD 1993 | pang-1993-pphj | seed | accepted: secondary card; full text missing |
 | Zhang, Larson, VLDB 1997 | zhang-1997-mergesort | seed | accepted: card |
 | Dageville, Zaït, Oracle9i, VLDB 2002 | dageville-2002-oracle | seed | accepted: card (read in full) |
-| Davison, Graefe, SIGMOD 1995 (resource broker) | doi:10.1145/223784.223845 | seed | missing (ACM) |
+| Davison, Graefe, SIGMOD 1995 (resource broker) | davison-1995-brokering | seed | accepted: card, read in full (owner download, late papers) |
 | Davison, Graefe, memory-contention responsive hash joins, VLDB 1994 | davison-1994-mcrhj | backward from the 1995 broker | accepted: card |
 | Nag, DeWitt, CIKM 1998 | nag-1998-memalloc | seed | accepted: card, read in full as page images (owner download, 2026-11-30); corrects T4 rule 2 |
 | Kohn, Leis, Neumann, ICDE 2018 | kohn-2018-adaptive | seed | accepted: card |
@@ -98,8 +98,8 @@
 | Behm et al., Photon, SIGMOD 2022 | behm-2022-photon | seed (does Photon discuss AQE) | accepted: card |
 | Markl et al., POP, SIGMOD 2004 | markl-2004-pop | seed | accepted: card, read in full (owner download, 2026-11-30); the VLDB 2004 demonstration is raman-2004-pop |
 | Avnur, Hellerstein, Eddies, SIGMOD 2000 | avnur-2000-eddies | seed | accepted: card, read in full (owner download, 2026-11-30); rejected for kernels |
-| Babcock, Chaudhuri, SIGMOD 2005 | doi:10.1145/1066157.1066172 | seed | missing (ACM; author page refused connection) |
-| Dutt, Haritsa, plan bouquets, SIGMOD 2014 | dutt-2014-bouquets | seed | accepted: secondary card; full text missing (TLS error) |
+| Babcock, Chaudhuri, SIGMOD 2005 | babcock-2005-robust | seed | accepted: card, read in full (owner download, late papers) |
+| Dutt, Haritsa, plan bouquets, SIGMOD 2014 | dutt-2014-bouquets | seed | accepted: card, SIGMOD and TODS versions read in full (owner download, late papers) |
 | Haritsa, robust query processing tutorial, PVLDB 2020 | haritsa-2020-rqp | search: robust query processing overview | accepted: card |
 | Ioannidis et al., parametric QO, VLDB 1992 | ioannidis-1992-pqo | seed | accepted: card |
 | Hulgeri, Sudarshan, VLDB 2002 | hulgeri-2002-pqo | seed | accepted: card |
