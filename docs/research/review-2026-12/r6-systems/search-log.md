@@ -71,9 +71,59 @@ per-call allocation (shortest_path.cpp:80-85; duckpgq_utils.hpp:12).
   Graphistry). That is stated in every card; no independent benchmark of these systems
   was found (Q1).
 
+## Pass 4: continuation round (2026-11-30, after the usage reset)
+
+No subagents. Owner downloads folder checked at the start and the end: only LINKS.html and
+LINKS.txt, no new PDF for this area.
+
+| # | Tool | Terms or target | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| CG2 | triage | coordinator's `citegraph/r6-systems-seeds.tsv` (400 candidates, 2 hops) | 400 | 0 new cards | grouped by owner area in queue.md; no single-machine system or technique outside the cards already held changes a decision |
+| F11 | curl | cidrdb.org CIDR 2023 p48 (Kùzu), p66 (DuckPGQ); arXiv 2210.16580, 1904.08380, 2601.06705, 2608.31027 | 6 | 6 | PDFs in /home/tux/graphlab/papers/r6-systems/round3/ |
+| Q17 | web | Groß ten Wolde Boncz CIDR 2025 factorized joins linear-chained hash tables pdf | 9 | 1 | vldb.org/cidrdb/papers/2025/p21-gro.pdf |
+| G1 | gh api | repos memgraph/mage, memgraph/memgraph, FalkorDB/FalkorDB, Qiskit/rustworkx, petgraph/petgraph, rapidsai/cugraph, gunrock/gunrock; search clust-libreville | 8 | 4 cards, 2 rows | maintenance dates and licences in the cards and queue |
+| C3 | git clone (shallow) | FalkorDB/FalkorDB @ da6fc16 | 1 | 1 | algorithm procedures read |
+| C4 | raw fetch | memgraph/memgraph @ 3814651: leiden.cpp, pagerank.cpp | 2 | 2 | seeding and summation order |
+| F12 | fetch | docs.rs petgraph algo index | 1 | 1 | catalog of petgraph 0.8.3 |
+| O1 | OpenAlex (owner key, 5 title searches; the keyless budget was spent) | Kùzu CIDR, DuckPGQ CIDR, Adaptive Factorization, GPC, GraphAlg | 5 | 3 records | Kùzu and DuckPGQ CIDR 2023 papers have no OpenAlex record; bib records from the proceedings PDFs |
+| O2 | OpenAlex (one lookup) | doi 10.1007/s00607-025-01510-2 | 1 | 0 | closed; to missing.md |
+
+## Anti-echo-chamber checks, continuation round
+
+- **Seed spread.** The coordinator's graph started from 23 seeds spanning seminal
+  (Ligra, GraphChi, Graphalytics 2016), project (Kùzu, NetworKit, igraph, LAGraph, DuckPGQ)
+  and recent (GraphAlg 2026, ArcadeDB 2026) works. Its 400 candidates fall mostly in r1,
+  r2, r9 and accelerators: the graph confirms the area boundary rather than adding systems.
+- **Adjacent community.** Database systems (CIDR: Kùzu, DuckPGQ, factorized joins), database
+  theory (GPC), and the Rust ecosystem (petgraph, rustworkx, clust-libreville-rs, FalkorDB's
+  Rust runtime).
+- **Failure-seeking.** The full read of `chakraborty-2025-recursive` contradicted one safe
+  claim (the "2×" buffer-manager cost holds only for one source at 32 threads); corrected
+  in the card and synthesis. GraphAlg's own Table 2 shows where it loses (CDLP, BFS on
+  datagen-7_7/7_8). MAGE's Leiden and PageRank were checked for nondeterminism in code.
+- **Near-misses re-checked.** arXiv 2609.16731 (rejected: not graphs); Aspen (no partial
+  residency); GRBench (no change to m9-03); rustworkx and petgraph (rows, no cards).
+- **Dominance.** Numbers still come mostly from vendors and authors of the systems; the
+  only independent multi-system numbers found are DuckPGQ's and GraphAlg's own comparisons
+  (also authors' benchmarks). Stated in the cards.
+
+## Saturation
+
+Reached for decisions, by the Scope stopping rule: pass 3 (query side) and pass 4
+(citation graph, database-systems venues, Rust ecosystem) added no system or technique
+that changes a takeaway beyond one correction (T-query numbers in § 10) and one narrowing
+(deterministic Leiden is no longer ours alone). Not reached for the whole literature:
+the frontier not expanded is
+- `#23` Demystifying Graph Databases (survey, OA), `#156` "The case against specialized
+  graph analytics engines" (CIDR 2015): pending, low;
+- the closed sources in missing.md (two SuiteSparse:GraphBLAS papers, Cologni-Vigna,
+  Hayashi, Li et al., partitioned Elias-Fano, "Scaling down to scale up");
+- full reads of QbS, GPC, Deutsch, Zuckerli, Stream VByte, Kaskade, PLL, Gupta (partial
+  reads; the takeaways that rest on them say so).
+
 ## Not done
 
-- The citation graph's output is not triaged yet (run in progress at checkpoint 1).
+- (Done in pass 4) The citation graph's output is triaged.
 - Pass 2 does not yet satisfy the stopping rule for the whole-product scope (PROTOCOL.md
   "Scope"): queries on query-engine analytics (Memgraph MAGE, FalkorDB), on Rust graph
   crates, and on map and visual tools were only started.

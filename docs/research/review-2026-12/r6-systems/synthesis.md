@@ -1,10 +1,12 @@
-# r6-systems: synthesis (checkpoint 2)
+# r6-systems: synthesis (checkpoint 3)
 
-Status: **not covered yet**. This checkpoint covers the seeded systems in depth (code
-read at a recorded commit) and starts the landscape for the whole-product scope. The
-query-engine scope that the coordinator added on 2026-11-30 (point queries, views, the
-query-language bridge, GQL and SQL/PGQ; plan issues m7-01 to m7-11 and m9-03) has a first
-pass in section 10. The open frontier is in [queue.md](queue.md).
+Status: **saturated for decisions; frontier recorded** (search-log.md, "Saturation").
+The seeded systems are read in code at a recorded commit; the query side (section 10)
+has a first pass plus full reads of its key papers; the coordinator's citation graph is
+triaged (queue.md). Coverage stated openly: 11 papers read in full (4 at checkpoint 2,
+7 in this round), 17 systems read in code, the rest partial, secondary or abstract as
+each card says. Section 11 lists what this round changed. The open frontier is in
+[queue.md](queue.md).
 
 Labels: **[C]** read in code at the commit in the card; **[P]** read in a paper or vendor
 page; **[S]** read by a subagent and not re-checked by me; **[R]** our own result file;
@@ -26,7 +28,11 @@ page; **[S]** read by a subagent and not re-checked by me; **[R]** our own resul
 
 No system found combines a hard budget with exact refusal, out-of-core execution of the
 main kernels, thread-count-independent results, and a map. Each of those exists alone
-somewhere (section 3).
+somewhere (section 3). Thread-count-independent Leiden in particular now exists outside
+Everygraph: clust-libreville-rs claims identical labels at any thread count and across
+x86_64 and aarch64, in RAM and without a budget (card `clustlibreville-2026-systems`,
+r3's code read). What stays ours is identity across memory budgets and storage tiers, out
+of core, inside one workflow.
 
 **Where are they ahead?**
 - *Catalog breadth:* Neo4j GDS (about 60 production algorithms, embeddings, similarity)
@@ -74,7 +80,7 @@ narrow role each:
 
 ## 2. Matrix: competitors × algorithms × resources
 
-Legend: Y = available; P = planned in our plan; – = absent; (a) approximate only.
+Legend: Y = available; P = planned in our plan; – = absent; ? = not checked; (a) approximate only.
 Memory per edge is for an unweighted graph with both directions or a symmetric
 adjacency, graph storage only.
 
@@ -94,9 +100,15 @@ adjacency, graph storage only.
 | graphframes-rs | Y | – | MSSP | Y/– | – | – | – | – | – | – | – | DataFrame | Parquet on disk | yes, spills | DataFusion pool | not stated | sinchenko-2026-graphframes-rs [P] |
 | DuckGQL | Y | Y | Y | Y/Y | – | Y | – | Louvain | closeness | – | – | GQL subset | CSR pages in DuckDB | pages evictable | DuckDB's | weighted SSSP ties vary | iyer-2026-duckgql [P] |
 | sparx | Y | Y | Y | Y/Y | Y | Y | Y | Y/Y | Y and (a) | – | – | – | mmap | spills under a policy | memory policy | claims for some | sparx-2026 [P] |
+| FalkorDB (Rust runtime, 2026-11) | Y (LAGraph, fixed 0.85 / 1e-4 / 100) | Y | Y (Dijkstra) | Y/– | – | – | Y | – | Y / harmonic | – | – | OpenCypher | GraphBLAS matrices; adjacency copy per call | no | query memory cap, aborts | not stated (GraphBLAS floats) | falkordb-2026 [C] |
+| Memgraph MAGE (in memgraph repo) | Y | ? | ? | ? | ? | ? | ? | Louvain (Grappolo), Leiden | Y / Katz | node2vec | – | Cypher | objects about 150-250 B (storage card) | no | per-query limit, aborts | no (random_device seeds; per-thread blocks) | memgraph-2026-mage [C], memgraph-2026-storage [P] |
+| clust-libreville-rs 0.1.1 | – | – | – | – | – | – | – | Leiden only | – | – | – | – | in RAM (kNN graphs) | no | none | yes, claimed and tested (1-16 threads, x86_64 and aarch64) | clustlibreville-2026-systems (r3 [C]) |
+| GraphAlg / AvantGraph | Y | Y | Y | Y/– | – | (LCC expressible) | Y | – | – | – | – | Cypher + GraphAlg DSL | relational tables | engine's | none stated | not stated | degraaf-2026-graphalg [P] |
+| rustworkx 0.18 | Y | Y | Y | Y/? | Y | Y (transitivity) | – | – | Y | – | ? | – | Rust petgraph graph | no | none | – | queue row (GitHub tree) |
+| petgraph 0.8.3 | Y | Y | Y | Y/Y | – | – | – | – | – | – | – | – | generic Rust containers | no | none | – | queue row (docs.rs) |
 
-Not in the matrix yet (queue): DuckPGQ on DuckDB 2.0, Grafeo, Memgraph MAGE, FalkorDB,
-rustworkx, petgraph, onager, AvantGraph, and the visual tools (r4 owns their techniques:
+Not in the matrix (cards hold the detail): DuckPGQ on DuckDB 2.0 and Grafeo (query engines,
+section 10), onager and JGraphT (rows in queue.md), and the visual tools (r4 owns their techniques:
 Gephi, Gephi Lite, Graphia, Cytoscape, Cosmograph, cosmos.gl, MSAGL.js).
 
 ## 3. The workflow, stage by stage: the Ladybug ecosystem against ours
@@ -107,7 +119,7 @@ Gephi, Gephi Lite, Graphia, Cytoscape, Cosmograph, cosmos.gl, MSAGL.js).
 | Import | COPY with spill; icebug-format converters (pyarrow, DuckDB, DataFusion) | ingest under a budget (text, Parquet planned) | level in kind; not measured head to head |
 | Query | Cypher, factorized joins, recursive joins | traversal API, point queries; GQL by bridge later | Ladybug |
 | Analysis | GDS_* rows over a u64 CSR copy (`PROJECT_GRAPH`) in RAM, or slow native kernels | kernels on the store, in RAM or semi-external, deterministic | us on scale and determinism; Ladybug on catalog breadth through Icebug |
-| Communities | Icebug Louvain and Leiden (non-deterministic; may disconnect) | deterministic Leiden, out-of-core in the lab | us, if #60 lands |
+| Communities | Icebug Louvain and Leiden (non-deterministic; may disconnect) | deterministic Leiden, out-of-core in the lab | us, if #60 lands; thread-independent Leiden in RAM also exists in clust-libreville-rs |
 | Visualization | Bugscope: 10,000-edge prefix, live force layout, treemap and sunburst of Leiden on the sample | whole-graph map with exact numbers per level (lab only today) | Bugscope ships; ours is not built. On honesty, ours by design |
 
 Each Ladybug stage hands the next a copy or a cap: the u64 CSR for GDS_, the 10,000-edge
@@ -126,6 +138,11 @@ That is the differentiator to protect; it holds only if the map ships.
 | icebug-disk export (Parquet CSR + schema.cypher) | icebug-format README | m6-05 | interop with LadybugDB, Polars | about one day [E] | 1-hop answers equal after mounting |
 | Validation in an untimed step after a timed summary call | ArcadeDB harness, multivendor doc line 127 | m3-26 (already partly done by PR #250) | reference tools | small | a wrong reference output becomes `invalid` |
 | Deterministic sampling keyed by sample index | NetworKit KadabraBetweenness.hpp:113-115 [S] | m3-09 | approximate betweenness | medium | same result at 1 and 16 threads |
+
+| Plain offsets and degrees beside compressed lists | Ligra+ § 3 "Graph Storage" (full read) | m7-08 / ADR 0004 (T6) | point queries dominated by list location | 12-16 B per node | the T6 three-arm test |
+| Chunk offsets inside long lists (every T = 1,000 entries) for parallel decode | Ligra+ § 3 "Parallel Decoding" | `.eg` adjacency, r5 | skewed degrees; one list larger than a thread's share | at most \|E\|/T offsets | decode time of the top-degree lists at 16 threads |
+| Sketch during a pass that runs anyway, then choose the strategy before the next pass | Groß et al. CIDR 2025 § 3 (AMS + HLL from join-build hashes, 0.35% overhead) | r1/r11 planner (emphasis 1) | a choice between residency or algorithm variants | small | r11 design; not testable here |
+| Size MS-BFS lanes from the budget; refuse or split the batch | Chakraborty and Salihoğlu § 4.2, § 5.6 (536 B per node per 64-lane morsel with paths; OOM on Graph500-28); DuckPGQ CIDR 2023 Listing 2 | #49, #91 | batch path queries | none | budget arithmetic in the batch API |
 
 Rejected: `int[][]` adjacency per algorithm (ArcadeDB); CAS-accumulated float sums
 (LadybugDB); thread-id seeding (NetworKit, graph-tool); a transactional delta overlay
@@ -146,7 +163,13 @@ before r9 shows a need (ArcadeDB's view package is 19,536 lines).
   pools, at a large constant cost.
 - *Smooth partial residency* (hot lists in RAM, the rest streamed, the fraction chosen
   by a cost model): not found in any competitor. It is open ground, not a known
-  technique to copy. r1 and r11 own the design.
+  technique to copy. r1 and r11 own the design. Aspen (r9) chunks lists but keeps all
+  in RAM; it does not change this.
+- *Choose at run time from cheap statistics:* DuckDB picks binary join or WCOJ from
+  sketches built during the hash-join build (card `gross-2025-factorization`); Kùzu's
+  recursive joins should pick the number of concurrent sources from the average degree
+  (card `chakraborty-2025-recursive`, Fig. 13). Both are the shape the owner asks for:
+  statistics gathered in a pass that runs anyway, used to choose the next step.
 
 **Architecture quality.**
 - Best extension points seen: the shape registry of the LadybugDB algo extension, Neo4j
@@ -204,23 +227,24 @@ pinned, idle machine for any number that is published.
 
 ## 8. Takeaways that would change a decision
 
-| # | Takeaway | Primary source | Proposed change | Second reader |
-|---|---|---|---|---|
-| T1 | LadybugDB and Icebug accept only uint64 Arrow CSR | arrow_rel_table.cpp:158-172; GraphR.hpp | m6-03: uint64 export option, budgeted; m9-03: count the copy | pending |
-| T2 | LadybugDB's algorithm extension depends on Icebug + Arrow 26 and did not run in four places before 0.23.0 | eng_ladybug.py:52-54; ArcadeDB multivendor doc line 136; Bugscope README; graph-bench README; extensions algo CMakeLists.txt; ci-workflow.yml:386-412 | m7-06 re-run pins the version and records whether it loads | pending |
-| T3 | Bugscope's analytics run on a 10,000-edge prefix | bugscope backend.rs:91, 533-580 | r4/r10: label local views as local | pending |
-| T4 | ArcadeDB's "Leiden" is Louvain plus a connectivity split | AlgoLeiden.java | do not list ArcadeDB as a Leiden competitor | pending |
-| T5 | No competitor offers smooth partial residency | sections 2 and 5 | r1/r11: open ground | pending |
+| # | Takeaway | Primary source | Read status | Proposed change | Second reader |
+|---|---|---|---|---|---|
+| T1 | LadybugDB and Icebug accept only uint64 Arrow CSR | arrow_rel_table.cpp:158-172; GraphR.hpp | checked in code | m6-03: uint64 export option, budgeted; m9-03: count the copy | pending |
+| T2 | LadybugDB's algorithm extension depends on Icebug + Arrow 26 and did not run in four places before 0.23.0 | eng_ladybug.py:52-54; ArcadeDB multivendor doc line 136; Bugscope README; graph-bench README; extensions algo CMakeLists.txt; ci-workflow.yml:386-412 | checked in code and READMEs; graph-bench results files not read | m7-06 re-run pins the version and records whether it loads | pending |
+| T3 | Bugscope's analytics run on a 10,000-edge prefix | bugscope backend.rs:91, 533-580 | checked in code | r4/r10: label local views as local | pending |
+| T4 | ArcadeDB's "Leiden" is Louvain plus a connectivity split | AlgoLeiden.java | checked in code | do not list ArcadeDB as a Leiden competitor | pending |
+| T5 | No competitor offers smooth partial residency | sections 2 and 5 | survey of 17 systems in code, absence claim | r1/r11: open ground | pending |
+| T12 | Deterministic parallel Leiden is no longer ours alone (clust-libreville-rs, in RAM); MAGE's Leiden is seeded from `random_device` | r3 card (code); leiden.cpp l. 65, 268 | r3 checked in code; MAGE checked in code (two files) | README/DESIGN claims: "identical across budgets and tiers, out of core" instead of "deterministic Leiden" | pending (r3) |
 
 ## 9. Open doubts and the frontier
 
 - Icebug and NeuG numbers on our hardware are not measured (E-r6-1, E-r6-5).
 - Cards marked [S] rest on subagent reading; NetworKit's seeding and PLP race, NeuG's
   PageRank and the Neo4j concurrency cap were re-checked by me.
-- The citation graph (citegraph/) was still running at this checkpoint; its candidates
-  are not triaged.
-- The query side (section 10) rests on one subagent pass; two of its claims were
-  re-checked by me, the rest are marked [S].
+- The citation graph is triaged (queue.md); it added no card.
+- The query side (section 10) rests on one subagent pass plus my full reads of
+  Chakraborty 2025, Farhan 2019 and Ligra+, and partial reads of QbS and GPC. One claim
+  was corrected (the buffer-manager cost). The rest stays [S] where marked.
 
 ## 10. The query side: point queries, views, the query-language bridge
 
@@ -231,9 +255,13 @@ algorithms stay with r2. Sources: the cards named in each line; [S] unless marke
 - LadybugDB 0.23: CSR per node group behind a buffer pool; recursive joins as frontier
   iterations per source; a single-thread bidirectional single-pair search capped at
   2^16 edges, then a parallel fallback; an O(n) visibility walk per recursive query
-  without an input mask (card `ladybugdb-2026-querypath`). In Kùzu, the buffer manager
-  on the read path cost about 2× against Ligra's direct lists on LiveJournal paths
-  (card `chakraborty-2025-recursive`, Table 3a, § 5.2).
+  without an input mask (card `ladybugdb-2026-querypath`). Kùzu's design reads every
+  adjacency list through a 4 KB-page buffer manager (card `feng-2023-kuzu`, § 2). Its
+  cost against Ligra's direct lists on LiveJournal path lengths is 1.4× at 1 thread and
+  2.1× at 32 threads from one source, 1.2× from 64 sources; on Spotify and Graph500-28
+  Ligra was not faster at 1 thread (card `chakraborty-2025-recursive`, Table 3, full
+  read; corrected from "about 2×"). DuckDB's in-memory IFE, CSR build excluded, was 2-4×
+  faster than Kùzu.
 - DuckPGQ: an int64 CSR built per query (16 B per entry with edge ids); unbounded
   shortest paths allocate 512 parent slots per node per call (shortest_path.cpp:80-85,
   checked), about 39.7 GB on lj [E]; ANY SHORTEST ties not stable across runs (card
@@ -271,21 +299,58 @@ views by a knapsack under a space budget with sizes from degree percentiles (car
 nondeterministic; ALL SHORTEST and SHORTEST k GROUP as deterministic (card
 `deutsch-2022-gpml`, Fig. 8). Neo4j's Cypher covers the read-only GQL core. PostgreSQL
 19.0 shipped without GRAPH_TABLE; its beta rewrite timed out on cyclic LSQB queries
-(card `eremeev-2026-pg19`).
+(card `eremeev-2026-pg19`). The formal core of the standard (GPC) has only restrictors;
+its `shortest` returns all shortest matches and every query has a finite answer; the ANY
+selectors are outside it (card `francis-2023-gpc`, partial). Cyclic patterns need WCO
+joins or factorization: Kùzu has both (card `feng-2023-kuzu`), DuckDB has the hash table
+for them and chooses WCOJ at run time in a research build (card
+`gross-2025-factorization`), DuckPGQ 2023 had neither (card `tenwolde-2023-duckpgq`).
 
 **Distance indexes (m7-07).** In RAM on Friendster: Highway Labelling 1.1 ms per distance
 query with 20 landmarks and 2.5-5.2 GB (card `farhan-2019-highway`); Query-by-Sketch
 12 ms for all shortest paths with 1.22 GB (card `wang-2021-qbs`); full PLL does not
 finish at that scale (card `akiba-2013-pll`); ArcadeDB refuses CCH on social graphs.
-None was measured out of core.
+None was measured out of core. The full read of Highway Labelling adds two facts: its
+labelling is deterministic and independent of landmark order (Lemma 3.11), so a
+parallel build fits D14; and uncovered queries run a bounded bidirectional BFS on the
+graph minus the landmarks (Algorithm 2), so out of core each such query reads adjacency
+blocks. QbS returns the all-shortest-paths subgraph, the GQL ALL SHORTEST answer.
 
 **Takeaways for the query side.**
 
 | # | Takeaway | Primary source | Proposed change | Cheapest test | Second reader |
 |---|---|---|---|---|---|
-| T6 | Test a decoded-offset tier before a raw hot tier: expand the two EF sequences into plain arrays (12-16 B per node: about 49 MB on orkut, about 1.05 GB on Friendster [E]), budgeted | eg-adjacency.md § 2; ef.rs:5-12 (checked) | m7-08 / ADR 0004 test: three arms (EF, plain offsets, raw) | `pq_bench` neighbours on orkut, 1 and 16 threads, interleaved A/B | pending |
+| T6 | Test a decoded-offset tier before a raw hot tier: expand the two EF sequences into plain arrays (12-16 B per node: about 49 MB on orkut, about 1.05 GB on Friendster [E]), budgeted. Ligra+ already pays plain offsets and degrees beside compressed lists (full read) | eg-adjacency.md § 2; ef.rs:5-12 (checked); shun-2015-ligraplus § 3 | m7-08 / ADR 0004 test: three arms (EF, plain offsets, raw) | `pq_bench` neighbours on orkut, 1 and 16 threads, interleaved A/B | pending |
 | T7 | Read both ends of a list with one select plus a scan to the next one bit | ef.rs | m7-08 | an EF `get_pair` microbench | pending |
 | T8 | m7-06's DuckPGQ re-run must test the bounded functions; unbounded paths will run out of memory by construction | shortest_path.cpp:80-85 (checked) | m7-06 scope line | the re-run itself | pending |
 | T9 | m9-03 spike B: override `degree` and `neighbors`, synthesize EdgeIds; the bridge must not build objects per hop | grafeo traits.rs:228-230, 638-655; ArcadeDB GAVFusedChainOperator.java:53-80 | m9-03 scope | count allocations per 2-hop | pending |
-| T10 | m7-07: start from 20-landmark labelling (HL or QbS); drop CH/CCH and full PLL for social graphs | farhan-2019 Tables 2-3; wang-2021 Table 2; ArcadeDB GlobalConfiguration.java:3838-3848 | m7-07 design | 20 BFS on orkut; Friendster queries under a cgroup, blocks touched against bidirectional BFS | pending |
-| T11 | A GQL subset under D14 offers ALL SHORTEST and ANY SHORTEST only with our tie rule | deutsch-2022 Fig. 8 | m9-03 "what the language does not promise" | – | pending |
+| T10 | m7-07: start from 20-landmark labelling (HL or QbS); drop CH/CCH and full PLL for social graphs. HL's labels are order-invariant, so a parallel build meets D14 | farhan-2019 Tables 2-3, Lemma 3.11 (full read); wang-2021 Table 2 (partial); ArcadeDB GlobalConfiguration.java:3838-3848 | m7-07 design | 20 BFS on orkut; Friendster queries under a cgroup, blocks touched against bidirectional BFS | pending |
+| T11 | A GQL subset under D14 offers ALL SHORTEST and ANY SHORTEST only with our tie rule | deutsch-2022 Fig. 8 (partial: § 5.1-5.2); francis-2023-gpc (partial: § 1-3, Theorem 10) | m9-03 "what the language does not promise" | – | pending |
+
+Read status of T6-T11: T6, T7 and T8 rest on our code and DuckPGQ's code, checked; the
+literature in T6 is context (Ligra+ full; Zuckerli, Stream VByte and Pibiri-Venturini
+partial). T9 rests on code read by a subagent [S]. T10 rests on HL (full) and QbS
+(partial, Table 2 by a subagent). T11 rests on two partial reads; the claim is narrow
+(which selectors are deterministic) and both sources agree on it.
+
+New query-side takeaway from this round:
+
+| # | Takeaway | Primary source | Read status | Proposed change | Cheapest test | Second reader |
+|---|---|---|---|---|---|---|
+| T13 | Batch path queries must size their lane state from the budget: 64-lane MS-BFS needs 88 B per node for lengths and 536 B per node for paths, up front; Kùzu ran out of 512 GB on Graph500-28 with 128 sources | chakraborty-2025 § 4.2, § 5.6 | full | #49, #91: lanes per batch = f(budget); refuse or split | budget arithmetic on Friendster (65.6 M nodes: 5.8 GB lengths, 35 GB paths per 64 lanes [E]) | pending |
+
+## 11. What this round changed (2026-11-30, continuation)
+
+- **Corrected.** The buffer-manager cost in Kùzu is 1.2-2.1× against Ligra on
+  LiveJournal, depending on sources and threads, not "about 2×"; on two of four graphs
+  Ligra was not faster at one thread (section 10).
+- **Narrowed.** "Deterministic parallel Leiden" is not unique to Everygraph
+  (clust-libreville-rs, T12). The differentiator is identity across budgets and tiers,
+  out of core, in one workflow.
+- **Confirmed.** T6 has a precedent (Ligra+ keeps offsets and degrees uncompressed); T10
+  gains a D14 argument (HL is order-invariant); T11 gains a formal source (GPC).
+- **Added.** T13 (lane memory from the budget); the run-time sketch pattern for
+  emphasis 1 (DuckDB); matrix rows for FalkorDB, MAGE, clust-libreville-rs, GraphAlg,
+  rustworkx and petgraph. GraphAlg shows algorithms run as relational plans are not a
+  kernel competitor at class S (degraaf-2026-graphalg, full read).
+- **Unchanged.** T1-T5, T7-T9 and the experiment list in section 6.
