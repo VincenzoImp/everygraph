@@ -35,14 +35,16 @@ PageRank iteration with an f32 weight; `lab/f1-query/results/props_orkut_t32.jso
 ## Consequences
 
 - #37 specifies the column sections and #246 writes them in the build. The measurement
-  this ADR lacks for the duplicated path, weighted PageRank on a per-pair weight column
-  within 15% of the unweighted kernel on orkut, is #240's.
+  this ADR lacks for the duplicated path is weighted PageRank on a per-pair weight column
+  against the unweighted kernel, on the weighted graphs of the validation matrix (#24,
+  ADR 0030).
 - Which columns are "hot" is decided at ingest (`weight=` and time columns), not guessed.
 
 ## What would change our mind
 
-- #240 shows weighted PageRank with a duplicated weight column more than 15% slower than
-  unweighted on orkut, which would remove most of the advantage over indirection.
+- Weighted PageRank with a duplicated weight column is as slow as through an edge-id
+  indirection, in an interleaved A/B on the matrix, which would remove the advantage of
+  duplication.
 - Typical inputs carry several hot columns per edge, so duplication costs more memory than
   the measured slowdown of indirection is worth.
 
@@ -60,4 +62,5 @@ event offset, one value per event), and since a graph can have 2^32 events or mo
 
 ## Closed by
 
-Weighted PageRank on a per-pair column against the unweighted kernel (#240).
+Weighted PageRank on a per-pair column against the unweighted kernel, on the weighted
+graphs of the validation matrix (#24).

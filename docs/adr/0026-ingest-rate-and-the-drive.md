@@ -3,11 +3,14 @@
 - **Status:** accepted, partly validated
 - **Decision:** promise 1 ("open anything fast") in [DESIGN.md § 2](../DESIGN.md#2-the-product)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
+  § 4.5): the promise has no product measurement on Friendster yet; it is measured with
+  the product's build and compared with the best known loaders that produce the same
+  output.
 - **Validated:** one machine and one drive (Samsung 990 PRO 2 TB, ext4), the lab prototype
   `glab` writing uncompressed arrays without `fsync`, three social graphs. Not validated:
-  the speed of the product's build pipeline writing the default compressed format (#240),
-  other drives,
-  ingest with `fsync`.
+  the product's build pipeline writing the default compressed format on Friendster
+  (`f2-06-ingest-product`), other drives, ingest with `fsync`.
 
 ## Context
 
@@ -29,7 +32,7 @@ in memory or in the drive's fast-write burst, and states plainly that a graph wh
 writes more is **bounded by the drive's sustained write rate**: about 60 M edges/s for
 Friendster (1.8 B edges) with a 32 GB budget on the lab machine, 49 M edges/s with 8 GB.
 Every quoted ingest time names which case it is (sustained, after a warm-up, or rested
-drive), and the sustained figure is the one targets are checked against. The harness's
+drive), and the sustained figure is the one that is reported. The harness's
 write-heavy cases run one untimed warm-up repetition so that every measured repetition
 meets the sustained rate.
 
@@ -71,37 +74,38 @@ repetition a separate process. Files: run 1
   (56 M edges/s). The encoder measured holds input and output in RAM, so it cannot run under
   an 8 GB budget (ADR 0004).
 - **Not measured:** another drive or file system; ingest with `fsync` (one shared-machine
-  lj run took 0.68 s instead of 0.37 s, DESIGN § 5.6); the product's pipeline, which writes
+  lj run took 0.68 s instead of 0.37 s, a number not traced to a result file); the product's pipeline, which writes
   fewer temporary bytes by design (#35: no spill pass, 6-byte bucket entries). The lab's
   52.4 s at 8 GB, slower than the harness's 36.97 s, is not explained; it was a single run.
 
 ## Consequences
 
-- DESIGN § 2 and the README state the promise with both rates and their conditions;
-  DESIGN § 6 checks the Friendster 8 GB target against the sustained 36.97 s, not the lab's
-  52.4 s.
+- DESIGN § 2 and the README state the promise with both rates and their conditions, and
+  say that they are the lab prototype's.
 - Bytes written are part of ingest speed on large graphs. The build pipeline (#35) reports
   them next to its time, and its temp-traffic reductions are speed work.
-- Ingest targets on large graphs are measured under the harness's warm-up protocol; a
-  rested-drive figure may be reported next to the sustained one, never instead of it.
-- The plan's targets derived from the lab's 21 s (Friendster ≤ 25 s at 32 GB in #35 and in
-  the M2 epic) now sit below the sustained baseline (29.06 s, before encoding); the plan
-  records that against the new baseline.
+- Ingest on large graphs is measured under the harness's warm-up protocol; a rested-drive
+  figure may be reported next to the sustained one, never instead of it.
+- The product's ingest is compared with loaders that produce the same output contract
+  (a deterministic, budgeted build of an indexed, compressed graph). Published loader
+  numbers do not measure that contract (r5 T20), so the comparison is run here, like for
+  like.
 
 ## What would change our mind
 
-A build pipeline that, under the warm-up protocol, ingests Friendster at ≥ 90 M edges/s
-(≤ 20 s) on this drive would let the promise drop its second sentence for graphs of that
+A build pipeline that, under the warm-up protocol, ingests Friendster on this drive as
+fast as the small graphs would let the promise drop its second sentence for graphs of that
 size. A measurement on another NVMe drive whose sustained rate differs from 1.4–1.6 GB/s
 would replace "about 60 M edges/s for Friendster" with a rule in bytes written per second.
 The same holds if the burst is this host's drive state and not the drive's: the
-measurement review found that the host trims only weekly, so the ~10 GB burst may be
-what is left free between trims. #186 probes the drive right after a trim and two days
-later.
-Repeated idle measurements of lj or orkut below about 80 M edges/s, on the product's pipeline
-including its encoding, would mean the first sentence no longer holds either.
+measurement review found that the host trims only weekly, so the ~10 GB burst may be what
+is left free between trims. The product measurement records the drive's state. Repeated
+idle measurements of lj or orkut on the product's pipeline, including its encoding,
+clearly below the promised rate would mean the first sentence no longer holds either: the
+promise is restated with the product's numbers.
 
 ## Closed by
 
-#240 measures the build pipeline, writing the default format, under the warm-up
-protocol, with bytes written; #186 measures the drive's state against the drive.
+`f2-06-ingest-product` measures the build pipeline on Friendster, writing the default
+format, under the warm-up protocol, with bytes written and the drive's state; #290 bounds
+the first pass's memory.

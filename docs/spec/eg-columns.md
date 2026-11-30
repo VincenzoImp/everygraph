@@ -258,7 +258,12 @@ column name can make one section's name equal another's.
 - **Per-event columns** (`<adj>.event`): each row's time, each row's weight under
   `duplicates="events"`, and the **edge id** — the index in `edges` of each stored event,
   `uint32` below 2^32 events and `uint64` from there (ADR 0028) — when the graph has a
-  cold column. The in-adjacency carries the edge id too.
+  cold column. The in-adjacency carries the edge id too. **An edge id is assigned once
+  and kept** (ADR 0028, S7): it never changes and is never reused. In a file built by
+  appends (`eg-container.md` § 13), the edge id of an event is its run's first edge id
+  plus its position in its batch's input order; merges and compaction copy it, a
+  retracted event leaves a gap, and the edge-id column is `uint64` in every run, so that
+  crossing 2^32 events never changes its type.
 - **Per-pair columns** (`<adj>.pair`), one row per entry. The pair sum of each weight
   column `w` is stored as `w`, in the type `graph-semantics.md` § 4.3 gives a reported
   sum: `float64` for a float input (the exact sum rounded once), `decimal128(38, 0)` for

@@ -56,6 +56,7 @@
 /* how figures sit on this guide page: a trim outline that is not part of the image */
 .xtrim { display: inline-block; vertical-align: top; outline: var(--border) dashed var(--line-strong); outline-offset: var(--space-2); margin: var(--space-2); }
 .xrow { display: flex; gap: var(--space-7); align-items: flex-start; flex-wrap: wrap; }
+@media (max-width: 1000px) { .xrow, .spec { overflow-x: auto; } }   /* figures are shown at print size */
 .xrow > figure > figcaption, .xnote { font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--muted); margin-bottom: var(--space-3); }
 .xnote { margin: var(--space-3) 0 0; max-width: var(--content); }
 .xscroll { overflow-x: auto; padding: var(--space-2); }
@@ -224,7 +225,7 @@ body.only-mode { background: var(--bg); } body.only-mode > main { display: none;
     </div>
 
     <div class="sub"><h3>Without relying on colour</h3>
-      <p class="lede">Colour separates neighbours and nothing more. Every distinction that carries meaning has a second carrier that survives a grey printer.</p>
+      <p class="lede">Colour shows the top-level region and nothing more. Every distinction that carries meaning has a second carrier that survives a grey printer.</p>
       <div class="spec" data-only="key"><span class="cap">The key, enlarged 2×: every meaning and what carries it besides colour</span>
         <div class="xrow" style="gap:var(--space-5);flex-wrap:nowrap">
           <div class="xtrim" style="flex:none"><div class="xfig" data-theme="light" style="zoom:2;width:85mm" id="keyspec"></div></div>
@@ -310,7 +311,7 @@ body.only-mode { background: var(--bg); } body.only-mode > main { display: none;
             <ul>
               <li><svg class="xicon yes" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg><span><b>Nesting is exact.</b> A region contains the addresses of the regions inside it; counts add up.</span></li>
               <li><svg class="xicon yes" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg><span><b>Area follows the number of addresses.</b> Read the number when it matters.</span></li>
-              <li><svg class="xicon no" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg><span><b>Distance is not a measurement.</b> Position keeps strongly connected regions close and has no other meaning.</span></li>
+              <li><svg class="xicon no" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg><span><b>Distance is not a measurement.</b> Between top-level regions position means nothing; inside a region, sub-regions that exchange more tend to sit closer.</span></li>
               <li><svg class="xicon no" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg><span><b>No line does not mean no link.</b> Links are drawn only for what you select.</span></li>
             </ul></section>
           <section><h4>Three kinds of region</h4>
@@ -335,7 +336,7 @@ body.only-mode { background: var(--bg); } body.only-mode > main { display: none;
           <div class="xours" data-label="Everygraph embed: map, title bar and caption">
             <div class="xembed" data-theme="light"><div data-theme="dark"><svg class="m" data-map="embed"></svg></div>
               <div class="bar"><span class="xmark" id="em-mark"></span><span class="t">Transfers in 2024</span><span class="muted"><span class="num">212,418,907</span> addresses · <span class="num">1,830,397,917</span> transfers</span><span class="sp"></span><a href="#embed">Open the full map</a></div>
-              <div class="cap">Each circle is a community of addresses; area is proportional to the number of addresses. Dashed circles are subdivisions made for readability; hatched circles stand for many small communities. Position keeps strongly connected regions close and has no other meaning. Links are not drawn.</div>
+              <div class="cap">Each circle is a community of addresses; area is proportional to the number of addresses. Dashed circles are subdivisions made for readability; hatched circles stand for many small communities. Between top-level regions position means nothing; inside a region, sub-regions that exchange more tend to sit closer. Links are not drawn.</div>
             </div>
           </div>
           <figcaption>The whole year on one map. Zoom in to see the groups inside each group.</figcaption>
@@ -435,7 +436,7 @@ body.only-mode { background: var(--bg); } body.only-mode > main { display: none;
 <script>/*EGMAP-BEGIN*/
 /* egMap — a deterministic stand-in for the Everygraph map, for the style preview only.
    It draws the invented transactions graph (212,418,907 addresses in 31,960 communities) as nested
-   bubbles following SPEC.md "The map": 1.5 px outline in the data colour with a light tint, solid =
+   bubbles following SPEC.md "The map": outlines of 2, 1.5 and 1 px by rank in the colour of the top-level region, with a light tint, solid =
    found community, dashed = subdivision made for readability, hatched = many small communities shown
    as one; labels with a halo; selection = double ring in the ink colour, the rest at 60%.
    Usage: var info = egMap(svgElement, { w, h, zoom, focus, select, links, labels, detail, print, fs });
@@ -453,11 +454,11 @@ function egMap(svg, o) {
   function R(r) { return +(r * s).toFixed(1); }
   function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   var sel = o.select, out = [], lab = [];
-  var sw = o.print ? (o.stroke || 1) : 1.5;
+  var sw = o.print ? (o.stroke || 1) : 2, sw2 = o.print ? sw * 0.67 : 1.5, sw3 = o.print ? sw * 0.5 : 1;   /* the stroke hierarchy: top-level regions and the selection 2 px, below 1.5 px, the third level 1 px */
   out.push('<style>' +
     '.' + uid + ' .r{fill:var(--c);fill-opacity:' + (o.print ? 0.08 : 0.11) + ';stroke:var(--c);stroke-width:' + sw + 'px}' +
-    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + (sw * 0.67).toFixed(2) + 'px}' +
-    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + (sw * 0.5).toFixed(2) + 'px}' +
+    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + sw2.toFixed(2) + 'px}' +
+    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + sw3.toFixed(2) + 'px}' +
     '.' + uid + ' .dash{stroke-dasharray:' + (o.print ? '3 2' : '4 3') + '}' +
     '.' + uid + ' .agg{fill:url(#' + uid + 'h);fill-opacity:1}' +
     '.' + uid + ' .dimmed{opacity:0.6}' +
@@ -566,7 +567,7 @@ egMap.layout = function (seed, aspect) {
     }
     placed.push(g);
   });
-  /* colours d1…d9, chosen so that neighbours differ; d10 (neutral) is kept for the hatched groups */
+  /* a hue per top-level region: d1…d9, reused only away from its neighbours; d10 (neutral) for the hatched groups; sub-regions keep the hue */
   var use = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   order.forEach(function (g) {
     if (g.kind === 'aggregate') { g.c = 10; return; }
@@ -623,7 +624,7 @@ egMap.layout = function (seed, aspect) {
   }
 
   var PX = 96 / 25.4;   /* CSS pixels per millimetre */
-  var CAP = 'Each circle is a community of addresses; area is proportional to the number of addresses. Dashed circles are subdivisions made for readability; hatched circles stand for many small communities. Position keeps strongly connected regions close and has no other meaning.';
+  var CAP = 'Each circle is a community of addresses; area is proportional to the number of addresses. Dashed circles are subdivisions made for readability; hatched circles stand for many small communities. Between top-level regions position means nothing; inside a region, sub-regions that exchange more tend to sit closer.';
   var COUNT = '<span class="n">83</span> regions at this level: the <span class="n">74</span> largest communities and <span class="n">9</span> groups holding the other <span class="n">31,886</span>.';
   var LEAD = '<b>transfers.eg</b> · <span class="n">212,418,907</span> addresses · <span class="n">1,830,397,917</span> transfers · <span class="n">31,960</span> communities (Leiden, resolution <span class="n">1.0</span>, deterministic; modularity <span class="n">0.6033</span>).';
   var PROV = 'Everygraph ‹version› · exported <span class="n">2026-11-24</span>';
@@ -723,7 +724,7 @@ egMap.layout = function (seed, aspect) {
     /* slide: same parts, larger type, key beside the map */
     slide: function (host) {
       host.innerHTML = '<div class="xfig slide" data-theme="light"><svg class="xf-map" style="width:854px;height:548px"></svg><div class="xf-side"><div class="xf-legend"></div><div class="xf-keyhost"></div></div>' +
-        '<div class="xf-cap"><b>transfers.eg</b> · <span class="n">212,418,907</span> addresses · <span class="n">1,830,397,917</span> transfers · <span class="n">31,960</span> communities. Each circle is a community; area is proportional to addresses. Position keeps connected regions close and has no other meaning. Links are not drawn. <span class="prov">' + PROV + '</span></div></div>';
+        '<div class="xf-cap"><b>transfers.eg</b> · <span class="n">212,418,907</span> addresses · <span class="n">1,830,397,917</span> transfers · <span class="n">31,960</span> communities. Each circle is a community; area is proportional to addresses. Between top-level regions position means nothing; inside a region, sub-regions that exchange more tend to sit closer. Links are not drawn. <span class="prov">' + PROV + '</span></div></div>';
       var info = egMap(host.querySelector('svg'), { w: 854, h: 548, print: true, keys: true, labels: 'full', fs: 17, stroke: 1.5, detail: 2, pad: 4 });
       host.querySelector('.xf-legend').innerHTML = '<div><h5>Addresses (area)</h5>' + countScale(info, [10000000, 2000000, 200000], 16) + '</div>' + kindsKey(22).replace('Community found by the method', 'Community').replace('Subdivision made for readability', 'Subdivision for readability').replace('Many small communities shown as one', 'Many small communities');
       host.querySelector('.xf-keyhost').innerHTML = keyTable(info, 1);

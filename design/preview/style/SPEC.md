@@ -68,20 +68,36 @@ spacing, not through colour or rounded shapes.
 
 ## The map
 
-- Default style: nested bubbles on the dark canvas. A region is a 1.5 px outline in its
-  data colour with a 10–14% tint; nesting shows hierarchy.
-- Region colours: a small set of well-separated colours reused for regions that do not
-  touch; names and outlines carry identity, not hue alone.
-- Three kinds of region are always distinguishable: a found community (solid outline), a
+- Default style: nested bubbles on the dark canvas. A region is an outline in its colour
+  with a 10–14% tint; nesting shows hierarchy. Outlines follow rank: 2 px for a top-level
+  region and the selection ring, 1.5 px below, 1 px for a leaf community, an aggregate and
+  any circle under 9 px radius. Every outline keeps 3:1 against the canvas.
+- Region colours: a hue family per top-level region. A top-level region takes one of nine
+  anchors (`--d1`…`--d9`); a region inside keeps the hue, shifted a little per sibling and
+  moved towards the canvas with depth. Anchors are reused only by regions that do not
+  touch; names and outlines carry identity, not hue. An aggregate, and a region whose most
+  common label is "none" in a graph with labels, is grey (`--d10`).
+- Four kinds of area are always distinguishable: a found community (solid outline), a
   subdivision made for readability (dashed outline), many small communities shown as one
-  (hatched fill).
+  (hatched fill), and the parts of a weak split (dashed outline, 4 on 3 off, over half the
+  tint). A weak split whose parts are not drawn yet has a dashed line inside its parent's
+  outline. A split is weak when its parts do not shorten the description length of the
+  graph; the panel names that statistic and gives both lengths.
 - Labels: region name in Inter 600, exact count beneath in JetBrains Mono; a halo in the
   canvas colour keeps them legible. Unnamed regions show the count only.
 - Links are drawn only for the selection by default: curved bands in the ink colour at
   55% opacity, width by weight, with the exact figure in the panel.
-- Selection: a double ring in the ink colour (no extra hue), the rest of the map dims to 60%.
+- Selection: a list of clauses joined by "or". A click replaces it, Shift+click adds or
+  removes one clause, Shift+Enter in search adds the result; Shift+click on empty space
+  does nothing. Each clause has a double ring in the ink colour (two 2 px rings, no extra
+  hue), the rest of the map dims to 60%, and the view fits all clauses (a clause outside
+  the view gets a marker at the edge). The panel says the selection in words, counts the
+  union exactly, and copies it as code with each clause's name as a comment. Each change of
+  the selection is a step that Back undoes.
 - A caption strip under every view says what is on screen, what is omitted and what
-  position means. Exported images always carry it.
+  position means. It is one line of fixed height: "Distance is not a measurement" first,
+  then as many parts as fit; the rest are behind the (i). A separator never ends a line.
+  Exported images always carry the whole caption.
 
 ## Words
 
@@ -115,9 +131,11 @@ sections above and win where the two differ.
   ten colours now keep ΔE ≥ 15 for normal vision and about 7.3 for protanopia and
   deuteranopia, which is why all ten are only ever used with labels. No data colour equals
   the accent or a status colour. Syntax colours have their own tokens for the same reason.
-- **Regions use five colours, reused** for regions that do not touch (a graph colouring,
-  most-constrained region first). Children inherit their top-level region's colour.
-  "One hue per region" remains a setting for small graphs.
+- **Regions take a hue family each** (`data.html` § 2): nine anchors given by a graph
+  colouring of the regions that touch, most constrained first, that keeps every touching
+  pair at ΔE 15 for normal vision and 8 under each simulated colour-vision deficiency, then
+  uses as many anchors as it can. The palette passes simulated colour-vision-deficiency
+  floors; it is never called colour-blind safe.
 - **Tint depends on what the region is doing:** 12% when it is a leaf on screen, 5% when
   its children are showing, none when it covers the whole view (nested tints would cast
   the canvas).

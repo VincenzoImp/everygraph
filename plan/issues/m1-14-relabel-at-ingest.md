@@ -17,6 +17,8 @@ labels: type:experiment, area:community, P1, risk:medium, size:M, lab-evidence
 
 **Decision it feeds.** A new ADR: relabel always at ingest, relabel only a working copy for community detection, or keep ADR 0015's order. Whatever is chosen, the visiting order stays a fixed function of the graph and the seed, never of the budget (`design/DECISIONS.md`, "What 'repeatable' promises").
 
-**Answered by PR #241** ({{#m1-09-hierarchy-order}}, exploratory; sizes and quality do not depend on load): a random relabelling costs 5–31% of storage and slows every kernel, and Leiden's quality does not need it (lj: Q 0.755 with the BP order visited in storage order, 0.750 with block order on the input ids). No relabelling at ingest; ADR 0015's order stays. The reorderings that help are offered by `compact --order` ({{#m2-24-bp-ordering}}).
+**Answered by PR #241** ({{#m1-09-hierarchy-order}}, exploratory; sizes and quality do not depend on load): a random relabelling costs 5–31% of storage and slows every kernel, and Leiden's quality does not need it (lj: Q 0.755 with the BP order visited in storage order, 0.750 with block order on the input ids). No relabelling at ingest; ADR 0015's order stays. The reorderings that help are proposed as `compact --order` ({{#m2-24-bp-ordering}}, not built).
+
+**Not answered (review of 2026-12, audit `docs/research/review-2026-12/audit/issues.md` § 6, #146 note).** The out-of-core arm (16, 8 and 4 GiB), this issue's motivating case, was never run, and "Leiden's quality does not need it" rests on lj only (on orkut BP order stays 0.5–1 point of Q below block order). The arm moved to {{#m4-04-ooc-leiden}}, where a seeded relabelled working copy is the escape hatch (option E).
 
 **Depends on** {{#m1-02-ooc-aggregation}}

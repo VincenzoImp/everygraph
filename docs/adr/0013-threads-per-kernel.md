@@ -3,6 +3,9 @@
 - **Status:** accepted, partly validated
 - **Decision:** D13 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
+  § 6.8, coherence G6): the default is the physical cores the process may use; a kernel
+  uses more only on evidence from more than this host.
 
 ## Context
 
@@ -12,8 +15,15 @@ everywhere is the naive default.
 
 ## Decision
 
-The planner chooses the thread count per kernel: physical cores for memory-bound scans,
-all hardware threads for compute-bound kernels.
+The default thread count is the number of **physical cores the process may use**: its
+CPU affinity mask and its cgroup CPU quota, counted in physical cores. The user may set
+a thread count; nothing else is required. A registry entry (ADR 0032) may declare that
+its kernel gains from SMT siblings, and then the planner uses all hardware threads for
+it. An entry declares that only on evidence from the validation matrix (ADR 0030) on
+more than one machine shape, never from this host alone. Today no entry declares it.
+
+The command line uses the same default through the planner (audit D-14: it used all
+hardware threads).
 
 ## Evidence
 
@@ -44,17 +54,22 @@ Evidence is two graphs for communities, one for the other kernels, one machine.
 
 ## Consequences
 
-- The planner (#45) carries a per-kernel thread policy. For community detection the policy
-  depends on the mode (deterministic runs lost from SMT on both graphs) and is revisited
-  with #18.
+- Triangles and async community detection gained from SMT on orkut, here. That is one
+  CPU and two graphs (coherence G6), so it is a lead for the matrix, not a default.
+  Deterministic community detection lost from SMT on both graphs.
+- The planner does not choose threads from a time model (ADR 0031). Leiden's peak grows
+  with the thread count (C19); its thread budget is #316's.
 - Benchmarks state the thread count used for every number (CLAUDE.md § 3).
 
 ## What would change our mind
 
-- #22's idle Friendster curve shows memory-bound kernels gaining more than 10% from 16 to
-  32 threads, or cache blocking changes which kernels are memory-bound.
-- #24 shows community detection on other graph families losing from SMT in async mode.
+- On the matrix, a kernel gains from SMT siblings on several machine shapes, by more
+  than the run-to-run spread of the paired gate (#55): its registry entry declares it.
+- On a machine shape of the matrix, physical cores lose clearly against fewer threads for
+  a kernel (memory bandwidth saturated earlier): the default becomes a count from the
+  kernel's counted work, by an amendment.
 
 ## Closed by
 
-#22 (memory-bandwidth ceiling, idle Friendster scaling); #259 (thread scaling of production Leiden, the M4 performance pass).
+#22 (memory-bandwidth ceiling, idle Friendster scaling); #259 (thread scaling of production
+Leiden); #316 (Leiden's thread budget).

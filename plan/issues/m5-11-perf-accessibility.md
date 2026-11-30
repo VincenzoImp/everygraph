@@ -1,25 +1,39 @@
 ---
-title: Viewer performance budgets and accessibility
-milestone: M5 · The map
+title: Viewer performance and accessibility: measured, tracked, honestly worded
+milestone: F4 · The map
 labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence
 ---
-**Why.** Lab frame times: 16.67 ms on an RTX 4090 (vsync-capped, so no headroom figure), 29–136 ms mean and 567 ms worst with software rendering. Without budgets enforced in CI the viewer will regress on the hardware most users have.
+**Goal.** Frame time, selection latency and bundle size are measured on named configurations and tracked against regressions; accessibility is checked by named probes, and the docs claim only what the probes checked.
 
-**Scope**
-- [ ] Reference configurations and budgets from {{#m1-12-viewer-no-gpu}}, all on this host (`design/DECISIONS.md`, "Usability, accessibility and hardware checks"): the upper bound is the RTX 4090, 60 fps; the lower bound is software rendering (SwiftShader and Mesa llvmpipe), "usable" with reduced detail; the middle is Chromium with its GPU and CPU throttling flags, with one configuration chosen to stand for an integrated GPU, ≥ 30 fps. The flags are recorded with every result. The throttled configuration is a model of an integrated GPU, not a measurement of one
-- [ ] Automated frame-time tests with Playwright (uncapped frame timing, scripted zoom/pan). Software rendering and the throttled configurations run in a GitHub-hosted scheduled workflow within the free quota; the RTX 4090 runs in the coordinator's official window on this host
-- [ ] Adaptive detail: instance and edge caps driven by measured frame time
-- [ ] Bundle size budget for the viewer (target ≤ 150 KB gzip)
-- [ ] Accessibility: keyboard navigation, contrast, colour-blind-safe defaults, reduced-motion setting. The screen-reader route is no longer a summary of the current view — a summary is alt text, which fails (`docs/research/sota-human-factors.md` § 2) — but the navigable hierarchy of {{#m5-16-nonvisual-navigation}}, split out of this issue on 2026-11-25 (`docs/research/README.md` H2)
-- [ ] A WCAG 2.2 AA checklist in CI (decided 2026-11-25, `docs/research/README.md` H5; `docs/research/sota-human-factors.md` challenge 5), Playwright beside the frame tests: 1.4.11 non-text contrast on the dark canvas (region outlines of 1.5 px at 12%/5% tint and focus rings need 3:1; not measured yet), 2.5.7 panning without dragging (keys or buttons), 1.4.10 reflow at 320 CSS px, 4.1.3 status messages (tile loading, "shown X of Y"), 2.3.3 reduced motion, 200% browser zoom scaling the map's text; axe-core plus a checklist for what it cannot see, worked through by an agent-driven session from screenshots and the accessibility tree. Run it on `design/preview/style/viewer.html` first, to list the failures the build must fix
-- [ ] Browser matrix through Playwright: Chromium and Firefox (headless), mobile by Playwright's device emulation; Safari (WebKit) through Playwright if its system libraries are present on this host, otherwise advisable after 0.1, not a gate
-- [ ] The measurements {{#m1-12-viewer-no-gpu}} could not take: frame cost and frame rate of the lab viewer at the two bounds (SwiftShader and Mesa llvmpipe; the RTX 4090) and on the throttled Chromium configurations, in the browsers of the matrix, with `lab/m1-12-viewer-no-gpu/measure_viewer.mjs`; confirm or change the caps and the adaptive control found on SwiftShader. A run on a real integrated-GPU or Apple-silicon machine is advisable after 0.1, not a gate
+**Context.**
+- Lab frame times (`lab/m1-12-viewer-no-gpu`): 16.67 ms on an RTX 4090 (vsync-capped, so no headroom figure), 29–136 ms mean and 567 ms worst with software rendering.
+- axe-core cannot carry the list: in Deque's own audit data automated tests found 57.38% of issues by count but covered only 16 of 50 WCAG 2.1 AA criteria (deque-2021-coverage Tables 1–3); the canvas is one element to axe (r10 A1).
+- Two labels in the old text are wrong (w3c-2023-wcag22): 2.3.3 is AAA, not AA; text drawn in the canvas is exempt from 1.4.3, and 1.4.4 does not apply to it. 1.4.10 exempts the map but not its panels (r10 A2).
+- Magnifier users lose legend, units and overview; a 0.2-alpha line is about 1.6:1, and a 1.5 px outline at 12% tint is thin for them (r10 A3; wang-2024-lowvision, sechayk-2026-oncursor).
+- Brushing and linked updates do not tolerate delay the way zoom and pan do (liu-2014-latency, n = 16, +500 ms); agents cannot feel latency at all (r10 E5).
+- Expert auditors agree only moderately (κ 0.58–0.65, fan-2023-covid); a fixed checklist helps (r10 A5).
+- Production practice: Playwright with axe-core plus custom probes; browser vendors' frame-timing APIs; bundle-size tracking per release.
 
-**Acceptance**
-- ≥ 30 fps on the throttled Chromium configuration that stands for the integrated-GPU reference machine of {{#m1-12-viewer-no-gpu}}, and "usable" with reduced detail under both SwiftShader and Mesa llvmpipe
-- CI fails when a scripted session exceeds the frame budget on the reference configurations
-- CI fails when an automated WCAG 2.2 AA check of the list above fails, axe-core included
+**Design.**
+- **Configurations**, all on this host and the free runners (`design/DECISIONS.md`, "Usability, accessibility and hardware checks"): the RTX 4090 (upper bound, coordinator's window); software rendering, SwiftShader and Mesa llvmpipe (lower bound); Chromium with its GPU and CPU throttling flags as a model of an integrated GPU (a model, not a measurement). Flags recorded with every result.
+- **Frame time and selection latency** from scripted zoom, pan and selection sessions in Playwright with uncapped frame timing. Software rendering and throttled runs go in a scheduled GitHub-hosted workflow within the free quota. Regressions are found by the paired-round gate of {{#m3-12-perf-tracking}} (base and head in the same job), never by a fixed frame budget.
+- **Adaptive detail**: instance and edge caps driven by measured frame time.
+- **Bundle size** of the viewer recorded per pull request that touches it; an increase is shown in the pull request.
+- **Accessibility probes (A1)**, named in CI: pixel-sampled contrast of outlines and focus rings, a keyboard script with a trap check (WCAG 2.1.2), a 320 CSS px viewport for the panels (1.4.10), accessibility-tree snapshots, `forcedColors` and `reducedMotion` emulation, inverted-colour screenshots; axe-core is one probe among them.
+- **Magnification (A3)**: outlines by rank, at least 3:1 (1.4.11): 2 px for top-level regions and the selection rings, 1.5 px below, 1 px for leaf communities (`design/DECISIONS.md`, "Outlines by rank"); and the focus context of {{#m5-06-viewer-ux}}.
+- **Product rules, not WCAG checks (A2)**: map text scales with browser zoom; label contrast on the canvas. Written in `design/DECISIONS.md`.
+- **Agent pass (A5)**: Chartability (elavsky-2022-chartability) as the fixed checklist beside Nielsen's heuristics; the agent's agreement with itself across runs reported.
+- **Wording (A2)**: the docs say "passes axe-core X.Y and these listed checks", never "WCAG 2.2 AA conformant" unless every A and AA criterion was checked; "the palette passes simulated colour-vision-deficiency floors", not "colour-blind safe"; cognitive access is not evaluated in 0.1, and the docs say so.
+- **Browser matrix**: Chromium and Firefox headless, mobile by device emulation; WebKit through Playwright if its libraries are present on this host, otherwise after 0.1.
+- The measurements {{#m1-12-viewer-no-gpu}} could not take: frame cost at the two bounds and on the throttled configurations, with `lab/m1-12-viewer-no-gpu/measure_viewer.mjs`; confirm or change the caps and the adaptive control found on SwiftShader. A real integrated-GPU or Apple-silicon machine is advisable after 0.1 (owner's hardware).
 
-**Depends on** {{#m5-05-viewer-core}}, {{#m1-12-viewer-no-gpu}} (the reference machines and budgets)
+**Acceptance criteria**
+- [ ] Frame times and selection-to-panel latency on every configuration are in a result file; the paired-round gate runs on viewer pull requests.
+- [ ] Under software rendering the adaptive control keeps the map interactive with reduced detail (scripted session completes; caps recorded).
+- [ ] Every probe of A1 runs in CI and fails on a seeded defect (a missing focus ring, a keyboard trap, an outline below 3:1).
+- [ ] The `design/DECISIONS.md` row for A2's product rules exists, and the outline probe checks the widths and the 3:1 of "Outlines by rank"; the docs' accessibility page uses A2's wording.
+- [ ] The first run on `design/preview/style/viewer.html` lists the failures the build must fix, each as a checklist item here or an issue.
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Contrast, focus, hit-target and colour-independence requirements are stated and measured in `design/preview/style/foundations.html` (§9) and `data.html` (§1–2); the viewer must meet the same figures.
+**Depends on** {{#m5-05-viewer-core}}, {{#m5-06-viewer-ux}}, {{#m1-12-viewer-no-gpu}}
+
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Contrast, focus, hit-target and colour-independence requirements are stated and measured in `design/preview/style/foundations.html` § 9 and `data.html` § 1–2 (§ 2 measures the region colours of every pair of top-level regions that touch); the viewer meets the same figures, with 24 px targets for the selection's remove buttons and its keyboard path (`design/DECISIONS.md`, rows of 2026-11-30).

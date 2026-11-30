@@ -38,5 +38,5 @@ This is a design decision approved by the owner, not a lab measurement:
 ## What would change our mind
 
 - A contrast or colour-vision check run on the built viewer (#77) fails for a token, or
-  user testing shows the five reused region colours are confused on real maps; the
+  user testing shows the region colours are confused on real maps; the
   palette is then re-measured and amended in `SPEC.md` and `design/DECISIONS.md`.

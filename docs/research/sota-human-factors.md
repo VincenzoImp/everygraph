@@ -17,7 +17,8 @@ m5-09). Edge-map framework (#44): nothing in this area.
 
 ## 1. Scope and reading log
 
-Scope: topics 6, 10 and 11 of `sota-coverage.md` § (c).
+Scope: accessibility of graph views, API usability, privacy of shared maps, and graphs for
+LLM agents.
 
 | Work | Venue, year | Link | Read | PDF |
 |---|---|---|---|---|

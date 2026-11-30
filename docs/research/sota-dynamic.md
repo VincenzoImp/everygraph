@@ -1,7 +1,6 @@
 # State of the art: graphs that change (dynamic storage, snapshots, incremental kernels, stable maps)
 
-Second-wave review, brief W4 of `docs/research/sota-coverage.md` § (d) and topic 4 of § (c),
-2026-11-25/26 (Opus; papers read from `/home/tux/graphlab/papers/dynamic/`). Nothing was built,
+Literature review, 2026-11-25/26 (Opus; papers read from `/home/tux/graphlab/papers/dynamic/`). Nothing was built,
 measured or loaded; every number below is a paper's, on that paper's machine, and is not
 comparable to ours as-is. Our side read: DESIGN § 2–5, `design/DECISIONS.md`, FINDINGS
 (temporal, properties, B1), `docs/spec/eg-adjacency.md`, `docs/spec/graph-semantics.md`,

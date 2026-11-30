@@ -1,16 +1,21 @@
 ---
-title: "A native `list_part` for `Stream`: read only the entries asked for"
-milestone: M7 · Queries and views
+title: Streamed sources read only the part of a list that is asked for, and hub buffers no longer cost threads
+milestone: F2 · Engine on every machine
 labels: type:feature, area:engine, P2, risk:medium, size:S
 ---
-**Why.** `Stream` (`crates/everygraph-kernels/src/edge_map/source.rs`) has no `list_part` of its own. The trait's default reads the whole list from the `ByteSource` and returns the part. So every part of a list, and every prefix that a point query reads ({{#m7-01-point-queries}}, `crates/everygraph-query/src/graph.rs`), reads the whole list. On a hub, a query that needs a few entries reads millions, and a list read in `k` parts is read `k` times.
+**Goal.** A streamed source reads from storage only the entries of a list that a caller asks for, so a prefix of a hub list does not read the whole hub, and a list read in parts is read once in total.
 
-**Scope**
-- [ ] `Stream::list_part` reads from the `ByteSource` only the bytes of entries `from..to` of list `v` (4 bytes each, at `4 * (offsets[v] + from)`), clamped to the list's end, into the reader's buffers, and checks them as `list` does
-- [ ] `Stream::list_bytes` charges the part, not the whole list, when `part` is less than `entries`; the readers' no-OOM test (`crates/everygraph-memtest/tests/readers.rs`) still holds for `Stream`
+**Context**
+- The raw `Stream` has no `list_part` of its own; the trait's default reads the whole list and returns the part (`crates/everygraph-kernels/src/edge_map/source.rs`). Every prefix a point query reads (`crates/everygraph-query/src/graph.rs`) reads the whole list.
+- Cliff C6 (`docs/research/review-2026-12/audit/cliffs.md`): with hub lists and a small budget, each thread holds a hub-sized buffer, and the planner drops threads one by one until the peak fits. Reading parts removes the hub-sized buffer.
+- The F0 rework reduces the sources to compressed (with read modes), raw and view, and {{#f1-04-source-seal}} gives non-core methods defaults (REPORT § 6.6, § 6.13). This issue gives `list_part` a native form on each streamed source that remains, the compressed stream first (prefix decode exists since PR #291).
 
-**Acceptance**
-- The query budget sweep (`crates/everygraph-query/tests/budget.rs`) and the kernels' oracle (`crates/everygraph-kernels/tests/oracle.rs`) pass on `Stream`
-- For a hub, the bytes that the `ByteSource` reads fall in proportion to the part: a test counts the bytes read for parts of 1, 1/16 and the whole of a list of at least 2^20 entries, and finds each at most `4 * part` plus one page
+**Design.** Read by offsets: the raw form reads `4 * part` bytes at the entry offset; the compressed form reads the records that cover the part (the chunked hub records of {{#m1-17-chunked-hub-records}} where they exist, else whole records with prefix decode).
 
-**Depends on** {{#m7-01-point-queries}}
+**Acceptance criteria**
+- [ ] The query budget sweep (`crates/everygraph-query/tests/budget.rs`) and the kernels' oracle pass on every streamed source.
+- [ ] For a hub of at least 2^20 entries, the bytes read for parts of 1, 1/16 and the whole list fall in proportion to the part, plus at most one record or page (a counting test).
+- [ ] The per-thread buffer is bounded by the part size, not the hub size; the plan no longer drops threads for hub buffers (a test on a graph with one hub at a small budget).
+- [ ] The readers' no-OOM test (`crates/everygraph-memtest/tests/readers.rs`) holds.
+
+**Depends on** {{#f1-04-source-seal}}, {{#f2-02-directed-streams}}

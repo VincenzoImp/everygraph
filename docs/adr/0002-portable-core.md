@@ -3,6 +3,9 @@
 - **Status:** accepted
 - **Decision:** D2 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-11-30, by the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
+  § 6.5): the segment rule. One segment as large as needed on 64-bit native targets;
+  1 GiB segments on wasm32 only. The array type that applies the rule is ADR 0034.
 
 ## Context
 
@@ -14,9 +17,19 @@ re-read its input; wasm32 caps memory.
 ## Decision
 
 I/O goes through a chunked, positional, re-readable `ByteSource`; builders are two-pass;
-arrays are segmentable in chunks of at most 2 GiB; allocations are fallible and estimated
-before they are made; parallelism sits behind a facade. `everygraph-core` assumes no file
-system, no mmap and no OS threads.
+allocations are fallible and estimated before they are made; parallelism sits behind a
+facade. `everygraph-core` assumes no file system, no mmap and no OS threads.
+
+**The segment rule.** A large array is held in segments whose size depends on the
+target, never on the graph:
+
+- on 64-bit native targets, one segment as large as the array needs, limited only by the
+  memory budget;
+- on wasm32, segments of at most 1 GiB, because wasm32 refuses a single allocation above
+  2 GiB and has 4 GiB in total.
+
+Kernels index per-node state directly on 64-bit targets. They never index through a
+segment table in a hot loop there.
 
 ## Evidence
 
@@ -44,16 +57,45 @@ prototypes used flat slices. *Segmented arrays, measured 2026-11-25 by #31* (idl
 there); with segments of 2^16 elements, a stand-in for state arrays above one segment,
 1.71–1.84× on lj and orkut.
 
+*One segment or 1 GiB segments, measured by the review of 2026-12* (r8 E1, exploratory,
+`docs/research/review-2026-12/r8-scale/experiments/e1.md`; 16 threads; synthetic graphs
+of 2^29 nodes, `uniform` with 6 random targets per node and `path`; ratios paired by
+round, ABBA order):
+
+- PageRank pull, f32: 1 GiB segments ÷ one segment = 1.00× on both graphs. Its random
+  reads wait on DRAM, which hides the segment lookup.
+- Union–find (pointer chasing through per-node state): 1.47–1.56×. Each hop pays the
+  segment lookup on its critical path.
+- Memory peaks are equal for both layouts (to 0.0001%).
+- The product with one large segment (a lab patch on `main` 8c2e8cdd) runs WCC and
+  PageRank (f32 and f64, weighted and not) on a 2^29-node path in memory. Engine peaks
+  are within 0.3% of the planner's estimate for PageRank; WCC's estimate is high
+  (12.54 GiB estimated, 8.53 GiB used). The same patch removes audit defect D-01: the
+  default weighted `pagerank()` on a ring lattice of 8.4 M nodes with more than 2^27
+  entries fails on `main` after a plan that fits, and runs with the patch.
+
+Case measured: two lab kernels, two synthetic graphs, this host. Not measured: an R-MAT
+graph, sizes between 2^27 and 2^28 nodes, Windows (which commits memory eagerly), wasm32.
+
 ## Consequences
 
 - `everygraph-core` has no `std::fs`, no mmap and no thread spawning; the I/O layer (#29)
   and the arrays and memory accountant (#31) implement the contract.
 - Every builder that could make one large allocation is written in two passes.
-- The edge-map framework (#44) runs PageRank on orkut at 1.09–1.10× the lab's flat-slice
-  kernel at 16 threads (ADR 0012, "Closed by"); #240 finds whether that cost can be removed.
+- The 2^27-node limit (audit C1) and the limits of the same origin (C2 weights, C21 and
+  C22 sibling and raw copies, the raw tier's cap) go away with the rule. The per-node
+  array type of ADR 0034 applies it; its issue is `f1-03-node-array`.
+- A growing array that doubles its one segment holds the old and the new range at once.
+  Per-node state is sized once, so it does not grow; a growing array reserves both
+  ranges in the ledger.
+- The planner keeps the wasm32 limit in its feasibility rules: on wasm32 an array still
+  needs segments, and a kernel whose state would need a segment table in a hot loop is
+  refused there with the reason.
 
 ## What would change our mind
 
-- #44 or #31 measure more than 5% overhead on orkut kernels from segmentation or the
-  `ByteSource` indirection that cannot be removed for native builds.
-- The browser tier (D22) is dropped, which removes the reason for the 2 GiB segment limit.
+- The validation matrix (ADR 0030) finds a 64-bit platform where one large allocation
+  fails while the budget allows it (Windows commit limits, a fragmented address space).
+  Then that platform gets the wasm32 rule, by an amendment.
+- The browser tier (D22) is dropped, which removes the reason for the 1 GiB segments on
+  wasm32.

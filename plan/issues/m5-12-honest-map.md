@@ -1,22 +1,30 @@
 ---
-title: Honest maps: captions, artefacts and what distances mean
-milestone: M5 · The map
-labels: type:docs, area:map, P1, risk:low, size:S, lab-evidence
+title: Honest maps: captions, weak levels on the map, what distance means
+milestone: F4 · The map
+labels: type:docs, area:map, P0, risk:low, size:S, lab-evidence
 ---
-**Why.** A map is persuasive, and it can mislead. The lab listed how: distances between top-level regions mean little (the top quotient graph is nearly complete); derived regions look like communities; discs cover about 1–3% of the plane (estimate, not measured; DESIGN D17); edges not drawn are not absent. The map says such things explicitly.
+**Goal.** The map says what it shows, what it omits, what position and distance mean, and which levels and splits are weak, on the map itself and in every exported figure.
 
-**Scope**
-- [ ] In the viewer: a persistent caption (what is shown, what is omitted, what position encodes), distinct styling for `aggregate` and `subcommunity` regions, an "about this map" panel with algorithm, parameters, modularity and provenance
-- [ ] In the docs: "how to read an Everygraph map" with do/do-not examples; a section on community-detection limits (resolution limit, communities in random graphs)
-- [ ] Export captions with screenshots
-- [ ] A reviewer checklist for showcase maps before publication
-- [ ] A "questions to ask of this map" page, linked from the plan card (added 2026-11-25, `docs/research/README.md` H10): barriers to network exploration come before the tool — setting goals, choosing structures and visual mappings (AlKadi et al., VIS'22, abstract only) — so the page starts from the analyst's goal and says which view answers which question
-- [ ] The map states how strong its structure is: per level, modularity against the same graph with its edges shuffled at fixed degrees. A level whose communities are not clearly above the shuffle is marked weak in the map's metadata and in the viewer (graphs with little community structure, m1-10)
+**Context.**
+- The lab listed how the map can mislead: distances between top-level regions mean little (the top quotient graph is nearly complete); derived regions look like communities; discs cover a small share of the plane (an estimate; DESIGN D17); edges not drawn are not absent.
+- Readers take near as related by default (montello-2003-firstlaw: r = .43 to .70 untrained; grouping overrides distance); the caption must say what distance means in the bubble layout (r10 M3).
+- Structure strength is hard to see (soni-2018-perception; alnaami-2024-saliency): show a weak level as weak on the map itself, not only in "About this map" (r10 M5).
+- Beauty raises trust regardless of correctness (mayr-2019-trust; pandey-2023-trust): aim for calibrated trust; claim no gain in recall or trust from the map style (saket-2015 against borner-2018, r10 M6).
+- Modularity-based weak flags are blind on spatial graphs; the strength of each level and split comes from {{#f3-04-level-strength}} (description length per level, weak flag per split), stored in the `.egmap` `levels` array ({{#f4-01-egmap-freeze}} F3). The old "modularity against a shuffled copy" item moved there as its calibration.
+- Ribbons by coupling are {{#m5-07-edge-strategy}}'s (r10 M4).
 
-**Acceptance**
-- No screenshot can be exported without its caption
-- The documentation page is linked from the viewer
+**Design.**
+- In the viewer: a persistent caption (what is shown, what is omitted, what position and distance mean), one line of fixed height with "Distance is not a measurement" first and the rest behind the (i) (`design/DECISIONS.md`, "The caption strip: one line"); distinct drawing of `aggregate` and `subcommunity` regions; weak splits drawn as decided (`design/DECISIONS.md`, "Weak splits on the map": the parts dashed 4 on 3 off over half the tint, a dashed line inside a parent whose parts are not drawn yet, the caption key whenever one is on screen, the panel naming the stored statistic with both lengths); an "About this map" panel with algorithm, parameters, the per-level numbers of the `levels` array and the provenance of the `source` object (none of it in a summary map, {{#m5-15-summary-export}}).
+- In the docs: "how to read an Everygraph map" with do and do-not examples; the limits of community detection (resolution limit, communities in random graphs, weak splits kept for navigation and labelled, r3 T8).
+- A "questions to ask of this map" page linked from the plan card, starting from the analyst's goal.
+- A reviewer checklist for showcase maps before publication.
 
-**Depends on** {{#m5-06-viewer-ux}}
+**Acceptance criteria**
+- [ ] No figure can be exported without its caption (Playwright test on PNG and SVG export).
+- [ ] On a configuration-model graph every split is drawn and captioned weak, also before its parts are drawn; on lj the top levels are not (Playwright, with the flags of {{#f3-04-level-strength}}).
+- [ ] At 900 px and at 1920 px the caption stays one line, its first part is the distance warning, and the (i) lists every part (Playwright).
+- [ ] The caption names what distance means, and the documentation page is linked from the viewer.
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The caption strip, the "About this map" panel and the distinct drawing of artefact regions are approved as shown in `design/preview/style/viewer.html`; exported figures always carry the caption (`export.html`).
+**Depends on** {{#m5-06-viewer-ux}}, {{#f3-04-level-strength}}, {{#f4-01-egmap-freeze}}
+
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The caption strip, the "About this map" panel and the distinct drawing of artefact regions are approved as shown in `design/preview/style/viewer.html`; exported figures always carry the caption (`export.html`). How a weak split looks and how the caption fits one line are decided and shown in `viewer.html` (open "Unlabelled cluster B": `#select=6`) and `data.html` § 4, "A weak split" (`design/DECISIONS.md`, rows of 2026-11-30).

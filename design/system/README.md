@@ -24,7 +24,8 @@ In npm the package is `@everygraph/style`; it is kept private until the first re
 - Use `var(--name)`; never write a colour literal in a product stylesheet. CI checks this
   (`tools/lint_colours.py`).
 - Data colours (`--d*`, `--s*`, `--v*`) are for data only. The ten categorical colours are
-  always shown with labels; the first five are the region set.
+  always shown with labels. On the map, `--d1` to `--d9` are the anchors of the top-level
+  regions and `--d10` the neutral (`design/preview/style/SPEC.md`, "The map").
 
 ## Changing a token
 

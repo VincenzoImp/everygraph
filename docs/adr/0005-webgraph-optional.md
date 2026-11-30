@@ -48,4 +48,5 @@ From the codec bake-off (FINDINGS § C; shared machine; 32 threads unless noted;
 - Web graphs become the main workload and #24 shows the 5× size difference matters more
   to users than decode speed.
 - webgraph-rs gains a WebAssembly-capable pure-Rust build, a stable release line, and a
-  codec decoding within 2× of Stream VByte on social graphs at 16 threads.
+  codec whose decode speed on social graphs at 16 threads, compared like for like with
+  Stream VByte, no longer outweighs its size gain on the validation matrix (ADR 0030).

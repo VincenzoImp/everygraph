@@ -1,0 +1,30 @@
+---
+title: Leiden in the operation registry, with counted work, in the CLI
+milestone: F3 · Communities and hierarchy
+labels: type:feature, area:community, P0, risk:medium, size:M
+---
+**Goal.** A user runs community detection like any other operation: `everygraph run communities GRAPH` and `g.communities()`. The registry entry declares the counted work, so the planner checks feasibility and names the smallest budget before the run.
+
+**Context.**
+- Leiden is built (`crates/everygraph-community`, PR #232, #294) but cannot be dispatched: `run::Operation` lives in the kernels crate, below the community crate (REPORT § 1 item 4, § 6.3; `docs/research/review-2026-12/audit/components.md` § 2).
+- {{#f1-01-engine-registry}} creates the `everygraph-engine` crate above kernels and community, and ports Leiden's run path as its design test (REPORT § 7: "port PageRank and Leiden"). This issue completes Leiden's entry: all parameters, the result schema, the counted work and the CLI command.
+- Leiden's memory today is a hand estimate in no planner (`crates/everygraph-community/src/leiden.rs`); its peak grows with the thread count ({{#m4-19-leiden-thread-budget}}).
+
+**Design.** As Neo4j GDS does for every algorithm (`.estimate`, refuse if it does not fit; REPORT § 6.3 "Why"), the entry states its memory as formulas over the graph statistics (`graph.stats`, {{#f1-05-graph-stats}}), never as machine constants.
+- Parameters, with defaults and the ones that enter the result key: `mode` (`deterministic` default, `fast`), `iterations`, `resolution`, `objective` (modularity, CPM, directed modularity), `weight` column, `seed`, `levels` (all, or one).
+- Result schema ({{#f1-02-result-model}}): membership per level over the node domain; the community table per level (size, internal weight, volume, cut); modularity per level; `weight_scale`; the hierarchy artifact as stored today (`docs/spec/eg-communities.md`).
+- Counted work, per holder: level-0 state bytes per node (labels, volumes, the per-worker tables, which {{#m4-19-leiden-thread-budget}} makes independent of threads); the level-1 quotient as a bound (at most the level-0 entries; the planner learns the real size at the level boundary, {{#m4-04-ooc-leiden}}); sweeps as a maximum, with the real count reported by the executor (REPORT § 6.3 "Open").
+- Capability sheet: deterministic (mode `deterministic`), exact objective arithmetic (i64 fixed point, ADR text of {{#m4-02-weights-resolution}}), regimes in memory and streamed, stability tier `experimental` until {{#f3-99-close}}.
+- The CLI command and its help, completions and JSON usage are derived from the entry; no per-operation code in `cli` or `py`.
+
+**Acceptance criteria**
+- [ ] `everygraph run communities` and `g.communities()` exist with no Leiden-specific code outside the community crate and its registry entry (`rg` over `crates/everygraph-cli` and `crates/everygraph-py`).
+- [ ] The monotone-estimate test (r7 E4a, kept in the planner tests) covers Leiden: the estimate never rises when the budget rises; a view never needs more than its parent.
+- [ ] Under a budget below the estimate, the run is refused before it allocates, and the refusal names the smallest budget; that budget then runs (no-OOM suite, {{#m3-10-no-oom-ci}}).
+- [ ] The reserved peak of a run is at or below the entry's estimate on every oracle graph and on lj and orkut (test, peaks are load-independent counts).
+- [ ] The determinism grid ({{#m3-11-determinism-ci}}) picks up the entry: one hash at 1, 4 and 16 threads on every source.
+- [ ] `explain` for Leiden lists holders and bytes, the regime and the bounded sweeps; no seconds.
+
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
+
+**Design reference.** `docs/api-sketch.md` (the method is `g.communities()`, not `g.leiden()`; repeatable results are the default and the fast mode is labelled, `design/DECISIONS.md` 2026-11-25); the plan card and progress events of `docs/ux-contract.md`; `design/preview/style/terminal.html` for the command's output.

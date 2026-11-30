@@ -52,10 +52,11 @@ for (const bg of ['bg', 'map-bg']) {
 }
 
 // Categorical separation (design/preview/style/SPEC.md, "The data palette is measured").
-// The five region colours are used without labels; all ten only with labels.
+// All ten are shown with labels. On the map, d1–d9 are the anchors of the top-level regions and d10 the neutral;
+// region-family.js keeps every pair of regions that touch at 15 / 8 / 8, which data.html § 2 measures per map.
 const VISION = [null, 'protan', 'deutan'];
 const worst = (p, k) => { let w = 1e9; for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) w = Math.min(w, deltaE(p[i], p[j], k)); return w; };
-const FLOORS = [['d1–d5, regions', 5, [15, 8, 8]], ['d1–d10, with labels', 10, [15, 6, 6]]];
+const FLOORS = [['d1–d10, with labels', 10, [15, 6, 6]]];
 console.log('\nCategorical worst pair, ΔE (normal / protan / deutan; floor in brackets)');
 for (const t of THEMES) for (const [name, n, floor] of FLOORS) {
   const p = series('d', n).map(d => tok(t, d)), w = VISION.map(k => worst(p, k));

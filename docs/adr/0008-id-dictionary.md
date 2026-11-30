@@ -39,16 +39,18 @@ From the identifier experiment (FINDINGS § F1; shared machine):
 
 ## Consequences
 
-- #34 builds the dictionary with a spilling dedupe; its acceptance (65 M hex keys in
-  < 15 s at 16 threads, 3.6 B mappings in < 60 s, a 500 M-key build under 4 GiB) tests
-  the parts the lab did not.
-- The ingest bottleneck for string-id inputs is the dedupe pass, not the lookup; #25
-  measures it on Friendster-shaped inputs.
+- #34 builds the dictionary with a spilling dedupe; its results are below.
+- The ingest bottleneck for string-id inputs is the dedupe pass, not the lookup;
+  `f2-06-ingest-product` measures it on Friendster-shaped inputs (it takes #25's scope).
+- The F0 rework (`docs/research/review-2026-12/REPORT.md` § 6.13) compares this mapping
+  (dictionary, minimal perfect hash, scratch files: about 5,000 lines) with a sort-based
+  mapping, as production loaders use. The simpler one that meets the scale path of
+  REPORT § 6.12 stays, by an amendment of this ADR.
 
 ## What would change our mind
 
-- #25 or #34 show that the MPHF path cannot map 3.6 B endpoints in < 60 s, or cannot be
-  built under a 4 GiB budget.
+- A sort-based mapping is as fast on the validation matrix (ADR 0030) and simpler, or the
+  MPHF path cannot be built under the budget that a sort-based mapping needs.
 - String-id inputs with long shared prefixes turn out to dominate, and an FST built in
   parallel beats the MPHF plus key store on size by more than 2× at comparable build time.
 
@@ -145,5 +147,5 @@ order of 0.1 do not have to change when they arrive.
 
 ## Closed by
 
-#25 (real-world inputs: string ids, Parquet,
-compressed files).
+#33 (the Parquet reader); `f2-06-ingest-product` (string ids and compressed files at
+Friendster scale, the scope of `m1-11-real-inputs`).
