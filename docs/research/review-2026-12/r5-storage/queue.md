@@ -113,12 +113,12 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | PIGO; GVEL; Ringo | IPDPSW 2021; arXiv 2311.14650; SIGMOD 2015 | earlier report | pending (H) |
 | IPS4o; DovetailSort; parallel semisort | TOPC 2022; PPoPP 2024; SPAA 2023 | earlier report | pending (H) |
 | PtrHash; PHast; PHastR; MPHF survey; PTHash-HEM | SEA 2025; arXiv 2504.17918; 2610.17833; 2506.06536; TKDE | earlier report, issue m2-07 | pending (H) |
-| Lance encodings; columnar evaluation; F3; AnyBlox; BtrBlocks; FastLanes | arXiv 2504.15247; PVLDB 2024; SIGMOD 2025; PVLDB 18; SIGMOD 2023; PVLDB 16 | earlier report, issue m2-01, m2-10 | pending (I) |
-| Vortex; Nimble | docs, code | earlier report | pending (I) |
-| Kùzu | CIDR 2023 | earlier report | pending (I) |
-| BYO; Terrace; Aspen; CPAM; GraphTango | PVLDB 17; SIGMOD 2021; PLDI 2019; PLDI 2022; arXiv 2212.11935 | seed | pending (I) |
-| Revisiting in-memory dynamic graph storage; Sortledton; LSMGraph | SIGMOD 2025; PVLDB 2022; SIGMOD 2024 | coverage gap (m9-04 format side) | pending (I) |
-| BLAKE3/Bao; PMTiles v3 | specs | issue m2-14 | pending (I) |
+| Lance encodings; columnar evaluation; F3; AnyBlox; BtrBlocks; FastLanes | arXiv 2504.15247; PVLDB 2024; SIGMOD 2025; PVLDB 18; SIGMOD 2023; PVLDB 16 | earlier report, issue m2-01, m2-10 | accepted (bundle I) |
+| Vortex; Nimble | docs, code | earlier report | accepted (bundle I) |
+| Kùzu | CIDR 2023 | earlier report | accepted (bundle I) |
+| BYO; Terrace; Aspen; CPAM; GraphTango | PVLDB 17; SIGMOD 2021; PLDI 2019; PLDI 2022; arXiv 2212.11935 | seed | accepted (bundle I) |
+| Revisiting in-memory dynamic graph storage; Sortledton; LSMGraph | SIGMOD 2025; PVLDB 2022; SIGMOD 2024 | coverage gap (m9-04 format side) | accepted (bundle I) |
+| BLAKE3/Bao; PMTiles v3 | specs | issue m2-14 | accepted (bundle I) |
 
 ### Leads from the chases (pending unless stated)
 
@@ -287,3 +287,108 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Streaming graph partitioning for large distributed graphs (LDG; Stanton, Kliot; KDD 2012) | KDD 2012 | backward (wei-2016-gorder) | rejected: distributed partitioning; poor as an order in both Gorder papers |
 | Locality-based Graph Reordering for Processing Speed-Ups and Impact of Diameter (Satav et al.) | arXiv:2111.12281 | id given in the task for the locality paper; resolves to this work | pending (low; found by error, not read) |
 | Citers 2023–2026 of Gorder / DBG / locality analysis | — | forward chase | pending (parent G; OpenAlex budget spent) |
+
+### Leads from bundle I (containers, columns, graph stores)
+
+| Title | Id or DOI | Found via | Decision |
+|---|---|---|---|
+| Lance: Efficient Random Access in Columnar Storage through Adaptive Structural Encodings | arXiv:2504.15247 | assigned | accepted (pace-2025-lance) |
+| An Empirical Evaluation of Columnar Storage Formats | 10.14778/3626292.3626298 | assigned | accepted (zeng-2023-columnar) |
+| F3: The Open-Source Data File Format for the Future | 10.1145/3749163 | assigned | accepted (zeng-2025-f3) |
+| AnyBlox: A Framework for Self-Decoding Datasets | 10.14778/3749646.3749672 | assigned | accepted (gienieczko-2025-anyblox) |
+| Towards Functional Decomposition of Storage Formats (Prammer et al., CIDR 2025) | https://db.cs.cmu.edu/papers/2025/p19-prammer.pdf | Lance ref [26]; F3 ref [72] | pending |
+| Rottnest: Indexing Data Lakes for Search (Wang et al. 2025) | none (submitted) | Lance ref [31] | rejected: search indexes over data lakes, not container or columns |
+| Bullion: A Column Store for Machine Learning | arXiv:2404.08901 | Lance ref [21]; F3 ref [64] | rejected: ML wide-table/sparse-feature encodings; no bearing on .eg |
+| The Five-Minute Rule for the Cloud: Caching in Analytics Systems (Duwe et al., CIDR 2025) | none | Lance ref [10] | rejected: cloud caching economics |
+| Procella: unifying serving and analytical data at YouTube | 10.14778/3352063.3352121 | Lance ref [6] | pending |
+| Exploiting Cloud Object Storage for High-Performance Analytics | 10.14778/3611479.3611486 | Lance ref [9] | rejected: S3 I/O; Everygraph is local-first |
+| BtrBlocks: Efficient Columnar Compression for Data Lakes | 10.1145/3589263 | Lance ref [17] | pending (other part fetched records: I-api/cr-btrblocks.json) |
+| The FastLanes Compression Layout | 10.14778/3598581.3598587 | Lance ref [2] | pending (other part) |
+| ALP: Adaptive Lossless floating-Point Compression | 10.1145/3626717 | Lance ref [3] | pending |
+| Querying Parquet with Millisecond Latency (Lamb, Taylor-Davies 2022, blog) | https://arrow.apache.org/blog/2022/12/26/querying-parquet-with-millisecond-latency/ | Lance ref [19] | rejected: blog on page index, covered by parquet-2026-format |
+| Lance v2: A columnar container format for modern data (blog 2024) | https://blog.lancedb.com/lance-v2/ | Lance ref [20] | pending |
+| Nimble file format (code) | https://github.com/facebookincubator/nimble | Lance ref [25] | rejected: code only, C++ |
+| Vortex (code) | https://github.com/spiraldb/vortex | Lance ref [29]; F3; AnyBlox | pending |
+| Hybrid Product Search Without the Copy: ... Served Directly from a Data Lake | arXiv:2611.11031 | S2 citers of Lance | rejected: retrieval application |
+| Rethinking Video Storage for AI Training: Breaking Cross-Frame Dependencies for Efficient Random Access | arXiv:2610.33079 | S2 citers of Lance | rejected: video data |
+| OptFSST: Optimized FSST String Compression | arXiv:2607.11271 | S2 citers of Lance | rejected: string compression; .eg strings are dictionary + raw |
+| LayoutBench: Performance Benchmarking of Cloud Storage Layouts for Multimedia Data | 10.1145/3805621.3807610 | S2 citers of Lance | rejected: multimedia on cloud storage |
+| RAGPerf: An End-to-End Benchmarking Framework for RAG Systems | arXiv:2603.10765 | S2 citers of Lance | rejected: off topic |
+| PystachIO: Efficient Distributed GPU Query Processing with PyTorch | arXiv:2512.02862 | S2 citers of Lance | rejected: distributed GPU |
+| Magnus: A Holistic Approach to Data Management for Large-Scale ML Workloads | 10.14778/3750601.3750620 | S2 citers of Lance | pending (ML data lake; might discuss file layout) |
+| QStore: Quantization-Aware Compressed Model Storage | arXiv:2505.04081 | S2 citers of Lance | rejected: model weights |
+| Research on storage optimization for efficient training of large language models | 10.1007/s11280-025-01367-7 | S2 citers of Lance | rejected: LLM training I/O |
+| SilverTorch; rerankers; stable-worldmodel; Hyrax; weather workbench; stellar spectra; CytoTable | see A-s2-lance-citations.json | S2 citers of Lance | rejected: application users of Lance |
+| An Analysis of Data Corruption in the Storage Stack | 10.1145/1416944.1416947 (FAST '08 copy) | failure query (Crossref) | accepted (bairavasundaram-2008-corruption) |
+| Understanding Silent Data Corruptions in a Large Production CPU Population | 10.1145/3600006.3613149 | failure query (Crossref) | pending (CPU SDC corrupts data before hashing) |
+| Silent Data Corruptions at Scale (Dixit et al., Meta) | arXiv:2102.11245 | known lead, cited in bairavasundaram card (not fetched) | pending |
+| Revisiting CPU Silent Data Corruptions in Modern Datacenters | 10.1145/3799406 | failure query (Crossref) | pending |
+| Veritas - Demystifying Silent Data Corruptions (HPCA 2025) | 10.1109/hpca61900.2025.00012 | failure query (Crossref) | rejected: microarchitecture modelling |
+| SENTRY: Silent Data Corruption Detection in Deterministic Database Systems | 10.2139/ssrn.6018559 | failure query (Crossref) | pending (preprint; deterministic DB angle) |
+| A STUDY ON CONFIGURATION BUGS AND DEPENDENCIES IN FILE SYSTEMS | 10.31274/cc-20240624-91 | failure query (Crossref, parquet terms) | rejected: config bugs, not format |
+| Spatial parquet | 10.1145/3557915.3561038 | failure query (Crossref, parquet terms) | rejected: geometry encoding |
+| FlipBack; PEPPA-X; nZDC; MPI SDC detection; GPU SDC; CNN SDC recovery | see A-crossref-search-sdc.json | failure query (Crossref) | rejected: HPC/CPU fault tolerance, not storage formats |
+| BamHash: a checksum program for verifying the integrity of sequence data | 10.1101/015867 | failure query (Crossref) | rejected: whole-file checksum tool |
+| IRON File Systems (Prabhakaran et al., SOSP 2005) | not fetched | Bairavasundaram ref [15] | pending |
+| End-to-end Data Integrity for File Systems: A ZFS Case Study (FAST 2010) | not fetched | known lead | pending |
+| Semantic Scholar search "silent data corruption file format" | - | failure query | pending (429) |
+| arXiv search abs:"silent data corruption" AND storage/file/checksum | - | failure query | pending (429) |
+| Parquet implementation bug studies (format bugs) | - | failure query | missing: no study found via Crossref; S2/arXiv searches pending |
+| BtrBlocks: Efficient Columnar Compression for Data Lakes | 10.1145/3589263 | seed (bundle I) | accepted (kuschewski-2023-btrblocks) |
+| The FastLanes Compression Layout | 10.14778/3598581.3598587 | seed (bundle I) | accepted (afroozeh-2023-fastlanes) |
+| Vortex (software) | github.com/vortex-data/vortex | seed (bundle I) | accepted (vortex-2026) |
+| Nimble (software) | github.com/facebookincubator/nimble | seed (bundle I) | accepted (nimble-2026) |
+| The FastLanes File Format | 10.14778/3749646.3749718 | S2 citers of BtrBlocks | accepted (afroozeh-2025-fastlanesfile) |
+| ALP: Adaptive Lossless floating-Point Compression | 10.1145/3626717 | S2 citers of BtrBlocks | pending |
+| Data formats in analytical DBMSs: performance trade-offs and future directions | 10.1007/s00778-025-00911-1 | S2 citers of BtrBlocks | pending |
+| Pcodec: Better Compression for Numerical Sequences | arXiv:2502.06112 | S2 citers of BtrBlocks | pending |
+| Can Delta Compete with Frame-of-Reference for Lightweight Integer Compression? | VLDB workshops 2024 | S2 citers of BtrBlocks | pending |
+| Towards Functional Decomposition of Storage Formats | CIDR 2025 | S2 citers of BtrBlocks | pending |
+| Virtual: Compressing Data Lake Files | 10.48786/edbt.2025.90 | S2 citers of BtrBlocks | pending |
+| Bullion: A Column Store for Machine Learning | arXiv:2404.08901 | S2 citers of BtrBlocks | pending |
+| NULLS!: Revisiting Null Representation in Modern Columnar Formats | 10.1145/3662010.3663452 | S2 citers of BtrBlocks | rejected: null layout for SQL engines; .eg columns follow Arrow validity |
+| Accelerating GPU Data Processing using FastLanes Compression | 10.1145/3662010.3663450 | S2 citers of BtrBlocks | rejected: GPU not required by Everygraph |
+| G-ALP: Rethinking Light-weight Encodings for GPUs | 10.1145/3736227.3736242 | S2 citers of BtrBlocks | rejected: GPU |
+| When Is a Columnar Scan Bandwidth-Bound? A Decode-Throughput Law | arXiv:2606.22423 | S2 citers of BtrBlocks | pending |
+| Beyond Compression: A Comprehensive Evaluation of Lossless Floating-Point Compression | 10.14778/3749646.3749701 | S2 citers of BtrBlocks | pending |
+| Storage-Level Pitfalls in Time-Series Database Engines: When Compression Hurts and Why | no id in S2 | S2 citers of BtrBlocks | pending |
+| Corra / Lightweight Correlation-Aware Table Compression | arXiv:2403.17229, arXiv:2410.14066 | S2 citers of BtrBlocks | rejected: multi-column correlation of relational tables; graph columns are few |
+| Remaining 70 BtrBlocks citers (floating-point time series, LLM storage, GPU, HTAP engines) | s2-btrblocks-citers.json | S2 citers of BtrBlocks | rejected: off-topic for .eg (floats in time series, GPU, ML model storage) |
+| CPMA: An Efficient Batch-Parallel Compressed Set Without Pointers | 10.1145/3627535.3638492 | BYO reference [83] (Crossref) | accepted (wheatman-2024-cpma) |
+| Batch-Parallel Compressed Sparse Row: A Locality-Optimized Dynamic-Graph Representation | 10.1109/HPEC62836.2024.10938461 | BYO citer (Semantic Scholar) | missing: S2 status CLOSED, IEEE paywall; no arXiv found (arXiv API 429) |
+| Enabling Efficient Update on Rule-Based Compressed Graph | 10.1145/3786646 | BYO citer (Semantic Scholar) | missing: ACM DL returns 403 anti-bot page; S2 not open access |
+| DCSR: A Fast Data Structure with Leaf-Oriented Locks for Streaming Graph Processing | 10.48786/edbt.2026.29 | BYO citer (Semantic Scholar) | pending (EDBT open proceedings; mutable in-memory store, lower priority) |
+| A Comprehensive Survey on Dynamic Graph Processing: Storage and Analytics | 10.1109/TKDE.2026.3667713 | BYO citer (Semantic Scholar) | pending (IEEE, likely closed) |
+| Evaluating Hash Tables for Complex Graph Algorithms (SSCAD 2026) | 10.5753/sscad.2026.34993 | BYO citer (Semantic Scholar) | rejected: hash tables for community detection, not storage format |
+| Efficient discovery of arbitrary cycles in large-scale networks | 10.1007/s00778-026-00994-4 | BYO citer (Semantic Scholar) | rejected: algorithm, not format |
+| X-Wim: Massive Parallelization of Weighted Matching in Bipartite Graphs | 10.14778/3828612.3828621 | BYO citer (Semantic Scholar) | rejected: algorithm |
+| Scalable Graph Algorithms on Distributed UpDown Accelerators | 10.1109/HPEC67600.2025.11196373 | BYO citer (Semantic Scholar) | rejected: hardware, distributed |
+| Fine-Grained Parallel Graph Algorithms Can Be Both Fast and Scalable | arXiv:2507.00949 | BYO citer (Semantic Scholar) | rejected for r5: kernels area |
+| Parallel Contraction Hierarchies Can Be Efficient and Scalable | 10.1145/3721145.3725744 | BYO citer (Semantic Scholar) | rejected: algorithm |
+| MV-IVF: Multi-Vector Retrieval via Multi-Vector Clustering | arXiv:2611.09040 | BYO citer (Semantic Scholar) | rejected: off topic |
+| CommonGraph: Graph Analytics on Evolving Data | 10.1145/3575693.3575713 | BYO reference [9] (Crossref) | rejected: carded by r9-dynamic (afarin-2023-commongraph) |
+| VCSR: Mutable CSR Graph Format Using Vertex-Centric Packed Memory Array | 10.1109/CCGrid54584.2022.00016 | BYO reference [10] | pending (gapped CSR; Terrace/CPMA already cover the space cost) |
+| DGAP: Efficient Dynamic Graph Analysis on Persistent Memory | SC 2023 (no DOI in Crossref ref) | BYO reference [47] | pending (persistent mutable CSR; relevant to on-disk updates) |
+| A fast data structure for dynamic graphs based on hash-indexed adjacency blocks (DHB) | SEA 2022 | BYO reference [79] | pending |
+| Streaming sparse graphs using efficient dynamic sets (SSTGraph) | BigData 2021 | BYO reference [82] | pending |
+| Columnar Storage and List-based Processing for Graph Database Management Systems | 10.14778/3476249.3476297 | Kùzu reference [12]; Crossref search | pending (decision-relevant for (b) property columns) |
+| Kùzu: A Database Management System For "Beyond Relational" Workloads | 10.1145/3631504.3631514 | Crossref search for Kùzu | pending |
+| A+ Indexes: Tunable and Space-Efficient Adjacency Lists in GDBMSs | 10.1109/ICDE51399.2021.00130 | Kùzu reference [18]; Crossref search | pending |
+| LLAMA: Efficient graph analytics using large multiversioned arrays | ICDE 2015 | Aspen and BYO reference | pending (closest prior art to base + delta snapshots) |
+| GraphTango: A Hybrid Representation Format for Efficient Streaming Graph Updates and Analysis | arXiv:2212.11935 / 10.1007/s10766-024-00768-x | task list | accepted (ahmed-2022-graphtango) |
+| Revisiting the Design of In-Memory Dynamic Graph Storage | 10.1145/3709720 | task list | accepted (su-2025-revisiting) |
+| Sortledton: a Universal, Transactional Graph Data Structure | 10.14778/3514061.3514065 | task list | accepted (fuchs-2022-sortledton) |
+| LSMGraph: A High-Performance Dynamic Graph Storage System with Multi-Level CSR | 10.1145/3698818 | task list | accepted (yu-2024-lsmgraph) |
+| BLAKE3: one function, fast everywhere (spec) | github BLAKE3-team/BLAKE3-specs @ ac784c9 | task list | accepted (oconnor-2021-blake3) |
+| Bao verified streaming spec and crate | github oconnor663/bao @ 3466bb3 | task list | accepted (bao-2025) |
+| PMTiles v3 specification | github protomaps/PMTiles @ aec8fa1 | task list | accepted (pmtiles-2026) |
+| GraphTango journal version (IJPP 52(3) 2024) | 10.1007/s10766-024-00768-x | Semantic Scholar record | pending (not read; arXiv v1 carded) |
+| bao-tree crate (chunk groups, iroh) | crates.io bao-tree | BLAKE3 hazmat / Bao leads | pending |
+| Teseo and the Analysis of Structural Dynamic Graphs | PVLDB 14(6) 2021 | refs of su-2025, fuchs-2022 | pending |
+| Low-latency graph streaming using compressed purely-functional trees (Aspen) | PLDI 2019 | refs of su-2025 | pending |
+| LLAMA: Efficient graph analytics using large multiversioned arrays | ICDE 2015 | refs of yu-2024, fuchs-2022 | pending |
+| Spruce (vertex-grained edge blocks) | SIGMOD 2024, ref [74] of yu-2024 | refs of yu-2024 | pending |
+| Chucky / SlimDB level-locating filters | refs [30],[66] of yu-2024 | refs of yu-2024 | pending |
+| SAGA-Bench | ISPASS 2020 | refs of ahmed-2022 | rejected: benchmark of in-memory formats; no format content |
+| Sufficient conditions for sound tree and sequential hashing modes | ePrint 2009/210 | Bao spec | rejected: security theory, no format decision depends on it |
+| Citers of su-2025, yu-2024, fuchs-2022 (2025-2026) | - | citation chase | pending (OpenAlex budget spent; arXiv API and S2 returned 429) |

@@ -112,6 +112,48 @@ labelled.
 | G | local clone | competitors/Gorder @ 7ccdfe9 main.cpp, Graph.cpp, UnitHeap.cpp | 1 | 1 | tie-breaking, RNG, RCM pre-pass |
 | G | backward references | reference lists of the four papers | ~160 | 3 | queued pending; hardware-cache and distributed-partitioning refs left out |
 
+## Second wave, bundle I: containers and graph stores (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| reader | tool | terms, filters | hits | kept | why |
+| I | crossref works/<doi> | 10.14778/3626292.3626298, 10.1145/3749163, 10.14778/3749646.3749672 | 3 | 3 | bibliographic records of assigned papers |
+| I | arXiv API id_list | 2504.15247 | 0 (HTTP 429, 4 attempts spaced over ~10 min) | 0 | Lance record; pending |
+| I | Semantic Scholar paper | arXiv:2504.15247 fields=title,year,venue,externalIds,authors | 0 (HTTP 429, 3 attempts) | 0 | Lance record; pending |
+| I | Semantic Scholar citations | arXiv:2504.15247/citations limit=100 | 16 | 0 | forward chase of Lance; all application users, none decision-relevant |
+| I | Lance reference list (PDF) | refs [1]-[33] read in full | 33 | 0 | backward chase; queued 13, none carded (already carded or off topic) |
+| I | Semantic Scholar search | "silent data corruption file format", year 2015-2026 | 0 (HTTP 429) | 0 | failure query; pending |
+| I | arXiv API search | abs:"silent data corruption" AND (storage OR file OR checksum) | 0 (HTTP 429) | 0 | failure query; pending |
+| I | crossref works?query.bibliographic | "parquet file format bugs corruption", from 2018 | 20 | 0 | failure query; no format-bug study found |
+| I | crossref works?query.bibliographic | "silent data corruption storage checksum", from 2015 | 20 | 0 | mostly CPU/HPC SDC; queued 2 |
+| I | crossref works?query.bibliographic | "analysis of data corruption in the storage stack checksum" | 15 | 1 | Bairavasundaram TOS 2008; open FAST '08 copy from usenix.org; carded |
+| I | crossref works?query.bibliographic | "silent data corruptions at scale fleet CPU", from 2020 | 10 | 0 | queued SOSP 2023 and CACM 2026 as pending |
+| I | crossref works/<doi> | 10.1145/1416944.1416947 | 1 | 1 | record for bairavasundaram-2008-corruption |
+| I | Crossref | works/10.1145/3589263, works/10.14778/3598581.3598587, works/10.14778/3749646.3749718 (records) | 3 | 3 | bibliographic records |
+| I | Semantic Scholar citations | DOI:10.1145/3589263 (BtrBlocks), fields title,year,venue,externalIds, limit 200; 2026-11-30 | 92 | 1 carded, 11 queued pending | one-hop forward chase from BtrBlocks; most citers are float/time-series or GPU |
+| I | git clone --depth 1 | github.com/vortex-data/vortex, github.com/facebookincubator/nimble | 2 | 2 | code cards |
+| I | git ls-remote + raw LICENSE | maxi-k/btrblocks, cwida/FastLanes, spiraldb/fastlanes | 3 | 3 | commit and licence for code fields (GitHub API rate-limited) |
+| I | Crossref works | DOIs of BYO, Terrace, PaC-trees, Aspen, CPMA (records) | 5 | 5 | bibliographic records for cards |
+| I | Crossref works | BYO reference list, filter year >= 2022 | 10 | 1 | one-hop references; CPMA carded |
+| I | Semantic Scholar | DOI:10.14778/3665844.3665859/citations, limit 100 | 12 | 0 carded (2 closed) | one-hop citers |
+| I | Semantic Scholar | DOI:10.1145/3786646 and DOI:10.1109/HPEC62836.2024.10938461, openAccessPdf | 2 | 0 | both closed |
+| I | ACM DL | pdf 10.1145/3786646 | 0 | 0 | 403 anti-bot page; stopped |
+| I | arXiv abs page | 2305.05055 | 1 | 1 | CPMA open copy downloaded |
+| I | arXiv API | id_list 1904.08380,2204.06077; title searches "Rule-Based Compressed Graph", "Batch-Parallel Compressed Sparse Row" | 0 | 0 | HTTP 429; not retried in a loop |
+| I | Semantic Scholar search | "Kuzu Graph Database Management System" (4 tries over ~1 min) | 0 | 0 | HTTP 429 each time |
+| I | Crossref query.bibliographic | "Kùzu Graph Database Management System Feng Jin Salihoglu" | 5 | 0 | CIDR paper has no DOI; found Kùzu storage leads |
+| I | Crossref query.bibliographic | "Low-latency graph streaming using compressed purely-functional trees" | 3 | 1 | Aspen DOI |
+| I | Crossref works/DOI | 10.14778/3514061.3514065 | 1 | 1 | record for fuchs-2022-sortledton |
+| I | Crossref works/DOI | 10.1145/3698818 | 1 | 1 | record for yu-2024-lsmgraph |
+| I | Crossref works?query.bibliographic | "Revisiting the Design of In-Memory Dynamic Graph Storage", rows=3 | 3 | 1 | found DOI 10.1145/3709720 for su-2025 |
+| I | Crossref works/DOI | 10.1145/3709720 | 1 | 1 | record for su-2025-revisiting |
+| I | arXiv API | id_list=2212.11935,2502.10959,2411.06392 | 0 (HTTP 429) | 0 | rate-limited; not retried in a loop |
+| I | Semantic Scholar paper | arXiv:2212.11935 | 1 | 1 | found journal DOI 10.1007/s10766-024-00768-x |
+| I | Crossref works/DOI | 10.1007/s10766-024-00768-x | 1 | 1 | record for ahmed-2022-graphtango |
+| I | Semantic Scholar search | "BLAKE3 one function fast everywhere", limit=3 | 0 (HTTP 429, twice) | 0 | no record; bib from PDF title page; pending |
+| I | git clone --depth 1 | BLAKE3-team/BLAKE3-specs, oconnor663/bao, BLAKE3-team/BLAKE3 | 3 | 3 | spec PDF, Bao spec, crate features and hazmat |
+| I | DataCite API | dois/10.48550/arxiv.2504.15247 (Lance record; arXiv API 429) | 1 | 1 | record for pace-2025-lance |
+
 ## Pass 2: citation graph
 
 Pending. One run started on 2026-11-30 (`citegraph/seeds.txt`, 28 seeds, `--hops 2`, keywords on compression, ordering, CSR, ingest, residency) hit OpenAlex HTTP 429 repeatedly (the keyless budget is shared by all areas) and was stopped by PID before it wrote output. The coordinator runs the graph passes once a key is in place. One-hop chasing by the readers (OpenAlex, Crossref, Semantic Scholar) is logged above.
