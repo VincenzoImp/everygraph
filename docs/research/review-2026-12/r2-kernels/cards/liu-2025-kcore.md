@@ -24,7 +24,7 @@ cited_by: [jiang-2026-toggletree]
 
 **Limits.** In RAM, random access each subround; orkut needs 5,667 subrounds (a streamed peel would need thousands of passes). Memory from the code: 14 bucket hash bags + 1, each ≥ 2n u32 slots, ≥ 120 B per node plus about 22 B (inference).
 
-**Takeaways for Everygraph.** On orkut our gap is not in VGC or sampling (their Table 3); look at frontier and bucket structures (jiang-2026-toggletree). Their memory is far above our O(n) budget spirit; our implementation's 1.04 GiB anon peak vs PKC's 2.40 on orkut (exploratory) shows the difference.
+**Takeaways for Everygraph.** On orkut our gap is not in VGC or sampling (their Table 3); look at frontier and bucket structures (jiang-2026-toggletree). Their memory is far above our O(n) budget spirit; our implementation's 1.04 GiB anon peak vs Parallel-KCore's 2.40 on orkut (exploratory) shows the difference.
 
 **Safe claims and do-not-claim.** Safe: "after Liu et al. SIGMOD'25." Do not say we use their code; do not quote the 315× (vs ParK on a dense graph).
 

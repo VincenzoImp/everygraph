@@ -208,3 +208,16 @@ OpenAlex keyless budget and was stopped by PID; no output was kept. The pass is 
   (J. Algorithms 2003), both read in full and copied to /home/tux/graphlab/papers/r2-kernels/.
   ParK confirms T6; the journal corrects the Δ-stepping card (light/heavy split not
   measured by its authors) and adds two P7 arms.
+
+## Late papers, second round (2026-11-30, branch `research/late-papers-c`)
+
+- /home/tux/graphlab/papers/owner-downloads: 13 PDFs read in full and copied to
+  /home/tux/graphlab/papers/r2-kernels/ (sha256 in each card): FastCC, RRB, PKC, GoGraph
+  (TKDE), Graptor, software-defined float formats, the IPDPS'24 side-cache paper,
+  Fast-SCC, BFSBlitz, Hyb-Stepping, QPID, the deterministic work–depth SCC and McSherry
+  2005. All were the expected papers; none was a duplicate.
+- Crossref `works/{doi}/transform/application/x-bibtex` for the 8 new cards (one call
+  each). The 5 upgraded cards already had records.
+- FastCC's headline checked against its Table 3 by recomputation (per-graph mean of the
+  12 baselines' times over FastCC's: TW 56.1×, UK 10.5×, K27 55.4×; best baseline
+  1.28–3.06× on real graphs). Result in jia-2026-fastcc and T18.

@@ -75,8 +75,8 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 | Memory | Ours 0.96 GiB anon on orkut vs GAP 1.84, ConnectIt 1.06 (exploratory). Friendster ours 15.16 GiB anon, ConnectIt 15.97 (exploratory, lab README). |
 | Out of core | Ours streamed: 1.010 s vs 0.479 s in RAM on Friendster (X: two passes, `sample: true` is always passed; engine.txt Q1). |
 | Determinism | Labels = smallest node in ours. Afforest's Theorem 1 (link correct for any edge order and any partition into subsets) and its invariant π(x) ≤ x make the minimum-id label canonical for any schedule, chunking or streaming order (sutton-2018-afforest; inference from its lemmas). |
-| Distance and why | 1.43× GAP on orkut, level with ConnectIt. Unknown on large graphs. No 2023–2026 CPU work verifiably beats ConnectIt (FastCC claims 10.6–55.5×, closed and implausible as stated). |
-| Cheapest experiment | Official twitter-sym and Friendster rows of GAP and ConnectIt (P5); streamed WCC with `sample: false` (one pass). |
+| Distance and why | 1.43× GAP on orkut, level with ConnectIt. Unknown on large graphs. FastCC (TACO'26, read in full) beats GAP's Afforest by 1.28–3.06× on real power-law graphs at 64 cores with HBM and 1.3–3.5× at 96 cores on DDR5 (Tables 3, 5); its 10.6–55.5× headline is a mean over 12 baselines, most non-sampling (jia-2026-fastcc, T18). |
+| Cheapest experiment | Official twitter-sym and Friendster rows of GAP and ConnectIt (P5); a FastCC-style lab arm (P9); streamed WCC with `sample: false` (one pass). |
 
 ## SCC
 
@@ -96,10 +96,10 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 |---|---|
 | Best algorithm | Liu, Dong, Gu, Sun (SIGMOD'25): online peeling with an active set, sampled hub degrees, VGC, hierarchical buckets. **New (preprint, 2026-11-25): the same algorithm with Toggle Tree sets** (hierarchical bitmaps for the active set and frontiers): orkut 0.265 s vs Liu/PASGAL 0.435, Friendster 2.67 vs 3.14, about 2.0× geomean, 192 hyper-threads (jiang-2026-toggletree Table 4). Streamed: the h-index / locality iteration (SemiCore*, 8 B per node; Twitter 62 passes; wen-2016-semicore, khaouid-2015-kcore-pc, montresor-2013-distkcore). |
 | Best implementation | R, orkut: Parallel-KCore 0.455 s, **ours 0.572 (1.26×)**, NetworKit 0.584, GBBS Julienne 0.860. Large graphs, ours (C, raw, best of 5): Friendster 9.60 s, twitter-sym 9.03 s at 16 threads; Liu reports Friendster 3.68 s and Twitter 2.72 s on 192 HT (scale check). |
-| Memory | Parallel-KCore's code: ≥ 120 B per node of hash bags (inference, liu-2025-kcore); Toggle Tree: about 1 bit per node per set. Ours 1.04 GiB anon orkut, PKC 2.40, GBBS 1.16; Friendster ours 16.11, PKC 37.31 (exploratory). |
+| Memory | Parallel-KCore's code: ≥ 120 B per node of hash bags (inference, liu-2025-kcore); Toggle Tree: about 1 bit per node per set. Ours 1.04 GiB anon orkut, Parallel-KCore 2.40, GBBS 1.16; Friendster ours 16.11, Parallel-KCore 37.31 (exploratory). |
 | Out of core | Ours: semi-external with random reads; orkut's 5,667 peeling subrounds make a streamed peel impractical. The h-index iteration streams with O(n) state and gives the same unique answer (primitives § 3). |
 | Determinism | Core numbers unique. |
-| Distance and why | 1.26× PKC on orkut. Liu's Table 3 shows sampling and VGC change orkut by at most about 10%, so the gap is in the set and bucket structures, which Toggle Tree targets (inference). Large graphs unknown here; twitter-sym barely scales from 8 to 16 threads (9.71 → 9.03 s, C), which points at hub contention or round count (sota-2026-11 G1). |
+| Distance and why | 1.26× Parallel-KCore on orkut. Liu's Table 3 shows sampling and VGC change orkut by at most about 10%, so the gap is in the set and bucket structures, which Toggle Tree targets (inference). Large graphs unknown here; twitter-sym barely scales from 8 to 16 threads (9.71 → 9.03 s, C), which points at hub contention or round count (sota-2026-11 G1). |
 | Cheapest experiment | Official Parallel-KCore and Toggle Tree (MIT) rows on orkut, twitter-sym and Friendster (P5); then a hierarchical-bitmap active set in a lab copy of `kcore.rs` (P6); for the streamed regime, SemiCore* pass counts (P8). |
 
 ## Triangles (not built; #51)
