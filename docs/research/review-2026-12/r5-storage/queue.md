@@ -108,11 +108,11 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | SlashBurn | TKDE 2014 | seed | accepted (bundle G) |
 | Cagra | arXiv 1608.01362 | handoff | accepted (bundle G) |
 | GoGraph; GraphBrew | arXiv 2407.14544; code | earlier report | accepted (bundle G) |
-| csveee | PVLDB 19 | earlier report | pending (H) |
-| simdjson; ParPaRaw; speculative CSV; Instant Loading | VLDB J. 2019; PVLDB 13; SIGMOD 2019; PVLDB 6 | earlier report | pending (H) |
-| PIGO; GVEL; Ringo | IPDPSW 2021; arXiv 2311.14650; SIGMOD 2015 | earlier report | pending (H) |
-| IPS4o; DovetailSort; parallel semisort | TOPC 2022; PPoPP 2024; SPAA 2023 | earlier report | pending (H) |
-| PtrHash; PHast; PHastR; MPHF survey; PTHash-HEM | SEA 2025; arXiv 2504.17918; 2610.17833; 2506.06536; TKDE | earlier report, issue m2-07 | pending (H) |
+| csveee | PVLDB 19 | earlier report | accepted (bundle H) |
+| simdjson; ParPaRaw; speculative CSV; Instant Loading | VLDB J. 2019; PVLDB 13; SIGMOD 2019; PVLDB 6 | earlier report | accepted (bundle H) |
+| PIGO; GVEL; Ringo | IPDPSW 2021; arXiv 2311.14650; SIGMOD 2015 | earlier report | accepted (bundle H) |
+| IPS4o; DovetailSort; parallel semisort | TOPC 2022; PPoPP 2024; SPAA 2023 | earlier report | accepted (bundle H) |
+| PtrHash; PHast; PHastR; MPHF survey; PTHash-HEM | SEA 2025; arXiv 2504.17918; 2610.17833; 2506.06536; TKDE | earlier report, issue m2-07 | accepted (bundle H) |
 | Lance encodings; columnar evaluation; F3; AnyBlox; BtrBlocks; FastLanes | arXiv 2504.15247; PVLDB 2024; SIGMOD 2025; PVLDB 18; SIGMOD 2023; PVLDB 16 | earlier report, issue m2-01, m2-10 | accepted (bundle I) |
 | Vortex; Nimble | docs, code | earlier report | accepted (bundle I) |
 | Kùzu | CIDR 2023 | earlier report | accepted (bundle I) |
@@ -140,7 +140,7 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | UWaterloo thesis 2026, locality for storage hierarchies of graph databases | uwspace | chase | pending (download returned HTML) |
 | Hauck, High-performance graph processing, Heidelberg 2026 | archiv.ub.uni-heidelberg.de/volltextserver/38128 | chase | pending |
 | Merkel et al., reordering for GNN training | arXiv 2409.11129 | chase | rejected: GNN training, outside scope |
-| GVEL, Euro-Par 2024 Workshops version | 10.1007/978-3-031-90200-0_22 | chase | pending (H) |
+| GVEL, Euro-Par 2024 Workshops version | 10.1007/978-3-031-90200-0_22 | chase | accepted (bundle H) |
 | Sahu, arXiv 2502.13862 | arXiv 2502.13862 | search | rejected: abstract gives no load rates; revisit with H |
 | Then et al., parallel graph loading | 10.1145/2960414.2960418 | chase | missing |
 | WebGraph: the next generation (Rust load rates) | WWW'24 | chase (reader D) | pending (F) |
@@ -392,3 +392,105 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | SAGA-Bench | ISPASS 2020 | refs of ahmed-2022 | rejected: benchmark of in-memory formats; no format content |
 | Sufficient conditions for sound tree and sequential hashing modes | ePrint 2009/210 | Bao spec | rejected: security theory, no format decision depends on it |
 | Citers of su-2025, yu-2024, fuchs-2022 (2025-2026) | - | citation chase | pending (OpenAlex budget spent; arXiv API and S2 returned 429) |
+
+### Leads from bundle H (ingest, ids, parsing)
+
+| Title | Id or DOI | Found via | Decision |
+|---|---|---|---|
+| One Pass to Parse Them All: Fused Parallel CSV Processing | 10.14778/3836663.3836710 | assigned | accepted (ellmann-2026-csveee) |
+| Parsing gigabytes of JSON per second | 10.1007/s00778-019-00578-5 | assigned | accepted (langdale-2019-simdjson) |
+| ParPaRaw: Massively Parallel Parsing of Delimiter-Separated Raw Data | 10.14778/3377369.3377372 | assigned | accepted (stehle-2020-parparaw) |
+| Speculative Distributed CSV Data Parsing for Big Data Analytics | 10.1145/3299869.3319898 | assigned | accepted (ge-2019-speculativecsv) |
+| Instant loading for main memory databases | 10.14778/2556549.2556555 | assigned | accepted (muehlbauer-2013-instantloading) |
+| Number parsing at a gigabyte per second (Lemire) | SPE 2021 | simdjson lineage | pending (medium: float weight columns in m2-05) |
+| Data-parallel finite-state machines (Mytkowicz et al.) | ASPLOS 2014 | simdjson ref [22] | pending (medium: CPU enumerative FSM, exact chunk state) |
+| Are you sure you want to use mmap in your DBMS? (Crotty, Leis, Pavlo) | CIDR 2022 | csveee ref [1] | pending (medium: ByteSource mmap vs read at many threads) |
+| DBMS data loading: an analysis on modern hardware (Dziedzic et al.) | ADMS 2016 | ParPaRaw ref [14] | pending (medium: loading is CPU-bound) |
+| ParaText (two-pass parallel CSV, code) | github wiseio/paratext | Ge §3.2 | pending (medium: reference two-pass implementation) |
+| DuckDB CSV reader speculation (source) | duckdb/duckdb | csveee §3.1 fn 4 | pending (medium: schema-oracle speculation in practice) |
+| Fast CSV loading using GPUs and RDMA (Kumaigorodski et al.) | BTW 2021 | csveee ref [5] | pending (low: GPU) |
+| Wrangling messy CSV files (van den Burg et al.) | DMKD 33(6) 2019 | csveee ref [18] | pending (low: dialect detection for m2-05) |
+| Multi-hypothesis CSV parsing (Döhmen et al.) | SSDBM 2017 | csveee ref [3] | pending (low: dialect detection) |
+| Validating UTF-8 in less than one instruction per byte (Keiser, Lemire) | SPE 2021 | simdjson lineage | pending (low) |
+| Mison: a fast JSON parser for data analytics | PVLDB 10(10) 2017 | simdjson/Ge refs | pending (low) |
+| Sparser (Palkar et al.) | PVLDB 11(11) 2018 | simdjson/Ge refs | pending (low) |
+| simd-json (Rust port) | crates.io simd-json 0.19.0 | crates.io | rejected: JSON only; noted in langdale-2019-simdjson |
+| PIGO: A Parallel Graph Input/Output Library | 10.1109/IPDPSW52791.2021.00050 | assigned (bundle H) | accepted (gabert-2021-pigo) |
+| GVEL: Fast Graph Loading in Edgelist and CSR Formats | 10.1007/978-3-031-90200-0_22 / arXiv:2311.14650 | assigned (bundle H) | accepted (sahu-2025-gvel) |
+| Ringo: Interactive Graph Analytics on Big-Memory Machines | 10.1145/2723372.2735369 | assigned (bundle H) | accepted (perez-2015-ringo) |
+| GVEL, published Euro-Par 2024 W chapter (Sahu, Kothapalli) | 10.1007/978-3-031-90200-0_22 | Crossref search | pending (low: check differences from arXiv v5 read) |
+| Citers of PIGO (Crossref count 2) and GVEL | 10.1109/IPDPSW52791.2021.00050 | Crossref | pending (medium: S2 returned 429; look for 2022-2026 parallel text-to-CSR loaders) |
+| GVE-Leiden (Sahu), mislabelled in graphbrew-2026 card as the GVEL PDF | arXiv:2312.13936 (not verified) | graphbrew-2026 card | pending (low: fix the card's pointer) |
+| SNAP TTable::LoadSSPar parallel TSV loader | snap-core/table.cpp:507 | SNAP code | pending (low: only if a SNAP text-rate is needed) |
+| Engineering In-place (Shared-memory) Sorting Algorithms (IPS4o/IPS2Ra) | 10.1145/3505286 | assigned | accepted (axtmann-2022-ips4o) |
+| Parallel Integer Sort: Theory and Practice (DovetailSort) | 10.1145/3627535.3638483 | assigned | accepted (dong-2024-dovetailsort) |
+| High-Performance and Flexible Parallel Algorithms for Semisort and Related Problems | 10.1145/3558481.3591071 | assigned | accepted (dong-2023-semisort) |
+| A Top-Down Parallel Semisort | 10.1145/2755573.2755597 | assigned | accepted (gu-2015-semisort) |
+| Theoretically-Efficient and Practical Parallel In-Place Radix Sorting (RegionsSort), Obeya et al., SPAA 2019 | search by title | IPS4o ref [57]; DTSort ref [45]; voracious README | pending, medium: basis of voracious' multithread sort (only pure-Rust parallel radix found) |
+| ipnsort / driftsort write-ups (Bergdoll, Peters), sort-research-rs | https://github.com/Voultapher/sort-research-rs | Rust core source comment (core/src/slice/sort/unstable/mod.rs:15) | pending, medium: Rust std sort_unstable is ipnsort, not pdqsort; baseline for the m2-08 radix A/B |
+| ParlayLib (Blelloch, Anderson, Dhulipala), SPAA 2020 | search by title | DTSort ref [10]; semisort ref [13] | pending, low: PLIS is the stable integer-sort baseline |
+| Low depth cache-oblivious algorithms (Blelloch, Gibbons, Simhadri), SPAA 2010 | 10.1145/1810479.1810519 | semisort ref [18]; IPS4o ref [11] | pending, low: origin of blocked distributing = our scatter table |
+| Efficient sorting, duplicate removal, grouping, and aggregation (Do, Graefe, Naughton), TODS 2023 | search by title | semisort ref [35] | pending, medium: sort+dedup+group-by under memory limits |
+| A comprehensive study of main-memory partitioning (Polychroniou, Ross), SIGMOD 2014 | search by title | IPS4o ref [61]; DTSort ref [46] | pending, low: partitioning and non-temporal writes |
+| Parallel In-Place Algorithms: Theory and Practice (Gu, Obeya, Shun), APOCS 2021 | search by title | DTSort ref [31] | pending, low: in-place parallel primitives under a memory budget |
+| Citers of DovetailSort (Crossref count 9) | 10.1145/3627535.3638483 | Crossref | pending, low: not chased |
+| PtrHash: Minimal Perfect Hashing at RAM Throughput | 10.4230/LIPIcs.SEA.2025.21 | assigned (H4) | accepted (grootkoerkamp-2025-ptrhash) |
+| PHast – Perfect Hashing made fast | 10.1137/1.9781611978957.1 | assigned (H4) | accepted (beling-2026-phast) |
+| PHastR: Faster Minimal Perfect Hashing with Rotated Layouts | arXiv:2610.17833 | assigned (H4) | accepted (vigna-2026-phastr) |
+| ε-cost sharding: scaling hypergraph-based static functions and filters to trillions of keys (Vigna) | arXiv:2503.18397 | PtrHash ref 39, eq. 4 | pending (high: part sizing vs oversubscription for fixed-slot parts) |
+| Accelerating MPHF construction using GPU parallelization (Hermann, MSc thesis) | 10.5445/IR/1000164413 | PtrHash ref 18 | pending (medium: 8-bit pilots + cuckoo eviction, analysis §5) |
+| PHOBIC: perfect hashing with optimized bucket sizes and interleaved coding | 10.4230/LIPIcs.ESA.2024.69 | PtrHash ref 19, PHast ref 37 | pending (medium: optimal bucket function behind our cubic γ) |
+| Non-minimal k-perfect hashing: tight lower bounds and fast static hash tables (Groot Koerkamp et al.) | ESA 2026, LIPIcs 388, 20:1–20:23 | PHastR ref 18; local PDF 2026-grootkoerkamp-nonminimal-kperfect | pending (medium) |
+| Fast succinct retrieval and approximate membership using ribbon (Dillinger et al.) | 10.4230/LIPIcs.SEA.2022.4 | PHast ref 13 | pending (low: origin of bumping) |
+| Fast scalable construction of ([compressed] static \| minimal perfect hash) functions (Genuzio, Ottaviano, Vigna) | Information and Computation 273:104517 (2020) | PHastR ref 15 | pending (medium: offline bucketing by fixed-point multiply) |
+| phastr-bench (Vigna) | https://github.com/vigna/phastr-bench | PHastR §5 | pending (medium: exact PtrHash settings used in PHastR tables) |
+| Combined search and encoding for seeds (Consensus-RecSplit) | 10.4230/LIPIcs.ESA.2025.109 | PHast ref 30, PHastR ref 26 | pending (low for Everygraph) |
+| Modern Minimal Perfect Hashing: A Survey | 10.1145/3797036 | bundle H | accepted (lehmann-2026-mphfsurvey) |
+| Parallel and External-Memory Construction of MPHFs With PTHash | 10.1109/TKDE.2023.3303341 | bundle H | accepted (pibiri-2024-pthashem) |
+| PaCHash: Packed and Compressed Hash Tables | 10.1137/1.9781611977561.CH14 | survey ref [107] | pending (medium: few external accesses; bears on the [key, id] slot layout of m2-07) |
+| Fast and Space-Efficient Perfect Hashing (Lehmann thesis; FiPS) | 10.5445/IR/1000176432 | survey ref [112] | pending (low: sorting-based cache-friendly build) |
+| PHOBIC: Perfect Hashing With Optimized Bucket Sizes and Interleaved Coding | 10.4230/LIPICS.ESA.2024.69 | survey ref [95] | pending (low: PDF already local, 2024-hermann-phobic; small partitions) |
+| Is Perfect Hashing Practical for OLAP Systems? (Gaffney, Patel, CIDR 2024) | CIDR 2024, no DOI | survey ref [76] | pending (medium: MPHF inside a database engine, join/aggregate use) |
+| Practical perfect hashing in nearly optimal space (Botelho, Pagh, Ziviani) | 10.1016/J.IS.2012.06.002 | PTHash-EM ref [16] | pending (low: origin of HEM and partition-cost figures) |
+| External perfect hashing for very large key sets (Botelho, Ziviani) | 10.1145/1321440.1321532 | survey ref [28] | pending (low: early external-memory MPHF) |
+| Brief Announcement: Parallel Construction of Bumped Ribbon Retrieval | arXiv 2411.12365 | survey ref [7] | pending (low: parallel retrieval structure) |
+| Fast Scalable Construction of ([Compressed] Static, Minimal Perfect Hash) Functions (GOV, Inf. Comput. 2020) | PTHash-EM ref [26] | PTHash-EM | pending (low: external, parallel static functions, Sux4J) |
+| Citers of 10.1145/3797036 and 10.1109/TKDE.2023.3303341 | Crossref counts 4 and 13 | Crossref | pending (not chased; OpenAlex budget spent) |
+| To sort or to hash? Revisiting k-mer counting (Levallois, Patro, Peterlongo, Pibiri; Tuna) | doi:10.64898/2026.11.23.768625 (bioRxiv 2026) | S2 search "k-mer counting external memory parallel disk" | pending high: cost model for sort vs hash dedup (sort wins only if keys mostly unique and tables exceed cache); minimizer partitions sized to fit cache, spills to disk only when memory is short; 614 GB reads counted in 4 GB RAM + 0.7 TB temp disk; 1.8x over KMC3 at equal 8 GB budget. Direct design input for budgeted dedup/id mapping (m2-07, m2-25). MIT code, C++ (check). |
+| Fast(er) and Scalable Parallel External-Memory Construction of Colored Compacted de Bruijn Graphs with Cuttlefish 3 (Khan, Dhulipala, Pandey, Patro) | doi:10.1101/2025.02.02.636161 (bioRxiv 2025) | S2 search "de Bruijn graph construction compacted parallel" | pending high: parallel external-memory graph build with a deterministic parallel list-ranking merge; 3.3-4.1x over GGCAT at comparable memory. Shows budgeted + deterministic graph construction at billions of keys. C++17. |
+| Extremely fast construction and querying of compacted and colored de Bruijn graphs with GGCAT (Cracco, Tomescu) | doi:10.1101/gr.277615.122 (Genome Research 2023) | S2 search "de Bruijn graph construction compacted parallel" | pending medium: pure Rust (github algbio/ggcat, not on crates.io), minimizer-bucketed disk-spilling k-mer dedup fused with graph build; 3-21x over Cuttlefish 2. Reference Rust code for bucketed spill pipelines. |
+| BIKE: A Binary K-Mer Exact Counter With Alphabet-Independent Memory and Deterministic Parallelism (de Oliveira, Fernandes) | doi:10.1109/TCBBIO.2026.3723002 (IEEE TCBB 2026) | S2 search "k-mer counting external memory parallel disk" | pending medium: title claims deterministic parallel exact counting with bounded memory; no abstract in Crossref; check what "deterministic" covers (output order vs counts). |
+| Sparse and skew hashing of k-mers (SSHash, Pibiri) | doi:10.1093/bioinformatics/btac245 (2022) | PtrHash references (S2) | pending medium: MPHF-indexed dictionary over billions of keys with minimizer buckets; pure-Rust port crate sshash 0.8.2 (COMBINE-lab/sshash-rs). Pattern for key->id dictionary on top of an MPHF. |
+| Optimizing sparse and skew hashing: faster k-mer dictionaries (Pibiri, Patro) | doi:10.64898/2026.01.21.700884 (bioRxiv 2026; journal doi:10.1093/bioinformatics/btag264) | PtrHash citations (S2) | pending medium: SSHash v2, built on PtrHash-era MPHF; faster lookup with fewer cache misses; build time vs SBWT/FMSI. Read with SSHash. |
+| Fingerprinting-based Minimal Perfect Hashing Revisited (FMPH/FMPHGO, Beling) | doi:10.1145/3596453 (JEA 2023) | PtrHash references (S2) | pending medium: pure Rust (crate ph 0.11.0, bsuccinct-rs); fast multithreaded build, low build memory; a Rust alternative to ptr_hash for the id dictionary. Not in papers/ingest-query. |
+| epsilon-Cost Sharding: Scaling Hypergraph-Based Static Functions and Filters to Trillions of Keys (Vigna et al.) | arxiv:2503.18397 | PtrHash references and citations (S2) | pending medium: sharding for static functions at trillion-key scale, low per-key memory at build; relevant to building id maps under a memory budget; Rust (sux crate, local sux-0.15.4). |
+| Locality-preserving minimal perfect hashing of k-mers (LPHash, Pibiri, Shibuya, Limasset) | arxiv:2210.13097 | S2 search "minimal perfect hash k-mer dictionary"; arXiv abs:"k-mer" AND abs:"minimal perfect hash" | pending low: MPHF exploiting key overlap; idea of locality-aware ids, but k-mer overlap has no analogue in graph vertex ids. |
+| Engineering Minimal k-Perfect Hash Functions (Hermann et al.) | arxiv:2504.20001 | PtrHash citations (S2) | pending low: k-perfect variant; only relevant if buckets of ids are wanted. |
+| RSHash: a fast and space-efficient hash table for k-mers (Schulte-Mattler, Reinert) | doi:10.1093/bioinformatics/btag440 (2026) | S2 search "minimal perfect hash k-mer dictionary" | pending low: rank/select instead of MPHF for k-mer dictionary, 40% faster than SSHash; k-mer specific. |
+| Bifrost: highly parallel construction and indexing of colored and compacted de Bruijn graphs | doi:10.1186/s13059-020-02135-8 (2020) | S2 search de Bruijn | pending low: in-memory parallel build, superseded by GGCAT/Cuttlefish 3. |
+| Cuttlefish (2): fast, parallel and low-memory compaction of de Bruijn graphs | doi:10.1093/bioinformatics/btab309 (2021) | S2 search de Bruijn | pending low: uses an MPHF (BBHash) over all distinct k-mers as the node table; superseded by Cuttlefish 3; read only if Cuttlefish 3 points to it for the MPHF-as-vertex-table design. |
+| Streaming with a Touch of DOM: a Lightweight Structural Index for JSON Queries | doi:10.1145/3789237.3809120 (DaMoN 2026) | PtrHash citations (S2) | pending low: SIMD structural index for JSON text; text parsing side, only if JSON input format matters. |
+| OnPair: Short Strings Compression for Fast Random Access | arxiv:2508.02280 | PtrHash citations (S2) | pending low: compressed string store with random access; possible for storing external string ids (ADR 0008 reverse map). |
+| An Asynchronous Distributed-Memory Parallel Algorithm for k-Mer Counting | arxiv:2505.04431 | S2 search k-mer counting | rejected: distributed memory (MPI), out of single-machine scope. |
+| Optimizing High Performance Distributed Memory Parallel Hash Tables for DNA k-mer Counting | doi:10.1109/SC.2018.00014 | S2 search k-mer counting | rejected: distributed memory. |
+| Distributed-Memory k-mer Counting on GPUs; TopKmer; Kmerind; Quill | doi:10.1109/IPDPS49936.2021.00061; doi:10.1007/978-3-031-21395-3_9; doi:10.1109/TCBB.2017.2760829; doi:10.1145/3543377.3543389 | S2 search k-mer counting | rejected: distributed or GPU; not single-machine CPU. |
+| A benchmark study of k-mer counting methods for high-throughput sequencing | doi:10.1093/gigascience/giy125 (2018) | S2 search k-mer counting | rejected: tool benchmark, superseded by Tuna paper comparisons. |
+| FPGA / quantum / mobile power k-mer items, KCOSS, ntStat, k-mer fingerprints for ML | various (S2 search q1, q4) | S2 searches | rejected: hardware-specific or genomics-specific, no transfer. |
+| Compact and evenly distributed k-mer binning for genomic sequences | doi:10.1093/bioinformatics/btab156 | S2 search k-mer counting | rejected: minimizer balance for DNA; graph keys have no overlap structure. |
+| MBG, Cdbgtricks, KSNP, PANDA, HaVec, GPU/heterogeneous dBG builders, pangenome FM-index, dBG benchmarking | various (S2 search q2) | S2 search de Bruijn | rejected: assembly- or genomics-specific, or superseded by GGCAT/Cuttlefish 3. |
+| Fulgor; Space-efficient computation of k-mer dictionaries for large k; MPHF for canonical k-mers; Set-Min sketch; memory-bound k-mer selection; Spectral BWT k-mer dictionaries | doi:10.1186/s13015-024-00251-9 etc. (S2 search q4) | S2 search MPHF k-mer | rejected: k-mer/color-specific indexes; the MPHF part is covered by SSHash rows. |
+| ShockHash (Algorithmica 2023 journal version) | arxiv:2310.14959 | S2 search MPHF k-mer | rejected: journal version of a paper already in the review. |
+| Constructing Minimal Perfect Hash Functions Using SAT Technology | arxiv:1911.10099 | S2 search MPHF k-mer | rejected: tiny key sets only. |
+| Hash functions in nucleotide sequence analysis; Construction of distinct k-mer color sets via set fingerprinting | doi:10.1101/gr.281453.125; doi:10.64898/2026.02.16.706153 | PtrHash citations (S2) | rejected: genomics survey / color sets; no ingest transfer. |
+| SPIDER (two-server PIR); Silent Threshold Encryption; MPHF-based private set intersection; Technical Report Column | 2605.21857; S2 ffdf22ac...; doi:10.3390/app162110826; doi:10.1145/3744715.3744718 | PtrHash citations (S2), S2 search | rejected: cryptography / column, off topic. |
+| PIGO citers: Algorithms and Data Structures for Hyperedge Queries; PGAbB; MG-GCN (ICPP 2022 and arXiv) | doi:10.1145/3568421; arxiv:2209.04541; doi:10.1145/3545008.3545082 | PIGO citations (S2) | rejected: use PIGO as a loader only (hypergraph queries, block processing, GNN training); no ingest method. |
+| PIGO references (Ligra, Galois, GAP, LAGraph, SuiteSparse, network repository, RAID, ext4, MQSim, OpenExpress, Graph Challenge, graph DB taxonomy) | Crossref reference list of doi:10.1109/IPDPSW52791.2021.00050 | PIGO references (Crossref; S2 elided) | rejected: systems and datasets already known or storage-hardware background; graph DB taxonomy (Besta, arXiv:1910.09017) is not about loading. |
+| csveee references: Multi-Hypothesis CSV Parsing (Döhmen 2017) | doi:10.1145/3085504.3085520 | csveee references (Crossref) | pending low: dialect detection for messy CSV; relevant only if Everygraph sniffs input dialects (m2-05). |
+| csveee references: Fast CSV loading using GPUs and RDMA (Kumaigorodski, Lutz, Markl, BTW 2021) | no DOI in Crossref ref | csveee references (Crossref) | rejected: GPU/RDMA. |
+| csveee references: Single-pass parallel prefix scan with decoupled look-back (Merrill, Garland 2016) | NVIDIA NVR-2016-002 | csveee references (Crossref) | pending low: the one-pass scan pattern csveee borrows for quote state; reference only. |
+| csveee references: Wrangling messy CSV files (van den Burg 2019); Characteristics of open data CSV files (Mitlöhner 2016) | doi:10.1007/s10618-019-00646-y; OBD 2016 | csveee references (Crossref) | pending low: corpus statistics of real CSV (quoting, dialects) for m1-11 real inputs test design. |
+| csveee references: other (mmap in DBMS, MapReduce, CLU, Neumann 2011, Umbra, DuckDB, TCP, RFC 4180, TPC-H, Redshift fleet, UDAs) | Crossref reference list of doi:10.14778/3836663.3836710 | csveee references (Crossref; S2 elided) | rejected: background or already known; "Are you sure you want to use mmap" (CIDR 2022) is known background for m2-05 I/O choice, not new. |
+| CHASE csveee forward citations | doi:10.14778/3836663.3836710 | S2 /citations returned 0; Crossref is-referenced-by-count 0 | pending low: re-run in 2027; paper is from PVLDB 19 (2026), no citers indexed yet. |
+| Pipelined Workflow in Hybrid MPI/Pthread runtime for External Memory Graph Construction | arxiv:1210.8242 | arXiv abs:"edge list" AND abs:CSR AND abs:construction | rejected: 2012 (before window), MPI. |
+| DGAP: Efficient Dynamic Graph Analysis on Persistent Memory | arxiv:2403.02665 | arXiv abs:"edge list" AND abs:CSR AND abs:construction | rejected: dynamic graphs on PMEM, not ingest. |
+| H6 chase output may be partial (agent still running at hand-back); rows above from H-sub/H6.queue.md as of hand-back | - | coordinator | pending |

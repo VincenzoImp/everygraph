@@ -66,8 +66,8 @@ mappings schedule-sensitive. Do not claim: any speed-up number from GraphBrew (n
 that its GoGraph is a faithful reimplementation (the docs say it is not); determinism of its
 Leiden-based orders.
 
-**Citation leads.** GVE-Leiden (Sahu 2023; local copy
-/home/tux/graphlab/papers/ingest-query/2023-sahu-gvel.pdf) for the partition stage;
+**Citation leads.** GVE-Leiden (Sahu 2023; not the local
+`2023-sahu-gvel.pdf`, which is GVEL, the edge-list loader) for the partition stage;
 "Practically Tackling Memory Bottlenecks of Graph-Processing Workloads" (IPDPS 2024, a
 2023–2026 citer of Rabbit and Gorder; not read); HisOrder and FrontOrder as L candidates.
 

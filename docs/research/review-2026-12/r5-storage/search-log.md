@@ -154,6 +154,62 @@ labelled.
 | I | git clone --depth 1 | BLAKE3-team/BLAKE3-specs, oconnor663/bao, BLAKE3-team/BLAKE3 | 3 | 3 | spec PDF, Bao spec, crate features and hazmat |
 | I | DataCite API | dois/10.48550/arxiv.2504.15247 (Lance record; arXiv API 429) | 1 | 1 | record for pace-2025-lance |
 
+## Second wave, bundle H: ingest, ids, parsing (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| letter | tool | terms, filters | hits | kept | why |
+| H | tool | terms, filters | hits | kept | why |
+| H1 | Crossref works/DOI | 10.14778/3836663.3836710 | 1 | 1 | record for csveee |
+| H1 | Crossref works/DOI | 10.1007/s00778-019-00578-5 | 1 | 1 | record for simdjson |
+| H1 | Crossref works/DOI | 10.14778/3377369.3377372 | 1 | 1 | record for ParPaRaw |
+| H1 | Crossref works/DOI | 10.1145/3299869.3319898 | 1 | 1 | record for Ge et al. |
+| H1 | Crossref works?query.bibliographic | "Instant Loading for Main Memory Databases Muhlbauer", rows=3 | 3 | 1 | DOI 10.14778/2556549.2556555 found |
+| H1 | arXiv API | id_list=1902.08318,1905.13415 | 0 (HTTP 429) | 0 | rate-limited; Crossref records used |
+| H1 | crates.io API | csveee | 1 (0.2.1, MIT OR Apache-2.0) | 1 | pure-Rust status of csveee |
+| H1 | crates.io API | simd-json, simdutf8, csv-core | 3 | 1 | Rust port status for simdjson |
+| H1 | GitHub API | repos/ackxolotl/csveee-evaluation; users/ackxolotl/repos | 0 (rate limit 403) | 0 | licence checked from clone instead |
+| H1 | git clone --depth 1 | github.com/ackxolotl/csveee-evaluation, ackxolotl/csveee, simd-lite/simd-json | 3 | 3 | code status: nightly/stable, reparse, wasm, unsafe |
+| H | tool | terms, filters | hits | kept | why |
+| H | Crossref works | 10.1109/IPDPSW52791.2021.00050 | 1 | 1 | PIGO record |
+| H | Crossref works | 10.1145/2723372.2735369 | 1 | 1 | Ringo record |
+| H | arXiv API | id_list=2311.14650 (3 tries, http/https) | 0 (301, 429) | 0 | rate-limited; id/version taken from the PDF |
+| H | Semantic Scholar | arXiv:2311.14650 | 0 (429) | 0 | rate-limited |
+| H | Crossref works | query.bibliographic="GVEL Fast Graph Loading Edgelist Compressed Sparse Row", rows=5 | 5 | 1 | published GVEL chapter, 10.1007/978-3-031-90200-0_22 |
+| H | crates.io | q=pigo | 3 | 0 | no PIGO crate |
+| H | crates.io | q=gvel | 1 | 0 | no GVEL crate |
+| H | GitHub (git clone --depth 1) | GT-TDAlab/PIGO, puzzlef/graph-csr-openmp, snap-stanford/snap | 3 | 3 | code checks |
+| H | tool | terms, filters | hits | kept | why |
+| H3 | Crossref works | query.bibliographic="Engineering In-place (Shared-memory) Sorting Algorithms Axtmann", rows=3 | 3 | 1 | record for axtmann-2022-ips4o |
+| H3 | Crossref works | "Parallel Integer Sort: Theory and Practice Dong Dhulipala Gu Sun", rows=3 | 3 | 1 | PPoPP record; HOPC abstract version rejected |
+| H3 | Crossref works | "High-Performance and Flexible Parallel Algorithms for Semisort and Related Problems", rows=3 | 3 | 1 | SPAA 2023 record |
+| H3 | Crossref works | "A Top-Down Parallel Semisort Gu Shun Sun Blelloch", rows=3 | 3 | 1 | SPAA 2015 record |
+| H3 | Crossref works/{doi} | 4 DOIs above | 4 | 4 | volume/pages, citation counts |
+| H3 | crates.io API crates/{name} | ips4o, ips4o-rs, ips2ra, rdst, voracious_radix_sort, rayon, radsort, dmsort, semisort, crumsort, glidesort | 8 exist | 3 | ips4o is an empty 0.0.0 reservation; rdst, voracious, rayon carded |
+| H3 | crates.io API search | ips4o; ips2ra; samplesort; "parallel radix sort"; "in-place radix"; dovetail; semisort; "integer sort" | 2/0/1/78/58/7/0/2092 | 0 new | no Rust port of IPS4o, IPS2Ra, DTSort or semisort |
+| H3 | GitHub (git clone --depth 1) | Nessex/rdst, lakwet/voracious_sort | 2 | 2 | licence, unsafe count, memory notes |
+| H3 | GitHub API (gh) | ips4o/ips4o, ips4o/ips2ra, ucrparlay/DovetailSort, ucrparlay/Parallel-Semisort | 4 | 4 | licences: BSD-2, BSD-2, MIT, MIT |
+| H | tool | terms, filters | hits | kept | why |
+| H4 | Crossref works/DOI | 10.4230/LIPIcs.SEA.2025.19, .21 | 0 (404) | 0 | LIPIcs DOIs are not in Crossref |
+| H4 | Crossref works/DOI | 10.1137/1.9781611978957.1 | 1 | 1 | PHast ALENEX 2026 record |
+| H4 | Crossref query.bibliographic | "PtrHash Minimal Perfect Hashing at RAM Throughput", rows=3 | 3 | 0 | unrelated old MPHF papers |
+| H4 | DataCite dois/DOI | 10.4230/LIPIcs.SEA.2025.19, .21 | 2 | 1 | .21 is PtrHash; .19 is GreedyML (PDF prints wrong DOI) |
+| H4 | Semantic Scholar paper | arXiv:2502.15539 | 1 | 1 | PtrHash record, DOI .21 confirmed |
+| H4 | Semantic Scholar paper | arXiv:2504.17918, arXiv:2610.17833 (retries with 5–8 s waits) | 0 (429) | 0 | rate-limited |
+| H4 | arXiv API | id_list=2502.15539,2504.17918,2610.17833 (4 attempts) | 0 (429) | 0 | rate-limited; PHastR record unconfirmed |
+| H4 | crates.io API | crates/ph | 1 | 1 | ph 0.11.0, MIT OR Apache-2.0, repo beling/bsuccinct-rs |
+| H4 | git clone --depth 1 | github.com/beling/bsuccinct-rs | 1 | 1 | @ eea2cc9 (2026-11-26), code read for determinism |
+| H | arXiv API | id_list=2610.17833,2311.14650 (record check) | 2 | 2 | confirmed PHastR and GVEL records after sub-reader 429s |
+| H | tool | terms, filters | hits | kept | why |
+| H5 | Crossref works | 10.1109/TKDE.2023.3303341 | 1 | 1 | record for pibiri-2024-pthashem (TKDE 36(3), 2024) |
+| H5 | Crossref works | query.bibliographic="Modern Minimal Perfect Hashing A Survey", rows=3 | 3 | 1 | found journal version 10.1145/3797036 |
+| H5 | Crossref works | 10.1145/3797036 | 1 | 1 | record for lehmann-2026-mphfsurvey (ACM CSUR 58(10), 2026) |
+| H5 | arXiv API | id_list=2506.06536,2106.02350 | 0 (HTTP 429) | 0 | rate-limited; versions read taken from the PDF headers (v3, v2) |
+| H5 | crates.io API | ptr_hash, ph, sux, boomphf, pthash, phast, fmph | 5 found | 5 | pure-Rust availability; pthash is a GPL C++ binding |
+| H5 | git ls-remote | jermp/pthash, ByteHamster/MPHF-Experiments HEAD | 2 | 2 | commit ids for code: fields |
+
+The one-hop chases from csveee, PIGO and PtrHash (sub-reader H6) did not finish; its queue rows are in the queue, its log rows are missing, and the chases stay pending.
+
 ## Pass 2: citation graph
 
 Pending. One run started on 2026-11-30 (`citegraph/seeds.txt`, 28 seeds, `--hops 2`, keywords on compression, ordering, CSR, ingest, residency) hit OpenAlex HTTP 429 repeatedly (the keyless budget is shared by all areas) and was stopped by PID before it wrote output. The coordinator runs the graph passes once a key is in place. One-hop chasing by the readers (OpenAlex, Crossref, Semantic Scholar) is logged above.

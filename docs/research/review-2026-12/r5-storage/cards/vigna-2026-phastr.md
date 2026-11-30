@@ -5,7 +5,7 @@ authors: Sebastiano Vigna
 year: 2026
 venue: arXiv preprint (cs.DS), v4 17 Nov 2026
 arxiv: 2610.17833
-record: arxiv:2610.17833 — NOT confirmed by an API: arXiv API and Semantic Scholar returned 429 on 2026-11-30; title, author and version taken from the PDF title page. Coordinator: re-check.
+record: arxiv:2610.17833 (arXiv API, 2026-11-30: title and sole author confirmed; latest version v4, first published 2026-10-13)
 fulltext: https://arxiv.org/abs/2610.17833 (v4)
 local: /home/tux/graphlab/papers/ingest-query/2026-vigna-phastr.pdf sha256:035bc106fdbfd160e2f5f6906bf16ac53e612cd38d6b8281c4a3bd3b9ddd0fef
 code: crates.io sux 0.15.4 (Apache-2.0 OR MIT), local registry ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sux-0.15.4/src/func/phastr/; benchmarks https://github.com/vigna/phastr-bench (not cloned)

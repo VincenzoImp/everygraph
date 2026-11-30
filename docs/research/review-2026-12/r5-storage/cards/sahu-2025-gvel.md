@@ -6,7 +6,7 @@ year: 2025
 venue: Euro-Par 2024 Parallel Processing Workshops, LNCS, Springer, 2025, pp. 268–280 (not read); arXiv:2311.14650v5 (28 Jun 2024, read)
 doi: 10.1007/978-3-031-90200-0_22
 arxiv: 2311.14650
-record: crossref:10.1007/978-3-031-90200-0_22 (arXiv API and Semantic Scholar returned 429 on 2026-11-30; arXiv id and version from the PDF margin)
+record: crossref:10.1007/978-3-031-90200-0_22; arxiv:2311.14650 (arXiv API, 2026-11-30: v5, journal_ref Euro-Par 2024 Workshops, LNCS 15385, pp. 268-280)
 fulltext: https://arxiv.org/abs/2311.14650 (v5)
 local: /home/tux/graphlab/papers/ingest-query/2023-sahu-gvel.pdf sha256:8de02c5b12983f7839b1ddb1de606dc2751b181c5e5f734f4ef7fcba8b19d50c
 code: https://github.com/puzzlef/graph-csr-openmp @ 49f361bd306a496b9ed14787401aa259854cfc15 (MIT)

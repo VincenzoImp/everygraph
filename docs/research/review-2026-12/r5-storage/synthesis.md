@@ -62,6 +62,9 @@ condition 3 (a second reader for decision-changing takeaways) is the coordinator
 | T17 | Integrity: a section hash is plain BLAKE3, so a Bao-style outboard (about 1.6% of a section at 4 KiB leaves, arithmetic) would let point reads, the block cache and HTTP range reads verify what they read, without a format break. A lost header write after an acknowledged flush (a real disk failure mode) is not detectable today; add it to the fault-injection tests | `oconnor-2021-blake3`, `bao-2025`, `bairavasundaram-2008-corruption` § 6.1.3 | m2-14, m2-29, m2-36 |
 | T18 | Columns: keep raw, 4 KiB-aligned Arrow buffers for 0.1; do not embed Wasm decoders (F3: 9.6–29% slower end to end); a future column codec should be a lightweight deterministic cascade (BtrBlocks, FastLanes, Vortex), seeded by position | `pace-2025-lance` § 3.2, § 6.1.4; `zeng-2025-f3` Figs. 13, 15; `kuschewski-2023-btrblocks` Fig. 8; `vortex-2026` | m2-10, m2-36 |
 | T19 | Static compressed base plus segments (m9-04) is supported: dynamic in-memory containers cost 1.31–1.44× raw time at 4.5–5.6 B/edge (BYO) and 3–11× raw memory (Su 2025); no paper measures a base plus LSM runs persisted in one file, so the merge cost of k segments is the open measurement | `wheatman-2024-byo` Table 5, `su-2025-revisiting` Table 9, `yu-2024-lsmgraph` | m9-04 (with r9-dynamic) |
+| T20 | Several ingest comparisons in the earlier report do not hold at their source: PIGO's 3.5 s on Friendster loads the edge list (1.8 B rows) into RAM, unsorted and not deduplicated, not a CSR of 3.6 B entries; csveee's 1.8–2.1 GB/s per thread counts records without parsing integers (fully typed: about 0.31 GB/s per core, arithmetic from 40 GB/s on 128 cores); IPS4o's 8.37× is against its own sequential version; the staged id-mapping loop (m2-25) can gain about 2×, not 3–4× (two DRAM lines per endpoint, arithmetic). No published loader measures our output contract (sorted, deduplicated, id-mapped, persisted, deterministic); Ringo has the contract but leaves out parsing | `gabert-2021-pigo` Fig. 8 and `csr.impl.hpp:55, 231-244`; `ellmann-2026-csveee` § 5.2, § 5.5, Fig. 10; `axtmann-2022-ips4o` Tables 1, 14; `grootkoerkamp-2025-ptrhash` Fig. 6, App. A.2; `perez-2015-ringo` Table 5 (reader H; not re-checked by this agent) | sota-ingest-query C1, C2, C6, C7; m2-08, m2-25, ADR 0026 |
+| T21 | Keep our MPHF solver: the MPHF survey names PtrHash and PHast as the practical choices, and none gives a deterministic, budget-bounded build that beats ours; `ph` output depends on the thread count | `lehmann-2026-mphfsurvey` § 9.1; `beling-2026-phast`; `vigna-2026-phastr` | m2-07 (monitor PHast, PHastR) |
+| T22 | A stable scatter over a source-sorted CSR gives sorted in-lists, so the in-adjacency build need not sort each list | `dong-2024-dovetailsort` § 6.2 | m2-08, m2-11 |
 | T12 | No codec change from this pass: Masked VByte is slower than Stream VByte; Roaring loses to a bitset at frontier densities ≥ 6%; k²-trees are 2.5 µs per neighbour | `plaisance-2015-maskedvbyte`, `lemire-2018-croaring` Tables 6–7, 12, `brisaboa-2009-k2trees` Table 3 | none |
 
 ---
@@ -383,7 +386,7 @@ NVMe at about 7 GB/s), as labelled arithmetic from the cards; no run was made:
 | read from NVMe | text 4.6 s; gzip 1.3 s | same | arithmetic |
 | gzip inflate | one thread, flate2 `MultiGzDecoder` (`crates/everygraph-ingest/src/text/decompress.rs:49`): 0.3–0.6 GB/s, 54–108 s | rapidgzip-core 0.3.1 on 16 workers: 1.66 GB/s on a FASTQ file (2× Xeon E5-2699 v4), so about 19 s; 9–12 s if Zen 4 cores are 1.5–2× faster (estimate) | `rapidgzip-core-2026` (BENCHMARKING.md, checked: 658.7 / 804.7 / 1,663.0 / 1,613.3 MiB/s at 1 / 4 / 16 / 44 workers) |
 | zstd multi-frame inflate | ruzstd, 1.4–3.5× slower than libzstd | 4–8 s at 16 cores (estimate) | `ruzstd-2026`, `zstd-seekable-2026` |
-| parse | 7.3–8.2 GB/s at 16 T: 4.0–4.4 s | SWAR parser (C6): about 2.2 s (estimate) | sota-ingest-query § 2.2 |
+| parse | 7.3–8.2 GB/s at 16 T: 4.0–4.4 s | SWAR parser (C6): about 2.2 s (estimate). csveee 0.2.1 (Rust, wasm32, 129 `unsafe`) is a candidate to test; its typed rate is about 0.31 GB/s per core on its own machine (arithmetic), so our 0.72 GB/s per thread is not behind | sota-ingest-query § 2.2; `ellmann-2026-csveee` |
 | build + encode | 29.06 + 3.41 s (ADR 0026) | two-pass build without spill (C1): 15–22 s + 3.4 s (estimate) | ADR 0026; sota-ingest-query C1 |
 | **total, gzip input** | **about 55–110 s** | **about 25–40 s** | sums of the rows (stages overlap partly) |
 
@@ -462,13 +465,31 @@ NVMe at about 7 GB/s), as labelled arithmetic from the cards; no run was made:
 
 ---
 
-## 11. State of the survey at checkpoint 1
+## 11. State of the survey, and the anti-echo-chamber checks
 
-- 37 cards in the new format (record, cites, cited_by, safe claims, citation leads),
-  `references.bib` from Crossref and arXiv records, `queue.md` with the Scope block.
-- The second wave (bundles F–I: codecs, orderings, ingest and ids, containers; about 55
-  works to read in full) is prepared in `/home/tux/graphlab/scratch/r5-storage-work/bundles/`.
-  F is running; G, H and I wait for subagent slots.
-- The citation-graph pass (`citegraph/seeds.txt`, 28 seeds, two hops) is pending: the
-  shared OpenAlex budget was spent; the coordinator runs it with a key.
-- Anti-echo-chamber checks: not yet run; they come after the second wave.
+- **Cards:** 105. By read depth: 66 full (plus one full paper with partial code), 19
+  partial, 13 code, 4 secondary (docs), 2 inaccessible (abstract only). The full reads
+  cover every issue mapped in `queue.md`'s Scope block except the fuzzing, integration and
+  drive-probe issues, which belong to other areas.
+- **Queue:** 125 accepted, 72 rejected with a reason, about 200 pending leads (most of them
+  one-hop chases that HTTP 429 blocked), 14 missing (`missing.md`).
+- **Citation graph:** pending. The shared OpenAlex budget was spent; the coordinator runs
+  `citegraph/seeds.txt` (28 seeds, two hops) with a key. The one-hop chases from csveee,
+  PIGO and PtrHash did not finish.
+
+**Anti-echo-chamber checks (PROTOCOL.md, condition 2).**
+
+| Check | Result |
+|---|---|
+| Seeds span project-specific, seminal and recent works | yes: WebGraph I (2004), k²-trees (2009), LLP (2011) to Cologni–Vigna, PHastR, csveee (2026); project-specific: Icebug, GraphAr, LadybugDB |
+| A query in an adjacent community's terms | yes: inverted-index compression (Pibiri–Venturini, PEF, SIMD-BP128, Mackenzie BP); ANN-index graph compression (Benocci); columnar databases (Lance, BtrBlocks, FastLanes, F3); bioinformatics k-mer counting (two leads queued, not read) |
+| A query for failures, negative results or reproductions | yes: [Re] Gorder, BP reproducibility (ECIR 2019), Balaji–Lucia ("when is reordering an optimization"), the graph-benchmark SoK, disk corruption (Bairavasundaram); the Parquet-bug query found nothing and two failure queries were blocked by 429s |
+| Rejected near-misses looked at again | partly: GraphCSR, SlashBurn, Apostolico–Drovandi and TurboPFor were read in full before rejection; the GNN-reordering rejections were not revisited |
+| No single group, venue or benchmark dominates | not fully: Lemire's group (6 cards) and Vigna's group (6) are large, because they define the integer-codec and WebGraph lines; the Koohi Esfahani–Vandierendonck group has 4 cards; datasets are mostly web graphs in the compression literature and social graphs in ours, which several cards flag |
+
+**Saturation: not declared.** Two search passes with different query families exist
+(pass 1 by name; the second wave by issue and one-hop chasing), and the second wave
+still found decision-relevant corrections (T13, T16, T20). The frontier not yet expanded:
+the citation-graph pass; the pending chases of bundles G, H and I; the leads marked high
+in `queue.md` (Opt-VByte, RISE, Vigna's ε-cost sharding, the algebraic vertex ordering,
+Par-RCP, the compact-representation ICDE 2025 paper).
