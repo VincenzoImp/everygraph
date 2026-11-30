@@ -13,7 +13,7 @@ area: r11-architecture
 cites: []
 cited_by: []
 ---
-Read by a helper agent of this area.
+Read by a helper agent of this area; the coordinator of the area checked `Algorithm.hpp:9-35` (`hasRun`, `run()`, `assureFinished()`).
 
 **Problem and contract.** An algorithm subclasses `Algorithm`, implements `run()` and sets
 `hasRun` (`Algorithm.hpp:9-20`); `assureFinished()` throws if `run()` was not called

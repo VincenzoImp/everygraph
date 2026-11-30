@@ -41,10 +41,11 @@ Labels, as CLAUDE.md § 3 asks:
 - the `planner-kernels` rows of
   `bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl` (official).
 
-**Sources:** 30 cards in `cards/`.
-- Seven from code: DuckDB, Velox, DataFusion (two), Polars (two), GBBS, NetworKit,
-  LAGraph, and Linux.
-- The rest from papers.
+**Sources:** 44 cards in `cards/`.
+- 14 from code or source documents: DuckDB (two), Velox, DataFusion (two), Polars (two),
+  GBBS, Gunrock, NetworKit, LAGraph, Neo4j GDS, Linux, Spark's documentation.
+- 30 from papers; of these, 17 read in full or in the parts that matter, the others
+  partial, secondary or abstract, as each card says.
 
 Some cards were read by helper agents of this area. Each such card says so, and names the
 lines its key claim was checked on.
@@ -234,6 +235,13 @@ Rules:
 2. **Divide the rest greedily by saving per byte.** DuckDB's greedy gradient
    (`temporary_memory_manager.cpp:250-294`) is enough. Our holders are few, and their
    savings are linear in the bytes they hold (O1) or a step (raw copy).
+Oracle's rule 3 generalizes here: give no memory where a holder's curve is flat (a sort
+between its one-pass and cache sizes), and give it to a holder whose curve slopes
+(`dageville-2002-oracle` §4.2.1). Figs. 1–2 of that paper name the cause of cliffs: an
+operator with a flat middle (a sort; `pang-1993-sort` Table 6 shows the same in
+simulation). The cure is an operator whose curve slopes: hybrid hash join's partitions,
+or here a resident fraction.
+
 3. **Do not force use.** Give a holder bytes only while its saving per GiB exceeds a
    threshold:
    - a fraction of the run's estimated time, such as 1%;
@@ -248,9 +256,19 @@ Rules:
      varies. The plan already prints it (P-11).
 
 **Explainability.** The plan can print the marginal value of memory: "each further GiB
-saves about X s, up to Y GiB". This is the shape of Oracle's advice on memory targets
-(see the robust-optimization cards, pending). It also gives the user a reason for the
-chosen fraction. The search is a scan of a small grid: thread counts × resident bytes in
+saves about X s, up to Y GiB". Oracle9i showed administrators the same kind of curve,
+hit rate against memory target (`dageville-2002-oracle`, Fig. 9). Two more outputs are
+cheap because the model has one parameter and is closed-form:
+- a validity range: "this plan stays best between a and b GiB", from the crossings of the
+  cost curves (`raman-2004-pop`, `ioannidis-1992-pqo`);
+- a plan diagram along the budget axis, which shows every step before the run.
+
+Keep the time arms piecewise-linear in the budget on purpose: then crossings, ranges and
+the cliff test E1 are exact (`hulgeri-2002-pqo`). Prefer one plan within a few percent of
+the best over a wide budget interval to many fragile switches (`hulgeri-2003-anipqo`).
+Our sizes are exact, so a simple calibrated model is enough; the effort belongs to the
+shape of the memory curve (`leis-2015-optimizers`). It also gives the user a reason for
+the chosen fraction. The search is a scan of a small grid: thread counts × resident bytes in
 steps of 1/64 of D × tier. The cost is closed-form, so the search takes microseconds, and
 the runner-up can be printed beside the choice.
 
@@ -279,8 +297,10 @@ From engine.txt Q7, checked against the code read here.
 | C14 | SCC unbounded | intrinsic + architecture | m3-32's bound |
 | C15 | state must fit | intrinsic to semi-external | fully external regime (r8-scale) |
 
-**A test against cliffs (E1).** Sweep the budget in 1% steps on the oracle corpus and
-on Friendster's index facts. Assert that:
+**A test against cliffs (E1).** Two metrics from the robust-processing literature
+(`haritsa-2020-rqp`): budget sub-optimality, T(plan(B), B) ÷ min over plans of T(p, B),
+and the cliff ratio, T(B − 1 GiB) ÷ T(B). Sweep the budget in 1% steps on the oracle
+corpus and on Friendster's index facts. Assert that:
 - the estimated time does not rise when the budget rises;
 - no step between neighbouring budgets exceeds a set ratio, unless the step is listed as
   intrinsic.
@@ -313,7 +333,19 @@ not results, may be reclaimed at any safe point. Reclaim changes time, never bit
    - reclaim on refusal: a reservation that fails asks reclaimable holders, in a fixed
      order, to shrink before it fails;
    - re-planning at pass boundaries, for the physical choices only. Spark's adaptive
-     execution re-plans at stage boundaries (robust-optimization cards, pending).
+     execution re-plans at stage boundaries, with each rule named, documented and
+     switchable (`xue-2024-aqe`, `spark-2026-aqe-docs`). The decision rule is Kohn's:
+     measure the pass time, extrapolate the remaining passes, and switch when "setup +
+     remaining at the new rate" wins (`kohn-2018-adaptive`). Uses: build the raw copy
+     mid-run, or grow the resident fraction when PageRank needs more iterations than
+     expected;
+   - a "distress" event before failure (the ledger near its budget, or the read rate
+     below plan) that falls back to a plan needing less memory (`xue-2024-aqe` §6.1).
+
+   Memory is reserved at the start of a pass and allocated freely inside it, so no holder
+   shrinks inside a pass (Photon's reserve-then-allocate, `behm-2022-photon` §5.3).
+   Routing that reorders work during a pass (Eddies, `avnur-2000-eddies`) stays out:
+   adaptations change where bytes come from, never the order of the arithmetic.
 3. **Provenance.** Every change made at run time is written into the result's provenance
    (#295, m3-29), beside the plan.
 
@@ -409,6 +441,7 @@ From the cards. Lines of one representative addition, by commit.
 | NetworKit (`networkit-2026-algorithm-base`) | class : `Algorithm` | a CMake line; hand-written Cython | 261 / 1 + 52 bindings / 55 (`1c4cfa1e`) | no |
 | LAGraph (`lagraph-2026-graph-object`) | C function | a header prototype | 79 / 12 / 42 (`f8460325`) | no; required cached properties |
 | GBBS (`gbbs-2026-layout`) | a directory per algorithm | a `main` macro; no registry | about 324 / 20 (BUILD) / 59 (k-core) | no |
+| Neo4j GDS (`neo4j-gds-2026-memest`) | algorithm class with a `MemoryEstimateDefinition` | the procedure layer (not read) | not measured | **yes**: a range tree composed from the data structures' estimates; a guard refuses before the run, but skips algorithms without an estimate |
 | **Everygraph** | kernel fn + `Operation` arm | enum dispatch in 8 files | SCC 563 / later about 100–200 / 357 + bench 316 (#277, q8) | yes, by hand in `cost.rs` |
 
 **Three readings:**
@@ -416,8 +449,10 @@ From the cards. Lines of one representative addition, by commit.
    function beside its code, and a list collected above.
 2. The systems with enum dispatch (Polars built-ins; Everygraph) spread one function over
    many files.
-3. None of the studied systems declares an operation's memory up front. Everygraph does,
-   in a separate file. That is its distinguishing feature, and today its main wiring cost.
+3. Of the general engines, none declares an operation's memory up front. Neo4j GDS does,
+   per graph algorithm, composed from its containers' estimates, and guards runs with it.
+   Everygraph also declares memory, but restates it by hand in a separate file
+   (`cost.rs:201-293`). That is today its main wiring cost, and a source of drift.
 
 ### 3.3 Proposals, each with its measured reason
 
@@ -588,30 +623,29 @@ So: a closed-form cost model over a small grid (§ 2.5), with the physical choic
 | T1 | The streamed gap on Friendster is CPU per byte, not drive bandwidth; a larger budget saves reads, not time | § 2.2, official file | design input for r1-ooc and O1 | adopt as a finding; r1 confirms the cause |
 | T2 | The time model is off 6× in memory on Friendster and has the wrong shape out of core | § 2.3, `beamer-2016-thesis` | `planner/cost.rs`; a GAIL-shaped model | experiment E3 |
 | T3 | A resident prefix, owned and counted, with the rest streamed direct, is the only cyclic-scan policy that is optimal, deterministic and countable | `belady-1966-min`, `chou-1985-dbmin`, `mohan-2021-coordl`, `linux-2026-workingset-mglru` | a new source (O1); a new issue | experiment E2, then adopt |
-| T4 | Divide the budget at plan time by declared minimum, wanted and saving per byte; stop when the saving per GiB is small | `duckdb-2026-tempmem`, `polars-2026-ooc`, `chou-1985-dbmin` | `planner/`; ADR amending D11 | adopt after E2 |
+| T4 | Divide the budget at plan time by declared minimum, wanted and saving per byte; no memory where a holder's curve is flat; stop when the saving per GiB is small | `duckdb-2026-tempmem`, `dageville-2002-oracle`, `polars-2026-ooc`, `chou-1985-dbmin` | `planner/`; ADR amending D11 | adopt after E2 |
 | T5 | Reclaim of byte holders never changes bits; make it a ledger kind | `velox-2026-arbitration`, engine.txt Q5–Q6 | `everygraph-core` memory | experiment E6, after 0.1 |
 | T6 | Enum dispatch spreads an operation over 8 files; registries beside the code cost 3–19 lines | § 3.1–3.2 | A1, A2 | adopt before 0.1 |
-| T7 | No studied system declares memory per operation; Everygraph's bind-time memory is its own and must be tested | § 3.2 | A1 bind step; tests/planner.rs | adopt |
+| T7 | Declare memory per operation by composing the containers' own estimates (Neo4j GDS), required in every entry and never skipped; the general engines declare none | § 3.2, `neo4j-gds-2026-memest` | A1 bind step; tests/planner.rs | adopt |
 | T8 | The plan schema is closed, and partial residency needs a field | ux-contract § 3.6 | schema | adopt before 0.1 |
 | T9 | Result model and per-operation version before 0.1 | § 3.1 fact 9 | ADR | adopt |
+| T11 | `explain` shows the time-against-budget curve, the plan's validity range over the budget, and the next cliff; cost arms stay piecewise-linear so these are exact | `dageville-2002-oracle`, `raman-2004-pop`, `ioannidis-1992-pqo`, `hulgeri-2002-pqo`, `haritsa-2020-rqp` | planner/document.rs; ux-contract § 3 | adopt (needs T8's schema room) |
+| T12 | Run-time adaptation only at pass and phase boundaries, physical choices only, by Kohn's extrapolation, with named, switchable, logged rules | `kohn-2018-adaptive`, `xue-2024-aqe`, `spark-2026-aqe-docs`, `behm-2022-photon` | run.rs; M3-30 (#296); provenance (#295) | experiment, after 0.1 |
 | T10 | No autotuning, no DSL, no plugin ABI before 0.1 | § 3.5, `duckdb-2026-extensions`, `polars-2026-plugins` | – | reject or defer |
 
 ## 6. Open doubts and what is not covered
 
-**Pending literature.** The cards on:
-- memory-adaptive operators (Pang 1993, Zhang–Larson 1997, Dageville–Zait 2002,
-  Davison–Graefe 1995, Nag–DeWitt 1998);
-- adaptive execution (Kohn 2018, Spark AQE, POP 2004);
-- robust and parametric optimization (Babcock–Chaudhuri 2005, plan bouquets, Ioannidis
-  1992, Hulgeri–Sudarshan 2002).
-
-A helper is reading them. § 2.5 and § 2.7 cite them as "pending".
+**Literature not obtained** (missing.md): Davison–Graefe 1995 (the resource broker),
+Nag–DeWitt 1998 (memory split among the operators of one plan: the closest to our
+intra-run division), Markl et al. 2004 (POP, main paper), Babcock–Chaudhuri 2005, plan
+bouquets, Pang et al. 1993 (hash joins), and the Yin survey. All are ACM papers or behind
+bot walls; the owner can fetch them.
 
 **Citation graph.** The run of `citegraph.py` failed: OpenAlex's shared daily budget was
 spent, and Semantic Scholar answered 429 (search-log row 8). It must run again after
 00:00 UTC. The two search passes of PROTOCOL.md's coverage rule have not been done.
 
-**Scale.** 30 cards, against the protocol's 50 or more for a full survey.
+**Scale.** 44 cards, against the protocol's 50 or more for a full survey.
 
 **Frontier not expanded** (queue.md):
 - Gunrock and Galois interfaces;

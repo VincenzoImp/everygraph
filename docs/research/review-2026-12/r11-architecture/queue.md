@@ -85,27 +85,38 @@
 | Linux workingset and MGLRU (source) | linux-2026-workingset-mglru | search: page cache cyclic scans | accepted: card |
 | Beamer, thesis 2016 (GAIL) | beamer-2016-thesis | search: graph cost model | accepted: card |
 | Beamer et al., "Locality exists in graph processing", IISWC 2015 | – | backward from beamer-2016-thesis | pending: Ch. 5 of the thesis covers it; not read |
-| Pang, Carey, Livny, memory-adaptive sort, VLDB 1993 | – | seed | pending: helper reading |
-| Pang, Carey, Livny, partially preemptible hash joins, SIGMOD 1993 | – | seed | pending: helper reading |
-| Zhang, Larson, VLDB 1997 | – | seed | pending: helper reading |
-| Dageville, Zait, Oracle9i, VLDB 2002 | – | seed | pending: helper reading |
-| Davison, Graefe, SIGMOD 1995 | – | seed | pending: helper reading |
-| Nag, DeWitt, CIKM 1998 | – | seed | pending: helper reading |
-| Kohn, Leis, Neumann, ICDE 2018 | – | seed | pending: helper reading |
-| Spark adaptive query execution (docs, papers) | – | seed | pending: helper reading |
-| Markl et al., POP, SIGMOD 2004 | – | seed | pending: helper reading |
-| Avnur, Hellerstein, Eddies, SIGMOD 2000 | – | seed | pending: helper reading |
-| Babcock, Chaudhuri, SIGMOD 2005 | – | seed | pending: helper reading |
-| Dutt, Haritsa, plan bouquets | – | seed | pending: helper reading |
-| Ioannidis et al., parametric QO, VLDB 1992 | – | seed | pending: helper reading |
-| Hulgeri, Sudarshan, VLDB 2002 and 2003 | – | seed | pending: helper reading |
-| Yin, Hameurlain, Morvan, survey 2015 | – | seed | pending: helper reading |
-| Leis et al., "How good are query optimizers, really?", PVLDB 2015 | – | seed | pending: helper reading |
+| Pang, Carey, Livny, memory-adaptive sort, VLDB 1993 | pang-1993-sort | seed | accepted: card |
+| Pang, Carey, Livny, partially preemptible hash joins, SIGMOD 1993 | pang-1993-pphj | seed | accepted: secondary card; full text missing |
+| Zhang, Larson, VLDB 1997 | zhang-1997-mergesort | seed | accepted: card |
+| Dageville, Zaït, Oracle9i, VLDB 2002 | dageville-2002-oracle | seed | accepted: card (read in full) |
+| Davison, Graefe, SIGMOD 1995 (resource broker) | doi:10.1145/223784.223845 | seed | missing (ACM) |
+| Davison, Graefe, memory-contention responsive hash joins, VLDB 1994 | davison-1994-mcrhj | backward from the 1995 broker | accepted: card |
+| Nag, DeWitt, CIKM 1998 | doi:10.1145/288627.288647 | seed | missing (ACM): high priority |
+| Kohn, Leis, Neumann, ICDE 2018 | kohn-2018-adaptive | seed | accepted: card |
+| Spark AQE: Xue et al., PVLDB 2024 | xue-2024-aqe | seed | accepted: card |
+| Spark AQE documentation 4.3.0 | spark-2026-aqe-docs | seed | accepted: card |
+| Behm et al., Photon, SIGMOD 2022 | behm-2022-photon | seed (does Photon discuss AQE) | accepted: card |
+| Markl et al., POP, SIGMOD 2004 | doi:10.1145/1007568.1007642 | seed | missing (ACM); the VLDB 2004 demonstration read: raman-2004-pop |
+| Avnur, Hellerstein, Eddies, SIGMOD 2000 | avnur-2000-eddies | seed | accepted: abstract card; rejected for kernels |
+| Babcock, Chaudhuri, SIGMOD 2005 | doi:10.1145/1066157.1066172 | seed | missing (ACM; author page refused connection) |
+| Dutt, Haritsa, plan bouquets, SIGMOD 2014 | dutt-2014-bouquets | seed | accepted: secondary card; full text missing (TLS error) |
+| Haritsa, robust query processing tutorial, PVLDB 2020 | haritsa-2020-rqp | search: robust query processing overview | accepted: card |
+| Ioannidis et al., parametric QO, VLDB 1992 | ioannidis-1992-pqo | seed | accepted: card |
+| Hulgeri, Sudarshan, VLDB 2002 | hulgeri-2002-pqo | seed | accepted: card |
+| Hulgeri, Sudarshan, AniPQO, VLDB 2003 | hulgeri-2003-anipqo | seed | accepted: card |
+| Yin, Hameurlain, Morvan, survey 2015 | doi:10.1145/2854006.2854012 | seed | missing (HAL and SIGMOD Record bot walls) |
+| Leis et al., "How good are query optimizers, really?", PVLDB 2015 | leis-2015-optimizers | seed | accepted: card |
 | Neumann, Freitag, Umbra, CIDR 2020 | – | seed | pending: r1-ooc's seed; local copy `papers/io-memory/2020-neumann-umbra.pdf` |
 | Gunrock essentials (code) | gunrock-2026-operators | seed | accepted: card |
+| Neo4j GDS memory estimation (code) | neo4j-gds-2026-memest | search: memory estimation per algorithm | accepted: card |
 | Galois (operator formulation, worklist policies) | – | seed | pending: not read; r2-kernels may card it |
 | Zhang et al., ordered GraphIt, CGO 2020 | – | seed (GraphIt) | pending: local copy `papers/kernels/2020-zhang-graphit-ordered.pdf`; r2-kernels' |
 | OpenTuner, PACT 2014 | – | backward from GraphIt | rejected: autotuning is offline and per input (synthesis § 3.5) |
 | Spark MEMORY_AND_DISK and Alluxio partial caching | – | search: partial caching | pending: documentation only |
 | DuckDB C API v2, extension template | – | duckdb-2026-extensions | pending: not read |
 | datafusion-ffi crate | – | datafusion-2026-extension-traits | pending: not read |
+| Pedreira et al., Velox, PVLDB 2022 | – | seed | accepted: cited in velox-2026-arbitration (§4.5–4.6 read by a helper); r1-ooc's seed |
+| Kabra, DeWitt, mid-query re-optimization, SIGMOD 1998 | – | xue-2024-aqe | pending: not fetched |
+| Lyu et al., Spark adaptive parameter tuning, PVLDB 17 (arXiv 2403.00995) | – | xue-2024-aqe | pending: not fetched |
+| Oracle 11g automatic memory management; SQL Server memory grant feedback | – | dageville-2002-oracle | pending: documentation |
+| Neumann et al., permutable compiled queries, PVLDB 2020 | – | kohn-2018-adaptive | rejected: compile-time trade-offs, not memory |

@@ -13,7 +13,7 @@ area: r11-architecture
 cites: []
 cited_by: []
 ---
-Read by a helper agent of this area.
+Read by a helper agent of this area; the coordinator of the area checked the file counts (`ls src/algorithm`: 15, `ls experimental/algorithm`: 57).
 
 **Problem and contract.** Every function returns an `int` status and fills a message
 buffer (`LAGraph.h:268`); custom codes include `SYMMETRIC_STRUCTURE_REQUIRED` and
