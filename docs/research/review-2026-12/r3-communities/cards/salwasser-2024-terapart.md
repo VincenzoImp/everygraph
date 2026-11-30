@@ -9,8 +9,8 @@ record: arXiv 2410.19119
 fulltext: https://arxiv.org/abs/2410.19119
 local: /home/tux/graphlab/papers/communities/2024-salwasser-terapart.pdf sha256:8c3f40cf33e1d2fc68e10206e59a476f1094c107526235c12caeb1e6325d69c2
 code: https://github.com/KaHIP/KaMinPar (MIT; not read)
-read: partial
-read_parts: [abstract, §I contributions, Fig. 1–2 (memory by phase), §III-B two-phase label propagation (Algorithm 2), contraction in one pass (start)]
+read: full
+read_parts: [whole body: §I–§VIII, Algorithms 1–2, Tables I–IV, Figs. 1–8]
 retrieved: 2026-11-30
 cites: [akhremtsev-2014-semiexternal]
 cited_by: []
@@ -49,3 +49,14 @@ of O(n·p) (§III-B)". Do not claim TeraPart's times for Leiden.
 follow-ups); TeraHAC (rejected).
 
 **Decision proposed.** experiment (m4-19 fix).
+
+**Full read (round 2, 2026-11-30).** Whole body read (§I–§VIII, Tables I–IV, Figs. 1–8). Beyond two-phase LP (T13), which is
+confirmed (O(n + p·T_bump) instead of O(n·p); 11.8% faster on average, 23.2% on graphs
+with Δ ≥ 10,000; 4.6× on eu-2015): (1) one-pass contraction with overcommitted virtual
+memory and a 128-bit (d, s) counter writes the coarse CSR once; (2) gap + interval
+encoding compresses inputs 3.2× on average (5–11× on web graphs) for +6% time and
+24% less peak memory; (3) a semi-external partitioner (akhremtsev-2014) is an order of
+magnitude slower than TeraPart in RAM (Table IV), and HeiStream cuts 3.1–14.8× more
+edges. This is evidence for the owner's budget question: on graphs that fit compressed,
+compression beats streaming from disk; semi-external is the fallback, and the authors
+call combining the two future work.
