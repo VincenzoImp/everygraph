@@ -41,3 +41,30 @@ thrashing (DFOGraph §1.1), GraFSoft vs FlashGraph (GraFBoost §I-B).
 
 **Adjacent communities queried:** databases (morsels), build systems, operating systems
 (huge pages, page tables, tiering), HPC checkpointing.
+
+## Continuation round, 2026-11-30 (checkpoint 2)
+
+No new citation-graph run (the coordinator's run was triaged). Machine use: reading only.
+
+| Date | Tool | Terms | Filters | Hits | Kept | Why |
+|---|---|---|---|---|---|---|
+| 2026-11-30 | citegraph.py (OpenAlex), run by the coordinator | seeds of `citegraph/seeds.txt`, 2 hops | — | 400 | 2 new cards (Polymer, V-Part); triage in queue.md | the pending citation-graph pass |
+| 2026-11-30 | /home/tux/graphlab/review-2026-12/found.tsv | r8 missing list | — | 2 | 2 | Polymer and TrillionG PDFs found by the coordinator; copied to papers/r8-scale |
+| 2026-11-30 | owner-downloads (start and end of round) | — | — | 0 PDFs | 0 | only LINKS.txt/LINKS.html; TurboGraph++ and Pregel still listed there |
+| 2026-11-30 | direct fetch | usenix.org fast19-elyasi.pdf | — | 1 | 1 | V-Part, open access |
+| 2026-11-30 | arXiv API; direct fetch | "MMap" graph memory mapping; poloclub.github.io, cc.gatech.edu | — | 0 | 0 | no open copy (404, 403, timeout); missing.md |
+| 2026-11-30 | Crossref API | Polymer BibTeX; MMap bibliographic query | rows 2 | 2 | 2 | records for references.bib and missing.md |
+| 2026-11-30 | code reading | `crates/everygraph-kernels/src/run.rs`, `crates/everygraph-core/src/seg_vec/mod.rs`, `crates/everygraph-core/src/ids.rs`, `docs/adr/0003-dense-u32-ids.md` at `53feb9ff` | L1, L10 | — | — | re-check of takeaways 1–2 |
+
+**Full reads this round (10):** chi-2016-nxgraph, kumar-2016-gstore, yu-2021-dfograph,
+zhang-2015-polymer, elyasi-2019-vpart, manocha-2022-pagesize, kaestle-2015-shoal,
+psaroudakis-2018-smartarrays, schelter-2013-optimistic, beamer-2015-locality. Seraph
+§1–4.3 (r1-ooc's card) read in full for the m9-07 check. Chen–Gan–Suel §5.4 and §6 were
+re-read to check the determinism and outcome claims.
+
+**Negative and failure results found in this round:** NXgraph's MPU was never run with
+state above memory; mmap vertex arrays did not finish one iteration in 6 hours at a 1.33×
+overshoot (DFOGraph); GraFBoost spends about 61% of PageRank time sorting (V-Part);
+PageRank form barely matters on fast NVMe (Seraph); replication gains vanish with a strong
+interconnect (smart arrays); late failures cost PageRank compensation 22 iterations
+(Schelter).

@@ -70,10 +70,10 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | NXgraph: efficient graph processing on a single machine | 10.1109/ICDE.2016.7498258 | seed list (cluster C) | accepted: card chi-2016-nxgraph |
 | G-Store: graph store for trillion-edge processing | 10.1109/SC.2016.70 | seed list; web search | accepted: card kumar-2016-gstore |
 | DFOGraph: distributed fully-out-of-core graph processing | 10.1145/3437801.3441622 | web search "TurboGraph++" (citer) | accepted: card yu-2021-dfograph |
-| PartitionedVC: partitioned external memory graph analytics for SSDs | arXiv:1905.04264 | web search "GraFBoost" (citer) | accepted: card matam-2019-partitionedvc (abstract) |
+| PartitionedVC: partitioned external memory graph analytics for SSDs | arXiv:1905.04264 | web search "GraFBoost" (citer); citegraph row 246 | accepted: card matam-2019-partitionedvc (abstract); not read in full: the § 2 comparison rests on Chen, NXgraph, DFOGraph and V-Part, read in full (frontier) |
 | Algorithms and data structures for external memory (Vitter) | 10.1561/0400000014 | seed (theory) | accepted: card vitter-2008-emalgorithms |
-| TurboGraph++: a scalable and fast graph analytics system | 10.1145/3183713.3196915 | seed | missing (ACM DL; ResearchGate only) |
-| Seraph: fully-external graph computation via on-demand processing | FAST 2024 | seed | carded by r1-ooc as yang-2024-seraph; §3.2–3.3 and Tables 2–3 read here for the m9-07 check |
+| TurboGraph++: a scalable and fast graph analytics system | 10.1145/3183713.3196915 | seed | missing (ACM DL; ResearchGate only; not in owner-downloads on 2026-11-30) |
+| Seraph: fully-external graph computation via on-demand processing | FAST 2024 | seed | carded by r1-ooc as yang-2024-seraph; §1–4.3 read in full here (2026-11-30) for the m9-07 check |
 | GridGraph: 2-level hierarchical partitioning | ATC 2015 | seed | carded by r1-ooc as zhu-2015-gridgraph |
 | Mosaic: trillion-edge graph on a single machine | 10.1145/3064176.3064191 | seed | carded by r1-ooc as maass-2017-mosaic |
 | External-memory graph algorithms (Chiang et al.) | SODA 1995 | backward from chen-2002-iopagerank and vitter | pending (frontier) |
@@ -95,7 +95,7 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | R-MAT: a recursive model for graph mining | 10.1137/1.9781611972740.43 | seed | accepted: card chakrabarti-2004-rmat |
 | Kronecker graphs: an approach to modeling networks | JMLR 11 | seed | accepted: card leskovec-2010-kronecker (abstract) |
 | Communication-free massively distributed graph generation (KaGen) | 10.1109/IPDPS.2018.00043 | seed | accepted: card funke-2019-kagen |
-| TrillionG: trillion-scale synthetic graph generator | 10.1145/3035918.3064014 | seed | missing (ACM DL) |
+| TrillionG: trillion-scale synthetic graph generator | 10.1145/3035918.3064014 | seed; PDF in papers/found (coordinator) | pending (frontier): PDF stored as papers/r8-scale/2017-park-trilliong.pdf; no decision depends on it (KaGen-style seeding suffices for the > 2^32 test) |
 | An in-depth analysis of stochastic Kronecker graphs (Seshadhri et al.) | JACM 2013 | citation lead of chakrabarti-2004-rmat | pending (failure-mode query) |
 | The ubiquity of large graphs and surprising challenges of graph processing | 10.14778/3164135.3164139 | seed | accepted: card sahu-2017-ubiquity |
 | Scalability! But at what COST? | HotOS 2015 | seed | accepted: card mcsherry-2015-cost |
@@ -105,7 +105,7 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | Ligra source (id width) | github jshun/ligra @ 8763202 | code reading | rejected as a separate card: same macros as GBBS, cited in gbbs-2026 |
 | webgraph-rs (id width) | crates.io webgraph 0.7.0 | code reading | carded by r5-storage as webgraph-rs-2026; `usize` ids noted in synthesis §4 |
 | Everything you always wanted to know about multicore graph processing | ATC 2017 | seed | accepted: card malicevic-2017-multicore |
-| NUMA-aware graph-structured analytics (Polymer) | 10.1145/2688500.2688507 | seed | missing (author host does not resolve; ACM DL) |
+| NUMA-aware graph-structured analytics (Polymer) | 10.1145/2688500.2688507 | seed; citegraph row 30; PDF in papers/found (coordinator) | accepted: card zhang-2015-polymer (full) |
 | Shoal: smart allocation and replication of memory | ATC 2015 | seed | accepted: card kaestle-2015-shoal |
 | Analytics with smart arrays | 10.1145/3190508.3190514 | seed | accepted: card psaroudakis-2018-smartarrays |
 | Traffic management: memory placement on NUMA systems (Carrefour) | ASPLOS 2013 | seed | pending (frontier; cited via Shoal's comparison) |
@@ -131,4 +131,46 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | ParHAC / HAC in poly-logarithmic depth | NeurIPS 2022 | backward from TeraHAC | pending (frontier) |
 | Distributed Louvain (Vite), IPDPS 2018 | 10.1109/IPDPS.2018.00098 | seed | rejected: distributed MPI; the HPEC preprint read in part runs Graph Challenge graphs far below our scale |
 | Multilevel layouts at billion-edge scale; maps of web-scale graphs | — | m9-14 | pending (r4-maps covers layout; no web-scale map found in one search) |
-| Citation-graph pass 1 (OpenAlex, 25 seeds, 2 hops) | citegraph/seeds.txt | tool | pending: OpenAlex budget spent (HTTP 429) |
+| Citation-graph pass 1 (OpenAlex, 25 seeds, 2 hops) | citegraph/seeds.txt | tool | done by the coordinator: /home/tux/graphlab/review-2026-12/citegraph/r8-scale-seeds.tsv (400 rows); triaged below |
+
+## Citation-graph triage (2026-11-30)
+
+Source: `/home/tux/graphlab/review-2026-12/citegraph/r8-scale-seeds.tsv`, 400 candidates
+ranked by seed links (run by the coordinator; "found via" below is "citegraph row N").
+Every row was read by title, venue and year; rows that bear on this area's sub-questions
+are listed one by one. The rest are rejected by class, with the reason.
+
+| Title | Id | Found via | Decision |
+|---|---|---|---|
+| Large-scale graph processing on emerging storage devices (V-Part) | FAST 2019 | citegraph row 71 | accepted: card elyasi-2019-vpart (full); measured source-mirror factors for § 2 |
+| NUMA-aware graph-structured analytics (Polymer) | 10.1145/2688500.2688507 | citegraph row 30 | accepted: card zhang-2015-polymer (full) |
+| DFOGraph | 10.1145/3437801.3441622 | citegraph row 46 | already carded; read in full this round |
+| G-Store | 10.1109/SC.2016.70 | citegraph row 102 | already carded; read in full this round |
+| NXgraph | 10.1109/ICDE.2016.7498258 | citegraph row 139 | already carded; read in full this round |
+| Locality exists in graph processing (Beamer) | 10.1109/IISWC.2015.12 | citegraph row 38 | already carded; read in full this round |
+| A hybrid update strategy for I/O-efficient out-of-core graph processing (HUS-Graph) | 10.1109/TPDS.2020.2973143 | citegraph row 20 | pending (frontier): row/column update hybrid; semi-external, r1-ooc's scope first |
+| MMap: fast billion-scale graph computation on a PC via memory mapping | IEEE BigData 2014 | citegraph row 398 | missing: the pro-mmap counter-view to DFOGraph's thrashing result; no open copy found (arXiv search, author pages) |
+| The read-only semi-external model | 2021 | citegraph row 323 | pending (frontier): theory of the semi-external regime; may bound which kernels fit it |
+| Analysis and optimization of the memory hierarchy for graph processing workloads | 10.1109/HPCA.2019.00051 | citegraph row 21 | pending (frontier): complements Beamer for E4/E5 |
+| Heterogeneous memory subsystem for natural graph analytics | 10.1109/IISWC.2018.8573480 | citegraph row 75 | rejected: hardware proposal, no software technique for us |
+| Hierarchical agglomerative graph clustering in poly-logarithmic depth (ParHAC) | NeurIPS 2022 | citegraph row 311 | pending (frontier, m9-13): already listed from TeraHAC |
+| GraphCube: interconnection hierarchy-aware graph processing | 2024 | citegraph row 296 | pending (frontier): may bear on chiplet/NUMA hierarchy; abstract not read |
+| Graphite: a NUMA-aware HPC system (MPI × X) | 2020 | citegraph row 239 | rejected: MPI-distributed; NUMA covered by Polymer, Malicevic |
+| GraphGrind; Gemini | 10.1145/3079079.3079097; OSDI 2016 | citegraph row 100 (GraphGrind); Gemini is in the seed links | owned by r2-kernels; NUMA parts pending (frontier) |
+| FAM-Graph; RDMA far memory; Survey of disaggregated memory (2026); GPU graph processing on CXL memory | rows 159, 215, 282, 87 | citegraph | pending (frontier): CXL/far memory, no decision before m9 |
+| System evaluation of the Intel Optane byte-addressable NVM | 2019 | citegraph row 241 | rejected: discontinued hardware; gill-2020-optane covers the graph side |
+| XPGraph; DGAP; NVGraph | rows 43, 302, 340 | citegraph | rejected: persistent-memory dynamic stores (r9-dynamic; Optane discontinued) |
+| Replication-based fault-tolerance for large-scale graph processing (Imitator) | DSN 2014 | citegraph row 190 | rejected: distributed replication; our resume is one process |
+| Pregel | 10.1145/1807167.1807184 | citegraph row 32 | missing (ACM; in owner-downloads LINKS, not yet downloaded) |
+| ShenTu; Scaling graph traversal to 281 trillion edges; XTree; 3-D partitioning | rows 4, 312, 219, 349 | citegraph | rejected: supercomputer communication; nothing transfers to one machine |
+| One trillion edges (Facebook); GraM; Chaos; GraphD; ScaleG; Start late or finish early | rows 390, 389, 267, 53, 94, 50 | citegraph | rejected: distributed systems whose contribution is communication |
+| Multithreaded asynchronous graph traversal for in-memory and semi-external memory | 10.1109/SC.2010.34 | citegraph row 25 | rejected here: semi-external traversal, r1-ooc's scope |
+| Graphene; Load the edges you need; CLIP; Blaze; CAVE; LUMOS; Grafu; ACGraph; Gem; GraphSD; Redio; Wonderland; MultiLogVC; GraphMP; survey of out-of-core processing | rows 1, 2, 14, 10, 33, 351, 42, 203, 291, 315, 252, 363, 225, 49/80, 201 | citegraph | owned by r1-ooc (queue Scope); Wonderland, MultiLogVC, GraphSD stay in this area's frontier for the fully external regime |
+| A large time-aware web graph (LAW) | 10.1145/1480506.1480511 | citegraph row 114 | pending (frontier, datasets) |
+| What is Twitter; UF sparse matrix collection; WebGraph framework I | rows 85, 112, 40 | citegraph | rejected: datasets and codecs already used or owned by r5-storage |
+| LDBC Graphalytics; GAP evaluation; Navigating the maze | rows 184, 121, 189 | citegraph | rejected here: benchmarking, owned by the measurement area |
+| Big graphs: challenges and opportunities; Scalable graph processing frameworks taxonomy; Large-scale graph processing systems survey | rows 88, 22, 68 | citegraph | rejected: position papers and surveys with no new measurement |
+| Making caches work; GPOP; propagation blocking; pull-based performant; reordering studies; Gorder | rows 7, 6, 101, 9, 27, 99, 186 | citegraph | rejected here: in-RAM kernel locality, owned by r2-kernels / r5-storage |
+| Every GPU, FPGA, PIM, ReRAM and accelerator work (Gunrock, Graphicionado, GraphQ, GraphR, ScalaGraph, …) | many rows | citegraph | rejected: exclusion criterion (GPU-only or hardware) |
+| Graph mining, GNN, dynamic and streaming systems (AutoMine, Dorylus, Terrace, Aspen, RisGraph, …) | many rows | citegraph | rejected: other areas' scope (r2, r9) |
+| Distributed frameworks and partitioners (PowerLyra, PowerGraph, Mizan, Trinity, Gluon, HDRF, FENNEL, …) | many rows | citegraph | rejected: distributed; their single-machine parts are covered |
