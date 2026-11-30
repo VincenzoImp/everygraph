@@ -36,7 +36,7 @@ Classes (engine.txt): **intrinsic** (the algorithm needs it), **hardware**, **ar
 | C14 | SCC pair set unbounded | large SCC workloads | refusal mid-run after work | intrinsic + architecture | [V] | — |
 | C15 | Semi-external state refusal | peak > budget | refusal; only a fully external regime removes it | intrinsic | [V] | #114 |
 | C16 | Semi-external PageRank time and bytes | budget 20 → 8 → 2 GiB on Friendster | kernel 1.00 → 1.35 → 1.47×; bytes read 10.6 → 68.7 → 123.4 GB | architecture | [V] result file | #46, #240 |
-| C17 | WCC in the streamed regime samples | every streamed WCC | two passes where one would do | avoidable | [V] | none |
+| C17 | WCC in the streamed regime always samples | every streamed WCC | a choice the planner cannot make; the cost is not measured | cost-model | [V] | none |
 | C18 | Thrashing is never refused | Mapped run whose pages do not fit | runs to its end, any slowdown | architecture | [V] | #296 |
 | C19 | Leiden peak grows with threads | Leiden with hubs | budget that fits on 1 thread refused on 8 | architecture | [V] (PR #285) | #316 (m4-19) |
 | C20 | Leiden coarse levels in RAM | quotient > budget | refusal; no streamed level ≥ 1 | architecture | [V] | #60 |
@@ -199,7 +199,9 @@ repetitions, recomputed here; the handoff's medians match):
   is ≤ 1.35× at 2 GiB. The maxima are within 1% of the medians. [V]
 - The anonymous peak is flat at 1.58 GiB from 8 to 2 GiB; the cgroup peak equals the limit in
   every run, because the page cache fills it. Bytes read grow 11.6× from the heap to 2 GiB.
-  At 2 GiB nearly every pass reads the whole data part again (10.6 GB × ~11.6 passes). [V]
+  At 2 GiB every pass reads the whole data part again: 12 passes (10 iterations, the
+  strengths, the kept loops; `planner/cost.rs:544-545`) × 10.32 GB (`adjacency.data` of the
+  store) = 124 GB, against 123.4 GB read. [V]
 - The rows say `cache.mode = "warm"`, but the command drops the data part from the page
   cache first (`posix_fadvise(DONTNEED)`, in the row's `command`), and the spec says "the
   first pass is cold" (`bench/specs/semi-external.toml:8`). The field is the harness's
@@ -208,13 +210,19 @@ repetitions, recomputed here; the handoff's medians match):
 - Without alternating scans at 8 GiB, reads rise from 67.3 to 82.7 GB (median) for the
   same time (`pr-order` rows). [V]
 
-### C17. Streamed WCC samples [V]
+### C17. Streamed WCC always samples [V]
 
 - `run::run` always passes `WccOptions { sample: true }` (`run.rs:823-826`), also in the
   streamed regime. `WccOptions::sample` says `false` "is what a streamed source wants"
-  (`components.rs:49-51`), and the cost model has 2 passes (`cost.rs:553-555`). [V]
-- In the result file above, streamed WCC (`wcc-stream`, 8 GiB) read 20.7 GB, about twice
-  the 10.6 GB data part. [V]
+  (`components.rs:49-51`), and the cost model counts 2 passes (`cost.rs:553-555`). [V]
+- engine.txt called this "about 2× avoidable". The result file does not support that. The
+  `wcc-stream` rows run the kernel 3 times in one process (`--reps 3`, "best of 3 in one
+  process") and read 20.0–20.8 GB per row, so about 6.9 GB per run: 0.65 of the 10.3 GB data
+  part, because the finish reads only the lists outside the giant component. And the
+  one-pass kernel took 3.49 s against 0.40 s for the sampled one in RAM on Friendster at
+  16 threads (`bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
+  `engine-wcc-large`; found by the M3–M4 issue pass, not recomputed here). Which form is
+  faster from a cold drive is not measured. The gap is that the plan cannot choose. [V]
 
 ### C18. No thrashing guard [V]
 
@@ -272,7 +280,7 @@ repetitions, recomputed here; the handoff's medians match):
 | C4 | a second stream for the in-lists under the same brand (`Plan::with_pair` exists) | WCC already streams | medium |
 | C5, C3 | compare the `seconds` of the candidate plans | the estimates exist | small, but the time model must first be checked (C11, C12, SPREAD) |
 | C16 | cause analysis first (r1-ooc); the lab's ~1.08× shows the gap is not intrinsic | lab vs product, different variants | profiling |
-| C17 | pass `sample: false` in the streamed regime | the option exists and is tested | one line plus a test |
+| C17 | measure sampled vs one-pass WCC streamed from a cold drive, then let the plan choose | both forms exist and are tested | one experiment |
 
 ## Appendix: commands of the [M] rows
 
