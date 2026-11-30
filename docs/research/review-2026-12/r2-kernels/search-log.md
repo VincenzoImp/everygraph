@@ -96,3 +96,40 @@ Frameworks reader (Opus, high), 2026-11-30, as it reported:
   reproducib*/"negative result" AND framework (0); arXiv ti:benchmark graph frameworks
   (6, 0 relevant). Only one reproduction-style paper found (Loukil 2025, closed).
 - To re-run when OpenAlex returns: `filter=cites:` W2802440256, W3161374268, W4396812314.
+
+Connectivity reader (Opus, high), 2026-11-30, as it reported:
+- Identity: Semantic Scholar batch of 7 arXiv ids (6 resolved); OpenAlex search failed
+  (budget); Semantic Scholar search 429; Crossref `query.bibliographic`, 12 queries (DOIs
+  for Montresor, Khaouid, Lü, Blelloch'12, Shun'13 poster, Shun'14, Nguyen'14,
+  Demmel'15, Afforest); arXiv API confirmed 1511.00367 and 1103.5320.
+- Forward hop (Semantic Scholar): Liu k-core 8 citers (1 kept: Toggle Tree); BGSS 30
+  (23 from 2023 on; 1 kept); ConnectIt 42 (about 29 from 2023 on; 0 carded, FastCC
+  missing, Contour and "Two choices suffice" queued).
+- Backward hop: OpenAlex `referenced_works` unavailable; the reference lists of ConnectIt,
+  BGSS and Liu were read instead (partial hop).
+- Negative results: Crossref "k-core decomposition experimental evaluation comparison"
+  (8, 0 kept); Crossref "connected components algorithms experimental evaluation
+  reproducibility shared memory" (8, 0); arXiv "connected components" + experimental +
+  shared-memory (2, 0 new); arXiv title core + decomposition + experimental/benchmark/
+  survey (10, 2 queued). No reproduction contradicting ConnectIt, BGSS or Liu was found;
+  the only counter-evidence on determinism cost is Nguyen'14 against Blelloch'12.
+
+Gaps reader (Opus, high), 2026-11-30, as it reported (with one helper for the 2025–26
+search pass):
+- OpenAlex doi:10.1145/3712285.3759872 → Chalmers open copy of Wasp; ACM 403.
+- PKC and ParK: OpenAlex (closed), Semantic Scholar (closed / 429), web search (10 + 10
+  hits; SC17 poster, PSU and ODU dissertations found but behind Cloudflare, not
+  bypassed); cse.psu.edu/~kxm85 (no PDF).
+- GraphBLAS: OpenAlex (bronze OA, ACM 403); `gh api` on the repository Doc/papers (the
+  1037 and 1000 preprints, the JIT chapter).
+- `gh api` for commits and licences of FAST-BCC, PASGAL, Toggle Tree.
+- Helper: s2search.py 8 queries (429); arxivsearch.py about 40 queries (Toggle Tree
+  kept; the rest GPU, distributed, theory or known); OpenAlex forward citations 2025+
+  of PASGAL, Liu k-core, ConnectIt, BGSS, FAST-BCC, ρ/Δ*, Wasp, LOTUS, GBBS, GAP,
+  DO-BFS, propagation blocking: 376 works, 3 kept (FastCC, Fast-SCC, Rebo); Semantic
+  Scholar forward citations for 10 seeds: 278, 0 new; 8 OpenAlex keyword searches (top 50
+  each, 0 kept, then the budget ran out); 16 DBLP queries (anti-bot page); web searches on
+  FCPC'25, PPoPP'26, SPAA'26 and "beats X" (0 new in-scope CPU kernel papers).
+- Coverage gap recorded: ICPP'26, Euro-Par'26, HPDC'26, ICS'26, CLUSTER'26, VLDB and
+  SIGMOD'26 are covered only through citation graphs and web search (DBLP and S2 search
+  blocked).

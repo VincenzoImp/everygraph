@@ -56,14 +56,14 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 
 | Field | Content |
 |---|---|
-| Best algorithm | Δ*-stepping / ρ-stepping (PASGAL), Wasp (asynchronous, SC'25); Δ chosen from the weights. |
+| Best algorithm | Δ*-stepping / ρ-stepping (PASGAL); Wasp (asynchronous work stealing, SC'25): 2.2× geomean over tuned baselines at 128 threads, but only 1.3–1.4× over GAP on orkut and about parity near 16 threads (dantonio-2025-wasp); Δ chosen from the weights. |
 | Best implementation | R, orkut, pair costs 1–255, mean of 64 sources: GAP f64 0.185 s, GAP int32 0.128, PASGAL int 0.227, **ours f64 0.232 (1.25× GAP f64)**. Wasp not run here. |
 | Technique | Buckets with fusion (GAP), lazy frontier and local queues (PASGAL). |
 | Memory | Ours anon 2.74 GiB, GAP f64 4.55, PASGAL 2.78 (orkut, exploratory). |
 | Out of core | none anywhere. |
-| Determinism | Distances unique for all; ours bit-identical. |
+| Determinism | Distances unique for all (also in floats if every addition uses one precision; inference in dantonio-2025-wasp); ours bit-identical. Wasp and GAP give no deterministic parents. |
 | Distance and why | 1.25× GAP at the same precision; the int32 GAP row shows precision costs GAP itself 1.45×. sota-2026-11 G2: extra passes over shared bitsets per step. |
-| Cheapest experiment | Wasp and GBBS SSSP same-machine runs (P7); the S7 lazy-frontier change. |
+| Cheapest experiment | Wasp (int32/float32 builds) as a same-machine reference (P5); Wasp's leaf pruning, list splitting and pull-before-push for degree ≤ 8 behind a flag in `sssp.rs`; GBBS edgeMapBlocked if Σdeg ≫ live outputs (dhulipala-2018-gbbs). |
 
 ## WCC
 
@@ -74,9 +74,9 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 | Technique | Sample two neighbours per node, find the giant, finish only the rest. |
 | Memory | Ours 0.96 GiB anon on orkut vs GAP 1.84, ConnectIt 1.06 (exploratory). Friendster ours 15.16 GiB anon, ConnectIt 15.97 (exploratory, lab README). |
 | Out of core | Ours streamed: 1.010 s vs 0.479 s in RAM on Friendster (X: two passes, `sample: true` is always passed; engine.txt Q1). |
-| Determinism | Labels = smallest node in ours; ConnectIt/Afforest also link to the smaller root. |
-| Distance and why | 1.43× GAP on orkut, level with ConnectIt. Unknown on large graphs. |
-| Cheapest experiment | Official twitter-sym and Friendster rows of GAP and ConnectIt (P7); streamed WCC with `sample: false` (one pass). |
+| Determinism | Labels = smallest node in ours. Afforest's Theorem 1 (link correct for any edge order and any partition into subsets) and its invariant π(x) ≤ x make the minimum-id label canonical for any schedule, chunking or streaming order (sutton-2018-afforest; inference from its lemmas). |
+| Distance and why | 1.43× GAP on orkut, level with ConnectIt. Unknown on large graphs. No 2023–2026 CPU work verifiably beats ConnectIt (FastCC claims 10.6–55.5×, closed and implausible as stated). |
+| Cheapest experiment | Official twitter-sym and Friendster rows of GAP and ConnectIt (P5); streamed WCC with `sample: false` (one pass). |
 
 ## SCC
 
@@ -88,19 +88,19 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 | Out of core | none anywhere. |
 | Determinism | Labels unique in ours (minimum id). |
 | Distance and why | Unknown. On roads we barely beat one-thread Tarjan; PASGAL reports 4–19× over GBBS on large-diameter graphs. |
-| Cheapest experiment | PASGAL SCC and GBBS SCC on twitter-dir and roadnet-ca, same machine (P7). |
+| Cheapest experiment | PASGAL SCC and GBBS SCC on twitter-dir and roadnet-ca, same machine (P5). Newer work: Fast-SCC claims only 1.03× over BGSS. |
 
 ## k-core
 
 | Field | Content |
 |---|---|
-| Best algorithm | Liu, Dong, Gu, Sun (SIGMOD'25): active set, sampled hub degrees, VGC, hierarchical buckets (Parallel-KCore). |
+| Best algorithm | Liu, Dong, Gu, Sun (SIGMOD'25): online peeling with an active set, sampled hub degrees, VGC, hierarchical buckets. **New (preprint, 2026-11-25): the same algorithm with Toggle Tree sets** (hierarchical bitmaps for the active set and frontiers): orkut 0.265 s vs Liu/PASGAL 0.435, Friendster 2.67 vs 3.14, about 2.0× geomean, 192 hyper-threads (jiang-2026-toggletree Table 4). Streamed: the h-index / locality iteration (SemiCore*, 8 B per node; Twitter 62 passes; wen-2016-semicore, khaouid-2015-kcore-pc, montresor-2013-distkcore). |
 | Best implementation | R, orkut: Parallel-KCore 0.455 s, **ours 0.572 (1.26×)**, NetworKit 0.584, GBBS Julienne 0.860. Large graphs, ours (C, raw, best of 5): Friendster 9.60 s, twitter-sym 9.03 s at 16 threads; Liu reports Friendster 3.68 s and Twitter 2.72 s on 192 HT (scale check). |
-| Memory | Ours 1.04 GiB anon orkut, PKC 2.40, GBBS 1.16; Friendster ours 16.11, PKC 37.31 (exploratory). |
-| Out of core | Ours: semi-external with random reads. h-index iteration would stream (primitives § 3). |
+| Memory | Parallel-KCore's code: ≥ 120 B per node of hash bags (inference, liu-2025-kcore); Toggle Tree: about 1 bit per node per set. Ours 1.04 GiB anon orkut, PKC 2.40, GBBS 1.16; Friendster ours 16.11, PKC 37.31 (exploratory). |
+| Out of core | Ours: semi-external with random reads; orkut's 5,667 peeling subrounds make a streamed peel impractical. The h-index iteration streams with O(n) state and gives the same unique answer (primitives § 3). |
 | Determinism | Core numbers unique. |
-| Distance and why | 1.26× PKC on orkut. Large graphs unknown here; twitter-sym barely scales from 8 to 16 threads (9.71 → 9.03 s, C), which points at hub contention or round count (sota-2026-11 G1). |
-| Cheapest experiment | Official Parallel-KCore rows on twitter-sym and Friendster (P7); then S3 (edge-balanced frontier runs). |
+| Distance and why | 1.26× PKC on orkut. Liu's Table 3 shows sampling and VGC change orkut by at most about 10%, so the gap is in the set and bucket structures, which Toggle Tree targets (inference). Large graphs unknown here; twitter-sym barely scales from 8 to 16 threads (9.71 → 9.03 s, C), which points at hub contention or round count (sota-2026-11 G1). |
+| Cheapest experiment | Official Parallel-KCore and Toggle Tree (MIT) rows on orkut, twitter-sym and Friendster (P5); then a hierarchical-bitmap active set in a lab copy of `kcore.rs` (P6); for the streamed regime, SemiCore* pass counts (P8). |
 
 ## Triangles (not built; #51)
 
@@ -110,3 +110,27 @@ Paper numbers come from 2- or 4-socket servers. They are scale checks, never rat
 | Best implementation | R, orkut: GAP 3.03 s, GBBS 3.44, NetworKit 13.57. |
 | Our distance | No kernel. The lab's Friendster count was 67.5–75.8 s (sota-kernels). |
 | Cheapest experiment | Build #51 on the intersection primitive; compare with GAP on orkut and twitter-sym. |
+
+## Biconnected components, articulation points, bridges (not built; portfolio rank 5)
+
+| Field | Content |
+|---|---|
+| Best algorithm | FAST-BCC (PPoPP'23): spanning forest by connectivity, Euler tour, first/last/low/high tags by sparse-table RMQ, connectivity on an implicit skeleton; O(n) extra space. |
+| Best implementation | FAST-BCC (MIT): orkut 0.103 s vs GBBS 0.158, sequential Hopcroft–Tarjan 3.14; USA road 0.336 vs GBBS 4.64 (192 hyper-threads; dong-2023-fastbcc Table 2). |
+| Memory | About 8 arrays of n words plus the Euler tour (2n). Tarjan–Vishkin up to 11× more. |
+| Out of core | Plausible: O(n) state plus connectivity passes (inference). |
+| Determinism | The partition is unique; labels need a canonical post-pass. |
+| Our distance | No kernel; 8 of 10 catalogs have it (catalogs.md). |
+| Cheapest experiment | A bridges-only kernel on orkut and an OSM road against sequential Hopcroft–Tarjan, after WCC can output a spanning forest. |
+
+## Cross-kernel notes
+
+- **Huge pages.** Galois's 2 MB pages cut TLB misses 1.9–11.2× on Optane (gill-2020-optane);
+  an A/B of THP always vs madvise on our CSR and state arrays costs minutes.
+- **The Galois "1.6× over GBBS, 1.9× over GAP"** often quoted (sota-kernels § 2) was measured on
+  Optane memory mode at 96 threads, not in DRAM (gill-2020-optane, Fig. 9).
+- **Determinism costs, as published:** min-root union-find 0; deterministic BFS tree 1.07–1.17×
+  at 64 hyper-threads (blelloch-2012-internaldet); priority update vs test-and-set BFS
+  1.2–2.05× (shun-2013-priorityupdate); generic deterministic scheduling 2.4–4.2×
+  (nguyen-2014-detgalois); order-free float summation ≥ 3× (demmel-2015-reprosum). None
+  explains our 5.4× BFS gap; the third pass does (beamer-2015-gap).

@@ -103,11 +103,6 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | COBRA | arXiv:2011.08451 | arXiv "propagation blocking" | accepted: balaji-2020-cobra (hardware, marginal) |
 | Relabeling poster (ISPASS'21) | – | snowball | rejected: 3-page poster, peripheral |
 | LaganLighter | github | snowball | rejected: no iHTL code; no paper on PageRank beyond iHTL |
-| Wasp (SC'25) | doi:10.1145/3712285.3759872 | seed | pending (gaps reader) |
-| PKC (IPDPSW'17), ParK (BigData'14) | – | seed | pending (gaps reader) |
-| SuiteSparse:GraphBLAS Alg. 1000 and 1037 | doi:10.1145/3577195 | seed | pending (gaps reader) |
-| Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | pending (gaps reader) |
-| FAST-BCC (PPoPP'23) | arXiv:2301.01356 | earlier review | pending (gaps reader) |
 | Ligra; Ligra+; Julienne; GBBS; GAP; Azad IISWC'20; DO-BFS; MS-BFS; PASGAL; Wen/De Man FCPC'25; ParlayLib; BYO | see cards | seeds, earlier review | accepted: shun-2013-ligra, shun-2015-ligraplus, dhulipala-2017-julienne, dhulipala-2018-gbbs, beamer-2015-gap, azad-2020-gapframeworks, beamer-2012-dobfs, then-2014-msbfs, dong-2024-pasgal, wen-2025-practicalbfs, blelloch-2020-parlaylib, wheatman-2024-byo |
 | Parallel Cluster-BFS | arXiv:2410.17226 | forward from GBBS (S2 citers) | accepted: wang-2024-clusterbfs |
 | Parallel semisort and related problems | arXiv:2304.10078 | forward from GBBS | accepted: dong-2023-semisort |
@@ -127,6 +122,32 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Parallel contraction hierarchies (ICS'25) | doi:10.1145/3721145.3725744 | forward from GBBS; wen-2025 | pending (#91) |
 | Multi-bucket queues (SPAA'24); SMBQ (CCPE'26); waste-efficient work stealing (PPoPP'26) | – | GBBS citers | pending, marginal |
 | PaC-trees, Aspen, CPAM, Terrace | – | BYO references | rejected for r2: route to r9-dynamic |
-| ConnectIt, Afforest, det. union-find, BGSS SCC, Liu k-core, Liu batched, SemiCore, Montresor, Khaouid, internally deterministic, priority updates, phase-concurrent hash, Deterministic Galois, Demmel–Nguyen | various | seeds, earlier review | pending (connectivity reader) |
+| Wasp (SC'25) | doi:10.1145/3712285.3759872 | seed | accepted: dantonio-2025-wasp (CC-BY copy at Chalmers) |
+| PKC (IPDPSW'17) | doi:10.1109/IPDPSW.2017.151 | seed | accepted (secondary): kabir-2017-pkc; full text missing |
+| ParK (BigData'14) | doi:10.1109/BigData.2014.7004366 | seed | accepted (secondary): dasari-2014-park; full text missing |
+| SuiteSparse:GraphBLAS Alg. 1037 | doi:10.1145/3577195 | seed | accepted: davis-2023-graphblas1037 (repository preprint) |
+| SuiteSparse:GraphBLAS Alg. 1000 | doi:10.1145/3322125 | backward from 1037 | accepted: davis-2019-graphblas1000 (marginal) |
+| Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | accepted: gill-2020-optane |
+| FAST-BCC (PPoPP'23) | arXiv:2301.01356 | earlier review | accepted: dong-2023-fastbcc |
+| Toggle Tree (arXiv 2611.33738) | arXiv:2611.33738 | forward from Liu k-core and BGSS | accepted: jiang-2026-toggletree |
+| FastCC (TACO'26) | doi:10.1145/3803020 | forward from ConnectIt | accepted (abstract): jia-2026-fastcc; full text missing |
+| Fast-SCC (SSRN 2026) | doi:10.2139/ssrn.6277055 | forward from BGSS | accepted (abstract): luo-2026-fastscc |
+| Rebo (IPDPS'26) | doi:10.1109/IPDPS65963.2026.00088 | forward from propagation blocking | accepted (abstract): chen-2026-rebo; full text missing |
+| FCPC'25 contest papers (7) | doi:10.1145/3711708.3723443–3723452 | forward from PASGAL | rejected: serial or unnamed baselines (abstracts); full texts ACM-only |
+| Toward efficient asynchronous SSSP (IPDPSW'25) | doi:10.1109/IPDPSW66978.2025.00220 | Wasp lineage | rejected: superseded by the SC'25 full text |
+| ConnectIt; Afforest; deterministic union-find; BGSS SCC; Liu k-core; Liu batched; SemiCore; Montresor; Khaouid; internally deterministic; priority updates; phase-concurrent hash; Deterministic Galois; Demmel–Nguyen | see cards | seeds, earlier review | accepted: dhulipala-2020-connectit, sutton-2018-afforest, fedorov-2023-detunionfind, wang-2023-scc, liu-2025-kcore, liu-2024-kcore-batched, wen-2016-semicore, montresor-2013-distkcore, khaouid-2015-kcore-pc, blelloch-2012-internaldet, shun-2013-priorityupdate, shun-2014-phasehash, nguyen-2014-detgalois, demmel-2015-reprosum |
+| Contour connectivity | arXiv:2311.02811 | forward from ConnectIt | rejected: ConnectIt re-integrated into Chapel/Arachne, not the reference build; 1.4× claim |
+| Two choices suffice: k-out sampling for k ≥ 2 | arXiv:2610.42067 | forward from ConnectIt | pending (theory behind our 2-out sampling) |
+| A Rust core-decomposition library | arXiv:2512.00233 | forward from Liu k-core | rejected: compared only with NetworkX and itself |
+| A deterministic work–depth tradeoff for SCC (SPAA'25) | doi:10.1145/3694906.3743350 | forward from BGSS | missing (ACM); theory |
+| HistCore (ICDE'26), Geld (GPU D-core) | – | forward from Liu k-core | rejected: GPU |
+| Sub-polynomial parameterized k-core; k-core community search; FirmCore; minimal cores | – | forward from Liu k-core | rejected: theory or other problems |
+| Batch-dynamic connectivity (arXiv 2411.11781); BTS distributed union-find; machine-verified DSU | – | forward from ConnectIt | rejected: dynamic, distributed or verification (monitor) |
+| Performance-driven optimization of parallel BFS | arXiv:2503.00430 | forward from BGSS | pending (BFS) |
+| K-core decomposition on super large graphs with limited resources | arXiv (2021) | evaluation query | pending (high: a direct m3-03 competitor) |
+| Experimental evaluation of distributed k-core decomposition | arXiv (2024) | evaluation query | pending (pass counts) |
+| Lü et al., the h-index of a network node | doi:10.1038/ncomms10168 | Crossref | pending (h-index convergence) |
+| EMCore; Sarıyüce streaming k-core | – | SemiCore and Liu references | rejected: superseded / incremental |
+| Semi-external SCC | search term | BGSS gap | pending search |
 | ρ-stepping, Mind the Gap, AdaMW, Δ-stepping, ordered GraphIt, MultiQueues, LAGraph, push-pull GraphBLAS, Galois, Rusty-PBBS, Abdi SPAA'24 | various | seeds, earlier review | pending (not yet assigned: subagent limit) |
 | Shun–Tangwongsan triangles, LOTUS, MGT, EmptyHeaded, Peregrine, Sandslash, GraphMineSuite, HyperBall, KADABRA, SILVAN, Bavarian, Brandes, PLL, ADS/HIP, Oasis | various | seeds, coverage gaps | pending (not yet assigned: subagent limit) |

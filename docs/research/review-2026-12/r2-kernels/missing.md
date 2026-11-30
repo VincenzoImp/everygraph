@@ -45,3 +45,17 @@ answers the question on our machine.
 | Fuad, Vedadi Gargary, BFSBlitz (FCPC'25) | 10.1145/3711708.3723444 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723444 | direct BFS engineering; abstract compares with serial only | nothing |
 | Zhang, Qin, Zhang, Liu, HisOrder (FCPC'25) | 10.1145/3711708.3723445 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723445 | BFS-aware ordering (r5) | nothing |
 | Loukil, Sfaxi, Robbana, Scaling down to scale up (Computing 2025) | 10.1007/s00607-025-01510-2 | OpenAlex: closed, no open copy | the only reproduction-style single-machine framework benchmark found (anti-echo-chamber check) | nothing |
+
+## 3. Kernel frontier sources (priority: low unless noted)
+
+| Work | DOI | URLs tried | Part missing | Blocks |
+|---|---|---|---|---|
+| Kabir, Madduri, PKC (IPDPSW'17) | 10.1109/IPDPSW.2017.151 | OpenAlex (closed); Semantic Scholar (CLOSED); cse.psu.edu/~kxm85/ (no PDF; publications_bib 404); etda.libraries.psu.edu/catalog/15185hzk134 (Cloudflare 403); ResearchGate (request only) | full method and evaluation | nothing: secondary sources suffice |
+| Dasari, Ranjan, Zubair, ParK (BigData'14) | 10.1109/BigData.2014.7004366 | ResearchGate (request only); digitalcommons.odu.edu/cgi/viewcontent.cgi?article=1052&context=computerscience_etds (Cloudflare 403); IEEE Xplore (paywall) | full text | nothing |
+| Jia et al., FastCC (TACO'26) | 10.1145/3803020 | https://dl.acm.org/doi/pdf/10.1145/3803020 (403); arXiv (no hit) | everything beyond the abstract | whether the WCC frontier moved (medium priority: the only >10× claim over ConnectIt) |
+| Chen, Chung, Rebo (IPDPS'26) | 10.1109/IPDPS65963.2026.00088 | IEEE CSDL (paywall); yuang-chen.github.io; arXiv | baselines, machine | the PageRank frontier check (medium) |
+| Luo, Hu, Feng, Fast-SCC (SSRN 2026) | 10.2139/ssrn.6277055 | papers.ssrn.com (403) | evaluation setup | nothing |
+| FCPC'25 papers (7, e.g. cache-optimized BFS) | 10.1145/3711708.3723443 – 3723452 | ACM DL (403) | full texts | nothing likely |
+| A deterministic work–depth tradeoff for SCC (SPAA'25) | 10.1145/3694906.3743350 | https://dl.acm.org/doi/pdf/10.1145/3694906.3743350 | full text | nothing (theory) |
+| Montresor et al., TPDS journal version | 10.1109/TPDS.2012.124 | IEEE (paywall); arXiv 1103.5320 (6-page version read) | journal extensions | nothing |
+| Algorithm 1037, final ACM version | 10.1145/3577195 | https://dl.acm.org/doi/pdf/10.1145/3577195 (403); the 2022 preprint read | differences from the preprint, if any | nothing |
