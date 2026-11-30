@@ -62,18 +62,13 @@ first, unstyled mockup, which had a switch for every alternative.
 > **V3 — default theme.** ★ Dark for the viewer, light for exported images. Or: follow
 > the operating system. Or: light everywhere.
 
-> **V4 — colour of regions.** With more than about eight regions, colours cannot all be
-> told apart, least of all by colour-blind users.
-> ★ **A few well-separated colours reused** for regions that do not touch (like a
-> political map); names and borders carry identity.
-> **One colour per top region** (as in the screenshots): prettier, but some pairs are too
-> close and colours repeat anyway beyond eight.
-> **Proposed by the review of 2026-12, for the owner to decide:** a **hue family per
-> top-level region**, from `regions.parent`, lighter or darker with depth. Readers take
-> the same colour to mean "related" (one study of 2006, 48 people: 6.8 on a 9-point
-> scale), so reused colours suggest links that are not there; a family makes the same
-> colour mean "inside the same top-level region", which is true. The viewer's **Preview
-> options** switch between the three, and `style/data.html` § 2 shows them side by side.
+> **V4 — colour of regions.** ★ **A hue family per top-level region**, from
+> `regions.parent`: everything inside a top-level region keeps its hue, lighter or darker
+> with depth, so the same hue means "inside the same top-level region". Nine hues are
+> reused only by regions that do not touch; names and borders carry identity; aggregates
+> are grey. Readers take the same colour to mean "related" (one study of 2006, 48 people:
+> 6.8 on a 9-point scale). Decided on 2026-11-30 after the design review
+> (`design/DECISIONS.md`); `style/data.html` § 2 measures it.
 
 ### Zooming in, selecting, inspecting
 

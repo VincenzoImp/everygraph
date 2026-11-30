@@ -26,7 +26,7 @@ labels: type:spec, area:map, P0, risk:medium, size:M
 | F13 | `verify` may use O(entities) dense memory, sized from the section table; the spec says how much. |
 | F14 | Writer throughput: parallel compression with the same bytes (built in {{#m5-03-tile-builder}}); no format change. |
 
-**Decision step, F10 and the colour rule** (REPORT § 10 row 5; `coherence.md` § 3.8). The approved rule reuses five region colours. Same hue reads as related (fabrikant-2006-regions Exp. 2: 6.8 on a 9-point scale, t(47) = 8.51; one study, 2006, 48 people, point displays, so dated: r10 M1, `coherence.md` § 5). The recommendation is a hue family per top-level region, drawn from `regions.parent`, with depth by lightness; no format change. Because it changes an approved visible rule, make a preview under `design/preview/` first (CLAUDE.md § 8), then record the decision and its dated evidence in `design/DECISIONS.md` and ADR 0025. If the baked `colour` field keeps a meaning, the spec says which.
+**F10, the colour rule** (REPORT § 10 row 5; `coherence.md` § 3.8). Decided on 2026-11-30 (`design/DECISIONS.md`, "Region colours: a hue family per top-level region"), with its preview (`viewer.html`, `data.html` § 2) and its dated evidence (fabrikant-2006-regions Exp. 2: 6.8 on a 9-point scale, t(47) = 8.51; one study, 2006, 48 people, point displays: r10 M1, `coherence.md` § 5): a hue family per top-level region, derived by the viewer from `regions.parent`, nine anchors reused only by regions that do not touch, a neutral for aggregates and unlabelled regions; no format change. This issue writes it into `docs/spec/egmap.md` (§ 11) and ADR 0025, and says what the baked `colour` field means now (for example the anchor index, computed by the writer with the viewer's algorithm, `design/preview/style/viewer-assets/region-family.js`), or retires it.
 
 **Also before the freeze:** the coordinate precision result of {{#m5-17-coordinate-precision}}; the summary-map rules of {{#m5-15-summary-export}} expressible in the format; the label wording of § 3.4 ("the level scheme of Been et al. 2006 § 5, one level per zoom; consistent, not optimal"; r4 § 1.2 item 9).
 
@@ -40,4 +40,4 @@ labels: type:spec, area:map, P0, risk:medium, size:M
 
 **Depends on** {{#f4-03-egmap-code-to-spec}}, {{#f4-02-selection-model}}, {{#m5-17-coordinate-precision}}, {{#m5-03-tile-builder}}, {{#f3-04-level-strength}}
 
-**Design reference.** `design/preview/style/viewer.html` and `data.html` (what the viewer shows from the file); `design/DECISIONS.md` (region colours, "What a shared map reveals"); a preview for the colour rule as above.
+**Design reference.** `design/preview/style/viewer.html` and `data.html` (what the viewer shows from the file); `design/DECISIONS.md` ("Region colours: a hue family per top-level region", "What a shared map reveals").

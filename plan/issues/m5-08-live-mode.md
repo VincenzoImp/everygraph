@@ -20,4 +20,4 @@ labels: type:feature, area:viewer, P1, risk:medium, size:M
 
 **Depends on** {{#m5-05-viewer-core}}, {{#m7-01-point-queries}}, {{#m7-02-shortest-paths}}, {{#f4-02-selection-model}}
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Same screens as the static viewer (`design/preview/style/viewer.html`); live mode adds answers the file cannot hold (full neighbourhoods, arbitrary paths, filters). The server prints the line shown in `cli.md` ("Serving on http://127.0.0.1:… (this computer only)").
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`; the viewer's rows of 2026-11-30).** Same screens as the static viewer (`design/preview/style/viewer.html`), with its selection as clauses joined by "or", region colours by top-level region, outlines by rank and one-line caption; live mode adds answers the file cannot hold (full neighbourhoods, arbitrary paths, filters), and resolves a multi-clause selection exactly where static mode reads the region table. The server prints the line shown in `cli.md` ("Serving on http://127.0.0.1:… (this computer only)").

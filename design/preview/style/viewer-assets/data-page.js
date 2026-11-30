@@ -52,31 +52,16 @@ function sepOf(p) {
   return out;
 }
 
-/* ---------- the sample map: adjacency of the top-level regions and the two colourings ---------- */
+/* ---------- the sample map: adjacency of the top-level regions and their colours ---------- */
 const TOPS = root.kids, NT = TOPS.length, ADJ = TOPS.map(() => []), EDGES = [];
 for (let i = 0; i < NT; i++) for (let j = i + 1; j < NT; j++) { const gap = Math.hypot(TOPS[i].x - TOPS[j].x, TOPS[i].y - TOPS[j].y) - TOPS[i].r - TOPS[j].r; if (gap < 90) { ADJ[i].push(j); ADJ[j].push(i); EDGES.push([i, j]); } }
-function dsatur(k) {                                    // proper colouring, most-constrained first, least-used colour first (balanced)
-  const col = new Array(NT).fill(-1), used = new Array(k).fill(0);
-  for (let step = 0; step < NT; step++) {
-    let best = -1, bs = -1, bd = -1;
-    for (let i = 0; i < NT; i++) { if (col[i] >= 0) continue; const sat = new Set(ADJ[i].map(j => col[j]).filter(c => c >= 0)).size; if (sat > bs || (sat === bs && ADJ[i].length > bd)) { best = i; bs = sat; bd = ADJ[i].length; } }
-    const taken = new Set(ADJ[best].map(j => col[j])); let pick = -1;
-    for (let c = 0; c < k; c++) if (!taken.has(c) && (pick < 0 || used[c] < used[pick])) pick = c;
-    if (pick < 0) return null; col[best] = pick; used[pick]++;
-  }
-  return { col, used };
-}
-const MINK = [2, 3, 4, 5, 6].find(k => dsatur(k));       // fewest colours the greedy colouring manages with
-const REUSE = dsatur(5).col;                            // colouring (b): the five-colour region set d1…d5
-const bySize = TOPS.map((c, i) => i).sort((a, b) => TOPS[b].n - TOPS[a].n), HUE = new Array(NT);
-bySize.forEach((i, rank) => { HUE[i] = rank < 9 ? rank + 1 : 10; });   // colouring (a): one hue each for the nine largest, d10 for the rest
-RegionFamily.assignHues(TOPS, ADJ);                     // colouring (c), proposed by the review of 2026-12: a hue family per top-level region
-const famHex = (n, theme) => RegionFamily.colour(n, PAL[theme].cur.map);
-function adjStats(theme, slotOf) {                      // weakest pair among regions that actually touch
-  const P = PAL[theme].cur.d, o = {}; let same = 0;
-  for (const [k] of VIS) { let w = 1e9, wi = null; for (const [i, j] of EDGES) { const a = slotOf(i), b = slotOf(j); if (a === b) { if (!k) same++; continue; } const d = dE(P[a], P[b], k); if (d < w) { w = d; wi = [i, j]; } } o[k || 'normal'] = { w, pair: wi }; }
-  o.same = same; return o;
-}
+/* a hue family per top-level region (region-family.js): nine anchors --d1…--d9, --d10 for aggregates and regions whose
+   most common label is "none"; the invented weak splits are those of the unlabelled clusters, as in viewer.html */
+TOPS.forEach(c => { c.neutral = c.kind === 'aggregate' || c.cat === 4; c.weakSplit = /^Unlabelled cluster/.test(c.name); });
+const FAMPAL = { light: PAL.light.cur.d.slice(0, 9), dark: PAL.dark.cur.d.slice(0, 9), neutral: { light: PAL.light.cur.d[9], dark: PAL.dark.cur.d[9] } };
+RegionFamily.assign(TOPS, ADJ, FAMPAL);
+const famHex = (n, theme) => RegionFamily.colour(n, n.top.famSlot < 0 ? FAMPAL.neutral[theme] : FAMPAL[theme][n.top.famSlot], PAL[theme].cur.map);
+const weakChild = n => !!n.parent && !!n.parent.weakSplit && n.kind !== 'address' && n.kind !== 'more';
 
 /* ---------- drawing a map specimen as SVG ---------- */
 const num = n => Math.round(n).toLocaleString('en-US');
@@ -94,7 +79,7 @@ function truncate(t, f, maxW) { if (tw(t, f) <= maxW) return t; let s = t; while
 function drawMap(el, o) {
   o = o || {};
   const theme = themeOf(el), P = PAL[theme].cur, W = o.W || Math.round(el.clientWidth) || 520, H = o.H || 340, T = o.T || 84, uid = ++UID;
-  const focus = o.at != null && o.at !== '' ? nodeById(o.at) : root, mode = o.color || 'reuse';
+  const focus = o.at != null && o.at !== '' ? nodeById(o.at) : root, mode = o.color || 'family';
   const oldWin = WIN; if (o.win) WIN = o.win;
   let k, cx, cy, pd = null;
   if (focus === root) { k = Math.min(W / (2 * root.bw), H / (2 * root.bh)) * .94 * (o.zf || 1); cx = 0; cy = 0; } else { k = Math.min(W, H) / (2 * focus.r) * .8 * (o.zf || 1); cx = focus.x; cy = focus.y; }
@@ -122,7 +107,7 @@ function drawMap(el, o) {
   const divIdx = n => { const v = n.intv; if (!v) return 4; let a = 0, b = 0; for (let m = 0; m < 6; m++) { a += v[m]; b += v[m + 6]; } const ch = a + b ? (b - a) / (a + b) : 0; return 4 + Math.max(-3, Math.min(3, Math.round(ch / (o.divStep || .03)))); };
   const fillIdx = n => mode === 'div' ? divIdx(n) : 2 + Math.min(4, Math.floor(n.u * 5));
   const fillVar = n => 'var(--' + (mode === 'div' ? 'v' : 's') + fillIdx(n) + ')', fillHex = n => (mode === 'div' ? P.v : P.s)[fillIdx(n) - 1];
-  const col = n => mode === 'family' ? famHex(n.kind === 'address' || n.kind === 'more' ? n.parent : n, theme) : mode === 'hue' ? 'var(--d' + HUE[n.top.idx] + ')' : mode === 'label' ? (n.cat === 4 ? 'var(--line-strong)' : 'var(--d' + [1, 2, 3, 10][n.cat] + ')') : mode === 'none' ? 'var(--line-strong)' : 'var(--d' + (REUSE[n.top.idx] + 1) + ')';
+  const col = n => mode === 'family' ? famHex(n.kind === 'address' || n.kind === 'more' ? n.parent : n, theme) : mode === 'label' ? (n.cat === 4 ? 'var(--line-strong)' : 'var(--d' + [1, 2, 3, 10][n.cat] + ')') : 'var(--line-strong)';
   const onFill = hex => relLum(hex) > .3 ? (theme === 'dark' ? 'var(--map-bg)' : 'var(--map-ink)') : (theme === 'dark' ? 'var(--map-ink)' : 'var(--map-bg)');
 
   /* what is selected, linked or on the path stays at full strength; the rest dims to 60% */
@@ -154,8 +139,9 @@ function drawMap(el, o) {
     if (skel && n.depth >= 2 && skel.has(n.top.id)) { A.push('<circle ' + g + ' class="m-skel"/>'); continue; }
     let st;
     if (fillMode) st = it.e > .5 ? 'fill:none;stroke:var(--line-strong);stroke-width:1' : 'fill:' + fillVar(n) + ';stroke:var(--map-bg);stroke-width:1';
-    else st = 'fill:' + c + ';fill-opacity:' + (mode === 'label' && n.cat === 4 || covers(it) ? 0 : n.kind === 'aggregate' ? .05 : (.12 - .07 * it.e).toFixed(3)) + ';stroke:' + c + ';stroke-width:' + (n.kind === 'aggregate' || it.s < 9 ? 1 : 1.5);
-    A.push('<circle ' + g + ' style="' + st + '"' + (n.kind === 'subdivision' ? ' stroke-dasharray="4 3"' : '') + op(it.a) + '/>');
+    else st = 'fill:' + c + ';fill-opacity:' + (mode === 'label' && n.cat === 4 || covers(it) ? 0 : n.kind === 'aggregate' ? .05 : ((.12 - .07 * it.e) * (weakChild(n) ? .5 : 1)).toFixed(3)) + ';stroke:' + c + ';stroke-width:' + (n.kind === 'aggregate' || it.s < 9 || isLeafCommunity(n) ? 1 : n.depth === 1 ? 2 : 1.5);
+    A.push('<circle ' + g + ' style="' + st + '"' + (n.kind === 'subdivision' || weakChild(n) ? ' stroke-dasharray="4 3"' : '') + op(it.a) + '/>');
+    if (n.weakSplit && it.e < .5 && it.s > 16 && !fillMode) A.push('<circle cx="' + f1(it.px) + '" cy="' + f1(it.py) + '" r="' + f1(it.s - 5) + '" style="fill:none;stroke:' + c + ';stroke-width:1" stroke-dasharray="4 3"' + op(it.a) + '/>');
     if (n.kind === 'aggregate' && it.e < .5) A.push('<circle ' + g + ' fill="' + hatch(fillMode ? onFill(fillHex(n)) : c) + '" stroke="none"' + op(it.a) + '/>');
   }
   for (const d of dots) {
@@ -255,9 +241,9 @@ function captionParts(info, o) {
   else if (info.link) parts.push('<b class="num">' + info.link.shown + '</b> of <span class="num">' + num(info.link.total) + '</span> links of the selection drawn (<span class="num">' + Math.round(info.link.share * 100) + '%</span> of its transfers)');
   else parts.push('no links drawn until you select something');
   if (o.win) parts.push('numbers are for <b>' + MONTHS[o.win[0]] + ' – ' + MONTHS[o.win[1]] + ' 2024</b>');
-  if (o.color === 'label') parts.push('colour = most common label'); else if (o.color === 'metric') parts.push('colour = PageRank, fifths within a level'); else if (o.color === 'div') parts.push('colour = change in transfers, second half against first half of 2024');
+  if (o.color === 'label') parts.push('colour = most common label'); else if (o.color === 'metric') parts.push('colour = PageRank, fifths within a level'); else if (o.color === 'div') parts.push('colour = change in transfers, second half against first half of 2024'); else parts.push('colour = top-level region');
   parts.push(lv >= 7 ? 'dot size = activity' : 'area = addresses');
-  parts.push((lv >= 7 ? 'inside a community, addresses that exchange more tend to sit closer' : lv >= 3 ? 'inside a region, sub-regions that exchange more tend to sit closer' : 'between top-level regions position means nothing') + ', <b>distance is not a measurement</b>');
+  parts.unshift('<b>Distance is not a measurement</b>: ' + (lv >= 7 ? 'inside a community, addresses that exchange more tend to sit closer' : lv >= 3 ? 'inside a region, sub-regions that exchange more tend to sit closer' : 'between top-level regions position means nothing'));
   return parts;
 }
 /* a framed specimen: canvas, optional breadcrumb + level indicator, caption strip */
@@ -333,13 +319,12 @@ $$('[data-contrast]').forEach(el => {
 $$('[data-regionmap]').forEach(el => frame(el, { H: 372, T: 50, color: el.dataset.regionmap, caption: false, labels: 'names' }));
 (function regionEvidence() {
   const el = byId('adjacency'); if (!el) return;
-  frame(el, { H: 330, maxDepth: 0, color: 'reuse', caption: false, labels: 'names', extra: v => EDGES.map(([i, j]) => { const a = TOPS[i], b = TOPS[j], d = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d; return '<line x1="' + f1(v.sx(a.x + ux * a.r)) + '" y1="' + f1(v.sy(a.y + uy * a.r)) + '" x2="' + f1(v.sx(b.x - ux * b.r)) + '" y2="' + f1(v.sy(b.y - uy * b.r)) + '" class="m-adj"/>'; }).join('') });
-  const used = dsatur(5).used, rows = [], pn = p => p ? TOPS[p[0]].name + ' / ' + TOPS[p[1]].name : '';
-  const line = (name, th, ncol, st) => { const w = Math.min(st.protan.w, st.deutan.w), g = grade(w, 1); return '<tr><td>' + name + '</td><td>' + th + '</td><td class="num">' + ncol + '</td><td class="num' + (st.same ? ' fail' : '') + '">' + st.same + (st.same ? ' ✕' : ' ✓') + '</td><td class="num">' + st.normal.w.toFixed(1) + '</td><td class="num' + (g === 'err' ? ' fail' : '') + '">' + w.toFixed(1) + gradeMark(g) + '</td><td class="small">' + pn(st.protan.w < st.deutan.w ? st.protan.pair : st.deutan.pair) + '</td></tr>'; };
-  const famStats = th => { const o = {}; let same = 0; for (const [k] of VIS) { let w = 1e9, wi = null; for (const [i, j] of EDGES) { const a = famHex(TOPS[i], th), b = famHex(TOPS[j], th); if (a === b) { if (!k) same++; continue; } const d = dE(a, b, k); if (d < w) { w = d; wi = [i, j]; } } o[k || 'normal'] = { w, pair: wi }; } o.same = same; return o; };
-  for (const th of ['light', 'dark']) { rows.push(line('(a) one hue per region', th, 10, adjStats(th, i => HUE[i] - 1))); rows.push(line('(b) five colours, reused ★', th, used.filter(x => x).length, adjStats(th, i => REUSE[i]))); rows.push(line('(c) a hue family per top-level region (proposed)', th, NT, famStats(th))); }
-  html('region-table', '<table class="t"><thead><tr><th>Colouring</th><th>Theme</th><th class="num">Colours on screen</th><th class="num">Touching pairs with the same colour</th><th class="num">Weakest other touching pair, normal (ΔE)</th><th class="num">Same, protan or deutan (ΔE)</th><th>Which pair</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>');
-  html('region-facts', 'The sample map has <b class="num">' + NT + '</b> top-level regions and <b class="num">' + EDGES.length + '</b> pairs that touch. Greedy colouring (most constrained region first, least-used colour first) needs <b class="num">' + MINK + '</b> colours; with the five of the region set it uses them <span class="num">' + used.join(' · ') + '</span> times. With one hue per region, <span class="num">' + HUE.filter(x => x === 10).length + '</span> of the <span class="num">' + NT + '</span> regions already fall back to the neutral d10, because there are only nine hues.');
+  frame(el, { H: 330, maxDepth: 0, caption: false, labels: 'names', extra: v => EDGES.map(([i, j]) => { const a = TOPS[i], b = TOPS[j], d = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d; return '<line x1="' + f1(v.sx(a.x + ux * a.r)) + '" y1="' + f1(v.sy(a.y + uy * a.r)) + '" x2="' + f1(v.sx(b.x - ux * b.r)) + '" y2="' + f1(v.sy(b.y - uy * b.r)) + '" class="m-adj"/>'; }).join('') });
+  const m = RegionFamily.measure(TOPS, ADJ, FAMPAL, { light: PAL.light.cur.map, dark: PAL.dark.cur.map }), pn = p => p ? TOPS[p[0]].name + ' / ' + TOPS[p[1]].name : '—';
+  const rows = ['light', 'dark'].map(th => '<tr><td>' + th + '</td>' + VIS.map(([k]) => { const o = m[th][k || 'normal'], g = grade(o.d, k); return '<td class="num' + (g === 'err' ? ' fail' : '') + '">' + o.d.toFixed(1) + gradeMark(g) + '<br><span class="muted small">' + esc(pn(o.pair)) + '</span></td>'; }).join('') + '<td class="num">' + m[th].contrast.toFixed(2) + '</td></tr>');
+  html('region-table', '<table class="t"><thead><tr><th>Theme</th><th class="num">Normal (floor 15)</th><th class="num">Protanopia (8)</th><th class="num">Deuteranopia (8)</th><th class="num">Tritanopia (8)</th><th class="num">Lowest contrast on the canvas</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>');
+  const hued = TOPS.filter(t => t.famSlot >= 0), used = new Set(hued.map(t => t.famSlot)).size;
+  html('region-facts', 'The sample map has <b class="num">' + NT + '</b> top-level regions and <b class="num">' + EDGES.length + '</b> pairs that touch. <b class="num">' + hued.length + '</b> regions take <b class="num">' + used + '</b> of the nine anchors; <span class="num">' + (NT - hued.length) + '</span> are grey (an aggregate, and the regions whose most common label is “none”). Touching pairs with the same colour: <span class="num">' + m.light.same + '</span>, both grey, told apart by their names and outlines.');
 })();
 
 /* =====================================================================
@@ -414,6 +399,7 @@ function anatomyB(el, withCallouts) {
   ].filter(Boolean));
   return info;
 }
+$$('[data-weakmap]').forEach(el => el.dataset.weakmap === 'open' ? frame(el, { H: 330, at: '6', T: 60, caption: false }) : frame(el, { H: 330, caption: false, labels: 'names' }));
 $$('[data-anatomy]').forEach(el => { const [w, c] = el.dataset.anatomy.split('-'); (w === 'a' ? anatomyA : anatomyB)(el, c === 'full'); });
 html('width-legend', (function () { const ws = [.01, .0625, .25, .5, 1].map(p => [1 + 7 * Math.sqrt(p), Math.round(p * 100) + '%']); return '<svg viewBox="0 0 520 64" width="520" height="64" role="img" aria-label="Link widths">' + ws.map((w, i) => '<path d="M' + (10 + i * 100) + ' 26Q' + (45 + i * 100) + ' 8 ' + (80 + i * 100) + ' 26" class="m-link" style="stroke-width:' + w[0].toFixed(2) + '"/><text x="' + (45 + i * 100) + '" y="46" text-anchor="middle" class="c-tick in">' + w[1] + '</text><text x="' + (45 + i * 100) + '" y="60" text-anchor="middle" class="c-tick">' + w[0].toFixed(1) + ' px</text>').join('') + '</svg>'; })());
 
@@ -537,6 +523,6 @@ html('width-legend', (function () { const ws = [.01, .0625, .25, .5, 1].map(p =>
 /* section links scroll without touching the hash (the hash carries the theme); #go=s4 jumps on load, for screenshots */
 $$('.toc a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); byId(a.getAttribute('href').slice(1)).scrollIntoView(); }));
 if (window.EGStyle && EGStyle.opts.go && byId(EGStyle.opts.go)) byId(EGStyle.opts.go).scrollIntoView();
-window.EGData = { drawMap, frame, PAL, REUSE, HUE };   // debugging handle only
+window.EGData = { drawMap, frame, PAL, FAMPAL, TOPS, ADJ };   // debugging handle only
 document.documentElement.dataset.ready = '1';
 })();

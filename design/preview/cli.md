@@ -69,9 +69,10 @@ Ctrl-C to stop.
 
 > **Choice 4 — default memory budget**
 > **A.** A fifth of free RAM: polite on a shared machine, slower.
-> ★ **B.** A share of the memory the process may use: the container's limit when there
-> is one, otherwise the physical memory, less some room for the system. The same rule
-> as DuckDB's default memory limit; the share is set when the planner is built.
+> ★ **B.** The smaller of a share of the memory the process may use (the container's
+> limit when there is one, otherwise the physical memory) and the memory available when
+> the run starts, less a reserve for memory outside the engine's ledger. Close to
+> DuckDB's default memory limit; the share is set when the planner is built.
 > **C.** Everything that is free.
 
 ---
@@ -146,7 +147,8 @@ $ everygraph doctor
   limits       no container memory limit        ✓
   graphics     discrete GPU found               ✓  the map will be smooth
 
-  Default budget: 8.0 GB, a share of the 61 GB this process may use.
+  Default budget: 8.0 GB, the smaller of a share of the 61 GB this process may
+  use and the 44 GB free now, less a reserve.
   Read rates are measured during each run; explain shows them after it.
 ```
 

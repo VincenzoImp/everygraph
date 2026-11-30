@@ -24,6 +24,7 @@ labels: type:feature, area:viewer, P1, risk:medium, size:M
 - **N8** interface feedback (focus moved, level changed) distinct in wording from data feedback (chundury-2022-sensory D4).
 - Description template: kind, exact count, position among siblings, strongest connection with its weight, "shown X of Y"; the caption of the selection model is the accessible description of a selection ({{#f4-02-selection-model}}).
 - The canvas highlights the focused region, so a sighted helper and a screen-reader user see the same place.
+- Build the structure layer so that a drawn icicle of the same tree can use its DOM and keys later ({{#x-ui-02-coupling-matrix-icicle}}, after 0.1).
 - Sonification is deferred: no evidence on maps.
 
 **Acceptance criteria**

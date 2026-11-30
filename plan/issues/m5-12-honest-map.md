@@ -14,16 +14,17 @@ labels: type:docs, area:map, P1, risk:low, size:S, lab-evidence
 - Ribbons by coupling are {{#m5-07-edge-strategy}}'s (r10 M4).
 
 **Design.**
-- In the viewer: a persistent caption (what is shown, what is omitted, what position and distance mean); distinct drawing of `aggregate` and `subcommunity` regions; weak levels and splits drawn as weak (outline style or a caption at that level, as decided with a preview); an "About this map" panel with algorithm, parameters, the per-level numbers of the `levels` array and the provenance of the `source` object (none of it in a summary map, {{#m5-15-summary-export}}).
+- In the viewer: a persistent caption (what is shown, what is omitted, what position and distance mean), one line of fixed height with "Distance is not a measurement" first and the rest behind the (i) (`design/DECISIONS.md`, "The caption strip: one line"); distinct drawing of `aggregate` and `subcommunity` regions; weak splits drawn as decided (`design/DECISIONS.md`, "Weak splits on the map": the parts dashed 4 on 3 off over half the tint, a dashed line inside a parent whose parts are not drawn yet, the caption key whenever one is on screen, the panel naming the stored statistic with both lengths); an "About this map" panel with algorithm, parameters, the per-level numbers of the `levels` array and the provenance of the `source` object (none of it in a summary map, {{#m5-15-summary-export}}).
 - In the docs: "how to read an Everygraph map" with do and do-not examples; the limits of community detection (resolution limit, communities in random graphs, weak splits kept for navigation and labelled, r3 T8).
 - A "questions to ask of this map" page linked from the plan card, starting from the analyst's goal.
 - A reviewer checklist for showcase maps before publication.
 
 **Acceptance criteria**
 - [ ] No figure can be exported without its caption (Playwright test on PNG and SVG export).
-- [ ] On a configuration-model graph every split is drawn and captioned weak; on lj the top levels are not (Playwright, with the flags of {{#f3-04-level-strength}}).
+- [ ] On a configuration-model graph every split is drawn and captioned weak, also before its parts are drawn; on lj the top levels are not (Playwright, with the flags of {{#f3-04-level-strength}}).
+- [ ] At 900 px and at 1920 px the caption stays one line, its first part is the distance warning, and the (i) lists every part (Playwright).
 - [ ] The caption names what distance means, and the documentation page is linked from the viewer.
 
 **Depends on** {{#m5-06-viewer-ux}}, {{#f3-04-level-strength}}, {{#f4-01-egmap-freeze}}
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The caption strip, the "About this map" panel and the distinct drawing of artefact regions are approved as shown in `design/preview/style/viewer.html`; exported figures always carry the caption (`export.html`). How a weak level looks on the map is new: preview it first and record it in `design/DECISIONS.md`.
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The caption strip, the "About this map" panel and the distinct drawing of artefact regions are approved as shown in `design/preview/style/viewer.html`; exported figures always carry the caption (`export.html`). How a weak split looks and how the caption fits one line are decided and shown in `viewer.html` (open "Unlabelled cluster B": `#select=6`) and `data.html` § 4, "A weak split" (`design/DECISIONS.md`, rows of 2026-11-30).

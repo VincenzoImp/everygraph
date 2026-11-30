@@ -278,9 +278,9 @@
             <div class="eg-line"><span class="eg-status eg-ok"><svg class="ico"><use href="#i-ok"/></svg>Fits</span><span>peak <span class="m">5.6<span class="u"> GB</span></span> of the <span class="m">8.0<span class="u"> GB</span></span> budget</span><div class="eg-bar"><i style="width:70%"></i></div></div>
             <dl class="eg-kv" style="margin-top:var(--space-3)">
               <dt>reads</dt><dd>direct · what to hold in memory was decided after pass <span class="m">1</span></dd>
-              <dt>measured</dt><dd><span class="m">14</span> passes · <span class="m">130<span class="u"> GB</span></span> read at <span class="m">1.9<span class="u"> GB/s</span></span> · <span class="m">0.4</span> core-s per GB</dd>
+              <dt>measured</dt><dd><span class="m">14</span> passes · <span class="m">130<span class="u"> GB</span></span> read at <span class="m">1.9<span class="u"> GB/s</span></span> · <span class="m">0.4</span> core-s per GB<br><span class="ink2">core-s per GB: processor seconds for each GB read</span></dd>
+              <dt>changes</dt><dd>from pass <span class="m">2</span>, kept <span class="m">2.1<span class="u"> GB</span></span> of the edges in memory instead of reading them again</dd>
               <dt>elapsed</dt><dd><span class="m">2<span class="u"> min</span></span> <span class="m">6<span class="u"> s</span></span></dd>
-              <dt>changes</dt><dd>held <span class="m">2.1<span class="u"> GB</span></span> of edges in memory from pass <span class="m">2</span></dd>
             </dl>
           </div>
           <div class="eg-foot"><span>What this run did on this machine, not a forecast for another. The steps are the ones shown before the run (cell 3).</span></div>
@@ -348,27 +348,29 @@ needs      peak memory 5.9 GB of 8.0 GB budget · 61 GB scratch · result 9.3 GB
 <span class="dim"># when it has finished, the bar is replaced by one line</span>
 <span class="ok">✓</span> transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 3 min 30 s</div></div>
 
-      <div class="txt"><h4>The plan <span>cell 3</span></h4>
+      <div class="txt full"><h4>The plan <span>cell 3</span></h4>
 <div class="term"><span class="p">&gt;&gt;&gt;</span> g.explain("communities")
 Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
   fits     peak 5.6 GB of 8.0 GB budget
 
-  1  keep per-node state         memory            5.1 GB
-  2  move nodes between groups   edges from disk   0.5 GB   about 12 passes
-  3  merge groups and repeat     memory          < 0.4 GB   4 levels
-  4  write the result            disk                   —
+  1  keep per-node state              memory            5.1 GB
+  2  move nodes between communities   edges from disk   0.5 GB   about 12 passes
+  3  merge communities and repeat     memory          < 0.4 GB   4 levels
+  4  write the result                 disk                   —
 
   why      212,418,907 nodes × 24 bytes = 5.1 GB of state
            the edges (9.3 GB) stay on disk and are read each pass
   reads    direct · what to hold in memory is decided after pass 1</div></div>
 
-      <div class="txt"><h4>The plan, after the run <span>cell 3 again, once cell 4 has run</span></h4>
+      <div class="txt full"><h4>The plan, after the run <span>cell 3 again, once cell 4 has run</span></h4>
 <div class="term"><span class="p">&gt;&gt;&gt;</span> g.explain("communities")
 Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
   fits     peak 5.6 GB of 8.0 GB budget
   <span class="dim">…  the same steps, why and reads as before the run</span>
   measured 14 passes · 130 GB read at 1.9 GB/s · 0.4 core-s per GB
-           held 2.1 GB of edges in memory from pass 2 · 2 min 6 s in all</div></div>
+           core-s per GB: processor seconds for each GB read
+  changes  from pass 2, kept 2.1 GB of the edges in memory, not re-read
+  elapsed  2 min 6 s</div></div>
 
       <div class="txt"><h4>Communities <span>cell 4</span></h4>
 <div class="term"><span class="p">&gt;&gt;&gt;</span> c = g.communities()
@@ -418,11 +420,11 @@ shape: (5, 3)
   The edges themselves stay on disk either way.</div></div>
 
       <div class="txt"><h4>A result cut short <span>cell 8</span></h4>
-<div class="term"><span class="p">&gt;&gt;&gt;</span> near = g.khop("0x28c6…1d60", k=2, budget=10_000)
-<span class="warn">! cut short</span>: khop() stopped at its budget of 10,000 nodes,
+<div class="term"><span class="p">&gt;&gt;&gt;</span> near = g.khop("0x28c6…1d60", k=2, limit=10_000)
+<span class="warn">! cut short</span>: khop() stopped at its limit of 10,000 nodes,
   part of the way through hop 2. The result is partial
   and marked truncated=True.
-  to go further: <span class="acc">g.khop("0x28c6…1d60", k=2, budget=100_000)</span>
+  to go further: <span class="acc">g.khop("0x28c6…1d60", k=2, limit=100_000)</span>
 <span class="p">&gt;&gt;&gt;</span> near.truncated
 True</div></div>
 
@@ -609,7 +611,7 @@ pr.top(<span class="n">5</span>)</div>
 
         <!-- [8] warning: a result cut short -->
         <div class="jl-cell"><span class="bar"></span><span class="jl-prompt">[8]:</span><div class="jl-in">near = g.khop(<span class="s">"0x28c6…1d60"</span>, k=<span class="n">2</span>, budget=<span class="n">10_000</span>)        <span class="c"># stops at 10,000 nodes and says so</span></div>
-          <div class="jl-out"><div class="eg"><div class="eg-note"><svg class="ico"><use href="#i-warn"/></svg><div><b>Cut short.</b> <code>khop()</code> stopped at its budget of <span class="m">10,000</span> nodes, part of the way through hop <span class="m">2</span>. The result is partial and marked <code>truncated=True</code>.<br>To go further: <code>g.khop("0x28c6…1d60", k=2, budget=100_000)</code></div></div></div></div></div>
+          <div class="jl-out"><div class="eg"><div class="eg-note"><svg class="ico"><use href="#i-warn"/></svg><div><b>Cut short.</b> <code>khop()</code> stopped at its limit of <span class="m">10,000</span> nodes, part of the way through hop <span class="m">2</span>. The result is partial and marked <code>truncated=True</code>.<br>To go further: <code>g.khop("0x28c6…1d60", k=2, limit=100_000)</code></div></div></div></div></div>
 
         <!-- [9] path -->
         <div class="jl-cell"><span class="bar"></span><span class="jl-prompt">[9]:</span><div class="jl-in">p = g.path(<span class="s">"0x4f3a…91bc"</span>, <span class="s">"0x9e12…07aa"</span>, max_hops=<span class="n">5</span>, avoid=g.top(<span class="s">"degree"</span>, <span class="n">100</span>))
@@ -679,7 +681,7 @@ m.show()               <span class="c"># opens it in the browser, on this comput
 <script>/*EGMAP-BEGIN*/
 /* egMap — a deterministic stand-in for the Everygraph map, for the style preview only.
    It draws the invented transactions graph (212,418,907 addresses in 31,960 communities) as nested
-   bubbles following SPEC.md "The map": 1.5 px outline in the data colour with a light tint, solid =
+   bubbles following SPEC.md "The map": outlines of 2, 1.5 and 1 px by rank in the colour of the top-level region, with a light tint, solid =
    found community, dashed = subdivision made for readability, hatched = many small communities shown
    as one; labels with a halo; selection = double ring in the ink colour, the rest at 60%.
    Usage: var info = egMap(svgElement, { w, h, zoom, focus, select, links, labels, detail, print, fs });
@@ -697,11 +699,11 @@ function egMap(svg, o) {
   function R(r) { return +(r * s).toFixed(1); }
   function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   var sel = o.select, out = [], lab = [];
-  var sw = o.print ? (o.stroke || 1) : 1.5;
+  var sw = o.print ? (o.stroke || 1) : 2, sw2 = o.print ? sw * 0.67 : 1.5, sw3 = o.print ? sw * 0.5 : 1;   /* the stroke hierarchy: top-level regions and the selection 2 px, below 1.5 px, the third level 1 px */
   out.push('<style>' +
     '.' + uid + ' .r{fill:var(--c);fill-opacity:' + (o.print ? 0.08 : 0.11) + ';stroke:var(--c);stroke-width:' + sw + 'px}' +
-    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + (sw * 0.67).toFixed(2) + 'px}' +
-    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + (sw * 0.5).toFixed(2) + 'px}' +
+    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + sw2.toFixed(2) + 'px}' +
+    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + sw3.toFixed(2) + 'px}' +
     '.' + uid + ' .dash{stroke-dasharray:' + (o.print ? '3 2' : '4 3') + '}' +
     '.' + uid + ' .agg{fill:url(#' + uid + 'h);fill-opacity:1}' +
     '.' + uid + ' .dimmed{opacity:0.6}' +
@@ -807,7 +809,7 @@ egMap.layout = function (seed, aspect) {
     }
     placed.push(g);
   });
-  /* colours d1…d9, chosen so that neighbours differ; d10 (neutral) is kept for the hatched groups */
+  /* a hue per top-level region: d1…d9, reused only away from its neighbours; d10 (neutral) for the hatched groups; sub-regions keep the hue */
   var use = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   order.forEach(function (g) {
     if (g.kind === 'aggregate') { g.c = 10; return; }

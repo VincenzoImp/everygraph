@@ -161,7 +161,8 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
 #caption { flex: none; min-height: var(--control-md); display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4); border-top: var(--border) solid var(--line); color: var(--ink-2); font-size: var(--text-xs); line-height: var(--lh-xs); }
 #caption .txt { flex: 1; min-width: 0; }
 #caption .txt b { color: var(--ink); font-weight: var(--weight-medium); }
-#caption .dot { margin: 0 var(--space-2); color: var(--muted); }
+#caption .txt .c { white-space: nowrap; }
+#caption .txt .c + .c::before { content: "·"; margin: 0 var(--space-2) 0 var(--space-1); color: var(--muted); }   /* a separator never ends a line */
 #caption .back { color: var(--muted); text-decoration: none; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -194,6 +195,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
 </div>
 <script src="viewer-assets/overview-lj.js"></script>
 <script src="viewer-assets/overview-orkut.js"></script>
+<script src="viewer-assets/region-family.js"></script>
 <script>
 'use strict';
 const DATA = window.OVERVIEW_DATA, GRAPHS = { lj: 'com-LiveJournal', orkut: 'com-Orkut' };
@@ -218,7 +220,6 @@ function load() {
   PAIRS = P.pairs.map(([i, j, w]) => ({ i, j, w, c: w * P.vol / (ROWS[i].vol * ROWS[j].vol) }));
   const nAgg = ROWS.length && ROWS[ROWS.length - 1].kid < 0 ? ROWS[ROWS.length - 1].agg : 0;
   keyOf = r => ROWS[r].kid < 0 ? '+' + nAgg : '#' + (ROWS[r].kid + 1);
-  colourRegions();
   hlRows = null; if (Math.max(...mcur) >= ROWS.length) mcur = [0, Math.min(1, ROWS.length - 1)];
   P.between = PAIRS.reduce((s, p) => s + p.w, 0); P.inside = ROWS.reduce((s, r) => s + r.int, 0);
 }
@@ -226,17 +227,27 @@ const title = i => 'Region ' + (i + 1);
 const rowOfKid = i => K[i].row, kidOfRow = r => ROWS[r].kid;
 const kindOf = k => k.f & F_AGG ? 'aggregate' : (k.f & (F_VIRTUAL | F_SUBDIV)) ? 'derived' : 'community';
 
-/* five reused colours: a proper colouring of regions that touch, most constrained first (SPEC "The map") */
-function colourRegions() {
-  const n = K.length, adj = K.map(() => []);
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) { const d = Math.hypot(K[a].x - K[b].x, K[a].y - K[b].y); if (d < (K[a].r + K[b].r) * 1.12 + 0.004 * P.r) { adj[a].push(b); adj[b].push(a); } }
-  const col = new Array(n).fill(-1);
-  for (let s = 0; s < n; s++) {
-    let best = -1, bs = -1;
-    for (let v = 0; v < n; v++) if (col[v] < 0) { const sat = new Set(adj[v].map(u => col[u]).filter(c => c >= 0)).size; if (sat > bs || (sat === bs && K[v].n > K[best].n)) { bs = sat; best = v; } }
-    const used = new Set(adj[best].map(u => col[u])); let c = 0; while (used.has(c) && c < 4) c++; col[best] = c;
-  }
-  K.forEach((k, i) => k.rc = col[i]);
+/* A hue family per top-level region (viewer-assets/region-family.js; design/DECISIONS.md, "Region colours: a hue family
+   per top-level region"): the top-level regions take the nine anchors --d1…--d9, reused only by regions that do not touch;
+   an aggregate takes the neutral --d10. These graphs have no labels, so no other region is neutral. Inside a region, the
+   parts keep its hue. Computed once per graph, from the regions that touch at the top level. */
+function famOf(G) {
+  if (G._fam) return G._fam;
+  const T = G.parents['0'].kids, n = T.length, adj = T.map(() => []), pal = { neutral: {} };
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) { const d = Math.hypot(T[a].x - T[b].x, T[a].y - T[b].y); if (d < (T[a].r + T[b].r) * 1.12 + 0.002) { adj[a].push(b); adj[b].push(a); } }
+  const was = document.documentElement.dataset.theme;
+  for (const t of ['light', 'dark']) { document.documentElement.dataset.theme = t; const D = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => hexOf(cssVar('--d' + i))); pal[t] = D.slice(0, 9); pal.neutral[t] = D[9]; }
+  document.documentElement.dataset.theme = was;
+  const tops = T.map(k => ({ n: k.n, neutral: !!(k.f & F_AGG) }));
+  RegionFamily.assign(tops, adj, pal);
+  return G._fam = { tops, adj, pal, slot: new Map(T.map((k, i) => [String(k.id), tops[i].famSlot])) };
+}
+const _col = {};
+function colOf(k) {                                       // the colour of a child of the current parent, in this theme
+  const key = state.g + '|' + state.p + '|' + k.id + '|' + state.theme; if (_col[key]) return _col[key];
+  const F = famOf(G), th = state.theme, top = state.p === '0' ? String(k.id) : state.p, s = F.slot.get(top), anchor = s >= 0 ? F.pal[th][s] : F.pal.neutral[th];
+  if (state.p === '0') { const o = { depth: 1 }; o.top = o; return _col[key] = RegionFamily.colour(o, anchor, TH.bg); }
+  const t = { kids: K }; return _col[key] = RegionFamily.colour({ depth: 2, idx: K.indexOf(k), top: t, parent: t }, anchor, TH.bg);
 }
 
 /* ---------- theme, read from the tokens ---------- */
@@ -294,11 +305,11 @@ function draw() {
   drawMs.push(performance.now() - t0); if (drawMs.length > 600) drawMs.shift();
 }
 function drawRegion(k) {
-  const x = sx(k.x), y = sy(k.y), r = k.r * view.k, c = TH.D[k.rc], kind = kindOf(k); if (r < .6) return;
+  const x = sx(k.x), y = sy(k.y), r = k.r * view.k, c = colOf(k), kind = kindOf(k); if (r < .6) return;
   const kids = r > 30 ? k.c : [];
   ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = rgba(c, kids.length ? .05 : .12); ctx.fill();
   if (kind === 'aggregate') { ctx.fillStyle = hatch(c, .6); ctx.fill(); }
-  ctx.setLineDash(kind === 'derived' ? [4, 3] : []); ctx.lineWidth = r < 9 ? 1 : LW; ctx.strokeStyle = c; ctx.stroke(); ctx.setLineDash([]);
+  ctx.setLineDash(kind === 'derived' ? [4, 3] : []); ctx.lineWidth = r < 9 || kind === 'aggregate' ? 1 : state.p === '0' ? 2 : LW; ctx.strokeStyle = c; ctx.stroke(); ctx.setLineDash([]);
   for (const g of kids) {
     const gr = g[2] * view.k; if (gr < 1.2) continue;
     ctx.beginPath(); ctx.arc(sx(g[0]), sy(g[1]), gr, 0, TAU); ctx.fillStyle = rgba(c, .12); ctx.fill();
@@ -306,7 +317,7 @@ function drawRegion(k) {
   }
 }
 function outline(k, col, lw, grow) { ctx.beginPath(); ctx.arc(sx(k.x), sy(k.y), k.r * view.k + grow, 0, TAU); ctx.setLineDash([]); ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.stroke(); }
-function ring(k) { outline(k, TH.ink, 2 * LW + 2.5, LW + 2.25); outline(k, TH.bg, 2.5, LW + 2.25); }
+function ring(k) { outline(k, TH.ink, 2 * 2 + 2.5, 2 + 2.25); outline(k, TH.bg, 2.5, 2 + 2.25); }   // two 2 px rings
 function dimExcept(lit, s) {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H);
   for (const i of lit) { const k = K[i], r = k.r * view.k + (i === s ? 7 : 1.5); ctx.moveTo(sx(k.x) + r, sy(k.y)); ctx.arc(sx(k.x), sy(k.y), r, 0, TAU); }
@@ -387,8 +398,8 @@ function describe(i) {
 /* ---------- panel ---------- */
 function statRow(k, v, sub, frac) { return '<div class="stat"><span class="k">' + k + '</span><span class="v num">' + v + '</span>' + (sub ? '<span class="s">' + (frac != null ? '<span class="meter"><i style="width:' + Math.min(100, frac * 100).toFixed(2) + '%"></i></span>' : '') + '<span>' + sub + '</span></span>' : '') + '</div>'; }
 function rowBtn(rk, sw, name, small, w, max, attrs) { return '<button class="row" ' + attrs + '><span class="rk num">' + rk + '</span><span class="nm">' + sw + '<span>' + name + '</span>' + (small ? '<small>' + small + '</small>' : '') + '</span><span class="w num">' + fmt(w) + '</span><span class="bar"><i style="width:' + (100 * w / max).toFixed(1) + '%"></i></span></button>'; }
-const swOf = r => { const i = kidOfRow(r); return i < 0 ? '<span class="sw" style="outline:1px dashed var(--muted)"></span>' : '<span class="sw" style="background:' + TH.D[K[i].rc] + '"></span>'; };
-const dotOf = r => { const i = kidOfRow(r); return i < 0 ? '<i style="outline:1px dashed var(--muted)"></i>' : '<i style="background:' + TH.D[K[i].rc] + '"></i>'; };
+const swOf = r => { const i = kidOfRow(r); return i < 0 ? '<span class="sw" style="outline:1px dashed var(--muted)"></span>' : '<span class="sw" style="background:' + colOf(K[i]) + '"></span>'; };
+const dotOf = r => { const i = kidOfRow(r); return i < 0 ? '<i style="outline:1px dashed var(--muted)"></i>' : '<i style="background:' + colOf(K[i]) + '"></i>'; };
 const xOf = c => (c >= 10 ? c.toFixed(0) : c >= 1 ? c.toFixed(1) : c.toFixed(2)) + '×';
 const scope = () => state.p === '0' ? 'All' : 'Region ' + (G.parents['0'].kids.findIndex(k => String(k.id) === state.p) + 1);
 function tight(n) {
@@ -417,7 +428,7 @@ function overviewHTML() {
 }
 function selectionHTML(s) {
   const k = K[s], w = regionWords(s), L = selLinks(k.row), max = L.length ? L[0].w : 1, shown = Math.min(L.length, 20), wsum = L.slice(0, shown).reduce((a, l) => a + l.w, 0);
-  let h = '<div class="p-head" style="--kc:' + TH.D[k.rc] + '"><div class="p-kind"><span class="kg ' + kindOf(k) + '"></span><span>' + (kindOf(k) === 'derived' ? 'Group made by the layout' : 'Found community') + ' · in ' + scope() + '</span></div><h2>' + title(s) + '</h2>' +
+  let h = '<div class="p-head" style="--kc:' + colOf(k) + '"><div class="p-kind"><span class="kg ' + kindOf(k) + '"></span><span>' + (kindOf(k) === 'derived' ? 'Group made by the layout' : 'Found community') + ' · in ' + scope() + '</span></div><h2>' + title(s) + '</h2>' +
     '<div class="p-path">' + (state.p === '0' ? 'All' : '<button class="lnk" data-act="up">All</button> › ' + scope()) + '</div><button class="p-x" data-act="clear" aria-label="Close (Esc)"><svg class="ico" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>' +
     '<div class="p-actions">' + (G.parents[String(k.id)] ? '<button class="btn" data-act="open" data-id="' + k.id + '">Open it</button>' : '') + '</div></div><div class="p-body">';
   h += '<div class="sec"><h3>Size <span>exact counts</span></h3>' + statRow('Nodes', fmt(k.n), pct(k.n, P.n, 2) + ' of ' + scope(), k.n / P.n) +
@@ -502,15 +513,15 @@ function renderChrome() {
   lg.innerHTML = '<h4>On the map</h4>' + (gl ? '<div class="lr"><svg viewBox="0 0 44 16"><rect x="2" y="7" width="40" height="3" fill="' + rgba(ink, A3) + '"/><rect x="2" y="7" width="30" height="3" fill="' + ink + '"/></svg><span>Edges kept inside a region (full bar: all)</span></div>' +
     '<div class="lr"><svg viewBox="0 0 44 16"><circle cx="14" cy="16" r="11" fill="none" stroke="' + TH.D[0] + '" stroke-width="1.5"/><path d="M22.5 8.5 28 3" stroke="' + ink + '" stroke-width="2"/></svg><span>Tick: towards its strongest partner</span></div>' : '') +
     (on ? '<div class="lr"><svg viewBox="0 0 44 16"><path d="M2 8.5Q22 0 42 8.5Q22 17 2 8.5Z" fill="' + rgba(ink, A3) + '"/></svg><span>Total edges between two regions</span></div><div class="readout">Showing <b class="num">' + pct(bandInfo.w, P.between, 0) + '</b> of the edges between regions: the <b class="num">' + bandInfo.n + '</b> heaviest of <span class="num">' + fmt(PAIRS.length) + '</span> pairs.</div>' : '');
-  const s = selIx(), pr = pairOf(), parts = [];
+  const s = selIx(), pr = pairOf(), parts = ['<b>Distance is not a measurement</b>: top-level positions mean nothing'];
   parts.push('<b class="num">' + (P.labelled || 0) + '</b> of <span class="num">' + K.length + '</span> ' + (state.p === '0' ? 'regions' : 'parts') + ' labelled');
   if (s >= 0) { const L = selLinks(K[s].row), sh = Math.min(20, L.length); parts.push('<b class="num">' + sh + '</b> of <span class="num">' + L.length + '</span> links of the selection drawn (<b class="num">' + pct(L.slice(0, sh).reduce((a, l) => a + l.w, 0), K[s].sib, 0) + '</b> of its edges to the others here)'); }
   else if (pr) parts.push('one pair drawn');
   else if (state.links !== '0') parts.push('<b class="num">' + bandInfo.n + '</b> strongest links drawn, <b class="num">' + pct(bandInfo.w, P.between, 0) + '</b> of the edges between regions');
   else parts.push('no links drawn until you select');
   if (state.matrix === '1') parts.push('matrix: all <span class="num">' + fmt(PAIRS.length) + '</span> pairs, <b>100%</b> of the edges between them');
-  parts.push('area = nodes', 'colour separates neighbours', 'top-level positions mean nothing — <b>distance is not a measurement</b>');
-  $('#caption').innerHTML = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true" style="color:var(--muted)"><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.6M8 5.1v.2"/></svg><div class="txt">' + parts.join('<span class="dot">·</span>') + '</div><span class="tag dashed">Real data · lab map of ' + GRAPHS[state.g] + '</span><a class="back" href="index.html">← Style guide</a>';
+  parts.push('area = nodes', 'colour = top-level region');
+  $('#caption').innerHTML = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true" style="color:var(--muted)"><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.6M8 5.1v.2"/></svg><div class="txt">' + parts.map(p => '<span class="c">' + p + '</span>').join(' ') + '</div><span class="tag dashed">Real data · lab map of ' + GRAPHS[state.g] + '</span><a class="back" href="index.html">← Style guide</a>';
   const op = $('#optpop'); op.style.display = state.options === '1' ? 'block' : 'none';
   if (state.options === '1') {
     const seg = (k, vals) => '<div class="seg">' + vals.map(([v, t]) => '<button class="' + (state[k] === v ? 'on' : '') + '" data-act="opt" data-k="' + k + '" data-v="' + v + '">' + t + '</button>').join('') + '</div>';

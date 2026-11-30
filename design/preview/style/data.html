@@ -97,7 +97,7 @@ table.mx td.near { color: var(--ink); font-weight: var(--weight-medium); }
 
 /* drawing classes used inside the SVG specimens */
 .m-link { fill: none; stroke: var(--map-ink); stroke-opacity: .55; stroke-linecap: round; }
-.m-sel { fill: none; stroke: var(--map-ink); stroke-width: 1.5; } .m-hover { fill: none; stroke: var(--map-ink); stroke-opacity: .55; stroke-width: 1; }
+.m-sel { fill: none; stroke: var(--map-ink); stroke-width: 2; } .m-hover { fill: none; stroke: var(--map-ink); stroke-opacity: .55; stroke-width: 1; }
 .m-halo { paint-order: stroke; stroke: var(--map-bg); stroke-width: 3px; stroke-linejoin: round; } .m-plate { fill: var(--map-bg); }
 .m-chip { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
 .m-path-case { fill: none; stroke: var(--map-bg); stroke-width: 6.5; stroke-linecap: round; stroke-opacity: .9; } .m-path { fill: none; stroke: var(--map-ink); stroke-width: 2.5; stroke-linecap: round; }
@@ -202,22 +202,16 @@ table.t th[colspan] { text-align: left; border-bottom-width: var(--border); }
   <!-- ============================== 2 ============================== -->
   <section class="section" id="s2">
     <h2><span class="num">2</span>Colouring regions</h2>
-    <p>An open decision. A map has as many top-level regions as the graph has large communities; this sample has twelve. Should each have its own colour, or should a few colours be reused, as on a political map? (b) is approved; the review of 2026-12 proposes (c), a hue family per top-level region. The same map in each way, both themes.</p>
-    <div class="sub"><h3>(a) One hue per region</h3>
-      <div class="pair maps"><div data-theme="light"><div data-regionmap="hue"></div></div><div data-theme="dark"><div data-regionmap="hue"></div></div></div>
-      <p class="note" style="margin-top:var(--space-3)"><b>What it costs.</b> Colour looks like identity, and stops being one at the tenth region: here three regions already share the neutral. Ten colours on one canvas include pairs a colour-blind reader cannot separate, and nothing stops such a pair from being neighbours. A thirteenth region changes nothing visible. <b>What it buys.</b> In a small graph, “the green one” works in conversation, and a legend can list the regions by colour.</p></div>
-    <div class="sub"><h3>(b) Five colours, reused where regions do not touch <span class="tag">★ approved</span></h3>
-      <div class="pair maps"><div data-theme="light"><div data-regionmap="reuse"></div></div><div data-theme="dark"><div data-regionmap="reuse"></div></div></div>
-      <p class="note" style="margin-top:var(--space-3)"><b>What it costs.</b> Colour no longer names a region: two regions far apart can be the same violet, and a legend by colour is impossible. The name, the outline and the count carry identity. <b>What it buys.</b> Only <code>--d1</code> to <code>--d5</code> are ever on the canvas together, the five that are furthest apart, and no two regions that touch share one. It works unchanged for 12 regions or 1,200.</p></div>
-    <div class="sub"><h3>(c) A hue family per top-level region <span class="tag dashed">proposed by the review of 2026-12 · the owner decides</span></h3>
+    <p>Each top-level region gets a hue, and everything inside it keeps that hue: a sub-region shifts a little per sibling and moves towards the canvas with depth. So the same hue means “inside the same top-level region”, which is true. Nine anchors, <code>--d1</code> to <code>--d9</code>, are reused by regions that do not touch; the name carries identity, not the hue. An aggregate, and a region whose most common label is “none”, is grey (<code>--d10</code>): colour does not name what has no name. In a graph without labels every region takes a hue. The viewer computes all of it from <code>regions.parent</code>: the file format does not change.</p>
+    <div class="sub"><h3>The sample map, both themes</h3>
       <div class="pair maps"><div data-theme="light"><div data-regionmap="family"></div></div><div data-theme="dark"><div data-regionmap="family"></div></div></div>
-      <p class="note" style="margin-top:var(--space-3)"><b>Why it is proposed.</b> Readers take the same colour to mean “related”: in the one study found, a point in a region of the same hue was rated 6.8 on a 9-point scale of relatedness (5 is neutral; 48 people, 2006, so dated). Under (b) two unrelated regions share a violet, and the map suggests a link that is not there. Under (c) the same hue means “inside the same top-level region”, which is true. <b>How it works.</b> Each top-level region gets its own hue, evenly spaced; regions that touch get hues far apart. Deeper regions keep the hue, shift a little per sibling and move towards the canvas with depth. The viewer computes it from <code>regions.parent</code>: the file format does not change. <b>What it costs.</b> Past about ten top-level regions some hues are close, and a colour-blind reader loses more pairs; names and outlines must then carry identity, as under (b). The viewer's Preview options switch between (a), (b) and (c).</p></div>
+      <p class="note" style="margin-top:var(--space-3)"><b>Why.</b> Readers take the same colour to mean “related”: in the one study found, a point in a region of the same hue was rated 6.8 on a 9-point scale of relatedness (5 is neutral; 48 people, 2006, so dated). A few colours reused across the whole map made unrelated regions share a hue. <b>What it costs.</b> Past nine hued regions, a hue appears again on a region that does not touch it, so a legend by colour is impossible; read the name. <b>How anchors are given.</b> Regions that touch never share an anchor; among the choices that keep every touching pair above the floors, the one that uses the most anchors wins, then the one whose closest pair of anchors anywhere is furthest apart.</p></div>
     <div class="sub"><h3>The evidence</h3>
-      <div class="two"><div><div id="adjacency"></div><p class="xs muted" style="margin-top:var(--space-2)">The graph that is coloured: a line joins two regions that touch. Children take their top-level region’s colour.</p></div>
+      <div class="two"><div><div id="adjacency"></div><p class="xs muted" style="margin-top:var(--space-2)">The graph that is coloured: a line joins two regions that touch.</p></div>
         <div class="stack"><p class="note" id="region-facts"></p>
-        <div class="callout"><span class="ico" aria-hidden="true">i</span><div><b>Approved: (b).</b> It is the only one of the two that does not depend on how many regions the graph has, and its weakest neighbouring pair is measured, not hoped for. Keep (a) as a setting for small graphs.</div></div></div></div>
+        <div class="callout"><span class="ico" aria-hidden="true">i</span><div><b>Measured as in section 1.</b> ΔE between the colours of two regions that touch, with normal vision and under each simulated colour-vision deficiency, per theme. The palette passes simulated colour-vision-deficiency floors; it is not called colour-blind safe.</div></div></div></div>
       <div class="tablewrap" id="region-table" style="margin-top:var(--space-4)"></div>
-      <p class="note" style="margin-top:var(--space-3)">Read it as: of all pairs of regions that are neighbours on this map, how many have the very same colour, and how far apart are the two closest colours among the rest. Under (a) both depend on which regions happen to be neighbours, and regions past the ninth share the neutral; under (b) no neighbours ever share a colour and the weakest pair cannot fall below the worst pair of the region set. Four colours would do as well as five here and would raise that floor (section 1, row d1–d4).</p>
+      <p class="note" style="margin-top:var(--space-3)">Read it as: of all pairs of regions that touch on this map, the two closest colours, and which regions they are. The same rule is measured on real maps, the 71 top-level regions of lj and the 14 of orkut in <a href="overview.html">overview.html</a> (<code>design/DECISIONS.md</code>, “Region colours: a hue family per top-level region”).</p>
     </div>
   </section>
 
@@ -254,7 +248,7 @@ table.t th[colspan] { text-align: left; border-bottom-width: var(--border); }
       <div data-theme="dark"><div data-anatomy="a-full"></div></div>
       <div class="spec" style="margin-top:var(--space-4)"><div class="spec-list">
         <i class="n">1</i><b>Canvas</b><span><code>--map-bg</code>, flat. No grid, no vignette, no texture. Empty space means nothing and is left empty.</span>
-        <i class="n">2</i><b>Region outline and tint</b><span>1.5 px in the region’s data colour (1 px under 9 px radius). Fill in the same colour at 12%; 5% once the region shows its children, so nested tints never pile up.</span>
+        <i class="n">2</i><b>Region outline and tint</b><span>In the region’s colour, by rank: 2 px for a top-level region, 1.5 px below it, 1 px for a leaf community, an aggregate and any circle under 9 px radius. Every outline keeps 3 : 1 against the canvas. Fill in the same colour at 12%; 5% once the region shows its children, so nested tints never pile up.</span>
         <i class="n">3</i><b>Found community</b><span>Solid outline. A result of the method.</span>
         <i class="n">4</i><b>Subdivision</b><span>Dashed outline, 4 on 3 off. A huge community cut into parts only so that it can be drawn; named “part <span class="num">n</span>”.</span>
         <i class="n">5</i><b>Aggregate</b><span>Hatched fill: 45°, lines 1.2 px every 6 px at 60% of the region’s colour, over a 5% tint, 1 px solid outline. Many small communities shown as one.</span>
@@ -269,12 +263,15 @@ table.t th[colspan] { text-align: left; border-bottom-width: var(--border); }
       <div style="margin-top:var(--space-4)"><div data-theme="light"><div data-anatomy="a-small"></div></div></div>
       <p class="xs muted" style="margin-top:var(--space-2)">The same view on the light canvas. Nothing changes but the token values.</p>
     </div>
+    <div class="sub"><h3>A weak split</h3>
+      <div class="pair maps"><div data-theme="dark"><div data-weakmap="closed"></div></div><div data-theme="light"><div data-weakmap="open"></div></div></div>
+      <p class="note" style="margin-top:var(--space-3)">A split is weak when its parts do not shorten the description length of the graph (degree-corrected block model), the statistic the engine stores per split. Its parts are drawn with a dashed outline, 4 on 3 off, over half the usual tint. Before they are drawn, a dashed 1 px line 5 px inside the parent’s outline says so (left: “Unlabelled cluster B” and “C”); right, the split opened. The caption names it whenever one is on screen, and the panel gives both lengths in bits.</p></div>
     <div class="sub"><h3>Single nodes, one selected</h3>
       <div data-theme="light"><div data-anatomy="b-full"></div></div>
       <div class="spec" style="margin-top:var(--space-4)"><div class="spec-list">
         <i class="n">15</i><b>Node</b><span>A filled disc in its region’s colour. Radius follows activity (transfers to the power 0.3), never under 1.8 px. From 3.2 px up it has a 1 px ring in the canvas colour so that neighbours stay separate.</span>
         <i class="n">16</i><b>Small nodes</b><span>Under 7.5 px radius a node has no label until it is selected, hovered or among the six heaviest links of the selection.</span>
-        <i class="n">8</i><b>Selection</b><span>Two 1.5 px rings in <code>--map-ink</code>, 3 px and 7 px outside the outline (of a node or of a region). No extra hue. Everything that is not the selection or one of its link targets is drawn at 60%.</span>
+        <i class="n">8</i><b>Selection</b><span>Two 2 px rings in <code>--map-ink</code>, 3 px and 7 px outside the outline (of a node or of a region). No extra hue. Everything that is not the selection or one of its link targets is drawn at 60%.</span>
         <i class="n">9</i><b>Hover and link targets</b><span>The same single 1 px ring at 55%.</span>
         <i class="n">10</i><b>Links</b><span>Only for the selection. Quadratic curves, centre to centre, bent by 16% of their length; <code>--map-ink</code> at 55%, round caps, width by weight (below). Between single nodes a link is real: these two addresses exchanged transfers.</span>
         <i class="n">11</i><b>“+<span class="num">k</span> more”</b><span>A hatched disc with a dashed outline (3 on 3 off) and <code>+k</code> in JetBrains Mono 500. It stands for the nodes of this community that are counted but not drawn; it can be selected, not opened.</span>
@@ -344,7 +341,7 @@ table.t th[colspan] { text-align: left; border-bottom-width: var(--border); }
       <div class="chart"><h4>Activity over time, with a window</h4><div class="sub2">Drag the window or its edges; click a month to start a new one.</div><div id="hist"></div><div class="small" id="hist-read" style="margin-top:var(--space-2)"></div></div>
       <div class="chart"><h4>Ranked bars with exact values</h4><div class="sub2">The number is the content; the bar is a reading aid.</div><div id="ranked"></div></div>
       <div class="chart"><h4>Degree distribution, logarithmic axes</h4><div class="sub2">One dot per degree value up to 100, then logarithmic bins, as addresses per unit of degree.</div><div id="degree"></div></div>
-      <div class="chart"><h4>Sparklines in a table</h4><div class="sub2">96 × 22 px, 1.5 px line, one dot on the peak. No axis: the peak month is in the next column.</div><div id="sparks"></div></div>
+      <div class="chart"><h4>Sparklines in a table</h4><div class="sub2">96 × 22 px, 1.5 px line, one dot on the peak. No axis: the peak month is in the next column.</div><div id="sparks" style="overflow-x:auto"></div></div>
     </div>
     <div class="sub"><h3>Axis, grid and tick style</h3><ol class="rules">
       <li><b>One axis line</b>, the baseline: 1 px <code>--line-strong</code>. Grid lines 1 px <code>--line</code>, horizontal only, four or five at most.</li>

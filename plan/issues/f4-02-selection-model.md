@@ -17,6 +17,7 @@ labels: type:spec, area:viewer, P0, risk:medium, size:S
 - **"More like this"**: node → its leaf region → the parent → …, each a `point` clause on a region, one interval in map order. The panel captions the resolved clause in words; the caption is also the accessible description (m5-16).
 - **Materialized form**: a sorted list of half-open intervals over map order (`order.map`, {{#f4-01-egmap-freeze}} F2). Region clauses are exact from the region table. In static mode a value interval resolves through per-region histograms and says so when its boundary falls inside a bin; a `union` of value intervals falls back to the region approximation, said in the caption.
 - **Where it travels**: the URL holds clauses only; Python `m.selection` gives `.clauses` and `.nodes()` (Arrow); `g.subgraph(m.selection)` makes a view; a `predicate` clause round-trips to `g.filter(nodes=…)`. A result column is an `interval` clause or a layer, never a highlight.
+- **Already decided for the viewer** (`design/DECISIONS.md`, "The selection: clauses joined by "or"", 2026-11-30): point clauses joined by "or" (union); click replaces, Shift+click toggles, Shift+click on empty space does nothing, Shift+Enter in search adds; each clause once in the URL (`select=` and `also=`); each change a history entry; the panel's sentence and copy as code. The model generalizes this; where it changes it (another resolution, a brush), the row is amended.
 - Write it in `docs/api-sketch.md` (vocabulary, § 3.3, § 3.8) and as a `design/DECISIONS.md` row.
 
 **Acceptance criteria**
@@ -27,4 +28,4 @@ labels: type:spec, area:viewer, P0, risk:medium, size:S
 
 **Depends on** no other issue.
 
-**Design reference.** `design/preview/style/viewer.html` (selection as a double ink ring with the rest dimmed; the inspection panel; the share dialog keeps state in the URL hash) and `data.html` § 3, § 8. A visible change to the approved viewer gets a preview first.
+**Design reference.** `design/preview/style/viewer.html` (selection as clauses: a double ink ring of 2 px per clause with the rest dimmed, the sentence, chips and copy as code in the panel, `#select=5&also=10,7`; the share dialog keeps state in the URL hash), `design/DECISIONS.md` ("The selection: clauses joined by "or"") and `data.html` § 3, § 8. A brush that makes an interval clause is {{#v02-04-linked-distribution-views}}'s. A visible change to the approved viewer gets a preview first.

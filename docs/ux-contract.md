@@ -459,7 +459,9 @@ measured (P-20); the lines above it are unchanged:
 
 ```text
   measured 14 passes · 130 GB read at 1.9 GB/s · 0.4 core-s per GB
-           held 2.1 GB of edges in memory from pass 2 · 2 min 6 s in all
+           core-s per GB: processor seconds for each GB read
+  changes  from pass 2, kept 2.1 GB of the edges in memory, not re-read
+  elapsed  2 min 6 s
 ```
 
 - **P-12** When something already computed will be reused, the plan says so in place of

@@ -50,6 +50,8 @@
 .sw { background: var(--term-bg); color: var(--term-ink); font-family: var(--font-mono); white-space: nowrap; }
 table.t td.sw { border-bottom-color: transparent; }
 .sw .ratio { color: var(--term-dim); margin-left: var(--space-3); font-size: var(--text-xs); }
+#nextstep .ratio { display: block; margin: 2px 0 0; }
+@media (max-width: 1000px) { table.t.ansi { display: block; overflow-x: auto; } }
 table.t tr:hover td.sw { background: var(--term-bg); }
 .ansi td, .ansi th { font-size: var(--text-sm); }
 .ansi td:first-child, .ansi td:nth-child(2), .ansi td:nth-child(3) { white-space: nowrap; }
@@ -489,7 +491,8 @@ Ctrl-C stops it safely; the same command then continues where it stopped.
   <d>limits</d>    no container memory limit        <ok>✓</ok>
   <d>graphics</d>  discrete GPU found               <ok>✓</ok>  <d>the map will be smooth</d>
 
-  Default budget: 8.0 GB, a share of the 61 GB this process may use.
+  Default budget: 8.0 GB, the smaller of a share of the 61 GB this process may
+  use and the 44 GB free now, less a reserve.
   <d>Read rates are measured during each run; explain shows them after it.</d>
 </script>
 

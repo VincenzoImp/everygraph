@@ -56,6 +56,7 @@
 /* how figures sit on this guide page: a trim outline that is not part of the image */
 .xtrim { display: inline-block; vertical-align: top; outline: var(--border) dashed var(--line-strong); outline-offset: var(--space-2); margin: var(--space-2); }
 .xrow { display: flex; gap: var(--space-7); align-items: flex-start; flex-wrap: wrap; }
+@media (max-width: 1000px) { .xrow, .spec { overflow-x: auto; } }   /* figures are shown at print size */
 .xrow > figure > figcaption, .xnote { font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--muted); margin-bottom: var(--space-3); }
 .xnote { margin: var(--space-3) 0 0; max-width: var(--content); }
 .xscroll { overflow-x: auto; padding: var(--space-2); }
@@ -224,7 +225,7 @@ body.only-mode { background: var(--bg); } body.only-mode > main { display: none;
     </div>
 
     <div class="sub"><h3>Without relying on colour</h3>
-      <p class="lede">Colour separates neighbours and nothing more. Every distinction that carries meaning has a second carrier that survives a grey printer.</p>
+      <p class="lede">Colour shows the top-level region and nothing more. Every distinction that carries meaning has a second carrier that survives a grey printer.</p>
       <div class="spec" data-only="key"><span class="cap">The key, enlarged 2×: every meaning and what carries it besides colour</span>
         <div class="xrow" style="gap:var(--space-5);flex-wrap:nowrap">
           <div class="xtrim" style="flex:none"><div class="xfig" data-theme="light" style="zoom:2;width:85mm" id="keyspec"></div></div>
@@ -435,7 +436,7 @@ body.only-mode { background: var(--bg); } body.only-mode > main { display: none;
 <script>/*EGMAP-BEGIN*/
 /* egMap — a deterministic stand-in for the Everygraph map, for the style preview only.
    It draws the invented transactions graph (212,418,907 addresses in 31,960 communities) as nested
-   bubbles following SPEC.md "The map": 1.5 px outline in the data colour with a light tint, solid =
+   bubbles following SPEC.md "The map": outlines of 2, 1.5 and 1 px by rank in the colour of the top-level region, with a light tint, solid =
    found community, dashed = subdivision made for readability, hatched = many small communities shown
    as one; labels with a halo; selection = double ring in the ink colour, the rest at 60%.
    Usage: var info = egMap(svgElement, { w, h, zoom, focus, select, links, labels, detail, print, fs });
@@ -453,11 +454,11 @@ function egMap(svg, o) {
   function R(r) { return +(r * s).toFixed(1); }
   function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   var sel = o.select, out = [], lab = [];
-  var sw = o.print ? (o.stroke || 1) : 1.5;
+  var sw = o.print ? (o.stroke || 1) : 2, sw2 = o.print ? sw * 0.67 : 1.5, sw3 = o.print ? sw * 0.5 : 1;   /* the stroke hierarchy: top-level regions and the selection 2 px, below 1.5 px, the third level 1 px */
   out.push('<style>' +
     '.' + uid + ' .r{fill:var(--c);fill-opacity:' + (o.print ? 0.08 : 0.11) + ';stroke:var(--c);stroke-width:' + sw + 'px}' +
-    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + (sw * 0.67).toFixed(2) + 'px}' +
-    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + (sw * 0.5).toFixed(2) + 'px}' +
+    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + sw2.toFixed(2) + 'px}' +
+    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + sw3.toFixed(2) + 'px}' +
     '.' + uid + ' .dash{stroke-dasharray:' + (o.print ? '3 2' : '4 3') + '}' +
     '.' + uid + ' .agg{fill:url(#' + uid + 'h);fill-opacity:1}' +
     '.' + uid + ' .dimmed{opacity:0.6}' +
@@ -566,7 +567,7 @@ egMap.layout = function (seed, aspect) {
     }
     placed.push(g);
   });
-  /* colours d1…d9, chosen so that neighbours differ; d10 (neutral) is kept for the hatched groups */
+  /* a hue per top-level region: d1…d9, reused only away from its neighbours; d10 (neutral) for the hatched groups; sub-regions keep the hue */
   var use = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   order.forEach(function (g) {
     if (g.kind === 'aggregate') { g.c = 10; return; }

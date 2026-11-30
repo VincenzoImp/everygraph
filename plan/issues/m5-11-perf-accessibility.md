@@ -9,7 +9,7 @@ labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence
 - Lab frame times (`lab/m1-12-viewer-no-gpu`): 16.67 ms on an RTX 4090 (vsync-capped, so no headroom figure), 29–136 ms mean and 567 ms worst with software rendering.
 - axe-core cannot carry the list: in Deque's own audit data automated tests found 57.38% of issues by count but covered only 16 of 50 WCAG 2.1 AA criteria (deque-2021-coverage Tables 1–3); the canvas is one element to axe (r10 A1).
 - Two labels in the old text are wrong (w3c-2023-wcag22): 2.3.3 is AAA, not AA; text drawn in the canvas is exempt from 1.4.3, and 1.4.4 does not apply to it. 1.4.10 exempts the map but not its panels (r10 A2).
-- Magnifier users lose legend, units and overview; a 0.2-alpha line is about 1.6:1; our outlines are 1.5 px at 12% tint (r10 A3; wang-2024-lowvision, sechayk-2026-oncursor).
+- Magnifier users lose legend, units and overview; a 0.2-alpha line is about 1.6:1, and a 1.5 px outline at 12% tint is thin for them (r10 A3; wang-2024-lowvision, sechayk-2026-oncursor).
 - Brushing and linked updates do not tolerate delay the way zoom and pan do (liu-2014-latency, n = 16, +500 ms); agents cannot feel latency at all (r10 E5).
 - Expert auditors agree only moderately (κ 0.58–0.65, fan-2023-covid); a fixed checklist helps (r10 A5).
 - Production practice: Playwright with axe-core plus custom probes; browser vendors' frame-timing APIs; bundle-size tracking per release.
@@ -20,7 +20,7 @@ labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence
 - **Adaptive detail**: instance and edge caps driven by measured frame time.
 - **Bundle size** of the viewer recorded per pull request that touches it; an increase is shown in the pull request.
 - **Accessibility probes (A1)**, named in CI: pixel-sampled contrast of outlines and focus rings, a keyboard script with a trap check (WCAG 2.1.2), a 320 CSS px viewport for the panels (1.4.10), accessibility-tree snapshots, `forcedColors` and `reducedMotion` emulation, inverted-colour screenshots; axe-core is one probe among them.
-- **Magnification (A3)**: outlines at least 3:1 and 2 px (1.4.11) and the focus context of {{#m5-06-viewer-ux}}. This changes the approved 1.5 px at 12% tint: preview first, then a `design/DECISIONS.md` row.
+- **Magnification (A3)**: outlines by rank, at least 3:1 (1.4.11): 2 px for top-level regions and the selection rings, 1.5 px below, 1 px for leaf communities (`design/DECISIONS.md`, "Outlines by rank"); and the focus context of {{#m5-06-viewer-ux}}.
 - **Product rules, not WCAG checks (A2)**: map text scales with browser zoom; label contrast on the canvas. Written in `design/DECISIONS.md`.
 - **Agent pass (A5)**: Chartability (elavsky-2022-chartability) as the fixed checklist beside Nielsen's heuristics; the agent's agreement with itself across runs reported.
 - **Wording (A2)**: the docs say "passes axe-core X.Y and these listed checks", never "WCAG 2.2 AA conformant" unless every A and AA criterion was checked; "the palette passes simulated colour-vision-deficiency floors", not "colour-blind safe"; cognitive access is not evaluated in 0.1, and the docs say so.
@@ -31,9 +31,9 @@ labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence
 - [ ] Frame times and selection-to-panel latency on every configuration are in a result file; the paired-round gate runs on viewer pull requests.
 - [ ] Under software rendering the adaptive control keeps the map interactive with reduced detail (scripted session completes; caps recorded).
 - [ ] Every probe of A1 runs in CI and fails on a seeded defect (a missing focus ring, a keyboard trap, an outline below 3:1).
-- [ ] The `design/DECISIONS.md` rows for A2's product rules and A3's outline change exist; the docs' accessibility page uses A2's wording.
+- [ ] The `design/DECISIONS.md` row for A2's product rules exists, and the outline probe checks the widths and the 3:1 of "Outlines by rank"; the docs' accessibility page uses A2's wording.
 - [ ] The first run on `design/preview/style/viewer.html` lists the failures the build must fix, each as a checklist item here or an issue.
 
 **Depends on** {{#m5-05-viewer-core}}, {{#m5-06-viewer-ux}}, {{#m1-12-viewer-no-gpu}}
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Contrast, focus, hit-target and colour-independence requirements are stated and measured in `design/preview/style/foundations.html` § 9 and `data.html` § 1–2; the viewer meets the same figures.
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Contrast, focus, hit-target and colour-independence requirements are stated and measured in `design/preview/style/foundations.html` § 9 and `data.html` § 1–2 (§ 2 measures the region colours of every pair of top-level regions that touch); the viewer meets the same figures, with 24 px targets for the selection's remove buttons and its keyboard path (`design/DECISIONS.md`, rows of 2026-11-30).

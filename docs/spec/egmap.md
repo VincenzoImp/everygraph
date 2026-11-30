@@ -746,9 +746,9 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
 
 ## 11. Open before the freeze
 
-- **Region colour** (`colour` 0–4, § 3.2): five reused colours, or a hue per top-level
-  region derived by the viewer from `regions.parent` (no format change). Reused colours
-  invite a false reading of "related" (r10 M1, from a 2006 study: dated). It waits on the
-  owner's decision on the colour rule (REPORT § 10, item 5).
+- **Region colour** (`colour` 0–4, § 3.2): the viewer draws a hue family per top-level
+  region, derived from `regions.parent` (`design/DECISIONS.md`, "Region colours: a hue
+  family per top-level region"; no format change). What the baked `colour` field means
+  under that rule is decided at the freeze.
 - **The encoding of `adjacency.targets`** (a gap code in map order, or plain u32): by the
   tile builder's measurement (#69).

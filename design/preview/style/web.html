@@ -581,7 +581,7 @@ m.export("shared.egmap", reveal="summary")  # to share: no node ids</pre></div>
 g = eg.open("transfers.eg")
 c = g.communities(memory="6GB")     # this call may use up to 6 GB</pre></div>
       <div class="code"><div class="code-h"><span>Shell</span><button class="btn sm" data-copy>Copy</button></div><pre data-lang="sh">$ everygraph run communities transfers.eg --memory 6GB</pre></div>
-      <p>When you do not set one, the default is a share of the memory this process may use: the container's limit when there is one, otherwise the computer's memory, less room for the system. <code>everygraph doctor</code> shows the default on the machine it runs on. Sizes are decimal: <span class="num">1</span>&#8239;GB is <span class="num">10⁹</span> bytes, as disks show it.</p>
+      <p>When you do not set one, the default is the smaller of a share of the memory this process may use (the container's limit when there is one, otherwise the computer's memory) and the memory available when the run starts, less a reserve for memory the engine does not count. One budget covers the whole process: every graph and every call share it; <code>eg.config(memory=)</code> sets it, and <code>memory=</code> on a call limits that call inside it. <code>everygraph doctor</code> shows the default on the machine it runs on. Sizes are decimal: <span class="num">1</span>&#8239;GB is <span class="num">10⁹</span> bytes, as disks show it.</p>
 
       <h2 id="planner">What the planner decides</h2>
       <p>Given the graph and the budget, the planner settles four things before the first byte is read, and revisits the last one after the first pass:</p>
@@ -798,7 +798,7 @@ g.subgraph(c[0]).pagerank()    # any analysis inside one community</pre></div>
       </ul>
       <h3>Changed <span class="tag err">Breaking</span></h3>
       <ul>
-        <li>The default memory budget is now a share of the memory the process may use, the container's limit when there is one. It was half of free RAM. To keep the old behaviour, set the budget yourself:
+        <li>The default memory budget is now the smaller of a share of the memory the process may use (the container's limit when there is one) and the memory available when the run starts. It was half of free RAM. To keep the old behaviour, set the budget yourself:
           <div class="code"><div class="code-h"><span>Shell</span><button class="btn sm" data-copy>Copy</button></div><pre data-lang="sh">$ everygraph ingest transfers.parquet --memory 8GB</pre></div></li>
       </ul>
       <h3>Fixed</h3>
@@ -832,7 +832,7 @@ g.subgraph(c[0]).pagerank()    # any analysis inside one community</pre></div>
 <script>/*EGMAP-BEGIN*/
 /* egMap — a deterministic stand-in for the Everygraph map, for the style preview only.
    It draws the invented transactions graph (212,418,907 addresses in 31,960 communities) as nested
-   bubbles following SPEC.md "The map": 1.5 px outline in the data colour with a light tint, solid =
+   bubbles following SPEC.md "The map": outlines of 2, 1.5 and 1 px by rank in the colour of the top-level region, with a light tint, solid =
    found community, dashed = subdivision made for readability, hatched = many small communities shown
    as one; labels with a halo; selection = double ring in the ink colour, the rest at 60%.
    Usage: var info = egMap(svgElement, { w, h, zoom, focus, select, links, labels, detail, print, fs });
@@ -850,11 +850,11 @@ function egMap(svg, o) {
   function R(r) { return +(r * s).toFixed(1); }
   function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   var sel = o.select, out = [], lab = [];
-  var sw = o.print ? (o.stroke || 1) : 1.5;
+  var sw = o.print ? (o.stroke || 1) : 2, sw2 = o.print ? sw * 0.67 : 1.5, sw3 = o.print ? sw * 0.5 : 1;   /* the stroke hierarchy: top-level regions and the selection 2 px, below 1.5 px, the third level 1 px */
   out.push('<style>' +
     '.' + uid + ' .r{fill:var(--c);fill-opacity:' + (o.print ? 0.08 : 0.11) + ';stroke:var(--c);stroke-width:' + sw + 'px}' +
-    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + (sw * 0.67).toFixed(2) + 'px}' +
-    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + (sw * 0.5).toFixed(2) + 'px}' +
+    '.' + uid + ' .s{fill:var(--c);fill-opacity:' + (o.print ? 0.07 : 0.10) + ';stroke:var(--c);stroke-width:' + sw2.toFixed(2) + 'px}' +
+    '.' + uid + ' .t{fill:var(--c);fill-opacity:0.16;stroke:var(--c);stroke-width:' + sw3.toFixed(2) + 'px}' +
     '.' + uid + ' .dash{stroke-dasharray:' + (o.print ? '3 2' : '4 3') + '}' +
     '.' + uid + ' .agg{fill:url(#' + uid + 'h);fill-opacity:1}' +
     '.' + uid + ' .dimmed{opacity:0.6}' +
@@ -963,7 +963,7 @@ egMap.layout = function (seed, aspect) {
     }
     placed.push(g);
   });
-  /* colours d1…d9, chosen so that neighbours differ; d10 (neutral) is kept for the hatched groups */
+  /* a hue per top-level region: d1…d9, reused only away from its neighbours; d10 (neutral) for the hatched groups; sub-regions keep the hue */
   var use = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   order.forEach(function (g) {
     if (g.kind === 'aggregate') { g.c = 10; return; }
