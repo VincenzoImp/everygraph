@@ -1,7 +1,7 @@
 ---
 title: BFS parents found during the traversal, not in a third pass
 milestone: F2 · Engine on every machine
-labels: area:algorithms, type:feature, P1, risk:medium, size:S, lab-evidence
+labels: type:feature, area:algorithms, P1, risk:medium, size:S, lab-evidence
 ---
 **Goal.** BFS with parents returns the same deterministic parents as today without the extra pass over each reached node's list.
 

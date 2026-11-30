@@ -1,7 +1,7 @@
 ---
 title: Static export and hosting recipes
 milestone: F4 · The map
-labels: type:feature, area:map, P1, risk:low, size:S
+labels: type:feature, area:map, P0, risk:low, size:S
 ---
 **Why.** "Here is the map, open the link" is the feature that spreads. It must work from the cheapest static hosting.
 

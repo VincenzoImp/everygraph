@@ -1,7 +1,7 @@
 ---
 title: Delete the unwired block cache, its read pool and Leiden's read-ahead option
 milestone: F0 · Rework to the new design
-labels: type:feature, area:engine, P1, risk:low, size:S
+labels: type:feature, area:engine, P0, risk:low, size:S
 ---
 **Goal.** Code that no product path uses and whose measured premise failed is deleted: `BlockCache`, `ReadPool` and Leiden's `Options::read_ahead`. `Source::prefetch`, which the frontier driver also uses, stays.
 

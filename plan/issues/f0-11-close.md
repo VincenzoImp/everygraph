@@ -1,5 +1,5 @@
 ---
-title: F0 close: no unused or duplicated code, the simplification pass, the F0 report
+title: F0 close: no unused or duplicated code, simplification pass, report
 milestone: F0 · Rework to the new design
 labels: type:infra, area:foundations, P0, risk:low, size:M
 ---
@@ -7,7 +7,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 
 **Context**
 - Unused dependency: `xxhash-rust` in `crates/everygraph-cli/Cargo.toml` l. 30–32 (audit D-04; r7 E8, `docs/research/review-2026-12/r7-trust/experiments/e8.md`).
-- Public functions that no product code calls, listed by the sweep of #327 and carried by {{#m2-31-cleanup-audit}}: `Dictionary::renumber`, `Dictionary::is_renumbered`, `Dictionary::range_search` (`ingest/src/ids/dict.rs`), `with_order`, `with_layout` (`ids/build.rs`), `ColumnType::edge_id` (`format/src/columns/mod.rs`), `into_source` (`container/read.rs`), `is_clean` (`columns/stats.rs`). Some may go with {{#f0-07-ingest-ids}}.
+- Public functions that no product code calls, listed by the sweep of #327 and carried by {{#m2-31-cleanup-audit}}: `Dictionary::renumber`, `Dictionary::is_renumbered`, `Dictionary::range_search` (`ingest/src/ids/dict.rs`), `with_order`, `with_layout` (`ids/build.rs`), `ColumnType::edge_id` (`format/src/columns/mod.rs`), `into_source` (`container/read.rs`), `is_clean` (`columns/stats.rs`). Some may go with {{#f0-07-ingest-ids}}, which the close does not wait for: what the close removes from `ids/` it removes from today's code.
 - Two examples that no benchmark spec, tool, CI job or open issue runs: `crates/everygraph-community/examples/map_bench.rs` (the map tree timed in-process; `bench/specs/hierarchy-shaping.toml` measures the lab instead) and `crates/everygraph-ingest/examples/build_ab.rs` (an exploratory A/B of #35; `bench/specs/build.toml` measures the build). Each is deleted, or a spec or issue that needs it is named.
 - Three buffers allocated outside the memory accountant, marked `TODO(#200)`: the bounce buffer of `SegmentReader` (`core/src/segment.rs`) and the direct-I/O bounce buffers of `FileSource` and `BlockWriter` (`io/src/file.rs`, `io/src/sink.rs`).
 - REPORT § 6.13, "How cleanliness is kept": no unused dependency (`cargo machete`), no unused public item, no duplicated helper, no leftover branch or scratch; a simplification pass at the end of every milestone.
@@ -27,4 +27,4 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - [ ] The simplification table, with an issue for each change not made here
 - [ ] `docs/reports/F0.md` merged
 
-**Depends on** {{#f0-01-sources}}, {{#f0-02-one-node-array}}, {{#f0-03-planner-time-model}}, {{#f0-04-engine-crate}}, {{#f0-05-frontier-primitive}}, {{#f0-06-block-cache}}, {{#f0-07-ingest-ids}}, {{#f0-08-leiden-variants}}, {{#f0-09-lab}}, {{#f0-10-tests}}
+**Depends on** {{#f0-01-sources}}, {{#f0-02-one-node-array}}, {{#f0-03-planner-time-model}}, {{#f0-04-engine-crate}}, {{#f0-05-frontier-primitive}}, {{#f0-06-block-cache}}, {{#f0-08-leiden-variants}}, {{#f0-09-lab}}, {{#f0-10-tests}}

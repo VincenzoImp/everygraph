@@ -4,10 +4,11 @@
 - **Decision:** D11 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
 - **Amended:** 2026-11-30, by the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
-  § 6.6–6.9): the choice is by the exact bytes of every holder, not by the O(n) state
-  alone; the streamed regime gains a read mode and a resident share chosen from rates
-  measured during the run; the page cache is not a holder; the trigger on #46 fired and
-  is recorded; promise 2's cost sentence is corrected.
+  § 6.6–6.9): the choice is by the declared bytes of every holder, not by the O(n) state
+  alone; mapped data the page cache can keep counts as in memory; the streamed regime
+  gains a read mode chosen from what the operating system states and a resident share
+  chosen from rates measured during the run; frontier kernels read active lists; the
+  trigger on #46 fired and is recorded; promise 2's cost sentence is corrected.
 
 ## Context
 
@@ -19,30 +20,44 @@ may not fit in RAM.
 
 The planner (ADR 0031) runs an operation in one of these regimes:
 
-1. **In memory**, when the exact bytes of every holder fit the budget: the graph mapped
-   and warm, or in the heap (they cost the same, below).
+1. **In memory**, when the declared bytes of every holder fit the budget, the graph's
+   data in the heap or mapped. Mapped data counts as in memory when the page cache can
+   keep it: its data bytes S are no more than M, the memory the operating system could
+   give the page cache (the memory it reports available to the process, minus the
+   budget), or the page cache already holds them. Mapped warm and heap cost the same
+   (below).
 2. **Streamed**, otherwise: the graph is read once per pass, in node order, and only
    per-node state and the holders of the pass stay in memory. The stream has a **read
-   mode**, chosen per run: **direct** (no page cache) when the memory the operating
-   system could give the page cache (the memory it reports available to the process,
-   minus the budget) is smaller than the store's data bytes, or when the operation reads
-   the data once; **buffered** otherwise, because the page cache then serves the
-   repeated passes. macOS, Windows and file systems that refuse direct I/O stream
-   buffered. After the first streamed
-   pass the executor knows three counts and rates of this run: C, the compute time of a
-   pass; B, the read rate; S, the bytes a pass reads. The **resident share**
-   `f* = max(0, 1 − C·B / S)` is the fraction of the streamed data worth keeping in
-   memory for later passes. When `f* > 0` and budget is left, later passes keep the most
-   re-read data resident, decoded in place. When `f* = 0`, nothing stays resident.
+   mode**, chosen per run: **direct** (no page cache) only when M < S and the page cache
+   does not already hold the data part (Linux asks with `cachestat`, or `mincore`);
+   **buffered** otherwise, because the page cache then keeps what it can for repeated
+   passes and repeated calls. macOS, Windows and file systems that refuse direct I/O
+   stream buffered. The number of passes does not decide the mode.
+
+   With direct reads, the stream may keep a **resident share** of the data in memory,
+   decoded in place, for later passes. After the first streamed pass the executor knows
+   C, the compute time of a pass; B, the read rate; S, the bytes a pass reads. The policy
+   fills the leftover budget with the most re-read data, and keeps less only when the
+   measured rates show with margin that residency gains nothing:
+   `f* = max(0, 1 − C·B / S)` is 0 with C·B / S above 1 by more than the measurement's
+   spread. With buffered reads there is no resident share: it would hold the bytes the
+   page cache already holds.
+
+   **Frontier kernels** (BFS, SSSP, k-core) streamed read the lists of active nodes.
+   Each level reads them by their offsets or scans the data part, whichever reads fewer
+   bytes. A pass bound stays as a safety net (ADR 0031).
 3. **Random access under a budget smaller than its working set** follows ADR 0029.
 
 The regime, the read mode and the resident share change time and bytes read, never the
 result (ADR 0014). A switch happens only at a pass boundary and is recorded in the
 result's run facts (`f1-02-result-model`).
 
-**The memory ledger** backs the no-OOM guarantee. It counts every holder exactly. **The
-page cache is not a holder:** the engine does not count it and does not rely on it.
-Buffered reads fill it outside the ledger, and it still costs CPU time (r1 E4).
+**The memory ledger** backs the no-OOM guarantee. It counts every holder, exactly or by
+a declared upper bound (ADR 0032). **Mapped file pages are not holders:** the operating
+system can drop them, so the engine does not count them and its correctness does not
+rely on them. Buffered reads fill the page cache outside the ledger, and it still costs
+CPU time (r1 E4). A page cache that shrinks under a mapped run is caught by the thrash
+refusal (#296).
 
 ## Evidence
 
@@ -176,19 +191,23 @@ the europe-osm road graph; 4 and 16 threads; this NVMe and emulated drives of 50
   this NVMe: sk-2005 0.53, europe-osm 0.09, Friendster 0), the drive and the cores.
 - Fully resident, the stream still costs 1.22–1.65× of in RAM (a per-node cost of the
   stream path), so in memory stays the choice when it fits.
-- Frontier kernels read the data part once per level when streamed: k-core 12–195 parts,
-  BFS 3 to more than 708 (europe-osm, unfinished). A streamed frontier kernel runs only
-  within a pass bound; past it the run continues in memory or is refused (ADR 0031).
+- Frontier kernels read the data part once per level when streamed with full scans:
+  k-core 12–195 parts, BFS 3 to more than 708 (europe-osm, unfinished). Hence active-list
+  reads chosen per level by bytes, with the pass bound only as a safety net (ADR 0031).
+- Cold, a one-pass components run gains 1.05–1.08× from direct on this NVMe and 0.97× on the
+  emulated slower drives; a repeated one-pass run is 0.009–0.34× buffered against direct.
+  Hence no "one pass → direct" rule.
 
 Not measured: a real slow drive (the emulation has no latency), macOS and Windows
 drives, a page cache shared with other programs.
 
 ## Consequences
 
-- The planner (ADR 0031) counts the exact bytes of every holder and refuses with the
-  smallest budget that fits. The streamed source exists (#46); its read modes and the
-  resident share are `f2-01-read-mode-residency`. The no-OOM suite tests the product
-  sources (#53).
+- The planner (ADR 0031) counts the declared bytes of every holder and refuses with the
+  smallest budget that fits. The streamed source exists (#46); its read modes are
+  `f1-04-source-seal`, the resident share `f2-01-read-mode-residency`, its decision at
+  pass boundaries `f2-14-planner-adaptation`, and active-list reads for frontier kernels
+  `f2-15-frontier-out-of-core`. The no-OOM suite tests the product sources (#53).
 - For community detection the planner counts the level-1 graph (22–44% of input entries
   in the lab) — part of #60 — and, for the map hierarchy, every level's quotient graph
   unless they are streamed to disk.
@@ -215,9 +234,13 @@ drives, a page cache shared with other programs.
   "Kept as research").
 - On a cell of the matrix the read mode chosen by the rule above loses clearly against
   the other mode: the rule changes, by an amendment.
+- The f* rule does not beat "always fill the leftover budget" on the matrix (both are
+  forced baselines there, with "never"): the rule is deleted, and the resident share
+  always fills the leftover budget.
 
 ## Closed by
 
 #60 (production out-of-core Leiden) for community detection; #296 (thrash refusal and
 the switch to direct streams); `f1-04-source-seal` for the read modes;
-`f2-01-read-mode-residency` for the resident share; #24 and ADR 0030 for graphs beyond the four social ones.
+`f2-01-read-mode-residency` and `f2-14-planner-adaptation` for the resident share;
+`f2-15-frontier-out-of-core` for frontier kernels; #24 and ADR 0030 for graphs beyond the four social ones.

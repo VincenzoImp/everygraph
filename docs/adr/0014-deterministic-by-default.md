@@ -26,6 +26,31 @@ short by `timeout`, and `deterministic=False` (the opt-in `fast` mode for commun
 detection). If a kernel cannot meet the promise, it is narrowed by a new ADR, not
 silently.
 
+**The narrowing ladder for Leiden, fixed in advance.** Deterministic Leiden goes beyond
+production practice: Neo4j GDS documents seeded community detection as reproducible
+only on one thread (as read, not re-checked), and NetworKit and GVE-Leiden offer no
+deterministic mode. If out-of-core Leiden (#60) or its cost at many threads forces a
+narrowing, the rungs give way in this order, each by an amendment with its measurement:
+
+1. identity across memory budgets and storage tiers yields first: a run out of core may
+   give another partition than in RAM, of the same quality class, and the result's run
+   facts say which schedule ran;
+2. identity across threads and platforms stays: the same budget and tier on any thread
+   count and any supported platform give the same bits.
+
+A rung is given up only for Leiden, never for the kernels of the other classes.
+
+**Float scans: order-free sums first.** Before any lane layout is fixed for float scans
+(PageRank's partition-centric form, `m1-08-memory-bandwidth`; the fully external form,
+`rs-04-fully-external-form`), fixed-point integer accumulation is evaluated: each term
+converted once to a scaled integer and summed exactly, so the sum does not depend on
+the order of additions. Leiden's weights already work this way (#58), as do
+decomposition-invariant sums in climate models (Hallberg–Adcroft 2014). If it costs less
+than a fixed per-destination order with lanes, it is the rule, and the destination
+order no longer binds propagation blocking or partition-centric layouts. Pinning the
+order of additions per destination costs 16 B per destination in lanes or sorted spills
+in the fully external forms (r8 § 2).
+
 "The same input" is the same stored graph, **its stored order included**: the ids and
 the order of the lists. The same graph with its ids renumbered (`compact --order`,
 m2-24) is another input, and its communities may differ. A view is the same input
@@ -186,7 +211,8 @@ memory budgets and storage tiers, out of core.
 ## What would change our mind
 
 - #60 cannot reach the in-RAM hash out of core under a budget smaller than in RAM: the
-  promise is narrowed, by ADR, for community detection beyond RAM.
+  promise is narrowed for community detection beyond RAM, by the first rung of the
+  ladder above.
 - After r3 E1 (`f3-02-leiden-schedule`), deterministic Leiden stays clearly slower than
   like-for-like deterministic clustering elsewhere, and the phase profile shows the cost
   is inherent to our rounds: the default mode for community detection is reconsidered by

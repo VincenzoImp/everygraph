@@ -17,6 +17,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Seal the trait (a private supertrait). Methods a source must provide stay required; every other method gets a default built on them. With the trait sealed its safety contract binds only this crate; whether it can become a safe trait, with `unsafe` kept at the unchecked index, is the author's call, written in the pull request.
 - The compressed source of {{#f0-01-sources}} takes a read mode: `Mapped` (frontier and random access), `Buffered` and `Direct` (streams). Bits never depend on it (D14).
 - This issue owns the read modes and what each platform allows. There is no fixed default mode: the planner chooses per run ({{#f1-07-planner-v2}}). `Direct` is available on Linux. macOS and Windows stream with `Buffered` only until a measured case says otherwise (the runner probe: macOS `F_NOCACHE` still serves cached pages, Windows direct reads drop cached pages). Where a direct open fails (for example `EINVAL` on tmpfs), the source falls back to `Buffered`. The fallback is recorded in the plan and the run's facts, never silent. Direct paths on macOS and Windows are an optional later arm ({{#rs-07-direct-reads-macos-windows}}).
+- The source answers how many bytes of its data part the page cache holds now: `cachestat` on Linux 6.5 and later, `mincore` over a map of the range otherwise; "unknown" on macOS and Windows. The planner reads it to choose the regime and the read mode ({{#f1-07-planner-v2}}): data already cached is never read direct.
 - The source counts the bytes it reads per pass in its own read path, on every platform (macOS reports no per-process bytes read; Windows counts logical bytes; runner probe). {{#f1-06-measured-rates}} uses the count.
 - The resident share of a compressed source, decoded in place, is {{#f2-01-read-mode-residency}}'s; this issue leaves a place for it in the source, not the code.
 
@@ -26,6 +27,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - [ ] A streamed run on Linux opens the read mode the plan gives; a direct open of a tmpfs file falls back to buffered and says so in the plan (a test)
 - [ ] On the macOS and Windows GitHub runners a streamed run uses buffered reads and gives the hashes of Linux (a CI job)
 - [ ] Bytes read per pass are counted and equal across read modes for a scan (a test on a small graph)
+- [ ] The cached-bytes query gives the whole data part after a buffered read of it and less after `POSIX_FADV_DONTNEED`, with `cachestat` and with `mincore` (a Linux test)
 - [ ] Python and the CLI open sources only through the engine's plan (`rg 'FileSource::open' crates/everygraph-py crates/everygraph-cli` finds nothing)
 - [ ] Interleaved A/B, Friendster PageRank under 2 GiB: direct, buffered and in RAM, 16 threads, exploratory, with intervals, in the pull request. It reproduces or refutes r1 P1 in the product
 - [ ] Tier-2 review (`unsafe` trait, direct I/O)

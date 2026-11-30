@@ -1,5 +1,5 @@
 ---
-title: Research: incremental Leiden, stable community ids and stable map updates
+title: Incremental Leiden, stable community ids and stable map updates
 milestone: Research
 labels: type:experiment, area:community, P2, risk:high, size:L
 ---

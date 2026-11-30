@@ -1,7 +1,7 @@
 ---
-title: F2 close: dogfood pass, cleanup and simplification pass, official window, report
+title: F2 close: dogfood, simplification pass, official window, report
 milestone: F2 · Engine on every machine
-labels: area:engine, type:infra, P1, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:M
 ---
 **Goal.** F2 ends as every milestone does (CLAUDE.md § 6, § 10): a user's view of the product, a smaller code base, official numbers, and a report.
 
@@ -15,4 +15,4 @@ labels: area:engine, type:infra, P1, risk:low, size:M
 **Acceptance criteria**
 - [ ] The dogfood issues are filed, the cleanup pull request is merged, and the report is in `docs/reports/`.
 
-**Depends on** {{#f2-01-read-mode-residency}}, {{#f2-02-directed-streams}}, {{#f2-03-streamed-kcore}}, {{#f2-04-bfs-parents}}, {{#f2-05-kernel-gaps}}, {{#f2-06-ingest-product}}, {{#f2-07-expose-kernels}}, {{#f2-11-pass-counts}}, {{#f2-12-dictionary-untracked-heap}}, {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}, {{#m3-10-no-oom-ci}}, {{#m3-11-determinism-ci}}, {{#m3-12-perf-tracking}}, {{#m3-16-metamorphic-oracle}}, {{#m3-30-thrashing-refusal}}, {{#m3-32-kernel-memory-bounds}}
+**Depends on** {{#f2-01-read-mode-residency}}, {{#f2-02-directed-streams}}, {{#f2-03-streamed-kcore}}, {{#f2-04-bfs-parents}}, {{#f2-05-kernel-gaps}}, {{#f2-06-ingest-product}}, {{#f2-07-expose-kernels}}, {{#f2-11-pass-counts}}, {{#f2-12-dictionary-untracked-heap}}, {{#f1-13-ledger-reclaim}}, {{#f2-14-planner-adaptation}}, {{#f2-15-frontier-out-of-core}}, {{#f2-16-result-hints}}, {{#f2-98-pre-release}}, {{#m6-02-wheels}}, {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}, {{#m3-10-no-oom-ci}}, {{#m3-11-determinism-ci}}, {{#m3-12-perf-tracking}}, {{#m3-16-metamorphic-oracle}}, {{#m3-30-thrashing-refusal}}, {{#m3-32-kernel-memory-bounds}}

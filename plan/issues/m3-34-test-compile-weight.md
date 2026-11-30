@@ -1,7 +1,7 @@
 ---
 title: Compile weight of the tests: one A/B per remedy on the CI runners
 milestone: F1 · Foundations
-labels: type:infra, area:foundations, P2, risk:low, size:M
+labels: type:infra, area:foundations, P1, risk:low, size:M
 ---
 **Goal.** The pull-request CI stays within CLAUDE.md § 6's budget by removing compile weight, each remedy kept only on a measured gain.
 

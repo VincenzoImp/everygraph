@@ -1,5 +1,5 @@
 ---
-title: Research: I/O-aware deterministic Leiden beyond the F3 schedule
+title: I/O-aware deterministic Leiden beyond the F3 schedule
 milestone: Research
 labels: type:experiment, area:community, P2, risk:high, size:L
 ---

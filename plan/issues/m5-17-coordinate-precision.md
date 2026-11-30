@@ -1,5 +1,5 @@
 ---
-title: "Experiment: coordinate precision of the map at the largest scales, before the format freezes"
+title: Coordinate precision of the map at the largest scales, before the format freezes
 milestone: F4 · The map
 labels: type:experiment, area:map, P0, risk:medium, size:S
 ---

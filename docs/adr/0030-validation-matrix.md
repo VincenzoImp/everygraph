@@ -31,7 +31,7 @@ validation matrix.** The matrix has four axes:
 | Axis | Values |
 |---|---|
 | Graph families | social and skewed (lj, orkut, twitter-sym, Friendster); web in crawl order (web-google, uk-2005, the WDC 2012 host graph); road (roadNet-CA, europe-osm); a real bipartite graph; citation or DAG (cit-Patents, an OpenAlex extract); natural weights (an OSM extract); Kronecker or R-MAT with swept skew; uniform random; lattice and path; many components with none giant; temporal multigraphs |
-| Sizes | tiny (10^3–10^5 edges), 10^6–10^7, 10^8, 10^9; above 2^27 nodes (path and uniform at 2^29, graph500-30); above 2^32 nodes once u64 ids exist (#114) |
+| Sizes | tiny (10^3–10^5 edges), 10^6–10^7, 10^8, 10^9; above 2^27 nodes (path and uniform at 2^29, R-MAT at 2^28–2^29, graph500-30); above 2^32 nodes once u64 ids exist (#114) |
 | Budgets | from the smallest feasible budget to twice the in-memory need: fine steps for estimates (they cost no run), and a few measured points on both sides of every switch of regime, read mode or resident share |
 | Machine shapes | this host restricted (threads, `CPUQuota`, `MemoryMax`); a slow drive emulated by a rate limiter in the read path; free GitHub-hosted runners: x86-64 Linux, arm64 Linux, macOS arm64 (16 KiB pages), Windows; the owner's laptop through a probe-and-run script; rented many-core and NUMA servers only with the owner's payment |
 
@@ -41,9 +41,16 @@ validation matrix.** The matrix has four axes:
   thread count (ADR 0014).
 - Memory estimates are monotone in the budget; a view never needs more than its parent.
 
+**What every cell records: the operating system's peaks.** The ledger's peak, and beside
+it the process's peak as the operating system counts it: the cgroup's `memory.peak` and
+the anonymous and page-table parts on Linux, the peak resident memory on macOS, the peak
+commit charge on Windows. On macOS and Windows these records are the guarantee of
+promise 2 (ADR 0031).
+
 **What every cell records: comparisons, not bars.**
 - The chosen plan's time against the best measured alternative at the same budget (its
-  regret).
+  regret). For the resident share, "always fill the leftover budget" and "never" are
+  forced baselines in every streamed cell.
 - Steps in time across neighbouring budgets.
 - The gap to the best known implementation, like for like (CLAUDE.md § 3): same
   algorithm, precision, thread count, measurement level and storage.

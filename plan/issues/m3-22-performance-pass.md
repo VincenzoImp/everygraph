@@ -4,7 +4,7 @@ milestone: M3 · Engine and kernels
 labels: type:feature, area:engine, P1, risk:medium, size:L
 ---
 **Closed by the review of 2026-12.** Its items moved:
-- BFS with parents (the third pass) and out-of-core BFS: {{#f2-04-bfs-parents}} and {{#g-02-traversal-past-ram}};
+- BFS with parents (the third pass) and out-of-core BFS: {{#f2-04-bfs-parents}} and {{#f2-15-frontier-out-of-core}};
 - k-core, WCC, SSSP, PageRank, strong components and the in-adjacency transpose: {{#f2-05-kernel-gaps}};
 - the build: {{#f2-06-ingest-product}};
 - the planner's "within 10% of the best configuration" and the fewer-threads fallback: replaced by planner v2, judged by recorded regret on the validation matrix ({{#f1-07-planner-v2}}, {{#f1-09-validation-matrix}});

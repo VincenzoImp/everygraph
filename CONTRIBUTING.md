@@ -7,10 +7,25 @@ Issues and pull requests are welcome. In short:
 2. One pull request per issue. Run the checks below before you push.
 3. Sign off every commit (`git commit -s`); see "Sign-off".
 
-This file holds the coding rules of the Rust workspace. How work is planned, reviewed and
-merged is in [CLAUDE.md](CLAUDE.md); why the engine is shaped this way is in
-[docs/DESIGN.md](docs/DESIGN.md). Licensing, sign-off, review, the code of conduct and the
-security policy are in the last section, "Licensing, sign-off and review".
+What the project asks of every change:
+
+- **Exact results inside the memory budget, on every graph and every machine.** No
+  default or constant rests on a few graphs or on one host ("Clean code and honest
+  numbers").
+- **The simplest code that serves a needed feature.** Nothing unused, nothing duplicated,
+  no old path left beside its replacement. A large refactor or a rename is welcome when
+  the result is clearer.
+- **Production practice first, papers second,** as the source of a design.
+- **Few strong tests,** on small graphs of several families: property, oracle and
+  metamorphic tests rather than many hand-written cases.
+- **Only the present.** Code comments and documents describe what is; git history is the
+  archive.
+
+This file holds the coding rules of the Rust workspace and describes CI. How work is
+planned, reviewed and merged is in [CLAUDE.md](CLAUDE.md); why the engine is shaped this
+way is in [docs/DESIGN.md](docs/DESIGN.md). Licensing, sign-off, review, the code of
+conduct and the security policy are in the last section, "Licensing, sign-off and
+review".
 
 ## Checks
 
@@ -75,9 +90,6 @@ the Miri run on i686 below is the local substitute:
 cargo test -p everygraph-core --target i686-unknown-linux-gnu
 cargo test -p everygraph-core --target i686-unknown-linux-gnu --no-default-features
 ```
-
-Lint levels live in `[workspace.lints]` in the root `Cargo.toml`, each group with its
-reason, and every crate inherits them with `[lints] workspace = true`.
 
 On the minimum supported toolchain (see "Rust version"):
 
@@ -312,11 +324,10 @@ What the scripts at the end of "Checks" are for:
 
 Not in CI yet: the threaded wasm32 build (issue #108, which describes the job).
 
-## Keeping the code small and the numbers honest
+## Clean code and honest numbers
 
-These rules come from the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
-§ 6.13, § 8, r7). They hold for every pull request, and existing code meets them too:
-milestone F0 reworks what does not.
+These rules hold for every pull request. Existing code has no exemption: milestone F0
+reworks what does not meet them.
 
 **Lints.** Lint levels live only in `[workspace.lints]` of the root `Cargo.toml`, each
 with its reason, and every crate has `[lints] workspace = true`. A crate lowers a level
@@ -324,31 +335,43 @@ at its root only with the reason beside it (the binaries allow printing). `dead_
 and the other unused-code warnings are errors under `-D warnings`. Every `allow` names
 its reason in a comment beside it.
 
-**No unused or duplicated code.** A pull request leaves behind:
+**Nothing unused, nothing duplicated.** A pull request leaves behind:
 
-- no unused dependency: `cargo machete` reports nothing for the product crates (a CI
-  job from `f2-08-supply-chain`; run it yourself until then);
+- no unused dependency: `cargo machete` reports nothing for the product crates (run it
+  yourself; CI does not run it yet, `f2-08-supply-chain`);
 - no public item whose only caller is a test: make it private or delete it;
 - no second copy of a helper that exists elsewhere in the workspace: move it to the
   crate both callers depend on;
+- no old implementation beside the one that replaces it;
 - no branch, scratch directory or prototype left behind once the product has the
-  feature (`lab/` code is frozen or deleted then).
+  feature.
 
-**The simplification pass.** At the end of every milestone, its close issue asks of each
-module it touched: can this be smaller, with fewer types or fewer variants, without
-losing a feature a user needs? The findings are one pull request. There is no line
-limit; the question is whether the code serves a needed feature in its simplest form.
+There is no line limit. The question in every review, and in the simplification pass
+that ends each milestone (CLAUDE.md § 6), is whether each piece serves a needed feature
+in its simplest form: can the module be smaller, with fewer types or fewer variants,
+without losing a feature a user needs?
+
+**Tests.** A test earns its place by the faults it would catch. Prefer a property, an
+oracle comparison or a metamorphic relation to a list of hand-written cases, and run it
+on small graphs of several families (a path, a star, a grid, a random and a skewed graph,
+with duplicates, self-loops and isolated nodes), not on one. A test that no mutant can
+make fail is rewritten or removed ("Mutation testing"). Tests of public behaviour go in
+the crate's `tests/` directory; a source file holds only a short `#[cfg(test)] mod tests`
+for private helpers; shared test helpers live once.
+
+**Graphs by purpose.** Tiny generated graphs in CI. Medium real graphs of different
+families for an A/B during development. A large graph only when the question is about
+scale.
 
 **Performance changes: the paired-round gate.** A claim that a change is faster or
 slower comes from A and B run in paired, interleaved rounds inside one harness run,
 with one of three verdicts: faster, slower, or no detectable change
-(`m3-12-perf-tracking`). Never compare against a stored number from another day: the
-old gate, a threshold from one A/A run, alarmed on 47% of unchanged cases (r7 E5).
+(`m3-12-perf-tracking`). Never compare against a stored number from another day.
 `CLAUDE.md` § 3 says which numbers are official and which exploratory.
 
 **The validation-matrix rule.** No default, constant or threshold rests on a few graphs
-or on one machine. A fixed constant (a segment, block, window or grain size) is
-accepted only where the result is flat across the validation matrix
+or on one machine (ADR 0030). A fixed constant (a segment, block, window or grain size)
+is accepted only where the result is flat across the validation matrix
 (`f1-09-validation-matrix`: graph families, sizes, budgets, and machine shapes from
 this host restricted to the free GitHub runners on Linux, macOS and Windows).
 Otherwise the value comes from counts of the graph and the operation, from rates
@@ -363,23 +386,23 @@ target, and no criterion is written as "within N×" or "under N seconds".
 
 ## Crates
 
-| Crate | What lives there | Filled by | Must build for wasm32 |
-|---|---|---|---|
-| `everygraph-core` | id types, `ByteSource` and its writable counterpart `ByteSink`, the parallel facade, the memory accountant (`Budget`, `Memory`, `Reservation`), segmented arrays (`SegVec`), per-thread scratch (`ScratchPool`), the `MemoryProbe` interface, the `Storage` a file is on, the block cache (`BlockCache`) | this skeleton, #31, #178 | yes, enforced |
-| `everygraph-io` | native `ByteSource` backends (file, mmap, direct I/O) and sinks (`FileSink` is the native `ByteSink`); the Linux `MemoryProbe` (`/proc/meminfo` and cgroup limits), physical cores and the storage of a directory; the read-ahead pool of the block cache (`ReadPool`); with the feature `faults`, the fault-injecting wrapper of tests | #29, #31, #28, #190, #178 | no — the one crate for OS I/O |
-| `everygraph-format` | the `.eg` container, the adjacency codec, property columns, and `verify` | #28, #30, #37, #41 | yes, enforced (with and without `simd128`) |
-| `everygraph-ingest` | text and Parquet readers, id dictionary, build pipeline | #32–#35 | yes, built in CI (browser ingest, D22) |
-| `everygraph-kernels` | the edge-map framework, the kernels, their operations by name (`run`) and the planner that chooses how each runs within its budget | #44, #47–#52, #45 | yes, built and linted in CI |
-| `everygraph-community` | Leiden, the community table and modularity; the map hierarchy | #57, #62, #63 | yes, built and linted in CI |
-| `everygraph-map` | layout, the `.egmap` file format, tile builder | #67–#69 | yes, built and linted in CI |
-| `everygraph-query` | point queries, shortest paths, views | #90, #91, #93 | yes, built and linted in CI |
-| `everygraph-cli` | the `everygraph` command | #41 (`verify`), #98 | no |
-| `everygraph-py` | Python bindings | #81, #82 | no |
-| `everygraph-wasm` | browser bindings | #108 | yes, built in CI |
-| `everygraph-bench` | the `everygraph-bench` harness; the dataset registry and fetcher (`datasets/`) | #4, #5 | no |
-| `everygraph-oracle` | the correctness oracle: generators, references, comparators, invariants, the `KernelUnderTest` trait (a development crate, `publish = false`, used by other crates' tests only; see `oracle/README.md`) | #6 | no |
-| `everygraph-memtest` | the no-OOM suite: a counting global allocator, an accountant that refuses its k-th reservation, generated graph families, every operation run in process and in a `systemd-run` scope (a development crate, `publish = false`; its tests are the suite) | #53 | no |
-| `everygraph-determinism` | the determinism suite of DESIGN D14: the build, the kernels and Leiden at every thread count, chunking, source and repetition; order probes; Leiden on views and renumbered ids (a development crate, `publish = false`) | #54 | no |
+| Crate | What lives there | Must build for wasm32 |
+|---|---|---|
+| `everygraph-core` | id types, `ByteSource` and its writable counterpart `ByteSink`, the parallel facade, the memory accountant (`Budget`, `Memory`, `Reservation`), segmented arrays (`SegVec`), per-thread scratch (`ScratchPool`), the `MemoryProbe` interface, the `Storage` a file is on, the block cache (`BlockCache`) | yes, enforced |
+| `everygraph-io` | native `ByteSource` backends (file, mmap, direct I/O) and sinks (`FileSink` is the native `ByteSink`); the Linux `MemoryProbe` (`/proc/meminfo` and cgroup limits), physical cores and the storage of a directory; the read-ahead pool of the block cache (`ReadPool`); with the feature `faults`, the fault-injecting wrapper of tests | no — the one crate for OS I/O |
+| `everygraph-format` | the `.eg` container, the adjacency codec, property columns, and `verify` | yes, enforced (with and without `simd128`) |
+| `everygraph-ingest` | text and Parquet readers, id dictionary, build pipeline | yes, built in CI (browser ingest, D22) |
+| `everygraph-kernels` | the edge-map framework, the kernels, their operations by name (`run`) and the planner that chooses how each runs within its budget | yes, built and linted in CI |
+| `everygraph-community` | Leiden, the community table and modularity; the map hierarchy | yes, built and linted in CI |
+| `everygraph-map` | layout, the `.egmap` file format, tile builder | yes, built and linted in CI |
+| `everygraph-query` | point queries, shortest paths, views | yes, built and linted in CI |
+| `everygraph-cli` | the `everygraph` command | no |
+| `everygraph-py` | Python bindings | no |
+| `everygraph-wasm` | browser bindings | yes, built in CI |
+| `everygraph-bench` | the `everygraph-bench` harness; the dataset registry and fetcher (`datasets/`) | no |
+| `everygraph-oracle` | the correctness oracle: generators, references, comparators, invariants, the `KernelUnderTest` trait (a development crate, `publish = false`, used by other crates' tests only; see `oracle/README.md`) | no |
+| `everygraph-memtest` | the no-OOM suite: a counting global allocator, an accountant that refuses its k-th reservation, generated graph families, every operation run in process and in a `systemd-run` scope (a development crate, `publish = false`; its tests are the suite) | no |
+| `everygraph-determinism` | the determinism suite of DESIGN D14: the build, the kernels and Leiden at every thread count, chunking, source and repetition; order probes; Leiden on views and renumbered ids (a development crate, `publish = false`) | no |
 
 The oracle's reference implementations are Python (NetworkX, python-igraph, scipy) in
 `oracle/`, a `uv` project with a lock file. Python lives there and nowhere else: no engine
@@ -393,11 +416,11 @@ command, the Python extension, the threaded browser build) enable
 they link. `parallel` is a default feature of the core, so that someone who depends on
 `everygraph-core` alone gets threads without asking.
 
-Planned by the review of 2026-12: `everygraph-engine`, above the kernels and community
-crates, holds the operation registry and the planner, and every surface is derived from
-it (`f0-04-engine-crate`, `f1-01-engine-registry`). The planner moves there from
-`everygraph-kernels`, and `BlockCache`, `Storage` and the six `Source` implementations
-are reworked or deleted in F0.
+**Adding an algorithm** should be one declaration and its kernel. Today an operation is
+named in several files of `everygraph-kernels`, the command line and the Python
+bindings; the issues `f0-04-engine-crate` and `f1-01-engine-registry` replace that with
+one operation registry in an engine crate above the kernels, from which every surface is
+derived (ADR 0032). Until then, follow an existing kernel through `run.rs`.
 
 "Must build for wasm32": CI builds the core, `everygraph-ingest` and the empty
 `everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
@@ -629,8 +652,7 @@ git rebase --signoff origin/main    # adds it to every commit of the branch
 `.github/workflows/dco.yml` checks every commit of a pull request. It always runs on
 pull requests from forks, and on every pull request while the repository variable
 `DCO_ALL_PULL_REQUESTS` is `true` (it is). When you merge `origin/main`
-into a branch, sign the merge commit too: `git merge --signoff origin/main`. Commits made
-before this rule are unsigned and stay as they are.
+into a branch, sign the merge commit too: `git merge --signoff origin/main`.
 
 ### AI-assisted contributions
 

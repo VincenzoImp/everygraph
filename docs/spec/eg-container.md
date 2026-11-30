@@ -558,6 +558,19 @@ from the TOC alone (`Container::reclaimable_bytes`).
   announced with a required feature bit.
   **Unknown codecs** make a section unreadable but not unverifiable (§ 5).
 
+**Open before the 1.0 freeze.** Two choices of this version are expensive to change once
+files are frozen, and are taken first (`plan/issues/f1-15-eg-identity-and-results.md`):
+
+- **The graph identity** of § 6 is a hash of encoded sections, so a codec change, a
+  re-encode of long lists or one added property column changes it, and every stored
+  result and every map's `source.graph` (`egmap.md` § 2.2) with it. The alternative is a
+  digest of the logical graph computed at build, with one digest per property column
+  named by the results that read it.
+- **The results' encoding** of § 6 (EGRES: four value types, no column descriptor, no
+  null rule) sits beside the Arrow-compatible columns of kinds 7–9 (`eg-columns.md`).
+  The alternative is to store results as such columns, with a descriptor and a null
+  rule.
+
 ## 11. Memory maps and concurrent use
 
 A writer only ever writes the header block of step 3 and bytes at or after the

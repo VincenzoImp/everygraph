@@ -21,11 +21,14 @@ Look for, in this order:
 4. Acceptance criteria ticked without evidence, or evidence that does not show what it
    claims: wrong graph, wrong precision, different measurement level, an A/B that was not
    interleaved, an absolute time from a loaded machine, an exploratory number without its
-   label.
-5. Tests that cannot fail, or that test the implementation against itself.
-6. Scope creep beyond the issue, and code that is larger than the issue needs. State the
-   lines added, and say which could go: product code must be small.
-7. Comments and docs: Simple Technical English; comments only where the code cannot say
+   label, a conclusion from one graph or one graph family.
+5. A default, constant or threshold taken from one graph or one machine.
+6. Tests that cannot fail, or that test the implementation against itself.
+7. Code that is not in its simplest form: scope beyond the issue; an unused item or
+   dependency; a copy of a helper that exists elsewhere; an old path left beside its
+   replacement; a type, variant or option that no needed feature uses. Name each one and
+   say what could go. Do not count lines.
+8. Comments and docs: Simple Technical English; comments only where the code cannot say
    it; no history ("review of PR #N", "changed because"), no future plans, and every number
    cites a result file or is labelled an estimate. Check this again on review-fix commits,
    where history and copied exploratory numbers usually come in.

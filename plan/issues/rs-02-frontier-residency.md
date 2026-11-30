@@ -1,5 +1,5 @@
 ---
-title: Research: which records stay resident for frontier kernels
+title: Which records stay resident for frontier kernels
 milestone: Research
 labels: type:experiment, area:engine, P2, risk:medium, size:M
 ---

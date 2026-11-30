@@ -1,5 +1,5 @@
 ---
-title: Research: a cost model across plans, only if the simple planner shows regret
+title: A cost model across plans, only if the simple planner shows regret
 milestone: Research
 labels: type:experiment, area:engine, P2, risk:medium, size:M
 ---

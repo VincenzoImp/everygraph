@@ -1,5 +1,5 @@
 ---
-title: Research challenge: a navigable map of the Web Data Commons 2012 hyperlink graph on one machine
+title: A navigable map of the Web Data Commons 2012 hyperlink graph on one machine
 milestone: 0.x · Scale
 labels: type:experiment, area:map, P2, risk:high, size:L
 ---

@@ -356,19 +356,22 @@ G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (sym
                  params, result schema, capability sheet, counted work, run)
                            │
    request + budget ──► PLANNER ◄── GRAPH STATISTICS (written in the .eg at build)
-   (default budget:      1. feasibility: exact bytes per holder
-    a share of the       2. in memory if it fits; else streamed
-    memory the process   3. later passes: residency and read mode
-    may use, minus the      from rates MEASURED in the first pass
-    headroom)
+   (default budget:      1. feasibility: declared bytes per holder
+    min(share of the        (exact | upper bound | spillable)
+    process limit,       2. in memory if it fits (mapped data the
+    available now) −        page cache can keep counts); else
+    reserve)                streamed: read mode from what the OS
+                            states; frontiers read active lists
+                         3. later passes: resident share from
+                            rates MEASURED in the first pass
                            │  plan (printable; explain)
                            ▼
-                        EXECUTOR ── reserves in ──► MEMORY LEDGER (exact; per holder;
-                        runs passes; measures            reclaimable kinds)
+                        EXECUTOR ── reserves in ──► MEMORY LEDGER (one per process;
+                        runs passes; measures            per holder; reclaimable kind)
                         rates; guarded adaptation
                         at pass boundaries ──► provenance, measured rates
                            │
-              PRIMITIVES: per-node array (placement) · frontier · edge-balanced
+              PRIMITIVES: per-node array · frontier · bucketing · edge-balanced
                           splits · deterministic group-by · intersection
                            │
               SEALED SOURCE: compressed (mapped | streamed buffered | direct)
@@ -413,11 +416,12 @@ G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (sym
 - **Today.** 5 per-node container types; the frontier loop written 4 times; `push_with` crate-private; `unite` copied.
 - **Change**, in r2's order:
   1. one per-node array type;
-  2. a frontier layer, with a direction switch only for unique-answer kernels;
-  3. public edge-balanced hub splitting;
-  4. a deterministic group-by;
-  5. sorted-list intersection;
-  6. bodies that return a result.
+  2. a frontier layer, with a direction switch only for unique-answer kernels, and active-list reads out of core;
+  3. bucketing (GBBS's Julienne), for k-core and SSSP;
+  4. public edge-balanced hub splitting;
+  5. a deterministic group-by;
+  6. sorted-list intersection;
+  7. bodies that return a result.
 - **Why.** GBBS's BFS is 40 lines because `edgeMap` owns these idioms. A registry shortens the wiring; only primitives shorten the kernels.
 - **Open.** Each primitive lands with its second user.
 
@@ -426,7 +430,7 @@ G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (sym
 - **Today.** `SegVec`, `Vec<Atomic>` + reservation ×4, `NodeCells`, `Pieces`, `Column`.
 - **Change.** One type, plain and atomic, reserved in the ledger, with:
   - **segment rule:** one segment as large as needed on 64-bit native (page backend); 1 GiB on wasm32 (r8 E1);
-  - **placement:** first touch, interleaved or replicated read-only; huge pages asked for and allocated first; the ledger counts the rounding;
+  - **placement:** first touch; interleaved or replicated read-only placement and huge pages later, on machines where they can be measured (m9-13); the ledger counts the rounding;
   - **u64-capable index;** u32 node ids in kernels until m9-07.
 - **Why.** It removes C1, C2 and the raw-tier cap in one change. Placement and index width are hard to add later.
 - **Open.** Eager commit on Windows; wasm32 (G17).
@@ -461,10 +465,11 @@ G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (sym
 
 - **Today.** Thresholds decide once. Estimates never compare two plans (`planner/mod.rs:392-451`). About 2,100 lines, much of it a time model that the review found wrong.
 - **Change: three steps, in the order production systems use.**
-  1. **Feasibility, exact and machine-independent** (as Neo4j GDS estimates memory per algorithm). Holders declare bytes from the registry formulas and the statistics. If none fits, refuse with the smallest budget that fits.
-  2. **The obvious choice.** In memory if it fits the budget; else streamed. The read mode is chosen per run (P1, E4, G1): direct when the memory the operating system could give the page cache, outside the budget, is smaller than the store, or the operation reads the data once; buffered otherwise, because the page cache then serves the repeated passes. macOS, Windows and refusing file systems stream buffered (runner probe). The free memory is a query of the operating system, not a probe. A streamed BFS or k-core is planned only within a pass bound (G1: one pass per level).
-  3. **Adaptation at pass boundaries** (as Spark AQE). After the first streamed pass, the measured rates give f* = max(0, 1 − C·B/S). If f* > 0 and budget is left, later passes keep the most re-read data resident (E2, G1). When a streamed frontier kernel passes its pass bound, the run continues in memory if that fits, else it is refused with the smallest budget at which it runs in memory. A switch happens only at a pass boundary, never changes bits (D14), and goes into provenance (#295).
-- **Default budget:** a share of the memory the process may use (the cgroup or job limit if set, else physical memory) minus the headroom, as DuckDB's default memory limit is a share of RAM. Linux, macOS and Windows report these figures. The user may set it; nothing else is required.
+  1. **Feasibility from declared bounds, machine-independent** (as Neo4j GDS estimates memory per algorithm, as a range). Holders declare bytes from the registry formulas and the statistics, each exact, an upper bound or spillable. If none fits, refuse with the smallest budget that fits.
+  2. **The obvious choice.** In memory if it fits the budget; mapped data counts as in memory when the page cache can keep it (the memory the operating system could give it outside the budget is at least the store, or it already holds the store). Else streamed. The read mode is chosen per run (P1, E4, G1): direct only when the page cache can neither keep nor already holds the store (`cachestat`/`mincore`); buffered otherwise, because the page cache then serves repeated passes and repeated calls. The number of passes does not decide it: cold one-pass direct gains 1.05–1.08× at most on this NVMe (G1). macOS, Windows and refusing file systems stream buffered (runner probe). The free memory is a query of the operating system, not a probe. Frontier kernels read active lists, sparse or dense per level by bytes (FlashGraph, Graphene, GridGraph); a pass bound stays as a safety net.
+  3. **Adaptation at pass boundaries** (as Spark AQE). With direct reads, later passes keep resident data up to the leftover budget, unless the measured rates show with margin that residency gains nothing (f* = max(0, 1 − C·B/S) = 0) (E2, G1). "Always fill" and "never" are forced baselines in the matrix; the f* rule stays only if it beats always-fill. A switch happens only at a pass boundary, never changes bits (D14), and goes into provenance (#295).
+- **Default budget:** the smaller of a share of the memory the process may use (the cgroup or job limit if set, else physical memory) and the memory available at run start, minus a reserve; on Windows also at most the commit charge available. One ledger per process. Linux, macOS and Windows report these figures. The user may set it; nothing else is required.
+- **What the budget guarantees** (ADR 0031): the engine's memory, not a host's; enforced on Linux under `MemoryMax`; measured on macOS and Windows.
 - **Explain:** holders and bytes, the regime, the read mode, the resident share, counted bytes and passes, and after a run the measured rates. No predicted seconds.
 - **Expert overrides:** off by default, shown by `explain`, added only for a measured case where the default is wrong.
 - **Deleted:** the time model and its constants, the storage-kind guess.
@@ -479,13 +484,13 @@ G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (sym
   - On refusal, reclaimable holders shrink first, in an order set by the phase's re-read and write costs. Never evict clean data the phase re-reads.
   - The executor measures every pass and records the rates in the provenance and in `explain`.
   - Allocator policy and cgroup monitor (#167, #296).
-- **Why.** Velox: reclaim changes time, not bits. The promise covers the process (DECISIONS, 2026-11-25).
+- **Why.** Velox: reclaim changes time, not bits. The promise covers the engine's memory, with one ledger per process (ADR 0031).
 - **Open.** The eviction rule rests on one relational paper.
 
 ### 6.10 Results, tiers and formats
 
 - **Result model.**
-  - Typed columns over a declared domain: nodes, pairs, levels or one row.
+  - Typed columns over a declared domain: nodes, pairs, levels, node-keyed rows and groups, or one row.
   - The run's facts attached; a per-operation version.
   - Graph or external ids only. Public ids are u64-capable; inside they stay u32 until m9-07.
   - The `.eg` freeze says whether 1.x readers meet u64 result ids.
@@ -520,14 +525,16 @@ The owner's target: graphs of billions of nodes and hundreds of billions of edge
 | Step | Limit it removes | Status |
 |---|---|---|
 | segment lift (§ 6.5) | 2^27 nodes | measured (r8 E1, 2^29 nodes) |
+| ingest with an external sort, bounded memory, scratch within about 1–2× the output (compressed sorted runs, as webgraph-rs), parallel decompression | building a `.eg` of 10^11 edges | not measured above Friendster |
 | u32 node ids inside | 2^32 nodes (4.29 G) | today's design |
 | u64 ids (m9-07) | beyond 2^32 nodes | planned |
 | node state on disk (spill or 2-D blocks, r8 E3 decides) | node state larger than RAM: about 8 G nodes at 16 B/node in 128 GB (arithmetic) | open |
-| ingest with an external sort, bounded memory, parallel decompression | building a `.eg` of 10^11 edges | not measured above Friendster |
 
 - **Disk** (arithmetic): our codec takes about 16 bits per arc on twitter-2010 (3.0 GB for 1.47 G arcs). 10^11 edges then need about 200 GB; 6·10^11 about 1.2 TB. Web graphs in crawl order compress much better; Batch C measures sk-2005.
 - **RAM** (arithmetic): semi-external PageRank keeps about 12–16 B per node. Hyperlink 2012 (3.56 G nodes, 128 G arcs) then needs about 43–57 GB: it fits 64–128 GB. GBBS ran it in 1 TB of RAM.
 - **Time** (extrapolation): a pass reads the whole file. 200 GB at 3–7 GB/s is 30–70 s per pass; PageRank with 20 passes takes 10–25 minutes.
+- **Scratch disk binds first** (arithmetic): today's build writes 25–31 B per edge, about 2.5–3 TB at 10^11 edges, above a 1–2 TB disk; in-lists double the store. Hence ingest right after the segment lift, with a scratch requirement of about 1–2× the output.
+- **What the path covers:** PageRank and WCC first. Frontier kernels, Leiden, triangles and the map have no route at 10^10 edges and more yet.
 - **Hardest at this scale:** random-access kernels (BFS, Leiden) out of core; ingest; the map builder.
 
 ### 6.13 Simplification: existing code against the new design
@@ -625,21 +632,22 @@ Every piece of work is an issue in `plan/issues/`, ordered by milestone, priorit
 1. **F1 · Foundations.**
    - engine crate and registry; result model; per-node array type with the segment lift;
    - sealed Source with read modes; stats section;
-   - planner v2 (§ 6.8: exact memory, obvious choice, adaptation from measured rates); CLI through the planner;
+   - planner v2 (§ 6.8: declared memory, obvious choice, default budget); one ledger per process; CLI through the planner;
    - defects D-01 to D-25;
-   - `.eg` text decisions (R1, R3, R4, R8, u64 outside) and its freeze;
+   - `.eg` text decisions (R1, R3, R4, R8, u64 outside; a logical identity; how results are stored); the freeze act is in F5;
    - the matrix harness.
 2. **F2 · Engine on every machine.**
-   - direct reads and residency by f*; pass-count fixes; the C17 rule; BFS parents found in the traversal;
-   - in-list and projection streams; streamed k-core;
+   - adaptation at pass boundaries; direct reads and residency (fill the leftover budget unless f* says otherwise); pass-count fixes; the C17 rule; BFS parents found in the traversal;
+   - frontier kernels out of core by active-list reads; in-list and projection streams; streamed k-core;
    - allocator policy, monitor, thrash refusal;
    - no-OOM and determinism on the product sources; oracle certificates;
    - triangles and LCC;
    - every existing kernel exposed (SSSP, SCC in the CLI, eigenvector, multi-BFS), plus point queries and views in Python and the CLI;
-   - the product ingest measured on Friendster.
+   - the product ingest measured on Friendster;
+   - an unfrozen pre-release of the engine, the CLI and Python (no map, no out-of-core Leiden; formats and names not frozen).
 3. **F3 · Communities and hierarchy.** Leiden exposed; schedule chosen by E1; out-of-core Leiden; hierarchy and map hierarchy; quality gates on six families; m4-19.
 4. **F4 · The map.** The `.egmap` freeze, selection-model spec, layout, tile builder (Hilbert sort, no edge passes), viewer core and experience, edges, honest-map captions, static and summary export, accessibility.
-5. **F5 · Packages and launch.** Python 0.1 core, two abi3 wheels per platform, Arrow interop, CLI `map`/`open`, docs, benchmark report, showcase 1, release.
+5. **F5 · Packages and launch.** Python 0.1 core, Arrow interop, CLI `map`/`open`, the `.eg` freeze, docs, benchmark report, showcase 1, release: the first frozen release. The wheels are built in F2 for the pre-release.
 
 **Exit criteria of 0.1.** No numeric targets. 0.1 ships when:
 - the guarantees of § 8.2 hold in every cell of the validation subset, on this host restricted and on the GitHub runners (Linux, macOS, Windows);

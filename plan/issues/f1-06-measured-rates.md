@@ -8,7 +8,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 **Context**
 - REPORT § 6.7 (the owner's decision): no probe before the run, no stored profile, no machine constants. A measured rate is right on any machine by construction. Spark AQE re-plans from runtime statistics at stage boundaries; DuckDB profiles no hardware.
 - What failed: the storage kind guessed from the device name (one runner label was NVMe in one run and HDD in the next, 0.41 GB/s measured in both; one estimate moved 23×), and in-memory estimates 4–22× low for lack of a fixed cost per call (`docs/research/review-2026-12/r11-architecture/experiments/runner-probe.md`). macOS reports no per-process bytes read; Windows counts logical `ReadFile` bytes (same source).
-- f* = max(0, 1 − C·B/S) needs per pass the compute time C, the drive rate B and the bytes S (`docs/research/review-2026-12/r1-ooc/synthesis.md` § 2.3). Planner v2's step 3 reads them after the first pass ({{#f1-07-planner-v2}}).
+- f* = max(0, 1 − C·B/S) needs per pass the compute time C, the drive rate B and the bytes S (`docs/research/review-2026-12/r1-ooc/synthesis.md` § 2.3). The adaptation at pass boundaries reads them after the first pass ({{#f2-14-planner-adaptation}}).
 - The formula holds beyond Friendster, and its inputs must be measured on the machine at hand (r11 G1, `docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` § 2, exploratory). On the sk-2005 web graph and the europe-osm road graph, at 4 and 16 threads and three drive rates, model and measured f* agree within 0.03 where the drive dominates and within 0.14 at the knee. f* changes with the graph on the same drive (PageRank on this NVMe: sk-2005 0.53, europe-osm 0.09, Friendster 0), with the drive (to 0.89–0.99 at 150 MB/s) and with the cores (sk-2005 0.53 at 16 threads, 0.24 at 4). So no constant of one host can stand for B or C.
 - Ingest: ADR 0026 states the drive's sustained write rate as a constant of this host; whether it is the drive's or the host's state was never settled (#186, merged here). The rule "ingest time ≈ bytes written ÷ write rate" held within 4% on both measured budgets (arithmetic on ADR 0026's numbers, #186).
 - #297 (storage probe), #186 (drive state) and the probe part of #264 are merged here: the probe they asked for is replaced by measurement during the run.
@@ -17,7 +17,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Per pass, the executor records: bytes read (counted by the source, {{#f1-04-source-seal}}), the time readers wait for the drive, the workers' compute time, and the wall time. From them: read rate B, compute C, bytes S.
 - Per call: the fixed cost (open, plan, setup) as wall time before the first pass.
 - Ingest records bytes written per edge and the measured write rate per phase, in the ingest report.
-- All of these are run facts, stored by {{#f1-02-result-model}}, and appear in `explain` after a run. A rate not measured is absent, never 0. This issue owns the measurement of B and C; the decision taken from them (f*, the raw copy) is {{#f1-07-planner-v2}}'s.
+- All of these are run facts, stored by {{#f1-02-result-model}}, and appear in `explain` after a run. A rate not measured is absent, never 0. This issue owns the measurement of B and C; the decision taken from them (f*, the raw copy) is {{#f2-14-planner-adaptation}}'s.
 - Measurement costs little: counters per worker, read at pass boundaries; no timer inside a list loop.
 
 **Acceptance criteria**

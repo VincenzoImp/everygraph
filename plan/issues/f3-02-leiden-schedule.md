@@ -19,6 +19,8 @@ labels: type:feature, area:community, P0, risk:high, size:L
 3. Swap prevention stays only if E1 shows it raises Q or lowers sweeps.
 4. E is a constant. Accept it only where Q and sweeps are flat across the E1 graphs and the families of the validation matrix ({{#m1-10-graph-families}}); otherwise derive it from counts (REPORT § 8.1).
 5. Record the choice, with the E1 table, in an amendment of ADR 0015 (visiting order and schedule) and judge ADR 0014's trigger from E1's phase profile (REPORT § 6.11; `coherence.md` § 3.2). Do not cite the "64–128 against 1–16 sub-rounds" argument (r3 § 2.5).
+6. If no schedule keeps one hash in RAM and out of core, the narrowing ladder of ADR 0014 applies: identity across budgets and storage tiers yields first, identity across threads and platforms stays. The schedule chosen here keeps the second rung in any case.
+7. Float accumulation in the schedule (modularity gains, volumes) stays order-free: integer sums of the fixed-point weights of {{#m4-02-weights-resolution}}, never a float sum whose order the schedule would have to pin (ADR 0014, "Float scans: order-free sums first").
 
 If E1 is not written when this issue starts, the issue waits for it: nothing below depends on a guess.
 

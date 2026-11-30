@@ -1,7 +1,7 @@
 ---
-title: F4 close: dogfood, cleanup and simplification, official window, report
+title: F4 close: dogfood, simplification pass, official window, report
 milestone: F4 · The map
-labels: type:infra, area:map, P1, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:M
 ---
 **Goal.** Close F4 as every milestone closes (REPORT § 9.1; CLAUDE.md § 6 "Product quality", § 10).
 

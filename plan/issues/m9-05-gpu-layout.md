@@ -1,5 +1,5 @@
 ---
-title: Experiment: optional GPU acceleration for layout, native and WebGPU
+title: Optional GPU acceleration for layout, native and WebGPU
 milestone: Research
 labels: type:experiment, area:map, P2, risk:medium, size:M
 ---

@@ -1,5 +1,5 @@
 ---
-title: Research: direct reads on macOS and Windows, only with a measured gain
+title: Direct reads on macOS and Windows, only with a measured gain
 milestone: Research
 labels: type:experiment, area:engine, P2, risk:medium, size:M
 ---

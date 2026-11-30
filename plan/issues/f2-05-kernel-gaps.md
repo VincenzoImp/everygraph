@@ -1,7 +1,7 @@
 ---
 title: Kernel gaps to the best known implementations: lab arms for components, k-core, SSSP, PageRank and strong components
 milestone: F2 · Engine on every machine
-labels: area:algorithms, type:experiment, P1, risk:medium, size:L, lab-evidence
+labels: type:experiment, area:algorithms, P1, risk:medium, size:L, lab-evidence
 ---
 **Goal.** For each kernel whose official comparison shows a gap, find the cause and either close it with a design that keeps the same bits, or record why it stays.
 

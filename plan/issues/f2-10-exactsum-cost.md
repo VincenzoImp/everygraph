@@ -1,7 +1,7 @@
 ---
 title: The cost of exact sums: one ExactSum per block and its used digit range
 milestone: F2 · Engine on every machine
-labels: area:engine, type:experiment, P2, risk:low, size:S
+labels: type:experiment, area:engine, P2, risk:low, size:S
 ---
 **Goal.** Measure what the exact accumulator costs in the kernels that use it, and cut that cost where a cheaper form gives the same bits.
 

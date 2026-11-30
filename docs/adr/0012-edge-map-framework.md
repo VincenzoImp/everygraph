@@ -23,18 +23,22 @@ A source outside the framework cannot implement it, so a new method does not tou
 implementation (adding one touched six). There are three sources: the **compressed**
 source, with a read mode (mapped, streamed buffered, streamed direct) and a resident
 share (ADR 0011); the **raw** source, a decode cache built under the budget (ADR 0004);
-and the **view** (ADR 0010). The flat index and the raw tier are derived representations
-of the compressed source, built under the budget.
+and the **view** (ADR 0010). The flat index, the raw tier, the in-lists, the undirected
+projection and the oriented lists are derived representations, each built by a registry
+entry with counted work, under the budget (ADR 0032).
 
 **Kernels are written on shared primitives**, each added when its second user needs it,
 in this order (r2):
 1. one per-node array type (ADR 0034);
 2. a frontier layer, with a direction switch only for kernels with a unique answer
-   (ADR 0014's kernel classes);
-3. edge-balanced splitting of hub lists, public to every kernel;
-4. a deterministic group-by;
-5. sorted-list intersection;
-6. kernel bodies that return a result instead of writing through captured state.
+   (ADR 0014's kernel classes); out of core it reads the lists of active nodes, sparse
+   or dense per level by bytes (ADR 0011);
+3. bucketing: nodes kept in buckets by an integer priority, the lowest bucket processed
+   next (GBBS's Julienne), whose two users are k-core's peeling and SSSP's buckets;
+4. edge-balanced splitting of hub lists, public to every kernel;
+5. a deterministic group-by;
+6. sorted-list intersection;
+7. kernel bodies that return a result instead of writing through captured state.
 
 **Operations are wired once**, by a registry entry beside the kernel (ADR 0032). No
 operation adds an arm to a central `match`.

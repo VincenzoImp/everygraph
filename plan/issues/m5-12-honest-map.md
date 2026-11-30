@@ -1,7 +1,7 @@
 ---
 title: Honest maps: captions, weak levels on the map, what distance means
 milestone: F4 · The map
-labels: type:docs, area:map, P1, risk:low, size:S, lab-evidence
+labels: type:docs, area:map, P0, risk:low, size:S, lab-evidence
 ---
 **Goal.** The map says what it shows, what it omits, what position and distance mean, and which levels and splits are weak, on the map itself and in every exported figure.
 

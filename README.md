@@ -21,7 +21,9 @@ Graph work today means a choice: tools that are comfortable but do not scale, or
 that scale but are not comfortable. Then several of them are chained to prepare, analyze,
 query and look at one graph. Everygraph aims to be one embeddable engine for all four,
 from thousands of edges to billions: a Rust core and one open file format, with a
-command line, Python and a map viewer on top.
+command line, Python and a map viewer on top. The aim is the most efficient use of memory
+and compute that gives exact results, with defaults that hold on every kind of graph and
+on every machine, not on a few benchmarks.
 
 You work with it as with NetworkX or Polars, and configure nothing:
 
@@ -97,8 +99,9 @@ Parallel-KCore and other reference tools. Measurements and their sources are in
 - **The headline, "1.8 B edges to a map on a 16 GB laptop", has not been run end to end.**
 
 **Where it goes.** First the existing code is reworked to one design, then the
-foundations (one operation registry for every surface, the planner, the lift past 2^27
-nodes), then the engine on every machine, communities, the map, and the 0.1 packages.
+foundations (one operation registry for every surface, so that a new algorithm is one
+declaration; the planner; the lift past 2^27 nodes), then the engine on every machine,
+communities, the map, and the 0.1 packages.
 The aim beyond 0.1 is graphs of billions of nodes and hundreds of billions of edges on
 one workstation. [docs/ROADMAP.md](docs/ROADMAP.md) has the milestones and
 [docs/DESIGN.md § 5](docs/DESIGN.md#5-what-is-not-solved-yet) the open problems.
@@ -153,8 +156,8 @@ uv run python -c 'import everygraph as eg; print(eg.read("facebook_combined.txt.
 
 ## Contributing
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the checks
-and the coding rules. Every commit needs a `Signed-off-by` line (Developer Certificate of
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has what the
+project asks of a change, the checks and the coding rules. Every commit needs a `Signed-off-by` line (Developer Certificate of
 Origin); there is no contributor licence agreement. The project is developed by AI agents
 for one maintainer: [GOVERNANCE.md](GOVERNANCE.md) says who decides and who answers for
 the work. Conduct follows the [code of conduct](CODE_OF_CONDUCT.md). Report a

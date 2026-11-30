@@ -1,12 +1,13 @@
 ---
 title: Product ingest measured on Friendster and real inputs, and its gaps to the best loaders
 milestone: F2 · Engine on every machine
-labels: area:ingest, type:feature, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:ingest, P0, risk:medium, size:L, lab-evidence
 ---
 **Goal.** A measured product build of Friendster and of real inputs (text with integer, hex and string ids; gzip; Parquet), under a budget: time, bytes read and written, peak memory and identical output. Then close the gaps the profile shows.
 
 **Context**
 - Promise 1 ("a file becomes a graph") has no product measurement on Friendster (REPORT § 4.5). m2-08's three byte criteria closed without evidence (audit D-23).
+- The `.eg` freeze ({{#m2-36-format-freeze}}) writes its corpus with the product ingest; this measurement comes before it, so the frozen format is the one a measured ingest writes.
 - Build gaps (PR #215, exploratory): lj 1.30–1.84 s, orkut 5.7–6.2 s. Profile on orkut: parsing twice 26%, finishing buckets 18%, dictionary collection 13%, shared atomic item counts 11%, id look-ups 10%, scatter 12%. The build's column items carry every column and send values through scratch files even when the build is in RAM (PR #269 review).
 - Ids: 3.6 B mappings in 34–37 s official (`bench/results/id-dictionary/20261125T220117Z-c855fdd77cf9.jsonl`); a speed-up is optional (from m2-25).
 - Real inputs (from m1-11): hex and string ids, Parquet ({{#m2-06-parquet-reader}}) and gzip at scale were never run through the product.
