@@ -337,7 +337,7 @@ E1 is the cheapest decisive test. E2 needs the coordinator's window.
 | T17 | Report element-centric similarity, per-node frustration and block co-membership across seeds; NMI only beside them | gates-2019 **full**; riolo-2020 **full** | m4-05 protocol, m4-06 | adopt |
 | T18 | A published baseline for stable ids across rebuilds: mutual best Jaccard match, else a new id. Second candidate: heaviest edge-weight overlap per community (Sahu's weighting), made deterministic by exact counts, an id tie-break and new ids in a fixed order; Sahu's procedure as published is not deterministic (parallel Boyer–Moore vote, random new-id probes) | lancichinetti-2012-consensus Methods **full**; sahu-2026-tracking **full** | m4-06, r9-dynamic | adopt Jaccard as baseline; compare the deterministic overlap match on a 1% change of lj |
 | T19 | Streaming clustering (CluStRE) stays 2–17 points of modularity below multilevel on social and web graphs (Friendster 0.587 vs our 0.605); a low-memory fallback only | chhabra-2025-clustre **full** [P] | r1-ooc, m4-04 | reject as replacement |
-| T20 | Plain label propagation collapses into giant clusters on social graphs (65% of LiveJournal); a poor map preview | traag-2023-flpa **full** [P] | m4-09 | prefer size-constrained or one Leiden level |
+| T20 | Plain label propagation collapses into giant clusters on social graphs (65% of LiveJournal); a poor map preview. Sketch-based low-memory LPA loses most quality on road and k-mer graphs and skips exact re-scoring of candidates, so it is no fix | traag-2023-flpa **full** [P]; sahu-2026-lowmemlpa **full** (HPDC 2026 § 5.2) | m4-09 | prefer size-constrained or one Leiden level |
 
 ## 8. Coverage and open doubts
 

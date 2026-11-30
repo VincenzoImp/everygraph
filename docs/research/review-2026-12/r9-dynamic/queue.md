@@ -120,7 +120,7 @@ The only record of the frontier. Decisions: `accepted: card <id>` (read and card
 | LiveGraph: A Transactional Graph Storage System with Purely Sequential Adjacency List Scans (2020) | 10.14778/3384345.3384351 | seed list, earlier review, citation graph or pass 2 | accepted: card zhu-2020-livegraph (partial) |
 | DynaMo: Dynamic Community Detection by Incrementally Maximizing Modularity (2019) | 10.1109/tkde.2019.2951419 | seed list, earlier review, citation graph or pass 2 | accepted: card zhuang-2019-dynamo (partial) |
 
-| Incremental Graph Computations: Doable and Undoable (2017) | 10.1145/3035918.3035944 | missing.md → owner download (found.tsv) | accepted: card fan-2017-doable (full) |
+| Incremental Graph Computations: Doable and Undoable (2017) | 10.1145/3035918.3035944 | missing.md → owner download (found.tsv) | accepted: card fan-2017-doable (full; TODS 2022 extension 10.1145/3500930 read 2026-11-30, owner download) |
 | Position Paper: Bitemporal Dynamic Graph Analytics (2021) | 10.1145/3461837.3464514 | missing.md → owner download (found.tsv) | accepted: card halawa-2021-bitemporal (full) |
 
 ## Citation graph, pass 1 (Semantic Scholar, 2 hops; see search-log.md row 3)
@@ -129,15 +129,15 @@ First triage by rule on the title, then by hand for every row an override names.
 
 | Title | Id | Found via | Decision |
 |---|---|---|---|
-| A Comprehensive Survey on Dynamic Graph Processing: Storage and Analytics (2026) | 10.1109/TKDE.2026.3667713 | s2 2-hop, score 43.0, 20 links | missing: IEEE TKDE 2026, no open copy found (missing.md); high priority survey for coverage |
+| A Comprehensive Survey on Dynamic Graph Processing: Storage and Analytics (2026) | 10.1109/TKDE.2026.3667713 | s2 2-hop, score 43.0, 20 links | accepted: card zhang-2026-dynsurvey (full; owner download 2026-11-30); coverage check done, no new decision-relevant system |
 | GraphOne (2020) | 10.1145/3364180 | s2 2-hop, score 42.62, 19 links | accepted: card kumar-2019-graphone |
 | The Current Landscape of Scalable Dynamic Graph Processing (2025) | 10.1109/ACCESS.2025.3596871 | s2 2-hop, score 35.94, 17 links | accepted: card dossantos-2025-landscape, read in full (owner download, 2026-11-30); coverage check |
 | LLTGraph (predicting initial values for incremental PageRank on Giraph), cited as [59] in dos Santos et al. 2025 | – | backward from dossantos-2025-landscape | rejected: speeds up a float iteration from history; history-keyed results only (§ 5), and the method changes bits |
 | LSGraph: A Locality-centric High-performance Streaming Graph Engine (2024) | 10.1145/3627703.3650076 | s2 2-hop, score 34.88, 16 links | accepted: card qi-2024-lsgraph |
-| Bubble: Towards Scalable Evolving Graph Processing via Mini-Batch Sorting (2025) | 10.1145/3712285.3759897 | s2 2-hop, score 31.94, 15 links | missing: ACM ICS 2025, no open copy found (missing.md) |
+| Bubble: Towards Scalable Evolving Graph Processing via Mini-Batch Sorting (2025) | 10.1145/3712285.3759897 | s2 2-hop, score 31.94, 15 links | accepted: card deng-2025-bubble (full; owner download 2026-11-30; venue is SC 2025, not ICS) |
 | RadixGraph: A Fast, Space-Optimized Data Structure for Dynamic Graph Storage (2026) | 10.1145/3786686 | s2 2-hop, score 31.0, 13 links | accepted: card xie-2026-radixgraph |
 | DCSR: A Fast Data Structure with Leaf-Oriented Locks for Streaming Graph Processing (2026) | 10.48786/edbt.2026.29 | s2 2-hop, score 30.0, 14 links | rejected: fine-grained lock-based in-memory container (same class as Sortledton/Teseo, covered by su-2025-revisiting) |
-| Spruce: a Fast yet Space-saving Structure for Dynamic Graph Storage (2024) | 10.1145/3639282 | s2 2-hop, score 29.88, 13 links | missing: SIGMOD 2024 (PACMMOD), ACM PDF blocks scripts (missing.md) |
+| Spruce: a Fast yet Space-saving Structure for Dynamic Graph Storage (2024) | 10.1145/3639282 | s2 2-hop, score 29.88, 13 links | accepted: card shi-2024-spruce (partial; owner download 2026-11-30); rejected as a technique |
 | Tripoline: generalized incremental graph processing via graph triangle inequality (2021) | 10.1145/3447786.3456226 | s2 2-hop, score 27.69, 12 links | found (owner, /home/tux/graphlab/papers/found/10_1145_3447786_3456226.pdf); rejected for a full read: incremental point-to-point queries without per-query state; Everygraph's catalog has no standing point-to-point queries; abstract and found copy listed, not carded (2026-11-30) |
 | WSGraph: A Framework for Tackling Redundant and Irregular Data Access in Streaming Graph Processing (2026) | 10.1145/3803023 | s2 2-hop, score 26.0, 12 links | rejected: cache/access optimisation for streaming processing; hardware-level, not a storage or semantics decision |
 | PIE: Enabling Fast and Scalable Incremental Evolving Graph Analytics on Persistent Memory (2025) | 10.1145/3721145.3730419 | s2 2-hop, score 25.94, 11 links | rejected: persistent-memory incremental analytics; hardware-specific |
@@ -185,7 +185,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | Position paper: bitemporal dynamic graph analytics (2021) | 10.1145/3461837.3464514 | s2 2-hop, score 17.69, 8 links | missing: GRADES-NDA 2021, ACM PDF blocks scripts (missing.md) |
 | RisGraph: A Real-Time Streaming System for Evolving Graphs (2020) | 10.48550/arXiv.2004.00803 | s2 2-hop, score 17.62, 8 links | accepted: card feng-2021-risgraph |
 | GraphIn: An Online High Performance Incremental Graph Processing Framework (2016) | 10.1007/978-3-319-43659-3_24 | s2 2-hop, score 17.38, 8 links | pending: Euro-Par 2016 incremental framework; open copy not searched |
-| Bw-Graph: An Efficient Graph Storage System Harmonizing Topology-Aware Tree with Paged CSR (2026) | 10.1145/3802025 | s2 2-hop, score 17.0, 7 links | missing: SIGMOD 2026 (PACMMOD), ACM PDF blocks scripts (missing.md) |
+| Bw-Graph: An Efficient Graph Storage System Harmonizing Topology-Aware Tree with Paged CSR (2026) | 10.1145/3802025 | s2 2-hop, score 17.0, 7 links | accepted: card wang-2026-bwgraph (partial; owner download 2026-11-30) |
 | CISGraph: A Contribution-Driven Accelerator for Pairwise Streaming Graph Analytics (2025) | 10.23919/DATE64628.2025.10993039 | s2 2-hop, score 16.94, 7 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | Leveraging On-demand Processing to Co-optimize Scalability and Efficiency for Fully-external Graph Computation (2024) | 10.1145/3701037 | s2 2-hop, score 16.88, 8 links | rejected: fully external static processing; r1/r8 scope |
 | Towards Sufficient GPU-accelerated Dynamic Graph Management: Survey and Experiment (2024) | 10.14778/3712221.3712228 | s2 2-hop, score 16.88, 7 links | rejected: GPU |
@@ -208,7 +208,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | LSM-Community: A Graph Storage System Exploiting Community Structure in Social Networks (2025) | 10.1109/ICDE65448.2025.00267 | s2 2-hop, score 14.94, 5 links | pending: LSM graph storage exploiting communities (ICDE 2025) |
 | Cheetah: Accelerating Dynamic Graph Mining with Grouping Updates (2025) | 10.1145/3736173 | s2 2-hop, score 14.94, 6 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | Exploring the Landscape of Distributed Graph Sketching (2024) | 10.48550/arXiv.2410.07518 | s2 2-hop, score 14.88, 6 links | rejected: distributed sketching |
-| Real-Time PageRank on Dynamic Graphs (2023) | 10.1145/3588195.3593004 | s2 2-hop, score 14.81, 6 links | missing: HPDC 2023 (Sahu), ACM PDF; DF PageRank arXiv version is carded (sahu-2024-dfpagerank) |
+| Real-Time PageRank on Dynamic Graphs (2023) | 10.1145/3588195.3593004 | s2 2-hop, score 14.81, 6 links | accepted: card sallinen-2023-realtimepagerank (full; owner download 2026-11-30). Correction: the paper is by Sallinen, Luo and Ripeanu, not Sahu; it is not the DF PageRank paper |
 | EGraph: Efficient Concurrent GPU-Based Dynamic Graph Processing (2023) | 10.1109/TKDE.2022.3171588 | s2 2-hop, score 14.81, 6 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | CPMA: An Efficient Batch-Parallel Compressed Set Without Pointers (2023) | 10.1145/3627535.3638492 | s2 2-hop, score 14.81, 7 links | accepted: card wheatman-2023-cpma |
 | GeaFlow: A Graph Extended and Accelerated Dataflow System (2023) | 10.1145/3589771 | s2 2-hop, score 14.81, 6 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
@@ -288,7 +288,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | GraphZeppelin: How to Find Connected Components (Even When Graphs Are Dense, Dynamic, and Massive) (2024) | 10.1145/3643846 | s2 2-hop, score 10.88, 4 links | rejected: journal version of the carded GraphZeppelin |
 | A Sorted and Dynamic Graph Storage System of the Hybrid Memory Architecture (2024) | 10.1109/ISPA63168.2024.00162 | s2 2-hop, score 10.88, 4 links | pending |
 | Research on Event Driven Dynamic Graph Processing System (2024) | 10.1109/ICAICE63571.2024.10863918 | s2 2-hop, score 10.88, 4 links | pending |
-| MBFGraph: An SSD-Based Analytics System for Evolving Graphs (2023) | 10.1145/3581784.3607070 | s2 2-hop, score 10.81, 4 links | missing: SC 2023, ACM PDF blocks scripts (missing.md); SSD-based evolving graphs |
+| MBFGraph: An SSD-Based Analytics System for Evolving Graphs (2023) | 10.1145/3581784.3607070 | s2 2-hop, score 10.81, 4 links | accepted: card liu-2023-mbfgraph (partial; owner download 2026-11-30); rejected as a technique |
 | Management and Processing of Temporal Networks (2023) | s2:c5f907ac79e12939b020a67b55fda56bcbb1f623 | s2 2-hop, score 10.81, 5 links | accepted: card holme-2012-temporal |
 | DGAP: Efficient Dynamic Graph Analysis on Persistent Memory (2023) | 10.1145/3581784.3607106 | s2 2-hop, score 10.81, 4 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | Maximum Flow on Highly Dynamic Graphs (2023) | 10.1109/BigData59044.2023.10386845 | s2 2-hop, score 10.81, 4 links | rejected: dynamic version of a specific algorithm outside the planned catalog, or a generic tensor compiler |
@@ -764,3 +764,15 @@ arrangements (321), both kept as frontier.
 | 396 | 13 | 2023 | RAGraph: A Region-Aware Framework for Geo-Distributed Graph Processing | 10.14778/3632093.3632094 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: geo-distributed |
 | 397 | 13 | 2023 | Building a High-Performance Graph Storage on Top of Tree-Structured Key-Value Stores | 10.26599/bdma.2023.9020015 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: KV-store graph storage, single-edge OLTP class |
 | 400 | 13 | 2023 | Incremental Connected Component Detection for Graph Streams on GPU | 10.3390/electronics12061465 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+
+## Late papers round (owner downloads, 2026-11-30): leads from the cards
+
+| Title | Id | Found via | Decision |
+|---|---|---|---|
+| Wind-Bell Index (hash-and-bucket index for high-degree vertices) | survey ref [93] | backward from zhang-2026-dynsurvey | rejected: single-edge index structure; class covered by su-2025-revisiting |
+| GraphTau (time-evolving graphs on a stream engine) | survey ref [137] | backward from zhang-2026-dynsurvey | rejected: snapshot windows over Spark-style streams; windows covered by § 6 cards |
+| QRelevant (intersection-based evolving-graph queries) | survey ref [141] | backward from zhang-2026-dynsurvey | rejected: same idea as CommonGraph (carded) |
+| Grapin; GPMA/GPMA+; LPMA (GPU dynamic graphs) | survey refs [149], [99], [4] | backward from zhang-2026-dynsurvey | rejected: GPU only |
+| Sink handling in PageRank implementations (Sallinen et al., earlier work) | sallinen-2023-realtimepagerank ref [39] | backward | pending (frontier): would document the sink bug claim at its source; r7-trust may want it |
+| Ohsaka et al. 2015, dynamic personalized PageRank (Gauss–Southwell) | sallinen-2023-realtimepagerank ref [32] | backward | pending (frontier) |
+| Aster / Poly-LSM; BG3 (Bw-tree graph store) | wang-2026-bwgraph refs [39], [58] | backward | pending (frontier): LSM and Bw-tree graph stores, no format consequence expected |

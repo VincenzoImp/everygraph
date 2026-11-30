@@ -5,9 +5,9 @@ above 2^32, extreme public graphs, checkpoint and resume, and the map pipeline a
 scale (m9-07, m9-13, m9-14, m9-18, m2-13, m3-15).
 
 Code read at origin/main `2c861d69`; the code lines of L1 and L10 re-checked at
-`53feb9ff` (no change under `crates/` since). Cards: 42 in `cards/`. Read depth: 19 full,
+`53feb9ff` (no change under `crates/` since). Cards: 44 in `cards/`. Read depth: 21 full,
 12 partial, 2 code, 2 secondary, 7 abstract. Full reads went from 8 (checkpoint 1) to 18
-in this round, and to 19 with Daly (late papers, 2026-11-30); Seraph's §1–4.3 (r1-ooc's card) were also read in full for § 2. This
+in this round, to 19 with Daly and to 21 with Young and Pregel (late papers, 2026-11-30); Seraph's §1–4.3 (r1-ooc's card) were also read in full for § 2. This
 follows the coordinator's target of 15–25 full reads per area (2026-11-30), not
 PROTOCOL.md's 50: the review states this coverage openly. The citation graph was triaged
 in queue.md (§ "Citation-graph triage"); § 11 records the frontier not expanded.
@@ -30,7 +30,9 @@ Seraph does send uncombined updates on sparse chunks); § 3 replication gain (in
 dependent), huge-page pressure (only near the host's free memory) and the Manocha speedup
 baseline; § 6 checkpoint cost (cluster number, not ours). Late papers (owner downloads,
 2026-11-30): Daly at the primary source confirms takeaway 6's interval rule and removes
-restart time from it; takeaway 6 stays partial only through Mokhov.
+restart time from it; takeaway 6 stays partial only through Mokhov. Young (1974) and
+Pregel, read in full in the second late round, correct the attribution of the interval
+rule (√(2δM) is Young's, the − δ is Daly's) and add the seeding rule for replay (§ 6).
 
 r1-ooc owns Seraph, GridGraph, X-Stream, Mosaic, FlashGraph, Graphene, CAVE, Blaze,
 LUMOS and the CSUR survey; this area cites its cards (`yang-2024-seraph`,
@@ -297,8 +299,10 @@ happened (L10). At m9-07, prefer option 2, because it shares its artifact with �
     uniqueness.
   - Order-sensitive kernels (PageRank, Leiden, LPA): resume needs the exact state at an
     iteration or level boundary: n·w bytes written sequentially.
-- *Interval.* τ ≈ √(2δM) − δ (Young; Daly) with δ the snapshot time and M the mean time
-  to interruption. For δ = 5 s and M = 24 h: about 15 minutes (arithmetic, assumed
+- *Interval.* τ ≈ √(2δM) − δ with δ the snapshot time and M the mean time to
+  interruption. Young derived √(2δM) by dropping second-order terms and gave no restart
+  term; he already accepted checkpoints only at natural step boundaries
+  (`young-1974-checkpoint`, read in full); the − δ and the higher-order terms are Daly's. For δ = 5 s and M = 24 h: about 15 minutes (arithmetic, assumed
   values) (`daly-2006-checkpoint`, read in full). The primary source adds two facts: the
   simple rule is within 5% of the optimal wall time even at δ = M/2, so the higher-order
   terms are not needed; and restart time drops out of the optimum in the full model, so
@@ -312,6 +316,16 @@ happened (L10). At m9-07, prefer option 2, because it shares its artifact with �
   identity and cache key (m2-12, closed). m9-18 extends that inside a phase: hierarchy
   subtrees and tile ranges become tasks with verifying traces. D14 makes every task
   deterministic, which is what makes stored outputs safe to reuse.
+- *Replay needs seeds that are functions of position, not of time.* Pregel checkpoints
+  vertex values, edge values and in-flight messages at a superstep boundary, picks the
+  interval from a mean-time-to-failure model (it cites Daly), and allows recovery of only
+  the lost partitions *only for deterministic algorithms*, making randomized ones
+  deterministic by seeding from the superstep and the partition
+  (`malewicz-2010-pregel` § 4.2, read in full). For m9-18 this is D14 restated: a resumed
+  phase reproduces the same bits if every seed is a function of (iteration or level,
+  partition or node range). A snapshot taken where accumulators are not empty must
+  include them. Pregel's experiments ran with checkpoints off, so it gives no cost
+  number.
 - *In an external regime, resume is free.* DFOGraph never overwrites state blocks: each
   step writes new blocks and keeps 1–2 old versions by reference count, so a failure
   loses at most one step, with no extra I/O (`yu-2021-dfograph` §3.2, Fig. 4).
@@ -427,7 +441,7 @@ and a forward snowball from DFOGraph and V-Part were not run.
   graph studies (FAM-Graph, RDMA far memory, the 2026 disaggregated-memory survey).
 - Generators and datasets: TrillionG (PDF found, not read: no decision depends on it),
   Seshadhri et al. on Kronecker flaws, LAW crawls, Common Crawl host graphs.
-- Resume: Pregel (missing), Zorro.
+- Resume: Zorro (Pregel now read in full).
 - Maps: ParHAC (in the citation graph), web-scale map layouts.
 - io_uring across several devices.
 

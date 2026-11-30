@@ -3,7 +3,7 @@ id: sahu-2024-dfpagerank
 title: "An Incrementally Expanding Approach for Updating PageRank on Dynamic Graphs"
 authors: Subhajit Sahu
 year: 2024
-venue: arXiv preprint 2401.03256 (a related paper, "Real-Time PageRank on Dynamic Graphs", HPDC 2023, is missing)
+venue: arXiv preprint 2401.03256 ("Real-Time PageRank on Dynamic Graphs", HPDC 2023, is a different paper by Sallinen, Luo and Ripeanu: card sallinen-2023-realtimepagerank)
 arxiv: 2401.03256
 record: arxiv:2401.03256
 fulltext: https://arxiv.org/abs/2401.03256
