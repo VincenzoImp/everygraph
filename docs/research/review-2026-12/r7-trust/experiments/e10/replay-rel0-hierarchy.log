@@ -1,0 +1,15 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.01s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.02s
+     Running `/home/tux/graphlab/scratch/e10/target/x86_64-unknown-linux-gnu/release/hierarchy -artifact_prefix=/home/tux/graphlab/scratch/wt-r7/crates/everygraph-format/fuzz/artifacts/hierarchy/ -runs=0 -malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=65536 fuzz/corpus/hierarchy`
+WARNING: Failed to find function "__sanitizer_acquire_crash_state".
+WARNING: Failed to find function "__sanitizer_print_stack_trace".
+WARNING: Failed to find function "__sanitizer_set_death_callback".
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 3392208802
+INFO: Loaded 1 modules   (31893 inline 8-bit counters): 31893 [0x55ed372311f0, 0x55ed37238e85), 
+INFO: Loaded 1 PC tables (31893 PCs): 31893 [0x55ed37238e88,0x55ed372b57d8), 
+INFO:      862 files found in fuzz/corpus/hierarchy
+INFO: seed corpus: files: 862 min: 1b max: 227b total: 116234b rss: 28Mb
+#863	INITED cov: 5057 ft: 18696 corp: 575/65Kb exec/s: 863 rss: 31Mb
+#863	DONE   cov: 5057 ft: 18696 corp: 575/65Kb lim: 227 exec/s: 863 rss: 31Mb
+Done 863 runs in 1 second(s)

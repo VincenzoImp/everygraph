@@ -1,0 +1,15 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.02s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.01s
+     Running `/home/tux/graphlab/scratch/e10/target/x86_64-unknown-linux-gnu/release/egmap -artifact_prefix=/home/tux/graphlab/scratch/wt-r7/crates/everygraph-format/fuzz/artifacts/egmap/ -runs=0 -malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=65536 fuzz/corpus/egmap`
+WARNING: Failed to find function "__sanitizer_acquire_crash_state".
+WARNING: Failed to find function "__sanitizer_print_stack_trace".
+WARNING: Failed to find function "__sanitizer_set_death_callback".
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 2963686468
+INFO: Loaded 1 modules   (8341 inline 8-bit counters): 8341 [0x555abe8b3c18, 0x555abe8b5cad), 
+INFO: Loaded 1 PC tables (8341 PCs): 8341 [0x555abe8b5cb0,0x555abe8d6600), 
+INFO:      643 files found in fuzz/corpus/egmap
+INFO: seed corpus: files: 643 min: 1b max: 17725b total: 403853b rss: 27Mb
+#644	INITED cov: 2107 ft: 5156 corp: 580/243Kb exec/s: 0 rss: 30Mb
+#644	DONE   cov: 2107 ft: 5156 corp: 580/243Kb lim: 12466 exec/s: 0 rss: 30Mb
+Done 644 runs in 0 second(s)

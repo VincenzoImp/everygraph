@@ -1,0 +1,12 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.01s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.01s
+     Running `/home/tux/graphlab/scratch/e10/target/x86_64-unknown-linux-gnu/release/text -artifact_prefix=/home/tux/graphlab/scratch/wt-r7/crates/everygraph-ingest/fuzz/artifacts/text/ -runs=0 -malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=8192 fuzz/corpus/text`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 671913742
+INFO: Loaded 1 modules   (21640 inline 8-bit counters): 21640 [0x5650e2c53820, 0x5650e2c58ca8), 
+INFO: Loaded 1 PC tables (21640 PCs): 21640 [0x5650e2c58ca8,0x5650e2cad528), 
+INFO:     1090 files found in fuzz/corpus/text
+INFO: seed corpus: files: 1090 min: 1b max: 458b total: 80577b rss: 36Mb
+#1092	INITED cov: 2600 ft: 8094 corp: 1025/74Kb exec/s: 0 rss: 292Mb
+#1092	DONE   cov: 2600 ft: 8094 corp: 1025/74Kb lim: 458 exec/s: 0 rss: 292Mb
+Done 1092 runs in 0 second(s)

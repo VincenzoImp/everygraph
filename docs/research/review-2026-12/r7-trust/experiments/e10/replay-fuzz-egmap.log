@@ -1,0 +1,12 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running `/home/tux/graphlab/scratch/e10/target/x86_64-unknown-linux-gnu/release/egmap -artifact_prefix=/home/tux/graphlab/scratch/wt-r7/crates/everygraph-format/fuzz/artifacts/egmap/ -runs=0 -malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=65536 fuzz/corpus/egmap`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 3780095667
+INFO: Loaded 1 modules   (26197 inline 8-bit counters): 26197 [0x55b4fd5665c0, 0x55b4fd56cc15), 
+INFO: Loaded 1 PC tables (26197 PCs): 26197 [0x55b4fd56cc18,0x55b4fd5d3168), 
+INFO:      643 files found in fuzz/corpus/egmap
+INFO: seed corpus: files: 643 min: 1b max: 17725b total: 403853b rss: 43Mb
+#645	INITED cov: 4430 ft: 11386 corp: 622/388Kb exec/s: 645 rss: 394Mb
+#645	DONE   cov: 4430 ft: 11386 corp: 622/388Kb lim: 17725 exec/s: 645 rss: 394Mb
+Done 645 runs in 1 second(s)

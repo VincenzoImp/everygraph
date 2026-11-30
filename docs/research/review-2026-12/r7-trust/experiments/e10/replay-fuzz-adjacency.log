@@ -1,0 +1,12 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running `/home/tux/graphlab/scratch/e10/target/x86_64-unknown-linux-gnu/release/adjacency -artifact_prefix=/home/tux/graphlab/scratch/wt-r7/crates/everygraph-format/fuzz/artifacts/adjacency/ -runs=0 -malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=8192 fuzz/corpus/adjacency`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 3250590442
+INFO: Loaded 1 modules   (4641 inline 8-bit counters): 4641 [0x564c75c42730, 0x564c75c43951), 
+INFO: Loaded 1 PC tables (4641 PCs): 4641 [0x564c75c43958,0x564c75c55b68), 
+INFO:      560 files found in fuzz/corpus/adjacency
+INFO: seed corpus: files: 560 min: 2b max: 3522b total: 325412b rss: 34Mb
+#561	INITED cov: 1281 ft: 4237 corp: 471/253Kb exec/s: 0 rss: 87Mb
+#561	DONE   cov: 1281 ft: 4237 corp: 471/253Kb lim: 3522 exec/s: 0 rss: 87Mb
+Done 561 runs in 0 second(s)

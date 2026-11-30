@@ -1,0 +1,15 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.08s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running `/home/tux/graphlab/scratch/e10/target/x86_64-unknown-linux-gnu/release/hierarchy -artifact_prefix=/home/tux/graphlab/scratch/wt-r7/crates/everygraph-format/fuzz/artifacts/hierarchy/ -runs=0 -malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=65536 fuzz/corpus/hierarchy`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 205029144
+INFO: Loaded 1 modules   (80520 inline 8-bit counters): 80520 [0x55d076185200, 0x55d076198c88), 
+INFO: Loaded 1 PC tables (80520 PCs): 80520 [0x55d076198c88,0x55d0762d3508), 
+INFO:      862 files found in fuzz/corpus/hierarchy
+INFO: seed corpus: files: 862 min: 1b max: 227b total: 116234b rss: 46Mb
+#128	pulse  cov: 8560 ft: 28060 corp: 123/3511b exec/s: 42 rss: 235Mb
+#256	pulse  cov: 8816 ft: 31544 corp: 236/11628b exec/s: 36 rss: 425Mb
+#512	pulse  cov: 9245 ft: 34289 corp: 433/35Kb exec/s: 46 rss: 445Mb
+#863	INITED cov: 9361 ft: 35807 corp: 628/73Kb exec/s: 61 rss: 445Mb
+#863	DONE   cov: 9361 ft: 35807 corp: 628/73Kb lim: 227 exec/s: 61 rss: 445Mb
+Done 863 runs in 14 second(s)
