@@ -9,8 +9,8 @@ record: arXiv 1103.4550
 fulltext: https://arxiv.org/pdf/1103.4550
 local: /home/tux/graphlab/papers/r3-communities/2011-cordasco-semisync.pdf sha256:6524511e02bc8baf465e36fe572ec82d60964608e5b3ee85dc01a36202ac690b
 code: none
-read: partial
-read_parts: [abstract, §II–III (oscillation of synchronous LPA), Algorithm 3, Theorem 1 and its potential-function proof]
+read: full
+read_parts: [whole paper: §I–§VII, Algorithms 1–3, Theorem 1, Table I, Figs. 1–6]
 retrieved: 2026-11-30
 cites: []
 cited_by: []
@@ -43,3 +43,10 @@ local moving or block schedules.
 **Citation leads.** Its citers on parallel LPA; Leung et al. 2009 (LM09); Raghavan 2007.
 
 **Decision proposed.** adopt as rationale for swap prevention in option B.
+
+**Full read (round 2, 2026-11-30).** Whole paper read. Confirms the card: convergence (Theorem 1) needs that no two adjacent
+vertices update together, which a proper colouring gives; the potential is the count of
+monochromatic edges. Synchronous LPA-Max oscillates with period at most 2 (Poljak–Sura),
+which is the case swap prevention removes. Experiments are on 7 graphs of at most 31,163
+vertices, 100 runs each: semi-synchronous modularity is within the asynchronous spread,
+with lower standard deviation. Nothing at our scale.
