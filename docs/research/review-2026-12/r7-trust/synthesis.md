@@ -8,12 +8,13 @@ that the cards cite.
 
 ## 1. What was studied
 
-103 cards: 34 read in full, 61 partial (the sections named in each card), 3 from code, 2
-from the abstract only (marginal), 3 inaccessible (listed in `missing.md`). Four helpers
-under the area lead's brief wrote 74 of them (numerics 20, testing 19, readers and crash
-consistency 17, benchmark statistics 18); the lead wrote 29. The lead checked a sample of
-each helper's claims at the source, and every claim used in § 10 against the source or our
-code; the checks are named where they matter. The frontier is `queue.md`.
+111 cards: 36 read in full, 66 partial (the sections named in each card), 3 from code, 2
+from the abstract only (marginal), 4 inaccessible (listed in `missing.md`). Five helpers
+under the area lead's brief wrote 82 of them (numerics 20, testing 19, readers and crash
+consistency 17, benchmark statistics 18, energy and cost metrics 8); the lead wrote 29. The
+lead checked a sample of each helper's claims at the source, and every claim used in § 10
+against the source or our code; the checks are named where they matter. The frontier is
+`queue.md`.
 
 Our side, as of `origin/main` 2c861d69. The earlier reviews' challenges were mostly built:
 pinned maths, an exact accumulator and a counter-based generator in `everygraph-core`
@@ -372,18 +373,45 @@ iosup-2016-graphalytics § 2, mcsherry-2015-cost). Amendments:
   one-thread in-RAM COST code).
 - Use Papadopoulos et al.'s eight principles as the outline of the methods page
   (papadopoulos-2019-principles).
+- Two GAP run rules to add (beamer-2015-gap): only the graph is reused between trials
+  (buffers are allocated inside the timed region), and any adaptive choice (relabelling,
+  direction switching, conversion) is timed. GAP verifies every output (property checks,
+  a second serial algorithm, PageRank by one more iteration's L1 change below 1e-4).
+- For the cloud instance of m8-03: a baseline micro-benchmark per session, fresh VMs or
+  rests between runs, instance, region and date recorded; cloud token buckets make runs
+  depend on earlier runs, and some workloads needed 70 or more repetitions for a 95%
+  interval within 1% (uta-2020-reproducible).
 
 ### 5.4 Energy and resource-time (m9-17)
 
 RAPL on this host is root-only since PLATYPUS (lipp-2021-platypus; checked:
 `energy_uj` permission denied, `perf_event_paranoid = 2`). AMD Zen 1–4 expose only package
-and core domains, no DRAM (raffin-2024-rapl-software), and on Zen 2 the values are
-modelled and miss memory energy (schone-2021-zen2). MLPerf Power requires a calibrated
-wall meter for single systems and reports energy only beside the quality reached
-(tschand-2025-mlperf-power). **So for 0.1: report CPU-seconds and memory integrated over
-time (GiB·s) from the cgroup, which are exact, and no energy number.** RAPL may serve as an
-exploratory same-machine ratio once the owner grants read access (a udev rule or a small
-root helper); a wall meter is the honest path for any published energy claim.
+and core domains, no DRAM (raffin-2024-rapl-software). On Zen 2 the values are modelled and
+miss memory energy: a 7.6% (21 W) wall-power difference showed in RAPL as 0.08%
+(schone-2021-zen2 § VII). On Zen 3, RAPL "significantly overestimates" against socket
+sensors but tracks trends (hernandez-2025-frontier), and is repeatable to about 0.6% at
+sampling intervals of 10 ms or more (dauner-2026-sampling, Ryzen 9 5950X). No accuracy study
+of Zen 4 against a calibrated reference was found. MLPerf Power requires a calibrated wall
+meter for single systems and reports energy only beside the quality reached
+(tschand-2025-mlperf-power).
+
+**So:** RAPL can support an exploratory same-machine ratio, labelled "RAPL package,
+modelled, Zen 4", only between variants with similar memory traffic: its bias depends on the
+workload, so a variant that trades compute for DRAM traffic looks better on RAPL than at the
+wall. It needs the owner's action for read access (a udev rule or a small root helper). Any
+published energy claim needs a wall meter (the owner's hands). The cheapest falsifiable
+test: a logging smart plug, comparing the RAPL ratio with the wall ratio minus idle for one
+compute-bound and one memory-bound kernel.
+
+**Resource-time.** Record per repetition: wall time, CPU-seconds from the cgroup, peak
+memory, "used GiB·s" (the integral of sampled cgroup memory) and "reserved GiB·s" (budget ×
+wall). No graph or analytics paper defines GiB·s by name; serverless billing uses GB-s and
+cloud studies price whole instances (leis-2021-costoptimal: the wrong instance can cost
+more than 4× the optimum). Dollars are a derived column from a dated price table; cold
+(first load or map build included) and warm cost are reported apart
+(tan-2019-clouddbms); a break-even plot of cost per run against kernel runs per map build
+follows perron-2020-starling. The Pareto view of m9-17: time, used GiB·s and quality;
+energy is an optional, labelled column, never the headline and never across machines.
 
 ## 6. Every open issue of the area, with its literature and the change proposed
 
@@ -402,9 +430,9 @@ root helper); a wall meter is the honest path for any published energy claim.
 | #230 m3-21 flaky heap test | open | ding-2021-ossfuzz (flakiness of resource findings) | keep; prefer requested-byte counts to RSS in tests (already the memtest rule) |
 | #332 m3-34 test compile weight | open | — (engineering) | out of literature scope |
 | #334 m3-36 OOM retries | open | — | keep |
-| #100 m8-03 public benchmarks | open | mehrotra-2024-sok, iosup-2016-graphalytics, mcsherry-2015-cost, dolan-2002-profiles, papadopoulos-2019-principles, raasveldt-2018-fair, tschand-2025-mlperf-power | amend rules 1 and 4 (§ 5.3); performance profiles; stress-test dual; budget COST; methods page on Papadopoulos' eight principles |
+| #100 m8-03 public benchmarks | open | beamer-2015-gap, uta-2020-reproducible, mehrotra-2024-sok, iosup-2016-graphalytics, mcsherry-2015-cost, dolan-2002-profiles, papadopoulos-2019-principles, raasveldt-2018-fair, tschand-2025-mlperf-power | amend rules 1 and 4 (§ 5.3); performance profiles; stress-test dual; budget COST; methods page on Papadopoulos' eight principles |
 | #209 m8-11 Graphalytics eligibility | open | iosup-2016-graphalytics, meng-2025-revisiting | keep; validation rules of spec v1.0.5, SLA failures reported |
-| #313 m9-17 resource efficiency | open | lipp-2021-platypus, raffin-2024-rapl-software, schone-2021-zen2, tschand-2025-mlperf-power | CPU-seconds and GiB·s first; energy only with owner access, labelled modelled |
+| #313 m9-17 resource efficiency | open | lipp-2021-platypus, raffin-2024-rapl-software, schone-2021-zen2, tschand-2025-mlperf-power, dauner-2026-sampling, hernandez-2025-frontier, leis-2021-costoptimal, tan-2019-clouddbms, perron-2020-starling | CPU-seconds and GiB·s first; energy only with owner access, labelled modelled |
 | #61 m4-05 quality gates | open | (r3) + kalibera-2012-effectsize for intervals | quality numbers with seed-spread intervals; never gate on a single run |
 | #186 m1-21 drive state | open | sota-measurement, maricq-2018-variability | add firmware, EPP, temperatures to the fingerprint |
 | #166 m2-18 portability lint | open | sota-numerics R2–R3, R8–R9 | keep |
@@ -508,14 +536,14 @@ coherence pass is still required (PROTOCOL.md rule 3).
 ## 11. Coverage, saturation and open doubts
 
 **Covered.** Every gap the earlier reviews named for numerics, testing and measurement is
-read again at its source or listed in `missing.md` (5 + 2 sources). New ground: deterministic
+read again at its source or listed in `missing.md` (8 sources). New ground: deterministic
 parallelism and its cost, certifying algorithms, SQLancer's oracles and CERT, Rust safety
 studies and tools, supply chain, energy on AMD, aggregation by performance profiles.
 
 **Not covered, or only partly.** OpenAlex two-hop citation passes (budget spent; pending in
 queue.md for the coordinator). Semantic Scholar passes are one hop only and missed several
-seeds by rate limit. 45 frontier rows stay pending in queue.md. Full reads are 34 of 103
-cards; 61 are partial reads of the method and the result tables that the takeaways use.
+seeds by rate limit. 34 frontier rows stay pending in queue.md. Full reads are 36 of 111
+cards; 66 are partial reads of the method and the result tables that the takeaways use.
 The 50-full-read target of PROTOCOL.md is not met; the frontier above is where to continue.
 
 **Search passes.** Pass 1: seeds plus one-hop Semantic Scholar snowball on four seed files
@@ -541,7 +569,7 @@ Saturation is therefore **not** declared: pass 2 was weak by tool limits, not by
   they are the group that publishes test oracles for query and graph engines; Segura, Chen,
   Just, Groce, Claessen–Hughes and McKeeman balance the method side.
 
-**Open doubts.** Whether Zen 4's RAPL behaves like Zen 2's (no study read yet; helper E
-pending at the time of writing); whether the 4% ExactSum cost was the accumulator or the
+**Open doubts.** Whether Zen 4's RAPL behaves like Zen 2's or Zen 3's (no Zen 4 accuracy
+study exists that we found); whether the 4% ExactSum cost was the accumulator or the
 per-block allocation; whether E1's sub-round counts keep modularity within seed spread.
 
