@@ -1,8 +1,17 @@
 # The UX contract: preflight, progress, resume and messages
 
 Status: specification for v0.1 (issue #13). Implemented by #40 (ingest preflight and
-resume), #45 (planner and `explain`), #76 (Jupyter widget), #81 (Python API) and #98
-(command line); every other issue that runs for more than a moment obeys it.
+resume), `f1-07-planner-v2` (the plan and `explain`), `f1-08-cli-planner` (the command
+line through the planner), `f5-01-python-core` (Python) and #76 (Jupyter widget); every
+other issue that runs for more than a moment obeys it.
+
+**After the review of 2026-12** (`docs/research/review-2026-12/REPORT.md` § 6.7, § 6.8),
+the plan holds exact memory, counted work and the choice made, never predicted time:
+no machine probe, no time model, no seconds before the work starts. Time appears only
+as measured: elapsed time, rates and the time left within a phase, from what this run
+has done (§ 4.4), and the measured rates that `explain` shows after a run. The plan
+also names its memory holders, its read mode and its resident share. § 9 items 29–32
+record the departures from the approved previews.
 
 This is the contract behind two of the product promises in `docs/DESIGN.md` § 2: the tool
 says what it is about to do before it does it, and it survives being stopped. It covers
@@ -38,7 +47,7 @@ cite them. "Must" is a requirement on the implementation.
 | operation | One command or one API call, from start to its final message. |
 | phase | A named, ordered part of an operation with its own progress line. An operation has one or more. |
 | plan | What the engine decided before starting: what it detected, how it will run, what that costs. A value (`Plan` in Python, JSON on the command line), not only text. |
-| long operation | One whose estimated time is at least `T_PLAN` = 5 s (*placeholder*). |
+| long operation | One whose counted work reads at least `B_PLAN` = 1 GB (*placeholder*): input bytes for a build, edge bytes × passes for an operation on a graph. Counted from the file and the operation's registry entry, never predicted in seconds. |
 | memory budget | The limit on memory the engine may own, set by `memory=` / `--memory`. "Budget" never means anything else (SPEC, last section). |
 | scratch | Temporary files of a running operation, in the job's scratch directory `.everygraph-ID` (§ 5.3). The directory in which that one is created is the **scratch root**: `--temp-dir`, `temp_dir=` or `EVERYGRAPH_TEMP_DIR` when one is given (`design/DECISIONS.md`, "Where scratch goes"). When none is given, the scratch root is the directory of the output file; for an operation that writes no file, the directory of the graph file; for a graph held in memory, the system temporary directory, where scratch on a memory-backed file system counts against the memory budget. P-18 is that rule. The system temporary directory is never the default for an operation on a file. |
 | job | The work an operation does, identified by its fingerprint (§ 5.3): running the same command again is the same job. |
@@ -160,7 +169,7 @@ fallbacks: `─` → `-`, `│` → `|`, every corner and junction → `+`, `▶
 - In label-and-value blocks the label is lowercase and dim; the summary, plan and stop
   blocks use a label field of 10 columns, so values start at column 13. The step-table
   form of an `explain` plan (§ 3.4) has its own grid, as typeset in `notebook.html`:
-  labels `fits`, `why`, `estimate` in a field of 9 columns, values from column 12;
+  labels `fits`, `why`, `reads`, `measured` in a field of 9 columns, values from column 12;
   step numbers at column 3, steps from column 6, then the place, the memory
   right-aligned, and the work, each separated by at least two spaces.
 - Text is left-aligned; numbers are right-aligned so digits of the same weight sit under
@@ -174,11 +183,11 @@ fallbacks: `─` → `-`, `│` → `|`, every corner and junction → `+`, `▶
 |---|---|---|
 | Count in a result | Exact, with thousands separators. | `1,830,397,917` |
 | Count that is an estimate, in a label-and-value line | Rounded to at most four significant digits with a suffix `k`, `M`, `B` (10³, 10⁶, 10⁹), preceded by `~`. | `~212.4 M distinct` |
-| Any estimate, in a sentence | The word "about". | `about 24 min` |
+| Any estimate, in a sentence | The word "about". | `about 60 GB` |
 | Number meant to be copied | No separators. In Python code, `_` separators are allowed. | `--memory 6GB`, `transfers.csv:48211907`, `limit=100_000` |
 | Size | `B` (bytes, below 1 kB, a whole number), then `kB`, `MB`, `GB`, `TB`, powers of 10 (`GB` = 10⁹ bytes). Exact sizes and budgets: one decimal below 100. Estimates and what the machine reports: two significant digits. | `28 B`, `38.2 GB`, `8.0 GB`; `61 GB scratch`, `44 GB free` |
 | Duration | Below 1 s: `ms`. Below 1 min: whole seconds. Below 1 h: `M min S s`. From 1 h: `H h M min`. No zero padding; zero parts are left out. | `1.3 ms`, `38 s`, `1 min 41 s`, `2 h 5 min` |
-| Estimated duration | Rounded to 5 s below 1 min, 10 s below 10 min, 1 min below 1 h, 5 min from 1 h. | `3 min 40 s`, `about 2 min` |
+| Time left in a running phase (§ 4.4, the only duration not yet measured) | Rounded to 5 s below 1 min, 10 s below 10 min, 1 min below 1 h, 5 min from 1 h. | `about 15 s left`, `about 2 min left` |
 | Rate | The unit per second, sizes and counts as above. | `1.9 GB/s`, `5.6 M/s` |
 | Percentage of progress | A whole number. | `61%` |
 | Share in a result | Two decimals. | `8.57%` |
@@ -211,11 +220,13 @@ In a terminal the space between a number and its unit is an ordinary space.
   |---|---|---|
   | The file's size and metadata, and a sample of its rows | format, columns, identifier type, estimated rows and distinct identifiers | #40 |
   | The graph file's table of contents and the headers of its sections (`docs/spec/eg-container.md` § 4, `docs/spec/eg-adjacency.md` § 3) | nodes, edges, direction, columns, what is already computed | #28, #39 |
-  | The operation's cost model | per-node state, passes, scratch, output size | #45 |
-  | A probe of the machine | cores, memory installed, free and limited by a container, storage type, free disk in the scratch and output directories, and whether the scratch root is on a memory-backed file system (`tmpfs`, `ramfs`) | #45 |
+  | The operation's registry entry and the graph's statistics section | memory per holder, passes or a bound on them, scratch, output size: formulas over counts, never machine constants | `f1-01-engine-registry`, `f1-05-graph-stats` |
+  | What the operating system reports now | cores, memory installed, free and limited by a container, free disk in the scratch and output directories, and whether the scratch root is on a memory-backed file system (`tmpfs`, `ramfs`) | `f1-07-planner-v2` |
 
-  Free memory and free disk are read at that moment, not cached. The time spent planning
-  is bounded: at most 1 s or 1 % of the estimated run, whichever is larger (*placeholder*).
+  Free memory and free disk are read at that moment, not cached. A figure the platform
+  does not report is absent from the plan, never written as 0. Nothing is timed and no
+  storage kind is guessed before the run: the read rate is measured in the first pass
+  (§ 3.3).
 - **P-3** The plan block and the progress lines are printed, without being asked,
   exactly when the operation is long (§ 1). A short operation prints neither: only its
   result. Three things do not depend on length: an operation that reads a file always
@@ -252,23 +263,35 @@ In a terminal the space between a number and its unit is an ordinary space.
 | `input` | For an operation that reads a file: path, size, format, compression, rows. | headline |
 | `graph` | For an operation on a graph: path, size, nodes, edges, direction. | headline |
 | `detected` | What was understood from the input: identifier type and distinct count; direction and where it came from (the caller, the column names, the default); how repeated edges and self-loops are treated; each column and its role. | `ids`, `edges`, `columns` |
-| `machine` | Physical cores and hardware threads; memory installed and free, and a container limit if there is one; storage type and free space. | `machine` |
+| `machine` | Physical cores and hardware threads; memory installed and free, and a container limit if there is one; free disk. | `machine` |
 | `budget` | The memory budget and where it came from (the argument, the environment, the default); threads. | `budget` |
-| `regime` | How the operation will run, as one of four names, and the reason with its arithmetic. | `plan` |
-| `steps` | For `explain`: each step, where its data is, the memory it holds, the work it does. | the step table |
-| `phases` | The phases in order, each with its own estimate and whether it will be reused from an earlier run. | `phases` (dry run); the progress lines |
-| `estimate` | Wall time, peak memory, scratch disk, output size. Each is a value with a range and a basis (§ 3.3). | `estimate` |
-| `scratch`, `output` | Where scratch goes, where that choice came from, whether it is memory-backed, and how much is free there; what will be written and where. | `estimate`, `result` |
+| `regime` | How the operation will run, as one of four names, and the reason with its arithmetic; the read mode and the resident share. | `plan`; `reads` in `explain` |
+| `holders` | Each holder of memory (per-node state, buffers, indexes, a resident share of the edges), its bytes and whether it can shrink. They add up to the peak. | the step table |
+| `steps` | For `explain`: each step, where its data is, the memory it holds, the work it does (passes, or a bound on them). | the step table |
+| `phases` | The phases in order, each with its counted work and whether it will be reused from an earlier run. | `phases` (dry run); the progress lines |
+| `estimate` | Peak memory, scratch disk, output size. Each is a value with a range and a basis (§ 3.3). No time. | `needs` |
+| `measured` | Absent before a run. After one: passes, bytes read, the measured read rate and compute per byte, the elapsed time, and each change made at a pass boundary (§ 3.3). | `measured` in `explain` |
+| `scratch`, `output` | Where scratch goes, where that choice came from, whether it is memory-backed, and how much is free there; what will be written and where. | `needs`, `result` |
 | `fits`, `refusal` | Whether the plan can run inside the limits; if not, why and the ways forward (§ 3.5). | the refusal |
 
-The four regimes. The planner (#45) chooses; this contract fixes the names and the words.
+The four regimes. The planner (`f1-07-planner-v2`) chooses in the three steps of REPORT
+§ 6.8 (exact feasibility, the obvious choice, adaptation at pass boundaries); this
+contract fixes the names and the words.
 
 | `regime.name` | Printed as | Chosen when |
 |---|---|---|
 | `in_memory` | `in memory` (ingest: `build in memory`) | Everything the operation touches fits the budget. |
-| `mapped` | `edges on disk, read as needed` | Per-node state fits, the graph does not, and access is random or storage is fast and local. |
-| `streamed` | `edges on disk, read in passes` | Per-node state fits, the graph does not, and a hard bound was asked for or storage is not fast and local. |
+| `mapped` | `edges on disk, read as needed` | Per-node state fits, the graph does not, and the operation reads lists at random (point queries, frontier kernels). |
+| `streamed` | `edges on disk, read in passes` | Per-node state fits, the graph does not, and the operation scans the edges. |
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
+
+`regime.read_mode` is `mapped`, `buffered` or `direct`: direct where the platform and the
+file system allow it, buffered elsewhere. `regime.resident_share` is the share of the
+edge bytes held in memory across passes, from 0 to 1. It starts at 0 for a streamed
+operation; after the first pass the executor may raise it, from the rates it measured,
+when budget is left and the operation re-reads its data (REPORT § 6.8, step 3). Every
+such change happens at a pass boundary, never changes a result (DESIGN D14), and is
+listed in `measured.changes`.
 
 - **P-6** The reason always carries its arithmetic: `the graph is 4.6× the memory
   budget`, `the graph fits the memory budget`. A choice of regime is never printed
@@ -280,35 +303,43 @@ The four regimes. The planner (#45) chooses; this contract fixes the names and t
   20 bytes — two 4-byte node numbers, an 8-byte weight, a 4-byte time — is
   36.6 GB against 8.0 GB, `4.6×`; the record size is invented, like every figure here).
 
-### 3.3 Estimates and their uncertainty
+### 3.3 Estimates, counts and what is measured
 
 - **P-7** Every estimate is a triple — `value`, `low`, `high` — with a `basis`:
   `exact` (known, `low` = `value` = `high`), `sampled` (from a sample of the input) or
-  `model` (from the cost model alone). `[low, high]` is an interval with a stated
-  target coverage, not a guarantee: on an idle machine, the actual figure lies inside
-  it in at least 90 % of runs (*placeholder*), counted per quantity over the benchmark
-  corpus. Wall time depends on what else the machine is doing, so its coverage is
-  defined, and measured, on an idle machine only (`CLAUDE.md` § 3).
+  `model` (counted from the registry's formulas and the file's statistics). For peak
+  memory, `high` is a bound: the memory ledger refuses any reservation past it, so a run
+  never exceeds it. For a sampled quantity, `[low, high]` is the range the sample allows;
+  an actual outside it is a finding with an issue, not a failed bar.
 - **P-8** In text, the form follows the range:
 
   | Range | Form | Example |
   |---|---|---|
   | exact | the number | `1,830,402,118 rows` |
-  | `low` and `high` within 30 % of `value` | the number, rounded as in § 2.6 | `3 min 40 s`, `peak 5.9 GB` |
-  | wider | "about" and one or two significant digits | `about 2 min` |
-  | open-ended (the operation runs until it converges) | the estimate for the expected number of passes, and that number | `about 2 min for 12 passes` |
+  | `low` and `high` within 30 % of `value` | the number, rounded as in § 2.6 | `peak 5.9 GB` |
+  | wider | "about" and one or two significant digits | `about 60 GB scratch` |
+  | open-ended (the operation runs until it converges) | the bound on passes, or the expected number with "about" | `about 12 passes` |
 
 - **P-9** The actual figures are recorded next to the estimates when the operation ends:
-  in the ingest report (#36, #40), in the provenance of every result (#45), in the
+  in the ingest report (#36, #40), in the provenance of every result (`m3-29-plan-in-provenance`), in the
   `result` event (§ 4.6) and in the `--json` document. The relative error is
-  `(actual − value) / actual` for each of the four quantities. When the actual is 0
+  `(actual − value) / actual` for each of the three quantities. When the actual is 0
   (an operation that used no scratch), the relative error is `0` if `value` is 0 too,
   and otherwise undefined: it is recorded as `null`, next to the absolute error
-  `value − actual` in the quantity's unit, and it counts as a miss wherever a bound is
-  checked. The bound of #40 — estimates within ±30 % of actuals on the tier-2 datasets —
-  is checked where #40 asks for it, for an ingest, on the four quantities, by the
-  benchmark harness (#4) on an idle machine. No test anywhere depends on a wall time
-  measured under load.
+  `value − actual` in the quantity's unit. The validation matrix
+  (`f1-09-validation-matrix`) records these errors in every cell; no test depends on a
+  wall time measured under load.
+- **P-19** No time is predicted. A plan, a dry run and `explain` before a run show
+  no duration, and no field of the plan holds seconds. Time appears only as measured:
+  the elapsed time of each phase, the rate and the time left within a running phase
+  (§ 4.4), and, after a run, the `measured` part of the plan. *Production planners
+  (DuckDB, Neo4j GDS, Spark's adaptive execution) estimate memory, not time; our own
+  time model was off by up to 7.8× out of sample (REPORT § 1, item 1).*
+- **P-20** After a run, `explain` and the plan's `measured` part give: the passes made,
+  the bytes read, the read rate and the compute time per byte the executor measured,
+  the elapsed time, and every change made at a pass boundary (a resident share raised,
+  a read mode switched) with the pass it took effect. These are what the run did on
+  this machine, not a forecast for another.
 
 ### 3.4 Text form
 
@@ -318,7 +349,7 @@ The plan is at most four blocks, in this order, separated by one empty line.
 2. **Summary** — only for an operation that reads an input the engine has not seen
    (`ingest`, `eg.read`), and then always (P-3): `ids`, `edges`, `columns`.
 3. **Plan block** — when the operation is long, always these four lines: `machine`,
-   `budget`, `plan`, `estimate`.
+   `budget`, `plan`, `needs`.
 4. **Then** the progress lines (§ 4) for a run, or the two lines `phases` and `result`
    and a closing sentence for a dry run.
 
@@ -332,10 +363,10 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      build on disk — the graph is 4.6× the memory budget
-  estimate  3 min 40 s · peak 5.9 GB · 61 GB scratch · result 9.3 GB
+  needs     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 ```
 
 Rules for the lines:
@@ -346,17 +377,21 @@ Rules for the lines:
 | `ids` | kind of identifier (width) · distinct count | kinds: `integers`, `hex addresses (20 bytes)`, `text` |
 | `edges` | direction · repeated edges · self-loops | repeated edges `duplicates kept as events`, `duplicates collapsed` or `duplicates summed`, for the options `duplicates="events"`, `"collapse"`, `"sum"` (#36); `self-loops dropped` or `self-loops kept`; `directed (from the column names)` or `undirected (the column names give no direction)` when the caller did not say; a second line, aligned with the first value, when one does not fit |
 | `columns` | each used column `name → role` · `ignored:` the rest | `a → source · b → target` first when they were detected rather than given; more than three ignored columns are counted: `ignored: 12 columns` |
-| `machine` | physical cores · memory installed (free) · storage, free space | `(8.0 GB allowed by the container)` in place of the free figure when a limit is lower |
-| `budget` | size `memory` (where it came from) | `(default: half of free RAM)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap` |
+| `machine` | physical cores · memory installed (free) · free disk where scratch and output go | `(8.0 GB allowed by the container)` in place of the free figure when a limit is lower; a figure the platform does not report is left out, never shown as 0 |
+| `budget` | size `memory` (where it came from) | `(default)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`), `(eg.config)` for the process-wide default (origin `config`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap` |
 | `plan` | regime `—` reason | § 3.2 |
-| `estimate` | time · `peak` memory · scratch, and `in` its root when that is not the default (`61 GB scratch in /data/tmp`) · `result` size | `no scratch` when none; `result 1.7 GB in transfers.eg` when the result is stored inside the graph file |
+| `needs` | `peak` memory · scratch, and `in` its root when that is not the default (`61 GB scratch in /data/tmp`) · `result` size; never a time (P-19) | `no scratch` when none; `result 1.7 GB in transfers.eg` when the result is stored inside the graph file |
 
 - **P-10** The summary states rules and estimates, never a count that needs the whole
   file (N-1). Exact counts of what was dropped appear in the result block (§ 4.4).
-- **P-11** The default memory budget is half of the memory that is free when the plan is
-  computed. "Free" is what the process could still obtain: the system's available
-  memory or, inside a container with a lower limit, what remains under that limit. The
-  `budget` line always says where the figure came from.
+- **P-11** The default memory budget is a share of the memory the process may use: the
+  container's limit when there is one, else the physical memory, as DuckDB's default
+  memory limit is a share of RAM. The share is a *placeholder* that
+  `f1-07-planner-v2` sets, accepted only if no cell of the validation matrix runs out
+  of memory at the default. A default above what is free now is treated as P-17 says.
+  When the platform reports no memory figure, the default is the smallest budget that
+  fits, and the plan says why. The `budget` line always says where the figure came
+  from. This is the one setting a user may give; nothing else needs configuring.
 
 A dry run prints the same blocks, then what would happen instead of doing it. All of it
 is on standard output, because the plan is the result of a dry run (§ 2.1):
@@ -370,10 +405,10 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      build on disk — the graph is 4.6× the memory budget
-  estimate  3 min 40 s · peak 5.9 GB · 61 GB scratch · result 9.3 GB
+  needs     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
   phases    reading → identifiers → building → checking
   result    transfers.eg, beside the input
@@ -390,10 +425,10 @@ An operation on a graph has no summary block:
 $ everygraph map transfers.eg
 transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      edges on disk, read in passes — the graph is 1.2× the memory budget
-  estimate  about 4 min · peak 5.6 GB · 12 GB scratch · result 4.1 GB
+  needs     peak 5.6 GB · 12 GB scratch · result 4.1 GB
 ```
 
 The plan of an operation on a graph, **asked for on its own** — `g.explain("communities")`
@@ -412,15 +447,24 @@ Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
 
   why      212,418,907 nodes × 24 bytes = 5.1 GB of state
            the edges (9.3 GB) stay on disk and are read each pass
-  estimate about 2 min
+  reads    direct · what to hold in memory is decided after pass 1
+```
+
+The `reads` line gives the read mode and, for a streamed operation, when the resident
+share is decided. After the operation has run on this graph, `explain` adds what was
+measured (P-20); the lines above it are unchanged:
+
+```text
+  measured 14 passes · 130 GB read at 1.9 GB/s · 0.4 core-s per GB
+           held 2.1 GB of edges in memory from pass 2 · 2 min 6 s in all
 ```
 
 - **P-12** When something already computed will be reused, the plan says so in place of
-  the work: the phase is listed with `kept` (§ 4.3) and its estimate is zero.
+  the work: the phase is listed with `kept` (§ 4.3) and its counted work is zero.
 
 In a notebook the plan is the top of the progress card (`notebook.html`, "While
-`eg.read()` runs"): the same facts in the same order — what it understood, the plan, the
-estimate — then one bar per phase. A `Plan` displayed on its own is the plan card (cell 3
+`eg.read()` runs"): the same facts in the same order — what it understood, the plan, what
+it needs — then one bar per phase. A `Plan` displayed on its own is the plan card (cell 3
 of the same page). Text and card must agree fact for fact.
 
 ### 3.5 Refusal
@@ -508,7 +552,7 @@ $ everygraph run communities transfers.eg --memory 80GB
 
   Ways forward:
     --memory 16GB           what is free now
-    leave out --memory      the default, half of free RAM: 8.0 GB now
+    leave out --memory      the default: 8.0 GB now
 
 Nothing was changed.
 ```
@@ -516,7 +560,7 @@ Nothing was changed.
 A budget above what is free but within the machine (P-17) runs, and the plan says so:
 
 ```console
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
   budget    40.0 GB memory (--memory)
             more than the 16 GB free now: the system may swap
 ```
@@ -564,7 +608,7 @@ result document of `docs/api-sketch.md` § 5.3:
   "additionalProperties": false,
   "required": [
     "schema", "operation", "parameters", "machine", "budget", "regime",
-    "phases", "estimate", "scratch", "output", "fits", "refusal"
+    "holders", "phases", "estimate", "scratch", "output", "fits", "refusal"
   ],
   "properties": {
     "schema": {"const": 1},
@@ -585,6 +629,8 @@ result document of `docs/api-sketch.md` § 5.3:
     "machine": {"$ref": "#/$defs/machine"},
     "budget": {"$ref": "#/$defs/budget"},
     "regime": {"$ref": "#/$defs/regime"},
+    "holders": {"type": "array", "items": {"$ref": "#/$defs/holder"}},
+    "measured": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/measured"}]},
     "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
     "phases": {
       "type": "array",
@@ -594,11 +640,8 @@ result document of `docs/api-sketch.md` § 5.3:
     "estimate": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "seconds", "peak_memory_bytes", "scratch_bytes", "output_bytes"
-      ],
+      "required": ["peak_memory_bytes", "scratch_bytes", "output_bytes"],
       "properties": {
-        "seconds": {"$ref": "#/$defs/estimate"},
         "peak_memory_bytes": {"$ref": "#/$defs/estimate"},
         "scratch_bytes": {"$ref": "#/$defs/estimate"},
         "output_bytes": {"$ref": "#/$defs/estimate"}
@@ -607,7 +650,7 @@ result document of `docs/api-sketch.md` § 5.3:
     "scratch": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "from", "memory_backed", "free_bytes"],
+      "required": ["path", "from", "memory_backed"],
       "properties": {
         "path": {"type": "string"},
         "from": {"$ref": "#/$defs/origin"},
@@ -635,7 +678,9 @@ result document of `docs/api-sketch.md` § 5.3:
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
-    "origin": {"enum": ["argument", "graph", "environment", "default"]},
+    "origin": {
+      "enum": ["argument", "graph", "config", "environment", "default"]
+    },
     "estimate": {
       "type": "object",
       "additionalProperties": false,
@@ -722,24 +767,14 @@ result document of `docs/api-sketch.md` § 5.3:
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "cores", "hardware_threads", "memory_bytes", "memory_free_bytes",
-        "memory_limit_bytes", "storage"
+        "cores", "hardware_threads", "memory_bytes", "memory_limit_bytes"
       ],
       "properties": {
         "cores": {"type": "integer", "minimum": 1},
         "hardware_threads": {"type": "integer", "minimum": 1},
         "memory_bytes": {"$ref": "#/$defs/count"},
         "memory_free_bytes": {"$ref": "#/$defs/count"},
-        "memory_limit_bytes": {"type": ["integer", "null"]},
-        "storage": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "free_bytes"],
-          "properties": {
-            "kind": {"type": "string"},
-            "free_bytes": {"$ref": "#/$defs/count"}
-          }
-        }
+        "memory_limit_bytes": {"type": ["integer", "null"]}
       }
     },
     "budget": {
@@ -759,12 +794,56 @@ result document of `docs/api-sketch.md` § 5.3:
     "regime": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "reason", "working_bytes", "ratio"],
+      "required": [
+        "name", "reason", "working_bytes", "ratio", "read_mode",
+        "resident_share"
+      ],
       "properties": {
         "name": {"enum": ["in_memory", "mapped", "streamed", "on_disk"]},
         "reason": {"type": "string"},
         "working_bytes": {"$ref": "#/$defs/count"},
-        "ratio": {"type": "number", "minimum": 0}
+        "ratio": {"type": "number", "minimum": 0},
+        "read_mode": {"enum": ["mapped", "buffered", "direct", null]},
+        "resident_share": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "holder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "bytes", "reclaimable"],
+      "properties": {
+        "name": {"type": "string"},
+        "bytes": {"$ref": "#/$defs/count"},
+        "reclaimable": {"type": "boolean"}
+      }
+    },
+    "measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passes", "bytes_read", "read_bytes_per_second",
+        "compute_seconds_per_gb", "elapsed_seconds", "changes"
+      ],
+      "properties": {
+        "passes": {"$ref": "#/$defs/count"},
+        "bytes_read": {"$ref": "#/$defs/count"},
+        "read_bytes_per_second": {"type": ["number", "null"], "minimum": 0},
+        "compute_seconds_per_gb": {"type": ["number", "null"], "minimum": 0},
+        "elapsed_seconds": {"type": "number", "minimum": 0},
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pass", "what"],
+            "properties": {
+              "pass": {"type": "integer", "minimum": 1},
+              "what": {"type": "string"},
+              "resident_share": {"type": "number", "minimum": 0, "maximum": 1},
+              "read_mode": {"enum": ["mapped", "buffered", "direct"]}
+            }
+          }
+        }
       }
     },
     "step": {
@@ -781,11 +860,12 @@ result document of `docs/api-sketch.md` § 5.3:
     "phase": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "kept", "seconds"],
+      "required": ["name", "kept"],
       "properties": {
         "name": {"type": "string", "pattern": "^[a-z]{1,11}$"},
         "kept": {"type": "boolean"},
-        "seconds": {"$ref": "#/$defs/estimate"},
+        "passes": {"$ref": "#/$defs/estimate"},
+        "bytes_read": {"$ref": "#/$defs/estimate"},
         "regime": {"enum": ["in_memory", "mapped", "streamed", "on_disk"]}
       }
     }
@@ -795,7 +875,10 @@ result document of `docs/api-sketch.md` § 5.3:
 
 `regime.ratio` is `working_bytes / budget.memory_bytes` (P-6), unrounded; the text
 rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the scratch
-root; the job's own directory inside it is named in § 5.3.
+root; the job's own directory inside it is named in § 5.3. `holders` add up to
+`estimate.peak_memory_bytes.high`. `regime.read_mode` is null for a build that writes
+only. `measured` is null before a run (P-20). A key whose value the platform does not
+report (`memory_free_bytes`, `free_bytes`) is absent, never 0.
 
 The plan of the ingest above, as that document (shortened: `call`, `detected.columns`
 and three of the four phases are left out here, not in the real output):
@@ -836,8 +919,7 @@ and three of the four phases are left out here, not in the real output):
   "machine": {
     "cores": 16, "hardware_threads": 32,
     "memory_bytes": 61000000000, "memory_free_bytes": 16000000000,
-    "memory_limit_bytes": null,
-    "storage": {"kind": "NVMe", "free_bytes": 1400000000000}
+    "memory_limit_bytes": null
   },
   "budget": {
     "memory_bytes": 8000000000, "memory_from": "default",
@@ -847,16 +929,25 @@ and three of the four phases are left out here, not in the real output):
     "name": "on_disk",
     "reason": "the graph is 4.6× the memory budget",
     "working_bytes": 36608042360,
-    "ratio": 4.576
+    "ratio": 4.576,
+    "read_mode": "buffered",
+    "resident_share": 0
   },
+  "holders": [
+    {"name": "sort buffers", "bytes": 5100000000, "reclaimable": false},
+    {"name": "identifier table", "bytes": 800000000, "reclaimable": false}
+  ],
+  "measured": null,
   "phases": [
     {
       "name": "reading", "kept": false, "regime": "on_disk",
-      "seconds": {"value": 105, "low": 75, "high": 135, "basis": "sampled"}
+      "bytes_read": {
+        "value": 38200000000, "low": 38200000000, "high": 38200000000,
+        "basis": "exact"
+      }
     }
   ],
   "estimate": {
-    "seconds": {"value": 220, "low": 160, "high": 280, "basis": "sampled"},
     "peak_memory_bytes": {
       "value": 5900000000, "low": 5300000000, "high": 6500000000,
       "basis": "model"
@@ -988,8 +1079,8 @@ If the three do not fit 32 columns the second part is dropped, then the third.
 - **G-5** The percentage is `floor(100 × done / total)` in the phase's own unit. It never
   goes down, and it does not reach 100 while the phase is running. With no known total
   the detail is the count so far and the rate, with no percentage and no time left.
-- **G-6** The time left is for the current phase only; later phases have their estimates
-  in the plan. It is always worded `about … left` and rounded as an estimated duration
+- **G-6** The time left is for the current phase only; no time is claimed for later
+  phases (P-19). It is always worded `about … left` and rounded as a time left
   (§ 2.6).
 - **G-7** A time left is shown only once the phase has run for 3 s and completed 2 % of
   its work (*placeholders*). It is computed from the rate observed in this phase, not
@@ -1001,6 +1092,9 @@ If the three do not fit 32 columns the second part is dropped, then the third.
 - **G-10** On a terminal the running line is redrawn in place at most 4 times a second
   and at least once a second, and the lines above it never move. Nothing else is
   redrawn.
+- **G-21** Every phase reports progress to its end, the last one included: writing,
+  checking, merging and committing count their own units, so no line stays at a full
+  bar or a frozen percentage while work goes on (r12 T20, Harrison et al. 2007).
 
 When the last phase finishes, the result block follows after one empty line:
 
@@ -1055,10 +1149,10 @@ When the last phase finishes, the result block follows after one empty line:
 $ everygraph map transfers.eg
 transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      edges on disk, read in passes — the graph is 1.2× the memory budget
-  estimate  about 4 min · peak 5.6 GB · 12 GB scratch · result 4.1 GB
+  needs     peak 5.6 GB · 12 GB scratch · result 4.1 GB
 
   communities  ████████████████  31,960 · modularity 0.603          2 min 11 s
   hierarchy    ████████████████  6 zoom levels                            18 s
@@ -1100,10 +1194,10 @@ transfers.parquet | 38.2 GB | 1,830,402,118 rows
   edges     directed | duplicates kept as events | self-loops dropped
   columns   value -> weight | block_time -> time | ignored: gas, nonce, input
 
-  machine   16 cores | 61 GB RAM (16 GB free) | NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores | 61 GB RAM (16 GB free) | 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      build on disk - the graph is 4.6x the memory budget
-  estimate  3 min 40 s | peak 5.9 GB | 61 GB scratch | result 9.3 GB
+  needs     peak 5.9 GB | 61 GB scratch | result 9.3 GB
 
   reading      1,830,402,118 rows                 1 min 41 s
   identifiers  212,418,907 addresses                    38 s
@@ -1194,7 +1288,8 @@ and, by kind:
 | | `counts` | object | exact counts: `nodes`, `edges`, `rows`, `merged` (G-12), … |
 | | `dropped` | object | exact counts by kind: `self_loops`, `duplicates` (G-12) |
 | | `elapsed_seconds`, `peak_memory_bytes`, `scratch_bytes` | number | the actual figures |
-| | `estimate_error` | object | for each of the four estimates, `relative` (number or null) and `absolute` (P-9) |
+| | `estimate_error` | object | for each of the three estimates, `relative` (number or null) and `absolute` (P-9) |
+| | `measured` | object | the `measured` part of the plan (P-20) |
 | | `next` | array | hints: `label`, `python`, `command` |
 | `stopped` | `stopped` | object | the stop object of § 5.4: also what `--json` prints after a stop |
 | `error` | `error` | object | the error document of § 6.1 |
@@ -1320,16 +1415,14 @@ of § 5.4:
         "estimate_error": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "seconds", "peak_memory_bytes", "scratch_bytes", "output_bytes"
-          ],
+          "required": ["peak_memory_bytes", "scratch_bytes", "output_bytes"],
           "properties": {
-            "seconds": {"$ref": "#/$defs/error_of"},
             "peak_memory_bytes": {"$ref": "#/$defs/error_of"},
             "scratch_bytes": {"$ref": "#/$defs/error_of"},
             "output_bytes": {"$ref": "#/$defs/error_of"}
           }
         },
+        "measured": {"$ref": "urn:everygraph:schema:plan:1#/$defs/measured"},
         "next": {
           "type": "array",
           "maxItems": 2,
@@ -2118,15 +2211,16 @@ Nothing was written.
   the plan's.
 
 **Worked example: slow gzip input.** Printed when the input is gzip, which can only be
-decompressed on one core, and the estimate for `reading` is at least twice what the
-uncompressed file would take (*placeholder*). The faster way is offered only if the disk
-has room for it, and the arithmetic is shown.
+decompressed on one core, and the machine has more than one. No time is predicted
+(P-19): the warning states the count of cores, which holds on any machine. It goes away
+if the parallel gzip decoder of `f2-06-ingest-product` is adopted. The faster way is
+offered only if the disk has room for it, and the arithmetic is shown.
 
 ```console
 $ everygraph ingest transfers.csv.gz --source from --target to
 ! transfers.csv.gz is gzip, which can only be read on one core.
 
-  Reading will take about 24 min instead of about 2 min.
+  Reading it uses 1 of 16 cores; an uncompressed copy is read on all 16.
 
   Faster, if 71.4 GB of disk can be spared (1.4 TB are free):
     gunzip -k transfers.csv.gz
@@ -2259,7 +2353,7 @@ From `SPEC.md`, "Words", as rules that can be checked:
 - **T-3** No "oops", no "simply", and no marketing adjectives. The lint starts from this
   list and grows: "blazing", "powerful", "seamless", "effortless", "amazing",
   "awesome", "lightning". A comparison that carries its number is not marketing
-  (`about 24 min instead of about 2 min`).
+  (`1 of 16 cores`).
 - **T-4** A sentence ends with a full stop. A label-and-value line and a hint do not.
 - **T-5** Every error has its ways forward; an error with none is a defect.
 - **T-6** The person is never blamed and never addressed by guesswork: say what the file
@@ -2296,7 +2390,8 @@ contract requires of #76:
 
 **H-0, the precondition.** All of this text is produced in one place by a renderer that
 is a pure function: `render(events, surface, rendering, width) → text`, with no clock and
-no probe of its own. The planner takes the machine and the clock as inputs. Every
+no probe of its own. The planner takes what the operating system reports and the clock
+as inputs. Every
 message string lives in one catalogue. Without this the tests below are not possible;
 with it they need no real graph.
 
@@ -2313,13 +2408,15 @@ on an idle machine (`CLAUDE.md` § 3).
 | §§ 2.5, 2.6, N-1, N-2 | Unit tests of the formatters on a table of inputs and expected strings (every example in § 2.6 is a row). A property test: a value with basis `sampled` or `model` never renders without `~` or "about". | #98 |
 | P-1, P-5, P-16 – P-18 | With the scratch and output directories on a file system that records writes, a refused operation performs none. Fault injection: each of the three checks of P-5 fails in turn and the matching refusal is produced. With a fake probe: a budget above the machine's memory is a usage error with exit status 2 before any plan; a budget above the free memory runs and its plan has the second `budget` line; a scratch root reported as `tmpfs` adds the scratch's upper bound to the memory check and, when that fails, the refusal's ways forward start with `--temp-dir`; a smallest budget above the machine's memory gives a refusal with no `--memory` way and `smallest_budget_bytes` null. | #40, #45 |
 | P-2 | Planning an ingest reads no more than the sample: counted through the I/O layer's read counters (#29). | #40 |
-| P-3 | With a fake cost model, an operation estimated just under and just over `T_PLAN` prints no plan block and no progress, respectively both. An ingest of a ten-line file prints its headline and summary. | #45, #40 |
+| P-3 | With a fake registry entry, an operation whose counted work is just under and just over `B_PLAN` prints no plan block and no progress, respectively both. An ingest of a ten-line file prints its headline and summary. | `f1-07-planner-v2`, #40 |
 | P-6 – P-8, P-10 – P-12 | Golden transcripts of the plan for: ingest of a Parquet file, of a text file (sampled row count), an operation on a graph, an `explain`, a plan with a kept phase. A unit test: the printed ratio is `working_bytes / budget.memory_bytes` rounded to one decimal. | #40, #45 |
 | § 3.6, P-13 – P-15, M-5, G-15 – G-17 | **Schemas.** The plan, error, event, stop and file schemas, and the result schema of `docs/api-sketch.md` § 5.3, are kept as files beside the tests, identical to the ones in the two documents. Every plan, error, event, stop, file and result document produced in the test suite is validated against them, closed as they are; the examples in the two documents are validated by `docs/tools/check_schemas.py`. Every error class the code can raise or the command can report is in the enumeration of the error schema. A sequence check on recorded streams: `plan` first, exactly one final event, one final `phase` event per phase. A test that no refusal for `communities` offers anything but `--memory` or a phrase. | #45, #81, #98 |
-| P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for time, peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). With the harness (#4), on an idle machine: the coverage of `[low, high]` is measured per quantity over the benchmark corpus and stored with the run, so the model can be tuned; the ±30 % bound is asserted only where #40 asks for it, for ingest on the tier-2 datasets. | #40, #45, #4 |
-| P-11 | With a fake probe reporting a given available memory, container limit and container usage, the budget is half of what is free by the definition of P-11. | #45 |
+| P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
+| P-11 | With a stubbed operating system reporting a given physical memory, container limit and free memory, and once reporting no memory figure, the default budget follows P-11. | `f1-07-planner-v2` |
+| P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |
+| G-21 | Property test on recorded streams: in every phase, the last two `running` events before the final one differ in `done`; a writing or checking phase emits `running` events with its own unit. | `f5-01-python-core`, `f1-08-cli-planner` |
 | G-10 | A fake clock drives 1,000 updates in one second; the renderer emits at most 4 redraws, and one when a second passes with no update. | #98 |
 | G-18, G-19, C-6 | A callback that raises on its third call: the exception propagates, a `stopped` event with reason `exception` precedes it, and the conditions of C-2 and C-3 hold. `signal.getsignal` returns the same handlers before, during and after a long call. `_thread.interrupt_main()` during a call yields the stop block and a plain `KeyboardInterrupt`, after which the graph object still answers a query. Every event's `job` is the first 16 digits of the fingerprint the manifest records, the same in every event of the run and in a second run of the same job. | #81 |
 | R-1 – R-3, R-7, R-8, C-1 – C-3 | **Interruption tests.** For `ingest` (#40) and for `map` (#98, with #39 for the cached results), at each phase: send SIGINT at a random moment inside the phase; assert exit status 130, the stop block (compared with numbers masked), `everygraph verify` on any `.eg` present, and that the directory listing and the graph file's table of contents equal what the block named — for `map`, every section the file had before is unchanged and the finished phases are committed. Run the same command again with a different `--threads`; assert the `kept` lines and that the output of a deterministic run equals, byte for byte, the output of an uninterrupted one. Run it again under a smaller `--memory` than a kept layout needs; assert the R-7 line and that the phase runs again. | #40, #98 |
@@ -2345,17 +2442,21 @@ Choices this document had to make because the previews were silent or disagreed,
 the places where it departs from their wording. Each is one behaviour, with one line of
 reasoning. This list is part of `design/DECISIONS.md` by reference (the row "Choices
 made while writing the two M0 specifications"); none changes an answer recorded there,
-and items 14 – 17 follow rows that settle a question this document had raised.
+and items 14 – 17 follow rows that settle a question this document had raised. Items
+2, 6, 14, 22 and 29 – 32 follow the review of 2026-12 (REPORT § 6.7, § 6.8), which
+changes the approved "half of free RAM" and the printed time estimates; the row for
+that change in `design/DECISIONS.md` is `f1-07-planner-v2`'s.
 
 1. **Stopping and running again behaves the same everywhere: finished phases are kept,
    the interrupted phase starts again.** `notebook.html` said "run the cell again to
    start over" while the command line resumed per phase. A single-phase operation does
    begin again, and says so with the same block. *One rule is easier to trust than two,
    and the notebook is where long jobs get interrupted most.*
-2. **The default budget is printed as `(default: half of free RAM)`.** `terminal.html`
-   was typeset with "a fifth of free RAM, at least 2 GB" before the owner's answer (half
-   of free RAM, `cli.md` Choice 4). The example machine now shows 16 GB free so the
-   approved figure of 8.0 GB stays true. *The decision wins over the mockup.*
+2. **The default budget is printed as `(default)`.** `terminal.html` was typeset with
+   "a fifth of free RAM, at least 2 GB", and `cli.md` Choice 4 approved half of free
+   RAM. The review of 2026-12 replaced the rule with a share of the memory the process
+   may use (P-11), whose value the matrix sets; the label names the origin, not the
+   rule, so it stays true when the share changes. *The decision wins over the mockup.*
 3. **The summary shown before the run never contains a count that needs the whole
    file.** The previews print `4,201 self-loops dropped` before reading and, in `api.md`,
    `212,418,907 distinct (estimated)`. The first becomes `self-loops dropped` in the
@@ -2374,7 +2475,8 @@ and items 14 – 17 follow rows that settle a question this document had raised.
 6. **`map` and the single-phase algorithms print the four-line plan block when they are
    long; reading a file always prints its summary.** `cli.md` shows `everygraph map`
    going straight to its phases, but the decision is that long operations print their
-   plan. `T_PLAN` = 5 s is a placeholder. *The rule has no exception to remember, and
+   plan. "Long" is counted work, `B_PLAN` = 1 GB read, a placeholder; it was a
+   predicted time, `T_PLAN` = 5 s, until P-19. *The rule has no exception to remember, and
    `choices.md` A4 needs the summary line to say when a direction was guessed.*
 7. **Standard output is for results, standard error for everything else** (§ 2.1), and
    `--json` puts exactly one document on standard output in every outcome: result,
@@ -2405,7 +2507,7 @@ and items 14 – 17 follow rows that settle a question this document had raised.
 14. **Scratch goes beside the output, not in `/tmp`** (`design/DECISIONS.md`, "Where
     scratch goes"). Departs from `cli.md` and `terminal.html`, which show `61 GB scratch
     in /tmp` and `/tmp/everygraph-7c1e`: the directory is `.everygraph-7c1e` beside the
-    output, and the `estimate` line names the scratch root only when it is not the
+    output, and the `needs` line names the scratch root only when it is not the
     default (`61 GB scratch`, the form `api.md` already printed). A memory-backed
     scratch root counts against the budget (P-18). *`/tmp` is memory on many systems,
     and the output's file system is where the final rename is atomic.*
@@ -2454,9 +2556,9 @@ and items 14 – 17 follow rows that settle a question this document had raised.
     machine's memory says so and offers no `--memory`. The previews were silent. *A
     budget is a promise the engine keeps, so it must not accept one it cannot.*
 22. **What the plan's numbers mean.** `regime.ratio` is the working data over the budget
-    (P-6); `[low, high]` is an interval with a target coverage of 90 % on an idle
-    machine (P-7, *placeholder*), not a guarantee; the relative error is defined when
-    the actual is 0 (P-9). The previews printed the figures without saying. *A number
+    (P-6); `[low, high]` of peak memory is a bound the ledger enforces, and of a
+    sampled quantity the range the sample allows (P-7); the relative error is defined
+    when the actual is 0 (P-9). The previews printed the figures without saying. *A number
     that a test or a user will compare against must have a definition.*
 23. **`job` names the work, not the run** (G-19): it is the fingerprint's first 16
     digits, so a continued run has the same `job` as the one that stopped. *It lets a
@@ -2492,6 +2594,23 @@ and items 14 – 17 follow rows that settle a question this document had raised.
     weights and times are in the summed edge — so they are not called dropped; and
     every row read is accounted for on the screen, as the report's identity says.*
 
+29. **No predicted time anywhere before a run** (P-19). Departs from `cli.md`,
+    `api.md`, `terminal.html` and `notebook.html`, whose plans printed `estimate  3 min
+    40 s · …` and `estimate about 2 min`: the plan block's fourth line is `needs` with
+    memory, scratch and output only, and the `explain` step table ends with `reads`.
+    *The review of 2026-12 found the time model off by up to 7.8× out of sample and a
+    guessed storage kind that moved one estimate 23×; production planners estimate
+    memory and adapt from measured rates instead (REPORT § 6.7, § 6.8).*
+30. **The `machine` line names no storage kind** (`NVMe` in the previews). The kind
+    was guessed from the device name, wrongly on the GitHub runners; the read rate is
+    measured in the first pass instead (P-2, P-20). *A label that can be wrong on the
+    user's machine should not be printed.*
+31. **The plan names its holders, its read mode and its resident share**, and after a
+    run `explain` shows what was measured (P-20; § 3.2). The previews had no place for
+    them. *`explain` must say why, and these are the choices the planner now makes.*
+32. **Every phase reports progress to its end** (G-21). The previews were silent. *A
+    bar that sits full while the file is written reads as a hang (r12 T20).*
+
 ## 10. Open points and obligations for other issues
 
 **Obligations.** This contract's duties for other issues (§ 8, and C-1, C-2 and C-3 for
@@ -2502,6 +2621,7 @@ the tile builder, #69) are written in those issues' files under `plan/issues/`.
 | Point | Where it shows | Suggested owner |
 |---|---|---|
 | `terminal.html` still describes seven colour instructions and keeps blue "until that is decided"; `SPEC.md` has decided. It also still shows "a fifth of free RAM", "groups", `--precision low`, `/tmp/everygraph-7c1e`, `rm -r`, and a `map` result line without its time (§ 9, items 2, 14 – 18). | `design/preview/style/terminal.html` | `m8-16-previews-follow-contract` |
+| The previews still print predicted times (`estimate  3 min 40 s`, `about 2 min`), `NVMe` on the `machine` line and `half of free RAM` (§ 9, items 2, 29, 30). | `design/preview/` | `m8-16-previews-follow-contract`, with a `design/DECISIONS.md` row from `f1-07-planner-v2` |
 | `notebook.html` uses `budget=10_000` for `khop` (now `limit=`), "start over" on interruption, bullets in the exception text, "cut short" for display, "groups" in the step table and `precision="low"` in the error card. | `design/preview/style/notebook.html` | `m8-16-previews-follow-contract`, #76 |
 | The text reader of #32 can skip invalid rows and count them (`OnInvalid::Skip`), but no public option exposes it, and the option has no approved name. If it is added (`--skip-invalid` is the obvious one), it becomes a third way forward in the invalid-input error and a `dropped:` kind in the result block. | § 6.1 | a preview, then #81 and #247 |
 | A phase that lasts hours prints nothing in a job log until it ends (the approved piped form has no heartbeat). | § 4.5 | #247 |
