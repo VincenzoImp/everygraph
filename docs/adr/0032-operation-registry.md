@@ -46,6 +46,12 @@ A registry entry holds:
   on them for convergence kernels; the access pattern of each pass; bytes touched per
   entry. These are formulas over the graph statistics, never machine constants. The
   planner reads them (ADR 0031);
+- **the kind of each holder's bound:** *exact* (the bytes are known before the run, as
+  for PageRank's state), *upper* (a bound the run stays under, as for WCC: 12.54 GiB
+  estimated, 8.53 used at 2^29 nodes, r8 E1), or *spillable* (a smallest working size,
+  more when the budget allows, the rest written to scratch, as Leiden's quotient
+  aggregation and SCC's pairs). Neo4j GDS returns a range for the same reason; DuckDB
+  and Velox spill;
 - **run:** the call into the kernel.
 
 **Stability tiers.** An operation lands as `experimental` and becomes `stable` by the
@@ -55,6 +61,14 @@ comparison with the best known implementation.
 
 **Convergence kernels** declare a maximum number of passes; the executor reports the
 real count.
+
+**Derived representations are entries too.** The in-lists, the undirected projection,
+the oriented lists that triangle counting reads, quotient graphs, the raw tier and the
+flat index are built by registry entries of their own, with counted work and a bound
+kind like any operation. An operation's capability sheet names the representations it
+needs; the planner adds their builders to the plan, under the budget, and `explain`
+shows them. A built representation is kept as LAGraph keeps cached properties of a
+matrix and Neo4j GDS keeps a projection, and is reused by later calls while it fits.
 
 **The test of the design:** port PageRank and Leiden. Each needs no code for its
 operation outside its kernel module and its registry entry, and the CLI and Python list
@@ -93,9 +107,9 @@ once per call, not per entry).
 - An operation cannot be expressed as an entry without per-operation code in an
   interface (an interactive command, a streaming result): the registry gains the
   missing field, or that operation keeps its own front end, by an amendment.
-- Counted-work formulas cannot bound the memory of an operation from the statistics
-  (some data-dependent intermediate): that entry declares a bound measured at run time
-  and the planner reserves at pass boundaries.
+- A spillable holder cannot name a smallest working size from the statistics: that
+  entry declares a bound measured at run time and the planner reserves at pass
+  boundaries.
 
 ## Closed by
 

@@ -32,3 +32,5 @@ Not in this issue: removing the 2^27-node refusals and caps (`run.rs` l. 356–3
 - [ ] An interleaved A/B on union–find components and PageRank, orkut, 16 threads, before and after: the ratio and its interval in the pull request (exploratory). A slowdown is a finding with its cause, not a silent change
 - [ ] A wasm32 test crosses a segment boundary with a small segment size
 - [ ] Tier-2 review (unchecked indexing, atomics, memory accounting)
+
+**Depends on** {{#f0-01-sources}}

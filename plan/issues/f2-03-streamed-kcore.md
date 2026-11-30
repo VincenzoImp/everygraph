@@ -15,14 +15,14 @@ labels: type:feature, area:algorithms, P1, risk:medium, size:M, lab-evidence
 **Design.** Follow the paper's algorithm on the streamed source. First count, then build:
 1. A lab arm counts passes and bytes read on orkut, twitter-sym and one graph of another family from the matrix ({{#m1-10-graph-families}}): full scans against on-demand reads of active lists; Jacobi against in-place updates within fixed node blocks (in-place is allowed: the fixpoint is unique). Load-independent counts only.
 2. The product kernel takes the variant with fewer bytes. Its registry entry declares 8 B per node and a pass bound from the counts.
-3. **Guard.** The planner plans streamed k-core only within that pass bound or a known level hint ({{#f1-05-graph-stats}}); when the peeling rounds pass the bound, the run continues in memory if it fits, else refuses with the smallest in-memory budget ({{#f1-07-planner-v2}}, step 3).
+3. **Reads.** Each round reads the active lists, sparse by offsets or dense by a scan, whichever reads fewer bytes ({{#f2-15-frontier-out-of-core}}); the peeling uses the bucketing primitive ({{#f0-05-frontier-primitive}}). The pass bound stays as a safety net (from a stored level hint, {{#f2-16-result-hints}}, else the entry's bound): past it the run continues in memory if it fits, else refuses with the smallest in-memory budget ({{#f1-07-planner-v2}}).
 4. On a directed graph it reads the undirected projection stream ({{#f2-02-directed-streams}}).
 
 **Acceptance criteria**
 - [ ] Pass and byte counts of the lab arm recorded in its README, with the variant chosen and why.
 - [ ] Core numbers identical to the in-memory peel on the oracle corpus and on orkut and twitter-sym (hash), at 1 and 16 threads and two budgets.
 - [ ] The planner chooses the streamed kernel when the edges do not fit, and the refusal names the smallest budget below its O(n) state.
-- [ ] Road-graph case: on roadNet-CA (a test) and europe-osm (the matrix) with a budget below the data part and no level hint, the streamed run stops at its pass bound and continues in memory or refuses with the smallest in-memory budget; core numbers equal the in-memory peel.
+- [ ] Road-graph case: on roadNet-CA (a test) and europe-osm (the matrix) with a budget below the data part and no level hint, the streamed run completes with active-list reads and gives the in-memory core numbers; bytes read recorded against full scans. With a forced low pass bound it continues in memory or refuses with the smallest in-memory budget.
 - [ ] A recorded comparison with the in-memory peel and with the best known in-memory k-core (Parallel-KCore, from {{#m3-12-perf-tracking}}) on the same graph and threads, labelled as out of core against in RAM.
 
-**Depends on** {{#f2-01-read-mode-residency}}, {{#f2-02-directed-streams}}
+**Depends on** {{#f2-15-frontier-out-of-core}}, {{#f2-02-directed-streams}}

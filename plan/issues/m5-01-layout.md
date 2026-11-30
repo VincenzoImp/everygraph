@@ -15,7 +15,7 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
 **Design.** Production practice: bounded tile builders keep each stage as a stored, resumable artifact (planetiler, tippecanoe; r4 § 1.4).
 - Input: the map tree and its sibling graph (`docs/spec/eg-communities.md` § 6). Upper levels are laid out from the hierarchy's quotient graphs, never from the full adjacency.
 - Read in hierarchy order: sort members per parent once (an external sort with runs sized from the budget), then every depth is one sequential pass. Inside finest communities above a size threshold, place nodes along a space-filling curve of their sub-order (Muelder–Ma 2008) instead of a force solve; the threshold comes from an A/B on lj (edge ratio inside giant communities, curve against force) and is accepted only where flat across the validation matrix.
-- Hot set by budget (r4 § 1.3): positions (about 0.5 GB f32 on Friendster) and region discs stay resident; the largest communities' adjacency stays resident with the budget left (the resident share of the source, {{#f2-01-read-mode-residency}}); the rest is streamed. The fraction follows the budget, never a switch.
+- Hot set by budget (r4 § 1.3): positions (about 0.5 GB f32 on Friendster) and region discs stay resident; the largest communities' adjacency stays resident with the budget left, as a holder of the layout itself; the rest is read through the sealed source in the read mode the plan gives ({{#f1-04-source-seal}}). The fraction follows the budget, never a switch. The layout needs the read modes only, not the stream's resident share.
 - Parallel by subtree; deterministic by construction: fixed iteration order, no thread-dependent float merges, angles and jitter through `everygraph_core::math` and `everygraph_core::rng`, so native and wasm32 give the same bytes.
 - Leaf placement: a few force iterations for small communities, deterministic neighbour-guided packing for large ones; the labelled subdivisions of {{#m4-11-labelled-binning}} are drawn as given, never invented.
 - Arm: disc packing with compaction (m1-07's unrun candidate), kept only if ADR 0017's measures improve.
@@ -28,6 +28,6 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
 - [ ] Friendster under a budget below the lab's need, cold, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: completes; time, peak and bytes read recorded against the lab's 405.1 s and 733 GB. Below the smallest feasible budget the build is refused with that budget named.
 - [ ] Thread scaling from 1 to 16 threads recorded on orkut (interleaved).
 
-**Depends on** {{#m4-07-map-hierarchy}}, {{#m4-11-labelled-binning}}, {{#f2-01-read-mode-residency}}, {{#f4-03-egmap-code-to-spec}}
+**Depends on** {{#m4-07-map-hierarchy}}, {{#m4-11-labelled-binning}}, {{#f1-04-source-seal}}, {{#f4-03-egmap-code-to-spec}}
 
 **Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Bubbles (nested discs) are the approved default map style; "cells" stays a possible second view and is not required for 0.1 (`design/preview/style/viewer.html`, `data.html` § 4–5).

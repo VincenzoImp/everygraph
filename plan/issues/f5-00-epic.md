@@ -5,13 +5,14 @@ labels: type:epic, area:launch, P0
 ---
 Tracking issue for milestone F5.
 
-**Goal.** Version 0.1 as the owner defined it: a file becomes a graph; kernels and community detection run inside a budget; the map opens in a browser; the command line and the Python package install on Linux, macOS and Windows. F5 packages what F0–F4 built and launches it (`docs/research/review-2026-12/REPORT.md` § 9.1).
+**Goal.** Version 0.1 as the owner defined it: a file becomes a graph; kernels and community detection run inside a budget; the map opens in a browser; the command line and the Python package install on Linux, macOS and Windows. F5 packages what F0–F4 built and launches it (`docs/research/review-2026-12/REPORT.md` § 9.1). 0.1 is the first frozen release: the `.eg` and `.egmap` formats and the public names freeze here. Unfrozen pre-releases of the engine, the command line and Python come out after F2 ({{#f2-98-pre-release}}).
 
 **The user's whole contract** (owner, 2026-11-30): `eg.read(...)` or `eg.open(...)`, `g.pagerank()`, `g.communities()`, `g.map().show()`; nothing to configure; optional `eg.config(memory=...)` and `g.explain()`. The command line lists the same operations, from the same registry.
 
 **Issues, in order of work**
 - Python: {{#f5-01-python-core}}, {{#m6-03-arrow-interop}}, {{#m6-04-in-memory-constructors}}, {{#m6-05-import-export}}, {{#m6-09-api-gaps}}, {{#m2-37-columns-by-position}}
-- Packages and the public API: {{#m6-02-wheels}}, {{#f5-02-api-stability}}
+- Packages and the public API: {{#f5-02-api-stability}} (the wheels are built in F2, {{#m6-02-wheels}})
+- The `.eg` freeze: {{#m2-36-format-freeze}} (its decisions were taken in F1)
 - Command line: {{#m8-12-cli-rest}} (`map`, `open`, `doctor`, stopping, completions)
 - Map out of the engine: {{#f5-03-map-export-gephi}}
 - Documentation (quickstart included): {{#m8-02-docs-site}}, {{#m8-16-previews-follow-contract}}, {{#m8-14-brand-files}}

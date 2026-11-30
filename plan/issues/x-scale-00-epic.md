@@ -7,12 +7,14 @@ Tracking issue for the later thread "Scale".
 
 **Goal.** The owner's target (REPORT § 6.12): graphs of billions of nodes and hundreds of billions of edges on one workstation with 64–128 GB of RAM and 1–2 TB of disk, and good use of larger servers when they exist.
 
+**What the path covers.** PageRank and WCC first: they scan, and their node state is the only thing in memory. Frontier kernels, Leiden, triangles and the map have no route at 10^10 edges and more yet; each gets one only through an issue of its own with a measured design. **Disk binds before RAM:** today's build writes 25–31 B of scratch per edge (about 2.5–3 TB at 10^11 edges, extrapolation from Friendster), and in-lists double the store; so ingest comes right after the segment lift.
+
 **The path, each step an issue**
 | Step | Limit it removes | Issue |
 |---|---|---|
 | segment lift | 2^27 nodes | {{#f1-03-node-array}} (F1) |
+| ingest at 10^11 edges | building the file in bounded memory, and scratch within about 1–2× the output | {{#x-scale-01-ingest-at-scale}} |
 | u32 node ids inside | 2^32 nodes | today's design |
-| ingest at 10^11 edges | building the file in bounded memory and disk | {{#x-scale-01-ingest-at-scale}} |
 | ids beyond 2^32 | more than 4.29 G nodes | {{#m9-07-u64-ids-server-scale}} |
 | node state on disk | node state larger than the budget | {{#rs-04-fully-external-form}} (the form), then {{#x-scale-02-external-node-state}} |
 | many cores, NUMA, several drives | one socket, one drive | {{#m9-13-server-cartography}} |

@@ -15,15 +15,18 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 **Design.** Keep the built suite; change what it runs and how it reports. Production practice: SQLite and DuckDB run their memory-limit tests through the public entry points, not internal objects.
 - Operations come from the registry ({{#f1-01-engine-registry}}) and run through planner v2 and the executor, on the product sources (compressed mapped, streamed buffered, streamed direct, with a resident share; raw; view).
 - The search is repeatable: its randomness comes only from the seed; wall time and thread interleaving do not steer it; a nightly finding is written as a recipe in `everygraph_memtest::graphs` and opens an issue.
-- Scopes run at `MemoryMax = budget` with no slack, once the headroom rule of {{#m2-19-allocator-policy}} is in.
+- Scopes run at `MemoryMax = budget` with no slack, once the reserve rule of {{#m2-19-allocator-policy}} is in. That is the Linux guarantee of promise 2 (ADR 0031).
+- On the macOS and Windows runners no limit can be enforced: the same operations run and the suite records the process's peak (resident on macOS, commit charge on Windows) beside the ledger's; a peak above the budget by more than the reserve opens an issue.
+- Several graphs and concurrent calls in one process share the one ledger of {{#m2-19-allocator-policy}}: one case of the suite runs two operations at once in one process under one budget.
 
 **Acceptance criteria**
-- [ ] Every registry operation runs in the suite through the planner on every source it supports, including the streamed direct source and the resident share of {{#f2-01-read-mode-residency}}.
+- [ ] Every registry operation runs in the suite through the planner on every source it supports, including the streamed direct source, the resident share of {{#f2-01-read-mode-residency}} and the active-list reads of {{#f2-15-frontier-out-of-core}}.
 - [ ] The same commit and seed give the same search outcome on two runs (a test runs the CI search twice).
 - [ ] Each nightly finding is replayed by CI from its recipe at three sizes.
 - [ ] For each operation and graph of the corpus, the smallest budget named by a refusal runs to completion (a test).
 - [ ] Memory estimates are monotone in the budget for every operation, on the corpus and on the statistics of the matrix graphs (an estimate-only test, no timing).
 - [ ] The cgroup monitor of {{#m2-19-allocator-policy}} runs in every scope; the tracer's Leiden case that thrashed under 16 GiB is a case of the matrix.
+- [ ] The macOS and Windows jobs record process peaks beside ledger peaks for every operation; two concurrent operations in one process stay within one budget (Linux, under `MemoryMax`).
 - [ ] Tier-2 real graphs run in the nightly matrix (fetched by the job, or a datasets cache).
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#m2-19-allocator-policy}}, {{#f2-01-read-mode-residency}}

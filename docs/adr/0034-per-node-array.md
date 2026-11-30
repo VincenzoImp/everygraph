@@ -26,10 +26,12 @@ five.** It has, from its first version:
 
 - **the segment rule of ADR 0002:** one segment as large as needed on 64-bit native
   targets; segments of at most 1 GiB on wasm32;
-- **placement:** first touch by default; interleaved, or replicated when read-only, on a
-  machine with several memory nodes (r8 § 4, from papers; not testable on this host);
-  huge pages asked for and allocated first. The ledger counts the rounding to the page
-  size;
+- **placement:** first touch, which is right on one memory node. A place for a
+  placement setting exists in the type; interleaved or replicated read-only placement
+  and huge pages are added by `m9-13-server-cartography` on many-core and NUMA
+  machines, where they can be measured (r8 § 4, from papers; not
+  testable on this host). The ledger counts the rounding to the page size of whatever
+  pages the array gets;
 - **a u64-capable index**, while node ids stay u32 inside kernels until #114 (ADR 0003);
 - **fallible allocation**, sized once from the registry's counted work (ADR 0032), so a
   per-node array never grows by doubling.
@@ -54,9 +56,10 @@ eager commit on Windows; wasm32 with the new type.
 
 ## Consequences
 
-- `f1-03-node-array` builds the type, moves every per-node container to it, and fixes
-  D-01 and D-03 (it takes #169's measurement and #261's segmented quotient). The F0
-  rework deletes the four other types.
+- `f1-03-node-array` builds the type with first-touch placement, moves every per-node
+  container to it, and fixes D-01 and D-03 (it takes #169's measurement and #261's
+  segmented quotient). The F0 rework deletes the four other types.
+  `m9-13-server-cartography` adds interleaved and replicated placement and huge pages.
 - The planner's feasibility check uses the type's exact bytes, page rounding included.
 - Placement is chosen from what the operating system states (memory nodes, page sizes),
   never from a probe of rates (ADR 0031).
@@ -71,5 +74,6 @@ eager commit on Windows; wasm32 with the new type.
 
 ## Closed by
 
-#114 (u64 ids inside); `f1-03-node-array` (the type and the segment lift); #22 (memory
-bandwidth and placement, on rented machines when the owner pays).
+#114 (u64 ids inside); `f1-03-node-array` (the type and the segment lift);
+`m9-13-server-cartography` (placement and huge pages, on rented machines when the owner
+pays); #22 (memory bandwidth).

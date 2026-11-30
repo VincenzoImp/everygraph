@@ -14,12 +14,12 @@ labels: type:feature, area:engine, P0, risk:low, size:S, lab-evidence
   - Directed out-lists: one pass wins (r2 C17 on twitter-2010; G1 § 4 on sk-2005: 0.51× of sampled with direct reads, 0.62× in RAM).
   - Symmetric lists with no giant component: one pass wins everywhere (forest26: 0.50–0.57×).
   - Symmetric lists with a giant component: sampling wins on twitter-sym (2.1×, C17) and is a near tie on sk-2005 (one pass 0.94×).
-- After planner v2 the time model is gone; counted passes feed feasibility, the resident-share decision ({{#f2-01-read-mode-residency}}), the pass bound of frontier kernels ({{#f1-07-planner-v2}}) and `explain`.
+- After planner v2 the time model is gone; counted passes feed feasibility, the resident-share decision ({{#f2-14-planner-adaptation}}), the bytes of frontier kernels and their safety-net pass bound ({{#f2-15-frontier-out-of-core}}, {{#f1-07-planner-v2}}) and `explain`.
 
 **Design.** The counted work lives in each registry entry ({{#f1-01-engine-registry}}) as formulas over the graph statistics ({{#f1-05-graph-stats}}). Convergence kernels give a maximum; the executor reports the real count (REPORT § 6.3).
 - PageRank: iterations + 1.
-- Components: **one pass by default.** The sampled form only on symmetric lists whose largest component is the giant, as the largest component share of {{#f1-05-graph-stats}} states (from a stored result); when the share is unknown, one pass. The cut-off is one named constant in the entry, set from the matrix with its evidence. Counted passes: 1 for one pass; at most 2 for the sampled form.
-- k-core and BFS streamed: one pass per level or peeling round. The entry declares passes from the level hint ({{#f1-05-graph-stats}}) when known; else it declares a pass bound, and the planner and executor apply the guard of {{#f1-07-planner-v2}} (stop streaming at the bound: in memory if it fits, else refuse with the smallest in-memory budget).
+- Components: **one pass by default.** The sampled form only on symmetric lists whose largest component is the giant, as the largest component share of {{#f2-16-result-hints}} states (from a stored result); when the share is unknown, one pass. The cut-off is one named constant in the entry, set from the matrix with its evidence. Counted passes: 1 for one pass; at most 2 for the sampled form.
+- k-core, BFS and SSSP streamed: per level, the bytes of the active lists or of one scan, whichever is fewer ({{#f2-15-frontier-out-of-core}}). The entry declares an upper bound on bytes from the level hint ({{#f2-16-result-hints}}) when known, and a safety-net pass bound otherwise (stop streaming at the bound: in memory if it fits, else refuse with the smallest in-memory budget; {{#f1-07-planner-v2}}).
 
 **Acceptance criteria**
 - [ ] For every streamed kernel, a test on generated graphs compares the bytes read (counted by the source) with the entry's counted passes × data bytes; equal, or within a bound the entry states.
@@ -28,4 +28,4 @@ labels: type:feature, area:engine, P0, risk:low, size:S, lab-evidence
 - [ ] Road-graph case: on roadNet-CA, streamed k-core and BFS with no level hint declare a pass bound, not 1; with a level hint from a stored result their counted passes follow it (a test).
 - [ ] `explain` shows the counted passes and, after the run, the real count.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-05-graph-stats}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-05-graph-stats}}, {{#f2-16-result-hints}}

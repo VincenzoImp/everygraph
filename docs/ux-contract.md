@@ -387,11 +387,14 @@ Rules for the lines:
 
 - **P-10** The summary states rules and estimates, never a count that needs the whole
   file (N-1). Exact counts of what was dropped appear in the result block (§ 4.4).
-- **P-11** The default memory budget is a share of the memory the process may use (the
-  cgroup or job limit if set, else physical memory) minus the headroom, as DuckDB's
-  default memory limit is a share of RAM. The share is a *placeholder* that
-  `f1-07-planner-v2` sets, accepted only if no cell of the validation matrix runs out
-  of memory at the default. A default above what is free now is treated as P-17 says.
+- **P-11** The default memory budget is the smaller of a share of the memory the
+  process may use (the cgroup or job limit if set, else physical memory) and the memory
+  available when the run starts, minus a reserve for memory outside the engine's
+  ledger; on Windows it is also at most the commit charge available. The budget is the
+  process's: every graph and every call of the process share it. The share is a
+  *placeholder* that `f1-07-planner-v2` sets, accepted only if no cell of the
+  validation matrix runs out of memory at the default. So a default is never above what
+  is free now (P-17 concerns a budget the user gives).
   Linux, macOS and Windows report these figures; on a platform that reports none, the
   default is the smallest budget that fits, and the plan says why. The `budget` line always says where the figure came
   from. This is the one setting a user may give; nothing else needs configuring.
@@ -2415,7 +2418,7 @@ on an idle machine (`CLAUDE.md` § 3).
 | P-6 – P-8, P-10 – P-12 | Golden transcripts of the plan for: ingest of a Parquet file, of a text file (sampled row count), an operation on a graph, an `explain`, a plan with a kept phase. A unit test: the printed ratio is `working_bytes / budget.memory_bytes` rounded to one decimal. | #40, #45 |
 | § 3.6, P-13 – P-15, M-5, G-15 – G-17 | **Schemas.** The plan, error, event, stop and file schemas, and the result schema of `docs/api-sketch.md` § 5.3, are kept as files beside the tests, identical to the ones in the two documents. Every plan, error, event, stop, file and result document produced in the test suite is validated against them, closed as they are; the examples in the two documents are validated by `docs/tools/check_schemas.py`. Every error class the code can raise or the command can report is in the enumeration of the error schema. A sequence check on recorded streams: `plan` first, exactly one final event, one final `phase` event per phase. A test that no refusal for `communities` offers anything but `--memory` or a phrase. | #45, #81, #98 |
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
-| P-11 | With a stubbed operating system reporting a given physical memory, container limit and free memory, and once reporting no memory figure, the default budget follows P-11. | `f1-07-planner-v2` |
+| P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |
@@ -2457,8 +2460,9 @@ records that change in its row of 2026-11-30.
    and the notebook is where long jobs get interrupted most.*
 2. **The default budget is printed as `(default)`.** `terminal.html` was typeset with
    "a fifth of free RAM, at least 2 GB", and `cli.md` Choice 4 approved half of free
-   RAM. The review of 2026-12 replaced the rule with a share of the memory the process
-   may use (P-11), whose value the matrix sets; the label names the origin, not the
+   RAM. The review of 2026-12 replaced the rule with the smaller of a share of the memory
+   the process may use and what is available at run start (P-11), whose share the matrix
+   sets; the label names the origin, not the
    rule, so it stays true when the share changes. *The decision wins over the mockup.*
 3. **The summary shown before the run never contains a count that needs the whole
    file.** The previews print `4,201 self-loops dropped` before reading and, in `api.md`,

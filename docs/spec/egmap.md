@@ -752,3 +752,7 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
   owner's decision on the colour rule (REPORT § 10, item 5).
 - **The encoding of `adjacency.targets`** (a gap code in map order, or plain u32): by the
   tile builder's measurement (#69).
+- **What `source.graph` names** (§ 2.2): the graph identity of `eg-container.md` § 6. That
+  identity is a hash of the graph's encoded sections today; whether it becomes a digest
+  of the logical graph, kept across re-encodes, is open there ("Open before the 1.0
+  freeze", § 10). `source.graph` follows that decision.

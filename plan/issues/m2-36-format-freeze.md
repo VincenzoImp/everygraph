@@ -1,9 +1,9 @@
 ---
 title: Freeze the .eg format for 0.1: every byte-level decision taken, a compatibility corpus in CI
-milestone: F1 · Foundations
+milestone: F5 · Packages and v0.1 launch
 labels: type:spec, area:format, P0, risk:medium, size:M
 ---
-**Goal.** Release 0.1 promises that the files it writes stay readable. Before that promise, every open decision about `.eg` bytes is taken and written into `docs/spec/`, each specification states the version it freezes, and a corpus of files written by the release candidate is opened by every later reader in CI.
+**Goal.** Release 0.1 promises that the files it writes stay readable. The freeze is the act that makes that promise: every `.eg` byte decision, taken in F1, is checked as written into `docs/spec/`, each specification states the version it freezes, and a corpus of files written by the release candidate is opened by every later reader in CI. The act is in F5, once the product ingest that writes the format is measured ({{#f2-06-ingest-product}}) and the release candidate exists; the decisions stay in F1.
 
 **Context**
 - After the freeze, a change to `.eg` bytes costs a format version and a reader for the old one (`docs/spec/eg-container.md` § 10).
@@ -11,6 +11,7 @@ labels: type:spec, area:format, P0, risk:medium, size:M
   - chunked hub records ({{#m1-17-chunked-hub-records}});
   - the dictionary key type of signed integers ({{#m2-33-signed-integer-ids}});
   - the graph statistics section ({{#f1-05-graph-stats}});
+  - the graph identity as a logical digest computed at build, with column digests carried by lineage inputs, and the stored form of results (Arrow columns with a descriptor and a null rule, or EGRES) ({{#f1-15-eg-identity-and-results}});
   - the result model and its stored key, with u64-capable result id columns ({{#f1-02-result-model}}); the run's facts, with the plan and its adaptations, stored beside the key (same issue);
   - the identity of a file as a chain over batches (R1), stable edge ids across merges (R3), no id reuse (R4), results that name their inputs (R8): text decisions of the review (r9, `docs/research/review-2026-12/r9-dynamic/synthesis.md`), written into `docs/spec/eg-container.md` with the review; the code comes with segments ({{#m9-04-temporal-segments}});
   - the index layout of large graphs: {{#m2-32-large-sections}} builds the index in pieces in bounded memory and writes today's layout, so the freeze records that layout as it is.
@@ -21,9 +22,10 @@ labels: type:spec, area:format, P0, risk:medium, size:M
 
 **Acceptance criteria**
 - [ ] Each decision above is written into `docs/spec/`, with the issue or ADR that took it
+- [ ] Files written by the pre-release ({{#f2-98-pre-release}}) are refused by the frozen reader with the message that pre-release decided (a test)
 - [ ] Each `.eg` specification states "frozen" with its version and the fields reserved for minor versions
 - [ ] The corpus is committed; CI opens every file with `verify --deep` on every reader build, including wasm32
 - [ ] No open issue proposes a change to the bytes that 0.1 writes (`rg` over `plan/issues` for the specifications' names, each hit answered in the pull request)
 - [ ] {{#m8-08-release}} depends on this issue
 
-**Depends on** {{#m1-17-chunked-hub-records}}, {{#m2-33-signed-integer-ids}}, {{#f1-05-graph-stats}}, {{#f1-02-result-model}}
+**Depends on** {{#m1-17-chunked-hub-records}}, {{#m2-33-signed-integer-ids}}, {{#f1-05-graph-stats}}, {{#f1-02-result-model}}, {{#f1-15-eg-identity-and-results}}, {{#f2-06-ingest-product}}, {{#f2-98-pre-release}}

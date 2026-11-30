@@ -1,6 +1,6 @@
 ---
 title: Wheels: two stable-ABI wheels per platform on free runners
-milestone: F5 · Packages and v0.1 launch
+milestone: F2 · Engine on every machine
 labels: type:infra, area:python, P0, risk:low, size:M, lab-evidence
 ---
 **Goal.** `pip install everygraph` works on Linux, macOS and Windows, for every CPython from 3.10, GIL and free-threaded, with the CLI binary and the viewer assets inside the wheel.
@@ -18,7 +18,8 @@ labels: type:infra, area:python, P0, risk:low, size:M, lab-evidence
 - Runtime CPU-feature dispatch (AVX2, AVX-512, NEON) instead of `target-cpu=native`.
 - The `everygraph` CLI binary is in the wheel's scripts; the viewer assets are in the wheel once {{#m5-09-static-export}} lands.
 - An sdist that builds with a stock Rust toolchain. A conda-forge recipe after 0.1.
-- Publishing by trusted publishing. The first upload to PyPI is announced in `docs/STATE.md` and done in a later session (CLAUDE.md § 8); creating the PyPI project and its trusted publisher needs the owner's login.
+- Publishing by trusted publishing. The first upload to PyPI is the pre-release ({{#f2-98-pre-release}}): announced in `docs/STATE.md` and done in a later session (CLAUDE.md § 8); creating the PyPI project and its trusted publisher needs the owner's login.
+- The wheels are built in F2, for the pre-release, from the package as {{#f1-14-python-from-registry}} leaves it; the 0.1 Python core ({{#f5-01-python-core}}) and the viewer assets join the same wheels when they land.
 
 **Acceptance criteria**
 - [ ] CI builds both wheels for every platform above on free runners.
@@ -28,6 +29,6 @@ labels: type:infra, area:python, P0, risk:low, size:M, lab-evidence
 - [ ] The PR records each wheel's size beside the peers' sizes in r12 § 2.9 (rustworkx, igraph, NetworKit, DuckDB, Polars). No size bar.
 - [ ] A publishing workflow uploads to TestPyPI on a tag; the PyPI step exists and is off until the release.
 
-**Depends on** {{#f5-01-python-core}}
+**Depends on** {{#f1-14-python-from-registry}}
 
 **Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Platforms: `design/preview/choices.md` D6. Packaging: ADR 0019 as amended for two stable-ABI wheels.

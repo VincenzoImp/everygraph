@@ -12,12 +12,12 @@ labels: type:feature, area:python, P0, risk:medium, size:M
   - No cancellation from another thread: Python can stop a call only through a progress function that raises (r12 T10). DuckDB has `con.interrupt()`.
   - `eg.Graph("x.eg")` fails with a `TypeError` about internal keyword arguments (`crates/everygraph-py/python/everygraph/_graph.py:287-294`). Users try a constructor first (r12 § 2.1, `ellis-2007-factory`).
   - Agents and people guess names from other libraries and give up early (r12 T14, `orlanski-2026-librarydesign`): an unknown name needs a "did you mean".
-- The budget: planner v2 ({{#f1-07-planner-v2}}, REPORT § 6.8) sets the default as a share of the memory the process may use (the cgroup or job limit if set, else physical memory) minus the headroom. No probe, no seconds.
+- The budget: planner v2 ({{#f1-07-planner-v2}}, ADR 0031) sets the default as the smaller of a share of the memory the process may use and the memory available at run start, minus a reserve (on Windows, at most the commit charge available). One ledger serves the whole process ({{#m2-19-allocator-policy}}): every graph object and every concurrent call reserve from it. Promise 2 bounds the engine's memory, not the Python session's own objects. No probe, no seconds.
 
 **Design**
 - Production practice: Polars has one process-wide budget (`pl.Config.set_memory_budget`); DuckDB has `SET memory_limit` and `con.interrupt()`.
 - The generic native entry of {{#f1-14-python-from-registry}} gains a `cancel` argument; every generated method takes `cancel=`.
-- `eg.config(memory=..., threads=..., temp_dir=...)` sets process-wide defaults. A per-call `memory=` still overrides it (`docs/api-sketch.md` § 2.4).
+- `eg.config(memory=..., threads=..., temp_dir=...)` sets process-wide defaults; `memory` is the budget of the process's one ledger, shared by every graph and call. A per-call `memory=` limits that call inside it (`docs/api-sketch.md` § 2.4). A call refused because other calls hold the memory says how much they hold. No process-wide allocator option is set by the module ({{#m2-19-allocator-policy}}).
 - `g.explain(op, **params)` returns and prints the plan of planner v2: holders and bytes, the regime, the read mode, the resident share, counted bytes and passes. After a run it adds the measured rates. It never shows predicted seconds.
 - Cancellation: `eg.Cancel()` is a token. A call takes `cancel=token`; `token.cancel()` from any thread stops the call at its next check (`docs/ux-contract.md` C-4) and raises `eg.Cancelled`. Nothing partial is stored. `Ctrl-C` keeps its current path (C-6).
 - `eg.Graph("x.eg")` raises a `TypeError` whose message gives `eg.open("x.eg")` and `eg.read("x.csv")`. The approved API does not change.
@@ -27,7 +27,8 @@ labels: type:feature, area:python, P0, risk:medium, size:M
 
 **Acceptance criteria**
 - [ ] For each 0.1 operation, the Python result and the CLI result on the same file and parameters have the same hash (test over the oracle graphs).
-- [ ] `eg.config(memory=...)` sets the budget of later calls; a per-call `memory=` overrides it; with neither, `explain()` shows the planner's default. A test under `systemd-run --user --scope -p MemoryMax=…` finds the default derived from the cgroup limit.
+- [ ] `eg.config(memory=...)` sets the process budget for later calls on every graph; a per-call `memory=` limits that call inside it; with neither, `explain()` shows the planner's default. A test under `systemd-run --user --scope -p MemoryMax=…` finds the default derived from the cgroup limit.
+- [ ] Two graphs opened in one process and two calls from two threads share one budget: their reservations together never exceed it (a test reads the ledger).
 - [ ] A refusal raises `InsufficientBudget` with the smallest budget; a call with that budget runs (test).
 - [ ] Cancellation test: a thread runs `pagerank` on a graph large enough to take several checks; the main thread cancels; the call raises `eg.Cancelled` within the work bound of C-4; the graph file has no new result.
 - [ ] Tests for the `eg.Graph(...)` message and three "did you mean" cases (method, parameter, column).

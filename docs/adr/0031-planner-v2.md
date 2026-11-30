@@ -1,7 +1,7 @@
 # ADR 0031 — The planner: exact memory, the obvious choice, adaptation from measured rates
 
 - **Status:** accepted, partly validated
-- **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D27 (amends D11 and D13: how the regime and the thread count are chosen)
+- **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D27 (amends D11 and D13: how the regime and the thread count are chosen), and the wording of promise 2 in DESIGN § 2 (what the memory budget bounds, the default budget, the guarantee per platform)
 - **Date:** 2026-11-30
 
 ## Context
@@ -26,51 +26,132 @@ Production systems do not plan this way:
   when they reach it. It does not probe the hardware.
 - **Spark's adaptive query execution** re-plans at stage boundaries from statistics
   measured while the query runs.
-- **Neo4j GDS** estimates the memory of each algorithm exactly (`.estimate`) and refuses a
-  run that does not fit.
+- **Neo4j GDS** estimates the memory of each algorithm (`.estimate`, a range from a
+  lower to an upper bound) and refuses a run that does not fit.
 - **Velox and DataFusion** run operators inside memory pools that refuse or spill.
 - **PostgreSQL's** hand-set cost constants (`random_page_cost`, `seq_page_cost`) are the
   known anti-example: right on one machine, wrong on the next.
 
+**What a memory budget can bound.** "The budget bounds the process" does not hold on
+every platform and in every host (code read; runner probe; the operating systems'
+documentation):
+
+- **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
+  it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
+  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), dirty
+  pages when a direct write falls back to buffered, and the rounding of transparent huge
+  pages.
+- **macOS.** No limit can be set on a process, so the cgroup monitor (#167) has nothing
+  to read. The runner probe compared the engine's own peak with its estimate; that peak
+  does not see memory outside the ledger.
+- **Windows.** The system does not overcommit. An allocation is charged against the
+  commit limit (RAM plus page file) when it is made, and a Rust allocation that cannot
+  fail by type aborts the process when the system refuses it. A budget above the commit
+  charge available can end the run however exact the ledger is.
+- **Embedded in Python.** The host's own allocations are outside the ledger. Today each
+  graph object has its own budget (`crates/everygraph-py/src/graph.rs`, `budget()` per
+  opened graph), so two graphs, or N worker processes, each take a full default share.
+  A `mallopt` call from a library changes the allocator of the whole host process, is
+  unsafe while other threads run, and does nothing on musl, macOS or Windows. Polars
+  ships its allocator inside its extension module instead.
+
+**What the default budget ignored.** A share of physical memory does not see what other
+programs hold when the run starts. In a notebook or a container that is the common case.
+
+**What the read mode ignored** (r11 G1, `docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` § 2, exploratory):
+
+- "Direct when the operation reads the data once" is not supported. Cold, direct gains
+  1.05–1.08× for components on sk-2005 on this NVMe and loses on slower drives (buffered
+  0.97× of direct). Repeated in a session, a one-pass call reads the data once buffered
+  and every time direct: buffered 0.009–0.34× of direct.
+- With a budget below the data bytes S but S within the memory the page cache could
+  hold, the plan streamed at 1.22–1.65× of in RAM while the page cache held every byte
+  anyway: the 1.20× step of r11 E4b.
+- The regret of the resident share is asymmetric. Too little residency costs up to
+  142× of in RAM on a 150 MB/s drive (T(0)/ram, G1 § 2); too much costs only memory the
+  user already granted. With buffered reads a resident share holds the same bytes twice.
+
+**What the pass bound ignored.** Streamed with full scans, a frontier kernel reads the
+data once per level: BFS 3 to more than 708 data parts, k-core 12–195 (G1 § 3). A pass
+bound alone refuses BFS, k-core and SSSP on every graph of high diameter that does not
+fit. Out-of-core graph systems read only the lists of active nodes, and choose sparse
+reads or a dense scan per level by the bytes each reads (FlashGraph, Graphene,
+GridGraph; papers, not production systems).
+
 ## Decision
 
-The planner has three steps, in this order.
+**Promise 2: the engine's memory stays within the budget.**
 
-1. **Feasibility: exact and machine-independent.** Every holder of a run declares its
-   bytes from the registry's counted work (ADR 0032) and the graph statistics stored in
-   the file. If no plan fits the budget, the planner refuses before any work and names
-   the smallest budget that fits.
-2. **The obvious choice.** In memory if it fits the budget; streamed otherwise
-   (ADR 0011). The read mode is chosen per run (ADR 0011): direct when the memory the
-   operating system could give the page cache is smaller than the store's data bytes, or
-   the operation reads the data once; buffered otherwise; buffered on macOS, Windows and
-   file systems that refuse direct I/O. That memory is a query of the operating system,
-   like the default budget. A streamed frontier kernel (BFS, k-core) is planned only
-   within a pass bound: the levels known from a stored result, else the bound of its
-   registry entry. Random access under a budget
-   follows ADR 0029. The thread count is ADR 0013's default.
+- **One ledger per process.** Every graph object, every call and every thread of the
+  process reserves from it, as DuckDB's buffer manager and Velox's root pool serve every
+  query of a process. A call plans against what the ledger has left. When that is less
+  than the smallest budget at which the call runs, the call is refused before any work,
+  and the refusal says how much the other calls hold.
+- **Default budget:** the smaller of a share of the memory the process may use (the
+  cgroup or job-object limit if set, else physical memory) and the memory available
+  when the run starts, minus a reserve for memory outside the ledger (#167). On Windows
+  it is also at most the commit charge available. The share and the reserve are accepted
+  only through the validation matrix (ADR 0030). Linux, macOS and Windows report these
+  figures; reading them is a query of the operating system, not a probe of the hardware.
+  The user may set a budget; nothing else is required.
+- **Allocators.** Large blocks come from the page backend on every platform. The command
+  line owns its process and chooses its allocator at start-up. The Python module sets no
+  process-wide allocator option (`mallopt`); its allocator is chosen inside the
+  extension.
+- **The guarantee, per platform.**
+  - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
+    budget runs without an OOM kill (the no-OOM suite, #53).
+  - *macOS:* measured. The validation matrix records the process's peak resident memory
+    beside the ledger's peak in every cell.
+  - *Windows:* measured, and safe from a refused commit because the budget is clamped to
+    the commit charge available. The matrix records the peak commit charge beside the
+    ledger's peak.
+  - *Embedded* (Python, a Rust host program): the engine's memory, not the host's.
+
+**The planner has three steps, in this order.**
+
+1. **Feasibility, from declared bounds.** Every holder of a run declares its bytes from
+   the registry's counted work (ADR 0032) and the graph statistics stored in the file, as
+   an exact count, an upper bound, or spillable (a smallest working size, more if the
+   budget allows). If no plan fits the budget, the planner refuses before any work and
+   names the smallest budget that fits.
+2. **The obvious choice.**
+   - *In memory* when every holder fits the budget. The graph's data counts as in memory
+     when it is mapped and the page cache can keep it: when its data bytes S are no more
+     than M, the memory the operating system could give the page cache outside the
+     budget, or when the page cache already holds them. Mapped file pages are not
+     holders: the system can drop them, and the thrash refusal (#296) catches a page
+     cache that shrinks under the run.
+   - *Streamed* otherwise. The read mode: **direct only when M < S and the page cache
+     does not already hold the data part** (Linux asks with `cachestat`, or `mincore`
+     where the kernel lacks it); buffered otherwise; buffered on macOS, Windows and file
+     systems that refuse direct I/O. The number of passes does not decide the mode.
+   - *Frontier kernels* (BFS, SSSP, k-core) read the lists of active nodes. Each level
+     reads them by their offsets or scans the data part, whichever reads fewer bytes, as
+     the frontier's size and the graph statistics give them. A pass bound stays as a
+     safety net: a run that passes it continues in memory if that fits, else it is
+     refused with the smallest budget at which it runs in memory.
+   - Random access under a budget follows ADR 0029. The thread count is ADR 0013's
+     default.
 3. **Adaptation at pass boundaries.** During the first streamed pass the executor
-   measures the read rate, the compute time per byte, and the fixed cost of a call.
-   From them it computes the resident share `f* = max(0, 1 − C·B / S)` (ADR 0011). If
-   `f* > 0` and budget is left, later passes keep the most re-read data resident. A switch
+   measures the read rate B, the compute time per pass C and the bytes per pass S, and
+   the fixed cost of a call. A resident share exists only with direct reads (buffered
+   reads already leave the bytes in the page cache). The policy fills the leftover budget
+   with the most re-read data, and keeps less only when the measured rates show with
+   margin that residency gains nothing: `f* = max(0, 1 − C·B / S)` holds residency back
+   only when C·B / S exceeds 1 by more than the spread of the measurement. A switch
    happens only at a pass boundary, never changes the result (ADR 0014), and is recorded
-   in the result's run facts (`f1-02-result-model`). A one-pass operation needs no measured rate.
-   When a streamed frontier kernel passes its bound, the run continues in memory if
-   that fits, else it is refused with the smallest budget at which it runs in memory.
+   in the result's run facts. A one-pass operation needs no measured rate.
 
 **No probe before the run, no stored machine profile, no machine constants, no predicted
 seconds.** The planner knows of the machine only what the operating system states: the
-memory the process may use, its CPUs, the page size. Every rate comes from the run
-that uses it.
+memory the process may use and what is available now, the commit charge, its CPUs, the
+page size, and which pages of a file are cached. Every rate comes from the run that uses
+it.
 
-**Default budget:** a share of the memory the process may use (the cgroup or job limit
-if set, else physical memory) minus the headroom that the allocator policy counts (#167).
-Linux, macOS and Windows report these figures; reading them is a query of the operating
-system, not a probe of the hardware. The user may set a budget; nothing else is required.
-
-**Explain** shows the holders and their bytes, the regime, the read mode, the resident
-share, and the counted bytes and passes; after a run, the measured rates and any
-adaptation. It shows no predicted seconds.
+**Explain** shows the holders, their bytes and the kind of each bound, the regime, the
+read mode and its reason, the resident share, and the counted bytes and passes; after a
+run, the measured rates and any adaptation. It shows no predicted seconds.
 
 **Expert overrides** (force a regime, a read mode, a tier) are off by default, always
 shown by `explain`, and added only for a measured case where the default is wrong.
@@ -93,32 +174,49 @@ removes that loss.
   (streamed → in RAM) where the estimate's step is 1.13× like its neighbours; between 8
   and 10 GiB the estimate falls 1.76× and the measured time 1.08×. Peaks follow the plan.
 - Runner probe (`…/runner-probe.md`): bits and peaks carry across five machines; time
-  estimates do not. The storage kind cannot be guessed; the rate can be measured.
+  estimates do not. The storage kind cannot be guessed; the rate can be measured. The
+  peaks compared are the engine's own (`peak_memory_bytes`), not the process's.
 - r7 E4a (`docs/research/review-2026-12/r7-trust/experiments/e4a.md`): memory estimates
   are monotone in the budget over 48,384 steps. A planner oracle needs no timing.
 - r11 E2 and r1 P1–P3 (ADR 0011): the read mode and the resident share are the levers,
   and f* separates the kernels that gain from residency from those that do not.
 - r11 G1 (`docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md`):
-  on a web and a road graph and five machine shapes, f* from measured rates holds and its value changes with graph, drive and
-  cores; neither read mode wins everywhere (ADR 0011); streamed BFS and k-core read the
-  data once per level, 3 to more than 708 times; pass counts are PageRank iterations + 1
-  and 1–2 for sampled components; the time model is off 0.22–112× on seven graphs.
-- r8 E1 (ADR 0002): with one large segment, engine peaks are within 0.3% of the planner's
-  estimate for PageRank at 2^29 nodes.
+  on a web and a road graph and five machine shapes, f* from measured rates holds and its
+  value changes with graph, drive and cores; direct wins only when the page cache cannot
+  hold the data and the drive is fast; cold one-pass components gain 1.05–1.08× from direct on
+  this NVMe and 0.97× on slower drives; a repeated one-pass run is 0.009–0.34× buffered
+  against direct; T(0)/ram reaches 142 on a 150 MB/s drive; streamed BFS and k-core read
+  the data once per level, 3 to more than 708 times; pass counts are PageRank
+  iterations + 1 and 1–2 for sampled components; the time model is off 0.22–112× on
+  seven graphs.
+- r8 E1 (`docs/research/review-2026-12/r8-scale/experiments/e1.md`): with one large
+  segment, engine peaks are within 0.3% of the planner's estimate for PageRank at 2^29
+  nodes; for WCC the estimate is an upper bound, 12.54 GiB against 8.53 GiB used.
+- Code read: one budget per opened graph in the Python module
+  (`crates/everygraph-py/src/graph.rs`); allocator retention under glibc of 1.2–2.3× the
+  ledger in dictionary builds, removed for large blocks by the page backend (#167's
+  evidence; `design/DECISIONS.md`, "Large buffers get pages of their own").
 
-Labels: all exploratory, on the cases each file names. No official run.
+Labels: all exploratory, on the cases each file names. No official run. The behaviour of
+macOS and Windows memory limits is from their documentation, not measured here.
 
 ## Consequences
 
-- The planner is rebuilt as `f1-07-planner-v2`, on the registry (`f1-01-engine-registry`)
-  and the graph statistics (`f1-05-graph-stats`). The CLI plans through it
-  (`f1-08-cli-planner`; audit D-14, D-16, D-17).
+- The planner is rebuilt as `f1-07-planner-v2` (feasibility, the obvious choice, the
+  default budget, `explain`) on the registry (`f1-01-engine-registry`) and the sealed
+  source (`f1-04-source-seal`). Adaptation at pass boundaries is
+  `f2-14-planner-adaptation`; the frontier regime is `f2-15-frontier-out-of-core`. The
+  CLI plans through it (`f1-08-cli-planner`; audit D-14, D-16, D-17).
+- The process-wide ledger, the reserve, the allocators and the cgroup monitor are #167.
+  Python's process-wide budget (`eg.config`) is `f5-01-python-core`.
 - The F0 rework deletes the time model and its constants (REPORT § 6.13).
 - The executor measures every pass and writes the rates into the provenance and
   `explain`. The plan document of `docs/ux-contract.md` gains the read mode, the resident
   share and the holders, and shows seconds, if ever, only as a measured range.
-- The no-OOM suite (#53) checks the guarantee on the product sources, and the matrix
-  (ADR 0030) records regret and steps. The monotone-estimate test stays.
+- The no-OOM suite (#53) checks the guarantee on the product sources at
+  `MemoryMax` = budget on Linux, and the matrix (ADR 0030) records the operating
+  system's peaks on Linux, macOS and Windows, regret and steps. The monotone-estimate
+  test stays.
 - Thrashing is refused, and a run switches to direct streams at a pass boundary when the
   cgroup monitor sees reclaim (#296).
 - Machine-specific choices that remain (huge pages, NUMA placement) are taken from what
@@ -129,10 +227,17 @@ Labels: all exploratory, on the cases each file names. No official run.
 - The matrix shows a clear regret of the three steps against the best measured plan on
   some cells, and the regret has one cause that a cost model would remove: that model
   enters, in the form the regret needs, by an amendment.
+- The f* rule does not beat "always fill the leftover budget" on the matrix: the rule is
+  deleted and the resident share always fills the leftover budget.
 - Short runs lose too much because the first pass is spent measuring: a cached profile of
   measured rates enters, keyed by machine and drive, and invalidated on change.
+- On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
+  more than the reserve: the default share or the reserve on that platform changes, by
+  an amendment, and promise 2 says what that platform guarantees.
 
 ## Closed by
 
-#53 (no OOM on the product sources); `f1-02-result-model` (the plan and its adaptations
-in the run facts); #296 (thrash refusal); `f1-07-planner-v2`; the matrix of ADR 0030.
+#53 (no OOM on the product sources); #167 (the process-wide ledger and the allocators);
+#296 (thrash refusal); `f1-02-result-model` (the plan and its adaptations in the run
+facts); `f1-07-planner-v2`; `f2-14-planner-adaptation`; `f2-15-frontier-out-of-core`;
+the matrix of ADR 0030.
