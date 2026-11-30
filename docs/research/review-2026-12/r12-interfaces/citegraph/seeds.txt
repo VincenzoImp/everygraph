@@ -1,0 +1,27 @@
+arXiv:1309.0238
+Exploring network structure, dynamics, and function using NetworkX
+arXiv:2311.10260
+arXiv:2009.07660
+10.1145/3299869.3320212
+10.14778/3115404.3115408
+DuckDB-Wasm: Fast Analytical Processing for the Web
+Mosaic: An Architecture for Scalable & Interoperable Data Views
+10.1145/3626246.3653368
+10.25080/gerudo-f2bc6f59-001
+10.1038/s41586-020-2649-2
+Not So Fast: Analyzing the Performance of WebAssembly vs. Native Code
+10.1145/3062341.3062363
+10.1145/2896587
+10.1145/1453101.1453117
+10.1109/MS.2009.116
+10.1016/j.cosrev.2019.05.001
+10.1109/MS.2021.3073045
+arXiv:2204.04008
+10.1145/3548606.3560596
+anywidget: reusable widgets for interactive analysis and visualization in computational notebooks
+10.1145/3379337.3415851
+arXiv:2105.00121
+10.1145/3313831.3376729
+10.1145/3341301.3359652
+10.1145/2950290.2950325
+10.1109/ICSE.2017.59

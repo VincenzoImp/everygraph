@@ -36,9 +36,21 @@ or pending.
 |---|---|---|---|---|---|
 | citegraph run 1 | `citegraph/seeds.txt` (24: the gap papers, the core systems, DuckDB's papers, vmcache, TriCache, CLIP, dynamic shards) | 2 | out-of-core, external, SSD, semi-external, graph processing, cache, memory budget, I/O, NVMe, spill, buffer | none: stopped after 34 minutes with no output file | OpenAlex's keyless daily budget for this IP was spent (HTTP 429 on most pages, `citegraph/run1.log`). Stopped by me on the coordinator's instruction. **Pending:** the coordinator runs the graph passes once a key is in place; the seeds file is ready |
 
+| citegraph run 2 (coordinator) | `/home/tux/graphlab/review-2026-12/citegraph/r1-ooc-seeds.txt` (the same 24 seeds) | 2 | as run 1 | `/home/tux/graphlab/review-2026-12/citegraph/r1-ooc-seeds.tsv`, 400 candidates | run by the coordinator with the owner's key on 2026-11-30; triaged in queue.md (checkpoint 2): about 35 accepted to read, the rest deferred, routed or rejected by group with reasons |
+
+## Checkpoint 2 reading (2026-11-30)
+
+| Tool | What | Result |
+|---|---|---|
+| `pdftotext` on local copies | GraphMP (arXiv v2), FlashGraph (FAST'15), Kuiper'24 (ICDE), Crotty'22 (CIDR), Didona'22 (SYSTOR) | read in full; cards updated or created |
+| `found.tsv` and `papers/found/` | the coordinator's found PDFs | two relevant: Chou and DeWitt 1986, Pang et al. 1993 (queue.md) |
+| `papers/owner-downloads/` | checked at the start and the end | only `LINKS.html` and `LINKS.txt`; no PDF of this area yet |
+| Semantic Scholar API | `paper/DOI:10.1145/3534056.3534945` | record for Didona'22 |
+| Semantic Scholar, OpenAlex, DBLP | the record for Crotty'22 | HTTP 429 (S2), daily budget spent (OpenAlex, keyless), bot check (DBLP); record pending, data from the paper |
+
 ## Pass 2
 
-Not done in this checkpoint. Planned query families (different from pass 1): by technique
+Not done in checkpoints 1 and 2. Planned query families (different from pass 1): by technique
 ("partial residency", "edge cache", "static cache graph", "buffer pool graph analytics",
 "cost model I/O mode graph", "page cache overhead direct I/O"), by venue sweep (FAST, ATC,
 EuroSys, SIGMOD, VLDB, ICDE, SC, PPoPP, TPDS, TOS, 2023–2026), and forward snowball of

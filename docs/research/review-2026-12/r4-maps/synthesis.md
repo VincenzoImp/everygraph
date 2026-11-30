@@ -1,10 +1,13 @@
-# r4-maps — synthesis (checkpoint 1)
+# r4-maps — synthesis (checkpoint 2)
 
-Status: **checkpoint 1, not covered.** This pass read the large-graph map systems from
+Status: **checkpoint 2, not covered.** Checkpoint 1 read the large-graph map systems from
 their code, the tile-pipeline tools, the PMTiles specification, the `.egmap` code, and a
-first set of visual-analytics papers and tools. 37 cards. The full survey that PROTOCOL.md
-now asks for (50+ full reads, saturation, anti-echo-chamber checks) is not done; the
-frontier is in [queue.md](queue.md). Earlier work this builds on and does not repeat:
+first set of visual-analytics papers and tools. Round 2 triaged the coordinator's citation
+graph, read the owner's downloads, and covered the two pending questions: cells and power
+diagrams against nested discs (§ 10) and whether the geometry misleads (§ 11). 51 cards:
+19 read in full, 11 read from code at a commit, 21 partial, secondary or abstract. The
+50-full-read target and saturation are not reached; the frontier is in
+[queue.md](queue.md) and § 9. Each takeaway's read depth is in § 12. Earlier work this builds on and does not repeat:
 `docs/research/sota-maps.md` (2026-11-25), `/home/tux/graphlab/sota-2026-11-26/maps.md`,
 `/home/tux/graphlab/review-2026-12/visual.txt` (the coverage audit), and
 `docs/research/sota-human-factors.md`.
@@ -19,7 +22,7 @@ existing result file of this repository.
 
 | System | Overview object | Passes and memory | What it means for us |
 |---|---|---|---|
-| Graph Cities ([card](cards/abello-2021-graphcities.md)) | edge partition by degree peeling, buildings on a spiral; no node positions | Friendster: 29,692 buildings, render 11.82 s [paper Table 1]; "about 2 hours on a 64 GB computer" [README claim, no protocol]; decomposition source not public | another overview, not a map; core-number layers and size-bucket charts are cheap ideas to take |
+| Graph Cities ([card](cards/abello-2021-graphcities.md), [CG&A 2022](cards/abello-2022-gigacities.md)) | edge partition by degree peeling, buildings on a spiral; no node positions | Friendster: 29,692 connected fixed points, wave decomposition 501.45 s, render 11.82 s [paper Table 1; machine not stated; peeling and I/O excluded]; "about 2 hours on a 64 GB computer" [README claim, no protocol]; decomposition source not public; no user study | another overview, not a map; core-number layers and size-bucket charts are cheap ideas to take |
 | Uncharted Aperture Tiles ([card](cards/jonker-2017-graphmapping.md)) | Louvain hierarchy, nested circles, heat-map tiles | Spark, one stage per level, one task per community with all its edges [code]; edges dropped by length per zoom without accounting [code docs] | prior art for our design; a counter-example for silent omission |
 | SNAP-tFDP ([card](cards/chen-2026-snaptfdp.md)) | global layout of all nodes | Friendster 4,287 s, 16 threads, 29.48 GB peak, 220 GB machine [paper]; the peak is the doubled edge list, 28.9 GB [arith from code]; racy HOGWILD [code] | semi-external by nature: positions 0.5–1 GB resident, edges streamed per epoch; the only candidate for a second, global view under 16 GiB |
 | BGS / Big Graph Surfer ([card](cards/zhang-2018-bgs.md)) | expand/collapse over a cluster hierarchy, Spark backend | "1 billion nodes or edges in real time" [abstract claim]; full text behind an anti-bot wall | nothing new visible; missing.md |
@@ -124,7 +127,7 @@ Checked against `crates/everygraph-map/src/egmap/` at the merge base of this bra
 |---|---|---|---|---|
 | F1 | **Unknown element types break forward compatibility.** § 5.1 says a reader ignores arrays whose names it does not know, but `parse_table` refuses any entry with an unknown element code (`sections.rs`, `Element::from_code`), and so does the independent reader (`tools/egmap.py` line 355). A 1.x writer that adds an array of a new type (i32, i64, f64, u16) makes 1.0 readers refuse the whole file. | code | Either define the element set now (add u16, i32, i64, f64; codes 2, 6, 7, 8) or make readers skip unknown element codes for unknown names (the entry has offset and length, so it can be skipped). Do both. | a major version |
 | F2 | **Map order.** Tiles and arrays use graph node ids. Node-level layers, region → member lookups, selections as intervals and member tables all need the nodes of a region to be contiguous. | visual.txt G1, G7; § 3 below | Require node ids in hierarchy DFS order (the graph compacted with `--order`, m1-09), **or** add `order.map` (u32, map position → node id) and `order.inverse`, plus `regions.first` (u64, first map position of a region; its count is `regions.nodes`). | layers and selections need a second file or a rebuild |
-| F3 | **Provenance and identity.** § 2.2 has six keys. The About panel, #78 ("weak level"), m5-12 and the live mode need method, parameters, seed, modularity per level, engine version, and the graph identity of the source `.eg` (eg-container § 6, "Graph identity": BLAKE3 over the defining sections). Tile node ids are graph ids: a map opened beside the wrong graph colours the wrong nodes, silently. | visual.txt § C; coverage.txt | Add a required `source` object (graph digest, node and edge counts, hierarchy result id and digest, layout parameters, engine version, seed) and a `levels` array (modularity, shuffle baseline, weak flag). In a summary map, the digest stays (it reveals nothing) and the label replaces the name. | a minor version can add keys, but readers cannot rely on them: make them required in 1.0 |
+| F3 | **Provenance and identity.** § 2.2 has six keys. The About panel, #78 ("weak level"), m5-12 and the live mode need method, parameters, seed, modularity per level, engine version, and the graph identity of the source `.eg` (eg-container § 6, "Graph identity": BLAKE3 over the defining sections). Tile node ids are graph ids: a map opened beside the wrong graph colours the wrong nodes, silently. | visual.txt § C; coverage.txt | Add a required `source` object (graph digest, node and edge counts, hierarchy result id and digest, layout parameters, engine version, seed) and a `levels` array (modularity, shuffle baseline, weak flag). **Corrected in round 2:** a summary map (`reveal="summary"`) must *omit* the graph digest, paths and modification times — the digest is a fingerprint that lets anyone holding a candidate graph confirm the match (r10-users synthesis § 8.1 P5). Checkpoint 1 wrongly said the digest "reveals nothing". Summary maps keep engine version and map parameters. | a minor version can add keys, but readers cannot rely on them: make them required in 1.0, with the summary-map exception written in the spec |
 | F4 | **Layers.** No place for results as layers (colour, filter by a result). | visual.txt G1 | Reserve the name family `layers.<name>.*`: `node` (by map order), `region` (by region id), `hist` (per-region bins), each with a JSON description in the metadata (`layers` key: name, type, unit, legend bins, provenance). | none if names are reserved now |
 | F5 | **The head budget.** Each array costs 64 B of the first 16 KiB; about 230 arrays fit at most, and each lowers the tile ceiling (pmtiles-2026). Layers would multiply arrays. | arith | A second-level table: arrays of one family (`layers.*`, `attributes.*`, `time.*`) listed in one chunked index array; only families sit in the head table. | a major version |
 | F6 | **Adjacency semantics.** § 5.3 is the undirected projection: no direction, no multiplicity, no weight. The approved path and connections panels show transfers, amounts and dates (viewer.html). | design/preview | Keep the projection as the 1.0 contract, and reserve optional parallel arrays `adjacency.dir` (u8: out, in, both), `adjacency.weight` (u64 count or f32), named now. State that edge attributes (dates, amounts) come from the live engine only. Decide the encoding of `adjacency.targets` (gap code in map order) by #69's measurement. | direction cannot be recovered from a 1.0 file |
@@ -191,18 +194,18 @@ Status from visual.txt (IMPL, ADEQ, PART, NONE). "Scale" is the strategy at 10�
 
 | View | Question it answers | What it hides | Scale strategy | Cost | Status | Evidence |
 |---|---|---|---|---|---|---|
-| Hierarchical map (nested discs) | where is this node, how big are its groups, what contains what | global distances (G1 of sota-2026-11-26), edge mass | tiles + `zmin` | built (format) | ADEQ | ADR 0017/0018 |
+| Hierarchical map (nested discs) | where is this node, how big are its groups, what contains what | global distances (G1 of sota-2026-11-26), edge mass, exact sizes (area is read poorly) | tiles + `zmin` | built (format) | ADEQ | ADR 0017/0018; § 10–11 |
 | Sibling matrix | how tightly do these regions couple | paths, node detail | per-parent quotient, ≤ 64 rows | small | ADEQ | ZAME, Okoe 2017 |
 | Selection links on the map | who does this connect to | everything not selected | adjacency chunks | small | ADEQ | D25 |
 | Local node-link of a selection | paths and bridges inside a set | context | stress layout of ≤ N nodes (#312) | medium | PART | sigma-2026, bugscope-2026 |
-| Treemap / icicle / sunburst | sizes along the hierarchy | adjacency | region table only | small | NONE (map is a treemap) | bugscope-2026 |
-| Size-bucket chart of regions | which community sizes exist | which region is which | region table | tiny | NONE | abello-2021-graphcities |
+| Icicle of the region tree (linked) | structure: relation of two regions, common ancestor, depth | geometry | region table only | small | NONE (the map is a containment layout, slower for structure tasks) | [woodburn-2019](cards/woodburn-2019-hierarchyeval.md) (treemap ≈ 2× slower than icicle for relation tasks, n = 12), bugscope-2026 |
+| Size-bucket chart of regions | which community sizes exist | which region is which | region table | tiny | NONE | abello-2021-graphcities; the peel × log-size glyph map of [abello-2022](cards/abello-2022-gigacities.md) for m6-09 |
 | Histogram / CCDF of a result | distribution, outliers, thresholds | where on the map | per-region pre-aggregates; brush → interval clause | small | design only (data.html §8) | imMens, Mosaic, Embedding Atlas |
 | Core-number layer | dense core vs periphery | communities | k-core result as a layer | small | NONE | abello-2021-graphcities |
 | Timeline strip | when, and how activity changes | structure | `time.*` per region (F11) | medium | PART (#79, M7) | viewer.html |
 | Member / edge table | exact rows | the picture | virtualized; map-order ranges (F2) | medium | NONE (mocks) | Embedding Atlas |
-| Alluvial between levels, seeds or windows | how partitions differ | layout | contingency table (#64), top-k blocks per column | medium | NONE | [rosvall-2010-alluvial](cards/rosvall-2010-alluvial.md) |
-| Diverging map of two results | where a change happens | absolute values | two region layers | small | design only | data.html §3 |
+| Alluvial between levels, seeds or windows | how partitions differ | layout | contingency table (#64), top-k blocks per column | medium | NONE | [rosvall-2010-alluvial](cards/rosvall-2010-alluvial.md); explicit encoding in [gleicher-2011](cards/gleicher-2011-comparison.md)'s terms — two partitions have no common map, so never juxtapose two separately laid-out maps |
+| Diverging map of two results | where a change happens | absolute values | two region layers | small | design only | data.html §3; superposition + explicit difference on the common layout ([gleicher-2011](cards/gleicher-2011-comparison.md)) |
 | Edge-density raster | where edge mass lies without selection | single edges | exact per-tile raster | unknown | NONE | datashader-2026 |
 | Text / non-visual tree | the same hierarchy for screen readers | geometry | region table | small | PART (#197) | sota-human-factors |
 | Geographic view | where on Earth | topology | only with coordinates | — | NONE (not decided) | — |
@@ -211,6 +214,10 @@ Status from visual.txt (IMPL, ADEQ, PART, NONE). "Scale" is the strategy at 10�
 
 The contract Fekete–Primet propose (partial results within a quantum, converging, not
 necessarily monotone) is weaker than what our pipeline can give: **exact prefixes**.
+User evidence that early partial results are worth showing: in a 24-person study,
+progressive views gave about the same insight rate as instant views (1.36 vs 1.48 per
+minute) and more than blocking ones (1.07); insight *accuracy* was not measured
+([zgraggen-2017](cards/zgraggen-2017-progressive.md)). Exact prefixes avoid that open risk.
 Each committed community level is exact; the layout is top-down, so a parent's children
 are final once placed; tiles of zooms 0–k are final before deeper ones exist. A viewer
 that opens a partial `.egmap` (zooms ≤ k present, deeper pending) and a notebook card
@@ -240,8 +247,11 @@ ux-contract rule — partial results are exact prefixes or carry a stated error 
   (tiles in RAM, one graph pass per zoom) are not needed by spec 1.0 (§ 1.2). Layout under
   16 GiB depends on hierarchy order (m1-09 measurement pending). Builder ≈ 3–5 GB
   [arith]; writer and validator have fixable costs (F13, F14).
-- *Honest maps, weak communities, null models:* not re-studied in this pass; #78's
-  shuffle baseline stands; F3 makes its result part of the file.
+- *Honest maps, weak communities, null models:* § 11 (geometry and misreadings, with the
+  r10-users evidence); #78's shuffle baseline stands; F3 makes its result part of the
+  file.
+- *Cells, power diagrams or nested discs:* § 10 — keep nested discs; the m1-07 measurement
+  stands and the literature agrees with it.
 - *Representations beyond the map:* § 4.
 - *Coordinated views, selection, results as data, comparison, progressive:* § 3, § 4, § 5.
 - *Static, live, WASM; rendering stack:* § 6.
@@ -261,14 +271,105 @@ ux-contract rule — partial results are exact prefixes or carry a stated error 
 
 ## 9. Open doubts and frontier
 
-- Cells, power diagrams and treemaps against nested discs were not re-studied in this
-  pass; the evidence is still sota-maps Challenge 2 and the #21 runs. Frontier.
-- Geometric honesty (do trade-offs mislead) has no new evidence here; the frontier holds
-  the graph-layout evaluation review (CGF 2024) and AlKadi et al. (VIS 2022).
+- Cells vs discs (§ 10) rests on our own measurement (m1-07) and design papers; the one
+  controlled study of filled regions vs points (Tory et al. 2007, M13) and the treemap
+  user-study survey (M16) are missing. Vehlow 2016 (group structures survey) and Burch
+  2020 (empirical evaluation STAR) are queued from the citation graph.
+- Geometric honesty (§ 11) cites r10-users' cards for the user evidence; AlKadi et al.
+  (VIS 2022) is still not read.
 - The visual-analytics literature is sampled, not surveyed: CMV (Roberts 2007,
   Snap-Together, Polaris, Improvise), progressive VA (Stolper 2014, Zgraggen 2017,
   Angelini 2018), comparison (Gleicher 2011/2018), NodeTrix, LargeNetVis, WizMap and
   others are queued or missing.
-- The citation-graph pass (citegraph/, 27 seeds, 2 hops) is pending: the shared OpenAlex
-  budget was spent and the run produced no output. The coordinator runs it later.
+- The citation-graph pass ran (coordinator, 400 rows); 27 rows are queued for reading,
+  the rest rejected with reasons in queue.md. The graph is skewed to the progressive and
+  database seeds; a second graph seeded on the layout and hierarchy-visualization works
+  (Nocaj 2012, Görtler 2018, Paetzold 2025, Muelder 2008, GMap, Graph Cities, SNAP-tFDP)
+  would correct that — it needs the coordinator's approval (shared OpenAlex budget).
 - No second reader has checked these takeaways (PROTOCOL rule 3).
+
+## 10. Cells and power diagrams against nested discs (round 2)
+
+**Our own measurement** [lab] (`lab/m1-07-layout-area/results/README.md`, lj and orkut,
+same hierarchy, metrics scripts of m1-18): power-diagram cells give node discs 64–66 % of
+the map instead of 1.7–1.9 % (39–40×), zmax 7 instead of 10, 8–11× fewer tiles and a
+3.1–3.4× smaller tile set, byte-identical at 1 and 8 threads. But they lower every local
+and community score (lj NP₁ 0.335 → 0.197; orkut Spearman 0.326 → 0.229), cost 2.4–2.9×
+the layout time of `hcls` in lab code, and their nodes leave the drawn bubbles. m1-07
+recommended nested discs for m5-01; m9-15 keeps an end-to-end cells experiment for after
+0.1.
+
+**What the literature adds** (all read in full in round 2):
+
+| Question | Evidence | Effect on the m1-07 decision |
+|---|---|---|
+| Is the time penalty of cells intrinsic? | Power diagrams by a lifted 3-D convex hull cost O(k log k) per Lloyd iteration, and a displacement heuristic cuts iterations by about 70 % ([nocaj-2012](cards/nocaj-2012-voronoitreemaps.md) § 4–5). The lab code clips in O(k² · vertices). | **Weakens** the time reason: it is a property of the lab code. m9-15 must use the hull method before timing cells. |
+| Can cells keep graph neighbours adjacent? | Neighbourhood-preserving Voronoi treemaps realise 69–83 % of similarity constraints at height 2–3 but **10 % at six levels** with 1,798 constraints; "impossible" for highly connected similarity graphs ([paetzold-2025](cards/paetzold-2025-npvoronoi.md) Table 2, § 4.4). Our top quotient graph links each lj top region to 44 of 70. | **Supports** m1-07: no space-filling layout makes "touching = linked" true for our hierarchies. |
+| Does removing empty space mislead? | In filled layouts, unrelated nodes in narrow cells sit closer than related ones, and abutting clusters lose their boundary; the authors add nesting margins ([muelder-2008](cards/muelder-2008-treemaplayout.md) § 4.2, § 4.4). Compaction pulls outliers toward cluster borders ([li-2026-ncp](cards/li-2026-ncp.md) § 5.3.2). | **Supports** m1-07's finding that cells put the next region's nodes among a node's nearest map neighbours. |
+| Do users read containment better as cells or as discs? | No study compares nested discs with Voronoi cells (searched; the survey that would list one is missing, M16). Related: visible nesting outlines raised hierarchy-relation accuracy from 30 % to 72 % (n = 40; [pang-2019](cards/pang-2019-mapsvstreemaps.md)); map-like regions gained accuracy but were slower than nested treemaps (same study, confounded tools); containment (treemap) was about 2× slower than adjacency (icicle) for structure tasks (n = 12; [woodburn-2019](cards/woodburn-2019-hierarchyeval.md)); irregular regions make area comparison harder ([auber-2013](cards/auber-2013-gospermap.md) § 5.1); circle and rectangle areas are judged equally poorly ([kong-2010](cards/kong-2010-treemapperception.md), [heer-2010](cards/heer-2010-crowdperception.md), partial). Design argument, no study: deliberate empty space and contour nesting aid reading ([goertler-2018](cards/goertler-2018-bubbletreemaps.md)). The more map-like a view, the more map-reading rules users apply (r10-users: [hograefer-2020-maplike](../r10-users/cards/hograefer-2020-maplike.md), partial read there). | **Neutral to supportive**: nothing shows cells read better; outlines matter more than the shape. |
+| Is the closest prior system measured? | Uncharted (recursive circles in parents) states that "proximity reflects strength of relationship" with no measurement ([langevin-2015](cards/langevin-2015-multiscale.md) § 3.2); our m1-07 shows the opposite at the top levels. GMap and GosperMap are illustrative or n = 6 ([gansner-2010](cards/gansner-2010-gmap.md), [auber-2013](cards/auber-2013-gospermap.md)). | No prior measurement to compare with; ours is the evidence. |
+
+**Takeaways.**
+1. **Keep nested discs for 0.1 (D17 and m1-07 unchanged).** Two of m1-07's three reasons
+   (local and community scores; the bubble style) gain support from the literature; the
+   third (time) is a lab-code artefact and should be stated so in m9-15.
+2. **Correct the recorded rationale of V2** (`design/preview/README.md`, "V2 — map
+   style"). "A shared border looks like 'related'" rests on two trials
+   (fabrikant-2006-regions Exp. 1 subset 6; r10-users M2). "Bubbles show size exactly"
+   holds for the encoding, not for the reader: circle and polygon areas are judged
+   equally poorly (kong-2010, heer-2010). Better reasons, now with sources: lower local
+   scores (m1-07), structure reading depends on visible outlines (pang-2019),
+   map-likeness invites map rules (hograefer-2020), irregular areas are harder to compare
+   (auber-2013).
+3. **More area inside the bubble style is a packing question**, not a layout change:
+   `cellsd` showed 0.73 retention per depth with nesting kept (m1-07); compaction passes
+   and quotient-affinity sibling order were not measured. That stays in m5-01's tuning.
+4. **m9-15, if it runs after 0.1:** implement the O(k log k) hull power diagram with the
+   displacement heuristic; measure end to end (layout, tiles, first view, a scripted
+   session) as the issue says; and do not ship a "cells" export until a reading test with
+   people exists (M13 first).
+
+## 11. Does the geometry mislead users? (round 2)
+
+Yes, in predictable ways, and switching to cells removes none of them. The user evidence
+is r10-users' (cited, not duplicated); the design evidence is this area's.
+
+| Misreading | Evidence | Where it bites in our map | Mitigation (owner issue) |
+|---|---|---|---|
+| Near means related | montello-2003-firstlaw (r10; r = .43–.70 untrained); [lab] m1-07: top-region edges as long as random pairs on lj; langevin-2015 claims the opposite without measuring | distances between top regions; position inside a parent | Caption says what distance means per level (r10 M3; m5-12); never repeat Uncharted's sentence |
+| Same colour means related | fabrikant-2006-regions (r10; 6.8 on a 9-point scale, t(47) = 8.51); GMap assigns colours for neighbour contrast only ([gansner-2010](cards/gansner-2010-gmap.md) § 5) | the approved five reused region colours | Legend says colour only separates neighbours, or hue per top ancestor and lightness by depth (r10 M1; DECISIONS, m5-06) |
+| Touching means linked | [paetzold-2025](cards/paetzold-2025-npvoronoi.md): adjacency cannot carry a dense similarity graph at depth; our top quotient is nearly complete | sibling discs that touch | Caption; coupling shown explicitly (sibling matrix, ribbons by coupling — r10 M4) |
+| Area read as exact size | [kong-2010](cards/kong-2010-treemapperception.md), [heer-2010](cards/heer-2010-crowdperception.md): area underestimated, circles = rectangles; [goertler-2018](cards/goertler-2018-bubbletreemaps.md) Fig. 11: a filled coloured group reads larger than an equal single node | region discs (and node radius = activity^0.3, F9) | Exact counts in labels and tooltips; light or neutral fills; the legend states the radius rule |
+| Label size read as importance | [auber-2013](cards/auber-2013-gospermap.md) § 5.2: "the largest labels attracting them regardless of their node characteristics" | labels scale with region size (spec § 3.4) | Legend: label size follows node count only |
+| Packing artefacts read as order or outliers | [li-2026-ncp](cards/li-2026-ncp.md): front-chain arcs suggest an order; compaction pulls outliers in; [muelder-2008](cards/muelder-2008-treemaplayout.md): narrow cells place unrelated nodes close | sibling order on the packing front; gaps inside a region | Caption: sibling order and gaps carry meaning only through the stress placement (m5-12) |
+| Depth is hard to read in containment | [woodburn-2019](cards/woodburn-2019-hierarchyeval.md) (structure tasks ≈ 2× slower); [auber-2013](cards/auber-2013-gospermap.md); [goertler-2018](cards/goertler-2018-bubbletreemaps.md) | deep hierarchies (7–9 levels on lj/orkut) | Breadcrumb; an icicle of the region tree linked to the map (§ 4 row); outlines kept visible at every zoom ([pang-2019](cards/pang-2019-mapsvstreemaps.md)) |
+| Weak structure looks strong | soni-2018-perception, alnaami-2024-saliency (r10 M5) | weak levels drawn like strong ones | Weak level marked on the map itself (#78, m5-12) |
+| Ribbon width drives the reading | fabrikant-2004-network (r10 M4) | "strongest links" ribbons | Width by coupling, not raw count |
+
+**Weight of this evidence.** Most studies are small (n = 6–48), on small static
+hierarchies, and none tests nested discs at our depth. The rows are cheap caption, legend
+and linked-view rules; adopt them on principle (r10-users' § 7 warns that agent-run
+"user tests" are not valid evidence), and treat any claim that our map is *easier to
+read* than alternatives as unsupported.
+
+**Shared maps (m5-15, m9-12).** r10-users' synthesis § 8.1 (P1–P5) covers what a summary
+map reveals; this area adds no new source. Its one format consequence is F3's correction
+(no graph digest, paths or modification times in a summary map) and a metadata key that
+names the graph version a summary map was made from, so that re-export can warn (P3).
+
+## 12. Read depth behind each takeaway
+
+| Takeaway | Evidence and depth | Status |
+|---|---|---|
+| § 1.2 items 1, 2, 4–7 (tiles need no edge pass; one Hilbert sort; serial writer; adjacency dominates size; validator memory; tile count) | our code at the merge base, PMTiles reference code (20,000-case check), arithmetic; MSAGL.js code + paper (read in full by the earlier review) | checked in full (code and arithmetic) |
+| § 1.2 item 3 (builder memory; parallel label rule) | arithmetic; blelloch-2012 **partial** (Algorithm 2 and the round-bound statement), tao-2021-kyrixs **partial** (partition and fix-up pattern) | partial: the label-rule parallelism rests on a partial read because only the algorithm definition and its stated bound are used; read both in full before an ADR relies on them |
+| § 2 F1, F2, F4–F14 | code (`sections.rs`, `tools/egmap.py`, `census.rs`, `write.rs`), spec text | checked in full |
+| § 2 F3 | spec text + r10-users' full reads (hay-2008 and others) | corrected in round 2 |
+| § 3 selection model | heer-2024-mosaic, satyanarayan-2017-vegalite, heer-2008-generalizedselection, roberts-2007-cmv: **partial** (the sections on selections and linking) | partial: a design proposal pending the desk test X7, not a decision |
+| § 4 rows added in round 2 | woodburn-2019, gleicher-2011, abello-2022 (full) | checked in full |
+| § 5 progressive rule | fekete-2016 **partial**, moritz-2017 **partial**, zgraggen-2017 full | partial for the contract wording; the user evidence is full |
+| § 6 static/live/WASM | graphia-2026 secondary, heer-2024-mosaic § 8 partial, deck.gl/sigma/cosmos.gl code | partial; the WASM memory walls are vendor or single-benchmark facts |
+| § 10 cells vs discs | m1-07 [lab]; nocaj-2012, paetzold-2025, muelder-2008, li-2026-ncp, pang-2019, woodburn-2019, auber-2013, kong-2010, goertler-2018, langevin-2015, gansner-2010 (full); heer-2010 (partial, not load-bearing) | checked in full; the missing user study (M13) is named |
+| § 11 misreadings | this area's full reads + r10-users' cards (read depth in their cards) | checked; adopt on principle |
+
+No second reader has checked these takeaways yet (PROTOCOL rule 3).

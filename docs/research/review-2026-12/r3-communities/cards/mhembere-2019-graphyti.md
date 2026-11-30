@@ -8,8 +8,8 @@ arxiv: 1907.03335
 fulltext: https://arxiv.org/abs/1907.03335
 local: /home/tux/graphlab/papers/communities/2019-mhembere-graphyti.pdf sha256:d2bd568e5b45318ecce2b904a105d89f918a71210ec3efa4b7f5e8672f42409d
 code: https://github.com/flashxio/graphyti (not read)
-read: partial
-read_parts: [abstract, §1–2, §4.6 Louvain, Fig. 8]
+read: full
+read_parts: [whole paper: §1–§6, Figs. 1–8]
 retrieved: 2026-11-30
 record: openalex W2954861081
 cites: []
@@ -39,3 +39,15 @@ rewriting levels". Do not claim it reaches in-RAM quality: not reported.
 **Citation leads.** FlashGraph (FAST'15); Zheng et al., SAFS.
 
 **Decision proposed.** reject (L4 already rejected; nothing new).
+
+**Full read (round 2, 2026-11-30).** Whole paper read (6 pages). The Louvain section (§4.6) is short: Graphyti avoids
+rewriting the graph between levels by lazy deletion and a community representative per
+cluster, so higher levels are messages and metadata over the level-0 store; it is 2×
+faster than materializing each level into a RAM disk (Fig. 8), with the gain at early
+levels and a growing messaging cost at deeper levels. No modularity values, no seed
+spreads, no determinism, no graph size for Louvain stated beyond the Twitter set-up
+(1.5 G edges, ≤ 4 GB RAM, 2 GB page cache). Other principles transfer: push instead of
+pull to cut I/O (1.8× fewer bytes for PageRank), multi-source BFS to reuse fetched pages.
+For us the "no materialized levels" idea is the opposite of our choice (levels ≥ 1 are
+small and stay in RAM, aggregation writes them once); it is weak evidence because no
+quality or byte counts are given for Louvain.

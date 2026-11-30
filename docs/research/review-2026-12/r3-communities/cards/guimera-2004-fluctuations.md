@@ -10,8 +10,8 @@ record: openalex W2111642621 (arXiv cond-mat/0403660)
 fulltext: https://arxiv.org/pdf/cond-mat/0403660
 local: /home/tux/graphlab/papers/r3-communities/2004-guimera-fluctuations.pdf sha256:e449e76db345cbcfcba2610ea1c44140aaf3d9adb067c4a0e4938d22bc7acc95
 code: none
-read: partial
-read_parts: [abstract, Eq. 16–19, Fig. 1, scale-free part (Eq. 20–21)]
+read: full
+read_parts: [whole letter: Eq. 1–21, Figs. 1–2, note [20]]
 retrieved: 2026-11-30
 cites: []
 cited_by: [zhang-2014-significant]
@@ -46,3 +46,15 @@ modularity; at mean degree 4 about 0.6 (Eq. 19)". Do not use Eq. 19 as a p-value
 McDiarmid and Skerman (modularity of random graphs, 2018–2020).
 
 **Decision proposed.** adopt as a cheap flag; experiment for calibration.
+
+**Full read (round 2, 2026-11-30).** Whole letter read. Eq. 19 is an ansatz, M_ER(S, p) = (1 − 2/√S)(2/(pS))^(2/3), checked
+against simulated annealing only for S ≤ 200 (Fig. 1a); the large-S curve (Fig. 1b,
+S ≤ 20,000) comes from the counting argument Eq. 9–16, not from optimization. Two points
+the synthesis did not use: (1) **low-dimensional lattices are highly modular with no
+fluctuation at all** (Eq. 4–6: M_1D = 1 − 2/√S; M_dD → 1 as S grows), and the authors use
+the road network of Europe as their example. So on road graphs a high Q says nothing
+about communities beyond geometry, and an ER bound cannot flag that; only a spatial or
+lattice null could. (2) For growing scale-free (BA) graphs the modularity is
+a + (1 − a)/m times (1 − 2/√S) with a = 0.165 (Eq. 21, S ≤ 400), so the ER bound at
+the same mean degree under-estimates the null for skewed graphs, as the synthesis's
+failure-mode note already says.

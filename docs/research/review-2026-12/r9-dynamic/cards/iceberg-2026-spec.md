@@ -9,7 +9,8 @@ fulltext: https://raw.githubusercontent.com/apache/iceberg/main/format/spec.md
 local: /home/tux/graphlab/papers/r9-dynamic/web/iceberg-spec.md sha256:3dfacf3a154d4ee7d8b5cee91a4505216cf23aa6163b40b1db842dbc457b07d7
 code: https://github.com/apache/iceberg @ 0ff724da (Apache-2.0)
 read: partial
-read_parts: [Overview: optimistic concurrency, sequence numbers, row-level deletes; Row lineage (assignment, example, upgraded tables); Snapshots (fields, operation types); Snapshot row ids; Snapshot references; Retention policy; Deleting files]
+read_parts: [Overview: optimistic concurrency, sequence numbers, row-level deletes; Row lineage (assignment, example, upgraded tables); Inheritance (sequence numbers, first row id); Snapshots (fields, operation types); Snapshot row ids; Scan planning (delete scope rules); Snapshot references; Retention policy; Deleting files; Table metadata (table-uuid)]
+read_scope_note: "partial by choice: every section on versions, identity, lineage and deletes was read in full (continuation round, 2026-11-30); types, partitioning, constraints, statistics, encryption and catalogs were not, because no takeaway depends on them"
 retrieved: 2026-11-30
 area: r9-dynamic
 cites: []
@@ -61,6 +62,23 @@ is a model for single-file local formats in general.
 
 **Citation leads.** Delta Lake protocol (row tracking, deletion vectors); Lance format
 (stable row ids); DuckLake; Hudi.
+
+**Continuation read (2026-11-30).** Read in addition: § Inheritance and § Scan Planning,
+and the `table-uuid` field. Two points sharpen R1 and R6. (1) *Two sequence numbers per
+file.* The data sequence number "represents a relative age of the file content", "must
+not change unless a column file is added", and is kept when a file is written to a new
+manifest; the file sequence number records the snapshot that added the file
+(§ Sequence Number Inheritance). So Iceberg already separates *the age of the content*
+(stable under rewrites) from *the physical commit that wrote it*. R1's chain over the
+batches as first written is the same split applied to the graph identity. (2) *Deletes
+are scoped by data sequence number*: a position delete or deletion vector applies to data
+files whose data sequence number is less than or equal to its own, an equality delete
+only to strictly older ones (§ Scan Planning). This is the "retraction applies to what
+came before it" rule that R6 needs, expressed with an order, not a time. (3) *Table
+identity is a UUID* generated at creation, checked on refresh; Iceberg does not derive
+identity from content. Everygraph's content-derived identity is stricter, which is why
+R1 must define it over batches. The spec is read in part, by choice: the rest is
+types, partitioning, statistics and catalog rules that no takeaway uses.
 
 **Decision proposed.** adopt the three ideas as reservations (identity by batches,
 stable edge ids, a version clock); no code now.

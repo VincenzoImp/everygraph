@@ -9,7 +9,7 @@ arxiv: 2204.06077
 record: crossref:10.1145/3519939.3523733; arxiv:2204.06077
 fulltext: https://arxiv.org/abs/2204.06077
 local: /home/tux/graphlab/papers/dynamic/2022-dhulipala-pac-trees.pdf sha256:6f469e90b12c8986b86c4fe70b2ec54688bb925c4cf832784e700a613fff6820
-code: https://github.com/ParAlg/CPAM (not cloned)
+code: https://github.com/ParAlg/CPAM [MIT, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §4 blocked-leaf definition and space bound, §7 batch bound, §10.5 graphs, Table 4, Fig. 11 text]
 retrieved: 2026-11-30

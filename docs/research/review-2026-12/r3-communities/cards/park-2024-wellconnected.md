@@ -10,8 +10,8 @@ record: openalex W4404059958 (Semantic Scholar 911bda526973cf9f5e5b910ec1b1b9da0
 fulltext: https://arxiv.org/pdf/2303.02813 (latest arXiv version, not the journal text)
 local: /home/tux/graphlab/papers/r3-communities/2024-park-wellconnected.pdf sha256:0d82d417eb469e4ce027f4784c94bc0b06ae2b14fcbc29c95a7f246a5d0c9ca9
 code: CM pipeline (github.com/illinois-or-research-analytics/cm_pipeline; not read)
-read: partial
-read_parts: [arXiv v2: §1, results on Open Citations (Fig. 1), definition f(n) = log10 n, Fig. 2 text, CM description]
+read: full
+read_parts: [whole arXiv v2: Results, Discussion, Materials and Methods, Figs. 1–9, Table 1]
 retrieved: 2026-11-30
 cites: [traag-2019-leiden]
 cited_by: [tabatabaee-2025-fastensemble, dindoost-2026-wcc]
@@ -43,3 +43,17 @@ without our own count.
 **Citation leads.** dindoost-2026-wcc; CM++ (JOSS 2024); Wedell et al. 2022; tabatabaee-2025-fastensemble.
 
 **Decision proposed.** adopt the metric in the quality protocol; reject CM in the product (coverage loss).
+
+**Full read (round 2, 2026-11-30).** Whole arXiv v2 read (2023; the card's DOI is the 2024 journal version, not re-read).
+Facts for the protocol: f(n) = log10 n is chosen as a deliberately mild bound, below
+Traag's CPM bound r(n − 1) for n ≥ 239; on Open Citations (75 M nodes, 1.36 G edges)
+98.7% of 2,184 Leiden-modularity clusters of size ≥ 11 have min cut 1 (Fig. 1); lower
+CPM resolution gives larger, less connected clusters. Infomap is well connected for only
+5% of orkut clusters and leaves 75% of them disconnected; Leiden leaves none
+disconnected. CM (remove degree ≤ f(n) nodes, VieCut min cut, recluster) keeps at most
+68.7% (Open Citations) and 24.6% (CEN) node coverage. On LFR emulations of the same
+graphs, coverage falls less than on the real graphs, and LFR's own ground truth is often
+disconnected, so LFR accuracy is questionable as a proxy (Discussion). Min cuts were
+computed per cluster with VieCut; no total cost is reported. For maps: "only portions of
+a network may exhibit community structure" supports labelling weak regions rather than
+forcing them (T8).

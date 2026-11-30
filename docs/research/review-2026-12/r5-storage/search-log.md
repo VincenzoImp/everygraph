@@ -83,6 +83,165 @@ labelled.
 | F | arXiv PDF | 2501.10479 (Severo et al.) | 1 | 0 | skimmed for the chase; not carded |
 | F | local reference lists | grep of local texts (Zuckerli, PEF, Pibiri, Log(Graph), CompressGraph, LACONIC, Besta survey, Carmona) for the card titles | 8 | 8 | cites/cited_by fields |
 
+## Second wave, bundle G: orderings (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| G | Semantic Scholar citations | arXiv:1602.08820 (BP), limit 1000, filtered year ≥ 2023 locally; 2026-11-30 | 131 total, 47 in 2023–2026 | 9 queued | one-hop forward chase; most citers are inverted-index retrieval |
+| G | Semantic Scholar citations | DOI:10.1109/IPDPS.2016.110 (Rabbit Order), limit 1000, year ≥ 2023 locally | 138 total, ~70 in 2023–2026 | 8 queued | one-hop forward chase; most citers are GNN/SpMM on GPU |
+| G | Semantic Scholar citations | DOI:10.1145/2882903.2915220 (Gorder), limit 1000, year ≥ 2023 locally | 198 total, ~90 in 2023–2026 | 12 queued | one-hop forward chase; storage, out-of-core and triangle-order works kept |
+| G | Semantic Scholar search | "graph reordering does not help slowdown overhead evaluation" and two more | 0 | 0 | HTTP 429 (shared rate limit); not retried |
+| G | arXiv API | all:reordering AND all:graph AND all:locality, max 40 | 40 | 3 | negative/overhead query; kept 2111.12281, 2306.10410, 2012.10026 |
+| G | arXiv API | all:reordering AND all:graph AND (negative OR overhead OR amortized OR preprocessing), newest first, max 40 | 31 | 2 | failures/negative results query; only the GNN study (rejected) and the pre-processing survey |
+| G | Crossref query.bibliographic | "graph reordering evaluation when does not help", from 2018, rows 20 | 20 | 1 | negative-results query; only Balaji–Lucia IISWC 2018 (already carded) |
+| G | Crossref query.bibliographic | titles of Rabbit Order, LLP, SlashBurn, Gorder, DBG, locality analysis, [Re] Gorder; rows 3 | 21 | 6 | DOIs and venues for cards (also found the ISPASS 2021 short paper "How Do Graph Relabeling Algorithms Improve Memory Locality?") |
+| G | Crossref works/<doi> | 10.1109/ICDE60146.2024.00193, 10.1109/TKDE.2025.3623928; query "Making Caches Work for Graph Analytics" | 3 | 3 | GoGraph ICDE and TKDE records; Cagra BigData 2017 DOI |
+| G | arXiv API id_list | 2306.10410, 1608.01362, 2407.14544 | 3 | 3 | records for BOBA, Cagra (journal_ref IEEE BigData 2017), GoGraph |
+| G | arXiv API and Crossref | "GraphBrew" | 0 / 3 | 0 | no paper for GraphBrew; carded as software |
+| G | git ls-remote / shallow clone | araij/rabbit_order, datourat/Gorder, faldupriyank/dbg | 3 | 3 | commits and licences (Rabbit: NTT evaluation licence; Gorder: MIT) |
+| G | Crossref works/{doi} | 10.1145/2939672.2939862; 10.1007/978-3-030-15712-8_22; 10.1145/3404835.3462991 (2026-11-30) | 3 | 3 | bibliographic records for cards |
+| G | Crossref query.bibliographic | "Tradeoff Options for Bipartite Graph Partitioning Mackenzie", rows=3 (2026-11-30) | 3 | 1 | TKDE DOI 10.1109/tkde.2022.3208902 (no volume in record) |
+| G | arXiv API id_list | 1602.08820 (2026-11-30) | 1 | 1 | preprint record of BP; the copy read |
+| G | git ls-remote + raw.githubusercontent | jmmackenzie/enhanced-graph-bisection, mpetri/faster-graph-bisection, pisa-engine/ecir19-bisection, pisa-engine/pisa HEAD and LICENSE (2026-11-30) | 4 | 4 | commits and licences (MIT for the two Rust repos; none found for ecir19-bisection); GitHub REST API rate-limited |
+| G | backward references | reference lists of the four BP papers (read in full) | ~90 | 8 | queued as pending in G1.queue.md; IR-only query-processing refs rejected silently as outside scope |
+| G | Crossref works/{doi} | 10.1145/2882903.2915220; 10.1109/IISWC47752.2019.9041948; 10.1109/IISWC53511.2021.00020 (2026-11-30) | 3 | 3 | bibliographic records |
+| G | DataCite dois/{doi} | 10.5281/zenodo.4836230 (2026-11-30) | 1 | 1 | ReScience record (not in Crossref) |
+| G | arXiv API id_list | 2001.08448; 2111.12281 (2026-11-30) | 2 | 1 | DBG preprint confirmed; 2111.12281 is Satav et al., not the locality paper |
+| G | arXiv API search | ti:"Locality Analysis of Graph Reordering"; au:Esfahani AND ti:reordering; au:Vandierendonck AND ti:locality (2026-11-30) | 0 | 0 | no arXiv copy of the IISWC 2021 paper found |
+| G | raw.githubusercontent | faldupriyank/dbg @ 3737683 LICENSE, README.md, ligra/dbg.h (2026-11-30) | 3 | 3 | Apache-2.0; determinism of generateDBGMapping |
+| G | local clone | competitors/Gorder @ 7ccdfe9 main.cpp, Graph.cpp, UnitHeap.cpp | 1 | 1 | tie-breaking, RNG, RCM pre-pass |
+| G | backward references | reference lists of the four papers | ~160 | 3 | queued pending; hardware-cache and distributed-partitioning refs left out |
+
+## Second wave, bundle I: containers and graph stores (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| reader | tool | terms, filters | hits | kept | why |
+| I | crossref works/<doi> | 10.14778/3626292.3626298, 10.1145/3749163, 10.14778/3749646.3749672 | 3 | 3 | bibliographic records of assigned papers |
+| I | arXiv API id_list | 2504.15247 | 0 (HTTP 429, 4 attempts spaced over ~10 min) | 0 | Lance record; pending |
+| I | Semantic Scholar paper | arXiv:2504.15247 fields=title,year,venue,externalIds,authors | 0 (HTTP 429, 3 attempts) | 0 | Lance record; pending |
+| I | Semantic Scholar citations | arXiv:2504.15247/citations limit=100 | 16 | 0 | forward chase of Lance; all application users, none decision-relevant |
+| I | Lance reference list (PDF) | refs [1]-[33] read in full | 33 | 0 | backward chase; queued 13, none carded (already carded or off topic) |
+| I | Semantic Scholar search | "silent data corruption file format", year 2015-2026 | 0 (HTTP 429) | 0 | failure query; pending |
+| I | arXiv API search | abs:"silent data corruption" AND (storage OR file OR checksum) | 0 (HTTP 429) | 0 | failure query; pending |
+| I | crossref works?query.bibliographic | "parquet file format bugs corruption", from 2018 | 20 | 0 | failure query; no format-bug study found |
+| I | crossref works?query.bibliographic | "silent data corruption storage checksum", from 2015 | 20 | 0 | mostly CPU/HPC SDC; queued 2 |
+| I | crossref works?query.bibliographic | "analysis of data corruption in the storage stack checksum" | 15 | 1 | Bairavasundaram TOS 2008; open FAST '08 copy from usenix.org; carded |
+| I | crossref works?query.bibliographic | "silent data corruptions at scale fleet CPU", from 2020 | 10 | 0 | queued SOSP 2023 and CACM 2026 as pending |
+| I | crossref works/<doi> | 10.1145/1416944.1416947 | 1 | 1 | record for bairavasundaram-2008-corruption |
+| I | Crossref | works/10.1145/3589263, works/10.14778/3598581.3598587, works/10.14778/3749646.3749718 (records) | 3 | 3 | bibliographic records |
+| I | Semantic Scholar citations | DOI:10.1145/3589263 (BtrBlocks), fields title,year,venue,externalIds, limit 200; 2026-11-30 | 92 | 1 carded, 11 queued pending | one-hop forward chase from BtrBlocks; most citers are float/time-series or GPU |
+| I | git clone --depth 1 | github.com/vortex-data/vortex, github.com/facebookincubator/nimble | 2 | 2 | code cards |
+| I | git ls-remote + raw LICENSE | maxi-k/btrblocks, cwida/FastLanes, spiraldb/fastlanes | 3 | 3 | commit and licence for code fields (GitHub API rate-limited) |
+| I | Crossref works | DOIs of BYO, Terrace, PaC-trees, Aspen, CPMA (records) | 5 | 5 | bibliographic records for cards |
+| I | Crossref works | BYO reference list, filter year >= 2022 | 10 | 1 | one-hop references; CPMA carded |
+| I | Semantic Scholar | DOI:10.14778/3665844.3665859/citations, limit 100 | 12 | 0 carded (2 closed) | one-hop citers |
+| I | Semantic Scholar | DOI:10.1145/3786646 and DOI:10.1109/HPEC62836.2024.10938461, openAccessPdf | 2 | 0 | both closed |
+| I | ACM DL | pdf 10.1145/3786646 | 0 | 0 | 403 anti-bot page; stopped |
+| I | arXiv abs page | 2305.05055 | 1 | 1 | CPMA open copy downloaded |
+| I | arXiv API | id_list 1904.08380,2204.06077; title searches "Rule-Based Compressed Graph", "Batch-Parallel Compressed Sparse Row" | 0 | 0 | HTTP 429; not retried in a loop |
+| I | Semantic Scholar search | "Kuzu Graph Database Management System" (4 tries over ~1 min) | 0 | 0 | HTTP 429 each time |
+| I | Crossref query.bibliographic | "Kùzu Graph Database Management System Feng Jin Salihoglu" | 5 | 0 | CIDR paper has no DOI; found Kùzu storage leads |
+| I | Crossref query.bibliographic | "Low-latency graph streaming using compressed purely-functional trees" | 3 | 1 | Aspen DOI |
+| I | Crossref works/DOI | 10.14778/3514061.3514065 | 1 | 1 | record for fuchs-2022-sortledton |
+| I | Crossref works/DOI | 10.1145/3698818 | 1 | 1 | record for yu-2024-lsmgraph |
+| I | Crossref works?query.bibliographic | "Revisiting the Design of In-Memory Dynamic Graph Storage", rows=3 | 3 | 1 | found DOI 10.1145/3709720 for su-2025 |
+| I | Crossref works/DOI | 10.1145/3709720 | 1 | 1 | record for su-2025-revisiting |
+| I | arXiv API | id_list=2212.11935,2502.10959,2411.06392 | 0 (HTTP 429) | 0 | rate-limited; not retried in a loop |
+| I | Semantic Scholar paper | arXiv:2212.11935 | 1 | 1 | found journal DOI 10.1007/s10766-024-00768-x |
+| I | Crossref works/DOI | 10.1007/s10766-024-00768-x | 1 | 1 | record for ahmed-2022-graphtango |
+| I | Semantic Scholar search | "BLAKE3 one function fast everywhere", limit=3 | 0 (HTTP 429, twice) | 0 | no record; bib from PDF title page; pending |
+| I | git clone --depth 1 | BLAKE3-team/BLAKE3-specs, oconnor663/bao, BLAKE3-team/BLAKE3 | 3 | 3 | spec PDF, Bao spec, crate features and hazmat |
+| I | DataCite API | dois/10.48550/arxiv.2504.15247 (Lance record; arXiv API 429) | 1 | 1 | record for pace-2025-lance |
+
+## Second wave, bundle H: ingest, ids, parsing (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| letter | tool | terms, filters | hits | kept | why |
+| H | tool | terms, filters | hits | kept | why |
+| H1 | Crossref works/DOI | 10.14778/3836663.3836710 | 1 | 1 | record for csveee |
+| H1 | Crossref works/DOI | 10.1007/s00778-019-00578-5 | 1 | 1 | record for simdjson |
+| H1 | Crossref works/DOI | 10.14778/3377369.3377372 | 1 | 1 | record for ParPaRaw |
+| H1 | Crossref works/DOI | 10.1145/3299869.3319898 | 1 | 1 | record for Ge et al. |
+| H1 | Crossref works?query.bibliographic | "Instant Loading for Main Memory Databases Muhlbauer", rows=3 | 3 | 1 | DOI 10.14778/2556549.2556555 found |
+| H1 | arXiv API | id_list=1902.08318,1905.13415 | 0 (HTTP 429) | 0 | rate-limited; Crossref records used |
+| H1 | crates.io API | csveee | 1 (0.2.1, MIT OR Apache-2.0) | 1 | pure-Rust status of csveee |
+| H1 | crates.io API | simd-json, simdutf8, csv-core | 3 | 1 | Rust port status for simdjson |
+| H1 | GitHub API | repos/ackxolotl/csveee-evaluation; users/ackxolotl/repos | 0 (rate limit 403) | 0 | licence checked from clone instead |
+| H1 | git clone --depth 1 | github.com/ackxolotl/csveee-evaluation, ackxolotl/csveee, simd-lite/simd-json | 3 | 3 | code status: nightly/stable, reparse, wasm, unsafe |
+| H | tool | terms, filters | hits | kept | why |
+| H | Crossref works | 10.1109/IPDPSW52791.2021.00050 | 1 | 1 | PIGO record |
+| H | Crossref works | 10.1145/2723372.2735369 | 1 | 1 | Ringo record |
+| H | arXiv API | id_list=2311.14650 (3 tries, http/https) | 0 (301, 429) | 0 | rate-limited; id/version taken from the PDF |
+| H | Semantic Scholar | arXiv:2311.14650 | 0 (429) | 0 | rate-limited |
+| H | Crossref works | query.bibliographic="GVEL Fast Graph Loading Edgelist Compressed Sparse Row", rows=5 | 5 | 1 | published GVEL chapter, 10.1007/978-3-031-90200-0_22 |
+| H | crates.io | q=pigo | 3 | 0 | no PIGO crate |
+| H | crates.io | q=gvel | 1 | 0 | no GVEL crate |
+| H | GitHub (git clone --depth 1) | GT-TDAlab/PIGO, puzzlef/graph-csr-openmp, snap-stanford/snap | 3 | 3 | code checks |
+| H | tool | terms, filters | hits | kept | why |
+| H3 | Crossref works | query.bibliographic="Engineering In-place (Shared-memory) Sorting Algorithms Axtmann", rows=3 | 3 | 1 | record for axtmann-2022-ips4o |
+| H3 | Crossref works | "Parallel Integer Sort: Theory and Practice Dong Dhulipala Gu Sun", rows=3 | 3 | 1 | PPoPP record; HOPC abstract version rejected |
+| H3 | Crossref works | "High-Performance and Flexible Parallel Algorithms for Semisort and Related Problems", rows=3 | 3 | 1 | SPAA 2023 record |
+| H3 | Crossref works | "A Top-Down Parallel Semisort Gu Shun Sun Blelloch", rows=3 | 3 | 1 | SPAA 2015 record |
+| H3 | Crossref works/{doi} | 4 DOIs above | 4 | 4 | volume/pages, citation counts |
+| H3 | crates.io API crates/{name} | ips4o, ips4o-rs, ips2ra, rdst, voracious_radix_sort, rayon, radsort, dmsort, semisort, crumsort, glidesort | 8 exist | 3 | ips4o is an empty 0.0.0 reservation; rdst, voracious, rayon carded |
+| H3 | crates.io API search | ips4o; ips2ra; samplesort; "parallel radix sort"; "in-place radix"; dovetail; semisort; "integer sort" | 2/0/1/78/58/7/0/2092 | 0 new | no Rust port of IPS4o, IPS2Ra, DTSort or semisort |
+| H3 | GitHub (git clone --depth 1) | Nessex/rdst, lakwet/voracious_sort | 2 | 2 | licence, unsafe count, memory notes |
+| H3 | GitHub API (gh) | ips4o/ips4o, ips4o/ips2ra, ucrparlay/DovetailSort, ucrparlay/Parallel-Semisort | 4 | 4 | licences: BSD-2, BSD-2, MIT, MIT |
+| H | tool | terms, filters | hits | kept | why |
+| H4 | Crossref works/DOI | 10.4230/LIPIcs.SEA.2025.19, .21 | 0 (404) | 0 | LIPIcs DOIs are not in Crossref |
+| H4 | Crossref works/DOI | 10.1137/1.9781611978957.1 | 1 | 1 | PHast ALENEX 2026 record |
+| H4 | Crossref query.bibliographic | "PtrHash Minimal Perfect Hashing at RAM Throughput", rows=3 | 3 | 0 | unrelated old MPHF papers |
+| H4 | DataCite dois/DOI | 10.4230/LIPIcs.SEA.2025.19, .21 | 2 | 1 | .21 is PtrHash; .19 is GreedyML (PDF prints wrong DOI) |
+| H4 | Semantic Scholar paper | arXiv:2502.15539 | 1 | 1 | PtrHash record, DOI .21 confirmed |
+| H4 | Semantic Scholar paper | arXiv:2504.17918, arXiv:2610.17833 (retries with 5–8 s waits) | 0 (429) | 0 | rate-limited |
+| H4 | arXiv API | id_list=2502.15539,2504.17918,2610.17833 (4 attempts) | 0 (429) | 0 | rate-limited; PHastR record unconfirmed |
+| H4 | crates.io API | crates/ph | 1 | 1 | ph 0.11.0, MIT OR Apache-2.0, repo beling/bsuccinct-rs |
+| H4 | git clone --depth 1 | github.com/beling/bsuccinct-rs | 1 | 1 | @ eea2cc9 (2026-11-26), code read for determinism |
+| H | arXiv API | id_list=2610.17833,2311.14650 (record check) | 2 | 2 | confirmed PHastR and GVEL records after sub-reader 429s |
+| H | tool | terms, filters | hits | kept | why |
+| H5 | Crossref works | 10.1109/TKDE.2023.3303341 | 1 | 1 | record for pibiri-2024-pthashem (TKDE 36(3), 2024) |
+| H5 | Crossref works | query.bibliographic="Modern Minimal Perfect Hashing A Survey", rows=3 | 3 | 1 | found journal version 10.1145/3797036 |
+| H5 | Crossref works | 10.1145/3797036 | 1 | 1 | record for lehmann-2026-mphfsurvey (ACM CSUR 58(10), 2026) |
+| H5 | arXiv API | id_list=2506.06536,2106.02350 | 0 (HTTP 429) | 0 | rate-limited; versions read taken from the PDF headers (v3, v2) |
+| H5 | crates.io API | ptr_hash, ph, sux, boomphf, pthash, phast, fmph | 5 found | 5 | pure-Rust availability; pthash is a GPL C++ binding |
+| H5 | git ls-remote | jermp/pthash, ByteHamster/MPHF-Experiments HEAD | 2 | 2 | commit ids for code: fields |
+
+The one-hop chases from csveee, PIGO and PtrHash (sub-reader H6) finished after the bundle report; their rows follow. Four Semantic Scholar queries failed on HTTP 429 and stay pending. H6 found no published deterministic, budgeted text-to-CSR build.
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| H | tool | terms, filters | hits | kept | why |
+| H6 | Crossref works search | query.bibliographic="One Pass to Parse Them All Ellmann Neumann", rows=5 | 5 | 1 | csveee DOI found: 10.14778/3836663.3836710 (PVLDB, issued 2026-07) |
+| H6 | Crossref works/{doi} | 10.1109/IPDPSW52791.2021.00050 (PIGO) | 1 | 1 | DOI verified; 13 references listed; is used as backward chase since S2 elides references |
+| H6 | Crossref works/{doi} | 10.14778/3836663.3836710 (csveee) | 1 | 1 | 20 references (matches local txt list of 20); is-referenced-by-count 0 |
+| H6 | Crossref works/{doi} x17 | resolve DOI-only references of csveee and PIGO | 17 | 3 | titles resolved; kept Multi-Hypothesis CSV, Wrangling messy CSV (+ Mitlöhner, no DOI), rest known/background |
+| H6 | S2 /paper/DOI:10.14778/3836663.3836710/citations | fields title,year,venue,externalIds, limit 500 | 0 | 0 | no citers indexed (paper from 2026) |
+| H6 | S2 /paper/DOI:10.14778/3836663.3836710/references | same | 0 | 0 | publisher elided references; used Crossref + local txt |
+| H6 | S2 /paper/DOI:10.1109/IPDPSW52791.2021.00050/citations | same | 6 | 0 | ParaGrapher x2 already carded; hyperedge queries, PGAbB, MG-GCN x2 use PIGO only as loader |
+| H6 | S2 /paper/DOI:10.1109/IPDPSW52791.2021.00050/references | same | 0 | 0 | publisher elided; used Crossref (13 refs) and local txt |
+| H6 | S2 /paper/arXiv:2502.15539/citations | same | 16 | 7 | 6 already in review; kept SSHash v2, eps-cost sharding, k-perfect MPHF, JSON structural index, OnPair; rejected crypto/genomics/column |
+| H6 | S2 /paper/arXiv:2502.15539/references | same | 41 | 3 | kept FMPH (Rust ph), SSHash, eps-cost sharding; ~12 already in review; rest classic theory/background |
+| H6 | S2 search | "k-mer counting external memory parallel disk", year 2017-2026, limit 20 | 20 (total 47) | 2 | Tuna "To sort or to hash?" (high), BIKE deterministic; rest distributed/GPU/FPGA/genomics |
+| H6 | S2 search | "de Bruijn graph construction compacted parallel", 2017-2026 | 20 (total 242) | 4 | Cuttlefish 3 (high), GGCAT (Rust), Cuttlefish 2, Bifrost; rest assembly-specific |
+| H6 | S2 search | "compacted colored de Bruijn graph construction Rust", 2017-2026 | - | - | FAILED: HTTP 429 on all retries, two runs |
+| H6 | S2 search | "minimal perfect hash k-mer dictionary", 2017-2026 | 20 (total 43) | 3 | LPHash, RSHash, SSHash v2; PtrHash/k-perfect already known; rest k-mer specific or crypto |
+| H6 | S2 search | "k-mer counting memory budget partitioning minimizers", 2017-2026 | - | - | FAILED: HTTP 429, two runs |
+| H6 | S2 search | "parallel external memory duplicate elimination hashing", 2017-2026 | - | - | FAILED: HTTP 429, two runs |
+| H6 | S2 search (negative) | "graph loading bottleneck ingest time analytics", 2017-2026 | 20 (total 1006) | 0 | negative control: no hit studies graph load cost; results are generic real-time analytics, PMEM graph, GNN data loading. Supports that "ingest dominates" is rarely measured as a topic |
+| H6 | S2 search | "edge list to CSR construction parallel", 2017-2026 | - | - | FAILED: HTTP 429, two runs |
+| H6 | arXiv API | abs:"k-mer counting" AND abs:memory | - | - | FAILED: 429 on first run; replaced by next row |
+| H6 | arXiv API | abs:"k-mer counting", max 30, relevance | 30 (18 from 2017+) | 2 | AutoCSF, 1807.01566 (low); rest approximate/distributed/genomics |
+| H6 | arXiv API | abs:"de Bruijn graph" AND abs:construction AND abs:compacted | - | - | FAILED: 429 on first run; replaced by next row |
+| H6 | arXiv API | abs:"de Bruijn graph" AND abs:compacted, max 30 | 30 (8 from 2017+) | 0 | string-index theory and genomics only |
+| H6 | arXiv API | abs:"k-mer" AND abs:"minimal perfect hash" | 1 | 1 | LPHash (same as S2 hit) |
+| H6 | arXiv API | abs:"k-mer" AND abs:"external memory" | 0 | 0 | no hits |
+| H6 | arXiv API (negative) | abs:"graph loading" AND abs:bottleneck | 0 | 0 | negative control: no arXiv abstract with this phrase pair |
+| H6 | arXiv API | abs:"edge list" AND abs:CSR AND abs:construction | 2 | 0 | 2012 MPI external graph build, DGAP (PMEM dynamic); both rejected |
+| H6 | Crossref works/{doi} x6 | abstracts: Tuna, BIKE, Cuttlefish 3, GGCAT, SSHash v2, RSHash | 6 | 6 | triage by abstract; BIKE has no abstract in Crossref |
+| H6 | crates.io API | ggcat-api, sshash, ptr_hash, ph, cuttlefish, kmc-rs, needletail | 7 | 3 | sshash 0.8.2 (COMBINE-lab/sshash-rs, Rust port), ph 0.11.0 (FMPH, Rust), ptr_hash 2.1.5; GGCAT not on crates.io (GitHub algbio/ggcat); "cuttlefish" crate is unrelated |
+
 ## Pass 2: citation graph
 
 Pending. One run started on 2026-11-30 (`citegraph/seeds.txt`, 28 seeds, `--hops 2`, keywords on compression, ordering, CSR, ingest, residency) hit OpenAlex HTTP 429 repeatedly (the keyless budget is shared by all areas) and was stopped by PID before it wrote output. The coordinator runs the graph passes once a key is in place. One-hop chasing by the readers (OpenAlex, Crossref, Semantic Scholar) is logged above.
