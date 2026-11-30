@@ -3,7 +3,7 @@ id: harris-2020-numpy
 title: "Array programming with NumPy"
 authors: Charles R. Harris, K. Jarrod Millman, Stéfan J. van der Walt, Ralf Gommers, Pauli Virtanen, David Cournapeau, et al.
 year: 2020
-venue: Nature 585, 357-362
+venue: Nature 585
 doi: 10.1038/s41586-020-2649-2
 arxiv: 2006.10256
 fulltext: https://arxiv.org/pdf/2006.10256

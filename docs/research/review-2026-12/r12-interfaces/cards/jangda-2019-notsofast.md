@@ -3,7 +3,7 @@ id: jangda-2019-notsofast
 title: "Not So Fast: Analyzing the Performance of WebAssembly vs. Native Code"
 authors: Abhinav Jangda, Bobby Powers, Emery D. Berger, Arjun Guha
 year: 2019
-venue: USENIX ATC 2019, 107-120
+venue: USENIX ATC 2019
 fulltext: https://www.usenix.org/system/files/atc19-jangda.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2019-jangda-notsofast.pdf sha256:f3fd02bdff58579e7f01b59d67b2926939d9c1116d9edd56576db6719427ef8a
 read: partial

@@ -32,8 +32,40 @@ reached), so all reading below is this agent's own.
 | Q13 | Crossref | 12 DOIs of cards (crdoi.py) | 12 | 12 | verified records; Lux year corrected to 2021 |
 | Q14 | curl | open PDFs of 25 papers to /home/tux/graphlab/papers/r12-interfaces/ | 25 | 25 | four first URLs failed (HTML or empty) and were replaced |
 
+## Pass 2: notebooks, Wasm, API evolution, CLI and graph-library code
+
+A different query family from pass 1: by failure modes and practice (notebook pain,
+breaking changes, progress perception, agent readers) rather than by system name.
+
+| # | Tool | Terms or target | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| P1 | web | "What's wrong with computational notebooks" PDF | 10 | 1 | author copy found |
+| P2 | curl | Barik 2017, Hagberg 2008 (two URLs), Harrison 2010, Astrauskas 2020, Rule 2018 author URLs | 6 | 0 | empty or HTML; listed in missing.md or rejected |
+| P3 | curl | Harrison 2007, Palkar 2019, Haas 2017, Chattopadhyay 2020, Treinish 2022, Dave 2016, Bogart 2016, Bogart 2021 | 8 | 8 | carded |
+| P4 | web | rustwasm sunset, wasm-pack | 0 | 0 | web search budget of the session used up from here on |
+| P5 | fetch | Inside Rust blog 2025-07-21; rustc wasm32-unknown-unknown page; webassembly.org/features (empty table) | 3 | 2 | toolchain state |
+| P6 | curl | WebAssembly/website features.json | 1 | 1 | feature support by engine |
+| P7 | gh api | repos rustwasm/wasm-pack, wasm-bindgen/wasm-bindgen | 2 | 2 | maintenance state |
+| P8 | fetch | drdobbs.com Clarke 2004 | 0 | 0 | the site does not resolve (missing.md) |
+| P9 | code | networkx exceptions, subgraph views, pagerank; graph-tool GraphView; python-graphblas expr and recorder; duckdb tools/shell (output modes, agent mode); everygraph-py run.rs and pyclass attributes; everygraph-cli table.rs | — | 5 cards | API conventions and gaps |
+| P10 | Crossref | 12 DOIs (crdoi.py), then 2 title queries | 14 | 13 | one DOI written from memory was wrong (Grill 2012) and was corrected from Crossref |
+
+## Corrections made while reading
+
+- Seed `10.25080/gerudo-f2bc6f59-029` is the SciPy talk; the paper is `-001`. Fixed in
+  `citegraph/seeds.txt` and in the coordinator's copy before the graph ran.
+- The clig card first claimed the second Ctrl-C was unspecified; ux-contract C-5 specifies
+  it. Corrected.
+- The Haas card first quoted a performance range from memory; removed (the section was not
+  read).
+
 ## Citation graph
 
 | # | Tool | Seeds | Status |
 |---|---|---|---|
-| G1 | citegraph.py (OpenAlex) | `citegraph/seeds.txt`, 27 seeds, copied to `/home/tux/graphlab/review-2026-12/citegraph/r12-interfaces-seeds.txt` for the coordinator's `run-all.sh` | pending: not run by this area (budget, then the coordinator runs the graphs one at a time) |
+| G1 | citegraph.py (OpenAlex) | `citegraph/seeds.txt`, 27 seeds, run by the coordinator's `run-all.sh` with `--hops 2 --max-citing 200 --top 400` | done 2026-11-30 15:49-15:51: 8,399 candidates, 400 written (`citegraph/r12-interfaces-seeds.tsv`); top 80 triaged in queue.md; 3 new cards (piccioni-2013-apiusability, stylos-2008-sap, stylos-2007-designspace) |
+
+The graph confirms the bias noted in synthesis § 7: its top 30 is dominated by the API
+usability line (CMU, Robillard, Scheller) and by software papers that cite the seeds for
+their tools. Notebook and Wasm works rank lower; the graph surfaced no new packaging or
+command-line research.

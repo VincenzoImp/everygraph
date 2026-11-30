@@ -1,4 +1,19 @@
 # r12-interfaces: missing sources
 
-None yet: every source tried so far was found on an open page. Sources not yet searched
-are `pending` in queue.md, not missing.
+Searched on 2026-11-30 at the DOI page, the authors' pages named below, and arXiv
+(title search). Web search was used up for the session after the first rounds, so some
+searches stopped at the first author URL; the owner may find other open copies. ACM
+papers are open on the ACM Digital Library but it blocks scripts.
+
+| # | Priority | Work | Year | DOI | Where it can be downloaded | Why it matters, part missing | Decision it blocks |
+|---|---|---|---|---|---|---|---|
+| 1 | high | Becker, Denny, Pettit et al., "Compiler Error Messages Considered Unhelpful: The Landscape of Text-Based Programming Error Message Research" (ITiCSE WG reports) | 2019 | 10.1145/3344429.3372508 | https://dl.acm.org/doi/pdf/10.1145/3344429.3372508 | The survey of error-message research; the guidelines to check against the error pattern of ux-contract § 6.1. Whole text. | Whether the refusal and error texts follow the evidence (m8-08 review) |
+| 2 | high | Barik, Smith, Lubick et al., "Do Developers Read Compiler Error Messages?" | 2017 | 10.1109/ICSE.2017.59 | https://www.barik.net/archive/2017_icse_compiler_errors.pdf (failed: empty); IEEE Xplore | Eye-tracking evidence on how error text is read; the order of what, why, ways forward. Whole text. | Same as 1 |
+| 3 | high | Grill, Polacek, Tscheligi, "Methods towards API Usability: A Structural Analysis of Usability Problem Categories" (HCSE 2012, LNCS 7623) | 2012 | 10.1007/978-3-642-34347-6_10 | https://link.springer.com/chapter/10.1007/978-3-642-34347-6_10 | Shows heuristic evaluation and lab observation find mostly different API problems (cited by Myers 2016); the primary table. | T12: adding a heuristic evaluation to m8-08 |
+| 4 | medium | Rauf, Troubitsyna, Porres, "A systematic mapping study of API usability evaluation methods" | 2019 | 10.1016/j.cosrev.2019.05.001 | https://doi.org/10.1016/j.cosrev.2019.05.001 (publisher page, closed) | The map of evaluation methods; the anti-echo-chamber check against the CMU-dominated set. Whole text. | Choice of evaluation methods for the pre-launch review |
+| 5 | medium | Scheller, Kühn, "Automated measurement of API usability: The API Concepts Framework" | 2015 | 10.1016/j.infsof.2015.01.009 | https://doi.org/10.1016/j.infsof.2015.01.009 (publisher page, closed) | Automated API usability metrics that could run in CI on the Python stubs. Whole text. | Whether an automated usability metric is worth adding to CI |
+| 6 | medium | Rule, Tabard, Hollan, "Exploration and Explanation in Computational Notebooks" (CHI) | 2018 | 10.1145/3173574.3173606 | https://dl.acm.org/doi/pdf/10.1145/3173574.3173606; https://adamrule.com/files/papers/chi_2018_computational_notebooks_final_web.pdf (failed) | Corpus study of 1 M notebooks; how results are displayed and explained. Whole text. | Notebook card design (m5-10) |
+| 7 | medium | Watt, Rossberg, Pichon-Pharabod, "Weakening WebAssembly" (OOPSLA) | 2019 | 10.1145/3360559 | https://dl.acm.org/doi/pdf/10.1145/3360559 (PACMPL, open access) | The memory model of Wasm threads; what determinism threaded kernels keep in the browser. Whole text. | ADR 0014 promise on the threaded browser build (#108) |
+| 8 | low | Myers, "The importance of percent-done progress indicators for computer-human interfaces" (CHI) | 1985 | 10.1145/1165385.317459 | https://dl.acm.org/doi/pdf/10.1145/1165385.317459 | The seminal progress-indicator study. Whole text. | None directly (supports ux-contract § 4) |
+| 9 | low | Hagberg, Schult, Swart, "Exploring Network Structure, Dynamics, and Function using NetworkX" (SciPy) | 2008 | none | https://conference.scipy.org/proceedings/SciPy2008/paper_2/full_text.pdf and the lowercase variant (both returned HTML); OSTI 960616 (returned HTML) | NetworkX's original design rationale. Whole text. | None directly |
+| 10 | low | Clarke, "Measuring API Usability" (Dr. Dobb's Journal) | 2004 | none | www.drdobbs.com (does not resolve); a web archive copy may exist | The cognitive-dimensions questionnaire for APIs used by Microsoft. Whole text. | T12 checklist content |

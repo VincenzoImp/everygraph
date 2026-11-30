@@ -3,7 +3,7 @@ id: horvath-2019-longtail
 title: "The Long Tail: Understanding the Discoverability of API Functionality"
 authors: Amber Horvath, Sachin Grover, Sihan Dong, Emily Zhou, Finn Voichick, Mary Beth Kery, Shwetha Shinju, Daye Nam, Mariann Nagy, Brad Myers
 year: 2019
-venue: VL/HCC 2019, 157-161
+venue: VL/HCC 2019
 doi: 10.1109/VLHCC.2019.8818681
 fulltext: http://www.cs.cmu.edu/~NatProg/papers/Horvath-VL-HCC-2019.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2019-horvath-longtail.pdf sha256:375dc3c8496f3c78ccb34748b7876577dd92f79b13007cf2f8b59f08f400dd6a

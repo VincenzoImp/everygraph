@@ -3,7 +3,7 @@ id: meurer-2023-arrayapi
 title: "Python Array API Standard: Toward Array Interoperability in the Scientific Python Ecosystem"
 authors: Aaron Meurer, Athan Reines, Ralf Gommers, Yao-Lung L. Fang, John Kirkham, Matthew Barber, Stephan Hoyer, Andreas Müller, Sheng Zha, Stephannie Jiménez Gacha, Leo Fang, Tyler Reddy, Saul Shanabrook, Hameer Abbasi, Alexandre Passos
 year: 2023
-venue: Proceedings of the 22nd Python in Science Conference (SciPy 2023), 8-17
+venue: Proceedings of the 22nd Python in Science Conference (SciPy 2023)
 doi: 10.25080/gerudo-f2bc6f59-001
 fulltext: https://pdfs.semanticscholar.org/6229/daf67ded2d5796191b6a63d2cb31de905332.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2023-meurer-arrayapi.pdf sha256:0aaedf1e12442932870713ce0cc77277a577cc79225e3239b5403aa8b07e3f42

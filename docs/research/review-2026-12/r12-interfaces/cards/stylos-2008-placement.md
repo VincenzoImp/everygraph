@@ -3,7 +3,7 @@ id: stylos-2008-placement
 title: "The implications of method placement on API learnability"
 authors: Jeffrey Stylos, Brad A. Myers
 year: 2008
-venue: FSE 2008 (16th ACM SIGSOFT International Symposium on Foundations of Software Engineering), 105-112
+venue: FSE 2008 (16th ACM SIGSOFT International Symposium on Foundations of Software Engineering)
 doi: 10.1145/1453101.1453117
 fulltext: https://www.cs.cmu.edu/~NatProg/papers/FSE2008-p105-stylos.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2008-stylos-methodplacement.pdf sha256:1398fcf2c641383be0c555383cf6ee08ee1efb978dcdcc39fea6c7834a13f03b

@@ -3,7 +3,7 @@ id: myers-2016-apiusability
 title: "Improving API Usability"
 authors: Brad A. Myers, Jeffrey Stylos
 year: 2016
-venue: Communications of the ACM 59(6), 62-69
+venue: Communications of the ACM 59(6)
 doi: 10.1145/2896587
 fulltext: http://www.cs.cmu.edu/~natprog/papers/p62-myers-CACM-API_Usability.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2016-myers-apiusability.pdf sha256:75dcf48b26b211903d5df4a3bc25e546aaa64d2b10563c02753da3cc733b8c8e
