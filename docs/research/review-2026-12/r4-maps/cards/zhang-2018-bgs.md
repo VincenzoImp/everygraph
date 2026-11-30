@@ -6,36 +6,50 @@ year: 2018
 venue: IS&T Electronic Imaging 2018, Visualization and Data Analysis (VDA), 378-1–378-9
 doi: 10.2352/ISSN.2470-1173.2018.01.VDA-378
 record: crossref doi:10.2352/ISSN.2470-1173.2018.01.VDA-378
-fulltext: closed to scripts — library.imaging.org (open access) and the Mississippi State thesis (scholarsjunction.msstate.edu/td/2923, viewcontent.cgi?article=3922) both answer with a Cloudflare challenge
-local: none
+fulltext: owner download (IS&T, open access, 2026-11-30)
+local: /home/tux/graphlab/papers/r4-maps/2018-zhang-bgs.pdf sha256:f5f8620daed4e9958c89e8eec2183605d4953a0d2b1680b92204a9e9ca0ffd8e
 code: none found
-read: abstract
-read_parts: [thesis landing-page abstract (Fangyan Zhang, Mississippi State); Crossref record]
+read: full
+read_parts: [all 9 pages: architecture, hierarchy, view and visualization modes, case studies, Table 2, discussion]
 retrieved: 2026-11-30
 area: r4-maps
 cites: []
 cited_by: []
 ---
-**Problem and contract.** From the thesis abstract: a system that builds a hierarchy from
-the original graph and lets the user expand and collapse clusters; Spark computes the
-clustering and the views; "capable of visualizing a graph up to 1 billion nodes or edges
-in real-time"; hierarchy view, navigation and search, graph view and search. The thesis
-also benchmarks graph sampling methods and proposes distributed sampling on Spark.
+**Problem and contract.** Explore graphs too large for one machine's memory by a cluster
+hierarchy: expand and collapse clusters, search, and show edges between levels.
 
-**How it works / Results.** Not read: the PDFs are behind an anti-bot wall. The
-"1 billion in real time" is an abstract claim without a stated machine or protocol.
+**How it works.**
+- Spark on an HPC cluster builds a Louvain hierarchy and serves filtering and aggregation;
+  R/Shiny with visNetwork draws in the browser (Fig. 1).
+- Hierarchy view (vertical links) and graph view (links within a level); "crossover edges"
+  link an expanded cluster's children to neighbours at other levels. Checking them costs
+  m × n candidate pairs for m children and n neighbours.
+- Minimum mode (only one expanded path; older expansions collapse) and Add-Up mode (keep
+  all expansions); Local-Memory mode (whole graph in the client) and Distributed-Memory
+  mode (fetch only the neighbours' and children's data, once per expansion).
+- Search shows a node with its hierarchy path, or several nodes with common neighbours.
 
-**Limits.** Abstract only. The note in AREAS.md calls it a "seed"; nothing in the
-abstract suggests a technique we lack (expand/collapse over a cluster hierarchy is
-ASK-GraphView's, already studied).
+**Results, with their conditions** (Table 2, cluster size and nodes not stated).
+Friendster (65.6 M nodes, 1.8 B edges, 30 GB): clustering 4.2 h, loading 3 min, about 20 s
+delay per interaction in Distributed-Memory mode; Facebook (4,039 nodes) and Flight (3,125
+nodes): 1–3 s. No user study; the usability claims are the authors' case studies.
 
-**Takeaways for Everygraph.** None until read. The likely value is its comparison with
-other tools on scalability and usability, and its sampling benchmark (sampling as an
-alternative to aggregation for overviews).
+**Limits.** The authors': clustering must run before viewing; large memory needed; the
+delay grows with the crossover edges of an expansion. Ours: "real time" in the abstract
+means about 20 s per expansion on Friendster on an unstated cluster.
 
-**Safe claims and do-not-claim.** Do not cite "1 billion nodes in real time" as a result.
+**Takeaways for Everygraph.** None new: expand/collapse over a cluster hierarchy is
+ASK-GraphView's, already covered; our map shows every level as nested discs with tiles,
+so an expansion does not query a back end. Two facts are useful as comparison points:
+a 4.2 h distributed Louvain on Friendster, and ~20 s per expansion. Both are distributed
+and unspecified, so they are context, not a baseline for our single-machine numbers. The
+thesis's sampling benchmark (missing.md M3) is not in this paper.
 
-**Citation leads.** Its citers on expand/collapse navigation of hierarchies at scale;
-PNNL work by P. C. Wong on extreme-scale graph visualization.
+**Safe claims and do-not-claim.** Safe: "BGS reported about 20 s per expansion on
+Friendster after 4.2 h of clustering on Spark (Table 2)". Do not cite "1 billion nodes in
+real time".
 
-**Decision proposed.** monitor; in missing.md (owner download, medium-low priority).
+**Citation leads.** Zhang's PhD thesis (M3); PNNL work by P. C. Wong.
+
+**Decision proposed.** reject as a source of technique; keep as a comparison point.

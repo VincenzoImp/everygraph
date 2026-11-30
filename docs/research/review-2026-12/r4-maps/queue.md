@@ -50,7 +50,7 @@ missing.md). "via" names how it was found.
 | Graph Cities (BigVis 2021) | abello-2021-graphcities | AREAS seed | accepted |
 | Giga Graph Cities (CG&A 2022) | doi:10.1109/MCG.2022.3172650 | AREAS seed | accepted (full text from the owner, round 2) |
 | Graph-Cities code | github endlesstory0428/Graph-Cities | AREAS seed | accepted (in abello-2021-graphcities) |
-| BGS: Big Graph Surfer (EI 2018) | doi:10.2352/ISSN.2470-1173.2018.01.VDA-378 | AREAS seed | accepted (abstract card); full text missing (M2, M3) |
+| BGS: Big Graph Surfer (EI 2018) | doi:10.2352/ISSN.2470-1173.2018.01.VDA-378 | AREAS seed | accepted; zhang-2018-bgs read in full (late papers f); thesis M3 still missing |
 | Graph mapping (InfoVis journal 2017) | doi:10.1177/1473871616661195 | AREAS seed | accepted: jonker-2017-graphmapping, journal read in full (owner download 2026-11-30); evidence for the child bound (§ 1.2 item 8) |
 | Aperture Tiles code | github unchartedsoftware/aperture-tiles | AREAS seed | accepted |
 | SNAP-tFDP (VIS 2026) + code | arXiv:2608.01907 | AREAS seed | accepted |
@@ -68,13 +68,13 @@ missing.md). "via" names how it was found.
 | Kyrix (2019) | arXiv:1905.04638 | backward from Mosaic | pending |
 | VegaFusion, M4, DIEL, Khameleon, ForeCache | — | backward from Mosaic | pending |
 | Progressive analytics (Fekete–Primet 2016) | arXiv:1607.05162 | AREAS seed | accepted |
-| Progressive VA (Stolper 2014) | doi:10.1109/TVCG.2014.2346574 | AREAS seed | missing (M6; Unpaywall is_oa false) |
+| Progressive VA (Stolper 2014) | doi:10.1109/TVCG.2014.2346574 | AREAS seed | accepted; stolper-2014-pva, read in full (owner download, late papers f) |
 | How progressive visualizations affect exploratory analysis (Zgraggen 2017) | doi:10.1109/TVCG.2016.2607714 | AREAS seed | accepted (thesis ch. 5 from the owner, round 2) |
 | A review and characterization of PVA (Angelini 2018) | doi:10.3390/informatics5030031 | AREAS seed | accepted |
 | Trust, but verify (CHI 2017) | doi:10.1145/3025453.3025456 | search "approximate visualization trust" | accepted |
 | Interactive dynamics for visual analysis (CACM 2012) | doi:10.1145/2133806.2133821 | AREAS seed family | accepted |
 | Generalized selection (Heer 2008) | doi:10.1145/1357054.1357203 | AREAS seed family | accepted |
-| Selection: 524,288 ways (Wills 1996) | doi:10.1109/INFVIS.1996.559216 | AREAS seed family | missing (M10) |
+| Selection: 524,288 ways (Wills 1996) | doi:10.1109/INFVIS.1996.559216 | AREAS seed family | accepted; wills-1996-selection, read in full (owner download, late papers f) |
 | CMV state of the art (Roberts 2007) | doi:10.1109/CMV.2007.20 | AREAS seed family | accepted: roberts-2007-cmv, read in full (late papers) |
 | Snap-Together (North & Shneiderman 2000) | doi:10.1145/345513.345282 | AREAS seed | pending |
 | Polaris (Stolte 2002) | doi:10.1109/2945.981851 | AREAS seed | pending |
@@ -92,7 +92,7 @@ missing.md). "via" names how it was found.
 | Evaluating graph layout algorithms (CGF 2024) | doi:10.1111/cgf.15073 | earlier review gap | accepted |
 | Graph Tiles (GD 2025 poster) | doi:10.4230/LIPIcs.GD.2025.51 | earlier review gap | accepted (out of scope: gap closed) |
 | LargeNetVis (VIS 2022) | doi:10.1109/TVCG.2022.3209477 | earlier review gap | accepted |
-| From WebGL to WebGPU: a reality check (IMC 2025) | doi:10.1145/3730567.3764504 | earlier review gap | pending (ACM; dl.acm.org/doi/pdf/10.1145/3730567.3764504 for the owner if scripts are blocked) |
+| From WebGL to WebGPU: a reality check (IMC 2025) | doi:10.1145/3730567.3764504 | earlier review gap | accepted; sengupta-2025-webgpu, read in full (owner download, late papers f) |
 | Embedding Atlas (2025) | arXiv:2505.06386 | earlier review (abstract) | accepted |
 | WizMap (Wang et al. 2023) | arXiv:2306.09328 | backward from Embedding Atlas | pending |
 | Cosmograph / cosmos.gl | github cosmograph-org/cosmos | AREAS seed | accepted (two cards) |
@@ -108,7 +108,7 @@ missing.md). "via" names how it was found.
 | MSAGL.js (code of tile generation) | github microsoft/msagljs | AREAS seed | accepted |
 | Blelloch–Fineman–Shun, greedy MIS parallel (SPAA 2012) | doi:10.1145/2312005.2312058 | our label rule (deterministic parallel greedy) | accepted |
 | COPC / untwine / Potree converter (out-of-core LOD of points) | — | adjacent community (sci-vis) | pending |
-| Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 ; doi:10.1016/j.comgeo.2009.03.006 | label consistency (earlier review: abstracts) | 2010: accepted, been-2010-activeranges, read in full (late papers; § 1.2 item 9); 2006: missing (M11) |
+| Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 ; doi:10.1016/j.comgeo.2009.03.006 | label consistency (earlier review: abstracts) | 2010: accepted, been-2010-activeranges, read in full (late papers; § 1.2 item 9); 2006: accepted, been-2006-dynamiclabeling, read in full (late papers f) |
 | Earlier review, downloaded not read: Bikakis framework 2017, Muelder treemap layout 2008, VMap 2023, overview+detail compound graphs 2024 | papers/maps | earlier review | pending |
 | Zinsmaier et al., LOD rendering of large graphs (TVCG 2012) | doi:10.1109/TVCG.2012.238 | earlier review (abstract only) | accepted |
 | Earlier review, abstract only: Grouse 2007, MapSets 2015, Mondal 2018, graphVizdb 2016, GPU FA2 2017, Wang 2024 stress, Smelser 2024 normalized stress | papers/maps | earlier review | pending (read the ones that carry a rule we use: Zinsmaier LOD, Smelser/Wang stress) |
