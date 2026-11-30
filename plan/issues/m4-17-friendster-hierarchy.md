@@ -1,6 +1,6 @@
 ---
 title: Friendster map hierarchy: memory and size on disk of the stored levels
-milestone: M4 · Communities and hierarchy
+milestone: F3 · Communities and hierarchy
 labels: type:experiment, area:community, P1, risk:low, size:S
 ---
 **Why.** The last acceptance criterion of {{#m4-06-hierarchy-artifact}}: the Friendster map hierarchy is written with memory that does not grow with the number of levels, and its size on disk is reported against the tracer's 42.5 GB (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` row 14). It needs more memory than the 8 GB of an implementation agent, so it runs in the coordinator's window. On lj and orkut (exploratory, PR #268) the writer's reserved peak is below Leiden's, and the files are 3.8× and 4.8× smaller than the lab's layout of the same levels.

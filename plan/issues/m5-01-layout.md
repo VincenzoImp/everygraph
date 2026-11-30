@@ -1,32 +1,33 @@
 ---
-title: Layout engine: hierarchy-constrained, deterministic, parallel
-milestone: M5 · The map
+title: Layout engine: hierarchy-constrained, deterministic, parallel, under a budget
+milestone: F4 · The map
 labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
 ---
-**Why.** The lab layout (disc per community with area ∝ node count, small force solve among siblings inside the parent, recursive) is cheap — `O(m·D + Σk²)` with bounded fan-out — and readable, while an embedding + PCA layout was a blob at every zoom (edge-length ratio 0.244 vs 0.014).
+**Goal.** Production layout of the map tree: positions and discs for every region and node, stored as a derived artifact, byte-identical at any thread count and budget, built under a budget on graphs whose adjacency does not fit in RAM.
 
-**Scope**
-- [ ] Production implementation of the layout chosen in {{#m1-07-layout-area}}: nested disc packing (`lab/m1-07-layout-area/results/README.md`; power-diagram cells lost on cost and local quality)
-- [ ] Input: map hierarchy ({{#m4-07-map-hierarchy}}) and its sibling graph, the graph between the children of each region (`docs/spec/eg-communities.md` § 6); output: coordinates and radii/cells per tree node, node coordinates at the leaves — stored as a derived artifact
-- [ ] Parallelize the serial apply pass (lab scaling 6–7× at 32 threads; subtrees are independent)
-- [ ] Deterministic by construction: fixed iteration order, no thread-dependent float merges (the lab found and fixed one). Angles and jitter through `everygraph_core::math` and `everygraph_core::rng` ({{#m2-26-core-math}}, {{#m2-27-counter-rng}}), not `f64::cos`/`sin` (`lab/e-map/gmap/src/layout.rs` l. 139–140) or SplitMix64 streams, so that native and wasm32 give the same bytes
-- [ ] Siblings placed by stress on the parent's quotient graph, then packed (ADR 0017 amendment, {{#m1-18-layout-baseline}}; lab version `lab/e-map/gmap/src/stress.rs`, `--solve stress`). In the lab it raised NP₁ and NP@10 on lj and orkut, brought orkut's Spearman (layout vs hop distance) from 0.03 to 0.33, cost about 1.8× the force solve's CPU, and was byte-identical at 3 and 8 threads on lj (`lab/m1-18-layout-baseline/results/README.md`, `ab_lj.jsonl`). It replaces the force solve; {{#m1-07-layout-area}} kept disc packing and found no gain from an external-neighbour pull, so none is built
-- [ ] Leaf placement: a few force iterations for small communities, deterministic neighbor-guided packing for large ones
-- [ ] Memory bounded by the accountant; out-of-core for leaves (process subtree by subtree)
-- [ ] Never load the graph into the heap. On Friendster under 16 GiB the lab layout was killed with the graph in the heap (15.7 s) and fit with it memory-mapped (3.7 GiB anonymous), but took 405.1 s against 69.6 s with 56 GiB (5.8×) and re-read 733 GB, with the kernel's default readahead (no `madvise`; `MADV_RANDOM` not tried) ({{#m1-01-e2e-tracer}}, `bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` rows 18–19, 22–23). Read the graph in locality order, and lay out the upper levels from the hierarchy's quotient graphs ({{#m4-06-hierarchy-artifact}}) rather than from the full adjacency
-- [ ] Bounded memory for a parent with millions of children: the lab's derived-region step builds an unbounded map over sibling pairs when a parent has more than 384 children, and on the plain Louvain hierarchy (a parent with 18.7 M children) it was killed during depth 3 even with 56 GiB (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` rows 17, 20–21)
-- [ ] Stable under small graph changes where possible (seeded from parent positions)
-- [ ] Read in hierarchy order (added 2026-11-25, `docs/research/sota-maps.md` challenge 4). With node ids in hierarchy (DFS) order (`compact --order`, {{#m2-24-bp-ordering}}, as {{#m1-09-hierarchy-order}} decided; the ingest never renumbers), every parent's members are a contiguous id range and every depth is one sequential pass. Otherwise, sort the members per parent first. Inside finest communities above a size threshold, nodes are placed along a space-filling curve (Hilbert or Gosper) of their sub-order (Muelder–Ma 2008: Θ(n), deterministic) instead of a force solve, which gives near-uniform clouds today (`lab/e-map/REPORT.md` Q4). A curve shows order, not internal topology, so the threshold is measured on lj (edge ratio inside giant communities, curve against force)
-- [ ] Random access that remains goes through the block cache of {{#m2-23-block-cache}} (`everygraph_core::BlockCache` over the graph file, read ahead by `everygraph_io::ReadPool` in the visiting order), not through plain mmap under pressure
+**Context.**
+- Chosen by the lab: nested disc packing (`lab/m1-07-layout-area/results/README.md`; power-diagram cells lost on cost and local quality; ADR 0017). Siblings placed by stress on the parent's quotient graph, then packed (ADR 0017 amendment, {{#m1-18-layout-baseline}}; `lab/e-map/gmap/src/stress.rs`): it raised NP₁ and NP@10 on lj and orkut, brought orkut's Spearman (layout against hop distance) from 0.03 to 0.33, cost about 1.8× the force solve's CPU, and was byte-identical at 3 and 8 threads on lj (`lab/m1-18-layout-baseline/results/README.md`, `ab_lj.jsonl`). An external-neighbour pull gave no gain (m1-07).
+- "Disc packing with compaction" was a candidate of m1-07 that was never run (audit `issues.md`, #21).
+- The lab layout on Friendster: killed under 16 GiB with the graph in the heap; with it memory-mapped it fit (3.7 GiB anonymous) but took 405.1 s against 69.6 s with 56 GiB and re-read 733 GB with default readahead (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` rows 18–19, 22–23). A parent with 18.7 M children (plain Louvain) killed it at 56 GiB (rows 17, 20–21); the map tree's hard child bound ({{#m4-07-map-hierarchy}}) prevents that input.
+- The cost is `O(m·D + Σk²)` with bounded fan-out; the lab's serial apply pass scaled 6–7× at 32 threads.
+- Map order: node ids never change (r9 R4); the members of a region are found through `order.map` ({{#f4-01-egmap-freeze}} F2), not by renumbering the graph (`coherence.md` § 3.7).
 
-**Acceptance (lab machine)**
-- The metric suite of {{#m1-07-layout-area}} (distributions, NP on quotient levels, stress at optimal scale, occupied area) reported on lj and orkut, against the published-layout baseline of {{#m1-18-layout-baseline}}. ADR 0017's four measures, each against DRGraph: NP@10 per quotient level, ground-truth 10-NN agreement, Spearman, and the length of edges between top regions; none worse than the lab's `hcls` row in `lab/m1-18-layout-baseline/results/table.md`
-- lj ≤ 3 s and orkut ≤ 8 s at 16 threads; ≥ 10× scaling from 1 to 16 threads
-- Byte-identical coordinates at 1, 4, 16 threads
-- Friendster layout completes under a 16 GiB budget (the lab extrapolated ~20 GB; measured 2026-11-25: 69.6 s with 17.7 GiB anonymous with 56 GiB, graph in the heap; under 16 GiB only memory-mapped, 405.1 s and 733 GB read; `bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` rows 19, 22–23), with time and bytes read reported against those
+**Design.** Production practice: bounded tile builders keep each stage as a stored, resumable artifact (planetiler, tippecanoe; r4 § 1.4).
+- Input: the map tree and its sibling graph (`docs/spec/eg-communities.md` § 6). Upper levels are laid out from the hierarchy's quotient graphs, never from the full adjacency.
+- Read in hierarchy order: sort members per parent once (an external sort with runs sized from the budget), then every depth is one sequential pass. Inside finest communities above a size threshold, place nodes along a space-filling curve of their sub-order (Muelder–Ma 2008) instead of a force solve; the threshold comes from an A/B on lj (edge ratio inside giant communities, curve against force) and is accepted only where flat across the validation matrix.
+- Hot set by budget (r4 § 1.3): positions (about 0.5 GB f32 on Friendster) and region discs stay resident; the largest communities' adjacency stays resident with the budget left (the resident share of the source, {{#f2-01-read-mode-residency}}); the rest is streamed. The fraction follows the budget, never a switch.
+- Parallel by subtree; deterministic by construction: fixed iteration order, no thread-dependent float merges, angles and jitter through `everygraph_core::math` and `everygraph_core::rng`, so native and wasm32 give the same bytes.
+- Leaf placement: a few force iterations for small communities, deterministic neighbour-guided packing for large ones; the labelled subdivisions of {{#m4-11-labelled-binning}} are drawn as given, never invented.
+- Arm: disc packing with compaction (m1-07's unrun candidate), kept only if ADR 0017's measures improve.
+- Stable under small changes where possible (seeded from parent positions).
+- A registry-style counted work for the planner: state bytes per node and per region, sort scratch, passes per depth.
 
-**Pointers.** `lab/e-map`, FINDINGS § E.
+**Acceptance criteria**
+- [ ] ADR 0017's four measures (NP@10 per quotient level, ground-truth 10-NN agreement, Spearman, length of edges between top regions) on lj, orkut, roadNet-CA and web-google, compared with DRGraph and with the lab's `hcls` row (`lab/m1-18-layout-baseline/results/table.md`); each gap recorded.
+- [ ] Byte-identical coordinates at 1, 4 and 16 threads and at two budgets.
+- [ ] Friendster under a budget below the lab's need, cold, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: completes; time, peak and bytes read recorded against the lab's 405.1 s and 733 GB. Below the smallest feasible budget the build is refused with that budget named.
+- [ ] Thread scaling from 1 to 16 threads recorded on orkut (interleaved).
 
-**Depends on** {{#m4-07-map-hierarchy}}, {{#m1-07-layout-area}}, {{#m1-18-layout-baseline}}
+**Depends on** {{#m4-07-map-hierarchy}}, {{#m4-11-labelled-binning}}, {{#f2-01-read-mode-residency}}
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Bubbles (nested discs) are the approved default map style; "cells" stays a possible second view and is not required for 0.1 (`design/preview/style/viewer.html`, `data.html` §4–5).
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Bubbles (nested discs) are the approved default map style; "cells" stays a possible second view and is not required for 0.1 (`design/preview/style/viewer.html`, `data.html` § 4–5).

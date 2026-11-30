@@ -1,6 +1,6 @@
 ---
 title: Map hierarchy: each oversized region solved as its own job
-milestone: M4 · Communities and hierarchy
+milestone: F3 · Communities and hierarchy
 labels: type:feature, area:community, P1, risk:medium, size:M, lab-evidence
 ---
 **Why.** The map's recursion (`rec`, chosen by {{#m1-05-hierarchy-shaping}}, PR #225) re-clusters every oversized region of a round, but it solves all of that round's regions in one Leiden run. They share the visiting order and Leiden's global stopping rules. So a region solved alone and the same region in the union of its round give different sub-partitions: ARI 0.69–0.99, and 0.34 on lj's 589,084-node giant against 0.64 for the same region alone with another visiting order (PR #225, `lab/m1-05-hierarchy-shaping/results/independence.jsonl`, exploratory-deterministic).
