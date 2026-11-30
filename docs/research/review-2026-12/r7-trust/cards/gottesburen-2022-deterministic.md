@@ -54,15 +54,17 @@ for the whole pipeline (initial partitioning and FM are shared); quality is meas
 connectivity, not modularity. Float volume updates are
 made deterministic by sorting, which costs O(n log n) per sub-round.
 
-**Takeaways for Everygraph (question 2).**
-1. Same design as our deterministic Leiden (sub-rounds, frozen state, ordered commits),
-   and they report ≤ 2× vs non-det at 64 threads with speedups still rising to 64 threads.
-   The visible difference is the number of sub-rounds: they use 16 for Louvain, 3 for
-   coarsening, 1–5 for refinement, fixed; we use clamp(next_pow2(n_level/65,536), 4, 1,024),
-   i.e. 64–128 on lj/orkut. Cheapest test: det Leiden on lj and orkut with sub-rounds
-   forced to {4, 16, 32, 64, 128}, 8 and 16 threads, interleaved; record time, sweeps,
-   modularity (seeds 0–4). If 16 keeps modularity within seed spread and lowers time,
-   change the rule (lab/m1-04 rule L64k).
+**Takeaways for Everygraph (question 2).** (Corrected 2026-11-30, round 2, after
+r3-communities §2.5, which read this paper in full.)
+1. Same design as our deterministic Leiden (sub-rounds, frozen state, ordered commits).
+   The "≤ 2×" is for the **whole partitioner** (§4.6: the non-deterministic Mt-KaHyPar-S
+   is faster on all but 158 of 564 instances and never by more than 2×; no geometric mean
+   given), where local moving is a minority of the time; it is not the price of
+   deterministic local moving alone. They use 16 sub-rounds for Louvain preprocessing,
+   3 for coarsening and 5 for refinement; we use clamp(next_pow2(n_level/65,536), 4,
+   1,024), i.e. 64–128 on lj/orkut. Fewer sub-rounds are not a free lever for us: forced
+   to 4–16, our work rose 1.4–2.3× (lab m1-04, as r3 reports). The sweep stays useful
+   only beside a phase profile of each sub-round (r3's E1).
 2. Their 256-chunk tag split is a parameterless, thread-independent shuffle; ours draws
    per node or per group of 16 with Philox: equivalent determinism; no change.
 3. Our commits are cheaper than theirs: fixed-point i64 volumes need no sort
@@ -70,14 +72,16 @@ made deterministic by sorting, which costs O(n log n) per sub-round.
 4. Watch the multi-socket note: speedups flatten past 64 threads (second socket). On a
    7950X (one socket, 16 cores) this does not explain our plateau at 8 threads.
 
-**Safe claims and do-not-claim.** Safe: "deterministic parallel local moving in
-Mt-KaHyPar was at most 2× slower than the non-deterministic version on 564 instances at
-64 threads (Gottesbüren and Hamann 2022)". Do not claim Leiden can reach the same ratio.
+**Safe claims and do-not-claim.** Safe: "the deterministic Mt-KaHyPar partitioner was
+never more than 2× slower than its non-deterministic version on 564 instances at 64
+threads (Gottesbüren and Hamann 2022, §4.6)". Do not say "deterministic local moving costs
+≤ 2×" (the ratio is for the whole partitioner), and do not claim Leiden can reach it.
 
 **Citation leads.** Hamann et al. 2018 (distributed synchronous Louvain); Gottesbüren et
 al. ALENEX 2025 "Deterministic Parallel High-Quality Hypergraph Partitioning" (doi
 10.1137/1.9781611978759.17; local kernels/2025-gottesburen-detjet.pdf, DetJet); BiPart
 (Maleki et al. PPoPP 2021); Cong and Bader 2005 random permutation.
 
-**Decision proposed.** experiment (sub-round count sweep; it is the cheapest lever the
-literature points to).
+**Decision proposed.** experiment, inside r3's E1: a phase profile per sub-round; the
+sub-round count sweep only as a secondary arm (our lab already measured that fewer
+sub-rounds cost more work).

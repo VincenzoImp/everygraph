@@ -9,9 +9,10 @@ record: crossref:10.1145/3575693.3575713
 fulltext: https://www.cs.ucr.edu/~nael/pubs/asplos23.pdf
 local: /home/tux/graphlab/papers/dynamic/2023-afarin-commongraph.pdf sha256:f5de2133e7a4a47015301f740bd6fea6e48f1a3c39fea5cdb99529299e9c2969
 code: none checked
-read: partial
-read_parts: [abstract, §1, §2 motivation (deletion vs addition cost), §3 direct hop, §4 triangular grid and Steiner-tree schedule, §5 setup and scalability text]
+read: full
+read_parts: [all sections §1–§7, Tables 2–5, Figures 8–11 as text]
 retrieved: 2026-11-30
+full_read: 2026-11-30 (continuation round)
 area: r9-dynamic
 cites: [vora-2017-kickstarter]
 cited_by: []
@@ -50,5 +51,23 @@ anything for non-monotone kernels such as PageRank.
 
 **Citation leads.** MEGA / "work-sharing over evolving graphs" follow-ups by the same
 group (2024–2025); Tegra; Chronos; "stable vertex values" (Afarin et al. 2025).
+
+**Full read (2026-11-30, continuation round).** The evaluation (§ 5 results, Tables 2–5, Figures 8–11),
+related work and conclusion were read now; with the earlier read of § 1–§ 5 setup the
+paper is read in full. New points: (1) *The setup is a mixed feed.* 50 snapshots, each
+75,000 changes split evenly between additions and deletions (about 0.01% of LiveJournal);
+host with 56 cores and 520 GB (§ 5). Speed-ups over KickStarter: 1.02–7.91× with direct
+hops, 1.38–8.17× with work sharing (Table 4); direct hop wins below about 23–35
+snapshots, work sharing above (Fig. 8). The gain grows with the share of deletions
+(Fig. 10), and the breakdown shows it comes from avoiding deletion processing and graph
+mutation (Fig. 11). (2) *Consequence for Everygraph.* An append-only `.eg` file has nested
+snapshots: the common graph of any set of snapshots is the earliest one, and every hop is
+additions only. CommonGraph's main gain (turning deletions into additions) is therefore
+already free for Everygraph; what transfers is the parallel direct hop from one stored
+result to each later time point (Table 5 estimates 51–396× with enough cores, the
+longest single hop against sequential KickStarter), which is the monotone continuation of
+§ 5 of the synthesis applied per time point. (3) Memory use of the per-snapshot results is
+not reported. Only monotone kernels (BFS, SSSP, SSWP, SSNP, Viterbi) are evaluated.
+Takeaway unchanged; its weight for append-only data is lower than the headline suggests.
 
 **Decision proposed.** adopt as evidence for the as-of sweep; no format change.

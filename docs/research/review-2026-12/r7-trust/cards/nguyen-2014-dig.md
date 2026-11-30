@@ -76,3 +76,11 @@ DMP; Olszewski et al. Kendo; Bergan et al. CoreDet; Hassaan et al. on ordered al
 
 **Decision proposed.** experiment: locality test of det Leiden (misses, ROUND_SHIFT,
 round sizing by commit ratio).
+
+**Round 2 (2026-11-30), qualification.** r3-communities (synthesis § 2.5) notes that
+Mt-KaHyPar's deterministic clustering splits vertices into random sub-rounds, which
+scatters memory access as much as ours, yet costs only 1.16–1.24× (krause-2025-detjet
+§ 7.2). So lost locality alone does not explain our 2.4–3.0×. The DIG result stays valid
+for generic deterministic scheduling; for Leiden, the per-sub-round fixed costs are the
+first suspect, and the LLC/DRAM miss counts become a side measure in r3's E1.
+

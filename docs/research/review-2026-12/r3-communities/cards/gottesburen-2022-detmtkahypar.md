@@ -9,8 +9,8 @@ arxiv: 2112.12704
 fulltext: https://arxiv.org/abs/2112.12704
 local: /home/tux/graphlab/papers/communities/2022-gottesbueren-detmtkahypar.pdf sha256:7598e4f87694d9c1b60b5569bbba5848da6b48f7836d1bd0ca0994680d6cf707
 code: https://github.com/kahypar/mt-kahypar @ master 2026-11-26 (MIT); files read by the earlier review: mt-kahypar/partition/preprocessing/community_detection/local_moving_modularity.cpp l. 113–170, presets/deterministic_preset.ini (copies in /home/tux/graphlab/sota-2026-11-26/papers/communities/code/)
-read: partial
-read_parts: [§2 preliminaries (deterministic random splitting), §3 Louvain preprocessing, coarsening, refinement "Approving Moves" and active sets, §4 setup; code lines above]
+read: full
+read_parts: [whole body: §1–§5, Algorithms 1–6, Figs. 1–7]
 retrieved: 2026-11-30
 record: openalex W4288951584
 cites: [hamann-2018-dslm, staudt-2016-plm]
@@ -53,3 +53,18 @@ capped coarse levels).
 
 **Decision proposed.** adopt as design reference for D14 constructions (no code reuse
 needed); experiment with sub-round revert only after the afterburner A/B.
+
+**Full read (round 2, 2026-11-30).** Whole body read. Like-for-like numbers: Mt-KaHyPar-S (same algorithms, non-deterministic)
+is faster than SDet on all but 158 of 564 instances and never by more than 2× (§4.6,
+Fig. 6, 64 threads); no geometric mean of the time ratio is given. Sub-rounds: Louvain
+preprocessing 16, coarsening 3 (2 is best in quality but 12% slower; 1 oscillates),
+refinement 5 (1 narrowly best). "The number of sub-rounds is not a trade-off": fewer
+sub-rounds did not lose quality in any phase (Fig. 1). Deterministic preprocessing (a
+synchronous Louvain on the bipartite representation) even **improves** quality over the
+non-deterministic one (Fig. 5); the loss is in coarsening (one round, no back-out).
+Floating-point community volumes are made deterministic by sorting updates by
+(community, node) — our fixed-point integer adds avoid this sort. Sub-round split: 256
+fixed chunks, seeded per chunk, 8-bit tags, stable counting sort. Speedups 28.7 (geo
+mean) on 64 threads. Their lesson that "16 is enough" did not transfer to our local
+moving: m1-04 finding 1 measured 1.4–2.3× more work with 4–16 sub-rounds
+(`lab/m1-04-det-leiden-scaling/README.md`).

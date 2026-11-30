@@ -8,8 +8,8 @@ doi: 10.1007/s10664-019-09681-1
 record: crossref:10.1007/s10664-019-09681-1 (s2:5ad6b2439fc13afcc78e9e2bde8d4f557c6c722c)
 fulltext: author post-print (the PDF says "post-peer-review, pre-copyedit version"); open preprint also at doi.org/10.7287/peerj.preprints.3507v1 (per S2)
 local: /home/tux/graphlab/papers/measurement/2019-laaber-microbenchmarking-cloud.pdf sha256:57b57c4eb128cb9db9ce30483d2ecc48b77338fa269770c884e9028c8e9d0724
-read: partial
-read_parts: [abstract, §1, §3 (method, sampling strategies, hierarchical bootstrap), §5.3 (A/A tests, Table 6, Fig. 7, §5.3.3), §6.1.3, §6.1.5; §4 variability and §5.4 detection tests skimmed; online appendix not read]
+read: full
+read_parts: [abstract, §1, §2, §3, §4 (prose; Table 5 per-benchmark values not checked one by one), §5.1–5.4, §6.1–6.3, §7, §8; online appendix not read]
 retrieved: 2026-11-30
 area: r7-trust
 cites: [abedi-2017-rmit, kalibera-2012-effectsize, kalibera-2013-rigorous, georges-2007-rigorous, mytkowicz-2009-wrongdata]
@@ -66,3 +66,13 @@ logic); Leitner-Bezemer 2017 (ICPE, Java microbenchmark practice); Ren et al. 20
 
 **Decision proposed.** adopt the A/A-FP and seeded-slowdown validation; correct the
 attribution in our docs.
+
+**Round 2 (2026-11-30), full read.** §5.1–5.4 and §6 confirm the card: A/A tests use
+100 random test/control draws per configuration and call a configuration unreliable above
+5% false positives (§5.3); trial-based sampling (test and control on the same instances,
+"ideally in randomized order") "leads to substantially better slowdown detection" (§6.1.2);
+with 20 instances and trial-based sampling, a slowdown below 10% is reliably detectable in
+77–83% of configurations (§8). §5.1.2: their bootstrap is Kalibera–Jones' hierarchical one
+(instance, trial, iteration levels), 100 iterations per interval. §6.1.3 gives no general
+rule for repetition counts and asks tool chains to track variability per benchmark. These
+support paired rounds in one run and per-case validation on held-out A/A draws.

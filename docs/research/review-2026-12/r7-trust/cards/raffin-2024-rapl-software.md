@@ -8,8 +8,8 @@ arxiv: 2401.15985
 record: arxiv:2401.15985 (v2, 19 Jul 2024); journal version not checked
 fulltext: https://arxiv.org/pdf/2401.15985
 local: /home/tux/graphlab/papers/r7-trust/2024-raffin-energy-software.pdf sha256:edb91ab13323be7533e5dd9ecb2771698e6b130d156667f4be2081fd0b138c25
-read: partial
-read_parts: [abstract, §I–II, §III (RAPL domains, overflows, acquisition frequency), §V mechanisms, §VI-D synthesis and recommendations, §VII]
+read: full
+read_parts: [§I–VII all read (round 2, 2026-11-30: §III-A domain figure, §IV minimal tool and overflow correction, §VI-A–C protocol and results added)]
 retrieved: 2026-11-30
 area: r7-trust
 cites: [lipp-2021-platypus]
@@ -51,3 +51,10 @@ as measured wall-socket energy.
 (RAPL accuracy on Intel); Desrochers et al. 2016 (DRAM RAPL).
 
 **Decision proposed.** defer (needs owner access); adopt CPU-seconds and GiB·s now.
+
+**Round 2 (2026-11-30), full read.** §III-A confirms "AMD’s microarchitectures Zen 1 to
+Zen 4 only support the package and core domains" (no DRAM domain). §VI: on a 2× EPYC 7702
+server only the package domain was available through every mechanism; at 10 Hz or less
+the measurement costs nothing measurable on the NAS benchmarks; at 1000 Hz the idle AMD
+server drew 2.7–3.3 W more. Their protocol spreads repetitions over a month in rounds of
+3, the same interleaving idea as our harness. Nothing changes T7.

@@ -10,8 +10,8 @@ record: openalex W2146046001 (arXiv 1306.3398)
 fulltext: https://arxiv.org/pdf/1306.3398
 local: /home/tux/graphlab/papers/r3-communities/2013-traag-significant-scales.pdf sha256:60480ae6a099e65e80212f083cf3316355a8b6e90f7fcf8904a5298016a22697
 code: leidenalg `SignificanceVertexPartition` (GPL-3.0; not read)
-read: partial
-read_parts: [abstract, §I, §II.A scanning resolutions (bisection on γ), §II.B significance, Eq. 5–8]
+read: full
+read_parts: [whole paper: §I–§IV, Theorems 1–6, Figs. 1–5]
 retrieved: 2026-11-30
 cites: [traag-2011-cpm, fortunato-2007-resolution]
 cited_by: []
@@ -46,3 +46,15 @@ degree heterogeneity.
 **Citation leads.** Surprise (Aldecoa and Marín 2011); asymptotic surprise (Traag 2015).
 
 **Decision proposed.** experiment (as a per-level flag).
+
+**Full read (round 2, 2026-11-30).** Whole paper read with the Methods (§IV). Corrections to how T7 used it: (1) the random
+baseline ⟨S⟩ ≈ n log n is **a conjecture from simulations** on ER graphs with n ≤ 10^4
+(Fig. 3b); the authors say a proof and the standard error are missing. (2) The null is
+Erdős–Rényi, not degree-corrected; the authors name degree correction as future work.
+(3) Benchmarks are LFR with n = 1,000 and 5,000 only. So Eq. 8 is cheap (sizes and
+internal edges per community) but its threshold is not established at our scale and is
+biased on skewed degrees; a rewired copy (synthesis § 4, step 2) is needed to calibrate
+it. Two useful tools not used before: Theorems 1–2 (CPM's cost is linear in γ, and
+Σ n_c² is monotone in γ) give an exact bisection to find every γ where the CPM optimum
+changes — a "resolution profile" whose long plateaus mark clear-cut scales; and
+significance optimized directly by Louvain moves (§IV-B) is not resolution-limit-free.

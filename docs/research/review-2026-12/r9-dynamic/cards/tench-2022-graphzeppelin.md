@@ -9,7 +9,7 @@ arxiv: 2203.14927
 record: s2 citegraph row (DOI 10.1145/3514221.3526146; arXiv 2203.14927)
 fulltext: https://arxiv.org/pdf/2203.14927
 local: /home/tux/graphlab/papers/r9-dynamic/2022-tench-graphzeppelin.pdf sha256:3c03269aef5f492c18374653dbad15f13a5c905f4d6084d68a6e242401aef871
-code: https://github.com/GraphStreamingProject/GraphZeppelin (not cloned)
+code: https://github.com/GraphStreamingProject/GraphZeppelin [no licence file, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1 motivation (Fig. 1, 16 GB), contributions, §2 CubeSketch overview, failure-probability paragraphs]
 retrieved: 2026-11-30

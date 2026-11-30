@@ -9,9 +9,10 @@ record: crossref:10.14778/3704965.3704984
 fulltext: https://www.vldb.org/pvldb/vol17/p4799-khan.pdf
 local: /home/tux/graphlab/papers/r9-dynamic/2024-khan-ooo-updates.pdf sha256:52ffe36cf72255e121b5ed16fa5748afb9d30e569c2adee8b0a0e19174a6678b
 code: none checked
-read: partial
-read_parts: [abstract, §1 incl. Fig. 1, §2 related work, §3 definitions (out-of-order update, best-guess association), §8.1 setup]
+read: full
+read_parts: [all sections §1–§9, Tables 2–3, Figures 2–13 as text; technical report not read]
 retrieved: 2026-11-30
+full_read: 2026-11-30 (continuation round)
 area: r9-dynamic
 cites: [zhu-2020-livegraph, kumar-2019-graphone]
 cited_by: []
@@ -53,6 +54,30 @@ quote the 73×/357× without the systems compared.
 
 **Citation leads.** "Catching up with Disorder" (SIGMOD 2025 demo, same group);
 bitemporal graph models; stream processing watermarks (Akidau et al., Dataflow model).
+
+**Full read (2026-11-30, continuation round).** The parts not read before (§ 4 data structures, § 5
+insertions, § 6 deletions and garbage collection, § 7 queries, § 8.2–§ 8.8 results, § 9)
+were read now; the paper is read in full (the technical report [2] was not).
+New points: (1) *Both clocks are stored per entry*: every edge entry metadata holds the
+write (transaction) time WT and the stream time ST, and a deletion's invalidation record
+holds both again (§ 4.2). Snapshot reads filter on WT, while the order of entries
+follows ST (§ 7). Direct evidence for R5. (2) *Why the design is hard: deletions name only
+the pair.* A deletion of s→d must be paired with "the most likely" insertion of s→d; a
+later out-of-order update may "steal" that pairing, and unpaired operations wait in a
+staging area (§ 3, § 5.2, § 6, Table 2's ten cases). If a retraction names the edge id it
+retracts, as R6 proposes, this ambiguity disappears; R6's "naming the edge id" is thus
+not a detail but the rule that keeps retractions deterministic. (3) *Results can depend
+on arrival time.* An out-of-order update older than the last garbage-collected version
+of its edge is ignored, because it "had already been assumed" (§ 5.2.2, § 6); garbage
+collection runs when no running query is older (§ 6.1). The stored state therefore
+depends on when updates arrived relative to queries, which Everygraph's contract cannot
+accept; batch files with a deterministic order avoid it. (4) *Costs*: per-edge
+metadata about 15 GB at the end of the g500-24 update run, and memory keeps growing
+because hash-table records are never removed (§ 8.4, Fig. 10); out-of-order insertions
+cost up to 20% of insert throughput and 1.3× PageRank time at 90% out-of-order (§ 8.7,
+Fig. 13). The out-of-order workloads are synthetic swaps, not a real feed (§ 8.7–8.8).
+(5) Setup: 2× E5-2640 v4, 40 threads, 256 GB; GAP kernels through Teseo's LDBC driver
+(§ 8.1). Takeaways stand; R6 and R5 gain direct support.
 
 **Decision proposed.** adopt the two rules (carry-forward test by `t_min`; retractions
 name events); no format change.

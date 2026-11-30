@@ -174,3 +174,30 @@ Triangles and centrality reader (Opus, high, with two helpers), 2026-11-30, as i
 Citation graph: the run of 2026-11-30 (`citegraph/seeds.txt`, 2 hops) failed on the
 OpenAlex keyless budget and was stopped by PID; no output was kept. The pass is pending in
 `queue.md`, to be run by the coordinator once an API key is in place (brief, third addendum).
+
+## Continuation round, 2026-11-30 (area author, no subagents)
+
+- Citation graph: triaged the coordinator's run
+  (`/home/tux/graphlab/review-2026-12/citegraph/r2-kernels-seeds.tsv`, 23 seeds, 2 hops,
+  5,176 candidates, top 400). All 400 read at title level; decisions in `queue.md`,
+  section "Citation-graph triage". No new OpenAlex request was made.
+- Owner downloads checked at the start and at the end: `papers/owner-downloads/` holds only
+  `LINKS.html` and `LINKS.txt` (no PDF for r2). `papers/found/` (found.tsv) gave the
+  r2 files: IISWC'21 reordering locality, FCPC'25 BFS and SSSP, IISWC'20 vertex
+  reordering (routed to r5), GraphBLAS 1000/1037 (already carded), HoneyComb (missing for
+  #51, not needed now), and a "GPOP TOPC" file that is arXiv v3 (see `missing.md` § 1).
+- Fetched: http://scottbeamer.net/pubs/beamer-iiswc2015.pdf (author copy; 200).
+- arXiv export API, one query (`ti:"page size management" AND ti:graph`): no hit.
+- Crossref works/DOI for 4 records (the new cards).
+- Code: cloned https://github.com/ucrparlay/toggle-tree at bcac0972 (MIT) into
+  `/home/tux/graphlab/scratch/competitors/toggle-tree`; read index_set.h, k_core.h,
+  breadth_first_search.h and the BFS-tree benchmark driver.
+- Repository evidence read for the WCC conflict with the audit (C17):
+  `bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl` (rows wcc-ram,
+  wcc-stream), the per-run outputs `bench/work/semi-external/logs/wcc-stream/rep{1,2,3}.out`
+  in the main checkout, `bench/specs/semi-external.toml`,
+  `bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl` (engine-wcc-large),
+  `crates/everygraph-kernels/src/components.rs:42–175`, `run.rs:820–830`,
+  `planner/cost.rs:553–555`, `examples/edge_map_bench.rs:25–35, 196–215`.
+- Full reads this round: beamer-2017-propagation and lakhotia-2018-pcpm (from partial),
+  beamer-2015-locality, koohi-2021-locality, chen-2025-fcpc-bfs, hu-2025-fcpc-sssp.
