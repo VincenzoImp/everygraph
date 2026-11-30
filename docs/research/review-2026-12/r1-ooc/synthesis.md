@@ -462,8 +462,8 @@ memory code; the gaps of the earlier review searched again.
   ScalaCache, AnyBlob, ExtMem, Lightswap, TMO, STXXL (the earlier review read several of
   these; no card here yet); GraphSD, HUS-Graph, LOSC (cost models for the read mode;
   local copies exist under `sota-2026-11-26/papers/ooc/recent/`).
-- The citation graph (citegraph/) ran with 24 seeds; its candidates are triaged in
-  queue.md only in part.
+- The citation graph: seeds are ready (`citegraph/seeds.txt`, 24 works); the run is
+  pending, because OpenAlex's shared daily budget was spent (search-log.md).
 - The two search passes that PROTOCOL.md needs for coverage, and the 50 full reads of a
   full survey: not reached. The queue lists the frontier.
 

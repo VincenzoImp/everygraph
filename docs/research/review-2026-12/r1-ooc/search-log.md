@@ -34,7 +34,7 @@ or pending.
 
 | Run | Seeds | Hops | Keywords | Output | Notes |
 |---|---|---|---|---|---|
-| citegraph run 1 | `citegraph/seeds.txt` (24: the gap papers, the core systems, DuckDB's papers, vmcache, TriCache, CLIP, dynamic shards) | 2 | out-of-core, external, SSD, semi-external, graph processing, cache, memory budget, I/O, NVMe, spill, buffer | `citegraph/hop2.tsv`, `citegraph/run1.log` | OpenAlex returned many HTTP 429 during the run (other areas query it at the same time); the log lists the failed pages. Triage of its top candidates is in queue.md |
+| citegraph run 1 | `citegraph/seeds.txt` (24: the gap papers, the core systems, DuckDB's papers, vmcache, TriCache, CLIP, dynamic shards) | 2 | out-of-core, external, SSD, semi-external, graph processing, cache, memory budget, I/O, NVMe, spill, buffer | none: stopped after 34 minutes with no output file | OpenAlex's keyless daily budget for this IP was spent (HTTP 429 on most pages, `citegraph/run1.log`). Stopped by me on the coordinator's instruction. **Pending:** the coordinator runs the graph passes once a key is in place; the seeds file is ready |
 
 ## Pass 2
 

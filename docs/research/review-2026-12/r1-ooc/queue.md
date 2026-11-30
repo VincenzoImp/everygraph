@@ -32,8 +32,8 @@
   citations in both directions from the 5 most relevant works, find no new technique that
   matters for a decision of the plan; the anti-echo-chamber checks pass (not only one
   author group, venue, or the survey's own taxonomy).
-- **State at checkpoint 1.** Pass 1 done; citation graph run 1 done (with rate-limit
-  gaps); pass 2 not done; full reads in this checkpoint: 0 new complete reads, 9 partial
+- **State at checkpoint 1.** Pass 1 done; the citation-graph pass is pending (OpenAlex
+  budget spent); pass 2 not done; full reads in this checkpoint: 0 new complete reads, 9 partial
   reads of named sections, plus the earlier review's full reads (cards say which).
 
 ## Candidates
@@ -96,4 +96,4 @@
 | Crotty et al., mmap in DBMSs (CIDR'22) | CIDR | earlier review | pending: supports regime choice |
 | Pang et al., memory-adaptive sorting (1993); Zhang and Larson, dynamic memory mergesort (1997) | to resolve | earlier review (local copies) | pending: classic memory-adaptive operators, for § 4 |
 | LOSC, GraphSD and HUS-Graph authors' group | – | anti-echo-chamber note | the survey (xu-2026) comes from the same group: check its taxonomy against others |
-| citegraph run 1 candidates | `citegraph/hop2.tsv` | citation graph | to triage when the run completes (rate-limited) |
+| citation-graph pass (2 hops from `citegraph/seeds.txt`) | – | citation graph | pending: not run; OpenAlex's daily budget was spent on 2026-11-30, and the coordinator runs the passes area by area once a key is in place |
