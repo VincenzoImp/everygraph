@@ -16,4 +16,4 @@ labels: area:engine, type:infra, P2, risk:medium, size:S
 - [ ] A property test per SIMD routine compares it with the scalar path; it runs on the x86-64, arm64 Linux, macOS arm64 runners and on wasm32 in Node.
 - [ ] Miri runs the tests of the modules with `unsafe` nightly.
 
-**Depends on** {{#m0-02-ci}}
+**Depends on** {{#m0-02-ci}}, {{#f0-11-close}}

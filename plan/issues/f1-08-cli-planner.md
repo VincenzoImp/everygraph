@@ -23,7 +23,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 - [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
 - [ ] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests)
 - [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests)
-- [ ] D-14: the default thread count is the physical core count (a test with the probe stubbed)
+- [ ] D-14: the default thread count is the physical core count (a test with the memory and core query stubbed)
 - [ ] `--dry-run` and `explain` print the plan of {{#f1-07-planner-v2}}
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.

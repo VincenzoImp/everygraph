@@ -29,9 +29,8 @@ The research proposed two fixes: a budgeted block cache over `ByteSource` (C1) a
 mmap hints now (C5). Experiment m1-15 (#172) tested both on Friendster.
 This ADR records what it found and what we do now. Every run of m1-15 was on a shared
 machine. The decision rests on the bytes read, which do not depend on the load; the times
-are exploratory. The official `mmap-hints` run (the commands at the end of
-`lab/m1-15-mmap-hints-block-cache/results/README.md`) runs in the M3 milestone window
-(CLAUDE.md § 6) and gives the times that documents may quote.
+are exploratory, and no document quotes them. No official run is planned: the decision
+needs only the byte counts.
 
 ## Decision
 

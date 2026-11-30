@@ -5,6 +5,8 @@ labels: type:epic, area:engine, P2
 ---
 Tracking issue for the research tracks (REPORT § 9.5).
 
+**Goal.** Answer each open research question with a measurement and a written go or no-go, without gating a release.
+
 **Rule.** Each track asks one question, names the measurement that answers it, and ends with a written go or no-go. "Not worth it" is a valid result; its prototype is then deleted or frozen under `lab/`. Production systems are the first source of ideas, papers the second. Nothing here gates a release.
 
 **Tracks**

@@ -56,7 +56,7 @@ review, `docs/research/sota-review-2026-11.md` S13).
 
 - #90 (point queries) and #91 (shortest paths) build the API; `limit` is the word for
   traversal budgets, "budget" is kept for memory (`design/DECISIONS.md`).
-- No query-language parsing before v0.1; #110 is in M9.
+- No query-language parsing before v0.1; #110 is in 0.x · Interfaces.
 - #83 lends the structure as Arrow `indptr`/`indices` arrays; #110 runs two short spikes
   (LadybugDB on Arrow CSR, Grafeo over `.eg`) and chooses one. Results through an external
   engine are outside D14, and the docs say so.
