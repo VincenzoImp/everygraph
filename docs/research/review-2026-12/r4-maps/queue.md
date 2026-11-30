@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 30 cards; pass 1 not complete; citation graph running.
+- **Status (checkpoint 1).** 33 cards; pass 1 not complete; citation graph running.
 
 ## Candidates
 
@@ -69,7 +69,7 @@ missing.md). "via" names how it was found.
 | Progressive analytics (Fekete–Primet 2016) | arXiv:1607.05162 | AREAS seed | accepted |
 | Progressive VA (Stolper 2014) | doi:10.1109/TVCG.2014.2346574 | AREAS seed | missing (M6; Unpaywall is_oa false) |
 | How progressive visualizations affect exploratory analysis (Zgraggen 2017) | doi:10.1109/TVCG.2016.2607714 | AREAS seed | pending (HAL hal-01377896 returned HTML to curl; retry) |
-| A review and characterization of PVA (Angelini 2018) | doi:10.3390/informatics5030031 | AREAS seed | pending (downloaded, not read) |
+| A review and characterization of PVA (Angelini 2018) | doi:10.3390/informatics5030031 | AREAS seed | accepted |
 | Trust, but verify (CHI 2017) | doi:10.1145/3025453.3025456 | search "approximate visualization trust" | accepted |
 | Interactive dynamics for visual analysis (CACM 2012) | doi:10.1145/2133806.2133821 | AREAS seed family | accepted |
 | Generalized selection (Heer 2008) | doi:10.1145/1357054.1357203 | AREAS seed family | pending (downloaded, not read) |
@@ -105,10 +105,11 @@ missing.md). "via" names how it was found.
 | Graphistry / PyGraphistry | github graphistry/pygraphistry | AREAS seed | accepted (docs) |
 | Tulip, Pajek, visone, yEd, Graphviz | — | AREAS seed | pending (docs; low priority: small-graph tools) |
 | MSAGL.js (code of tile generation) | github microsoft/msagljs | AREAS seed | pending (paper read in full earlier) |
-| Blelloch–Fineman–Shun, greedy MIS parallel (SPAA 2012) | doi:10.1145/2312005.2312058 | our label rule (deterministic parallel greedy) | pending |
+| Blelloch–Fineman–Shun, greedy MIS parallel (SPAA 2012) | doi:10.1145/2312005.2312058 | our label rule (deterministic parallel greedy) | accepted |
 | COPC / untwine / Potree converter (out-of-core LOD of points) | — | adjacent community (sci-vis) | pending |
-| Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 | label consistency (earlier review: abstracts) | pending (full reads needed: our § 3.4 rests on them) |
+| Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 ; doi:10.1016/j.comgeo.2009.03.006 | label consistency (earlier review: abstracts) | missing (M11, M12): spec § 3.4 rests on them |
 | Earlier review, downloaded not read: Bikakis framework 2017, Muelder treemap layout 2008, VMap 2023, overview+detail compound graphs 2024 | papers/maps | earlier review | pending |
-| Earlier review, abstract only: Zinsmaier 2012, Grouse 2007, MapSets 2015, Mondal 2018, graphVizdb 2016, GPU FA2 2017, Wang 2024 stress, Smelser 2024 normalized stress | papers/maps | earlier review | pending (read the ones that carry a rule we use: Zinsmaier LOD, Smelser/Wang stress) |
+| Zinsmaier et al., LOD rendering of large graphs (TVCG 2012) | doi:10.1109/TVCG.2012.238 | earlier review (abstract only) | accepted |
+| Earlier review, abstract only: Grouse 2007, MapSets 2015, Mondal 2018, graphVizdb 2016, GPU FA2 2017, Wang 2024 stress, Smelser 2024 normalized stress | papers/maps | earlier review | pending (read the ones that carry a rule we use: Zinsmaier LOD, Smelser/Wang stress) |
 | Earlier review, not accessible: Gronemann–Jünger 2012, Wang circle packing CHI 2006, OpenOrd 2011, Lhuillier bundling STAR 2017, Cornac 2020 | — | earlier review | pending (re-search with Unpaywall; then missing.md) |
 | 3D graph cities, VR graph tools | — | search | rejected: 3D/VR out of scope |
