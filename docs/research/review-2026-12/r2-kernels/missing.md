@@ -24,6 +24,10 @@ these by hand.
   check for changes against arXiv v3.
 - Decision it blocks: none directly. The #22 experiment does not depend on it; the
   scale check in the GPOP card stays labelled "machine not certain" until it is read.
+- Update 2026-11-30: the file supplied as `papers/found/10_1145_3380942.pdf` is arXiv v3
+  (first page "arXiv:1806.08092v3"), byte-identical to the file supplied for the PPoPP'19
+  DOI (sha256 394b92e8…). The journal text is still missing; please download the PDF from
+  the ACM link above by hand.
 
 ## 2. Locality and convergence sources (priority: low to medium)
 
@@ -67,3 +71,16 @@ answers the question on our machine.
 | Borassi, Natale, KADABRA (ACM JEA 2019) | 10.1145/3284359 | https://dl.acm.org/doi/pdf/10.1145/3284359 | journal extensions (arXiv v4 read) | nothing |
 | Yang et al., Oasis extension (ACM TOS 2026) | 10.1145/3813113 | https://dl.acm.org/doi/pdf/10.1145/3813113 | extensions (FAST'25 read) | nothing |
 | HoneyComb parallel WCOJ (SIGMOD'25) | 10.1145/3725307 | https://dl.acm.org/doi/pdf/10.1145/3725307 | full text | nothing |
+
+## Added 2026-11-30 (citation-graph triage)
+
+Each was searched at the DOI page, arXiv (export API, title words) and the open-access
+column of the citation-graph TSV; none has an open copy there.
+
+| Priority | Title | Authors, year, venue | DOI and URLs | Why it matters; part missing; decision it blocks |
+|---|---|---|---|---|
+| high | Accelerating SpMV for Scale-Free Graphs with Optimized Bins | ICDE 2024 | 10.1109/ICDE60146.2024.00190; https://doi.org/10.1109/ICDE60146.2024.00190 | A binning SpMV newer than propagation blocking and PCPM; whole paper; the arm list and the kill threshold of P1 |
+| medium | Speeding Up SpMV for Power-Law Graph Analytics by Enhancing Locality & Vectorization | SC 2020 | 10.1109/SC41405.2020.00090; https://doi.org/10.1109/SC41405.2020.00090 | Locality plus SIMD for pull SpMV; whole paper; P1 arms |
+| medium | Thrifty Label Propagation: Fast Connected Components for Skewed-Degree Graphs | Koohi Esfahani, Kilpatrick, Vandierendonck, Cluster 2021 | 10.1109/CLUSTER48925.2021.00042; https://pure.qub.ac.uk/en/publications/e1058742-5117-4ad8-85d2-2d12e274f1ce (Cloudflare) | Claims faster WCC than Afforest on skewed graphs; Tables of the evaluation; the WCC row of synthesis § 2 |
+| medium | Connectivity-Aware Link Analysis for Skewed Graphs | ICPP 2023 | 10.1145/3605573.3605579; https://dl.acm.org/doi/pdf/10.1145/3605573.3605579 | PageRank on skewed graphs from the iHTL group; whole paper; P1 arms |
+| low | The Implications of Page Size Management on Graph Analytics | IISWC 2022 | 10.1109/IISWC55918.2022.00026; https://doi.org/10.1109/IISWC55918.2022.00026 | THP vs explicit huge pages on graph kernels; whole paper; P4 (prior already set by beamer-2015-locality) |

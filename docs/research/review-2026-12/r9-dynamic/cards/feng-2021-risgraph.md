@@ -10,9 +10,10 @@ record: crossref:10.1145/3448016.3457263; unpaywall → arXiv 2004.00803v2
 fulltext: https://arxiv.org/pdf/2004.00803
 local: /home/tux/graphlab/papers/r9-dynamic/2021-feng-risgraph.pdf sha256:31e9bf7feb357e6cf261fd0ec03c379387739c4f8f4c2b693ef6696b7ad57a2e
 code: https://github.com/thu-pacman/RisGraph [Apache-2.0, checked through the GitHub API] (not cloned)
-read: partial
-read_parts: [abstract, §1, §2 API (versions, get_parent), §3 dependency tree model, §4 indexed adjacency lists, §5 safe/unsafe classification and epoch loop, §6.1 setup, Tables 3–4]
+read: full
+read_parts: [all sections §1–§9; Tables 3–9 and Fig. 10–14 as text; § 1–§ 6.1 read in pass 1, the rest in the continuation round]
 retrieved: 2026-11-30
+full_read: 2026-11-30 (continuation round)
 area: r9-dynamic
 cites: [vora-2017-kickstarter]
 cited_by: [yu-2024-lsmgraph]
@@ -63,6 +64,29 @@ change the result is decidable from the update's endpoints and the current resul
 
 **Citation leads.** KickStarter; Tripoline; GraphFly; Differential Dataflow baseline;
 LiveGraph.
+
+**Full read (2026-11-30, continuation round).** The parts not read before (§ 6.2–§ 6.4, § 7 discussion, § 8
+related work, § 9 conclusion) were read now; with the earlier read of § 1–§ 6.1 and
+Tables 3–4 the paper is read in full. New points: (1) *Crossover with batch size.*
+RisGraph's advantage over KickStarter and Differential Dataflow shrinks as batches grow
+and holds only up to about 20M updates; for BFS on Twitter-2010, processing a batch of 2M
+updates takes about the time of one full recompute in GraphOne (0.76 s); the authors
+conclude that "incremental computing does not always optimize the analyzing performance
+when processing large batches" (§ 6.4, Fig. 14). This is direct support for the planner
+rule "a large append is better recomputed" and for R2(b)'s limit to small batches.
+(2) *Why small affected areas.* Under the assumption that updated edges are uniform
+samples of the edge set, the mean number of vertices modified per update is bounded by
+about D_T/d (dependency-tree depth over mean degree) (§ 7). Real feeds are not uniform
+(new edges attach to new nodes), so this bound is optimistic for append-only feeds.
+(3) *Road graphs are much worse*: on the USA road network the throughput falls to 26.7K
+ops/s for BFS and 4.10K for SSSP, against millions on power-law graphs (§ 7).
+(4) *Memory*: 3.25× the raw edge data for unweighted graphs (16 bytes per edge raw),
+3.38× for weighted, mostly indexes plus a transpose (§ 6.3, Table 9). An mmap prototype
+on UK-2014 (47.6B edges) ran WCC at 262K safe updates per second (§ 6.3).
+(5) *Update split used in the tables*: 90% loaded, the oldest 10% deleted and the latest
+10% inserted when timestamps exist (§ 6.1); so Table 4's safe rates are for that
+mix, not for append-only feeds. Takeaways unchanged; R2(b) gains the explicit batch-size
+limit and E3 must measure the safe rate on an append-only replay.
 
 **Decision proposed.** adopt the safe-update test as a design idea for m9-04's
 "incremental where cheap"; reject the system design.

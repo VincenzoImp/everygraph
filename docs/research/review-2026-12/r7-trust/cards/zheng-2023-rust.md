@@ -75,3 +75,14 @@ and detecting real-world safety issues in Rust" (110 panic errors); Ni et al. Pa
 (arXiv 2408.03262); RustXec (MSR 2026); arrow-rs issues #5332, #9742, #10747.
 
 **Decision proposed.** adopt wrapper rules (a)–(f) in m2-06; monitor arrow-rs fuzzing.
+
+**Round 2 (2026-11-30), checked by the lead.** Table 3 re-read: "Resource Management" is
+40 of 360 categorized vulnerabilities (11.11%); §5: "86.67% of the tainted input and
+resource management vulnerabilities reside in safe code". The synthesis now says
+"resource-management (the DoS class)" instead of "DoS", and "86.67% in safe code" instead
+of "all". arrow-rs re-read the same day at commit 76d0ac0b: issues #10921 (arrow-ipc
+zero-fills a declared 44 TB block body, open), #12495 (parquet `skip_records` loops
+forever, open), #5332 and #9742 (fuzz tests requested, open); no fuzz directory at the top
+level; SECURITY.md classes "panics, crashes, or infinite loops" from malformed input as
+bugs, not vulnerabilities. T6 is now checked at the source by the lead.
+

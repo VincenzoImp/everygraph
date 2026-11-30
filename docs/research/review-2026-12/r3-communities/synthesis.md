@@ -1,10 +1,13 @@
-# r3-communities: synthesis (checkpoint 1)
+# r3-communities: synthesis (checkpoint 2)
 
-Status: checkpoint 1 of the area, 2026-11-30. It answers the area's central question (an
+Status: checkpoint 2 of the area, 2026-11-30. It answers the area's central question (an
 I/O-aware deterministic Leiden), gives a quality protocol, and answers Q2 and Q3 of
-AREAS.md. The full survey that PROTOCOL.md now asks for (50+ works read in full) is **not
-reached**: 40 cards — 1 full, 20 partial, 2 code reads, 12 secondary (read in full or in
-part by the earlier reviews, not again here), 5 abstract. The open frontier is in `queue.md`. Coverage is in § 8.
+AREAS.md. Round 2 triaged both citation graphs and read the decision-carrying works in
+full: 51 cards — **27 full**, 9 partial, 1 code read, 10 secondary (read by the earlier
+reviews, not again here), 4 abstract. The 50-full-read target is **not reached**; the
+frontier not expanded is listed in § 8 and in `queue.md`. Section 2.5 folds in r7-trust's
+T4 and corrects its premise. Every takeaway in § 7 says whether its sources were read in
+full.
 
 Labels. **[C]** read in code (file and line). **[M]** a load-independent count we made
 (bytes, entries, hashes, modularity). **[R]** a result in a repository result file or lab
@@ -16,7 +19,8 @@ named as official.
 
 **1.1 The sub-round rule scatters each storage frame over many sub-rounds.**
 - At level 0, local moving draws a sub-round per group of 16 consecutive ranked nodes;
-  refinement draws one per node; the count is clamp(next_pow2(m/65,536), 4, 1,024), so
+  refinement draws one per node; the count is clamp(next_pow2(m/65,536), 4, 1,024), with m
+  the number of nodes that have an entry at the level, so 64 on orkut, 128 on lj and
   1,024 on Friendster [C: `crates/everygraph-community/src/level.rs` l. 573–600,
   `ROUND_SHIFT = 4` l. 89; refinement `Schedule::Rounds` l. 1051–1091].
 - A 4 KiB frame holds the lists of about 26 Friendster nodes (ADR 0029). With groups of
@@ -97,7 +101,7 @@ source and codec then gives the same blocks [I].
 
 | option | what changes | reads of the store per sweep | quality risk | D14 | evidence | cost |
 |---|---|---|---|---|---|---|
-| **A. Block-granular draws** | one draw per block, for local moving and refinement | ≈ 1.07 (model) | neighbours inside a block decide together: on lj 10–13%, roadNet 72–80% of edges (§ 1.4) | holds | Akhremtsev's parallel semi-external LP processes a disk block as a synchronous batch (akhremtsev-2014-semiexternal § 4.1); Mt-KaHyPar draws per element from 256 fixed chunks (gottesburen-2022-detmtkahypar § 2) | a constant and the block table; hashes change once |
+| **A. Block-granular draws** | one draw per block, for local moving and refinement | ≈ 1.07 (model) | neighbours inside a block decide together: on lj 10–13%, roadNet 72–80% of edges (§ 1.4) | holds | Akhremtsev's parallel semi-external LP decides a 1 MB disk block against the state at the block's start and applies its moves sequentially at the block's end, blocks in storage order (akhremtsev-2014-semiexternal § 4.1, read in full) — A with blocks visited in storage order instead of drawn; Mt-KaHyPar draws per element from 256 fixed chunks (gottesburen-2022-detmtkahypar § 2) | a constant and the block table; hashes change once |
 | **B. Block-sequential, cross-block synchronous** | as A, but inside a block one worker visits the nodes in order and applies its moves at once to a block-local overlay; other blocks of the sub-round see the frozen state; overlays commit with integer adds at the sub-round end | ≈ 1.07 | intra-block conflicts vanish (they become sequential, like the fast mode); cross-block conflicts ≈ 1/R of the rest | holds: a block's result depends only on the frozen state and its own order | the fast mode is the same visit with blocks of 64 and no freeze, and it gives the best quality we have (ADR 0015: lj 0.7497, orkut 0.6689 at one iteration); no community-detection paper found for the deterministic hybrid; adjacent fields have it: block-asynchronous relaxation in numerical linear algebra (anzt-2012-blockasync; asynchronous across blocks, so only an analogy) and semi-synchronous label propagation, whose convergence proof needs that adjacent vertices never update together (cordasco-2011-semisync, Theorem 1) — which B keeps inside a block and not across blocks [I] | moderate: a per-worker overlay (node → community, community → volume delta), tier-2 review |
 | C. Bulk-synchronous + afterburner, storage order | no sub-rounds; decide all, filter, commit | 2 scans | high: m1-04 measured 4 sub-rounds at 1.4–2.3× the work with capped levels [R] | holds | gilbert-2026-pleiden (GPU) | moderate; quality unknown on CPU |
 | D. pLeidenR refinement | refinement without sub-rounds: one edge per vertex, forest, pointer jumping, prefix sums | 2 scans | keeps Leiden's guarantees (Theorem 1); its modularity against our greedy refinement is unknown | holds with seeded hashes [I] | gilbert-2026-pleiden § V | 300–500 lines (earlier estimate) |
@@ -142,6 +146,30 @@ batched k-core peeling. Mt-KaHyPar keeps deterministic splitting as a shared uti
 copy]). Read-ahead then announces the next sub-round's blocks while the current one runs,
 which today stops at sub-round ends (`drive_ahead` works inside one frontier [C]).
 
+## 2.5 What determinism costs elsewhere: r7-trust's T4, checked at the sources
+
+r7-trust (T4) reads the literature as "deterministic local moving costs 1.15–2× with 1–16
+sub-rounds; ours costs 2.4–3× with 64–128". Both papers it cites are now read in full
+here, with our own lab README. The premise does not hold as stated:
+
+| claim | what the source says | source |
+|---|---|---|
+| DetJet costs 1.15× | 1.15× compares DetJet (Jet refinement) with Mt-KaHyPar-Default (parallel FM): different algorithms. The like-for-like number is the coarsening, a synchronous clustering by local moving: 1.16× (old schedule) and 1.24× (prefix doubling) the time of non-deterministic coarsening, 64 cores | krause-2025-detjet § 7.2, § 7.5 [P] |
+| they use 1–16 sub-rounds | 2022: 16 (Louvain preprocessing), 3 (coarsening), 5 (refinement). 2025: prefix doubling = 100 one-vertex sub-rounds, then doubling to 1% of the vertices, about 200 sub-rounds per pass — more than our 64–128 | gottesburen-2022 § 4.4; krause-2025 § 6 [P] |
+| ≤ 2× | Mt-KaHyPar-S is faster than SDet on all but 158 of 564 instances and never by more than 2×; no geometric mean given; whole partitioner, where local moving is a minority of the time | gottesburen-2022 § 4.6 [P] |
+| fewer sub-rounds would help us | measured: 4–16 sub-rounds raise our work 1.4–2.3× (more level-0 sweeps, coarse levels at the iteration cap); the level-size rule L64k is the best of nine rules | `lab/m1-04-det-leiden-scaling/README.md` answers 1–2 [R] |
+| the loss is locality | at 1 thread our deterministic Leiden costs 0.95× (lj) and 1.24× (orkut) async; the price is in parallel execution: level-0 local moving 1.5–2.1× async, refinement 1.8–3×, coarse levels non-convergence | same README, answers 5–6 [R, exploratory] |
+
+What transfers [I]: Mt-KaHyPar's clustering pays ≈ 1.2× with a random split into
+sub-rounds, which scatters memory access as much as ours does, so locality alone does
+not explain our 2.4–3×. The candidates are the per-sub-round fixed costs (scatter,
+barrier, commit of each sub-round), and conflicts that a filter removes: swap
+prevention (krause-2025 § 6) and the afterburner (gilbert-2026 Algorithm 3; without
+symmetry breaking pLouvain is 41% slower and much worse). E1 must therefore report a
+phase profile (decide, barrier wait, commit per sub-round) beside the ratios, and include
+swap prevention as an arm. ADR 0014's trigger is judged after E1, as r7 proposes; the
+"64–128 against 1–16" argument should not be cited.
+
 ## 3. What quality, stability and seed variance cost
 
 - **Quality cost of determinism:** orkut about 1 point below fast at one iteration (7
@@ -158,6 +186,21 @@ which today stops at sub-round ends (`drive_ahead` works inside one frontier [C]
   Traag's significance (traag-2013-significant-scales) need only sizes and internal
   weights; belief propagation (zhang-2014-significant) took 2,331 s on a 4.3 M-edge graph
   [P] and is out of reach at Friendster scale.
+
+- **Seed ARI understates consistency.** High-scoring partitions of small networks are
+  rearrangements of shared "building blocks" (riolo-2020-consistency, full read). At our
+  scale the analogue is the co-membership of refined communities across R seeds [I].
+- **Two cheap quality levers, both read in full.** Prolongation (a local-moving pass on
+  each finer level after projecting back) raised pLouvain's modularity by 0.0127 for +29%
+  time, the largest lever in that paper (gilbert-2026-pleiden Table II), and PLMR
+  "generally" improves PLM (staudt-2016-plm Fig. 6c). Our Leiden has it as
+  `Options::prolong`, off by default (`crates/everygraph-community/src/leiden.rs`
+  l. 150–153); m4-01 plans its measurement. Greedy refinement beat randomized refinement in
+  both time and modularity in GVE-Leiden (sahu-2024-gveleiden Figs. 1–2), which supports
+  our greedy default at one iteration but not Leiden's asymptotic guarantees.
+- **Fixed-point gains are justified.** leidenalg with float gains produced disconnected
+  communities on webbase-2001 and sk-2005 through precision loss (sahu-2024-gveleiden
+  § 5.2); our integer gains (`level.rs` `GAIN_SCALE`) cannot.
 
 ## 4. Quality protocol and non-informative hierarchy detection
 
@@ -198,6 +241,27 @@ three planted graphs (LFR and nested SBM, small):**
 4. Display: flagged splits are drawn as "subdivision" (dashed, as the design already does
    for forced splits, ADR 0016), never as communities.
 
+Round-2 corrections from full reads:
+- Traag's random baseline ⟨S⟩ ≈ n log n is a conjecture from ER simulations with
+  n ≤ 10^4, with no proof and no error bar (traag-2013 § II-D, § III); step 1 must not use
+  it as a threshold without the rewired calibration of step 2.
+- Road and other spatial graphs are highly modular from geometry alone (M_1D = 1 − 2/√S;
+  guimera-2004 Eq. 4–6, with Europe's roads as the example). On them modularity-based
+  flags say nothing; only step 0 (description length) or a spatial null can.
+- Independent support for step 0: iNDL = 1 − DL(result)/DL(one block), DC-SBM, separated
+  "structure" from "no structure" on 23 graphs where modularity stayed positive
+  (dey-2025-landscape, Characterization 6).
+- Newman's γ = (ω_in − ω_out)/(ln ω_in − ln ω_out) can be reported per level from the same
+  quotient quantities (newman-2016-equivalence Eq. 15–18): a level whose data-suggested γ
+  is far from the γ used is a candidate for a "resolution" label [I].
+- Similarity: report the element-centric score and per-node frustration across seeds
+  (gates-2019-clusim; O(n) for flat partitions [I]); NMI only beside it, as it rewards
+  more clusters. Check that planted LFR communities are connected before scoring against
+  them (park-2024-wellconnected; lancichinetti-2008-lfr).
+- Well-connectedness cost (E6): minutes on lj and orkut at 128 cores, 19–33 min on a
+  2.1 G-edge graph; VieCut's early exit is non-deterministic and it crashed on three
+  large graphs (dindoost-2026-wcc). A sample on Friendster; not a product feature yet.
+
 Known failure modes: ER bounds ignore degree skew and clustering, so they under-flag on
 social graphs; rewiring destroys triangles, so it may over-flag regions whose structure
 is only local clustering; significance (ER null) is inflated by hubs; small regions have
@@ -219,7 +283,7 @@ the layout.
 
 | id | question | method | cost | success / abandon |
 |---|---|---|---|---|
-| **E1** | Do E-entry blocks keep deterministic quality in RAM? | lab b2 or the product branch: `ROUND_SHIFT` replaced by E-entry blocks, E ∈ {2^10, 2^12, 2^14}, options A and B, ± swap prevention; lj, orkut, roadNet-CA, web-google, twitter-sym; 7 seeds, 1 and 3 iterations, 16 threads; Q, sweeps, capped levels, refined community count, hash at 1/4/16 threads | A: a few lines; B: ~200 lines (estimate); runs ≈ 1 h of 16 threads, coordinate | B within the seed spread of today on every graph (and better on roadNet); abandon B if it is below the spread on two graphs |
+| **E1** | Do E-entry blocks keep deterministic quality in RAM? | lab b2 or the product branch: `ROUND_SHIFT` replaced by E-entry blocks, E ∈ {2^10, 2^12, 2^14}, options A and B, ± swap prevention; lj, orkut, roadNet-CA, web-google, twitter-sym; 7 seeds, 1 and 3 iterations, 16 threads; Q, sweeps, capped levels, refined community count, hash at 1/4/16 threads; a phase profile (decide, barrier wait, commit per sub-round) of today's rule against fast, for § 2.5 | A: a few lines; B: ~200 lines (estimate); runs ≈ 1 h of 16 threads, coordinate | B within the seed spread of today on every graph (and better on roadNet); abandon B if it is below the spread on two graphs |
 | **E2** | Bytes and time on Friendster at 8 GiB | the winner of E1 with the block cache (K = 64) and per-phase `MADV_RANDOM`, `max_levels = 1`, cold, interleaved with in RAM | ≈ 1 h of the machine; coordinate | bytes ≤ 70 GB for local moving + refinement; hash = in RAM |
 | E3 | Partial residency | E2 with a pinned share of blocks at 8, 12, 16 GiB | small code in the cache; 1 h | bytes per sweep ≈ store × (1 − resident share) |
 | E4 | pLeidenR as deterministic refinement | lab prototype; lj, orkut; Q, refined count, hash | 300–500 lines; minutes of runs | Q within the seed spread of greedy refinement |
@@ -253,34 +317,52 @@ E1 is the cheapest decisive test. E2 needs the coordinator's window.
 
 | # | takeaway | evidence | where it goes | decision proposed |
 |---|---|---|---|---|
-| T1 | Per-node refinement draws cause about 70% of the deterministic level-0 bytes out of core | ADR 0029 rows; model § 1.1 [R, I] | m4-04, m2-23 leftovers, m4-12 S8 | experiment (E1, E2) |
-| T2 | Block-sequential, cross-block-synchronous sub-rounds (option B) are deterministic and read about one store per sweep | construction [I]; fast mode quality (ADR 0015) | m4-04, ADR 0014 amendment | experiment (E1) |
-| T3 | Today's groups of 16 make 48% of roadNet-CA's edges synchronous | [M] `data/locality.jsonl` | m1-10, m4-05 | experiment (E1 includes roadNet) |
+| T1 | Per-node refinement draws cause about 70% of the deterministic level-0 bytes out of core | ADR 0029 rows; model § 1.1 [R, I] — no paper involved | m4-04, m2-23 leftovers, m4-12 S8 | experiment (E1, E2) |
+| T2 | Block-sequential, cross-block-synchronous sub-rounds (option B) are deterministic and read about one store per sweep | construction [I]; fast mode quality (ADR 0015); analogues akhremtsev-2014 and cordasco-2011 **full**; anzt-2012 abstract only (an analogy, not evidence) | m4-04, ADR 0014 amendment | experiment (E1) |
+| T3 | Today's groups of 16 make 48% of roadNet-CA's edges synchronous; id locality also saves in-RAM time on roads (europe-osm 5–20% slower pre-shuffled) | [M] `data/locality.jsonl`; nguyen-2021 § 5.2 **full** [P] | m1-10, m4-05 | experiment (E1 includes roadNet) |
 | T4 | Production aggregation is member-order random access; out of core it must be the lab's bucket aggregation | [C] aggregate.rs | m4-04 (already planned) | adopt |
-| T5 | pLeidenR gives a sub-round-free refinement with Leiden's guarantees and two scans of I/O | gilbert-2026-pleiden Theorem 1 [P] | m4-12 S8, m4-04 | experiment (E4) |
-| T6 | Static partial residency makes bytes fall with the budget | [I] | m2-23 / m3-22 cache policy, r1-ooc | experiment (E3) |
-| T7 | A closed-form ER bound and Traag significance flag weak splits for free; rewired copies calibrate them | guimera-2004 Eq. 19; traag-2013 Eq. 8 [P] | m4-07, m4-05, m4-16 | experiment (E5) |
-| T8 | Maps are descriptive: keep forced or weak splits but label them; science needs significance and stability | schaub-2017-facets; peixoto-2021 | ADR 0016, m4-05 | adopt |
-| T9 | Well-connectedness (min cut > log10 n) is a missing quality metric | park-2024-wellconnected Fig. 1 [P] | m4-05 | adopt |
-| T11 | "No deterministic parallel Leiden exists" is no longer true: clust-libreville-rs (MIT, Rust, Nov 2026) claims labels identical at any thread count and on x86_64/aarch64. Our remaining distinction is identity across sources and budgets, out of core, at 10^9 edges | clustlibreville-2026 (code, design.md) | sota-communities § 5, README and DESIGN claims, r6-systems | adopt (narrow the claim); monitor the crate |
-| T12 | Per-level description length and per-block label surprise come free from the quotients the hierarchy already writes | clustlibreville-2026 `assess.rs`; peixoto-2017-microcanonical Eq. 13 | m4-07, m4-16, m4-05 | experiment (E5) |
-| T13 | m4-19 (peak grows with threads) has a known fix: fixed-capacity per-worker tables, rows above the cap bumped to a second pass with one shared table; deterministic decisions unchanged | salwasser-2024-terapart § III-B [P] | m4-19 | experiment (m4-19 test) |
-| T10 | Infomap's rejection: the 2018 OOM evidence is dated; licence (GPL-3.0) and determinism reasons stand. Nested SBM: scale reason holds on one machine; the Bayesian PP model is worth an offline check | hamann-2018-dslm Table 2; peixoto-2021 l. 2170–2182 | sota-communities § 6 | monitor |
+| T5 | pLeidenR gives a sub-round-free refinement with Leiden's guarantees and two scans of I/O | gilbert-2026-pleiden Theorem 1 **full** [P] | m4-12 S8, m4-04 | experiment (E4) |
+| T6 | Static partial residency makes bytes fall with the budget; compression is the rung before streaming (TeraPart in RAM compressed ≈ 10× faster than semi-external) | [I]; salwasser-2024-terapart Table IV **full** [P] | m2-23 / m3-22 cache policy, r1-ooc, r5-storage | experiment (E3) |
+| T7 | ER bound and Traag significance flag weak splits cheaply, but Traag's n log n baseline is a conjecture and both are blind on spatial graphs; rewired copies or description length must calibrate them | guimera-2004 **full**; traag-2013 **full** [P] | m4-07, m4-05, m4-16 | experiment (E5) |
+| T8 | Maps are descriptive: keep forced or weak splits but label them; science needs significance and stability | schaub-2017-facets **full**; peixoto-2021 partial (§§ on descriptive vs inferential read); park-2024 **full** ("only portions of a network may have structure") | ADR 0016, m4-05 | adopt |
+| T9 | Well-connectedness (min cut > log10 n) is a missing quality metric; cost is minutes on lj/orkut, a sample on Friendster; VieCut is not deterministic | park-2024 **full**; dindoost-2026-wcc **full** [P] | m4-05 | adopt (protocol only) |
+| T10 | Infomap's rejection: the 2018 OOM evidence is dated; licence (GPL-3.0) and determinism reasons stand. Nested SBM: scale reason holds on one machine | hamann-2018-dslm **full**; peixoto-2021 partial | sota-communities § 6 | monitor |
+| T11 | "No deterministic parallel Leiden exists" is no longer true (clust-libreville-rs); our distinction is identity across sources and budgets, out of core, at 10^9 edges | clustlibreville-2026 (code read) | README and DESIGN claims, r6-systems | adopt (narrow the claim) |
+| T12 | Per-level description length (iNDL) comes free from the quotients the hierarchy already writes and separates structure from none where modularity cannot | clustlibreville-2026 (code); peixoto-2017 **partial** (Eq. 13 and its terms read; derivations and experiments not — the formula is what we use); dey-2025-landscape **full** | m4-07, m4-16, m4-05 | experiment (E5) |
+| T13 | m4-19 (peak grows with threads) has a known fix: two-phase tables (TeraPart) | salwasser-2024-terapart **full** [P]; same O(p·n) pattern in PLM and GVE (both **full**) | m4-19 | experiment (m4-19 test) |
+| T14 | r7-trust's "determinism costs 1.15–2× elsewhere with 1–16 sub-rounds" is not like-for-like: the clustering phase pays 1.16–1.24× with ≈ 200 sub-rounds; fewer sub-rounds raised our work 1.4–2.3× | krause-2025 **full**; gottesburen-2022 **full**; m1-04 README [R] | ADR 0014 trigger, E1, r7-trust T4 | correct r7's T4 premise; profile phases in E1 |
+| T15 | Prolongation is the largest cheap quality lever in two independent works; it exists as `Options::prolong` | gilbert-2026 **full**; staudt-2016 **full** [P] | m4-01 (planned arm), D15 quality mode | experiment (bench spec `leiden.toml` already has it) |
+| T16 | Greedy refinement is not worse than randomized at one iteration (GVE), but forfeits the asymptotic guarantees | sahu-2024-gveleiden **full**; nguyen-2021 **full**; gilbert-2026 **full** | m4-01 quality mode | adopt (keep greedy default, randomized in quality mode) |
+| T17 | Report element-centric similarity, per-node frustration and block co-membership across seeds; NMI only beside them | gates-2019 **full**; riolo-2020 **full** | m4-05 protocol, m4-06 | adopt |
+| T18 | A published baseline for stable ids across rebuilds: mutual best Jaccard match, else a new id | lancichinetti-2012-consensus Methods **full** | m4-06, r9-dynamic | adopt as baseline; compare with sahu-2026-tracking when its text arrives |
+| T19 | Streaming clustering (CluStRE) stays 2–17 points of modularity below multilevel on social and web graphs (Friendster 0.587 vs our 0.605); a low-memory fallback only | chhabra-2025-clustre **full** [P] | r1-ooc, m4-04 | reject as replacement |
+| T20 | Plain label propagation collapses into giant clusters on social graphs (65% of LiveJournal); a poor map preview | traag-2023-flpa **full** [P] | m4-09 | prefer size-constrained or one Leiden level |
 
 ## 8. Coverage and open doubts
 
 Covered: the I/O question in depth (code, ADR 0029 rows, a model and a new
 load-independent count); the deterministic schedule literature (DSLM, Mt-KaHyPar 2022 and
-2025, pLeiden, Grappolo, Akhremtsev); the main quality and significance works.
+2025, pLeiden, Akhremtsev, semi-synchronous LPA, isolate sets — all read in full); the
+parallel Leiden/Louvain implementations (PLM, NetworKit ParallelLeiden, GVE-Leiden, read
+in full); quality, significance, stability and comparison metrics (Guimerà, Traag 2013,
+Park, Riolo–Newman, Gates, Newman 2016, LFR, consensus, read in full); streaming and
+memory-lean alternatives (CluStRE, StreamCpi, TeraPart, Graphyti, read in full). Both
+citation graphs (800 candidates) are triaged in `queue.md`.
 
-Not covered, in `queue.md` as pending: forward citations of the seeds (both citation-graph passes are pending:
-OpenAlex's shared budget was spent); Ghasemian et al. 2020; Gates et
-al. 2019 (CluSim); Calatayud et al. 2019; Rosvall–Bergstrom 2010; Markov stability and
-PyGenStability; Kojaku–Masuda 2018; OSLOM; ModBP follow-ups; Rabbit Order; KaMinPar and
-TeraPart label propagation in full; HeiStream and BuffCut; NetworKit ParallelLeiden; the
-Nguyen thesis; ν-Leiden; LD-Leiden v2 (secondary only); Blelloch 2012 (secondary only);
-CPM resolution choice for maps; hierarchy comparison metrics; map-specific evaluation of
-community hierarchies in visualization venues.
+**Saturation: not declared.** The second search pass (citation-graph forward and
+backward from both seed sets) found new works but no new technique that changes the I/O
+design (options A–F stand); it did change two takeaways (T14 corrects r7's premise; T15
+raises prolongation). PROTOCOL.md needs two passes in a row without a decision change, so
+a third pass is due. Anti-echo-chamber checks are in `search-log.md`. Frontier not
+expanded (in `queue.md`, accepted, not read): Revisiting Deterministic Parallel Hypergraph
+Partitioning (KIT thesis, downloaded); Engineering Asynchronous Label Propagation (KIT
+thesis, downloaded); Ghasemian et al. 2019 and OSLOM 2011 (downloaded); Smart local moving
+2013 (downloaded); Hamann's PhD thesis "Scalable Community Detection" (KIT OA); Calatayud
+2019; Kojaku–Masuda 2018; Markov stability and PyGenStability; HeiStream and BuffCut;
+Rabbit Order; KaMinPar's LP in full; Blelloch 2012; Fortunato–Newman 2022; Vehlow et
+al. (shared with r4-maps). Partial reads that support no decision on their own are left
+partial with the reason on the card. Missing texts: `missing.md` (Niu et al. 2026 is the
+one that could matter, for coarse-level convergence).
 
 Open doubts:
 - Option B's in-RAM cost: the overlay adds a lookup per neighbour of a moved node; not

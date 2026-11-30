@@ -8,8 +8,8 @@ arxiv: 2007.10899
 record: arxiv:2007.10899
 fulltext: https://arxiv.org/abs/2007.10899 (v1); also https://www.cs.kent.ac.uk/pubs/2012/3233/content.pdf (not fetched)
 local: /home/tux/graphlab/papers/r7-trust/2012-kalibera-effectsize.pdf sha256:5f3e5519a1bccb21f6da49a88902443ff4d7326eda056537e283146c96eca329
-read: partial
-read_parts: [abstract, §1, §2.3 (current practice), §7.2-7.3 (bootstrap and Fieller intervals), §8 evaluation: 8.1, 8.3 (false alarm rate, Fig. 3-4), 8.4.1 (coverage); proofs in §7.1 skimmed]
+read: full
+read_parts: [all of §1–9 read (round 2, 2026-11-30: §2.1–2.2, §3–6, §8.2, §8.4–8.6, §9 added); §7.1 and §7.4–7.6 proofs and derivations skimmed, not checked line by line]
 retrieved: 2026-11-30
 area: r7-trust
 cites: [georges-2007-rigorous]
@@ -66,3 +66,12 @@ as general: they are FFT on Mono with strong build-level variance.
 bootstrap); von Luxburg-Franz 2009 (ratio CIs); the preliminary version at the "Third European Performance Engineering Workshop" (year not checked).
 
 **Decision proposed.** adopt: the CI-outside-threshold alarm rule and run-level awareness.
+
+**Round 2 (2026-11-30), full read.** Nothing read in §3–6 or §8.4–9 changes the card.
+Additions: §6.1 gives the optimal repetition counts per level from pilot variances and
+repetition costs (n_i = ceil(sqrt(c_{i-1} T_i^2 / (c_i T_{i+1}^2)))); §8.5 shows the
+multi-level design halves the interval width against one measurement per build at equal
+time (Table VIII). §8.6: "choosing a non-zero threshold for comparisons ... reduces the
+necessary experimentation time ... and/or the false alarm rate". The "nearly 60%" of §8.3.2
+is the case where a varying level (the build) is ignored: the same mechanism as our
+across-run compare, which ignores the run level. Data: Mono 1.1.13 on a Pentium 4.

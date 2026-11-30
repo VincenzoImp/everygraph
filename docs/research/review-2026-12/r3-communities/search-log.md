@@ -76,3 +76,37 @@ Lancichinetti 2010 (queue).
   the queue adds GPU, physics and statistics groups.
 
 Saturation is **not** declared.
+
+## Round 2 (2026-11-30) — citation graph, full reads
+
+| tool | terms | filters | hits | kept | why |
+|---|---|---|---|---|---|
+| citegraph.py (coordinator's run) | seeds `citegraph/seeds-algorithms.txt` (19), 2 hops | top 400 | 400 | 13 accepted, 9 frontier (queue.md, round-2 table) | most rows are classics, surveys, applications; rejected by group with reasons |
+| citegraph.py (coordinator's run) | seeds `citegraph/seeds-quality.txt` (17), 2 hops | top 400 | 400 | 6 accepted, 10 frontier | same |
+| direct download (arXiv, Nature, KIT, VT, PLOS) | 15 OA PDFs of accepted rows | legal OA only | 14 PDFs | `papers/r3-communities/` | two links returned HTML (UMN, UiB): listed |
+| WebSearch | "Parallel Louvain Algorithms with Convergence Guarantee" IPDPS 2026 arXiv | — | 9 | niu-2026 (abstract) | no preprint; Semantic Scholar marks it closed |
+| WebSearch | "C++ vs. Rust for Shared-Memory Community Detection with the Leiden Algorithm" | — | 9 | missing.md #4 | thesis PDF not fetchable by script |
+| Semantic Scholar API | DOI:10.1109/IPDPS65963.2026.00019 | one request | 1 | abstract | — |
+
+Second search pass result: new works, no new technique for the I/O design; two
+takeaways changed (T14, T15). Saturation not declared (PROTOCOL.md needs two passes in a
+row without a decision change).
+
+### Anti-echo-chamber checks (round 2)
+
+- Seeds: project-specific (ADR 0029, m1-04), seminal (Louvain, Leiden, Guimerà 2004, LFR
+  2008, Newman 2016) and recent (DetJet 2025, pLeiden 2026, Niu 2026, Dindoost 2026):
+  yes.
+- Adjacent communities, read in full: partitioning (DetJet, SDet, TeraPart, StreamCpi),
+  statistics (Riolo–Newman, Newman 2016, Gates), statistical physics (Guimerà), HPC
+  benchmarking (Dey 2025): yes.
+- Failures and negatives: GVE reports leidenalg's float-precision disconnections;
+  Dey 2025 reports uninformative Louvain/Infomap results; Dindoost 2026 reports VieCut
+  crashes; CluStRE's time cut-offs; NetworKit's lock-bound scaling: yes.
+- Rejected near-misses re-examined: BiPart (kept rejected: dominated in two full reads);
+  HPEC 2019 scaling study (kept rejected: same codes as Dey 2025); Hollocou SCoDA (kept
+  rejected: Friendster Q 0.033 in CluStRE Table 1).
+- Dominance: KIT/Heidelberg (8 full reads) and Sahu (5 cards) still dominate the
+  algorithm side, because they publish most deterministic and parallel Leiden/Louvain
+  engineering; the quality side is spread over Michigan, Leiden, UIUC, Virginia Tech,
+  Northwestern.

@@ -9,8 +9,8 @@ arxiv: 1710.09605
 fulltext: https://arxiv.org/abs/1710.09605
 local: /home/tux/graphlab/papers/communities/2018-hamann-distributed-dslm.pdf sha256:1e3a3c8dc9c9aeee7ed249b88d711095f87891250c06df3bc68cdef5e08bf18f
 code: https://github.com/kit-algo/distributed_clustering_thrill (not read)
-read: partial
-read_parts: [§3 (3.1 DSLM, 3.2 contraction), §4 setup, Table 1, Table 2, §4.2 last paragraph]
+read: full
+read_parts: [whole body: §1–§5, Fig. 1–3, Tables 1–3]
 retrieved: 2026-11-30
 record: openalex W2887897489
 cites: [staudt-2016-plm, rosvall-2011-hierinfomap]
@@ -57,3 +57,14 @@ tuned for a sort-based pass, where each sub-round costs a whole graph pass.
 
 **Decision proposed.** monitor (as the reference for a fully external design); use its
 evidence on sub-round counts in the I/O design note.
+
+**Full read (round 2, 2026-11-30).** Whole body read. Details that matter: DSLM uses 4 sub-rounds and at most 8 rounds per
+level; fewer gave convergence problems. Its preprocessing **randomizes the node order**
+"to be independent of input order and to improve load balancing", which removes any
+locality, as option E does. Modularity (Table 2, 10 seeds): LiveJournal DSLM-Mod 0.749
+vs PLM 0.752; Orkut 0.658 vs 0.666; Friendster 0.616 vs 0.627 (Louvain 0.622). On LFR,
+synchronous first-level moving avoided the high-degree "accumulation" of sequential
+local moving and recovered the ground truth better; after contraction it merged true
+clusters (resolution limit). Seed-to-seed ARI of modularity optimizers is low on social
+graphs (Table 3: e.g. Orkut 0.63–0.66 for PLM and Louvain), high on web graphs (≈ 0.99).
+Infomap and RelaxMap ran out of 128 GB on Friendster and uk-2007.

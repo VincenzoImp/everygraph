@@ -8,8 +8,8 @@ doi: 10.1145/3236024.3236039
 record: crossref:10.1145/3236024.3236039
 fulltext: author copy taken by the earlier review (papers/testing)
 local: /home/tux/graphlab/papers/testing/2018-wei-singularity.pdf sha256:a548a6de0fc48ead09940b0c3958d1891c17d2975be33e1a8f67ce3284258331
-read: partial
-read_parts: [abstract, §1–3 (RCG definition), §7.1–7.5 (Tables 1, 3, 4; JGraphT, Guava, Vavr bugs), §8 limitations]
+read: full
+read_parts: [all sections: §1–3 (problem, RCG), §4 (pattern optimization), §5 (GP algorithm, fitness, Algorithm 1), §6 implementation (resource measured by instruction counts), §7.1–7.5, §8; related work skimmed]
 retrieved: 2026-11-30
 area: r7-trust
 cites: [petsios-2017-slowfuzz]
@@ -63,3 +63,9 @@ HotFuzz (Blair et al. NDSS 2020); PerfFuzz; Travioli.
 
 **Decision proposed.** adopt the work-counter hang oracle for fuzz targets; defer the
 RCG search to m3-10.
+
+**Round 2 (2026-11-30), full read.** §6: Singularity measures resource use "by counting
+the number of executed instructions rather than measuring absolute running time, as the
+latter strategy is too noisy"; a light version counts only method entries and loop
+headers. This is direct support for a deterministic work counter, not wall time, as the
+hang oracle in our fuzz targets (synthesis § 4.1, T5).
