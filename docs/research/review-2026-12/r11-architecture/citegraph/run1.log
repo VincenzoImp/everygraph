@@ -1,0 +1,20 @@
+failed: https://api.openalex.org/works?search=Adaptive%20Execution%20of%20Compiled%20Queries&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Adaptive Execution of Compiled Queries
+failed: https://api.openalex.org/works?search=Robust%20query%20processing%20through%20progressive%20optimization&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Robust query processing through progressive optimization
+failed: https://api.openalex.org/works?search=Towards%20a%20robust%20query%20optimizer%3A%20a%20principled%20and%20practical%20approach&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Towards a robust query optimizer: a principled and practical approach
+failed: https://api.openalex.org/works?search=Plan%20bouquets%3A%20query%20processing%20without%20selectivity%20estimation&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Plan bouquets: query processing without selectivity estimation
+failed: https://api.openalex.org/works?search=Parametric%20query%20optimization&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Parametric query optimization
+failed: https://api.openalex.org/works?search=Parametric%20query%20optimization%20for%20linear%20and%20piecewise%20linear%20cost%20functions&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Parametric query optimization for linear and piecewise linear cost functions
+failed: https://api.openalex.org/works?search=Robust%20external%20hash%20aggregation%20in%20the%20solid%20state%20age&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Robust external hash aggregation in the solid state age
+failed: https://api.openalex.org/works?search=Velox%3A%20Meta%27s%20unified%20execution%20engine&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Velox: Meta's unified execution engine
+failed: https://api.openalex.org/works?search=Umbra%3A%20A%20Disk-Based%20System%20with%20In-Memory%20Performance&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Umbra: A Disk-Based System with In-Memory Performance
+failed: https://api.openalex.org/works?search=Optimizing%20ordered%20graph%20algorithms%20with%20GraphIt&per-page=1&select=id,doi,title,publication_year,cited_by_count,referenced_works,primary_location,best_oa_location,abstract_inverted_index,ids
+unresolved seed: Optimizing ordered graph algorithms with GraphIt
