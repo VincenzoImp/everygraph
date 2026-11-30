@@ -1,0 +1,25 @@
+Single machine graph analytics on massive datasets using Intel Optane DC persistent memory
+Theoretically efficient parallel graph algorithms can be fast and scalable
+Everything you always wanted to know about multicore graph processing but were afraid to ask
+NUMA-aware graph-structured analytics
+Gemini: A Computation-Centric Distributed Graph Processing System
+TurboGraph++: A Scalable and Fast Graph Analytics System
+GraFBoost: Using accelerated flash storage for external graph analytics
+G-Store: High-Performance Graph Store for Trillion-Edge Processing
+I/O-efficient techniques for computing pagerank
+Seraph: Towards Scalable and Efficient Fully-external Graph Computation via On-demand Processing
+Ultra-large-scale repository analysis via graph compression
+Graph structure in the web - revisited: a trick of the heavy tail
+Introducing the Graph 500
+TrillionG: A Trillion-scale Synthetic Graph Generator using a Recursive Vector Model
+Communication-free massively distributed graph generation
+Sage: Parallel Semi-Asymmetric Graph Algorithms for NVRAMs
+The Implications of Page Size Management on Graph Analytics
+Analytics with smart arrays: adaptive and efficient language-independent data
+Shoal: Smart Allocation and Replication of Memory For Parallel Programs
+All roads lead to Rome: optimistic recovery for distributed iterative data processing
+TeraHAC: Hierarchical Agglomerative Clustering of Trillion-Edge Graphs
+The ubiquity of large graphs and surprising challenges of graph processing
+Scalability! But at what COST?
+What Modern NVMe Storage Can Do, And How To Exploit It: High-Performance I/O for High-Performance Storage Engines
+Mosaic: Processing a Trillion-Edge Graph on a Single Machine
