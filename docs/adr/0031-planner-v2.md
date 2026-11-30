@@ -49,16 +49,17 @@ The planner has three steps, in this order.
    From them it computes the resident share `f* = max(0, 1 − C·B / S)` (ADR 0011). If
    `f* > 0` and budget is left, later passes keep the most re-read data resident. A switch
    happens only at a pass boundary, never changes the result (ADR 0014), and is recorded
-   in the provenance (#295). A one-pass operation needs no measured rate.
+   in the result's run facts (`f1-02-result-model`). A one-pass operation needs no measured rate.
 
 **No probe before the run, no stored machine profile, no machine constants, no predicted
 seconds.** The planner knows of the machine only what the operating system states: the
-memory available to the process, its CPUs, the page size. Every rate comes from the run
+memory the process may use, its CPUs, the page size. Every rate comes from the run
 that uses it.
 
-**Default budget:** a safe share of the memory available to the process: the cgroup
-limit when one is set, otherwise the machine's available memory, less the headroom that
-the allocator policy counts (#167). The user may set a budget; nothing else is required.
+**Default budget:** a share of the memory the process may use (the cgroup or job limit
+if set, else physical memory) minus the headroom that the allocator policy counts (#167).
+Linux, macOS and Windows report these figures; reading them is a query of the operating
+system, not a probe of the hardware. The user may set a budget; nothing else is required.
 
 **Explain** shows the holders and their bytes, the regime, the read mode, the resident
 share, and the counted bytes and passes; after a run, the measured rates and any
@@ -121,5 +122,5 @@ Labels: all exploratory, on the cases each file names. No official run.
 
 ## Closed by
 
-#53 (no OOM on the product sources); #295 (the plan and its adaptations in the
-provenance); #296 (thrash refusal); `f1-07-planner-v2`; the matrix of ADR 0030.
+#53 (no OOM on the product sources); `f1-02-result-model` (the plan and its adaptations
+in the run facts); #296 (thrash refusal); `f1-07-planner-v2`; the matrix of ADR 0030.

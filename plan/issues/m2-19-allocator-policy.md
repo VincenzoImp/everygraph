@@ -1,6 +1,6 @@
 ---
 title: The budget bounds the process: headroom, allocator pins, a cgroup monitor, MemoryMax = budget
-milestone: F2 · Engine on every machine
+milestone: F1 · Foundations
 labels: type:feature, area:engine, P0, risk:medium, size:M
 ---
 **Goal.** A run under budget B never needs more than B of real memory: the no-OOM suite runs at `MemoryMax = budget`, with no slack. The ledger, the allocator, the headroom and a monitor together make that true on Linux, and as far as each platform allows elsewhere.

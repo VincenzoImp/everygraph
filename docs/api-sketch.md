@@ -827,7 +827,7 @@ tables handed to other tools are plain values with no formatting.
 
 | Parameter | Command line | Type | Default | Taken by | Meaning |
 |---|---|---|---|---|---|
-| `memory` | `--memory SIZE` | size (§ 2.3) | a share of the memory the process may use: the container's limit, else the physical memory (`docs/ux-contract.md` P-11) | everything that is planned | The memory budget: the most memory the engine may own. Pages of the graph file that the operating system maps from disk are not counted, because it can drop them at any moment. An operation whose per-node state cannot fit is refused before it starts (`InsufficientBudget`); an operation that starts stays inside the budget. A budget larger than the machine's memory in all is a `ValueError` (a usage error, exit status 2, on the command line); one larger than what is free now is honoured, and the plan says so (`docs/ux-contract.md` P-16, P-17). The budget changes how an operation runs, never its result (§ 2.11). |
+| `memory` | `--memory SIZE` | size (§ 2.3) | a share of the memory the process may use (the cgroup or job limit if set, else physical memory) minus the headroom (`docs/ux-contract.md` P-11) | everything that is planned | The memory budget: the most memory the engine may own. Pages of the graph file that the operating system maps from disk are not counted, because it can drop them at any moment. An operation whose per-node state cannot fit is refused before it starts (`InsufficientBudget`); an operation that starts stays inside the budget. A budget larger than the machine's memory in all is a `ValueError` (a usage error, exit status 2, on the command line); one larger than what is free now is honoured, and the plan says so (`docs/ux-contract.md` P-16, P-17). The budget changes how an operation runs, never its result (§ 2.11). |
 | `threads` | `--threads N` | `int` ≥ 1 | the physical cores the process may use | everything that is planned | The most worker threads to use. The planner may use fewer (a small input, a kernel that does not scale) and, only when `threads` is not given, may add the second hardware thread of each core for kernels that gain from it (`docs/DESIGN.md` D13). It never changes a deterministic result (§ 2.11). |
 | `temp_dir` | `--temp-dir DIR` | path | see the next column | everything that is planned | Where scratch goes (`design/DECISIONS.md`, "Where scratch goes"): the **scratch root**, the directory in which the job's hidden directory `.everygraph-ID` is created (`docs/ux-contract.md` § 1, § 5.3). `EVERYGRAPH_TEMP_DIR` gives it when the argument does not. When none is given, the scratch root is the directory of the output file; for an operation that writes no file, the directory of the graph file; for a graph held in memory, the system temporary directory, where scratch on a memory-backed file system counts against the memory budget. That is rule P-18 of `docs/ux-contract.md`, and it holds for any scratch root on `tmpfs`, which `/tmp` is on many systems. |
 | `deterministic` | `--deterministic` / `--fast` | `bool` | `True` | `communities`, `map` | `True`: the result is repeatable as § 2.11 promises. `False` is the faster mode: the result is as good on average but not repeatable. It is labelled `fast` wherever the result is printed or stored, and is never returned in place of a deterministic one. Every other operation is always deterministic and does not take the parameter. |
@@ -1354,7 +1354,7 @@ file and returned from there the next time; on a view it is kept for the session
 
 | Method | Returns (columns) | Notes | Implemented by |
 |---|---|---|---|
-| `pagerank()` | `node`, `pagerank` | Scores sum to 1. Stops when the sum of absolute changes between two iterations is below `tol` — not scaled by the number of nodes, unlike NetworkX — or after `max_iter` iterations; `meta` has `iterations` and `converged`, except for a result read back from the file, which does not record them yet (#248). `personalize`: restart at these nodes only; such a result is not kept in the file. `precision="low"`: 32-bit state, labelled, never chosen for you (§ 2.4). | #47 |
+| `pagerank()` | `node`, `pagerank` | Scores sum to 1. Stops when the sum of absolute changes between two iterations is below `tol` — not scaled by the number of nodes, unlike NetworkX — or after `max_iter` iterations; `meta` has `iterations` and `converged`, except for a result read back from the file, which does not record them yet (`f1-02-result-model`). `personalize`: restart at these nodes only; such a result is not kept in the file. `precision="low"`: 32-bit state, labelled, never chosen for you (§ 2.4). | #47 |
 | `components()` | `node`, `component` | Weakly connected components; `strong=True` for strongly connected ones (directed graphs only). Numbered from 0 by decreasing size (§ 2.12). `.sizes()` gives `component`, `nodes`; `meta["components"]` is their number. | #48 |
 | `kcore()` | `node`, `core` | The core number of each node, direction ignored (§ 2.13). `.sizes()` gives `core`, `nodes`; `meta["largest_core"]` is the largest core number. | #50 |
 | `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. | #51 |
@@ -2187,12 +2187,12 @@ VIEW := [--window START END] [--edges EXPRESSION] [--nodes EXPRESSION]
 | `info GRAPH` | What the file holds and what was computed so far. | `g.info()` | #98; #39 |
 | `run NAME GRAPH` | A whole-graph algorithm. `NAME`: `pagerank`, `components`, `kcore`, `triangles`, `degrees`, `bfs` (takes one `NODE`), `communities`. Its options are the method's parameters (§ 3.2) with dashes. | `g.NAME(…)` | #98; #47–#51, #57 |
 | `query NAME GRAPH NODE …` | A question about particular nodes. `NAME`: `neighbors`, `khop`, `path` (takes two nodes). | `g.NAME(…)` | #98; #90, #91 |
-| `map GRAPH` | Builds whatever is missing and writes the working map `GRAPH.egmap`, full, beside the graph. With `--out FILE`, writes a map for sharing there instead, with `viewer.html` beside it; `--reveal` is then required. A map of a view needs `--out`, since only the whole graph's map is kept beside it (§ 2.8). | `g.map()`, `m.export(…)` | #98; #63, #67, #69, #75 |
+| `map GRAPH` | Builds whatever is missing and writes the working map `GRAPH.egmap`, full, beside the graph. With `--out FILE`, writes a map for sharing there instead, with `viewer.html` beside it; `--reveal` is then required. A map of a view needs `--out`, since only the whole graph's map is kept beside it (§ 2.8). | `g.map()`, `m.export(…)` | #247; #63, #67, #69, #75 |
 | `open GRAPH` | Serves the map to a browser on this computer only (`127.0.0.1`) until `Ctrl-C`. | displaying `m` | #74 |
 | `export GRAPH --out FILE` | Writes the graph, or a view of it, in the format of `FILE`'s extension. With `--topology-only`, only the structure: the edges, without any property column, so that a user can share a failing case without its properties (the feedback loop, #106). The output is **not anonymized**, and the command prints a one-line notice that says so: structure alone can identify people (`docs/research/README.md` H7). | `g.save(path)` | #85; #106 |
 | `compact FILE` | Writes a copy of the graph file that holds only what its newest commit uses, and so reclaims the bytes of replaced or removed results (`docs/spec/eg-container.md` § 9; ADR 0027). Without `--out`, the result replaces `FILE` in place: it is written as `FILE.partial` and renamed over `FILE` once durable, so a stop leaves `FILE` as it was. With `--out NEW`, `FILE` is not changed. `info` says how many bytes `compact` would reclaim. | — | #98; #28 |
 | `verify FILE` | Checks that a `.eg` or `.egmap` is intact: quickly, or with `--deep` every byte and every invariant. Exit status 5 if not. | — | #41 |
-| `doctor` | What this machine offers — cores, memory, storage, limits, graphics — and a memory budget that suits it. | — | #98; #45 |
+| `doctor` | What this machine offers — cores, memory, limits, the read modes the platform supports, graphics — and the default memory budget. | — | #247 |
 
 ### 5.2 Options
 
@@ -2410,7 +2410,7 @@ are `summary` and `meta`, whose keys depend on the operation, and the rows.
 | `meta` | The table's `meta` (§ 3.4), every key of it; the example above shows a few. |
 
 `info`, `doctor` and `verify` follow the same rule: with `--json`, one document on
-standard output with a `schema` key. The schema of `doctor` is #98's to write;
+standard output with a `schema` key. The schema of `doctor` is #247's to write;
 that of `info` is below, after the one of `verify`. That of `verify` (#41) holds the report whether the file is intact or not
 (exit status 0 or 5); a file that cannot be read gives the error document instead:
 
@@ -2837,11 +2837,11 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `everygraph run` with `pagerank`, `communities` | #98; #47, #57 | 1, 2, 4, 6, 8 |
 | `everygraph run` with `components`, `kcore`, `triangles`, `degrees`, `bfs` | #98; #48–#51 | — |
 | `everygraph query` with `neighbors`, `khop`, `path` | #98; #90, #91 | 3 |
-| `everygraph map` | #98; #63, #67, #69, #75 | 5 |
+| `everygraph map` | #247; #63, #67, #69, #75 | 5 |
 | `everygraph open` | #74 | 5 |
 | `everygraph export` | #98; #85 | 7 |
 | `everygraph verify`, `--deep` | #41 | — |
-| `everygraph doctor` | #98; #45 | — |
+| `everygraph doctor` | #247 | — |
 | `--json` and the result document | #98 | — |
 | `--top` | #98 | 2 |
 | `--window`, `--edges`, `--nodes` | #98; #93, #94 | 4, 7 |
@@ -2854,22 +2854,22 @@ The Rust names of § 4 map crate by crate: `everygraph-core` #2, #31, #44, #45;
 `everygraph-query` #90–#94; `everygraph-map` #63, #67–#69, #75. The stories exercise
 them through Python (#81) and the command (#98).
 
-Every story maps to issues in M2–M7, as the acceptance of #12 requires:
+Every story maps to the open issues that make it work, by the milestone each issue is
+in (`plan/milestones.json`). Issues already built are not listed. An issue not yet
+published is named by its file:
 
-| Story | M2 | M3 | M4 | M5 | M6 | M7 |
+| Story | F1 | F2 | F3 | F4 | F5 | 0.2 |
 |---|---|---|---|---|---|---|
-| 1 A file to communities | #32, #34, #35, #36 | | #57, #58, #62 | | #81, #83, #84 | |
-| 2 Larger than memory | #33, #35, #39, #40 | #45, #46, #47, #53 | | | #81 | |
-| 3 Neighbors and a path | #38 | #50 | | | #81 | #90, #91, #92 |
-| 4 Between two dates | #37 | #45 | #57 | | #81 | #93, #94 |
-| 5 Map and share | | | #57, #60, #63 | #67, #68, #69, #75, #78 | #76 | #74 |
-| 6 Joined with my table | #39 | #47 | #57 | | #83 | #95 |
-| 7 A piece to NetworkX | | | #62 | | #85 | #87, #90, #93 |
-| 8 Does not fit | #31 | #45, #53 | #60 | | #81 | |
-| 9 Interrupted, resumed | #28, #40 | | | | #81 | |
+| 1 A file to communities | `f1-01-engine-registry`, `f1-14-python-from-registry` | | `f3-01-leiden-registry` | | `f5-01-python-core`, #83, #84 | #81 |
+| 2 Larger than memory | `f1-07-planner-v2` | #33, #40, #53, `f2-01-read-mode-residency` | | | `f5-01-python-core` | #81 |
+| 3 Neighbors and a path | | `f2-07-expose-kernels` | | | | #81, #91, #92 |
+| 4 Between two dates | | `f2-07-expose-kernels` | | | | #81, #93, #94 |
+| 5 Map and share | | | #60, #63 | #67, #69, #75, #78 | #247 | #74, #76 |
+| 6 Joined with my table | | | | | #83 | #95 |
+| 7 A piece to NetworkX | | | | | #85 | #87, #93 |
+| 8 Does not fit | `f1-07-planner-v2` | #53 | #60 | | `f5-01-python-core` | #81 |
+| 9 Interrupted, resumed | | #40 | | | `f5-01-python-core` | #81 |
 | 10 From arrays | | #51 | | | #83, #84 | |
-
-(#76 and #74 are listed under the milestone they are scheduled in, M6 and M7.)
 
 ---
 

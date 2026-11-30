@@ -321,7 +321,7 @@ listed in `measured.changes`.
   | open-ended (the operation runs until it converges) | the bound on passes, or the expected number with "about" | `about 12 passes` |
 
 - **P-9** The actual figures are recorded next to the estimates when the operation ends:
-  in the ingest report (#36, #40), in the provenance of every result (`m3-29-plan-in-provenance`), in the
+  in the ingest report (#36, #40), in the run facts of every result (`f1-02-result-model`), in the
   `result` event (§ 4.6) and in the `--json` document. The relative error is
   `(actual − value) / actual` for each of the three quantities. When the actual is 0
   (an operation that used no scratch), the relative error is `0` if `value` is 0 too,
@@ -384,13 +384,13 @@ Rules for the lines:
 
 - **P-10** The summary states rules and estimates, never a count that needs the whole
   file (N-1). Exact counts of what was dropped appear in the result block (§ 4.4).
-- **P-11** The default memory budget is a share of the memory the process may use: the
-  container's limit when there is one, else the physical memory, as DuckDB's default
-  memory limit is a share of RAM. The share is a *placeholder* that
+- **P-11** The default memory budget is a share of the memory the process may use (the
+  cgroup or job limit if set, else physical memory) minus the headroom, as DuckDB's
+  default memory limit is a share of RAM. The share is a *placeholder* that
   `f1-07-planner-v2` sets, accepted only if no cell of the validation matrix runs out
   of memory at the default. A default above what is free now is treated as P-17 says.
-  When the platform reports no memory figure, the default is the smallest budget that
-  fits, and the plan says why. The `budget` line always says where the figure came
+  Linux, macOS and Windows report these figures; on a platform that reports none, the
+  default is the smallest budget that fits, and the plan says why. The `budget` line always says where the figure came
   from. This is the one setting a user may give; nothing else needs configuring.
 
 A dry run prints the same blocks, then what would happen instead of doing it. All of it
@@ -2444,8 +2444,8 @@ reasoning. This list is part of `design/DECISIONS.md` by reference (the row "Cho
 made while writing the two M0 specifications"); none changes an answer recorded there,
 and items 14 – 17 follow rows that settle a question this document had raised. Items
 2, 6, 14, 22 and 29 – 32 follow the review of 2026-12 (REPORT § 6.7, § 6.8), which
-changes the approved "half of free RAM" and the printed time estimates; the row for
-that change in `design/DECISIONS.md` is `f1-07-planner-v2`'s.
+changes the approved "half of free RAM" and the printed time estimates; `design/DECISIONS.md`
+records that change in its row of 2026-11-30.
 
 1. **Stopping and running again behaves the same everywhere: finished phases are kept,
    the interrupted phase starts again.** `notebook.html` said "run the cell again to

@@ -15,9 +15,9 @@ this text: element codes and skipping (§ 5.1), second-level tables (§ 5.4), ma
 5.5), source and levels in the metadata (§ 2.2), layers and time (§ 5.6), reserved
 adjacency arrays (§ 5.3), u32 ids (§ 1), two levels of leaves (§ 2.3), radius as geometry
 (§ 3.3), an optional layer block (§ 4.2), the validator's memory (§ 9) and the writer's
-parallelism (§ 10). The code implements the version before them; `f4-01-egmap-freeze`
+parallelism (§ 10). The code implements the version before them; `f4-03-egmap-code-to-spec`
 brings it to this text, and the readers' skip of unknown element codes is an audit defect
-fixed in F1. Open before the freeze: § 11.
+fixed in F1. Open before the freeze, decided by `f4-01-egmap-freeze`: § 11.
 
 A map file is a **PMTiles v3 archive** of data tiles. A tile holds what is drawn at its
 zoom: regions and nodes as discs, and the labels chosen for it at build time. Besides the

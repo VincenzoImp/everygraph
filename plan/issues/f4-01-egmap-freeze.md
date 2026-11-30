@@ -1,13 +1,13 @@
 ---
-title: Freeze .egmap 1.0: the fourteen items decided, then the spec frozen
+title: Freeze .egmap 1.0: the last decisions (adjacency encoding, colour rule, coordinate precision), then the spec frozen
 milestone: F4 · The map
 labels: type:spec, area:map, P0, risk:medium, size:M
 ---
-**Goal.** Every item that would need a major version if decided later is decided now, written into `docs/spec/egmap.md`, built in the Rust reader and writer and in the independent Python reader, and the spec is marked 1.0 frozen. The release ({{#m8-08-release}}) depends on this issue.
+**Goal.** The items of the freeze checklist that wait on a measurement or a choice are decided, written into `docs/spec/egmap.md` and built in both readers; then the spec is marked 1.0 frozen. The items already decided in the spec text are built by {{#f4-03-egmap-code-to-spec}}. The release ({{#m8-08-release}}) depends on this issue.
 
 **Context.** The freeze checklist is r4 § 2 (`docs/research/review-2026-12/r4-maps/synthesis.md`), checked against `crates/everygraph-map/src/egmap/`. The second reading confirmed F1 in code and resolved two conflicts (`coherence.md` § 3.7, § 3.8). The audit found the freeze assigned to closed #68 while #69, #70, #79, #196 and #308 still change bytes (audit `issues.md`, recommendation 6).
 
-**Design.** Production practice: formats that last make unknown parts skippable and reserve names before they are needed (PMTiles v3 directories and tile types; Arrow IPC and Parquet readers skip unknown metadata and fields). Each item:
+**Design.** Production practice: formats that last make unknown parts skippable and reserve names before they are needed (PMTiles v3 directories and tile types; Arrow IPC and Parquet readers skip unknown metadata and fields). The checklist, with who builds each item: F1–F5, F7, F8, F11–F13 by {{#f4-03-egmap-code-to-spec}}; F6, F10, F14, the weak flag of F3 and the coordinate precision here, after their inputs exist. Each item:
 
 | # | Decision |
 |---|---|
@@ -31,12 +31,13 @@ labels: type:spec, area:map, P0, risk:medium, size:M
 **Also before the freeze:** the coordinate precision result of {{#m5-17-coordinate-precision}}; the summary-map rules of {{#m5-15-summary-export}} expressible in the format; the label wording of § 3.4 ("the level scheme of Been et al. 2006 § 5, one level per zoom; consistent, not optimal"; r4 § 1.2 item 9).
 
 **Acceptance criteria**
+- [ ] F6 (from {{#m5-03-tile-builder}}'s measurement), F10 (the colour rule), F14 and the weak flag of F3 are in the spec and built in both readers; m5-17's result is in the spec
 - [ ] Each row above is in `docs/spec/egmap.md` with its decision, and the spec header says 1.0 frozen.
 - [ ] Fixture files cover every reserved name and the unknown-code case; the Rust reader, `tools/egmap.py` and the official PMTiles JS and Python clients open them (`tools/check_egmap_readers.py`).
 - [ ] A 1.0 reader opens a file written with an array of an unknown element type and a layer family it does not know.
 - [ ] A summary map contains no graph digest, path or modification time (test reading every section).
 - [ ] The fuzz target of the payload and the section table covers the new parts ({{#m2-30-fuzz-ci}}).
 
-**Depends on** {{#f4-02-selection-model}}, {{#m5-17-coordinate-precision}}, {{#m5-03-tile-builder}}, {{#f3-04-level-strength}}, {{#f1-10-defects}}
+**Depends on** {{#f4-03-egmap-code-to-spec}}, {{#f4-02-selection-model}}, {{#m5-17-coordinate-precision}}, {{#m5-03-tile-builder}}, {{#f3-04-level-strength}}
 
 **Design reference.** `design/preview/style/viewer.html` and `data.html` (what the viewer shows from the file); `design/DECISIONS.md` (region colours, "What a shared map reveals"); a preview for the colour rule as above.

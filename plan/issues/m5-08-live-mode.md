@@ -11,6 +11,7 @@ labels: type:feature, area:viewer, P1, risk:medium, size:M
 - [ ] Requests carry `limit` and `timeout`, and the session a `memory` budget ("budget" means memory only, `docs/api-sketch.md` § 2.4, § 7); responses carry "truncated" flags
 - [ ] Same viewer code as static mode, different data source; the engine resolves selection clauses exactly ({{#f4-02-selection-model}}) and streams layers for the tile's node ids; requests are throttled to the latest selection (Mosaic § 3; r4 § 6)
 - [ ] Authentication token in the URL for multi-user machines
+- [ ] Results that arrive during a session follow Stolper's progressive-analytics rules (`stolper-2014-pva` design goals 4–6, read in full; r4 § 5; one case study): new results do not move what the user is looking at; a cue says newer results exist and where; the user refreshes. Partial results are exact prefixes or carry a stated error bound
 
 **Acceptance**
 - Shortest path between two clicked nodes on twitter-2010, in RAM: latency from click to drawn path recorded, beside the latency classes of r4 § 3 (hover and brush from pre-aggregates, a new view, a recomputation)

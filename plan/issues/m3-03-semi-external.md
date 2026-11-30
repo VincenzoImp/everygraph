@@ -4,7 +4,7 @@ milestone: M3 · Engine and kernels
 labels: type:feature, area:engine, P0, risk:medium, size:M, lab-evidence
 ---
 **Closed by the review of 2026-12.** The built source stays; the rest moved:
-- direct reads and a resident share chosen from measured rates: {{#f2-01-read-mode-residency}};
+- direct reads and their platform defaults: {{#f1-04-source-seal}}; a resident share chosen from measured rates: {{#f2-01-read-mode-residency}};
 - streams of the in-lists and of the undirected projection: {{#f2-02-directed-streams}};
 - SemiCore* (streamed core numbers): {{#f2-03-streamed-kcore}};
 - bound-based pruning (Gem): point-to-point only (review r1 T10), so it moved to {{#m7-03-ooc-queries}};

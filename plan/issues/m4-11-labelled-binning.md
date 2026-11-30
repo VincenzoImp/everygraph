@@ -18,4 +18,4 @@ ASK-GraphView (2006) has a fallback for exactly this case. When the clusterer re
 
 **Pointers.** PR #225, "Prior art and follow-ups"; `docs/research/sota-communities.md` § 4 challenge 5; `docs/research/sota-maps.md` § 4 challenge 7.
 
-**Depends on** {{#m1-05-hierarchy-shaping}}
+**Depends on** {{#m1-05-hierarchy-shaping}}, {{#f0-02-one-node-array}}, {{#f0-08-leiden-variants}}

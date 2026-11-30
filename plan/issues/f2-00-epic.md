@@ -5,19 +5,19 @@ labels: type:epic, area:engine, P0
 ---
 Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1, item 2).
 
-**Goal.** Every 0.1 kernel runs inside any feasible budget, on any machine, with the same bits, and uses the budget smoothly. Out of core, the engine reads with direct I/O where the platform allows it and keeps a resident share where the rates measured during the run show a gain. Every kernel that exists reaches the command line and Python. Each kernel has a recorded like-for-like comparison with the best known implementation.
+**Goal.** Every 0.1 kernel runs inside any feasible budget, on any machine, with the same bits, and uses the budget smoothly. Out of core, the engine reads with the platform's default read mode (direct on Linux, buffered on macOS and Windows, {{#f1-04-source-seal}}) and keeps a resident share where the rates measured during the run show a gain. Every kernel that exists reaches the command line and Python. Each kernel has a recorded like-for-like comparison with the best known implementation.
 
 **Starts when** F1 has the registry, the sealed source with read modes, the per-node array and planner v2 ({{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}). Issues with no F1 dependency may start earlier where their files do not overlap F0 or F1 work.
 
 **Issues**
-- Reads and residency: {{#f2-01-read-mode-residency}}, {{#f2-11-pass-counts}}, {{#f2-02-directed-streams}}, {{#m7-11-stream-list-part}}
-- Kernels: {{#f2-04-bfs-parents}}, {{#f2-03-streamed-kcore}}, {{#m3-08-triangles}}, {{#f2-05-kernel-gaps}}
+- Reads and residency, in this order (one owner of the compressed stream at a time): {{#f2-11-pass-counts}}, {{#f2-01-read-mode-residency}}, {{#f2-02-directed-streams}}, {{#m7-11-stream-list-part}}
+- Kernels: {{#f2-04-bfs-parents}}, {{#f2-03-streamed-kcore}}, {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#f2-05-kernel-gaps}}
 - Exposure: {{#f2-07-expose-kernels}}
-- Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}, {{#m2-19-allocator-policy}}
+- Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}
 - Identical results and correct results: {{#m3-11-determinism-ci}}, {{#m3-16-metamorphic-oracle}}, {{#f2-10-exactsum-cost}}
 - Measurement: {{#m3-12-perf-tracking}}, {{#m3-33-harness-iteration-level}}, {{#m7-08-query-performance}}
 - Ingest: {{#f2-06-ingest-product}}
-- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}
+- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}
 - Close: {{#f2-99-close}}
 
 **Exit criteria.** No numeric bars (REPORT § 8.2).

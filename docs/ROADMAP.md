@@ -41,8 +41,8 @@ this order are in `docs/research/review-2026-12/REPORT.md` (§ 6 the target arch
 | Milestone | What it delivers | Accepted when |
 |---|---|---|
 | **F0 · Rework to the new design** | Existing code reworked, merged or deleted against the target architecture: sources, per-node arrays, frontier primitive, operation wiring, planner time model, the unwired block cache, ingest ids, Leiden variants, `lab/`, tests (REPORT § 6.13) | every item done; no unused or duplicated code |
-| **F1 · Foundations** | Engine crate and operation registry; result model; one per-node array type with the segment lift; sealed Source with read modes; graph statistics in the file; planner v2 (exact memory, the obvious choice, adaptation from rates measured in the run); CLI through the planner; the audit's defects; `.eg` decisions and freeze; the validation-matrix harness | the guarantees hold on the matrix subset |
-| **F2 · Engine on every machine** | Direct reads and residency from measured rates; pass-count fixes; BFS parents in the traversal; in-list and projection streams; streamed k-core; allocator policy and thrash refusal; no-OOM and determinism on the product sources; oracle certificates; triangles, LCC, label propagation; every existing kernel exposed; product ingest on Friendster | every 0.1 kernel on the matrix with recorded comparisons |
+| **F1 · Foundations** | Engine crate and operation registry; result model; one per-node array type with the segment lift; sealed Source with read modes; graph statistics in the file; planner v2 (exact memory, the obvious choice, adaptation from rates measured in the run); the ledger's reclaimable kind, the allocator policy and the headroom; the CLI and Python derived from the registry; the audit's defects; `.eg` decisions and freeze; the validation-matrix harness | the guarantees hold on the matrix subset |
+| **F2 · Engine on every machine** | The resident share from measured rates; pass-count fixes; BFS parents in the traversal; in-list and projection streams; streamed k-core; thrash refusal; no-OOM and determinism on the product sources; oracle certificates; triangles, LCC, label propagation; every existing kernel exposed; product ingest on Friendster | every 0.1 kernel on the matrix with recorded comparisons |
 | **F3 · Communities and hierarchy** | Leiden through the registry; its schedule chosen by experiment; out-of-core Leiden; the hierarchy and map hierarchy; quality checks on six graph families; communities in Python | deterministic communities on Friendster under a budget smaller than in RAM, quality compared with the best references |
 | **F4 · The map** | `.egmap` freeze, selection model, layout, tile builder, viewer, edges, honest captions, static and summary export, accessibility | the map of a 10^9-edge graph built under a budget opens from a static URL |
 | **F5 · Packages and v0.1 launch** | Python 0.1 core, two stable-ABI wheels per platform, Arrow interop, CLI `map`/`open`, docs, benchmark report, showcase 1, release | the exit criteria of 0.1 below |
@@ -80,7 +80,8 @@ and each issue file keeps its name.
 F0 ─► F1 ─► F2 ─┬─► F3 ─┐
                 │       ├─► F5 ─► 0.1 ─► 0.2 ─► 0.x threads
                 └─► F4 ─┘
-         F1 ─► G (beside F3–F5, not a gate)
+         F1, F2 ─► G (beside F3–F5, not a gate; starts when its dependencies close:
+                     f2-06 ingest, the segment lift, CDLP, LCC)
          Research tracks start when their inputs exist
 ```
 
@@ -96,18 +97,21 @@ The longest chain of issues that each wait for the one before:
 
 ```
 f0-03-planner-time-model ─► f0-04-engine-crate ─► f1-01-engine-registry
-  ─► f1-07-planner-v2 ─► f2-01-read-mode-residency ─► m5-01-layout
-  ─► m5-03-tile-builder ─► m5-05-viewer-core ─► m5-06-viewer-ux ─► m5-12-honest-map
-  ─► m8-04-showcase-wikipedia ─► f5-05-close ─► m8-08-release
+  ─► f1-02-result-model ─► f1-06-measured-rates ─► f1-07-planner-v2
+  ─► f2-01-read-mode-residency ─► m5-01-layout ─► m5-03-tile-builder
+  ─► f4-01-egmap-freeze ─► m5-15-summary-export ─► m5-09-static-export
+  ─► m8-12-cli-rest ─► f5-04-v01-acceptance ─► f5-05-close ─► m8-08-release
 ```
 
 Beside it, and needed before the release:
 
 - communities: `f3-01-leiden-registry`, `f3-02-leiden-schedule` (waits for the r3 E1
-  experiment) ─► `m4-04-ooc-leiden` ─► `f5-04-v01-acceptance`;
+  experiment, `rs-06-review-batch-c`) ─► `m4-04-ooc-leiden` ─► `f5-04-v01-acceptance`;
 - the map hierarchy: `m4-10-per-region-jobs`, `m4-11-labelled-binning` ─►
   `m4-07-map-hierarchy` ─► `m5-01-layout`;
-- the freezes: `m2-36-format-freeze` (`.eg`) and `f4-01-egmap-freeze` (`.egmap`);
+- the freezes: `m2-36-format-freeze` (`.eg`) and `f4-03-egmap-code-to-spec` ─►
+  `f4-01-egmap-freeze` (`.egmap`);
+- the milestone closes: `f0-11`, `f1-12`, `f2-99`, `f3-99`, `f4-99` ─► `f5-04-v01-acceptance` and `m8-08-release`;
 - the matrix: `f1-09-validation-matrix` ─► `f5-04-v01-acceptance`;
 - the packages and docs: `f5-01-python-core`, `m6-02-wheels`, `m8-12-cli-rest`,
   `m8-02-docs-site`, `m8-03-public-benchmarks`.

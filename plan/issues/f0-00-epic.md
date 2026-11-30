@@ -9,7 +9,7 @@ Tracking issue for milestone F0.
 
 **The rule of F0.** A rework changes no result. The determinism grid (`crates/everygraph-determinism`), the oracle corpus (`crates/everygraph-oracle`) and the existing tests give the same answers before and after each pull request. Two items change what a user sees, and say so: the planner loses its predicted seconds ({{#f0-03-planner-time-model}}), and options that no use needs are removed ({{#f0-06-block-cache}}, {{#f0-08-leiden-variants}}). New capability (the segment lift, the sealed source with read modes, the registry entries, planner v2) is F1's ({{#f1-00-epic}}).
 
-**Order of work.** F0 and F1 overlap where their files do not (REPORT § 9.1). A shared interface has one owner at a time (CLAUDE.md § 6): the `Source` trait ({{#f0-01-sources}}, then {{#f0-05-frontier-primitive}} and {{#f0-06-block-cache}}), the planner ({{#f0-03-planner-time-model}}, then {{#f0-04-engine-crate}}). The test audit runs after the code it audits.
+**Order of work.** F0 and F1 overlap where their files do not (REPORT § 9.1). A shared interface has one owner at a time (CLAUDE.md § 6): the `Source` trait and the edge-map driver ({{#f0-01-sources}}, then {{#f0-05-frontier-primitive}}, then {{#f0-06-block-cache}}), the planner ({{#f0-03-planner-time-model}}, then {{#f0-04-engine-crate}}). The test audit runs after the code it audits.
 
 1. {{#f0-01-sources}}: six sources become three
 2. {{#f0-02-one-node-array}}: five per-node containers become one type

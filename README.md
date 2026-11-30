@@ -74,18 +74,18 @@ platforms, budgets and storage tiers, and a map built under the same budget.
   the `.egmap` map file format. [CONTRIBUTING.md, "Crates"](CONTRIBUTING.md#crates) says
   what each crate owns.
 
-Measured results of these development builds, on one machine, are in
-[bench/results/](bench/results/README.md). Official runs on orkut at 16 threads put
-PageRank at 1.11× the time of the GAP benchmark suite, components at 1.43×, SSSP at
-1.25×, k-core at 1.26× of Parallel-KCore and BFS with parents at 5.4× of GAP.
+Measured results of these development builds, on one machine, are in the benchmark
+report, [bench/results/](bench/results/README.md), with the comparisons against GAP,
+Parallel-KCore and other reference tools. Measurements and their sources are in
+[docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## What is not solved yet
 
 - **Scale:** every operation is refused above 2^27 nodes (134 M), and a default
   `pagerank()` on a multigraph above 2^27 edge entries fails after its plan said it
   fits. The fix is planned first (`f1-03-node-array`).
-- **Beyond RAM:** the official streamed run of the product, PageRank on Friendster under
-  2 GiB, takes 1.35–1.47× the in-memory time
+- **Beyond RAM:** the product streams PageRank on Friendster under a budget smaller than
+  the graph, more slowly than in memory
   ([result file](bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl)).
   Kernels that re-read data each pass, such as components, lose more. Community
   detection runs out of core in the lab only.

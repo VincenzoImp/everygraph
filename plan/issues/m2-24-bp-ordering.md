@@ -1,6 +1,6 @@
 ---
 title: Node orders as a compaction step: BP, hierarchy DFS and BFS, judged by log gap and packing factor
-milestone: 0.x · Analytics
+milestone: 0.x · Scale
 labels: type:feature, area:format, P2, risk:medium, size:M
 ---
 **Why.** The literature's best ordering for compression is recursive graph bisection (BP; Dhulipala et al., KDD 2016). Our storage keeps the input order only (`docs/research/sota-storage.md` § 3 D4, challenge 1). The gains depend on the input order: the paper's −46% on Twitter is against a natural order of 21.56 BV bits, while our twitter-sym gains −8.3% (r5 T13, `docs/research/review-2026-12/r5-storage/synthesis.md`).

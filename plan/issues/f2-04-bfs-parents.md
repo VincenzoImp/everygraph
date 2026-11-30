@@ -21,4 +21,4 @@ labels: area:algorithms, type:feature, P1, risk:medium, size:S, lab-evidence
 - [ ] An interleaved A/B against today's kernel and against GAP's BFS on orkut and roadNet-CA at 16 threads, time and entries examined, recorded in the pull request; the remaining gap to GAP has its cause written down.
 - [ ] The registry entry's counted work drops the third pass.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f0-05-frontier-primitive}}

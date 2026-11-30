@@ -12,7 +12,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - REPORT § 6.13, "How cleanliness is kept": no unused dependency (`cargo machete`), no unused public item, no duplicated helper, no leftover branch or scratch; a simplification pass at the end of every milestone.
 
 **Design**
-- Run `cargo machete` and a check for public items with no caller outside tests (for example `cargo +nightly rustdoc` JSON with a small script, or `cargo-udeps`-style tooling that runs on stable). Remove each finding, or record the caller that needs it (a test alone is not a caller). Making `cargo machete` a CI job is {{#f2-08-supply-chain}}'s.
+- Run `cargo machete` and a check for public items with no caller outside tests (for example `cargo +nightly rustdoc` JSON with a small script, or `cargo-udeps`-style tooling that runs on stable). Remove each finding, or record the caller that needs it (a test alone is not a caller). Then add `cargo machete` to the pull-request CI, failing on an unused dependency, so no later milestone brings one back.
 - Route the three `TODO(#200)` buffers through the accountant, or record in one place why each is allowed.
 - Simplification pass: for each product module, one line in the report: can it be smaller, with fewer types or variants, without losing a needed feature? Each "yes" is fixed here if small, or becomes an issue.
 - A light dogfood pass: the commands of `README.md` and the stories of `docs/api-sketch.md` that run today give the same output as before F0, except the removed seconds ({{#f0-03-planner-time-model}}). F0 changes no result, so no official window is planned.
@@ -20,6 +20,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 
 **Acceptance criteria**
 - [ ] `cargo machete` reports nothing for product crates; its output in the pull request
+- [ ] `cargo machete` runs in the pull-request CI and fails on an unused dependency (a CI run on a branch that adds one, linked)
 - [ ] The unused-public-item check reports nothing, or each item has a named caller
 - [ ] No `TODO(#200)` left
 - [ ] The simplification table, with an issue for each change not made here

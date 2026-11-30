@@ -22,4 +22,4 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - [ ] The simplification pull request is merged, or the report says why nothing could be smaller.
 - [ ] `docs/reports/F5.md` exists and every number in it names its result file.
 
-**Depends on** {{#f5-04-v01-acceptance}}, {{#m8-03-public-benchmarks}}, {{#m8-02-docs-site}}, {{#m6-02-wheels}}, {{#f5-02-api-stability}}
+**Depends on** {{#f5-04-v01-acceptance}}, {{#m8-03-public-benchmarks}}, {{#m8-02-docs-site}}, {{#m6-02-wheels}}, {{#f5-02-api-stability}}, {{#m6-03-arrow-interop}}

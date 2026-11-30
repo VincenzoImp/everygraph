@@ -35,4 +35,4 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
 - [ ] Friendster end to end (ingest → hierarchy → layout → tiles), cold, under a budget below the lab chain's need, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: time, peak and bytes read per phase recorded against the lab's rows above. Below the smallest feasible budget, refused with that budget named.
 - [ ] The X2, X3, X4 and X8 results in FINDINGS.
 
-**Depends on** {{#m5-01-layout}}, {{#m4-16-community-summary-stats}}
+**Depends on** {{#m5-01-layout}}, {{#m4-16-community-summary-stats}}, {{#f4-03-egmap-code-to-spec}}

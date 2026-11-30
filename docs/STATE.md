@@ -37,13 +37,15 @@ session, replace what is no longer true.
 ## In flight
 
 - **Plan integration** on the branch `plan/integration`: the rewritten issues, ADRs, DESIGN,
-  specs, ROADMAP, README and user documents (PRs #391–#396 merged into it). Before it is
-  published and development resumes, the owner asked for a full review round: an
-  independent reader checks the whole plan and repository, the coordinator fixes what it
-  finds, and a second check confirms nothing broke.
-- **Batch C** of the review's experiments (generality on web, road and synthetic graphs,
-  4 threads and a slow drive; r3 E1 Leiden schedule; Icebug): its results fill REPORT § 5.2
-  and decide `f3-02-leiden-schedule`.
+  specs, ROADMAP, README and user documents. The work of PRs #391–#396 is merged into this
+  branch; those PRs close when it merges. The branch changes `docs/spec/`, so it reaches
+  `main` through a pull request. Before it is published and development resumes, the
+  owner asked for a full review round: an independent reader checked the whole plan and
+  repository, the coordinator fixed what it found, and a second check confirms nothing
+  broke.
+- **Batch C** of the review's experiments (`rs-06-review-batch-c`: generality on web, road
+  and synthetic graphs, 4 threads and a slow drive; r3 E1 Leiden schedule; Icebug): its
+  results fill REPORT § 5.2 and decide `f3-02-leiden-schedule`.
 - **Next:** publish the plan, close the superseded issues and the old milestones, sync the
   board, then development by priority from F0 and F1 with parallel agents on separate
   parts of the code.
@@ -55,56 +57,43 @@ session, replace what is no longer true.
 - **Domains, a GitHub organization and the npm scope** `@everygraph` (#122).
 - **A trademark and patent professional** (#122, m8-10): advisable before the first
   release, not a blocker.
-- **REPORT § 10:** renting multi-socket servers for a day (NUMA, many cores); a probe run on
-  the owner's laptop; a slow drive on this host; the colour rule of the map (preview first);
-  branch protection; RAPL access; a second release-rights holder (D-20); deleting the two
-  stale `lab-m1-*` branches.
+- **REPORT § 10:** renting multi-socket servers for a day (NUMA, many cores); a run script
+  on the owner's laptop; a slow drive on this host; the colour rule of the map (preview
+  first); branch protection; RAPL access; a second release-rights holder (D-20); deleting
+  the two stale `lab-m1-*` branches.
 
 ## Lessons that still change behaviour
-- Constants fitted on one graph and one host were off 4–7.8× elsewhere, and a storage kind guessed from a device name moved one estimate 23× on a CI runner (review of 2026-12, E3 and the runner probe). Measure during the run; validate on the matrix.
-- During the review, agents that only read still disturbed experiment runs, and two agents committed in the main checkout. Every agent works in its own worktree, even for reading and writing documents (2026-11-30).
-- Subagents cannot write some Markdown files (the harness refused REPORT.md); they return the text and the coordinator commits it (2026-11-30).
-- The OpenAlex budget without a key (about 1,000 requests a day) is shared by IP; use the owner's key in `~/.config/openalex/key`, never printed (2026-11-30).
-- Read-only agents disturb an official window: the sweep's sub-agents ran greps during the window of 2026-11-27, and the harness marked 7 components-kcore rows disturbed. During a window, run only work bound by the network (2026-11-27).
-- Never commit in the main checkout during a window: the next official run records the new revision (2026-11-27).
-- A CI agent force-pushed its own branch once, before its pull request existed. The rule is no force-push at all, on any branch (2026-11-27).
-- A window script that runs official suites back to back is refused from the second suite on: the first suite's own load trips the idle gate. Wait for the 1-minute load to fall between suites, and take `rc=$?` before any `$(…)` in the log line (2026-11-27).
-- A nested `Cargo.lock` that builds workspace crates goes stale when a workspace crate gains a dependency (#288 → the reference driver); CI now checks every nested lock outside `lab/` (#318).
 
 Lessons that became rules are in CLAUDE.md and are not repeated here.
 
-- Screen trademark registers (USPTO through TSDR, TMview) before proposing any name. The
-  name was chosen from package registries only, and an application for it had been filed a
-  week earlier.
-- Measure palettes and contrast; a palette chosen by eye failed for colour-blind readers.
-  Typeset user-facing text before calling it done: text that looked fine in Markdown broke
-  when typeset.
-- Measure the configuration that ships. The first headline numbers were taken on
-  uncompressed arrays while the default storage is compressed.
-- Experiment reports overstate in predictable places: a check that cannot fail counted as
-  evidence, a memory peak given to the wrong phase. Keep the independent review for lab
-  pull requests whose numbers reach FINDINGS.
-- Review rounds in series are the main slowdown on product pull requests. Send the
-  findings of both reviews to the author in one message, and skip a further round when no
-  must-fix touches correctness.
-- Each agent builds cold in its own worktree (24 worktrees held 149 GB, 10–28 GB of
-  `target/` each) with no shared compiler cache; load reached 77 with eleven agents that
-  ran `cargo`. Build efficiency is being measured.
-- Load-sensitive tests (heap and retention bounds, file locks; #230) failed on four pull
-  requests in one day, and each cost a CI rerun.
-- When every stream waits on CI or review at once, the machine is idle. Keep a queue of
-  ready experiments (M1 issues that need no merge) to start when the load drops.
-- Runs on `main` shared one CI concurrency group, so GitHub cancelled every pending run when a newer merge queued: most merged commits were never tested on `main` (fixed in PR #262). After the dev profile changed (#256), caches were cold and an advisory mutants shard hit its job limit and showed red.
-- About twelve Opus and Fable agents at once (eight research agents, four implementers, reviewers and a synthesis) used up the account's 5-hour usage window at about 12:00, and every agent stopped for 20 minutes. Usage, not only CPU, limits parallelism. Resume in priority order and stagger: the critical path and reviews first, experiments and long research later.
-- 12:42 sweep skipped on purpose: the Fable coherence pass (PRs #252, #253) went over the plan, rules and documents two hours earlier, and the usage window is the scarce resource. A sweep repeats only after a stretch of merges large enough to drift.
-- Closing #57 and #21 made `check_adrs.py` fail on every open pull request, because ADRs and DESIGN still named them as holding open work. Rule: after each merge that closes an issue, the coordinator runs `board.py sync` and `docs/tools/check_adrs.py` and re-points the citations in the same push.
-- Parallel authors picked the same next issue number (m3-25 to m3-28 three times, m8-12 twice). Rule: a subagent names a proposed issue file `mN-xx-<slug>.md`, and the coordinator gives it its number before the merge.
-- Two pull requests green alone broke `main` together: #270 removed `FileSink::into_file` and #239 added an example that called it (fixed in #276). CI on each push to `main` (#262) caught it within the hour. Before merging a PR that removes or renames a public item, grep the other open PRs for it.
-- 26 polling loops (`until grep …; do sleep …; done`) outlived the agents that started them, some for two days, waiting on files that would never change. Each self-check now lists our `sleep` loops with their parent's age and working directory (`ps -u tux`, `/proc/PID/cwd`) and stops, by PID, those whose agent has finished. Agents bound every wait loop with a count or a timeout.
-- The 5-hour usage window ran out again at about 17:00, with 10–12 agents active since 12:20. The machine stood idle for 30 minutes (load 0). Keep about 6 agents at once and use medium effort where the table allows; resume in two waves (critical path and reviews first, then the rest).
-- Wait loops of the form `until ! pgrep -f "<pattern>"` never end: the loop's own command line contains the pattern. Nine such loops of one agent ran for 2–3 hours. Agents wait on a recorded PID or a `done` line, with a bound (in the implementer brief).
-- #46 and #45 closed on merge although their PRs said `Part of`: an earlier commit message said `Closes #N`, and the squash merge kept it. After merging a `Part of` PR, the coordinator checks the issue is still open and reopens it if not.
-- Main's test job was red for about 90 minutes after #288: the map reader check found a partial `node_modules` in `target/`, which the Rust cache prunes (fixed in #306). The merges after #288 did not check main's run. Tools that install into `target/` check the installed version, not only that a directory exists.
-- Four pull requests changed the edge-map `Source` trait at once (#291 prefix decode, #303 cache, #307 `list_prefix`, #315 views), and two designed prefix decode twice. A shared core interface now has one owning stream at a time (CLAUDE.md § 6).
-- #46 closed a second time from PR #303's squash message: a squash lists every commit of the branch, including main's commits merged into it, so #254's `Closes #46` came along. The coordinator now merges with an explicit body (`gh pr merge --squash --body …`) that names only the PR's own closing keyword.
-
+- Every agent works in its own worktree, also for reading and writing documents: agents
+  that only read disturbed experiment runs and official windows, and two agents committed
+  in the main checkout. During an official window, run only work bound by the network, and
+  never commit in the main checkout (the next official run records the new revision).
+- A window script that runs official suites back to back is refused from the second suite
+  on: the first suite's own load trips the idle gate. Wait for the 1-minute load to fall
+  between suites, and take `rc=$?` before any `$(…)` in the log line.
+- Usage, not only CPU, limits parallelism: about twelve Opus and Fable agents at once used
+  up the 5-hour usage window twice in one day. Keep about six agents at once, use medium
+  effort where CLAUDE.md § 6 allows, and resume in two waves (critical path and reviews
+  first, then experiments and long research).
+- Keep a queue of ready work that needs no merge (experiments, documents), to start when
+  every stream waits on CI or review.
+- Send the findings of both reviews of a pull request to its author in one message.
+- After each merge that closes an issue, run `board.py sync` and `docs/tools/check_adrs.py`
+  and re-point every citation of the closed issue in the same push.
+- A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives it
+  its number before the merge (parallel authors picked the same number three times).
+- Before merging a pull request that removes or renames a public item, grep the other open
+  pull requests for it (two green pull requests broke `main` together).
+- A squash merge lists every commit of the branch, so an old `Closes #N` closes the issue.
+  Merge with an explicit body (`gh pr merge --squash --body …`) that names only the pull
+  request's own closing keyword, and after a `Part of` merge check the issue is still open.
+- Every wait loop has a bound (a count or a timeout) and waits on a recorded PID or a
+  `done` line, never on `pgrep -f`, whose own command line matches the pattern. Each
+  self-check lists our `sleep` loops and stops, by PID, those whose agent has finished.
+- Screen trademark registers (USPTO through TSDR, TMview) before proposing any name.
+- Measure palettes and contrast, and typeset user-facing text before calling it done.
+- Measure the configuration that ships.
+- The OpenAlex budget without a key is shared by IP; use the owner's key in
+  `~/.config/openalex/key`, never printed.

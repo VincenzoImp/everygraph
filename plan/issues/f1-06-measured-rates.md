@@ -16,7 +16,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Per pass, the executor records: bytes read (counted by the source, {{#f1-04-source-seal}}), the time readers wait for the drive, the workers' compute time, and the wall time. From them: read rate B, compute C, bytes S.
 - Per call: the fixed cost (open, plan, setup) as wall time before the first pass.
 - Ingest records bytes written per edge and the measured write rate per phase, in the ingest report.
-- All of these are run facts ({{#f1-02-result-model}}) and appear in `explain` after a run and in provenance ({{#m3-29-plan-in-provenance}}). A rate not measured is absent, never 0.
+- All of these are run facts, stored by {{#f1-02-result-model}}, and appear in `explain` after a run. A rate not measured is absent, never 0. This issue owns the measurement of B and C; the decision taken from them (f*, the raw copy) is {{#f1-07-planner-v2}}'s.
 - Measurement costs little: counters per worker, read at pass boundaries; no timer inside a list loop.
 
 **Acceptance criteria**
@@ -28,4 +28,4 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Design reference.** `docs/ux-contract.md` § 3.6 (machine-readable plan) and § 4.6–4.7 (events and the file document), `docs/api-sketch.md` § 3.9 (`Plan`). New fields (measured rates) are recorded in `design/DECISIONS.md` with their text and JSON form; no predicted seconds anywhere.
 
-**Depends on** {{#f1-04-source-seal}}, {{#f0-04-engine-crate}}
+**Depends on** {{#f1-04-source-seal}}, {{#f1-02-result-model}}, {{#f0-04-engine-crate}}

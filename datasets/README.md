@@ -147,7 +147,7 @@ California road network (SNAP roadNet-CA)
 - **Counts:** The page counts 2,766,607 undirected edges; the file holds each in both directions: 5,533,214 lines, as its header says. 1,965,206 distinct ids, checked.
 - **Licence / terms:** No licence stated by SNAP. SNAP asks that the dataset be cited.
 - **Cite:** J. Leskovec, K. Lang, A. Dasgupta, M. Mahoney. Community Structure in Large Networks: Natural Cluster Sizes and the Absence of Large Well-Defined Clusters. Internet Mathematics 6(1) 29-123, 2009.
-- **Notes:** High diameter, degree about 2 to 3: the weak case of direction-optimizing BFS (issue #25).
+- **Notes:** High diameter, degree about 2 to 3: the weak case of direction-optimizing BFS.
 - **Not verified:** licence
 - **File:** [`roadNet-CA.txt.gz`](https://snap.stanford.edu/data/roadNet-CA.txt.gz), 17892860 bytes, SHA-256 `383f7b14424530a9e25c392969a9c19dace32ebcfd141f0967a1433498c2acdd`
 

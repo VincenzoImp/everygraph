@@ -16,4 +16,4 @@ It changes the dictionary key type of the files it writes, so it lands before th
 - `-1,5` / `5,6` reads to a graph whose `node` column is `int64` with the values −1, 5, 6. Tested in `everygraph-ingest` and through `eg.read`.
 - The oracle corpus builds the same files as before (hash of #54).
 
-**Depends on** {{#m2-07-id-mapping}}
+**Depends on** {{#m2-07-id-mapping}}, {{#f0-07-ingest-ids}}
