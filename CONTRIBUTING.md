@@ -312,6 +312,55 @@ What the scripts at the end of "Checks" are for:
 
 Not in CI yet: the threaded wasm32 build (issue #108, which describes the job).
 
+## Keeping the code small and the numbers honest
+
+These rules come from the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
+§ 6.13, § 8, r7). They hold for every pull request, and existing code meets them too:
+milestone F0 reworks what does not.
+
+**Lints.** Lint levels live only in `[workspace.lints]` of the root `Cargo.toml`, each
+with its reason, and every crate has `[lints] workspace = true`. A crate lowers a level
+at its root only with the reason beside it (the binaries allow printing). `dead_code`
+and the other unused-code warnings are errors under `-D warnings`. Every `allow` names
+its reason in a comment beside it.
+
+**No unused or duplicated code.** A pull request leaves behind:
+
+- no unused dependency: `cargo machete` reports nothing for the product crates (a CI
+  job from `f2-08-supply-chain`; run it yourself until then);
+- no public item whose only caller is a test: make it private or delete it;
+- no second copy of a helper that exists elsewhere in the workspace: move it to the
+  crate both callers depend on;
+- no branch, scratch directory or prototype left behind once the product has the
+  feature (`lab/` code is frozen or deleted then).
+
+**The simplification pass.** At the end of every milestone, its close issue asks of each
+module it touched: can this be smaller, with fewer types or fewer variants, without
+losing a feature a user needs? The findings are one pull request. There is no line
+limit; the question is whether the code serves a needed feature in its simplest form.
+
+**Performance changes: the paired-round gate.** A claim that a change is faster or
+slower comes from A and B run in paired, interleaved rounds inside one harness run,
+with one of three verdicts: faster, slower, or no detectable change
+(`m3-12-perf-tracking`). Never compare against a stored number from another day: the
+old gate, a threshold from one A/A run, alarmed on 47% of unchanged cases (r7 E5).
+`CLAUDE.md` § 3 says which numbers are official and which exploratory.
+
+**The validation-matrix rule.** No default, constant or threshold rests on a few graphs
+or on one machine. A fixed constant (a segment, block, window or grain size) is
+accepted only where the result is flat across the validation matrix
+(`f1-09-validation-matrix`: graph families, sizes, budgets, and machine shapes from
+this host restricted to the free GitHub runners on Linux, macOS and Windows).
+Otherwise the value comes from counts of the graph and the operation, from rates
+measured during the run, or from the user's budget. The pull request names the
+matrix run that supports it, with its calibration and validation subsets.
+
+**No numeric bars.** Acceptance is the guarantees — no out-of-memory, the same bits
+across threads, platforms, budgets and storage tiers, a refusal that names the
+smallest budget that works — plus a recorded like-for-like comparison with the best
+known implementation. A gap is recorded with its cause and an issue; it is not a failed
+target, and no criterion is written as "within N×" or "under N seconds".
+
 ## Crates
 
 | Crate | What lives there | Filled by | Must build for wasm32 |
@@ -343,6 +392,12 @@ command, the Python extension, the threaded browser build) enable
 `everygraph-core/parallel`; Cargo's feature unification then turns it on for everything
 they link. `parallel` is a default feature of the core, so that someone who depends on
 `everygraph-core` alone gets threads without asking.
+
+Planned by the review of 2026-12: `everygraph-engine`, above the kernels and community
+crates, holds the operation registry and the planner, and every surface is derived from
+it (`f0-04-engine-crate`, `f1-01-engine-registry`). The planner moves there from
+`everygraph-kernels`, and `BlockCache`, `Storage` and the six `Source` implementations
+are reworked or deleted in F0.
 
 "Must build for wasm32": CI builds the core, `everygraph-ingest` and the empty
 `everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
