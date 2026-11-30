@@ -90,13 +90,13 @@ budget ends first, the unexpanded frontier stays as `pending` rows below.
 | Detecting Logic Bugs in Graph Database Management Systems via Injective and Surjective Graph Query Transformation | 10.1145/3597503.3623307 | seeds, earlier reviews, citation graph or helpers' searches (card `jiang-2024-graphgenie`, read: partial) | accepted |
 | Miri: Practical Undefined Behavior Detection for Rust | 10.1145/3776690 | seeds, earlier reviews, citation graph or helpers' searches (card `jung-2026-miri`, read: partial) | accepted |
 | Are Mutants a Valid Substitute for Real Faults in Software Testing? | 10.1145/2635868.2635929 | seeds, earlier reviews, citation graph or helpers' searches (card `just-2014-mutants`, read: full) | accepted |
-| Quantifying performance changes with effect size confidence intervals | arXiv:2007.10899 | seeds, earlier reviews, citation graph or helpers' searches (card `kalibera-2012-effectsize`, read: partial) | accepted |
+| Quantifying performance changes with effect size confidence intervals | arXiv:2007.10899 | seeds, earlier reviews, citation graph or helpers' searches (card `kalibera-2012-effectsize`, read: full, round 2) | accepted |
 | Rigorous benchmarking in reasonable time | 10.1145/2464157.2464160 | seeds, earlier reviews, citation graph or helpers' searches (card `kalibera-2013-rigorous`, read: full) | accepted |
 | Testing Graph Database Engines via Query Partitioning (GDBMeter) | 10.1145/3597926.3598044 | seeds, earlier reviews, citation graph or helpers' searches (card `kamm-2023-gdbmeter`, read: inaccessible) | missing (see missing.md) |
 | RAPL in Action: Experiences in Using RAPL for Power Measurements | 10.1145/3177754 | seeds, earlier reviews, citation graph or helpers' searches (card `khan-2018-rapl`, read: inaccessible) | missing (see missing.md) |
 | Evaluating Fuzz Testing | 10.1145/3243734.3243804 | seeds, earlier reviews, citation graph or helpers' searches (card `klees-2018-fuzzing`, read: partial) | accepted |
 | Deterministic Parallel High-Quality Hypergraph Partitioning | 10.1137/1.9781611979084.17 (Crossref also returns 10.1137/1.9781611978759.17 with the same metadata) | seeds, earlier reviews, citation graph or helpers' searches (card `krause-2025-detjet`, read: partial) | accepted |
-| Software microbenchmarking in the cloud. How bad is it really? | 10.1007/s10664-019-09681-1 | seeds, earlier reviews, citation graph or helpers' searches (card `laaber-2019-microbenchmarking`, read: partial) | accepted |
+| Software microbenchmarking in the cloud. How bad is it really? | 10.1007/s10664-019-09681-1 | seeds, earlier reviews, citation graph or helpers' searches (card `laaber-2019-microbenchmarking`, read: full, round 2) | accepted |
 | SoK: Taxonomy of Attacks on Open-Source Software Supply Chains | 10.1109/SP46215.2023.10179304 | seeds, earlier reviews, citation graph or helpers' searches (card `ladisa-2023-supply-chain`, read: partial) | accepted |
 | Reproducible Builds: Increasing the Integrity of Software Supply Chains | 10.1109/MS.2021.3073045 | seeds, earlier reviews, citation graph or helpers' searches (card `lamb-2022-reproducible`, read: full) | accepted |
 | Chipmunk: Investigating Crash-Consistency in Persistent-Memory File Systems | 10.1145/3552326.3567498 | seeds, earlier reviews, citation graph or helpers' searches (card `leblanc-2023-chipmunk`, read: partial) | accepted |
@@ -122,10 +122,10 @@ budget ends first, the unexpanded frontier stays as `pending` rows below.
 | Methodological principles for reproducible performance evaluation in cloud computing | 10.1109/TSE.2019.2927908 | seeds, earlier reviews, citation graph or helpers' searches (card `papadopoulos-2019-principles`, read: partial) | accepted |
 | Starling: A Scalable Query Engine on Cloud Functions | 10.1145/3318464.3380609 | seeds, earlier reviews, citation graph or helpers' searches (card `perron-2020-starling`, read: partial) | accepted |
 | Practical Mutation Testing at Scale: A View from Google | 10.1109/TSE.2021.3107634 | seeds, earlier reviews, citation graph or helpers' searches (card `petrovic-2022-mutation`, read: partial) | accepted |
-| SlowFuzz: Automated Domain-Independent Detection of Algorithmic Complexity Vulnerabilities | 10.1145/3133956.3134073 | seeds, earlier reviews, citation graph or helpers' searches (card `petsios-2017-slowfuzz`, read: partial) | accepted |
+| SlowFuzz: Automated Domain-Independent Detection of Algorithmic Complexity Vulnerabilities | 10.1145/3133956.3134073 | seeds, earlier reviews, citation graph or helpers' searches (card `petsios-2017-slowfuzz`, read: full, round 2) | accepted |
 | All File Systems Are Not Created Equal: On the Complexity of Crafting Crash-Consistent Applications | s2:69879ca2ae33e5e10855f48ab0fa6c4e17ca3770 (DBLP conf/osdi/PillaiCAAAA14) | seeds, earlier reviews, citation graph or helpers' searches (card `pillai-2014-alice`, read: partial) | accepted |
 | Fair benchmarking considered difficult: common pitfalls in database performance testing | 10.1145/3209950.3209955 | seeds, earlier reviews, citation graph or helpers' searches (card `raasveldt-2018-fair`, read: full) | accepted |
-| Dissecting the software-based measurement of CPU energy consumption: a comparative analysis | arXiv:2401.15985 | seeds, earlier reviews, citation graph or helpers' searches (card `raffin-2024-rapl-software`, read: partial) | accepted |
+| Dissecting the software-based measurement of CPU energy consumption: a comparative analysis | arXiv:2401.15985 | seeds, earlier reviews, citation graph or helpers' searches (card `raffin-2024-rapl-software`, read: full, round 2) | accepted |
 | Can Applications Recover from fsync Failures? | s2:2423d3b6040c5425c19e92ee58ac1b676c0f6ba9 | seeds, earlier reviews, citation graph or helpers' searches (card `rebello-2020-fsync`, read: partial) | accepted |
 | Detecting Optimization Bugs in Database Engines via Non-Optimizing Reference Engine Construction | 10.1145/3368089.3409710 | seeds, earlier reviews, citation graph or helpers' searches (card `rigger-2020-norec`, read: partial) | accepted |
 | Testing Database Engines via Pivoted Query Synthesis | arXiv:2001.04174 | seeds, earlier reviews, citation graph or helpers' searches (card `rigger-2020-pqs`, read: abstract) | accepted |
@@ -144,9 +144,9 @@ budget ends first, the unexpanded frontier stays as `pending` rows below.
 | Towards effective assessment of steady state performance in Java software: are we there yet? | 10.1007/s10664-022-10247-x | seeds, earlier reviews, citation graph or helpers' searches (card `traini-2023-steadystate`, read: partial) | accepted |
 | MLPerf Power: Benchmarking the Energy Efficiency of Machine Learning Systems from µWatts to MWatts for Sustainable AI | arXiv:2410.12032 | seeds, earlier reviews, citation graph or helpers' searches (card `tschand-2025-mlperf-power`, read: partial) | accepted |
 | Is Big Data Performance Reproducible in Modern Cloud Networks? | arXiv:1912.09256 | seeds, earlier reviews, citation graph or helpers' searches (card `uta-2020-reproducible`, read: partial) | accepted |
-| Benchmarking crimes: an emerging threat in systems security | arXiv:1801.02381 | seeds, earlier reviews, citation graph or helpers' searches (card `vanderkouwe-2018-crimes`, read: partial) | accepted |
+| Benchmarking crimes: an emerging threat in systems security | arXiv:1801.02381 | seeds, earlier reviews, citation graph or helpers' searches (card `vanderkouwe-2018-crimes`, read: full, round 2) | accepted |
 | Bitwise Reproducibility as an Incomplete Correctness Signal: A Structural Audit for Parallel Spectral GCMs | 10.31223/X5FF5T | seeds, earlier reviews, citation graph or helpers' searches (card `vokhmintsev-2026-bitwise`, read: abstract) | accepted as a negative-view check; rejected as evidence (weak source) |
-| Singularity: Pattern Fuzzing for Worst Case Complexity | 10.1145/3236024.3236039 | seeds, earlier reviews, citation graph or helpers' searches (card `wei-2018-singularity`, read: partial) | accepted |
+| Singularity: Pattern Fuzzing for Worst Case Complexity | 10.1145/3236024.3236039 | seeds, earlier reviews, citation graph or helpers' searches (card `wei-2018-singularity`, read: full, round 2) | accepted |
 | MemLock: Memory Usage Guided Fuzzing | 10.1145/3377811.3380396 | seeds, earlier reviews, citation graph or helpers' searches (card `wen-2020-memlock`, read: partial) | accepted |
 | Revealing Floating-Point Accumulation Orders in Software/Hardware Implementations | s2:63a8bad61a68430527444f9b38aa60376bd44b88 (DBLP conf/usenix/XieGWX25; arXiv 2411.00442) | seeds, earlier reviews, citation graph or helpers' searches (card `xie-2025-fprev`, read: full) | accepted |
 | Memory-Safety Challenge Considered Solved? An In-Depth Study with All Rust CVEs | 10.1145/3466642 | seeds, earlier reviews, citation graph or helpers' searches (card `xu-2021-rust-cves`, read: partial) | accepted |
@@ -185,7 +185,7 @@ budget ends first, the unexpanded frontier stays as `pending` rows below.
 | Testing Database Engines via Query Plan Guidance | arXiv:2312.17510 | s2-testing; Rigger's site | pending |
 | Ephyra; LLM-written PBT studies (2026) | arXiv:2611.23282, 2610.34487 | s2-testing | rejected: LLM test generation, no evidence over written properties |
 | Reproducibility Report for ACM SIGMOD 2025 Paper: Clementi | 10.1145/3785021.3787982 | Crossref pass 2 | pending: one sample of the reproduction-report family (negative-result check) |
-| Citation-graph passes on OpenAlex (2 hops, four seed files) | citegraph/seeds-*.txt | brief | pending: OpenAlex budget spent; the coordinator runs them with a key |
+| Citation-graph passes on OpenAlex (2 hops, four seed files) | citegraph/seeds-*.txt | brief | done by the coordinator 2026-11-30 (`/home/tux/graphlab/review-2026-12/citegraph/r7-trust-seeds-*.tsv`); triaged below |
 | Semantic Scholar one-hop passes for the security and measurement seeds | citegraph/seeds-{security,measurement}.txt | brief | pending: running when this checkpoint was cut; rate-limited |
 | A Study of Undefined Behavior Across Foreign Function Boundaries in Rust Libraries | 10.1109/ICSE55347.2025.00167 | s2-security | rejected: FFI; our core has no FFI except PyO3, whose boundary is generated |
 | deepSURF; Targeted fuzzing for unsafe Rust; RPG; FRIES; generics-aware fuzz target generation | arXiv:2506.15648, 2505.02464; 10.1145/3597503.3639102; 10.1145/3650212.3680348; arXiv:2608.08637 | s2-security | pending: automatic fuzz-target generation for unsafe Rust APIs; our unsafe code has hand-written targets already, low priority |
@@ -198,10 +198,64 @@ budget ends first, the unexpanded frontier stays as `pending` rows below.
 | Practical Benchmarking Configurations for Reproducible Execution-Time Measurements | 10.1145/3838807 | s2-measurement | pending: machine configuration rules (governor, SMT, pinning) for the harness fingerprint |
 | Experimental Evaluation Methodology for the Era of No Steady Performance | 10.1145/3839448 | s2-measurement | pending |
 | Taming Performance Variability caused by Client-Side Hardware Configuration | arXiv:2410.11554 | s2-measurement | pending: single-machine variability sources |
-| Stop When It Matters: Detectability-Guided Microbenchmarking for Performance Regressions | 10.1145/3832783.3834367 | s2-measurement | pending: adaptive stopping for the gate |
+| Stop When It Matters: Detectability-Guided Microbenchmarking for Performance Regressions | 10.1145/3832783.3834367 | s2-measurement; citegraph measurement | pending (round 2): ACM PDF only (blocks scripts); adaptive stopping matters only after the paired gate exists; not decision-changing now |
 | Predicting unstable software benchmarks; microbenchmark prioritization and reconfiguration (Laaber et al. 2020–2024) | 10.1007/s10664-021-09996-y; 10.1145/3368089.3409683 | s2-measurement | rejected: microbenchmark-suite management in the JVM; our suites are small |
 | Performance-optimization benchmarks for coding agents; LLM benchmark papers (2026) | arXiv:2607.01211, 2606.25530, 2607.07619 | s2-measurement | rejected: out of scope |
 | Genoa RAPL vs BMC/IPMI dataset | arXiv:2611.22160 | helper E | pending: possible Zen 4 server evidence |
 | (2026) study reporting no AMD RAPL validation | arXiv:2604.07345 | helper E (search snippet) | pending |
 | Misleading Microbenchmarks on the Java Virtual Machines (Schiavio et al., SAC 2026) | arXiv:2605.23570 | helper D1 | pending: JVM-specific failure study |
 | Etna: An Evaluation Platform for Property-Based Testing | arXiv:2603.27002 | s2-testing | pending (not read by helper B) |
+
+## Citation-graph triage (round 2, 2026-11-30)
+
+Source: the coordinator's OpenAlex 2-hop graphs, 400 rows per seed file, in
+`/home/tux/graphlab/review-2026-12/citegraph/r7-trust-seeds-{numerics,testing,security,measurement}.tsv`.
+Every row was read by title, year and linked seeds; rows already in this queue are not
+repeated. "found via" names the seed file. Rows not listed fall in the block rejections at
+the end, with their reason.
+
+| title | id | found via | decision |
+|---|---|---|---|
+| Evaluating Change Point Detection Methods for Software Performance Regression Analysis | arXiv:2610.09023 | citegraph measurement (citer of daly-2020) | accepted, read partial (card `costa-2026-changepoint`): weekly CPD needs ~50 points; changes § 5.1 |
+| SoK: Prudent Evaluation Practices for Fuzzing | 10.1109/sp54263.2024.00137 | citegraph testing (citer of klees-2018) | accepted, read partial (card `schloegel-2024-sok-fuzzing`): shapes E7 |
+| Reliable benchmarking: requirements and solutions | 10.1007/s10009-017-0469-y | citegraph measurement | accepted, read partial (card `beyer-2019-reliable`): confirms cgroup memory rule; SMT and boost in the fingerprint |
+| Fast, good, and repeatable: summations, vectorization, and reproducibility | 10.1177/1094342020938425 | citegraph numerics | rejected: the open OSTI copy is the SC2019 slide deck, not the paper; topic (vectorized compensated sums) does not move ExactSum, which is exact already |
+| Enabling Bitwise Reproducibility for the Unstructured Computational Motif | 10.3390/app14020639 | citegraph numerics | pending: irregular (mesh) reductions; would confirm § 2.1, not change it; low priority |
+| Bit-reproducible parallel phylogenetic tree inference (Bioinformatics 2026) | 10.1093/bioinformatics/btag044 | citegraph numerics | duplicate of `stelz-2025-bitrepro` (journal version of the preprint read) |
+| Algorithm 908: Online Exact Summation of Floating-Point Streams | 10.1145/1824801.1824815 | citegraph numerics | pending: an exact streaming sum; relevant only to the ExactSum fixed-cost fix (E2); ACM only |
+| Condense and Distill: Fast Distillation of Large Floating-Point Sums via Condensation | 10.1137/24m1647217 | citegraph numerics | pending: same use as Algorithm 908; read when E2 runs |
+| FLiT: Cross-platform floating-point result-consistency tester and workload | 10.1109/iiswc.2017.8167780 | citegraph numerics | pending: compiler-flag consistency testing; our pinned builds and golden vectors cover the case; low |
+| Order-Invariant Real Number Summation: Circumventing Accuracy Loss for Multimillion Summands | 10.1109/ipdps.2016.41 | citegraph numerics | rejected: extension of hallberg-2014-integer for accuracy; our fixed-point weights are already integer |
+| Accurate sum and dot product; faithful rounding I–II; quad-double; superblock; Kahan-type summation papers (about 60 rows) | various (e.g. 10.1137/030601818) | citegraph numerics | rejected en bloc: accuracy of summation, not reproducibility (Exclusion: accuracy-oriented summation, round 1) |
+| Reproducible BLAS, LU, QR, Krylov, Ozaki-scheme and GPU multiple-precision papers (about 40 rows) | various | citegraph numerics | rejected en bloc: dense or iterative linear algebra and GPU (Exclusion) |
+| Stochastic rounding, probabilistic error analysis, FP8, tensor cores, LLM inference nondeterminism | various | citegraph numerics | rejected en bloc: low precision and GPU, out of scope |
+| Simplifying and isolating failure-inducing input (delta debugging) | 10.1109/32.988498 | citegraph testing | accepted as background, not read: the reducer idea of § 3.3 is covered by maciver-2020-hypothesis |
+| Test-case reduction for C compiler bugs (C-Reduce) | 10.1145/2254064.2254104 | citegraph testing | rejected: compiler-specific reducer; same reason as above |
+| Testing the accuracy of query optimizers | 10.1145/2304510.2304525 | citegraph testing (back of CERT) | pending: estimate-quality testing, a neighbour of T3; CERT already read in full; low |
+| PUPPY: Finding Performance Degradation Bugs in DBMSs via Limited-Optimization Plan Construction | 10.1109/icse55347.2025.00045 | citegraph testing | pending: run-time performance oracle; would matter only if the measured budget sweep (E4b) becomes a test |
+| EXPLAIN Yourself! Finding Query Planner Stalls Across DBMSes | arXiv:2608.23402 | citegraph testing | pending: planning-time blow-ups; our planner is closed-form and small; low |
+| Finding Performance Issues in Database Systems by Exploiting Dormant Code Paths | arXiv:2605.22992 | citegraph testing | pending: performance oracle for unused optimizations; low |
+| Fawkes: Finding Data Durability Bugs in DBMSs via Recovered Data State Verification | 10.1145/3731569.3764841 | citegraph testing | pending: crash-consistency oracle for m2-29; could add a fate to § 4.5; medium |
+| Fuzzing Error Handling Code using Context-Sensitive Software Fault Injection | 10.5555/3489212.3489358 | citegraph testing | pending: error-path fault injection beside gunawi-2008-eio; medium |
+| STADS: Software Testing as Species Discovery | 10.1145/3210309 | citegraph testing | pending: residual-risk estimates for fuzz campaigns; would refine "what fuzzing can claim"; medium |
+| Magma: A Ground-Truth Fuzzing Benchmark | 10.1145/3428334 | citegraph testing | rejected: C targets; our ground truth is the `toy.rs` seeded bugs |
+| Testing Graph Database Systems via Equivalent Query Rewriting; Graph-Aware Fuzzing for GDBMS; GDSynth; Testing Graph Databases with Synthesized Queries | 10.1145/3597503.3639200; arXiv:2607.03741; 10.1145/3774748.3787605; 10.1145/3749186 | citegraph testing | pending: m7 queries only (as round 1's graph-DB rows) |
+| SQL DBMS logic-bug, transaction, isolation and fuzzing papers (about 120 rows: SQUIRREL, Mozi, Thanos, SRS, EPSC, DBStorm, Griffin, ...) | various | citegraph testing | rejected en bloc: SQL or transaction engines; the oracle ideas that transfer (TLP, NoREC, DQP, CERT) are read |
+| General greybox-fuzzing technique papers (AFL++, Angora, QSYM, Driller, VUzzer, ...) | various | citegraph testing | rejected en bloc: fuzzer engineering; we use libFuzzer as is |
+| Is unsafe an Achilles' Heel? A Comprehensive Study of Safety Requirements in Unsafe Rust | 10.1145/3597503.3639136 | citegraph security | pending: a checklist of safety requirements for `// SAFETY:` comments; same use as "Annotating and Auditing the Safety Properties of Unsafe Rust" (round 1 row) |
+| Don't Panic! Finding Bugs Hidden Behind Rust Runtime Safety Checks | 10.1145/3719027.3765142 | citegraph security | pending: panics as DoS in safe Rust; supports § 4.1 (catch_unwind into an input error); medium |
+| Understanding Atomics and Memory Ordering Issues in Real-World Rust Software | 10.1109/issre62328.2024.00061 | citegraph security | pending: our parallel kernels use atomics; TSan runs already; low |
+| Dynamic Analysis of Unsafe Rust: Behaviors and Benchmarks; ERASan; LiteRSan; RunaSan | 10.1145/3828523.3857071; 10.1109/sp54263.2024.00258; arXiv:2509.16389; 10.1145/3828523.3857072 | citegraph security | pending: Rust sanitizers as a faster alternative to Miri for the NEON path (E9); low |
+| An Empirical Study of Yanked Releases in the Rust Package Registry | 10.1109/tse.2022.3152148 | citegraph security | rejected: `Cargo.lock` with `--locked` already pins versions |
+| Rust verification tools (Verus, Aeneas, Prusti, Creusot, Kani-related, RustHorn, Flux, RefinedRust, ...) | various | citegraph security | rejected en bloc: formal verification; not planned and no decision depends on it |
+| LLM-based Rust repair, translation and vulnerability detection (about 20 rows) | various | citegraph security | rejected en bloc: LLM tooling, no evidence over current practice |
+| Creating a Virtuous Cycle in Performance Testing at MongoDB | 10.1145/3427921.3450234 | citegraph measurement | pending: follow-up of daly-2020; ACM only; costa-2026-changepoint covers the CPD question |
+| AdapBench: Adaptive Early-Stopping and Prioritization for Efficient Microbenchmarking in Cloud-based CI/CD | arXiv:2611.01255 | citegraph measurement | pending (PDF stored, not read): adaptive stopping, after the paired gate exists |
+| A statistics-based performance testing methodology for cloud applications (PT4Cloud) | 10.1145/3338906.3338912 | citegraph measurement | pending: stopping rule for cloud runs; relevant only to the cloud instance of m8-03 |
+| Unit testing performance with Stochastic Performance Logic | 10.1007/s10515-015-0188-0 | citegraph measurement | pending: per-test performance assertions (Bulej et al.); m3-12 alternative; low |
+| Investigating the Impact of Isolation on Synchronized Benchmarks; Initial Experiments with Duet Benchmarking | 10.1145/3773274.3774703; 10.1109/mascots.2019.00035 | citegraph measurement | pending: duet follow-ups; bulej-2020-duet read in full |
+| The Truth, The Whole Truth, and Nothing But the Truth: A Pragmatic Guide to Assessing Empirical Evaluations | 10.1145/2983574 | citegraph measurement | pending: sins of reasoning in evaluations; would extend § 5.3's methods page; low |
+| Survival of the Luckiest: The Impacts of Noisy Evaluation in Agentic Evolution for Systems | 10.1145/3843967.3844680 | citegraph measurement | pending: noise when agents accept performance changes; relevant to how agent-written optimizations are judged; medium |
+| JMH, serverless, FaaS and cloud-benchmark papers (about 150 rows) | various | citegraph measurement | rejected en bloc: JVM microbenchmark suites, serverless and cloud platforms (Exclusion) |
+| Mann–Whitney 1947, Wilcoxon 1945, Kruskal–Wallis 1952, bootstrap texts | various | citegraph measurement | rejected: statistical classics, used through the cards that apply them |
+
