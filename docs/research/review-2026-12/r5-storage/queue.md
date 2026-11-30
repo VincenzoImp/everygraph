@@ -97,17 +97,17 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | HNSW graph compression (CIKM'26) | arXiv 2610.37176 | earlier report | accepted (bundle F) |
 | Graph compression by BFS (Apostolico–Drovandi) | Algorithms 2009 | chase (reader B) | accepted (bundle F) |
 | TurboPFor | github.com/powturbo/TurboPFor-Integer-Compression | seed | accepted (bundle F) |
-| BP, recursive graph bisection | arXiv 1602.08820 | seed | pending (G) |
-| Faster BP; BP trade-offs; BP reproducibility | SIGIR 2021; TKDE 2022; ECIR 2019 | earlier report | pending (G) |
-| LLP | arXiv 1011.5425 | seed | pending (G) |
-| Rabbit Order | 10.1109/IPDPS.2016.110 | seed | pending (G) |
-| Gorder; [Re] Gorder | 10.1145/2882903.2915220; ReScience C 2021 | seed | pending (G) |
-| DBG | arXiv 2001.08448 | seed | pending (G) |
-| Locality analysis of graph reordering | IISWC 2021 | earlier report | pending (G) |
-| BOBA | arXiv 2306.10410 | seed | pending (G) |
-| SlashBurn | TKDE 2014 | seed | pending (G) |
-| Cagra | arXiv 1608.01362 | handoff | pending (G) |
-| GoGraph; GraphBrew | arXiv 2407.14544; code | earlier report | pending (G) |
+| BP, recursive graph bisection | arXiv 1602.08820 | seed | accepted (bundle G) |
+| Faster BP; BP trade-offs; BP reproducibility | SIGIR 2021; TKDE 2022; ECIR 2019 | earlier report | accepted (bundle G) |
+| LLP | arXiv 1011.5425 | seed | accepted (bundle G) |
+| Rabbit Order | 10.1109/IPDPS.2016.110 | seed | accepted (bundle G) |
+| Gorder; [Re] Gorder | 10.1145/2882903.2915220; ReScience C 2021 | seed | accepted (bundle G) |
+| DBG | arXiv 2001.08448 | seed | accepted (bundle G) |
+| Locality analysis of graph reordering | IISWC 2021 | earlier report | accepted (bundle G) |
+| BOBA | arXiv 2306.10410 | seed | accepted (bundle G) |
+| SlashBurn | TKDE 2014 | seed | accepted (bundle G) |
+| Cagra | arXiv 1608.01362 | handoff | accepted (bundle G) |
+| GoGraph; GraphBrew | arXiv 2407.14544; code | earlier report | accepted (bundle G) |
 | csveee | PVLDB 19 | earlier report | pending (H) |
 | simdjson; ParPaRaw; speculative CSV; Instant Loading | VLDB J. 2019; PVLDB 13; SIGMOD 2019; PVLDB 6 | earlier report | pending (H) |
 | PIGO; GVEL; Ringo | IPDPSW 2021; arXiv 2311.14650; SIGMOD 2015 | earlier report | pending (H) |
@@ -216,3 +216,74 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | On optimally partitioning variable-byte codes (Opt-VByte, Pibiri–Venturini, TKDE) | not resolved (search not run) | chase (pibiri-2020 §3) | pending (high; candidate row for the m1-16 census) |
 | Clustered Elias-Fano Indexes (TOIS 2017) | 10.1145/3052773 | search (Crossref, PEF title query) | pending (low) |
 | HyperFast (hyperbolic-embedding graph compression) | not resolved | chase (dubuisson-2026 baselines) | pending (low) |
+
+### Leads from bundle G (orderings)
+
+| Title | Id or DOI | Found via | Decision |
+|---|---|---|---|
+| Rabbit Order: Just-in-Time Parallel Reordering for Fast Graph Analysis | 10.1109/IPDPS.2016.110 | seed (bundle G) | accepted (arai-2016-rabbitorder) |
+| Layered Label Propagation | 10.1145/1963405.1963488 | seed (bundle G) | accepted (boldi-2011-llp) |
+| SlashBurn: Graph Compression and Mining beyond Caveman Communities | 10.1109/TKDE.2014.2320716 | seed (bundle G) | accepted (lim-2014-slashburn) |
+| Making Caches Work for Graph Analytics (Cagra) | 10.1109/BigData.2017.8257937 | seed (bundle G) | accepted (zhang-2017-cagra) |
+| BOBA: A Parallel Lightweight Graph Reordering Algorithm | arXiv:2306.10410 | seed (bundle G) | accepted (drescher-2023-boba) |
+| Fast Iterative Graph Computing with Updated Neighbor States (GoGraph) | 10.1109/ICDE60146.2024.00193 | seed (bundle G) | accepted (zhou-2024-gograph) |
+| GraphBrew (code) | github UVA-LavaLab/GraphBrew | seed (bundle G) | accepted, code only (graphbrew-2026) |
+| GoGraph: Accelerating Graph Processing Through Incremental Reordering (TKDE 2026) | 10.1109/TKDE.2025.3623928 | chase (Gorder citers, S2) | pending (medium; journal extension, incremental reorder for evolving graphs) |
+| Algebraic Vertex Ordering of a Sparse Graph for Adjacency Access Locality and Graph Compression (HPEC 2024) | 10.1109/HPEC62836.2024.10938496 | chase (BP citers, S2) | pending (high; ordering for locality and compression together) |
+| Space-Efficient Compact Representations for Graph Analytics (ICDE 2025) | 10.1109/ICDE65448.2025.00255 | chase (BP and Gorder citers, S2) | pending (high; compact representation plus ordering, same venue as FrontOrder) |
+| Hyperbolic embeddings for graph compression | arXiv:2607.11379 | chase (BP citers, S2) | pending (medium) |
+| Traversing Large Compressed Graphs on GPUs (IPDPS 2023) | 10.1109/IPDPS54959.2023.00013 | chase (BP citers, S2) | pending (medium; compressed traversal, reorder interplay) |
+| C2graph: compression-collaboration for CPU-GPU weighted graph traversals (ICDE 2026) | 10.1109/ICDE65706.2026.00225 | chase (BP citers, S2) | pending (low; GPU) |
+| On the Complexity of Fundamental Problems for DAG-Compressed Graphs | arXiv:2603.22063 | chase (BP citers, S2) | pending (low; theory) |
+| Compact Representations of Geometric Bipartite Graphs via Weighted Biclique Covers (CIKM 2026) | 10.1145/3799682.3841049 | chase (BP citers, S2) | pending (low) |
+| Graph Summarization: Compactness Meets Efficiency (SIGMOD 2024) | 10.1145/3654943 | chase (BP citers, S2) | pending (medium) |
+| Tera-Scale Multilevel Graph Partitioning (IPDPS 2025) | 10.1109/IPDPS64566.2025.00033 | chase (BP citers, S2) | pending (low; partitioning, possible BP substrate) |
+| A powerful reducing framework for accelerating set intersections over graphs (VLDBJ 2024) | 10.1007/s00778-024-00881-w | chase (BP and Gorder citers, S2) | pending (medium; triangles kernel and order) |
+| HERO: hierarchical set partitioning and join for set intersection over graphs (SIGMOD 2024) | 10.1145/3639284 | chase (BP citers, S2) | pending (medium; triangles kernel) |
+| Vertex Ordering for Exact Triangle Listing: Concave Geometry and Certified Rounding | arXiv:2610.24314 | chase (Gorder citers, S2) | pending (medium; triangles kernel order) |
+| Bw-Graph: topology-aware tree with paged CSR (SIGMOD 2026) | 10.1145/3802025 | chase (Gorder citers, S2) | pending (medium; storage layout) |
+| I/O-Efficient Graph Analytics on SSD via Activity-Aware Preprocessing (TPDS 2026); Graphago (SC 2025) | 10.1109/TPDS.2026.3732293; 10.1145/3712285.3759851 | chase (Gorder citers, S2) | pending (medium; reorder for out-of-core, area r1-ooc) |
+| High-Performance Graph Processing on NVMe SSDs via Chunk-Based Representation (TOS 2026); ATC 2024 version | 10.1145/3829357 | chase (Gorder citers, S2) | pending (low here; route to r1-ooc) |
+| Locality-Aware Cache Replacement Policy for Graph Traversals (PVLDB 2025) | 10.14778/3746405.3746413 | chase (Gorder citers, S2) | pending (medium) |
+| Practically Tackling Memory Bottlenecks of Graph-Processing Workloads (IPDPS 2024) | 10.1109/IPDPS57955.2024.00096 | chase (Rabbit and Gorder citers, S2) | pending (medium) |
+| HisOrder: A Historical Frontier-Aware Graph Reordering for Efficient BFS | 10.1145/3711708.3723445 | chase (Rabbit and Gorder citers, S2) | pending (already in queue) |
+| Amortized Cost in Graph Reordering: Why BFS Ordering Deserves More Attention | 10.1145/3733723.3733730 | chase (Gorder citers, S2) | missing (already carded as li-2025-amortized, abstract) |
+| A Survey of Graph Pre-processing Methods: From Algorithmic to Hardware Perspectives | arXiv:2309.07581 | chase (Rabbit and Gorder citers, S2); arXiv negative query | pending (medium; survey for anti-echo check) |
+| Community-based Matrix Reordering for Sparse Linear Algebra Optimization (ISPASS 2023) | 10.1109/ISPASS57527.2023.00029 | chase (Rabbit and Gorder citers, S2) | pending (medium; Rabbit evaluated on SpMV) |
+| Groot: Graph-Centric Row Reordering with Tree for SpMM on Tensor Cores (EuroSys 2025) | 10.1145/3689031.3717460 | chase (Rabbit and Gorder citers, S2) | rejected: GPU tensor-core SpMM |
+| Can Graph Reordering Speed Up Graph Neural Network Training? (PVLDB 2024) | 10.14778/3705829.3705846 | chase (Rabbit and Gorder citers); arXiv negative query | rejected: GNN training, outside scope (also arXiv 2409.11129, already rejected) |
+| CR2: Community-aware Compressed Regular Representation for GPU graph processing (ICPP 2024) | 10.1145/3673038.3673056 | chase (Rabbit and Gorder citers, S2) | pending (low; GPU, but community order plus compression) |
+| Hypergraph-based locality-enhancing methods for graph operations (IJHPCA 2023) | 10.1177/10943420231214532 | chase (Rabbit and Gorder citers, S2) | pending (low) |
+| Visually Comparing Graph Vertex Ordering Algorithms (JBCS 2025) | arXiv:2510.19009 | chase (Gorder citers, S2) | rejected: visual comparison, no size or kernel data expected |
+| Clustering-based Graph Numbering using Execution Traces (ARIMA 2025, 2026) | 10.46298/arima.13538 | chase (Rabbit and Gorder citers, S2) | pending (low) |
+| Topology Survives Shuffling: Memory Access Prediction for Graph Analytics | arXiv:2610.39477 | chase (Gorder citers, S2) | rejected: hardware prefetching |
+| On Optimizing Locality of Graph Transposition on Modern Architectures | arXiv:2501.06872 | chase (Rabbit citers, S2) | pending (local copy papers/storage/2025-esfahani-transposition.pdf; ingest area) |
+| Locality-based Graph Reordering for Processing Speed-Ups and Impact of Diameter (Satav et al.) | arXiv:2111.12281 | arXiv negative query | pending (medium; not the IISWC 2021 locality paper) |
+| Fast and Efficient Parallel BFS with Power-law Graph Transformation | arXiv:2012.10026 | arXiv negative query | pending (low) |
+| Learned-sparse-retrieval and inverted-index BP citers (2023–2026, ~25 works: superblock pruning, Seismic, abc index, RISE, etc.) | various | chase (BP citers, S2) | rejected: inverted-index retrieval, outside r5-storage except as BP speed evidence |
+| GNN, SpMM/SpMV-on-GPU, accelerator and ANN-index citers of Rabbit and Gorder (2023–2026, ~80 works) | various | chase (Rabbit and Gorder citers, S2) | rejected: GPU kernels, GNN, hardware or ANN indexes, outside scope |
+| Forward chase of BP, Rabbit and Gorder in OpenAlex | n/a | OpenAlex budget spent | pending (OpenAlex not run, budget rule 2026-11-30; S2 used instead) |
+| Compressing Graphs and Indexes with Recursive Graph Bisection (KDD 2016) | 10.1145/2939672.2939862 | seed (bundle G) | accepted (dhulipala-2016-bp) |
+| Compressing Inverted Indexes with Recursive Graph Bisection: A Reproducibility Study (ECIR 2019) | 10.1007/978-3-030-15712-8_22 | seed (bundle G) | accepted (mackenzie-2019-bpreproducibility) |
+| Faster Index Reordering with Bipartite Graph Partitioning (SIGIR 2021) | 10.1145/3404835.3462991 | seed (bundle G) | accepted (mackenzie-2021-fasterbp) |
+| Tradeoff Options for Bipartite Graph Partitioning (TKDE 2022) | 10.1109/TKDE.2022.3208902 | seed (bundle G) | accepted (mackenzie-2022-bptradeoffs) |
+| Document reordering for faster intersection (Wang, Suel; PVLDB 12(5) 2019) | PVLDB 12(5):475–487 | backward (BP ECIR/SIGIR/TKDE refs) | pending (medium; BP-family objective for intersection speed, swap cycles) |
+| On compressing social networks (Chierichetti et al.; KDD 2009) | KDD 2009 pp. 219–228 | backward (dhulipala-2016-bp ref [13]) | pending (medium; MLogA model, shingle order) |
+| Multiscale approach for the network compression-friendly ordering (Safro, Temkin; J. Discrete Algorithms 9(2) 2011) | JDA 9(2):190–202 | backward (dhulipala-2016-bp Table 2: beats BP on web-Google) | pending (low) |
+| Computing an optimal orientation of a balanced decomposition tree for linear arrangement problems (Bar-Yehuda et al.; JGAA 5(4) 2001) | JGAA 5(4) | backward (dhulipala-2016-bp §6, open post-pass) | pending (low) |
+| Social Hash: an assignment framework for optimizing distributed systems operations on social networks (Shalita et al.; NSDI 2016) | NSDI 2016 | backward (dhulipala-2016-bp ref [1]) | pending (low; distributed BP framework) |
+| Local modeling for WebGraph compression (Anh, Moffat; DCC 2010) | DCC 2010 p. 519 | backward (mackenzie-2022-bptradeoffs ref [27]) | pending (low) |
+| Hybrid compression of inverted lists for reordered document collections (Arroyuelo et al.; IP&M 54(6) 2018) | IP&M 54(6):1308–1324 | backward (mackenzie-2021-fasterbp ref [1]) | pending (low; codec choice after reordering) |
+| Practically efficient array initialization (Fredriksson, Kilpeläinen; SPE 46(4) 2016) | SPE 46(4):435–467 | backward (mackenzie-2019-bpreproducibility ref [13]) | pending (low; O(1)-clear arrays for BP memory) |
+| Citers 2023–2026 of BP / Mackenzie BP papers | — | forward chase | pending (parent G runs the chase; OpenAlex budget spent) |
+| Speedup Graph Processing by Graph Ordering (Gorder, SIGMOD 2016) | 10.1145/2882903.2915220 | seed (bundle G) | accepted (wei-2016-gorder) |
+| [Re] Speedup Graph Processing by Graph Ordering (ReScience C 7(1) 2021) | 10.5281/zenodo.4836230 | seed (bundle G) | accepted (lecuyer-2021-gorderreplication) |
+| A Closer Look at Lightweight Graph Reordering (DBG, IISWC 2019) | 10.1109/IISWC47752.2019.9041948 | seed (bundle G) | accepted (faldu-2019-dbg) |
+| Locality Analysis of Graph Reordering Algorithms (IISWC 2021) | 10.1109/IISWC53511.2021.00020 | seed (bundle G) | accepted (koohiesfahani-2021-localityanalysis) |
+| How do graph relabeling algorithms improve memory locality? (Koohi Esfahani et al., ISPASS 2021, pp. 84–86) | ISPASS 2021 | backward (koohiesfahani-2021-localityanalysis ref [31]) | pending (low; 3-page precursor) |
+| Domain-specialized cache management for graph analytics (GRASP; Faldu, Diamond, Grot; HPCA 2020) | HPCA 2020 | backward (faldu-2019-dbg ref [44]) | pending (low; hardware) |
+| Exploiting locality in graph analytics through hardware-accelerated traversal scheduling (BDFS; Mukkara et al.; MICRO 2018) | MICRO 2018 | backward (faldu-2019-dbg ref [37]; locality analysis) | pending (medium; traversal order instead of relabelling) |
+| The More the Merrier: Efficient Multi-Source Graph Traversal (Then et al.; PVLDB 2014) | 10.14778/2735496.2735507 | backward (wei-2016-gorder; lecuyer) | rejected: kernel technique (MS-BFS), r2/r3 area not storage |
+| Streaming graph partitioning for large distributed graphs (LDG; Stanton, Kliot; KDD 2012) | KDD 2012 | backward (wei-2016-gorder) | rejected: distributed partitioning; poor as an order in both Gorder papers |
+| Locality-based Graph Reordering for Processing Speed-Ups and Impact of Diameter (Satav et al.) | arXiv:2111.12281 | id given in the task for the locality paper; resolves to this work | pending (low; found by error, not read) |
+| Citers 2023–2026 of Gorder / DBG / locality analysis | — | forward chase | pending (parent G; OpenAlex budget spent) |

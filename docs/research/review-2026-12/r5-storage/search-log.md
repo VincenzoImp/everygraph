@@ -83,6 +83,35 @@ labelled.
 | F | arXiv PDF | 2501.10479 (Severo et al.) | 1 | 0 | skimmed for the chase; not carded |
 | F | local reference lists | grep of local texts (Zuckerli, PEF, Pibiri, Log(Graph), CompressGraph, LACONIC, Besta survey, Carmona) for the card titles | 8 | 8 | cites/cited_by fields |
 
+## Second wave, bundle G: orderings (2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| G | Semantic Scholar citations | arXiv:1602.08820 (BP), limit 1000, filtered year ≥ 2023 locally; 2026-11-30 | 131 total, 47 in 2023–2026 | 9 queued | one-hop forward chase; most citers are inverted-index retrieval |
+| G | Semantic Scholar citations | DOI:10.1109/IPDPS.2016.110 (Rabbit Order), limit 1000, year ≥ 2023 locally | 138 total, ~70 in 2023–2026 | 8 queued | one-hop forward chase; most citers are GNN/SpMM on GPU |
+| G | Semantic Scholar citations | DOI:10.1145/2882903.2915220 (Gorder), limit 1000, year ≥ 2023 locally | 198 total, ~90 in 2023–2026 | 12 queued | one-hop forward chase; storage, out-of-core and triangle-order works kept |
+| G | Semantic Scholar search | "graph reordering does not help slowdown overhead evaluation" and two more | 0 | 0 | HTTP 429 (shared rate limit); not retried |
+| G | arXiv API | all:reordering AND all:graph AND all:locality, max 40 | 40 | 3 | negative/overhead query; kept 2111.12281, 2306.10410, 2012.10026 |
+| G | arXiv API | all:reordering AND all:graph AND (negative OR overhead OR amortized OR preprocessing), newest first, max 40 | 31 | 2 | failures/negative results query; only the GNN study (rejected) and the pre-processing survey |
+| G | Crossref query.bibliographic | "graph reordering evaluation when does not help", from 2018, rows 20 | 20 | 1 | negative-results query; only Balaji–Lucia IISWC 2018 (already carded) |
+| G | Crossref query.bibliographic | titles of Rabbit Order, LLP, SlashBurn, Gorder, DBG, locality analysis, [Re] Gorder; rows 3 | 21 | 6 | DOIs and venues for cards (also found the ISPASS 2021 short paper "How Do Graph Relabeling Algorithms Improve Memory Locality?") |
+| G | Crossref works/<doi> | 10.1109/ICDE60146.2024.00193, 10.1109/TKDE.2025.3623928; query "Making Caches Work for Graph Analytics" | 3 | 3 | GoGraph ICDE and TKDE records; Cagra BigData 2017 DOI |
+| G | arXiv API id_list | 2306.10410, 1608.01362, 2407.14544 | 3 | 3 | records for BOBA, Cagra (journal_ref IEEE BigData 2017), GoGraph |
+| G | arXiv API and Crossref | "GraphBrew" | 0 / 3 | 0 | no paper for GraphBrew; carded as software |
+| G | git ls-remote / shallow clone | araij/rabbit_order, datourat/Gorder, faldupriyank/dbg | 3 | 3 | commits and licences (Rabbit: NTT evaluation licence; Gorder: MIT) |
+| G | Crossref works/{doi} | 10.1145/2939672.2939862; 10.1007/978-3-030-15712-8_22; 10.1145/3404835.3462991 (2026-11-30) | 3 | 3 | bibliographic records for cards |
+| G | Crossref query.bibliographic | "Tradeoff Options for Bipartite Graph Partitioning Mackenzie", rows=3 (2026-11-30) | 3 | 1 | TKDE DOI 10.1109/tkde.2022.3208902 (no volume in record) |
+| G | arXiv API id_list | 1602.08820 (2026-11-30) | 1 | 1 | preprint record of BP; the copy read |
+| G | git ls-remote + raw.githubusercontent | jmmackenzie/enhanced-graph-bisection, mpetri/faster-graph-bisection, pisa-engine/ecir19-bisection, pisa-engine/pisa HEAD and LICENSE (2026-11-30) | 4 | 4 | commits and licences (MIT for the two Rust repos; none found for ecir19-bisection); GitHub REST API rate-limited |
+| G | backward references | reference lists of the four BP papers (read in full) | ~90 | 8 | queued as pending in G1.queue.md; IR-only query-processing refs rejected silently as outside scope |
+| G | Crossref works/{doi} | 10.1145/2882903.2915220; 10.1109/IISWC47752.2019.9041948; 10.1109/IISWC53511.2021.00020 (2026-11-30) | 3 | 3 | bibliographic records |
+| G | DataCite dois/{doi} | 10.5281/zenodo.4836230 (2026-11-30) | 1 | 1 | ReScience record (not in Crossref) |
+| G | arXiv API id_list | 2001.08448; 2111.12281 (2026-11-30) | 2 | 1 | DBG preprint confirmed; 2111.12281 is Satav et al., not the locality paper |
+| G | arXiv API search | ti:"Locality Analysis of Graph Reordering"; au:Esfahani AND ti:reordering; au:Vandierendonck AND ti:locality (2026-11-30) | 0 | 0 | no arXiv copy of the IISWC 2021 paper found |
+| G | raw.githubusercontent | faldupriyank/dbg @ 3737683 LICENSE, README.md, ligra/dbg.h (2026-11-30) | 3 | 3 | Apache-2.0; determinism of generateDBGMapping |
+| G | local clone | competitors/Gorder @ 7ccdfe9 main.cpp, Graph.cpp, UnitHeap.cpp | 1 | 1 | tie-breaking, RNG, RCM pre-pass |
+| G | backward references | reference lists of the four papers | ~160 | 3 | queued pending; hardware-cache and distributed-partitioning refs left out |
+
 ## Pass 2: citation graph
 
 Pending. One run started on 2026-11-30 (`citegraph/seeds.txt`, 28 seeds, `--hops 2`, keywords on compression, ordering, CSR, ingest, residency) hit OpenAlex HTTP 429 repeatedly (the keyless budget is shared by all areas) and was stopped by PID before it wrote output. The coordinator runs the graph passes once a key is in place. One-hop chasing by the readers (OpenAlex, Crossref, Semantic Scholar) is logged above.
