@@ -15,10 +15,13 @@ Every query: tool, date, terms, filters, hits, kept, why.
 | 9 | 2026-11-30 | Unpaywall, vldb.org volume pages, USENIX, authors' pages | pass-1 frontier: PVLDB 17 (p4799 Khan, p3003 Zhang), 18 (p1509 Miao), 10 (p877 Then); ATC 2021 Vaziri; arXiv 2102.11169, 1912.12740, 1207.5777, 1509.08960, 1709.08350, 2212.11935, 2305.05055; CIDR 2013; PVLDB 4 and 6 | — | 18 | 17 | One download truncated twice and fetched on the third try (Zhang, PVLDB 17 p3003). Naiad (SOSP 2013): Microsoft and CMU URLs gave HTML; listed missing. |
 | 10 | 2026-11-30 | GitHub search via the code | Everygraph's own code for the reservations | — | — | — | Required bit 0 and kind 6 refused on read and never written (`container/read.rs:429–436`, `write.rs:182–184`, `mod.rs:84–88`); graph identity used as the session and result key (`everygraph-kernels/src/run.rs:436, 490, 970`). |
 | 11 | 2026-11-30 | S2 cache (abstracts) | re-inspection of 8 near-miss rows (TeGraph, Grace, TgStore, Clock-G, AFaVS, Pensieve, IncBoost, Postmortem PageRank) | — | 8 | — | Anti-echo check. One rejection was wrong (TeGraph is a temporal path engine, not GPU); two rows raised to priority frontier (Postmortem PageRank, AFaVS). The rule-based triage is too coarse for "temporal ... engine" titles; the remaining rule rejections of that kind should be re-read when the frontier is expanded. |
+| 12 | 2026-11-30 | citegraph.py (OpenAlex, run by the coordinator) | `/home/tux/graphlab/review-2026-12/citegraph/r9-dynamic-seeds.txt`, 2 hops | coordinator's keywords | 400 ranked | 0 new cards; 2 frontier rows | Triaged in queue.md "pass 3": 294 already in the queue (Semantic Scholar pass 1 and pass 2 found the same works), 106 new, of which 102 rejected with a reason (static, distributed, GPU, hardware, datasets), 2 duplicates of carded works noted, 2 kept as frontier (Rossetti & Cazabet survey; shared arrangements). The OpenAlex pass closes the pending row 2. |
+| 13 | 2026-11-30 | local (`/home/tux/graphlab/review-2026-12/found.tsv`, `/home/tux/graphlab/papers/found/`) | the 23 DOIs of missing.md | — | 5 found | 2 cards | Fan et al. 2017 and Halawa & Ripeanu 2021 read in full and carded; Fan et al. 2021 kept as frontier; Tripoline and Aion rejected for a full read with reasons. `/home/tux/graphlab/papers/owner-downloads/` held only LINKS files at the start and at the end of the round. |
+| 14 | 2026-11-30 | local (full reads) | cards behind the decision-changing takeaways | — | 11 papers + 2 specs | 13 cards updated | Continuation round: LSMGraph, BYO, RisGraph, Graphsurge, Chronos, CommonGraph, Ingress, DBSP, Khan et al., KickStarter read in full; Iceberg and Delta read in every section on versions, identity, lineage and deletes. Corrections recorded in synthesis § 9. |
 
 ## Pending passes
 
-- OpenAlex citation-graph pass (row 2): pending on the coordinator's key.
-- Second search pass: done (row 8). A third pass, snowballing one hop from the five most
-  relevant works (LSMGraph, BYO, GraphBolt, RisGraph, Iceberg row lineage) through the
-  OpenAlex graph, is pending with the OpenAlex pass.
+- OpenAlex citation-graph pass (row 2): done by the coordinator, triaged (row 12).
+- Second search pass: done (row 8). The one-hop snowball from the five most relevant works (LSMGraph, BYO,
+  GraphBolt, RisGraph, Iceberg row lineage) is covered by the coordinator's OpenAlex
+  graph, whose seeds include them (row 12).

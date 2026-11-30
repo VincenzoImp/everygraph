@@ -10,9 +10,10 @@ record: crossref:10.1145/3698818; s2 search/match (2026-11-30)
 fulltext: https://arxiv.org/abs/2411.06392
 local: /home/tux/graphlab/papers/dynamic/2024-yu-lsmgraph.pdf sha256:31244be9caf373de6ecea2623d4813a47c6566f6584ef437ce266cc09828f9be
 code: not checked in this pass
-read: partial
-read_parts: [abstract, §1 contributions, §3.2, §4.1, §4.2 (full), §4.3 first half, §5.1, §5.2, §5.3 text, §5.4]
+read: full
+read_parts: [all sections §1–§7 and acknowledgments; figures as text; references skimmed for leads]
 retrieved: 2026-11-30
+full_read: 2026-11-30 (continuation round)
 area: r9-dynamic
 cites: [macko-2015-llama, zhu-2020-livegraph]
 cited_by: [su-2025-revisiting]
@@ -81,6 +82,32 @@ it is the introduction's average for inserts.
 **Citation leads.** LLAMA (ICDE 2015); GraphSSD; MBFGraph; RisGraph (id recycling);
 Bentley–Saxe / LSM theory (O'Neil 1996); later work citing LSMGraph (2025–2026 graph
 LSM stores).
+
+**Full read (2026-11-30, continuation round).** Every section was read, from the abstract to § 7, with the
+figures as text. The partial read is confirmed on every point above; nothing in it is
+contradicted. New points from the parts not read before:
+(1) *Merge equivalence is their correctness argument.* During a compaction, a reader of v0
+may see the new file while a reader of v1 still sees the old ones; this is correct only
+because "the data in file fid 6 is identical to that in files fid 4, fid 5, and fid 3"
+(§ 4.3, Example 3). It is the same invariant as ADR 0028 S4, stated for content, not
+bytes; LSMGraph does not test it. (2) *Merge granularity.* All overlapping level-0
+files go to level 1 in one compaction; deeper levels move one segment at a time (partial
+merge leveling, § 4.2.1, § 6 "Filter in LSM-tree"). This is a real instance of the
+"granularity" and "which run" primitives of `sarkar-2021-lsmcompaction`. (3) *Snapshots
+are transaction time only.* A reader takes the latest timestamp τ and reads edges with
+`ts ≤ τ` and no delete marker (§ 4.3); there is no event-time notion (supports R5:
+these are two different clocks). (4) *The index is a cache.* It is not persisted and is
+rebuilt from the per-file `⟨src, offset⟩` pairs after a crash (§ 4.2.2); only the run
+files are the truth, as in Everygraph's design. (5) *Ablations.* The multi-level index
+beats Bloom filters by 1.05–1.32× on SSSP and SCAN (Fig. 17); the hybrid MemGraph
+beats array-only and skip-list-only buffers (Fig. 15, numbers only in the figure).
+(6) *Machine and setup*: 13,000 lines of C++, 8-byte ids, properties stored as strings,
+16 threads (8 read, 8 write in mixed tests), cgroup 16 GB on a 128 GB host, 500 MB/s
+SSD (§ 5.1). (7) *The read cost of k runs against one run is still not measured*: every
+analytics comparison is against other dynamic stores, and SCAN is only "comparable" to
+LLAMA (§ 5.3). E1 stays necessary. (8) *Id recycling* is confirmed in § 5.1 text
+("the IDs of deleted vertices are reused"). Takeaways unchanged; the "no id reuse" rule
+(R4) and the levelled design stand.
 
 **Decision proposed.** adopt (levelled runs, sparse index; already in m9-04) and adopt
 the "no id reuse" rule as a reservation; reject per-edge timestamps and id recycling.
