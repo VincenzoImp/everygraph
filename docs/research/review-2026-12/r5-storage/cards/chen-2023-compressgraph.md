@@ -5,6 +5,7 @@ authors: Zheng Chen, Feng Zhang, JiaWei Guan, Jidong Zhai, Xipeng Shen, Huanchen
 year: 2023
 venue: SIGMOD 2023 (Proc. ACM Manag. Data 1(1), Article 4)
 doi: 10.1145/3588684
+record: openalex:W4380433106; crossref:10.1145/3588684
 fulltext: https://people.iiis.tsinghua.edu.cn/~huanchen/publications/compressGraph-sigmod23.pdf (co-author Huanchen Zhang's page; publisher version)
 local: /home/tux/graphlab/papers/r5-storage/2023-chen-compressgraph.pdf sha256:9093095aa77d2a1593deb029f23f31c1566508dcedfd8615e880924753d077e6 (text: /home/tux/graphlab/papers/r5-storage/txt/2023-chen-compressgraph.txt)
 code: https://github.com/ZhengChenCS/CompressGraph @ 70a8b761842f2d6999fc7cce98aeb6d75e24ff0e (MIT); clone at /home/tux/graphlab/scratch/competitors/compressgraph
@@ -12,6 +13,8 @@ read: full
 read_parts: [§1–8 text, Table 1, Listing 1, Alg. 1, Figs. 13–15 text (Figs. 11–12 bars not read value by value), README.md, docs/batch-compression.md, src/compress.cpp (head), src/apps_ligra/{pagerank,bfs,sssp,triangle}.cpp]
 retrieved: 2026-12-01
 area: r5-storage
+cites: [besta-2018-compressionsurvey, boldi-2004-webgraph, brisaboa-2009-k2trees]
+cited_by: [koohiesfahani-2024-paragrapher, koohiesfahani-2025-pgfuse, xu-2024-laconic]
 ---
 **Problem and contract.** CompressGraph runs kernels directly on a grammar-compressed adjacency
 list. A repeated neighbour sequence becomes a rule, and a rule is a virtual vertex. The edge types
@@ -76,6 +79,20 @@ still differ from the plain tier. (4) The new batch compressor (OpenMP, determin
 2.6 s per 10⁸ edges in the repo docs) is the cheapest instrument for the test in
 xu-2024-laconic. Run it offline on twitter-sym and Friendster under an 8 GB limit, and count
 the removed entries. Pure Rust and wasm: feasible, nothing to reuse (MIT C++).
+
+**Safe claims and do-not-claim.** Citable, with conditions (i9-10900X, 20
+threads; 11 web or host graphs and hollywood-2009; compression time excluded): mean
+speed-up 1.97× against Ligra+ on CPU and 3.95× against Gunrock on GPU (§6.2); compression
+ratio 2.15–6.77 against an adjacency list of about 7.6 bytes per edge (Table 1). Do not
+claim: speed-ups against raw CSR, results for social graphs with random-like ids, an
+absolute compression time (the paper gives none; Laconic measured 690 s on uk-2007-05),
+or deterministic PageRank (atomic float adds).
+
+**Citation leads.** TADOC: Zhang et al., "Efficient document
+analytics on compressed data", PVLDB 2018 (10.14778/3236187.3236203), the grammar method it
+reuses. Citers in the queue: Par-RCP, space-efficient compact representations (ICDE 2025),
+rule-graph updates, C²graph. Citers here: xu-2024-laconic, koohiesfahani-2024-paragrapher,
+koohiesfahani-2025-pgfuse.
 
 **Decision proposed.** monitor. The gains are kernel-only, vs Ligra+, on web graphs. The one social
 graph is a clique-rich co-star graph. The compression-time claim conflicts with Laconic's

@@ -4,6 +4,7 @@ title: Icebug format — icebug-disk (Parquet CSR) and icebug-memory (Arrow CSR)
 authors: Ladybug Memory
 year: 2026
 venue: software and format description (GitHub)
+record: none (software)
 fulltext: https://github.com/Ladybug-Memory/icebug-format
 local: /home/tux/graphlab/scratch/competitors/icebug-format; README copy in /home/tux/graphlab/sota-2026-11-26/papers/ingest-query/icebug/format-README.md
 code: https://github.com/Ladybug-Memory/icebug-format @ be7ca65f5e12e84a0036fc5451f65fcb5599ed4d, 2026-08-22 (MIT)
@@ -11,6 +12,8 @@ read: code
 read_parts: [README.md (format v1), icebug_format/_convert_datafusion.py:1-250 and 290-450, icebug_format/_convert_pyarrow.py:130-160 and 300-310, icebug_format/convert_parquet.py:210-220, icebug_format/cli.py:40-50, tests/test_memory.py]
 retrieved: 2026-12-01
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** An interchange layout for property graphs as CSR, so that a
 graph database (LadybugDB, the only reader today) can mount a graph without importing it.
@@ -57,6 +60,15 @@ which lists roadnet-ca, web-google and lj against codec 0.
   zero-copy. It is an ingest from an already sorted CSR: no sort, no id map; the encoder is
   the remaining cost.
 - *Not a storage format for us:* 64 bits per entry plain, page-granular random access.
+
+**Safe claims and do-not-claim.** Citable from the code (commit be7ca65): icebug-disk
+stores `target` and `ptr` as uint64 Parquet columns, PLAIN-encoded and zstd-compressed, in
+row groups of about 1 Mi rows; the edge path does not deduplicate. Do not claim: any
+format-level size or speed from the project (none claimed); our own size counts are in the
+synthesis and must be cited there.
+
+**Citation leads.** The `bench/` scripts of the repository (no result
+tables read); LadybugDB (carded as ladybug-2026).
 
 **Decision proposed.** experiment (export to icebug-disk as the bridge to LadybugDB, inside
 m6-05 or m9-03); reject as an internal format.

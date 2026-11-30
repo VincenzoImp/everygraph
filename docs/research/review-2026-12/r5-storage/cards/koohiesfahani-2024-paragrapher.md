@@ -3,8 +3,10 @@ id: koohiesfahani-2024-paragrapher
 title: Selective Parallel Loading of Large-Scale Compressed Graphs with ParaGrapher
 authors: Mohsen Koohi Esfahani, Marco D'Antonio, Syed Ibtisam Tauhidi, Thai Son Mai, Hans Vandierendonck
 year: 2024
-venue: arXiv preprint (the acknowledgements thank IEEE BigData 2025 reviewers)
+venue: arXiv preprint (v4, the version read). A short version, retitled "ParaGrapher: A Parallel and Distributed Graph Loading Library for Large-Scale Compressed Graphs" (author order Koohi Esfahani, Tauhidi, D'Antonio, Mai, Vandierendonck), is in IEEE BigData 2025, pp. 255–260; not read
+doi: 10.1109/BigData66926.2025.11401782 (BigData 2025 short version, not read)
 arxiv: 2404.19735
+record: openalex:W4396821498; arxiv:2404.19735; crossref:10.1109/BigData66926.2025.11401782 (published short version)
 fulltext: https://arxiv.org/abs/2404.19735
 local: /home/tux/graphlab/papers/storage/2024-esfahani-paragrapher.pdf sha256:e54361a2780e12d12d398cb423d88a2ebe21d87605835325d2252ada21d70db2 (identical copy: papers/ingest-query/2024-koohiesfahani-paragrapher.pdf)
 code: https://github.com/DIPSA-QUB/ParaGrapher (not cloned; licence not checked)
@@ -12,6 +14,8 @@ read: full
 read_parts: [§1–8, Tables 1–3, Figs. 1, 4–10 (bar values only where printed in the text), Appendix A]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [boldi-2004-webgraph, chen-2023-compressgraph, koohiesfahani-2025-pgfuse]
+cited_by: [koohiesfahani-2025-pgfuse, koohiesfahani-2025-potra]
 ---
 **Problem and contract.** A C API that loads a WebGraph-compressed graph (whole or by
 edge blocks) into a caller's CSR, sync or async with callbacks. Decoding is done by the Java
@@ -53,5 +57,17 @@ default (input order).
 3. An asynchronous block-callback load API is the shape that out-of-core kernels need;
    our batched decode already gives it.
 Determinism, wasm, pure Rust: not affected (we would copy no code).
+
+**Safe claims and do-not-claim.** Citable, with conditions (W-2295, 18
+cores, PCIe 4 NVMe at about 3.6 GB/s, page cache dropped): ParaGrapher loads at most 260 M
+edges/s on SSD against about 504 M for binary CSX in GAPBS, so the decoder is the bound
+(§5.2, Fig. 5); load bandwidth b satisfies σ ≤ b ≤ min(σr, d) (§3). Cite the arXiv v4 for
+these numbers. Do not claim: that the BigData 2025 short version contains them (not read),
+or that WebGraph's 13.2 bits per edge (Table 1) holds for input-order social graphs.
+
+**Citation leads.** IEEE BigData 2025 version
+(10.1109/BigData66926.2025.11401782). "MS-BioGraphs" dataset announcement, IISWC 2023
+(10.1109/IISWC59245.2023.00029). Gera, Kim, "Traversing Large Compressed Graphs on GPUs",
+IPDPS 2023 (10.1109/IPDPS54959.2023.00013). LaganLighter (queue).
 
 **Decision proposed.** monitor — the model confirms our trade-off; no technique to adopt.

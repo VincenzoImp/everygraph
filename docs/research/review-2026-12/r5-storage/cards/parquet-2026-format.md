@@ -4,12 +4,15 @@ title: Apache Parquet format — encodings, pages and the page index
 authors: Apache Parquet project
 year: 2026
 venue: specification (github.com/apache/parquet-format)
+record: none (specification)
 fulltext: https://github.com/apache/parquet-format/blob/master/Encodings.md
 local: none (read through the GitHub API at commit 24102ed5c56e51b610a4897e5f79e76e43732d1d, 2026-08-19)
 read: secondary
 read_parts: [Encodings.md table of encodings and § Delta Encoding (DELTA_BINARY_PACKED); earlier docs read in sota-ingest-query.md § 2.4 (page index, Zeng et al.)]
 retrieved: 2026-12-01
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** A columnar file format for tables. A column chunk is a sequence
 of pages; each page is encoded (PLAIN, RLE_DICTIONARY, DELTA_BINARY_PACKED, …) and then
@@ -51,6 +54,15 @@ libraries unless pure-Rust alternatives are selected (not checked in detail here
   ingest path we have after `.eg` itself.
 - Test: decode-only throughput of a Parquet `u64` CSR column (zstd) with the pure-Rust
   `parquet` crate, one and 16 threads, against Stream VByte decode of the same lists.
+
+**Safe claims and do-not-claim.** Citable: DELTA_BINARY_PACKED uses blocks of 128
+values with four bit-packed miniblocks of 32 (Encodings.md). Our size count (input order,
+lab CSRs) gives 21.62, 20.49 and 16.06 bits per entry for lj, web-google and roadnet-ca,
+against codec 0 with index at 17.99, 21.92 and 15.57. Do not claim: page-index or decode
+speeds (not measured), or that the size result holds beyond these three graphs.
+
+**Citation leads.** "An empirical evaluation of columnar storage
+formats" (PVLDB 2024), BtrBlocks, FastLanes (queue, bundle I).
 
 **Decision proposed.** adopt as import/export only (already the plan); reject as an
 execution format.

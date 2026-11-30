@@ -5,6 +5,7 @@ authors: Davide Cologni, Sebastiano Vigna (paper); webgraph-rs and dsi-bitstream
 year: 2026
 venue: code; paper in Modelling and Mining Networks (WAW 2026), LNCS, pp. 97–111 (closed, see missing entry)
 doi: 10.1007/978-3-032-27193-8_7
+record: crossref:10.1007/978-3-032-27193-8_7; openalex:W7162667322 (the paper; the card reads the code)
 fulltext: none open (Springer paywall; Ca' Foscari IRIS preprint embargoed to 2027-06-30)
 local: none
 code: >-
@@ -15,6 +16,8 @@ read: code
 read_parts: [webgraph/src/graphs/bvgraph/comp/bvcompz.rs:1-280, comp/flags.rs:36-140, comp/impls.rs:250-430, comp/bvcomp.rs:128-150, dsi-bitstream src/codes/pi.rs:1-47, colobrodo README, src/huffman/common.rs, src/utils/integer_data.rs, src/graphs/context_model.rs:1-60, src/graphs/huffman_graph_decoder.rs (signatures), Cargo.toml; paper abstract via search snippets only]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [boldi-2004-webgraph]
+cited_by: []
 ---
 **Problem and contract.** Better reference selection and better integer codes for the BV
 (WebGraph) format, with parallel compression that scales to Software Heritage (≈50 G nodes,
@@ -68,6 +71,15 @@ not. All codes are bit-granular: one integer at a time, branchy or table-driven,
   (+PI2 residuals) in input and BP order, under an 8 GB scope; report bits/edge with offsets
   and random-access ns/list next to `.eg` in the same harness run. Only then decide whether a
   BV import or cold tier is worth an issue.
+
+**Safe claims and do-not-claim.** Citable from the code (commit e143cbc): `BvCompZ`
+selects references with a maximum-weight forest and a dynamic program per chunk of 10,000
+nodes, and writes ordinary BV (bvcompz.rs:28-57). From the abstract only: up to 15% better
+compression than BV and up to 54% faster random access than Zuckerli. Do not claim: any
+number with its graphs, machine or baseline settings (paper closed).
+
+**Citation leads.** Zuckerli, Apostolico–Drovandi π codes, "WebGraph: the
+next generation" (queue). Ca' Foscari IRIS preprint after 2027-06-30.
 
 **Decision proposed.** monitor. Re-read when the paper opens (2027-06-30 at the latest) or an
 arXiv copy appears; recheck colobrodo's licence before any reuse.

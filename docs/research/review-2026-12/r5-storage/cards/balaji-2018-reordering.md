@@ -5,6 +5,7 @@ authors: Vignesh Balaji, Brandon Lucia
 year: 2018
 venue: IISWC 2018 (pp. 203–214)
 doi: 10.1109/IISWC.2018.8573478
+record: openalex:W2904687209; crossref:10.1109/IISWC.2018.8573478
 fulltext: https://course.ece.cmu.edu/~ece742/S23/paper_pdfs/When_is_Graph_Reordering_an_Optimization_Studying_the_Effect_of_Lightweight_Graph_Reordering_Across_Applications_and_Input_Graphs.pdf (CMU course page; an IEEE Xplore copy with the "CMU Libraries" licence stamp, so its redistribution status is the course's responsibility)
 local: /home/tux/graphlab/papers/r5-storage/2018-balaji-reordering.pdf sha256:4304c715b4bdb4542c0563bfe628e4c3f492e6b59871d3580a5c6019b07477ce (slides, read earlier: /home/tux/graphlab/papers/storage/2018-balaji-reordering-slides.pdf)
 code: https://github.com/CMUAbstract/Graph-Reordering-IISWC18 (not cloned)
@@ -12,6 +13,8 @@ read: partial
 read_parts: [§I–V text, Table I, Tables II–V, Algorithm 2, Figs. 4, 6, 7 captions and text (bar heights not readable as text)]
 retrieved: 2026-11-30
 area: r5-storage
+cites: []
+cited_by: [barik-2020-vertexreordering, chen-2022-corder, chen-2026-rebo, li-2025-amortized, mehrotra-2024-graphbenchsok, zhang-2025-frontorder]
 ---
 **Problem and contract.** When does a lightweight order (Hub Sorting = frequency-based
 clustering, Hub Clustering, Rabbit) give an end-to-end gain, reordering time included?
@@ -53,6 +56,21 @@ encoder statistics and `explain()`. (3) Orders can change iteration counts of
 label-propagation-like kernels (WCC, MIS); our D14 says the result is the same, but time may
 not be: m1-09's Afforest slowdown on community orders fits this. Cheapest test: compute
 Packing Factor on the four m1-09 graphs and compare with the DBG PageRank ratios there.
+
+**Safe claims and do-not-claim.** Citable, with the setup (2× Xeon E5-2660v4,
+56 threads, warm, input order as the baseline): lightweight orders gave up to 1.75× end to
+end with selective Hub Sorting, and graphs with Packing Factor < 4 gained at most 1.25×
+before overhead (§V-B); Gorder needed 873–6,771 runs to break even for GAP PageRank
+(Table I; single-threaded Gorder). Speed-up correlates with Packing Factor, r = 0.9, 15
+graphs, PageRank and Radii (Fig. 6). Do not claim: that reordering "pays off" in general,
+that Hub Sorting reorder times are known (bar charts only), or that the Gorder break-even
+holds for a parallel Gorder.
+
+**Citation leads.** Rabbit Order, Gorder, DBG and the IISWC 2021
+locality analysis (all in the queue). Citers in this review: barik-2020-vertexreordering,
+mehrotra-2024-graphbenchsok, li-2025-amortized, chen-2022-corder, chen-2026-rebo,
+zhang-2025-frontorder. Code: github.com/CMUAbstract/Graph-Reordering-IISWC18 (not cloned).
+Term: "packing factor".
 
 **Decision proposed.** experiment: add Packing Factor (≈20 lines) beside the log-gap gate in
 m1-09 / m2-24 statistics; no order adoption from this paper.

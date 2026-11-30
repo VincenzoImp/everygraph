@@ -5,12 +5,15 @@ authors: Maciej Besta, Torsten Hoefler
 year: 2018
 venue: arXiv preprint (v2, 27 Apr 2019; 54 pages)
 arxiv: 1806.01799
+record: openalex:W2805674303; arxiv:1806.01799 (no published version found)
 fulltext: https://arxiv.org/abs/1806.01799
 local: /home/tux/graphlab/papers/storage/2018-besta-compressionsurvey.pdf sha256:44a79b057a34a15e87aecab9b824a5d4baa2cfcfd8ac99921d6d0072d9c489d0
 read: full
 read_parts: [§1–11, Fig. 1–6, Tables 1–4; reference list skimmed for leads only]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [boldi-2004-webgraph, brisaboa-2009-k2trees]
+cited_by: [chen-2023-compressgraph]
 ---
 **Problem and contract.** A taxonomy of lossless graph compression, in three dimensions:
 areas (§4–§9: web, social, biology, RDF, network, chemistry, geography, VLSI graphs, graph
@@ -77,6 +80,18 @@ compressed-analytics line (for example CompressGraph) before any ADR. Cheapest t
 family 5: count on orkut and twitter-sym how many edges a greedy biclique miner collapses
 (edges removed / m). Below about 10 %, drop it. Risk: virtual nodes change degree-based
 kernels (k-core, triangles) and need exact back-transforms to keep D14 bit-identical results.
+
+**Safe claims and do-not-claim.** Citable as a map: a taxonomy of about
+450 lossless graph-compression works by area, technique and feature (Fig. 1, §3), with no
+measurements of its own. It does not cover Stream VByte or SIMD-BP128. Do not claim: any
+speed or size from this survey; its kernel claims (virtual nodes, grammar reachability,
+Elias–Fano intersections) are second hand and must be cited at their primary sources.
+
+**Citation leads.** Karande et al., Buehrer–Chellapilla,
+Hernández–Navarro, Maneth–Peternek (queue). New: Granskog–Strigér, "A comparison of search
+times on compressed and uncompressed graphs" (ref. [207], §8.2), the only kernel-on-k²-tree
+lead; Claude–Navarro, "Fast and compact web graph representations" (TWEB 2010). Citer in this
+review: chen-2023-compressgraph.
 
 **Decision proposed.** monitor. The survey is a map with no numbers. It shows no family that
 Everygraph lacks with measured value for scans or traversals under a memory budget. The two

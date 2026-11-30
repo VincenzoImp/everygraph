@@ -4,6 +4,7 @@ title: Icebug — NetworKit fork with a read-only graph over Arrow CSR arrays (G
 authors: Ladybug Memory (fork of NetworKit; NetworKit contributors)
 year: 2026
 venue: software (GitHub, PyPI `icebug`)
+record: none (software)
 fulltext: https://github.com/Ladybug-Memory/icebug
 local: /home/tux/graphlab/scratch/competitors/icebug (clone made by r6-systems)
 code: https://github.com/Ladybug-Memory/icebug @ 3299989df9ec954285dffcfc90483fc2ce58bd0d, 2026-11-19 (MIT, License.txt)
@@ -11,6 +12,8 @@ read: code
 read_parts: [README.md, docs/ICEBUG_DESIGN.md, include/networkit/graph/GraphR.hpp:30-120 and 295-330, networkit/cpp/graph/GraphR.cpp:1-75 and 140-175, networkit/graph.pyx:144-200 and 316-430]
 retrieved: 2026-12-01
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** Run NetworKit's algorithms on a graph whose adjacency is held by
 someone else, as Apache Arrow arrays, without building NetworKit's own vector-of-vectors
@@ -65,6 +68,15 @@ graph is plain CSR: no compression, no out-of-core regime.
   (graph-semantics: lists are strictly increasing pairs), plus a symmetry check for
   undirected input (see the synthesis: a multiset hash makes it one streaming pass).
 - *Licence:* MIT; reading only.
+
+**Safe claims and do-not-claim.** Citable from the code (commit 3299989): `GraphR` reads
+uint64 Arrow `indices` and `indptr` buffers directly; non-uint64 or multi-chunk input is
+cast or combined, which is a copy (`graph.pyx:322-324`, `:416-419`); the constructor checks
+only lengths (`GraphR.cpp:24-45`). Do not claim: the README's "5x" CPU and memory figures
+(no measurement found), or any speed comparison with NetworKit's own graph.
+
+**Citation leads.** NetworKit papers (r6-systems owns them); the r6 card
+on Icebug performance.
 
 **Decision proposed.** monitor (as a competitor: r6) and experiment (as an interop target:
 one zero-copy round trip in m6-03's acceptance). Do not adopt `u64` targets in our raw tier

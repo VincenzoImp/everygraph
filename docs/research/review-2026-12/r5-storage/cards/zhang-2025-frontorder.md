@@ -5,6 +5,7 @@ authors: Xinmiao Zhang, Cheng Liu, Shengwen Liang, Chenwei Xiong, Yu Zhang, Lei 
 year: 2025
 venue: ICDE 2025 (pp. 3453–3466); PPoPP 2025 poster (pp. 542–544)
 doi: 10.1109/ICDE65448.2025.00258 ; 10.1145/3710848.3710895
+record: openalex:W4413360254; crossref:10.1109/ICDE65448.2025.00258; crossref:10.1145/3710848.3710895 (poster)
 fulltext: none (ICDE closed; ACM PDF answers 403 to automated clients)
 local: none
 code: https://github.com/RecoderChris/FrontOrder @ bd20f256d9e03d5e0c89fbcf7b79b7e3dfed75da (Apache-2.0); local clone /home/tux/graphlab/sota-2026-11-26/papers/compression/code/FrontOrder
@@ -12,6 +13,8 @@ read: code
 read_parts: [README.md, main.cpp, order.hpp (FrontOrder() 110–300), tools/embedding.py, system/GPOP/bfs/bfs.cpp 80–165, system/GPOP/include/pcp.h 81–90]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [balaji-2018-reordering, barik-2020-vertexreordering, boldi-2004-webgraph, chen-2022-corder]
+cited_by: []
 ---
 **Problem and contract.** A vertex order for in-memory partition-centric and vertex-centric
 systems (GPOP, Ligra) and one out-of-core system (GridGraph). Goal: fewer cache misses and
@@ -54,6 +57,16 @@ is already served by the BFS order of m1-09 (BFS kernel 0.31–0.64 of input tim
 review: the non-determinism is in the sampling (`pcp.h:83`) and in the thread-dependent
 partition size, not only in `rand()`. Cheapest test, if ever wanted: run it on lj as a
 benchmark arm in GraphBrew-style harness, sampling time included. Licence allows reading.
+
+**Safe claims and do-not-claim.** Citable from the code and README only: README
+claims BFS +37% (Ligra) and +47% (GridGraph) against the input order on 6 graphs (2× Xeon
+Platinum 8163); the code seeds BFS sources with the clock (`pcp.h:83`) and sizes partitions
+from the thread count (`main.cpp:61, 86–99`), so the order is not deterministic. Do not
+claim: per-kernel gains beyond BFS, reorder or sampling time, or anything from the closed
+ICDE paper.
+
+**Citation leads.** HisOrder and GraphBrew (queue); GPOP
+(partition-centric processing) for the target system.
 
 **Decision proposed.** reject (as an Everygraph order); monitor the ICDE paper only for its
 per-kernel and preprocessing-time tables.

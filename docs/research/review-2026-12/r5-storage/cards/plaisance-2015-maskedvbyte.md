@@ -5,6 +5,7 @@ authors: Jeff Plaisance, Nathan Kurz, Daniel Lemire
 year: 2015
 venue: 1st International Symposium on Web AlGorithms (iSWAG 2015)
 arxiv: 1503.07387
+record: openalex:W1546170802; arxiv:1503.07387 (journal_ref: iSWAG 2015; no DOI)
 fulltext: https://arxiv.org/abs/1503.07387 (v4, 14 Jan 2017)
 local: /home/tux/graphlab/papers/storage/2015-plaisance-maskedvbyte.pdf sha256:9a56944376b69402cc49cc9b938dc3ce22c143ad7dc4392387df617fa40c1cba
 code: http://maskedvbyte.org (C, open-source licence per §V; not cloned)
@@ -12,6 +13,8 @@ read: full
 read_parts: [§I–VI, Tables 1–2, Fig. 1–2, Alg. 1; cross-check in Lemire–Kurz–Rupp Stream VByte (papers/storage/2018-lemire-streamvbyte.pdf) §results, Fig. 5]
 retrieved: 2026-11-30
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** Decode standard VByte (7 payload bits per byte, high bit = "more
 bytes follow", LEB128-like) faster with SIMD, without changing the format. 32-bit integers,
@@ -57,5 +60,14 @@ extra instructions.
   without its own framing (sign bit, degree, blocks), so the interop gain is small. Not
   checked per system.
 - Licence of the C code is irrelevant: the core is pure Rust; a port is small.
+
+**Safe claims and do-not-claim.** Citable, with conditions (i7-4770, one
+thread, ClueWeb09 posting lists, L1-resident output): Masked VByte decodes 2700 → 650 M
+ints/s against scalar VByte 1100 → 300 M ints/s (Fig. 2); in the Stream VByte paper's
+setup Stream VByte is faster (4.0–1.1 against 2.6–0.5 G ints/s). Do not claim: speeds for
+short lists (the 2–4× is an upper bound for our lists, an inference), or ARM and wasm
+results.
+
+**Citation leads.** Stream VByte (queue, bundle F).
 
 **Decision proposed.** reject as the default decoder; run the size count once (monitor).

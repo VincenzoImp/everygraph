@@ -5,12 +5,15 @@ authors: Nieves R. Brisaboa, Susana Ladra, Gonzalo Navarro
 year: 2009
 venue: SPIRE 2009 (LNCS 5721)
 doi: 10.1007/978-3-642-03784-9_3
+record: openalex:W1582690601; crossref:10.1007/978-3-642-03784-9_3
 fulltext: https://users.dcc.uchile.cl/~gnavarro/ps/spire09.1.pdf
 local: /home/tux/graphlab/papers/storage/2009-brisaboa-k2trees.pdf sha256:85509b573d96875bd7dc0a4a4f36b81df49e98840e8268a91cac9d6ecc5cd2db (text: /home/tux/graphlab/papers/storage/txt/2009-brisaboa-k2trees.txt)
 read: full
 read_parts: [§1–7, Fig. 1–3 incl. Tables 3(a), 3(b), 3(f)]
 retrieved: 2026-12-01
 area: r5-storage
+cites: [boldi-2004-webgraph]
+cited_by: [besta-2018-compressionsurvey, carmona-2026-k2treedfs, chen-2023-compressgraph, xu-2024-laconic]
 ---
 **Problem and contract.** The k²-tree is a static, lossless, in-memory representation of the
 adjacency matrix. It answers direct neighbours, reverse neighbours, a single edge, and range
@@ -51,6 +54,19 @@ depth-first layout that scans at about 9 ns per edge). (3) Pure Rust and wasm ar
 bitvectors plus rank (sux-rs already has rank). The build is deterministic. Cheapest falsifiable
 test: build a 2×2 k²-tree of twitter-sym and Friendster in input order (offline, 8 GB limit).
 Compare bpe with the .eg out-list plus in-list bits per entry. If it is not below the sum, drop it.
+
+**Safe claims and do-not-claim.** Citable, with conditions (2 GHz Xeon, one
+thread, four URL-ordered web graphs): 3.3–5.3 bits per edge with a 5% rank overhead, and
+direct and reverse neighbour lists at about the same cost, 2.56 and 2.47 µs per neighbour
+on EU at 2×2 (Table 3(b)); those times are full scans in random order divided by m. Do not
+claim: any build time or build memory (none measured), any result for social graphs, or a
+comparison with CSR from this paper (the CSR figure in the card is our estimate).
+
+**Citation leads.** Journal version: Brisaboa, Ladra, Navarro,
+"Compact representation of Web graphs with extended functionality", Inf. Syst. 2014
+(10.1016/j.is.2013.08.003), likely with build times. Claude–Navarro TWEB 2010 (the RePair
+baseline). Citers here: besta-2018-compressionsurvey, carmona-2026-k2treedfs,
+chen-2023-compressgraph, xu-2024-laconic.
 
 **Decision proposed.** reject as primary storage. monitor as an optional reverse-index for
 web-like, clustered graphs, pending the bpe test on our social graphs.

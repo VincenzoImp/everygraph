@@ -6,6 +6,7 @@ year: 2016
 venue: Software: Practice and Experience 46(11)
 doi: 10.1002/spe.2402
 arxiv: 1603.06549
+record: openalex:W2949366051; crossref:10.1002/spe.2402
 fulltext: https://arxiv.org/abs/1603.06549 (v4, 2 Mar 2018)
 local: /home/tux/graphlab/papers/storage/2016-lemire-roaring.pdf sha256:6e4a1e84d755ac48ddee938cd743b392fe5cbf63df92b1f41fc252c00a862d07
 code: https://github.com/RoaringBitmap/RoaringBitmap v0.5 (Java, Apache-2.0; not cloned)
@@ -13,6 +14,8 @@ read: full
 read_parts: [§1–7, Alg. 1–3, Tables I–VI, App. A]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [chambi-2016-roaring, lemire-2016-simdintersect]
+cited_by: [lemire-2018-croaring]
 ---
 **Problem and contract.** Add run containers to Roaring so sorted data with long runs
 compresses as well as RLE bitmaps, without losing Roaring's speed. Exact.
@@ -39,5 +42,13 @@ consecutive ids, which happens after a locality order (Leiden-DFS, BP) or for id
 Cheapest test: count runs per 2^16 chunk of real view masks (for example a k-core or a
 community in BP order) and compute Roaring+Run size against n/8 bytes. Frontier use: see
 `lemire-2018-croaring`.
+
+**Safe claims and do-not-claim.** Citable, with conditions (Java 8, one thread,
+i7-4770, 8 datasets, universes up to 4.3 M): Roaring with run containers is 0.34–15.1 bits
+per integer (Table Ic) and runs cost at most about 25% on random access (Table III). Do not
+claim: results against uncompressed bitsets or sorted arrays (not compared), or any result
+on graph data.
+
+**Citation leads.** CRoaring (carded). Rust `roaring` crate (software).
 
 **Decision proposed.** defer.

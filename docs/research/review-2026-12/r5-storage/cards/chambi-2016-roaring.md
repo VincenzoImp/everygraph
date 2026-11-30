@@ -6,6 +6,7 @@ year: 2016
 venue: Software: Practice and Experience 46(5)
 doi: 10.1002/spe.2325
 arxiv: 1402.6407
+record: openalex:W2145195191; crossref:10.1002/spe.2325
 fulltext: https://arxiv.org/abs/1402.6407 (v10, 15 Mar 2016)
 local: /home/tux/graphlab/papers/r5-storage/2016-chambi-roaring.pdf sha256:9a30e699d91678a458fb399e9e91dde5b2b30cb2d5e86cf6d86ed89a95d83ee5
 code: https://github.com/RoaringBitmap/RoaringBitmap (Java, Apache-2.0; not cloned)
@@ -13,6 +14,8 @@ read: full
 read_parts: [§1–6, Alg. 1–4, Fig. 1–2, Tables I–II]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [lemire-2016-simdintersect]
+cited_by: [lemire-2016-roaring, lemire-2018-croaring]
 ---
 Note: `papers/storage/2016-lemire-roaring.pdf` is a different paper (arXiv 1603.06549, run
 containers; card `lemire-2016-roaring`). This one was downloaded from arXiv for this review.
@@ -44,5 +47,14 @@ frontiers over 4–65 M nodes.
 **Takeaways for Everygraph.** See `lemire-2018-croaring` for the frontier analysis. This paper
 fixes the crossover: a plain bitset is about 2× faster than Roaring at densities ≥ ~6 %, and
 Roaring wins by 1–3 orders of magnitude at ~0.1 %, where a bitset also costs ~40× the memory.
+
+**Safe claims and do-not-claim.** Citable, with conditions (Java 7, one thread,
+AMD FX-8150): on real data a Java `BitSet` takes 0.42–0.64 of Roaring's AND time at
+densities 0.064–0.17 but 28–730× Roaring's time at density about 0.001 (Table II). Do not
+claim: results against sorted arrays or hash sets (left out, §5.1), multi-threaded results,
+or anything about graph frontiers.
+
+**Citation leads.** Successors carded (lemire-2016-roaring,
+lemire-2018-croaring). Rust `roaring` crate (software; licence and wasm build unchecked).
 
 **Decision proposed.** defer (folded into `lemire-2018-croaring`).

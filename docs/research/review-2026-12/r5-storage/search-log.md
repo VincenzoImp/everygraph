@@ -54,6 +54,19 @@ labelled.
 | `parquet_count.py`, `zcount.sh` | Parquet DELTA_BINARY_PACKED and PLAIN `u64` + zstd per 1 MiB page, CSR target column; lj, web-google, roadnet-ca; `MemoryMax=4G` | synthesis § 4 |
 | `residency.py` | raw bytes and entry share of lists above a degree threshold; lj, orkut, twitter-sym, Friendster; `MemoryMax=8G` | synthesis § 6 |
 
+## Card upgrade, bibliographic records (reader E, 2026-11-30)
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| E | OpenAlex works/doi: | 19 DOIs of the paper cards (incl. FrontOrder poster, Cologni–Vigna) and 8 arXiv DOIs 10.48550/arXiv.*, 2026-11-30 | 27 | 27 | record ids, metadata check, referenced_works for cites/cited_by; GraphAr arXiv record resolves to PVLDB 10.14778/3712221.3712223 |
+| E | Crossref works/<doi> | 22 DOIs (all card DOIs, GraphAr PVLDB, ParaGrapher BigData, SPIRE 2025 k²-tree) | 22 | 22 | title, authors, venue, volume, pages, print vs online year |
+| E | Crossref query.bibliographic | titles + authors of the 7 arXiv-only cards (Besta, Carmona, ParaGrapher, PG-Fuse, PoTra, Mehrotra, Plaisance), rows=4 | 28 | 2 | published versions: ParaGrapher BigData 2025; Carmona–Manzini SPIRE 2025 (conference version); none for the others |
+| E | arXiv API id_list | 14 arXiv ids of the cards | 14 | 14 | journal_ref and DOI fields: SP&E for the Roaring/SIMD papers, iSWAG 2015 for Masked VByte, none for Besta, PoTra, PG-Fuse, Mehrotra, ParaGrapher, GraphAr |
+| E | Semantic Scholar paper/arXiv: | 7 arXiv ids, retried with waits | 7 | 1 | only 2404.00766 answered (arXiv only); the rest 429 rate-limited |
+| E | OpenAlex works?search= | 6 titles for published versions | 0 | 0 | daily budget exhausted (no API key); covered by Crossref and arXiv instead |
+| E | Crossref query.bibliographic | 11 citation leads (Corder poster, Syze, TADOC, k²-tree Inf. Syst., Claude–Navarro, Boldi–Vigna codes, sparse transposition, GPOP, RADAR, FuseIM, Granskog–Strigér), rows=2-3 | 30 | 9 | DOIs for the leads in E.queue.md; GPOP, RADAR and Granskog–Strigér not matched |
+| E | local reference lists | grep of the reference sections of 20 local texts under /home/tux/graphlab/papers/*/txt/ for the titles of the other cards | 20 | 20 | cites/cited_by; local text overrides OpenAlex (removed PoTra → WebGraph I; added Carmona → k²-trees) |
+
 ## Pass 2: citation graph
 
 See `citegraph/` and the section below, filled when the run ends.

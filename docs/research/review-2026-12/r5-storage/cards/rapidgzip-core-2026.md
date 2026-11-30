@@ -4,6 +4,7 @@ title: rapidgzip-rust / rapidgzip-core — pure-Rust parallel gzip, zlib and raw
 authors: COMBINE-lab contributors (repository owner COMBINE-lab)
 year: 2026
 venue: software (crates.io rapidgzip-core 0.3.1, 2026-08-10)
+record: none (software)
 fulltext: https://github.com/COMBINE-lab/rapidgzip-rust
 local: /home/tux/graphlab/scratch/competitors/rapidgzip-rust
 code: https://github.com/COMBINE-lab/rapidgzip-rust @ 97d5d16c059281de6f2364d3f73d56888904f30b (2026-08-10; BSD-3-Clause AND MIT)
@@ -11,6 +12,8 @@ read: code
 read_parts: [README.md (§ Performance status), BENCHMARKING.md (§ public FASTQ snapshot 2026-07-31, § v0.2.0 release qualification 2026-08-04, adaptive-admission diagnostic), PERFORMANCE_AUDIT.md (§ Current conclusion, § Closing the remaining ISA-L gap), SAFETY.md (opening), crates/rapidgzip-core/Cargo.toml, test file list, unsafe count]
 retrieved: 2026-11-30
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** A decoder-only Rust 2024 port of rapidgzip's marker/window
 method for gzip, multi-member gzip, BGZF, zlib and raw DEFLATE, with zlib-rs
@@ -64,6 +67,14 @@ not for wasm32 without threads. 9.4 k downloads.
 4. Cheapest falsifiable test: decompress-only, Friendster `.gz`, 1 / 8 / 16 / 32 workers,
    rapidgzip-core vs flate2-zlib-rs, interleaved, idle machine, peak RSS; then the same
    inside `text` with parsing attached (C8).
+
+**Safe claims and do-not-claim.** Citable, with conditions (authors' host, 2 × Xeon
+E5-2699 v4, 44 cores, warm, output discarded, one public FASTQ of 362 MB decoded):
+658.7 MiB/s on one worker and 1,663 MiB/s on 16, against C++ rapidgzip with ISA-L at 1,591;
+peak RSS 382 MB at 16 workers. Do not claim: rates on edge lists or on Zen 4 (our
+estimate only), or the 7.9 GB/s synthetic figure as a speed claim.
+
+**Citation leads.** None scholarly; knespel-2023-rapidgzip is the method.
 
 **Decision proposed.** experiment — native-only feature, after the decompress-only test;
 adopt only if ≥ 3× over flate2 on Friendster `.gz` at 16 threads and RSS fits the budget.

@@ -6,6 +6,7 @@ year: 2016
 venue: Software: Practice and Experience 46(6)
 doi: 10.1002/spe.2326
 arxiv: 1401.6399
+record: openalex:W2951870329; crossref:10.1002/spe.2326
 fulltext: https://arxiv.org/abs/1401.6399 (v13, 20 Apr 2020)
 local: /home/tux/graphlab/papers/storage/2016-lemire-simdintersect.pdf sha256:8423c15c9f1377052cc27fc421dee459e716dba9bf7758f87ddd7d05f99adf66
 code: https://github.com/lemire/SIMDCompressionAndIntersection (Apache-2.0, per §7.1; not cloned)
@@ -13,6 +14,8 @@ read: full
 read_parts: [§1–8, Tables I–VIII, Fig. 1–10, Alg. 1–4, App. A–B]
 retrieved: 2026-11-30
 area: r5-storage
+cites: []
+cited_by: [chambi-2016-roaring, lemire-2016-roaring, lemire-2018-croaring]
 ---
 **Problem and contract.** Decode sorted 32-bit lists compressed with deltas fast, and intersect
 sorted lists fast, for conjunctive queries. Exact results.
@@ -62,5 +65,15 @@ on a degree-ordered forward adjacency are mostly short-vs-short (both lists boun
   Not worth a format change without a measured decode profile.
 - Bitmap hybrid for hub lists (HYB+M2, up to ~3× faster queries, larger index) maps to "hub
   rows as bitsets" for triangle counting; it costs n/8 bytes per hub and must fit the budget.
+
+**Safe claims and do-not-claim.** Citable, with conditions (Xeon E5-1620,
+one thread, SSE only, warm): S4-BP128-D4 decodes 5.4 G ints/s at 6.0 bits/int on dense
+ClusterData (Table V); the V1/galloping hybrid is up to 2× scalar galloping up to 64:1 size
+ratios (Fig. 7); skipping inside VARINT lists was slower than decode-and-gallop in most
+cases (Table VIII). Do not claim: results for lists of tens of entries (shortest tested
+about 420), for AVX2, ARM or wasm, or for graph triangle workloads.
+
+**Citation leads.** Stream VByte, SIMD-BP128, Culpepper–Moffat
+HYB+M2 (queue). Code: github.com/lemire/SIMDCompressionAndIntersection.
 
 **Decision proposed.** experiment (intersection kernel A/B; no format change).

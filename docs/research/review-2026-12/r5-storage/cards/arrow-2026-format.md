@@ -4,12 +4,15 @@ title: Apache Arrow columnar format, C data interface, IPC and the experimental 
 authors: Apache Arrow project
 year: 2026
 venue: specification (arrow.apache.org/docs/format; github.com/apache/arrow/format)
+record: none (specification)
 fulltext: https://arrow.apache.org/docs/format/Columnar.html ; https://arrow.apache.org/docs/format/CDataInterface.html ; https://github.com/apache/arrow/blob/main/format/SparseTensor.fbs
 local: none (web pages; SparseTensor.fbs read through the GitHub API at commit 926885f1b1ede73badd24c2e6f63c9429441e99a, 2026-09-10)
 read: secondary
 read_parts: [format/SparseTensor.fbs lines 26-110; Columnar.html list and large-list layouts, buffer alignment; CDataInterface.html buffer and release rules; IPC body compression; earlier docs read in sota-ingest-query.md § 2.4 and C4]
 retrieved: 2026-12-01
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** A language-independent in-memory layout for columns, shared
 between processes and libraries without copying (C data interface, PyCapsule), and an IPC
@@ -48,6 +51,16 @@ and `&[u32]` targets):
   `graph-semantics.md`'s pairs, strictly increasing lists; symmetry for undirected input.
 - `LargeList<UInt32>` is the natural single-array export of our raw tier (m6-03): it is
   exactly our `(u64 offsets, u32 targets)` up to the sign of the offsets.
+
+**Safe claims and do-not-claim.** Citable: Arrow has no graph or CSR array type;
+a CSR maps to two plain arrays, to `LargeList<UInt32>` (int64 offsets), or to the IPC
+`SparseTensor` CSX, which `SparseTensor.fbs:26` marks experimental. `List` offsets are int32,
+so they cap a list array at 2^31 − 1 entries. Only an uncompressed IPC file maps zero-copy.
+Do not claim: that Arrow "supports CSR" as a stable type, or any speed figure (the spec has
+none).
+
+**Citation leads.** Lance and Vortex (queue, bundle I) for encoded columnar
+layouts; nanoarrow and the PyCapsule interface docs for the import path. No scholarly record.
 
 **Decision proposed.** adopt (as the m6-03 import/export rules above); reject the
 experimental `SparseTensor` CSR (no consumer).

@@ -5,6 +5,7 @@ authors: Mohsen Koohi Esfahani
 year: 2025
 venue: arXiv preprint
 arxiv: 2507.00716
+record: openalex:W4416887889; arxiv:2507.00716 (no published version found)
 fulltext: https://arxiv.org/abs/2507.00716
 local: /home/tux/graphlab/papers/ingest-query/2025-koohiesfahani-paragrapher-accel.pdf sha256:04f7f4d3ccb49154329f4b13d98d73825ab4b46f26f6f287330d7e8ed2822592
 code: https://github.com/MohsenKoohi/WG2CompBin, https://github.com/MohsenKoohi/ParaGrapher (not cloned)
@@ -12,6 +13,8 @@ read: full
 read_parts: [§I–VI, Table I, Figs. 1–4 (captions and text; bar values not extractable)]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [boldi-2004-webgraph, chen-2023-compressgraph, koohiesfahani-2024-paragrapher]
+cited_by: [koohiesfahani-2024-paragrapher]
 ---
 **Problem and contract.** Two fixes for ParaGrapher's slow decode on fast storage:
 PG-Fuse, a FUSE caching file system with 32 MiB blocks, and CompBin, a CSR whose ids use
@@ -39,5 +42,14 @@ about this Java decoder at 128 cores. Twitter-2010 WebGraph 2.5 GiB vs CompBin 5
    koohiesfahani-2024-paragrapher, takeaway 1, for the test).
 2. Large read requests matter on network file systems: our readers should issue ≥ MiB
    reads. Cheap check in `everygraph-io`; no ADR.
+
+**Safe claims and do-not-claim.** Citable, with conditions (2 × EPYC 7702,
+128 cores, shared Lustre): PG-Fuse loads 0.9–7.6× faster than plain ParaGrapher, and binary
+CSR beats WebGraph unless WebGraph saves more than about 50–100 GiB (Fig. 4, §V-D). Do not
+claim: absolute load times (none in the text) or that the crossover holds for other
+decoders, storage or core counts.
+
+**Citation leads.** WG2CompBin and ParaGrapher code (not cloned).
+No published version found.
 
 **Decision proposed.** monitor — no new technique for us; it is supporting evidence.

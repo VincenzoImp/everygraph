@@ -5,6 +5,7 @@ authors: YuAng Chen, Yeh-Ching Chung
 year: 2026
 venue: IPDPS 2026 (pp. 1037–1049; best paper nomination per the first author's home page)
 doi: 10.1109/IPDPS65963.2026.00088
+record: openalex:W7166723191; crossref:10.1109/IPDPS65963.2026.00088
 fulltext: none (IEEE closed; no arXiv; not on the authors' pages)
 local: none
 code: https://github.com/yuang-chen/Rebo-IPDPS26 @ 2103a47194a44ce145ecc3f81e3a627d79641616 (2024-12-23; no licence file: read only); clone /home/tux/graphlab/scratch/competitors/Rebo-IPDPS26
@@ -12,6 +13,8 @@ read: code
 read_parts: [README.md, rebo/reorder.hpp 1–208, rebo/divide.hpp 1–60, app/mix.cpp]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [balaji-2018-reordering, chen-2022-corder]
+cited_by: []
 ---
 **Problem and contract.** SpMV / pull PageRank on power-law graphs on a multicore CPU. An
 order that puts high-degree vertices together, plus cache blocking of the dense sub-matrix
@@ -41,6 +44,15 @@ hub". It is cheap and deterministic, and it fits D14. It is a kernel-layout idea
 PageRank, not a storage order. Where it could go: an m1-09 arm (`hcf`) next to `dbg`, ~40
 lines; test on Friendster and twitter-sym PageRank, where m1-09 saw DBG at 0.54 and BP at
 0.62 of the input time. Blocking belongs to the PageRank kernel (#218), not to the format.
+
+**Safe claims and do-not-claim.** Citable from the code only (a commit 17 months
+before the paper): a hot/cold/frozen order where cold means "in-neighbour of a hot vertex",
+input order kept inside each class, plus column blocking for pull SpMV
+(`reorder.hpp:28–125`). Do not claim: any speed-up, baseline or reorder time; the paper
+was not read and may differ from the code.
+
+**Citation leads.** Syze (TPDS 2023, 10.1109/TPDS.2022.3218885) for the
+blocking; Corder (carded). Full text: IEEE closed; check the authors' pages again in 2027.
 
 **Decision proposed.** monitor: read the paper when an open copy appears; an m1-09 arm only
 if the paper shows gains against the input order on PageRank.

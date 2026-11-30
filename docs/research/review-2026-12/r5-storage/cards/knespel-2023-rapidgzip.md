@@ -6,6 +6,7 @@ year: 2023
 venue: HPDC '23
 doi: 10.1145/3588195.3592992
 arxiv: 2308.08955
+record: openalex:W4385623118; crossref:10.1145/3588195.3592992
 fulltext: https://arxiv.org/abs/2308.08955
 local: /home/tux/graphlab/papers/ingest-query/2023-knespel-rapidgzip.pdf sha256:e2ba8d3f91b5b684e947562f656d38c79e3be810c9b9bc3ff42a8b1589061d45
 code: https://github.com/mxmlnkn/rapidgzip @ 0c895cbe67a44436d785307a6125ef0eb6d2e3e4 (2026-11-08; MIT OR Apache-2.0, files LICENSE-MIT, LICENSE-APACHE)
@@ -13,6 +14,8 @@ read: full
 read_parts: [§1–6, Tables 1–5, Figs. 1–12, README.md § "Scaling Benchmarks" (EPYC 7702, Ryzen 3900X tables)]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [kerbiriou-2019-pugz]
+cited_by: []
 ---
 **Problem and contract.** Parallel decompression of any gzip file (not only BGZF or
 pugz's ASCII 9–126 files), with output in order and identical to sequential gunzip, plus
@@ -59,5 +62,14 @@ two-stage path), not like base64. C++; not usable in the core.
    halving the cost of re-ingest. Low priority: re-ingest from the same `.gz` is rare once
    `.eg` exists.
 4. The pure-Rust port is the actionable item: see rapidgzip-core-2026.
+
+**Safe claims and do-not-claim.** Citable, with conditions (2 × EPYC 7702, data
+in /dev/shm, output to /dev/null): on Silesia at 16 cores rapidgzip decodes 1.86 GB/s
+without an index and 4.25 GB/s with one; pzstd reaches 6.78 GB/s only on multi-frame zstd
+(Table 4). Do not claim: the 8.7 GB/s base64 or 12–24 GB/s README peaks as rates for edge
+lists, results from a real drive, or CRC-verified rates (not in the paper's version).
+
+**Citation leads.** Rust port carded (rapidgzip-core-2026).
+ISA-L igzip (software). Cites kerbiriou-2019-pugz.
 
 **Decision proposed.** experiment — through the pure-Rust port, native builds only.

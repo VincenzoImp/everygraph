@@ -5,6 +5,7 @@ authors: Paolo Boldi, Sebastiano Vigna
 year: 2004
 venue: WWW 2004, pp. 595–602
 doi: 10.1145/988672.988752
+record: openalex:W1994727615; crossref:10.1145/988672.988752
 fulltext: https://vigna.di.unimi.it/ftp/papers/WebGraphI.pdf
 local: /home/tux/graphlab/papers/storage/2004-boldi-webgraph.pdf sha256:919c0ac0313924f112668bc971e303924ce1b5a970120dfc55b67d5a2fced5b4
 code: https://github.com/vigna/webgraph-rs @ e143cbc8f08e7f2e2fa3d604544e159c2bb674f9 (Apache-2.0 OR MIT) — current Rust heir, read for flags only
@@ -12,6 +13,8 @@ read: full
 read_parts: [§1–8, Tables 1–8, Fig. 1–2]
 retrieved: 2026-11-30
 area: r5-storage
+cites: []
+cited_by: [barik-2020-vertexreordering, besta-2018-compressionsurvey, brisaboa-2009-k2trees, carmona-2026-k2treedfs, chen-2023-compressgraph, koohiesfahani-2024-paragrapher, koohiesfahani-2025-pgfuse, li-2025-graphar, mehrotra-2024-graphbenchsok, webgraph-rs-2026, xu-2024-laconic, zhang-2025-frontorder]
 ---
 **Problem and contract.** Lossless in-memory representation of a directed web graph and its
 transpose, with sequential scan and random access to successor lists. Nodes are numbered in
@@ -67,6 +70,17 @@ Bit-granular codes decode one integer at a time, with branches.
   R = 1. If (a)+(b) < 15 % of entries in the orders Everygraph will ship, drop both ideas.
 - Licence: webgraph-rs is Apache-2.0 OR MIT; the format is documented; reimplementation is
   allowed. No C/C++ needed.
+
+**Safe claims and do-not-claim.** Citable, with conditions (Java, one thread,
+2004 Pentium, two URL-ordered web crawls): .uk at W = 7, L_min = 3, ζ_3 is 2.22 bits/link
+at R = ∞ and 3.46 at R = 1 (Table 7); random access at J = 1 costs 1.9× sequential at
+R = 1 and 158× at R = ∞ (Table 8). Do not claim: these sizes for social graphs or for any
+order other than URL order, or that references are cheap for random access.
+
+**Citation leads.** Boldi–Vigna, "Codes for the World Wide Web"
+(Internet Math. 2005) and "The WebGraph framework II" (DCC 2004) for ζ codes; LLP, Zuckerli,
+"WebGraph: the next generation" (queue). Most paper cards of this review cite it (see
+`cited_by`); it is the hub of the local citation graph.
 
 **Decision proposed.** experiment (measurement only, as above). Adopt nothing until the
 coverage numbers exist for social graphs in shipped orders.

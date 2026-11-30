@@ -1,10 +1,12 @@
 ---
 id: li-2025-graphar
-title: "GraphAr: an efficient storage scheme for graph data in data lakes"
+title: "GraphAr: An Efficient Storage Scheme for Graph Data in Data Lakes"
 authors: Xue Li, Weibin Zeng, Zhibin Wang, Diwen Zhu, Jingbo Xu, Wenyuan Yu, Jingren Zhou
-year: 2025
-venue: PVLDB 18 (2025)
+year: 2024
+venue: PVLDB 18(3):530–543 (issue of November 2024; arXiv v4 read)
+doi: 10.14778/3712221.3712223
 arxiv: 2312.09577
+record: openalex:W4409218696; crossref:10.14778/3712221.3712223
 fulltext: https://arxiv.org/abs/2312.09577
 local: /home/tux/graphlab/papers/ingest-query/2025-li-graphar.pdf sha256:3246d5b15873760280835ede546a6983a9b3537234fd38ffd1998cef60365fa8
 code: https://github.com/apache/incubator-graphar @ 66d644764cd315ca81d80e3a2680340b2b2c59d9, 2026-11-26 (Apache-2.0)
@@ -12,6 +14,8 @@ read: partial
 read_parts: [abstract, § 1, § 3 (layout), § 4 (PAC, delta encoding, BMI decoding), § 6 storage efficiency and neighbour retrieval text, Tables 2–3; earlier full read by reader C of sota-ingest-query.md; docs/specification/format.md lines 80-145 and 230-260; rust/Cargo.toml]
 retrieved: 2026-12-01
 area: r5-storage
+cites: [boldi-2004-webgraph]
+cited_by: []
 ---
 **Problem and contract.** Store labelled property graphs in a data lake as Parquet (or
 ORC, CSV) files plus YAML metadata, so that tools that read Parquet can read the graph, and
@@ -64,6 +68,16 @@ the last release is 0.13.0 (2025-08-29); the project is still in the Apache incu
   coarser.
 - An exporter needs YAML and the pure-Rust `parquet` crate, not the C++ binding. Test: write
   lj as GraphAr, read it back with the C++ library's examples (licence Apache-2.0).
+
+**Safe claims and do-not-claim.** Citable, with conditions: the 4452× neighbour-retrieval
+speed-up is against an unsorted table with no offsets; against "plain + offset" it is
+3.05× and against "delta + offset" 1.23× (§6). Delta encoding takes 29.2% of the storage of
+plain + offset on their datasets (§6). Cite the PVLDB version (18(3), 2024); numbers were
+read in arXiv v4. Do not claim: the 4452× as a gain over a sorted CSR, or that GraphAr is
+smaller than `.eg` (our own count says it is not on lj, web-google, roadnet-ca).
+
+**Citation leads.** Apache GraphAr format spec (incubator) and its Rust
+work; "An empirical evaluation of columnar storage formats" (queue, bundle I).
 
 **Decision proposed.** defer (export in m6-05 when a user asks); reject as an execution
 format.

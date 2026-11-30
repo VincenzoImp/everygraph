@@ -6,6 +6,7 @@ year: 2018
 venue: Software: Practice and Experience 48(4)
 doi: 10.1002/spe.2560
 arxiv: 1709.07821
+record: openalex:W2759878005; crossref:10.1002/spe.2560
 fulltext: https://arxiv.org/abs/1709.07821 (v6, 7 Feb 2022)
 local: /home/tux/graphlab/papers/storage/2018-lemire-roaringsoftware.pdf sha256:ee5dcfcbbe5b7f6e20db5a9b122d81a13efb2b257ddd002007891510087e8e95
 code: https://github.com/RoaringBitmap/CRoaring v0.2.33 (C, Apache-2.0; not cloned)
@@ -13,6 +14,8 @@ read: full
 read_parts: [§1–6, Tables 1–13, Fig. 1–9, Alg. 1–3, App. A–C]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [chambi-2016-roaring, lemire-2016-roaring, lemire-2016-simdintersect]
+cited_by: []
 ---
 **Problem and contract.** CRoaring, a C Roaring library with SIMD set operations, benchmarked
 against an uncompressed bitset, a sorted `std::vector`, `std::unordered_set`, BitMagic,
@@ -65,6 +68,15 @@ Ours: the tests are database bitmaps, not graph frontiers.
 - Cheapest falsifiable test: record frontier densities per BFS level on orkut, twitter-sym and
   Friendster (counts only), and the densities of the view masks the API creates. If no
   persistent mask falls below ~1 % density on graphs ≥ 10 M nodes, Roaring has no role.
+
+**Safe claims and do-not-claim.** Citable, with conditions (i7-6700, one thread,
+turbo off, warm): membership costs 2.4–3.7 cycles in a bitset and 17–77 in Roaring
+(Table 6); at 1% density over [0, 10^9) Roaring takes 13.5 bits per value against 100 for a
+bitset (Table 12). Do not claim: multi-threaded results, frontier workloads (not tested),
+or ARM results.
+
+**Citation leads.** Rust `roaring` crate (licence and wasm build to
+check); BitMagic (software).
 
 **Decision proposed.** defer (bitset for visited/dense frontiers, sorted arrays for sparse
 frontiers stay; revisit Roaring only for persistent sparse view masks after the density count).

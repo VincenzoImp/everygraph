@@ -5,6 +5,7 @@ authors: Qian Xu, Juan Yang, Feng Zhang, Zheng Chen, Jiawei Guan, Kang Chen, Ju 
 year: 2024
 venue: PVLDB 17(9), 2212–2226
 doi: 10.14778/3665844.3665852
+record: openalex:W4401352035; crossref:10.14778/3665844.3665852
 fulltext: https://www.vldb.org/pvldb/vol17/p2212-xu.pdf
 local: /home/tux/graphlab/papers/storage/2024-xu-laconic.pdf sha256:791b0abfc31de7ac39757a8e154d8ea760c552dff33f96d557d692e7a1775af4 (text: /home/tux/graphlab/papers/storage/txt/2024-xu-laconic.txt)
 code: https://github.com/xuqianmamba/Laconic @ b38f8bfbfeb54ca2e787fe9a4971a2aa00efa1a7 (MIT); clone at /home/tux/graphlab/scratch/competitors/laconic
@@ -12,6 +13,8 @@ read: full
 read_parts: [§1–7, Tables 1–4, Figs. 1–8 (Fig. 8 read from the page image, p. 2223), README.md, Laconic_parallel/core/compress.h, Laconic_parallel/core/filter.h, Encoding&Apps/bfs_reorder.py, Encoding&Apps/gen_csr.py, benchmarks/ listing]
 retrieved: 2026-12-01
 area: r5-storage
+cites: [boldi-2004-webgraph, brisaboa-2009-k2trees, chen-2023-compressgraph]
+cited_by: []
 ---
 **Problem and contract.** Laconic is a lossless, rule-based ("grammar") compressor for adjacency
 lists. It targets kernels that run on the compressed form with less peak memory and a shorter
@@ -81,6 +84,17 @@ arrays). There is nothing to reuse: the code is MIT but C++/Python and incomplet
 test: one pass over twitter-sym and Friendster .eg lists that counts adjacent pairs with frequency
 ≥ 16 and sums the edges a single round would remove. If that is under 15% of entries, drop the idea
 for social graphs.
+
+**Safe claims and do-not-claim.** Citable, with conditions (i7-12700K or Xeon Gold 6230;
+12 web or host graphs; compression excluded from speed-ups): mean compression ratio 7.29
+against CompressGraph 4.61 and Ligra+ 2.95, over an adjacency list of about 7.6–8 bytes per
+edge (Table 3); rule-stage time on uk-2007-05 190.62 s against CompressGraph 690.43 s
+(Table 4); mean peak memory 1.32× the original graph (§5.2); mean kernel speed-up 2.13×
+against Ligra+ (§5.6). Do not claim: a bounded memory budget, gains against raw CSR,
+results on social graphs, or reproducible kernels (app code missing).
+
+**Citation leads.** TADOC (PVLDB 2018, 10.14778/3236187.3236203);
+CompressGraph citers in the queue.
 
 **Decision proposed.** monitor. The evidence covers web graphs only. The compressed peak memory is
 often above the raw graph. Speed-ups are vs Ligra+ with compression excluded. The kernel code is

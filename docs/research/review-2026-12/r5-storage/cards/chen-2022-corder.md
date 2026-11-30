@@ -4,7 +4,8 @@ title: "Workload Balancing via Graph Reordering on Multicore Systems (TPDS 2022)
 authors: YuAng Chen, Yeh-Ching Chung
 year: 2022
 venue: IEEE TPDS 33(5):1231–1245; PPoPP 2021 poster pp. 472–473
-doi: 10.1109/TPDS.2021.3105323 (poster DOI not found)
+doi: 10.1109/TPDS.2021.3105323 ; 10.1145/3437801.3441606 (PPoPP 2021 poster, found in Crossref 2026-11-30)
+record: openalex:W3194406605; crossref:10.1109/TPDS.2021.3105323; crossref:10.1145/3437801.3441606 (poster)
 fulltext: none (https://www.cs.nthu.edu.tw/~ychung/Journal/2022-IEEE-TPDS.pdf answers 403 to curl and WebFetch on 2026-11-30)
 local: none
 code: https://github.com/yuang-chen/Corder-TPDS-21 @ c8f712d86d89fcb368efae0431c152d791e60ea4 (no licence file: all rights reserved, read only); clone /home/tux/graphlab/scratch/competitors/Corder-TPDS-21
@@ -12,6 +13,8 @@ read: code
 read_parts: [README.md, main.cpp, global.hpp, order.hpp 47–60, 220–330 (Corder, fastCorder)]
 retrieved: 2026-11-30
 area: r5-storage
+cites: [balaji-2018-reordering]
+cited_by: [chen-2026-rebo, zhang-2025-frontorder]
 ---
 **Problem and contract.** A lightweight order for multicore, partition-centric (GPOP) and
 vertex-centric (Ligra) frameworks. It aims at equal "hot" work per cache-sized partition, so
@@ -49,6 +52,16 @@ for a fixed partition size. Our planner's scheduling, not the stored order, is t
 place for hot-work balance (pure Rust, no ordering change, wasm-safe). Cheapest test: add a
 `corder` arm (partition = 256 K vertices) to m1-09 and compare with `dbg` on Friendster
 PageRank and on bits.
+
+**Safe claims and do-not-claim.** Citable from the code only: Corder spreads hot
+vertices (degree above average) evenly over cache-sized partitions and keeps cold vertices
+in input order (`order.hpp:270–330`); the permutation depends on the partition size, a
+machine parameter. Do not claim: the "up to 2.59×, average 1.47×" figures (search snippet
+of the poster, not read), or any per-kernel gain or reorder time.
+
+**Citation leads.** PPoPP 2021 poster, 10.1145/3437801.3441606 (now
+found). Same authors: "An Unequal Caching Strategy for Shared-Memory Graph Analytics" (Syze,
+TPDS 2023, 10.1109/TPDS.2022.3218885). Citers here: chen-2026-rebo, zhang-2025-frontorder.
 
 **Decision proposed.** defer: an m1-09 arm at most; no ADR change. Retry the TPDS PDF from a
 browser by the owner if its per-kernel tables are wanted.

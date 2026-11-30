@@ -452,3 +452,16 @@ NVMe at about 7 GB/s), as labelled arithmetic from the cards; no run was made:
 - `balaji-2018-reordering` was read from a copy on a course page carrying a library
   licence stamp; the coordinator should decide whether to keep that copy (see `missing.md`).
 - The citation-graph pass is § 11.
+
+---
+
+## 11. State of the survey at checkpoint 1
+
+- 37 cards in the new format (record, cites, cited_by, safe claims, citation leads),
+  `references.bib` from Crossref and arXiv records, `queue.md` with the Scope block.
+- The second wave (bundles F–I: codecs, orderings, ingest and ids, containers; about 55
+  works to read in full) is prepared in `/home/tux/graphlab/scratch/r5-storage-work/bundles/`.
+  F is running; G, H and I wait for subagent slots.
+- The citation-graph run (`citegraph/seeds.txt`, 28 seeds, two hops) is still running
+  against OpenAlex rate limits; its output goes to `citegraph/candidates.tsv`.
+- Anti-echo-chamber checks: not yet run; they come after the second wave.

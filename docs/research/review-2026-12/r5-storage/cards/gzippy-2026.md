@@ -4,6 +4,7 @@ title: gzippy — parallel gzip in Rust
 authors: Jack Danger and contributors
 year: 2026
 venue: software (crates.io gzippy 1.0.1, 2026-11-22; Zlib licence)
+record: none (software)
 fulltext: https://github.com/jackdanger/gzippy
 local: none
 code: https://github.com/jackdanger/gzippy (not cloned)
@@ -11,6 +12,8 @@ read: secondary
 read_parts: [crates.io metadata; rapidgzip-rust BENCHMARKING.md § public FASTQ snapshot and PERFORMANCE_AUDIT.md § Closing the remaining ISA-L gap]
 retrieved: 2026-11-30
 area: r5-storage
+cites: []
+cited_by: []
 ---
 **Problem and contract.** Parallel gzip compressor and decompressor in Rust.
 
@@ -25,5 +28,12 @@ one worker, 2,034.5 at 16, 1,342.7 at 44.
 
 **Takeaways for Everygraph.** A second candidate behind the same feature gate; its fast
 path is assembly, so its portable speed is unknown. Re-check in 2027.
+
+**Safe claims and do-not-claim.** Citable only as third-party measurements on one host
+(rapidgzip-rust benchmarks, FASTQ, Xeon E5-2699 v4): 798.1 MiB/s on one worker and 2,034.5
+at 16. Do not claim: portable Rust speed (the fast path is x86-64 assembly) or results on
+edge lists.
+
+**Citation leads.** None scholarly. Re-check the crate in 2027.
 
 **Decision proposed.** monitor.

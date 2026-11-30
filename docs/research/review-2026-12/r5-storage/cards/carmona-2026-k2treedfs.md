@@ -3,8 +3,9 @@ id: carmona-2026-k2treedfs
 title: "Extended Depth-First Representations of k²-trees"
 authors: Gabriel Carmona, Paolo Ferragina, Giovanni Manzini, Francesco Tosoni
 year: 2026
-venue: arXiv (journal extension of a conference paper)
+venue: arXiv preprint; journal extension of Carmona, Manzini, "Depth First Representations of k²-trees", SPIRE 2025, LNCS, pp. 28–44, doi 10.1007/978-3-032-05228-5_4
 arxiv: 2607.28136
+record: openalex:W7171956788; arxiv:2607.28136
 fulltext: https://arxiv.org/abs/2607.28136
 local: /home/tux/graphlab/papers/storage/2026-carmona-k2treedfs.pdf sha256:c50efabde3b77b3ace8f5c9c5237f0d2f160d7098bd445f8714d4ac05e6685b0 (text: /home/tux/graphlab/papers/storage/txt/2026-carmona-k2treedfs.txt)
 code: https://github.com/acubeLab/k2tree (EDF-1, CEDF), https://github.com/Yhatoh/k2tree (BP, CBP), https://github.com/Yhatoh/dfs-kdtree, https://github.com/Yhatoh/rpq-matrix (not cloned; licences not checked)
@@ -12,6 +13,8 @@ read: full
 read_parts: [§1–7, Lemmas 1–7 (statements), Tables 1–8 in full, Tables 9–18 (text and headers), Figs. 1, 6, 7]
 retrieved: 2026-12-01
 area: r5-storage
+cites: [boldi-2004-webgraph, brisaboa-2009-k2trees]
+cited_by: []
 ---
 **Problem and contract.** The paper studies static, lossless k²-trees (k=2) laid out depth-first,
 so that whole-matrix operations scan memory in order. The operations are matrix-vector product
@@ -53,6 +56,18 @@ graphs, and it has no parallel version. Our kernels need per-vertex lists in par
 (3) Pure Rust and wasm are easy, and the build is deterministic. Cheapest falsifiable test: extend
 the test in brisaboa-2009-k2trees with a single-thread EDF-1 SpMV vs a single-thread .eg PageRank
 iteration on twitter-sym, as an exploratory interleaved A/B.
+
+**Safe claims and do-not-claim.** Citable, with conditions (Xeon Gold 6132,
+one thread, mean of 100 runs, LAW web graphs): on UK-2005, EDF-1 is 2.02 bits per nonzero
+and does SpMV in 8.54 s against 23.93 s for the level-wise k²-tree (Tables 3 and 6), about
+9 ns per edge by our arithmetic. Do not claim: that it is competitive with CSR (no CSR
+baseline), any construction time, any neighbour-query time, or any result for social
+graphs or for parallel code.
+
+**Citation leads.** Conference version: Carmona, Manzini, SPIRE 2025
+(10.1007/978-3-032-05228-5_4). Tosoni et al., "Toward Greener Matrix Operations by Lossless
+Compressed Formats", IEEE Access 2025 (10.1109/ACCESS.2025.3555119). Fariña et al. DFUDS
+k²-tree and Arroyuelo et al. (queue). Code: github.com/acubeLab/k2tree.
 
 **Decision proposed.** monitor. It is the best k²-tree scan result so far, but it has no CSR
 baseline, no build cost, no social graphs and no parallelism.
