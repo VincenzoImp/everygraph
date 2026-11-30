@@ -181,7 +181,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
 /* preview options: deliberately marked as a tool that is NOT part of the product (dashed outline) */
 #optbtn { left: var(--space-3); bottom: var(--space-3); height: var(--control-md); padding: 0 var(--space-2); border: var(--border) dashed var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-2); display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 #optbtn:hover { color: var(--ink); }
-#optpop { left: var(--space-3); bottom: calc(var(--control-md) + var(--space-5)); width: 404px; background: var(--surface); border: var(--border) dashed var(--line-strong); border-radius: var(--radius-md); padding: var(--space-4); box-shadow: var(--shadow-pop); display: none; z-index: 20; }
+#optpop { left: var(--space-3); bottom: calc(var(--control-md) + var(--space-5)); width: 404px; background: var(--surface); border: var(--border) dashed var(--line-strong); border-radius: var(--radius-md); padding: var(--space-4); box-shadow: var(--shadow-pop); display: none; z-index: 20; max-height: calc(100% - var(--control-md) - var(--space-5) - var(--space-3)); overflow-y: auto; }
 #optpop h4 { font-size: var(--text-md); line-height: var(--lh-md); font-weight: var(--weight-semibold); display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-1); }
 #optpop p { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-xs); line-height: var(--lh-xs); overflow-wrap: anywhere; }
 #optpop p.url { margin: var(--space-3) 0 0; }
@@ -191,6 +191,10 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
 .seg button { flex: 1; border: var(--border) solid transparent; background: none; border-radius: var(--radius-xs); height: calc(var(--control-sm) - var(--space-1)); padding: 0 var(--space-1); color: var(--ink-2); font-size: var(--text-sm); white-space: nowrap; }
 .seg button:hover { color: var(--ink); }
 .seg button.on { background: var(--surface); color: var(--accent-ink); font-weight: var(--weight-medium); border-color: var(--accent); }
+#optpop .optsub { margin-top: var(--space-3); padding-top: var(--space-3); border-top: var(--border) dashed var(--line-strong); }
+#optpop .optsub h5 { margin: 0 0 var(--space-1); font-size: var(--text-sm); line-height: var(--lh-sm); font-weight: var(--weight-semibold); color: var(--ink); }
+#optpop .optsub > p { margin-bottom: var(--space-2); }
+#optpop .optnote { margin: -2px 0 var(--space-2) 104px; color: var(--muted); font-size: var(--text-xs); line-height: var(--lh-xs); }
 #optpop .jump { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-3); padding-top: var(--space-3); border-top: var(--border) solid var(--line); font-size: var(--text-xs); }
 
 /* ---------- right panel ---------- */
@@ -204,6 +208,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
 .kg.aggregate, .kg.more { border-width: var(--border); background: repeating-linear-gradient(135deg, transparent 0 2px, color-mix(in srgb, var(--kc, var(--ink-2)) 60%, transparent) 2px 3px); }
 .kg.more { border-style: dashed; }
 .kg.address { width: 10px; height: 10px; border: 0; background: var(--kc, var(--ink-2)); margin: 0 2px; }
+.kg.weak { border-style: dotted; border-width: var(--border-strong); background: none; }
 .p-head h2 { font-size: var(--text-xl); line-height: var(--lh-xl); font-weight: var(--weight-semibold); padding-right: var(--space-6); overflow-wrap: anywhere; }
 #app[data-density=compact] .p-head h2 { font-size: var(--text-lg); line-height: var(--lh-lg); }
 .p-path { margin-top: var(--space-1); color: var(--muted); font-size: var(--fs-s); line-height: var(--lh-s); }
@@ -216,6 +221,17 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
 .p-note.flat { margin: 0 0 var(--space-3); }
 .p-note b { color: var(--ink); font-weight: var(--weight-semibold); }
 .p-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); flex-wrap: wrap; }
+/* proposed by the review of 2026-12: the selection said in words, as clauses (Preview options, "Selection") */
+.p-clause { margin-top: var(--space-2); color: var(--ink-2); font-size: var(--fs-s); line-height: var(--lh-s); }
+.p-clause b { color: var(--ink); font-weight: var(--weight-medium); }
+.p-clause kbd { font-size: var(--text-xs); }
+.clauses { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.clauses .tag { display: inline-flex; align-items: center; gap: 6px; padding-right: 2px; white-space: nowrap; }
+.clauses .tag .sw { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); }
+.clauses .tag button { flex: none; border: 0; background: none; color: var(--muted); width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border-radius: var(--radius-xs); }
+.clauses .tag button:hover { color: var(--ink); background: var(--surface); }
+.clauses .tag button .ico { width: 12px; height: 12px; }
+.codeblk { margin-top: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .p-actions .btn { font-size: var(--fs-s); padding: 0 var(--space-2); gap: 6px; }
 .p-body { flex: 1 1 0; overflow: auto; min-height: 0; scrollbar-width: thin; }
 .sec { padding: var(--space-3) var(--pad) var(--pad); border-bottom: var(--border) solid var(--line); }
@@ -483,6 +499,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; text-align: cent
   <div id="modal"></div>
   <section id="intro"></section>
 </div>
+<script src="viewer-assets/region-family.js"></script>
 <script>
 "use strict";
 /* =====================================================================
@@ -915,10 +932,15 @@ const REGION = (function () {
   K.slice().sort((a, b) => b.n - a.n).forEach((c, r) => { c.rank = r; });
   return { adj: adj.map(a => Array.from(a)), edges, colours: col, used, conflicts, hues: 9 };
 })();
+/* Proposed by the review of 2026-12 (Preview options): a hue family per top-level region, and weak splits marked on
+   the map. The invented weak splits are those of the three unlabelled clusters. */
+RegionFamily.assignHues(root.kids, REGION.adj);
+root.kids.forEach(c => { c.weakSplit = /^Unlabelled cluster/.test(c.name); });
+const weakChild = n => state.weak === 'marked' && !!n.parent && !!n.parent.weakSplit && n.kind !== 'address' && n.kind !== 'more';
 /* =====================================================================
    PART 2 — state, view and map rendering (Canvas 2D)
    ===================================================================== */
-const DEF = { screen: 'map', theme: 'dark', style: 'bubbles', edges: 'none', density: 'comfortable', labels: 'counts', color: 'region', regions: 'reuse',
+const DEF = { screen: 'map', theme: 'dark', style: 'bubbles', edges: 'none', density: 'comfortable', labels: 'counts', color: 'region', regions: 'reuse', weak: 'same', selm: 'one', outline: '1.5', also: '',
   select: '', links: '0', more: '0', q: '', path: '', avoid: '0', time: '0', win: '1-12', share: '0', about: '0', options: '0', menu: '0', p: '', at: '', zf: '', v: '', aka: '' };
 const state = Object.assign({}, DEF);
 const on = k => state[k] === '1';
@@ -941,7 +963,8 @@ const F = (w, s) => w + ' ' + s + 'px ' + FONT;        // Inter: everything read
 const M = (w, s) => w + ' ' + s + 'px ' + MONO;        // JetBrains Mono: every number, address and identifier
 const TX = { xs: parseFloat(cssVar('--text-xs')) || 12, sm: parseFloat(cssVar('--text-sm')) || 13, md: parseFloat(cssVar('--text-md')) || 14, lg: parseFloat(cssVar('--text-lg')) || 16, xl: parseFloat(cssVar('--text-xl')) || 20 };
 const WT = { r: +cssVar('--weight-regular') || 400, m: +cssVar('--weight-medium') || 500, s: +cssVar('--weight-semibold') || 600 };
-const LW = parseFloat(cssVar('--border-strong')) || 1.5;      // region outlines and the selection rings
+const LW0 = parseFloat(cssVar('--border-strong')) || 1.5;     // region outlines and the selection rings
+let LW = LW0;
 const RAD = parseFloat(cssVar('--radius-sm')) || 3, DUR_BASE = parseFloat(cssVar('--dur-base')) || 190, DUR_SLOW = parseFloat(cssVar('--dur-slow')) || 320;
 const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
 /* Which of the five colours goes to which group of regions: of the 120 possible assignments of one proper colouring, take the one
@@ -968,7 +991,9 @@ function rgb(hex) { return _rgb[hex] || (_rgb[hex] = [parseInt(hex.slice(1, 3), 
 const rgba = (hex, a) => { const c = rgb(hex); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; };
 const _mix = {};
 function mix(a, b, t) { const key = a + b + t.toFixed(3); if (_mix[key]) return _mix[key]; const x = rgb(a), y = rgb(b); return _mix[key] = 'rgb(' + Math.round(x[0] + (y[0] - x[0]) * t) + ',' + Math.round(x[1] + (y[1] - x[1]) * t) + ',' + Math.round(x[2] + (y[2] - x[2]) * t) + ')'; }
-function regionColor(n) { const t = n.top; return !t ? TH.ink3 : state.regions === 'hue' ? TH.D[Math.min(REGION.hues, t.rank)] : TH.D[t.rc]; }
+const _fam = {};
+function famColor(n) { const m = n.kind === 'address' || n.kind === 'more' ? n.parent : n, k = TH.bg + m.id; return _fam[k] || (_fam[k] = RegionFamily.colour(m, TH.bg)); }
+function regionColor(n) { const t = n.top; return !t ? TH.ink3 : state.regions === 'hue' ? TH.D[Math.min(REGION.hues, t.rank)] : state.regions === 'family' ? famColor(n) : TH.D[t.rc]; }
 function baseColor(n) {
   if (state.color === 'label') return TH.cats[n.cat];
   if (state.color === 'pagerank') return TH.seq[Math.min(4, Math.floor(n.u * 5))];
@@ -1095,12 +1120,12 @@ const containsW = (n, x, y) => CELLS && n.poly ? inPoly(n.poly, x, y) : Math.hyp
 const anc = n => [sx(gx(n)), sy(gy(n))];
 
 function draw() {
-  TH = readTheme(state.theme); CELLS = state.style === 'cells'; SHOWCOUNT = state.labels === 'counts'; COMPACT = state.density === 'compact'; T_EXP = CELLS ? T_EXP_C : T_EXP_B;
+  TH = readTheme(state.theme); LW = state.outline === '2' ? 2 : LW0; CELLS = state.style === 'cells'; SHOWCOUNT = state.labels === 'counts'; COMPACT = state.density === 'compact'; T_EXP = CELLS ? T_EXP_C : T_EXP_B;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   ctx.fillStyle = TH.bg; ctx.fillRect(0, 0, W, H);
   const now = performance.now(); dtDraw = Math.min(40, Math.max(8, now - lastDraw)); lastDraw = now; frameNo++; lodBusy = false;
   items.length = 0; dots.length = 0; labels.length = 0; chips.length = 0;
-  stat.byDepth = []; stat.small = 0; stat.addr = 0; stat.maxDot = 0; stat.linkDrawn = 0; stat.linkTotal = 0; stat.linkN = 0;
+  stat.byDepth = []; stat.small = 0; stat.addr = 0; stat.weak = 0; stat.maxDot = 0; stat.linkDrawn = 0; stat.linkTotal = 0; stat.linkN = 0;
   if (CELLS) ensureCells(root);
   items.push({ n: root, a: 1, e: 1, s: gr(root) * view.k, px: sx(0), py: sy(0) });
   for (const c of root.kids) visit(c, 1);
@@ -1116,7 +1141,7 @@ function draw() {
   if (hoverNode && hoverNode !== sel) outline(hoverNode, rgba(TH.ink, .55), 1, 0);
   const hn = hlId ? nodeById(hlId) : null; if (hn && hn !== sel && hn !== root && !pathData) outline(hn, rgba(TH.ink, .9), 1.5, 1);
   if (sel && on('links') && !pathData) drawSelLinks(sel);
-  if (sel && sel !== root && !pathData) ring(sel);
+  if (sel && sel !== root && !pathData) { ring(sel); for (const m of alsoNodes()) ring(m); }
   if (pathData) drawPath();
   collectLabels(); placeLabels(); drawLabels(); drawChips();
   // which level is on screen, and where are we
@@ -1139,6 +1164,7 @@ function drawCells() {
     const n = it.n; if (!n.poly) { if (it.e < .99) { ctx.globalAlpha = it.a; ctx.beginPath(); ctx.arc(it.px, it.py, it.s, 0, TAU); ctx.fillStyle = cellFill(n); ctx.fill(); } continue; }
     ctx.globalAlpha = it.a; polyPath(n.poly);
     if (n.kind === 'subdivision') { ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.strokeStyle = rgba(TH.ink, .55); }
+    else if (weakChild(n)) { if (it.a > .3) stat.weak++; ctx.setLineDash([1, 4]); ctx.lineWidth = 1.6; ctx.strokeStyle = TH.bg; }          // a weak split: the border between its parts breaks up
     else { const rel = n.depth - stat.focus.depth; ctx.setLineDash([]); ctx.lineWidth = rel <= 0 ? 3.6 : rel === 1 ? (n.depth === 1 ? 3 : 2.4) : rel === 2 ? 1.1 : .6; ctx.strokeStyle = TH.bg; }
     ctx.stroke();
   }
@@ -1151,8 +1177,9 @@ function drawBubbles() {
     ctx.globalAlpha = it.a; ctx.beginPath(); ctx.arc(it.px, it.py, it.s, 0, TAU);
     if (al > 0) { ctx.fillStyle = rgba(c, al); ctx.fill(); }
     if (agg && it.e < .5) { ctx.fillStyle = mode === 'region' ? hatch(c, .6) : hatch(inkOn(fillUnder(n, it.e)), .32); ctx.fill(); }   // many small communities shown as one: hatched
-    ctx.setLineDash(n.kind === 'subdivision' ? [4, 3] : []);                                                                    // a subdivision made for readability: dashed
-    ctx.lineWidth = agg || it.s < 9 ? 1 : LW; ctx.strokeStyle = mode === 'pagerank' ? mix(c, TH.ink, .3) : c; ctx.stroke();    // a found community: solid
+    const weak = weakChild(n); if (weak && it.a > .3) stat.weak++;
+    ctx.setLineDash(n.kind === 'subdivision' ? [4, 3] : weak ? [.5, 3.5] : []);                                                 // a subdivision made for readability: dashed; a weak split: dotted
+    ctx.lineWidth = weak ? Math.max(1.5, LW) : agg || it.s < 9 ? 1 : LW; ctx.strokeStyle = mode === 'pagerank' ? mix(c, TH.ink, .3) : c; ctx.stroke();    // a found community: solid
   }
   ctx.setLineDash([]); ctx.globalAlpha = 1;
 }
@@ -1179,7 +1206,7 @@ let LIT = null;
 function litSet(sel) {
   if (pathData) return new Set(pathData.nodes);
   if (!sel || sel === root) return null;
-  const s = new Set([sel]); if (on('links')) { const L = linksOf(sel), cnt = Math.min(L.length, 20 + (+state.more || 0)); for (let q = 0; q < cnt; q++) if (!L[q].elsewhere) s.add(L[q].t); }
+  const s = new Set([sel]); const more = alsoNodes(); if (more.length) { more.forEach(m => s.add(m)); return s; } if (on('links')) { const L = linksOf(sel), cnt = Math.min(L.length, 20 + (+state.more || 0)); for (let q = 0; q < cnt; q++) if (!L[q].elsewhere) s.add(L[q].t); }
   return s;
 }
 function dimCol(css) { const a = css[0] === '#' ? rgb(css) : css.match(/\d+/g).map(Number), b = rgb(TH.bg); return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * .4)).join(',') + ')'; }
@@ -1465,6 +1492,15 @@ function positionFromState() {
   if (!v) v = fitView(root, +state.zf || 1);
   const b = booted; booted = false; flyTo(v, true); booted = b;
 }
+/* the other clauses of a selection made with Shift+click (proposed by the review of 2026-12) */
+function alsoNodes() { return state.selm === 'clauses' && state.also ? state.also.split(',').map(nodeById).filter(n => n && n !== root) : []; }
+function toggleClause(n) {
+  if (n === root) return; const ids = state.also ? state.also.split(',') : [];
+  if (!state.select) { set({ select: n.id, also: '', links: '0', more: '0', about: '0', path: '' }); return; }
+  if (n.id === state.select) { if (ids.length) set({ select: ids[0], also: ids.slice(1).join(','), links: '0' }); else set({ select: '', also: '', links: '0' }); return; }
+  const i = ids.indexOf(n.id); if (i >= 0) ids.splice(i, 1); else ids.push(n.id);
+  set({ also: ids.join(','), links: '0', more: '0', about: '0', path: '' });
+}
 function selNode() { if (state.select === '') return null; if (selNode.id !== state.select) { selNode.id = state.select; selNode.n = nodeById(state.select); } return selNode.n; }
 const picking = () => state.path !== '' && /~$/.test(state.path);
 function pathView() {
@@ -1475,7 +1511,9 @@ function pathView() {
 
 function sync() {
   if (state.theme !== 'light' && state.theme !== 'dark') state.theme = 'dark';
-  if (state.regions !== 'hue') state.regions = 'reuse';
+  if (state.regions !== 'hue' && state.regions !== 'family') state.regions = 'reuse';
+  if (state.weak !== 'marked') state.weak = 'same'; if (state.outline !== '2') state.outline = '1.5';
+  if (state.selm !== 'clauses') { state.selm = 'one'; state.also = ''; }
   document.documentElement.dataset.theme = app.dataset.theme = state.theme; app.dataset.density = state.density; TH = readTheme(state.theme); CELLS = CELLS_();
   const w = state.win.split('-').map(Number); WIN = on('time') && w.length === 2 && w[0] >= 1 && w[1] <= 12 && w[0] <= w[1] ? [w[0] - 1, w[1] - 1] : [0, 11];
   for (const k in ALIAS) delete ALIAS[k]; if (state.aka) { const i = state.aka.indexOf(':'); if (i > 0 && /^[0-9a-f]{1,40}$/.test(state.aka.slice(i + 1))) ALIAS[state.aka.slice(0, i)] = state.aka.slice(i + 1); }
@@ -1519,7 +1557,8 @@ function updateTop() {
   $('#timebtn').classList.toggle('on', on('time')); $('#aboutbtn').classList.toggle('on', on('about')); $('#colorbtn').classList.toggle('on', on('menu'));
   $('#themebtn').innerHTML = ico(state.theme === 'dark' ? 'sun' : 'moon');
   const m = $('#colormenu'); m.style.display = on('menu') ? 'block' : 'none';
-  if (on('menu')) m.innerHTML = '<h4>Colour by</h4>' + Object.keys(COLORS).map(k => '<button class="mi' + (state.color === k ? ' on' : '') + '" data-act="color" data-v="' + k + '"><span class="r"></span><span><span class="t">' + COLORS[k][0] + '</span><br><span class="d">' + COLORS[k][1] + '</span></span></button>').join('');
+  const cd = k => k === 'region' && state.regions === 'family' ? 'Shows which top-level region it is in' : COLORS[k][1];
+  if (on('menu')) m.innerHTML = '<h4>Colour by</h4>' + Object.keys(COLORS).map(k => '<button class="mi' + (state.color === k ? ' on' : '') + '" data-act="color" data-v="' + k + '"><span class="r"></span><span><span class="t">' + COLORS[k][0] + '</span><br><span class="d">' + cd(k) + '</span></span></button>').join('');
   const q = $('#q'); if (document.activeElement !== q && q.value !== state.q) q.value = state.q;
   monoize($('#gcount'));
 }
@@ -1549,7 +1588,7 @@ function pickResult(i) {
   const r = resFlat[i]; if (!r) return; const q = $('#q'); q.value = ''; q.blur();
   const patch = { q: '' }; if (r.alias) patch.aka = r.n.id + ':' + r.alias;
   if (picking()) { set(Object.assign(patch, { path: state.path + r.n.id })); if (pathData) flyTo(pathView()); return; }
-  set(Object.assign(patch, { select: r.n.id, links: '0', more: '0', about: '0', path: '' })); flyTo(contextView(r.n));
+  set(Object.assign(patch, { select: r.n.id, also: '', links: '0', more: '0', about: '0', path: '' })); flyTo(contextView(r.n));
 }
 
 /* ---------- breadcrumb, level, caption (refreshed after every frame, only when they change) ---------- */
@@ -1566,8 +1605,9 @@ function captionText() {
   else parts.push('<b>' + fmt(stat.linkN) + '</b> ' + (state.edges === 'bundled' ? 'links drawn, bundled' : 'strongest links drawn') + ' (<b>' + pct(stat.linkDrawn, stat.linkTotal, 0) + '</b> of the transfers between them)');
   if (!winFull()) parts.push('numbers are for <b>' + winLabel() + '</b>');
   parts.push(lv >= 7 ? 'dot size = activity' : CELLS ? 'area ≈ addresses' : 'area = addresses');
-  parts.push(state.color === 'label' ? 'colour = most common label' : state.color === 'pagerank' ? 'colour = PageRank class' : state.regions === 'hue' ? REGION.hues + ' hues for the ' + REGION.hues + ' largest regions, the other ' + (root.kids.length - REGION.hues) + ' share a neutral' : 'colour separates neighbours');
-  parts.push('position groups related communities — <b>distance is not a measurement</b>');
+  parts.push(state.color === 'label' ? 'colour = most common label' : state.color === 'pagerank' ? 'colour = PageRank class' : state.regions === 'hue' ? REGION.hues + ' hues for the ' + REGION.hues + ' largest regions, the other ' + (root.kids.length - REGION.hues) + ' share a neutral' : state.regions === 'family' ? 'colour = top-level region, lighter or darker with depth' : 'colour separates neighbours');
+  if (stat.weak) parts.push('dotted = a weak split, barely better than chance');
+  parts.push((lv >= 7 ? 'inside a community, addresses that exchange more tend to sit closer' : lv >= 3 ? 'inside a region, sub-regions that exchange more tend to sit closer' : 'between top-level regions position means nothing; inside one, sub-regions that exchange more tend to sit closer') + ' — <b>distance is not a measurement</b>');
   return parts;
 }
 function afterDraw() {
@@ -1601,12 +1641,20 @@ function renderLegend() {
 }
 
 /* ---------- preview options (a tool of this preview, not of the product): only the choices that are still open ---------- */
-const OPTS = [['style', 'Map style', [['bubbles', 'Bubbles'], ['cells', 'Cells']]], ['theme', 'Theme', [['dark', 'Dark'], ['light', 'Light']]], ['regions', 'Region colours', [['reuse', 'Few, reused'], ['hue', 'One per region']]], ['edges', 'Links', [['none', 'On selection'], ['strong', 'Strongest'], ['bundled', 'Bundled']]], ['density', 'Density', [['comfortable', 'Comfortable'], ['compact', 'Compact']]]];
+const OPTS = [['style', 'Map style', [['bubbles', 'Bubbles'], ['cells', 'Cells']]], ['theme', 'Theme', [['dark', 'Dark'], ['light', 'Light']]], ['edges', 'Links', [['none', 'On selection'], ['strong', 'Strongest'], ['bundled', 'Bundled']]], ['density', 'Density', [['comfortable', 'Comfortable'], ['compact', 'Compact']]]];
+/* changes proposed by the review of 2026-12, each beside the approved choice (★) until the owner decides */
+const OPTS_REVIEW = [
+  ['regions', 'Region colours', [['reuse', '★ Reused'], ['hue', 'One each'], ['family', 'Family']], 'Family: a hue per top-level region, so one colour means one region (REPORT § 10, item 5).'],
+  ['weak', 'Weak splits', [['same', '★ Like others'], ['marked', 'Marked']], 'Marked: a weak split is dotted and named in the caption (r10 M5).'],
+  ['selm', 'Selection', [['one', '★ One thing'], ['clauses', 'Clauses']], 'Clauses: Shift+click adds; the panel says it in words and as code (r4 § 3).'],
+  ['outline', 'Outlines', [['1.5', '★ 1.5 px'], ['2', '2 px']], '2 px: for readers who use a magnifier (r10 A3).']];
+const optRow = o => '<div class="optrow"><span>' + o[1] + '</span><div class="seg">' + o[2].map(v => '<button data-act="opt" data-k="' + o[0] + '" data-v="' + v[0] + '"' + (state[o[0]] === v[0] ? ' class="on"' : '') + '>' + v[1] + '</button>').join('') + '</div></div>';
 function renderOptions() {
   const el = $('#optpop'); el.style.display = on('options') && state.screen === 'map' ? 'block' : 'none'; $('#optbtn').style.display = state.screen === 'map' ? '' : 'none'; if (!on('options')) return;
   el.innerHTML = '<h4>Preview options <span class="tag dashed">Preview tool</span></h4><p>Not part of the product. These are the choices that are still open; each one is also in the URL.</p>' +
-    OPTS.map(o => '<div class="optrow"><span>' + o[1] + '</span><div class="seg">' + o[2].map(v => '<button data-act="opt" data-k="' + o[0] + '" data-v="' + v[0] + '"' + (state[o[0]] === v[0] ? ' class="on"' : '') + '>' + v[1] + '</button>').join('') + '</div></div>').join('') +
-    '<p class="url">In the URL: <span class="mono">#style=cells&amp;theme=light&amp;regions=hue&amp;edges=strong&amp;density=compact</span></p><div class="jump"><span class="muted">Other screens:</span><a href="#screen=open">First open</a><a href="#screen=preflight">Preflight</a><a href="#screen=progress">Progress</a><a href="#">Map</a></div>';
+    OPTS.map(optRow).join('') +
+    '<div class="optsub"><h5>Proposed by the review of 2026-12</h5><p>★ is the approved choice; the owner decides.</p>' + OPTS_REVIEW.map(o => optRow(o) + '<p class="optnote">' + o[3] + '</p>').join('') + '</div>' +
+    '<p class="url">In the URL: <span class="mono">#style=cells&amp;theme=light&amp;regions=family&amp;weak=marked&amp;selm=clauses</span></p><div class="jump"><span class="muted">Other screens:</span><a href="#screen=open">First open</a><a href="#screen=preflight">Preflight</a><a href="#screen=progress">Progress</a><a href="#">Map</a></div>';
 }
 
 /* ---------- right panel ---------- */
@@ -1619,6 +1667,9 @@ function selHTML(n) {
   const isA = n.kind === 'address', more = n.kind === 'more', L = linksOf(n), cut = L.reduce((s, e) => s + e.w, 0), tot = WS(root.intv), inside = isA ? 0 : WS(n.intv), wl = winFull() ? '' : ' <span class="muted">· ' + winLabel() + '</span>';
   let out = 0; for (const l of L) out += Math.round(l.w * outFrac(n, l.t));
   let h = '<div class="p-head" style="--kc:' + baseColor(n) + '"><div class="p-kind"><span class="kg ' + n.kind + '"></span><span>' + kindText(n) + '</span></div><h2' + (isA ? ' class="mono"' : '') + '>' + esc(title(n)) + '</h2><div class="p-path">' + pathLinks(n) + '</div><button class="p-x" data-act="clear" title="Close (Esc)">' + ico('x') + '</button>';
+  if (state.selm === 'clauses') h += '<div class="p-clause">Selected: <b>this ' + (isA ? 'address' : 'region') + '</b>, by a click. A new click replaces it; <kbd>Shift</kbd>+click adds another.</div>';
+  if (state.weak === 'marked' && n.weakSplit) h += '<div class="p-note"><b>Its split is weak.</b> The sub-regions inside are only a little more tightly knit than in a random graph with the same degrees. Read them as one group.</div>';
+  else if (weakChild(n)) h += '<div class="p-note"><b>Part of a weak split.</b> “' + esc(shortTitle(n.parent)) + '” divides into these parts only a little better than chance. Read them as one group.</div>';
   if (n.kind === 'subdivision') h += '<div class="p-note"><b>This is not a community.</b> “' + esc(n.parent.name) + '” is too large and too evenly connected to split further, so it is cut into ' + n.parent.kids.length + ' parts of similar size only so that it can be drawn. Do not read meaning into the parts.</div>';
   if (n.rest) h += '<div class="p-note"><b>' + fmt(n.M) + ' small communities that are not drawn one by one.</b> The ' + (n.parent.kids.length - 1) + ' largest of this group are drawn next to it. The others are counted here and can be reached by search or from the member table.</div>';
   else if (n.kind === 'aggregate') h += '<div class="p-note"><b>A drawing aid, not one community.</b> ' + fmt(n.M) + ' separate small communities are shown as one area so that the map stays readable. Zoom in to see them one by one.</div>';
@@ -1655,6 +1706,28 @@ function selHTML(n) {
   h += '</div></div>';
   return h;
 }
+/* a selection of several clauses (proposed by the review of 2026-12): the union, said in words, and as code */
+function topOf(list) { return list.filter(n => !list.some(m => m !== n && isAncestor(m, n))); }
+function isAncestor(a, n) { for (let p = n.parent; p; p = p.parent) if (p === a) return true; return false; }
+function clauseName(n) { return n.kind === 'address' ? shortAddr(n) : shortTitle(n); }
+function selCode() {
+  const L = topOf([selNode()].concat(alsoNodes()));
+  return 'm = g.map()\nsel = m.select(' + L.map(n => '"' + (n.kind === 'address' ? '0x' + addrOf(n) : n.id) + '"').join(', ') + ')\nsel.nodes()';
+}
+function multiHTML(list) {
+  const L = topOf(list), nested = list.length - L.length, total = L.reduce((s, n) => s + (n.kind === 'address' ? 1 : n.n), 0), max = Math.max.apply(null, L.map(n => n.kind === 'address' ? 1 : n.n));
+  const noun = list.every(n => n.kind === 'address') ? 'addresses' : list.some(n => n.kind === 'address') ? 'things' : 'regions';
+  const words = L.map(n => '“' + esc(clauseName(n)) + '”'), said = words.length > 1 ? words.slice(0, -1).join(', ') + ' or ' + words[words.length - 1] : words[0];
+  let h = '<div class="p-head"><div class="p-kind"><span class="kg community"></span><span>Selection · ' + list.length + ' clauses, joined by “or”</span></div><h2>' + list.length + ' ' + noun + '</h2>' +
+    '<div class="p-clause">Every address in ' + said + '.' + (nested ? ' ' + nested + ' of the clauses ' + (nested > 1 ? 'are' : 'is') + ' inside another and add' + (nested > 1 ? '' : 's') + ' nothing.' : '') + ' A click replaces the selection; <kbd>Shift</kbd>+click adds or removes one.</div>' +
+    '<div class="clauses">' + list.map(n => '<span class="tag"><span class="sw" style="background:' + baseColor(n) + '"></span>' + esc(clauseName(n)) + '<button data-act="unsel" data-id="' + n.id + '" title="Remove from the selection">' + ico('x') + '</button></span>').join('') + '</div>' +
+    '<button class="p-x" data-act="clear" title="Clear the selection (Esc)">' + ico('x') + '</button>' +
+    '<div class="p-actions"><button class="btn" data-act="copycode">' + ico('copy') + 'Copy as code</button><button class="btn" data-act="mock" data-msg="would save the members of the selection as CSV">' + ico('export') + 'Members as CSV</button></div></div>';
+  h += '<div class="p-body"><div class="sec"><h3>Size<span>exact counts</span></h3>' + statRow('Addresses', fmt(total), pct(total, GRAPH.n) + ' of all addresses', total / GRAPH.n) + '</div>';
+  h += '<div class="sec"><h3>In the selection<span>by addresses</span></h3><div class="rows">' + L.map((n, i) => row(i + 1, n, n.kind === 'address' ? 1 : n.n, max)).join('') + '</div></div>';
+  h += '<div class="sec"><h3>As code<span>Python</span></h3><div class="codeblk">' + esc(selCode()) + '</div><div class="shown"><span>The URL keeps the same clauses.</span><a data-act="copycode">Copy</a></div></div></div>';
+  return h;
+}
 function pathHTML() {
   const p = state.path.split('~'), A = p[0] ? nodeById(p[0]) : null, B = p[1] ? nodeById(p[1]) : null;
   const slot = (n, ph) => n ? '<div class="slot"><span class="mono">' + esc(n.kind === 'address' ? shortAddr(n) : shortTitle(n)) + '</span><small>' + esc(n.kind === 'address' ? ctxOf(n).replace(/^in /, '') : 'its most active address') + '</small></div>' : '<div class="slot empty">' + ph + '</div>';
@@ -1677,8 +1750,10 @@ function aboutHTML() {
   const kc = '';
   return '<div class="p-head"><div class="p-kind">' + ico('info') + 'About this map</div><h2>What you are looking at</h2><div class="p-path"><span class="mono">' + GRAPH.file + '</span> · built 24 Nov 2026</div><button class="p-x" data-act="clear" title="Close (Esc)">' + ico('x') + '</button></div><div class="p-body about">' +
     '<div class="sec"><h3>How it was made</h3><p><b>1. Communities.</b> Addresses that transfer mostly among themselves were grouped by the Leiden method (resolution 1.0, fixed seed 42, same result on every run), then groups of groups, six levels deep. Modularity at the top level: <b>0.71</b>.</p><p><b>2. Placement.</b> Each group is put close to the groups it exchanges most with, inside its parent. ' + (CELLS ? 'Cells are then drawn around those positions so that they fill the parent.' : 'Circles are packed without overlap.') + '</p><p class="last"><b>3. Names.</b> A group is named after the most common label among its addresses, when there is one. Unnamed groups get a number.</p></div>' +
-    '<div class="sec"><h3>How to read it</h3><ul><li class="yes"><b>Nesting</b> is real: a region contains exactly the addresses of its sub-regions. Counts always add up.</li><li class="yes"><b>' + (CELLS ? 'Cell area' : 'Circle area') + '</b> ' + (CELLS ? 'follows the number of addresses, roughly — read the number, not the area.' : 'is proportional to the number of addresses, within one parent.') + '</li><li class="yes"><b>Neighbours</b> inside one parent tend to be related.</li><li class="no"><b>Distance is not a measurement.</b> Twice as far does not mean half as related; at the top level almost every region is linked to every other.</li><li class="no"><b>No line does not mean no link.</b> Only some links are drawn; the caption always says how many.</li><li class="no"><b>' + (CELLS ? 'A shared border' : 'Empty space') + '</b> means nothing by itself.</li></ul></div>' +
-    '<div class="sec"><h3>Three kinds of area</h3><div class="key"><span class="kg community" ' + kc + '></span><span><b>Found community</b> — a result of the method.</span><span class="kg subdivision" ' + kc + '></span><span><b>Subdivision</b> — a huge community cut into parts only to be drawn. Not a finding.</span><span class="kg aggregate" ' + kc + '></span><span><b>Aggregate</b> — many small communities shown as one.</span></div></div>' +
+    '<div class="sec"><h3>How to read it</h3><ul><li class="yes"><b>Nesting</b> is real: a region contains exactly the addresses of its sub-regions. Counts always add up.</li><li class="yes"><b>' + (CELLS ? 'Cell area' : 'Circle area') + '</b> ' + (CELLS ? 'follows the number of addresses, roughly — read the number, not the area.' : 'is proportional to the number of addresses, within one parent.') + '</li><li class="yes"><b>Neighbours</b> inside one parent tend to be related.</li><li class="no"><b>Distance is not a measurement.</b> Twice as far does not mean half as related. Between top-level regions position means nothing: almost every region is linked to every other.</li>' +
+      (state.regions === 'family' ? '<li class="yes"><b>Colour</b> shows the top-level region: every shade of one hue lies inside the same one, lighter or darker with depth.</li>' : state.regions === 'hue' ? '<li class="no"><b>Colour</b> names only the nine largest regions; the others share a neutral.</li>' : '<li class="no"><b>The same colour</b> does not mean related. Colours only tell neighbouring regions apart.</li>') +
+      '<li class="no"><b>A larger label</b> is not more important: label size follows the number of addresses only.</li><li class="no"><b>No line does not mean no link.</b> Only some links are drawn; the caption always says how many.</li><li class="no"><b>' + (CELLS ? 'A shared border' : 'Empty space') + '</b> means nothing by itself.</li></ul></div>' +
+    '<div class="sec"><h3>' + (state.weak === 'marked' ? 'Four kinds of area' : 'Three kinds of area') + '</h3><div class="key"><span class="kg community" ' + kc + '></span><span><b>Found community</b> — a result of the method.</span><span class="kg subdivision" ' + kc + '></span><span><b>Subdivision</b> — a huge community cut into parts only to be drawn. Not a finding.</span><span class="kg aggregate" ' + kc + '></span><span><b>Aggregate</b> — many small communities shown as one.</span>' + (state.weak === 'marked' ? '<span class="kg weak" ' + kc + '></span><span><b>Weak split</b> — dotted: its parts are barely better than chance.</span>' : '') + '</div></div>' +
     '<div class="sec"><h3>Limits of the method</h3><p>Community detection always returns communities, even in a random graph. Small real groups can be merged into bigger ones (the resolution limit), and a different resolution gives a different, equally valid map.</p><p class="last">Use the map to find where to look; use the exact numbers in the panel to conclude.</p></div>' +
     '<div class="sec"><h3>Provenance</h3><dl class="kv"><dt>Source</dt><dd class="mono">transfers-2024.parquet</dd><dt>Addresses</dt><dd>' + fmt(GRAPH.n) + '</dd><dt>Transfers</dt><dd>' + fmt(GRAPH.tx) + '</dd><dt>Regions per level</dt><dd>' + LT.slice(1).map(fmt).join(' · ') + '</dd><dt>Method</dt><dd>Leiden, modularity, γ = 1.0</dd><dt>Seed</dt><dd>42</dd><dt>Engine</dt><dd>Everygraph 0.0 (mockup)</dd><dt>File checksum</dt><dd class="mono">b3:9c41…e07a</dd></dl><p class="more"><a class="lnk" data-act="mock" data-msg="would open the documentation page “How to read an Everygraph map”">How to read an Everygraph map →</a></p></div></div>';
 }
@@ -1686,7 +1761,7 @@ function renderPanel() {
   const el = $('#panel'); if (!panelOpen()) { el.innerHTML = ''; renderPanel.key = ''; return; }
   const key = on('about') ? 'about' : state.path ? 'path' : 'sel' + state.select, body = $('.p-body', el), st = body && renderPanel.key === key ? body.scrollTop : 0;
   const n = selNode();
-  el.innerHTML = on('about') ? aboutHTML() : state.path ? pathHTML() : n ? selHTML(n) : '<div class="p-head"><h2>Not found</h2><div class="p-path">Nothing has the id “' + esc(state.select) + '”.</div><button class="p-x" data-act="clear">' + ico('x') + '</button></div>';
+  el.innerHTML = on('about') ? aboutHTML() : state.path ? pathHTML() : n && alsoNodes().length ? multiHTML([n].concat(alsoNodes())) : n ? selHTML(n) : '<div class="p-head"><h2>Not found</h2><div class="p-path">Nothing has the id “' + esc(state.select) + '”.</div><button class="p-x" data-act="clear">' + ico('x') + '</button></div>';
   monoize(el); renderPanel.key = key; const b2 = $('.p-body', el); if (b2 && st) b2.scrollTop = st;
 }
 function renderPick() { const el = $('#pickbar'); el.style.display = picking() && state.screen === 'map' ? 'flex' : 'none'; if (picking()) el.innerHTML = '<span>Choose the destination: click anything on the map, or search</span><button data-act="clear">Cancel</button>'; }
@@ -1754,7 +1829,7 @@ function exportPNG() {
 }
 
 /* ---------- first open, preflight, progress ---------- */
-const PH = [['Read the file and number the addresses', 9, 14.2], ['Build the compressed graph', 7, 19.8], ['Find communities, 6 levels', 14, 23.6], ['Lay out the map', 6, 11.4], ['Build map tiles and the search index', 5, 6.2]];
+const PH = [['Read the file and number the addresses', 9, 14.2, '2 passes'], ['Build the compressed graph', 7, 19.8, '24 runs'], ['Find communities, 6 levels', 14, 23.6, 'about 12 passes'], ['Lay out the map', 6, 11.4, 'in memory'], ['Build map tiles and the search index', 5, 6.2, '1 pass']];   // [1]: minutes, only to animate this mockup
 const PH_TOTAL = PH.reduce((s, p) => s + p[1], 0);
 let progT = null, progP = 0;
 const mins = m => m >= 1 ? Math.floor(m) + '\u2009min' + (Math.round((m % 1) * 60) ? ' ' + Math.round((m % 1) * 60) + '\u2009s' : '') : Math.round(m * 60) + '\u2009s';
@@ -1765,7 +1840,7 @@ function renderIntro() {
   let h = introTop() + '<div class="intro-wrap' + (s === 'open' ? ' open' : '') + '">';
   if (s === 'open') {
     h += '<h1>Open a graph</h1><p class="lead">See a whole graph as a map you can zoom, from everything down to single nodes, with exact numbers at every level.</p>' +
-      '<div class="drop" id="drop" data-act="screen" data-s="preflight" tabindex="0" role="button"><svg class="ico" viewBox="0 0 24 24"><path d="M12 16V5M7.5 9.500 12 5l4.500 4.500M4 15v3.500A1.500 1.500 0 0 0 5.500 20h13a1.500 1.500 0 0 0 1.500-1.500V15"/></svg><div class="t">Drop a CSV or Parquet file, or open a .eg graph</div><div class="d">An edge list with at least two columns is enough. The file stays on this machine — nothing is uploaded.</div><span class="btn lg pri">Choose a file…</span><div class="or">Before anything runs you will see what was detected and how long it will take.</div></div>' +
+      '<div class="drop" id="drop" data-act="screen" data-s="preflight" tabindex="0" role="button"><svg class="ico" viewBox="0 0 24 24"><path d="M12 16V5M7.5 9.500 12 5l4.500 4.500M4 15v3.500A1.500 1.500 0 0 0 5.500 20h13a1.500 1.500 0 0 0 1.500-1.500V15"/></svg><div class="t">Drop a CSV or Parquet file, or open a .eg graph</div><div class="d">An edge list with at least two columns is enough. The file stays on this machine — nothing is uploaded.</div><span class="btn lg pri">Choose a file…</span><div class="or">Before anything runs you will see what was detected and what it needs.</div></div>' +
       '<div class="recent"><h3>Recent graphs</h3><a class="it" href="#">' + ico('file') + '<div><b class="mono">ethereum-2024.eg</b><div class="d">212,438,917 addresses · 1,831,204,566 transfers · 27.3\u2009GB</div></div><span class="w">opened yesterday</span></a><a class="it" data-act="mock" data-msg="would open another graph">' + ico('file') + '<div><b class="mono">orkut.eg</b><div class="d">3,072,441 nodes · 117,185,083 edges · 0.6\u2009GB</div></div><span class="w">3 weeks ago</span></a></div>' +
       '<div class="machine">This machine: 32 threads · 61\u2009GB memory · 412\u2009GB free on /data</div>';
   } else if (s === 'preflight') {
@@ -1773,10 +1848,10 @@ function renderIntro() {
       '<div class="cs"><h3>What was detected</h3><table class="cols-t"><tr><th>Column</th><th>Example</th><th>Will be used as</th></tr>' +
       '<tr><td>from</td><td class="ex">0x3f5c…a91e</td><td><b>Source</b> — 20-byte address, renumbered to a 32-bit id</td></tr><tr><td>to</td><td class="ex">0x28c6…1d60</td><td><b>Target</b></td></tr><tr><td>value</td><td class="ex">1250000000000000000</td><td><b>Weight</b> — summed when the same pair repeats</td></tr><tr><td>block_time</td><td class="ex">2024-03-14 09:21:47</td><td><b>Time</b> — kept per month for the time filter</td></tr><tr><td>token</td><td class="ex">USDC</td><td>Property of the transfer (1,204 distinct values)</td></tr><tr><td>tx_hash</td><td class="ex">0x9a1b…77c2</td><td class="ig">Ignored — unique per row, nothing to group by · <a class="lnk" data-act="mock" data-msg="would let you keep the column">keep it</a></td></tr></table>' +
       '<div class="chips"><span class="tag"><b>Directed</b> · from → to</span><span class="tag"><b>1,831,204,566</b> edges <span class="muted">exact, from the file footer</span></span><span class="tag">about <b>212 million</b> distinct addresses <span class="muted">estimate</span></span><span class="tag"><b>0</b> unreadable rows in the sample</span></div></div>' +
-      '<div class="cs two"><div><h3>What will happen</h3><div class="phases">' + PH.map((p, i) => '<span class="n">' + (i + 1) + '</span><span class="t"><b>' + p[0] + '</b></span><span class="e">about ' + p[1] + '\u2009min</span>').join('') + '</div></div>' +
+      '<div class="cs two"><div><h3>What will happen</h3><div class="phases">' + PH.map((p, i) => '<span class="n">' + (i + 1) + '</span><span class="t"><b>' + p[0] + '</b></span><span class="e">' + p[3] + '</span>').join('') + '</div></div>' +
       '<div><h3>What it needs, against what this machine has</h3>' +
-      '<div class="nrow"><div class="kv2"><span class="k">Time</span><span class="v">about ' + PH_TOTAL + '\u2009min</span></div><div class="s">On 32 threads. An estimate from the sample, usually within ±25%.</div></div>' +
-      '<div class="nrow"><div class="kv2"><span class="k">Memory, at the peak</span><span class="v">23.6\u2009GB <small>of 61\u2009GB</small></span></div><div class="gauge"><i style="width:' + (23.6 / 61 * 100).toFixed(1) + '%"></i><u style="left:' + (48 / 61 * 100).toFixed(1) + '%" title="limit"></u></div><div class="s">Limit set to 48\u2009GB (the mark). <a class="lnk" data-act="mock" data-msg="would let you change the memory limit">Change</a></div></div>' +
+      '<div class="nrow"><div class="kv2"><span class="k">Reading</span><span class="v">direct from disk</span></div><div class="s">The read rate is measured in the first pass. Time is shown as it is measured, never predicted.</div></div>' +
+      '<div class="nrow"><div class="kv2"><span class="k">Memory, at the peak</span><span class="v">23.6\u2009GB <small>of 61\u2009GB</small></span></div><div class="gauge"><i style="width:' + (23.6 / 61 * 100).toFixed(1) + '%"></i><u style="left:' + (48 / 61 * 100).toFixed(1) + '%" title="limit"></u></div><div class="s">Limit 48\u2009GB (the mark): the default, a share of the memory this process may use. <a class="lnk" data-act="mock" data-msg="would let you change the memory limit">Change</a></div></div>' +
       '<div class="nrow"><div class="kv2"><span class="k">Disk</span><span class="v">58.3\u2009GB <small>of 412\u2009GB free</small></span></div><div class="gauge"><i style="width:' + (58.3 / 412 * 100).toFixed(1) + '%"></i></div><div class="s">31.0\u2009GB of working files, deleted at the end, plus the 27.3\u2009GB graph.</div></div></div></div>' +
       '<div class="cs tight"><div class="promise">' + ico('shield') + '<div><b>It will not run out of memory.</b> Memory use is capped at the limit. If a step does not fit, it works from disk instead: slower, never a crash. You can stop at any time and resume from the last finished step.</div></div></div>' +
       '<div class="cf"><button class="btn lg" data-act="screen" data-s="open">Back</button><button class="btn lg" data-act="mock" data-msg="would open the import settings (columns, weights, levels)">Change settings</button><span class="sp"></span><span class="muted">Writes <span class="mono">ethereum-2024.eg</span> next to the file</span><button class="btn lg pri" data-act="start">Start</button></div></div>';
@@ -1786,8 +1861,8 @@ function renderIntro() {
     const done = p >= 1, peak = Math.max.apply(null, PH.slice(0, cur + 1).map(x => x[2])), now = done ? 1.1 : PH[cur][2] * (.55 + .45 * Math.sin(Math.min(1, frac * 1.3) * 1.5708));
     const detail = [fmt(Math.round(frac * GRAPH.tx)) + ' of ' + fmt(GRAPH.tx) + ' edges read · 3.4 million per second', fmt(Math.round(frac * GRAPH.n)) + ' of ' + fmt(GRAPH.n) + ' addresses done', 'level ' + Math.min(6, 1 + Math.floor(frac * 6)) + ' of 6 · ' + fmt(LT[Math.min(6, 1 + Math.floor(frac * 6))]) + ' communities at this level', 'placing level ' + Math.min(6, 1 + Math.floor(frac * 6)) + ' of 6', fmt(Math.round(frac * 173017)) + ' of 173,017 tiles written'][cur];
     h += '<div class="card"><div class="ch"><div><h1>' + (done ? '<span class="mono">ethereum-2024.eg</span> is ready' : 'Building <span class="mono">ethereum-2024.eg</span>') + '</h1><div class="d">from <span class="mono">transfers-2024.parquet</span> · 1,831,204,566 edges</div></div><span class="tag">' + (done ? 'Finished' : 'Safe to stop — it resumes from the last finished step') + '</span></div>' +
-      '<div class="cs"><div class="overall"><span class="big">' + (done ? 'Done in ' + mins(PH_TOTAL * .957) : Math.round(p * 100) + '%') + '</span><span class="eta">' + (done ? fmt(GRAPH.n) + ' addresses · 6 levels · 27.3\u2009GB' : 'about ' + mins(Math.max(.5, Math.round((1 - p) * PH_TOTAL))) + ' left · step ' + (cur + 1) + ' of ' + PH.length) + '</span></div><div class="obar"><i style="width:' + (p * 100).toFixed(1) + '%"></i></div></div>' +
-      '<div class="cs"><div class="phases">' + PH.map((ph, i) => { const st = done || i < cur ? 'done' : i === cur ? 'cur' : 'pend'; return '<span class="n ' + st + '">' + (st === 'done' ? '✓' : i + 1) + '</span><span class="t ' + st + '"><b>' + ph[0] + '</b>' + (st === 'cur' ? '<small>' + detail + '</small>' : '') + '</span><span class="e">' + (st === 'done' ? mins(ph[1] * (.9 + ((i * 37) % 13) / 100)) : st === 'cur' ? Math.round(frac * 100) + '%' : 'about ' + ph[1] + '\u2009min') + '</span>' + (st === 'cur' ? '<span class="pbar"><i style="width:' + (frac * 100).toFixed(1) + '%"></i></span>' : ''); }).join('') + '</div></div>' +
+      '<div class="cs"><div class="overall"><span class="big">' + (done ? 'Done in ' + mins(PH_TOTAL * .957) : 'Step ' + (cur + 1) + ' of ' + PH.length) + '</span><span class="eta">' + (done ? fmt(GRAPH.n) + ' addresses · 6 levels · 27.3\u2009GB' : Math.round(frac * 100) + '%' + (frac >= .02 ? ' · about ' + mins(Math.max(.5, Math.round((1 - frac) * PH[cur][1] * 2) / 2)) + ' left in this step' : ' of this step')) + '</span></div><div class="obar"><i style="width:' + (done ? 100 : (cur + frac) / PH.length * 100).toFixed(1) + '%"></i></div></div>' +
+      '<div class="cs"><div class="phases">' + PH.map((ph, i) => { const st = done || i < cur ? 'done' : i === cur ? 'cur' : 'pend'; return '<span class="n ' + st + '">' + (st === 'done' ? '✓' : i + 1) + '</span><span class="t ' + st + '"><b>' + ph[0] + '</b>' + (st === 'cur' ? '<small>' + detail + '</small>' : '') + '</span><span class="e">' + (st === 'done' ? mins(ph[1] * (.9 + ((i * 37) % 13) / 100)) : st === 'cur' ? Math.round(frac * 100) + '%' : ph[3]) + '</span>' + (st === 'cur' ? '<span class="pbar"><i style="width:' + (frac * 100).toFixed(1) + '%"></i></span>' : ''); }).join('') + '</div></div>' +
       '<div class="cs"><div class="needs">' +
       '<div class="need"><div class="k">Memory now</div><div class="v">' + now.toFixed(1) + '\u2009GB <small>peak so far ' + peak.toFixed(1) + '\u2009GB</small></div><div class="gauge"><i style="width:' + (now / 61 * 100).toFixed(1) + '%"></i><u style="left:' + (48 / 61 * 100).toFixed(1) + '%"></u></div><div class="s">Limit 48\u2009GB (the mark) of 61\u2009GB installed.</div></div>' +
       '<div class="need"><div class="k">Disk written</div><div class="v">' + (done ? '27.3' : (p * 58.3).toFixed(1)) + '\u2009GB <small>of 412\u2009GB free</small></div><div class="gauge"><i style="width:' + ((done ? 27.3 : p * 58.3) / 412 * 100).toFixed(1) + '%"></i></div><div class="s">' + (done ? 'Working files deleted.' : 'Includes working files that are deleted at the end.') + '</div></div>' +
@@ -1811,7 +1886,7 @@ function copyText(t) {
 }
 function selectNode(n, fly) {
   if (picking()) { if (n === root) return; set({ path: state.path + n.id, q: '' }); if (pathData) flyTo(pathView()); return; }
-  set({ select: n.id, links: '0', more: '0', about: '0', path: '' });
+  set({ select: n.id, also: '', links: '0', more: '0', about: '0', path: '' });
   if (fly) flyTo(contextView(n));
   else { const a = anc(n), fr = freeRect(); if (a[0] > fr.x1 - 30) flyTo({ k: view.k, x: view.x + (a[0] - (fr.x1 - Math.min(160, gr(n) * view.k + 40))) / view.k, y: view.y }); }
 }
@@ -1830,7 +1905,7 @@ const ACT = {
     if (f === root) flyTo({ k: z * kFit0(), x: view.x, y: view.y }, true); else { const k = rel / gr(f); flyTo({ k, x: gx(f) + ox * gr(f), y: gy(f) + oy * gr(f) }, true); }
     viewChanged();
   },
-  clear: () => { if (on('about')) set({ about: '0' }); else if (state.path) set({ path: '', avoid: '0' }); else set({ select: '', links: '0', more: '0' }); },
+  clear: () => { if (on('about')) set({ about: '0' }); else if (state.path) set({ path: '', avoid: '0' }); else set({ select: '', also: '', links: '0', more: '0' }); },
   sel: el => { const n = nodeById(el.dataset.id); if (!n) return; if (n === root) { set({ select: '', links: '0' }); flyTo(fitView(root)); } else selectNode(n, !!el.dataset.fly); },
   zoomin: () => { const n = selNode(); if (n) flyTo(n.kind === 'address' || n.kind === 'more' ? fitView(n.parent, 1.5) : fitView(n, 1.12)); },
   links: () => set({ links: on('links') ? '0' : '1', more: '0' }), morelinks: () => set({ more: String((+state.more || 0) + 20) }),
@@ -1846,6 +1921,8 @@ const ACT = {
   dd: el => el.parentNode.classList.toggle('open'),
   pick: el => pickResult(+el.dataset.i),
   winreset: () => set({ win: DEF.win }),
+  unsel: el => { const n = nodeById(el.dataset.id); if (n) toggleClause(n); },
+  copycode: () => copyText(selCode()),
   mock: el => toast('Mockup: this ' + el.dataset.msg + '.')
 };
 document.addEventListener('click', e => {
@@ -1894,7 +1971,7 @@ cv.addEventListener('pointermove', e => {
 });
 function endPtr(e) {
   ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null;
-  if (drag) { cv.classList.remove('drag'); if (drag.moved) viewChanged(); else { const n = hitTest(e.offsetX, e.offsetY); if (n) selectNode(n, false); else if (!picking() && state.select && !on('about') && !state.path) set({ select: '', links: '0', more: '0' }); } drag = null; }
+  if (drag) { cv.classList.remove('drag'); if (drag.moved) viewChanged(); else { const n = hitTest(e.offsetX, e.offsetY); if (n && e.shiftKey && state.selm === 'clauses' && !picking()) toggleClause(n); else if (n) selectNode(n, false); else if (!picking() && state.select && !on('about') && !state.path) set({ select: '', also: '', links: '0', more: '0' }); } drag = null; }
 }
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); drag = null; pinch = null; });
 cv.addEventListener('pointerleave', () => { if (hoverNode && !hlId) { hoverNode = null; invalidate(); } showTip(null); });

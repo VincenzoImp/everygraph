@@ -509,7 +509,7 @@ function renderChrome() {
   else if (state.links !== '0') parts.push('<b class="num">' + bandInfo.n + '</b> strongest links drawn, <b class="num">' + pct(bandInfo.w, P.between, 0) + '</b> of the edges between regions');
   else parts.push('no links drawn until you select');
   if (state.matrix === '1') parts.push('matrix: all <span class="num">' + fmt(PAIRS.length) + '</span> pairs, <b>100%</b> of the edges between them');
-  parts.push('area = nodes', 'colour separates neighbours', 'position groups related regions — <b>distance is not a measurement</b>');
+  parts.push('area = nodes', 'colour separates neighbours', 'top-level positions mean nothing — <b>distance is not a measurement</b>');
   $('#caption').innerHTML = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true" style="color:var(--muted)"><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.6M8 5.1v.2"/></svg><div class="txt">' + parts.join('<span class="dot">·</span>') + '</div><span class="tag dashed">Real data · lab map of ' + GRAPHS[state.g] + '</span><a class="back" href="index.html">← Style guide</a>';
   const op = $('#optpop'); op.style.display = state.options === '1' ? 'block' : 'none';
   if (state.options === '1') {

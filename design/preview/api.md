@@ -26,7 +26,7 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   columns    value → weight (decimal) · block_time → time · 3 more ignored: gas, nonce, input
 
 plan       build on disk (graph is 4.6× the memory budget)
-estimate   3 min 40 s · peak memory 5.9 GB of 8.0 GB budget · 61 GB scratch · result 9.3 GB
+needs      peak memory 5.9 GB of 8.0 GB budget · 61 GB scratch · result 9.3 GB
            → transfers.eg
 
 reading       ████████░░░░░░░░  48% of this phase · 1.9 GB/s · about 1 min 52 s left
@@ -42,7 +42,7 @@ Reopening later is instant: `g = eg.open("transfers.eg")`.
 
 > **Choice 2 — does it ask before a long job?**
 > ★ **A.** Never asks; prints the plan and starts. `eg.read(..., dry_run=True)` only plans.
-> **B.** Asks for confirmation above a threshold (e.g. 10 minutes or 20 GB of scratch).
+> **B.** Asks for confirmation above a threshold (e.g. 20 GB of scratch).
 > *A is friendlier in scripts and notebooks; B protects against surprises.*
 
 ---
@@ -215,8 +215,13 @@ Nothing was changed.
 
 ```python
 m = g.map()            # uses the communities; lays them out; builds the tiles
-m                      # shows the interactive map in the notebook
+m.show()               # opens the map in the browser, on this computer only
 m.export("shared.egmap", reveal="summary")  # to share: no node ids
+```
+
+The map inside the notebook, as a widget, comes in 0.2 together with these two:
+
+```python
 m.selection.nodes()                      # what you clicked, back in Python
 m.highlight(pr.top(100))                 # push a result onto the map
 ```

@@ -70,6 +70,8 @@ const MINK = [2, 3, 4, 5, 6].find(k => dsatur(k));       // fewest colours the g
 const REUSE = dsatur(5).col;                            // colouring (b): the five-colour region set d1…d5
 const bySize = TOPS.map((c, i) => i).sort((a, b) => TOPS[b].n - TOPS[a].n), HUE = new Array(NT);
 bySize.forEach((i, rank) => { HUE[i] = rank < 9 ? rank + 1 : 10; });   // colouring (a): one hue each for the nine largest, d10 for the rest
+RegionFamily.assignHues(TOPS, ADJ);                     // colouring (c), proposed by the review of 2026-12: a hue family per top-level region
+const famHex = (n, theme) => RegionFamily.colour(n, PAL[theme].cur.map);
 function adjStats(theme, slotOf) {                      // weakest pair among regions that actually touch
   const P = PAL[theme].cur.d, o = {}; let same = 0;
   for (const [k] of VIS) { let w = 1e9, wi = null; for (const [i, j] of EDGES) { const a = slotOf(i), b = slotOf(j); if (a === b) { if (!k) same++; continue; } const d = dE(P[a], P[b], k); if (d < w) { w = d; wi = [i, j]; } } o[k || 'normal'] = { w, pair: wi }; }
@@ -120,7 +122,7 @@ function drawMap(el, o) {
   const divIdx = n => { const v = n.intv; if (!v) return 4; let a = 0, b = 0; for (let m = 0; m < 6; m++) { a += v[m]; b += v[m + 6]; } const ch = a + b ? (b - a) / (a + b) : 0; return 4 + Math.max(-3, Math.min(3, Math.round(ch / (o.divStep || .03)))); };
   const fillIdx = n => mode === 'div' ? divIdx(n) : 2 + Math.min(4, Math.floor(n.u * 5));
   const fillVar = n => 'var(--' + (mode === 'div' ? 'v' : 's') + fillIdx(n) + ')', fillHex = n => (mode === 'div' ? P.v : P.s)[fillIdx(n) - 1];
-  const col = n => mode === 'hue' ? 'var(--d' + HUE[n.top.idx] + ')' : mode === 'label' ? (n.cat === 4 ? 'var(--line-strong)' : 'var(--d' + [1, 2, 3, 10][n.cat] + ')') : mode === 'none' ? 'var(--line-strong)' : 'var(--d' + (REUSE[n.top.idx] + 1) + ')';
+  const col = n => mode === 'family' ? famHex(n.kind === 'address' || n.kind === 'more' ? n.parent : n, theme) : mode === 'hue' ? 'var(--d' + HUE[n.top.idx] + ')' : mode === 'label' ? (n.cat === 4 ? 'var(--line-strong)' : 'var(--d' + [1, 2, 3, 10][n.cat] + ')') : mode === 'none' ? 'var(--line-strong)' : 'var(--d' + (REUSE[n.top.idx] + 1) + ')';
   const onFill = hex => relLum(hex) > .3 ? (theme === 'dark' ? 'var(--map-bg)' : 'var(--map-ink)') : (theme === 'dark' ? 'var(--map-ink)' : 'var(--map-bg)');
 
   /* what is selected, linked or on the path stays at full strength; the rest dims to 60% */
@@ -255,7 +257,7 @@ function captionParts(info, o) {
   if (o.win) parts.push('numbers are for <b>' + MONTHS[o.win[0]] + ' – ' + MONTHS[o.win[1]] + ' 2024</b>');
   if (o.color === 'label') parts.push('colour = most common label'); else if (o.color === 'metric') parts.push('colour = PageRank, fifths within a level'); else if (o.color === 'div') parts.push('colour = change in transfers, second half against first half of 2024');
   parts.push(lv >= 7 ? 'dot size = activity' : 'area = addresses');
-  parts.push('position groups related communities, <b>distance is not a measurement</b>');
+  parts.push((lv >= 7 ? 'inside a community, addresses that exchange more tend to sit closer' : lv >= 3 ? 'inside a region, sub-regions that exchange more tend to sit closer' : 'between top-level regions position means nothing') + ', <b>distance is not a measurement</b>');
   return parts;
 }
 /* a framed specimen: canvas, optional breadcrumb + level indicator, caption strip */
@@ -334,7 +336,8 @@ $$('[data-regionmap]').forEach(el => frame(el, { H: 372, T: 50, color: el.datase
   frame(el, { H: 330, maxDepth: 0, color: 'reuse', caption: false, labels: 'names', extra: v => EDGES.map(([i, j]) => { const a = TOPS[i], b = TOPS[j], d = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d; return '<line x1="' + f1(v.sx(a.x + ux * a.r)) + '" y1="' + f1(v.sy(a.y + uy * a.r)) + '" x2="' + f1(v.sx(b.x - ux * b.r)) + '" y2="' + f1(v.sy(b.y - uy * b.r)) + '" class="m-adj"/>'; }).join('') });
   const used = dsatur(5).used, rows = [], pn = p => p ? TOPS[p[0]].name + ' / ' + TOPS[p[1]].name : '';
   const line = (name, th, ncol, st) => { const w = Math.min(st.protan.w, st.deutan.w), g = grade(w, 1); return '<tr><td>' + name + '</td><td>' + th + '</td><td class="num">' + ncol + '</td><td class="num' + (st.same ? ' fail' : '') + '">' + st.same + (st.same ? ' ✕' : ' ✓') + '</td><td class="num">' + st.normal.w.toFixed(1) + '</td><td class="num' + (g === 'err' ? ' fail' : '') + '">' + w.toFixed(1) + gradeMark(g) + '</td><td class="small">' + pn(st.protan.w < st.deutan.w ? st.protan.pair : st.deutan.pair) + '</td></tr>'; };
-  for (const th of ['light', 'dark']) { rows.push(line('(a) one hue per region', th, 10, adjStats(th, i => HUE[i] - 1))); rows.push(line('(b) five colours, reused', th, used.filter(x => x).length, adjStats(th, i => REUSE[i]))); }
+  const famStats = th => { const o = {}; let same = 0; for (const [k] of VIS) { let w = 1e9, wi = null; for (const [i, j] of EDGES) { const a = famHex(TOPS[i], th), b = famHex(TOPS[j], th); if (a === b) { if (!k) same++; continue; } const d = dE(a, b, k); if (d < w) { w = d; wi = [i, j]; } } o[k || 'normal'] = { w, pair: wi }; } o.same = same; return o; };
+  for (const th of ['light', 'dark']) { rows.push(line('(a) one hue per region', th, 10, adjStats(th, i => HUE[i] - 1))); rows.push(line('(b) five colours, reused ★', th, used.filter(x => x).length, adjStats(th, i => REUSE[i]))); rows.push(line('(c) a hue family per top-level region (proposed)', th, NT, famStats(th))); }
   html('region-table', '<table class="t"><thead><tr><th>Colouring</th><th>Theme</th><th class="num">Colours on screen</th><th class="num">Touching pairs with the same colour</th><th class="num">Weakest other touching pair, normal (ΔE)</th><th class="num">Same, protan or deutan (ΔE)</th><th>Which pair</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>');
   html('region-facts', 'The sample map has <b class="num">' + NT + '</b> top-level regions and <b class="num">' + EDGES.length + '</b> pairs that touch. Greedy colouring (most constrained region first, least-used colour first) needs <b class="num">' + MINK + '</b> colours; with the five of the region set it uses them <span class="num">' + used.join(' · ') + '</span> times. With one hue per region, <span class="num">' + HUE.filter(x => x === 10).length + '</span> of the <span class="num">' + NT + '</span> regions already fall back to the neutral d10, because there are only nine hues.');
 })();
@@ -444,7 +447,7 @@ html('width-legend', (function () { const ws = [.01, .0625, .25, .5, 1].map(p =>
     { t: 'Region selected', n: 'Double ink ring; everything else drops to 60%. The panel carries the numbers.', o: { T: 60, select: '2' } },
     { t: 'Node selected, with its links', n: 'Links appear only now: ink bands at 55%, width by weight. Targets get a single ring.', o: { at: leaf.id, T: 60, select: LK[0].id, links: true, linkCount: 8, addrMin: 9 } },
     { t: 'Path between two nodes', n: 'One ink line with a canvas-coloured casing, lettered ends, numbered hops. This one runs through an exchange hub, and says so.', o: { T: 60, path: [A.id, B.id] } },
-    { t: 'Path, avoiding hubs', n: 'Same ends with hubs excluded: longer, and more informative. The caption names what was excluded.', o: { T: 60, path: [A.id, B.id], avoid: true }, cap: 'one path drawn, <span class="num">5</span> hops · <span class="num">1,204</span> hub addresses excluded · position groups related communities, <b>distance is not a measurement</b>' },
+    { t: 'Path, avoiding hubs', n: 'Same ends with hubs excluded: longer, and more informative. The caption names what was excluded.', o: { T: 60, path: [A.id, B.id], avoid: true }, cap: 'one path drawn, <span class="num">5</span> hops · <span class="num">1,204</span> hub addresses excluded · between top-level regions position means nothing, <b>distance is not a measurement</b>' },
     { t: 'Time window active', n: 'The map does not move; counts and links are for the window, and the caption says which.', o: { T: 60, select: '4', links: true, linkCount: 6, win: [2, 4] }, hist: true },
     { t: 'Coloured by attribute', n: 'Three categories get a hue, the rest fold into “other”; unlabelled regions keep an outline and no tint.', o: { T: 60, color: 'label' }, legend: 'label' },
     { t: 'Coloured by metric', n: 'Fills carry the value, outlines go neutral, labels switch ink to stay readable.', o: { T: 60, color: 'metric' }, legend: 'metric' },
