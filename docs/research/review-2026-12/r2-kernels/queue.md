@@ -86,17 +86,47 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | puzzlef/pagerank-optimization (skip converged) | github | convergence reader | rejected: README claim only, cited inside kamvar-2004-adaptive |
 | Cagra / CSR segmenting | arXiv:1608.01362 | seed | pending (read in full in the earlier review; to re-card) |
 | DBG lightweight reordering | arXiv:2001.08448 | earlier review | pending (r5 owns orderings; card if a kernel decision needs it) |
-| Grazelle (PPoPP'18) | doi:10.1145/3178487.3178506 | seed | pending (locality reader) |
-| GraphGrind (ICS'17) | – | seed | pending (locality reader) |
-| Gemini (OSDI'16) | – | seed | pending (locality reader) |
-| CoroGraph (PVLDB 17) | doi:10.14778/3636218.3636240 | seed | pending (locality reader) |
-| Practically tackling memory bottlenecks (IPDPS'24) | doi:10.1109/IPDPS57955.2024.00096 | coverage gap | pending (locality reader) |
+| Grazelle (PPoPP'18) | doi:10.1145/3178487.3178506 | seed | accepted: grossman-2018-grazelle |
+| Wedge: frontier optimization (Grazelle follow-up) | arXiv:1903.07754 | backward/forward from Grazelle | rejected: about frontiers, not PageRank; read partially |
+| GraphGrind (ICS'17) and its ICPP'17 locality paper | doi:10.1145/3079079.3079097; doi:10.1109/ICPP.2017.27 | seed | accepted: sun-2017-graphgrind |
+| Gemini (OSDI'16) | USENIX | seed | accepted: zhu-2016-gemini |
+| CoroGraph (PVLDB 17) | doi:10.14778/3636218.3636240 | seed | accepted: zhi-2024-corograph |
+| Practically tackling memory bottlenecks (IPDPS'24) | doi:10.1109/IPDPS57955.2024.00096 | coverage gap | accepted (abstract + slides): jamet-2024-sdc; full text missing (anti-bot wall) |
+| iHTL, in-hub temporal locality (ICPP'21) | doi:10.1145/3472456.3472462 | snowball from GraphGrind / Vandierendonck | accepted: koohi-2021-ihtl |
+| Graptor (ICS'20) | doi:10.1145/3392717.3392753 | snowball (S2 search) | missing (ACM 403; QUB Pure behind Cloudflare); monitor |
+| Software-defined floating-point formats for graphs (ICS'22) | doi:10.1145/3524059.3532360 | forward from Graptor | missing (ACM 403); monitor (bytes per node) |
+| Syze, unequal caching for shared-memory graph analytics (TPDS 2023) | ieeexplore 10012415 | web search "faster than GPOP" | missing (author PDF 403); claims up to 2.81× over GPOP |
+| APPR (ICPADS 2020) | – | web search | missing (author PDF 404); claim "16.4× over PCPM" implausible as stated |
+| Locality analysis of graph reordering (IISWC'21) | doi:10.1109/iiswc53511.2021.00020 | snowball | missing (QUB copy HTTP 500) |
+| HATS (MICRO'18) | doi:10.1109/MICRO.2018.00010 | snowball | accepted: mukkara-2018-hats (hardware, marginal) |
+| P-OPT (HPCA'21) | doi:10.1109/HPCA51647.2021.00063 | snowball | accepted: balaji-2021-popt (hardware, marginal) |
+| COBRA | arXiv:2011.08451 | arXiv "propagation blocking" | accepted: balaji-2020-cobra (hardware, marginal) |
+| Relabeling poster (ISPASS'21) | – | snowball | rejected: 3-page poster, peripheral |
+| LaganLighter | github | snowball | rejected: no iHTL code; no paper on PageRank beyond iHTL |
 | Wasp (SC'25) | doi:10.1145/3712285.3759872 | seed | pending (gaps reader) |
 | PKC (IPDPSW'17), ParK (BigData'14) | – | seed | pending (gaps reader) |
 | SuiteSparse:GraphBLAS Alg. 1000 and 1037 | doi:10.1145/3577195 | seed | pending (gaps reader) |
 | Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | pending (gaps reader) |
 | FAST-BCC (PPoPP'23) | arXiv:2301.01356 | earlier review | pending (gaps reader) |
-| Ligra, Ligra+, Julienne, GBBS, GAP, Azad IISWC'20, DO-BFS, MS-BFS, PASGAL, De Man FCPC'25, ParlayLib, BYO | various | seeds, earlier review | pending (frameworks reader) |
+| Ligra; Ligra+; Julienne; GBBS; GAP; Azad IISWC'20; DO-BFS; MS-BFS; PASGAL; Wen/De Man FCPC'25; ParlayLib; BYO | see cards | seeds, earlier review | accepted: shun-2013-ligra, shun-2015-ligraplus, dhulipala-2017-julienne, dhulipala-2018-gbbs, beamer-2015-gap, azad-2020-gapframeworks, beamer-2012-dobfs, then-2014-msbfs, dong-2024-pasgal, wen-2025-practicalbfs, blelloch-2020-parlaylib, wheatman-2024-byo |
+| Parallel Cluster-BFS | arXiv:2410.17226 | forward from GBBS (S2 citers) | accepted: wang-2024-clusterbfs |
+| Parallel semisort and related problems | arXiv:2304.10078 | forward from GBBS | accepted: dong-2023-semisort |
+| BFSBlitz (FCPC'25) | doi:10.1145/3711708.3723444 | forward from PASGAL | missing (ACM); weak baseline in abstract |
+| HisOrder (FCPC'25) | doi:10.1145/3711708.3723445 | forward from PASGAL | missing (ACM); ordering, route to r5 |
+| Orionet, parallel point-to-point shortest paths (SPAA'25) | openalex:W4412480902 | forward from PASGAL | pending (high for #91) |
+| Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from PASGAL | pending (SSSP) |
+| Ligra-DAT, edge-density threshold (TST'26) | openalex:W7212036348 | Crossref, reproduction query | pending (α/β tuning; claims up to 42%) |
+| Scaling down to scale up: single-machine frameworks under hardware constraints (Computing 2025) | doi:10.1007/s00607-025-01510-2 | forward from GBBS; reproduction query | missing (closed); the only reproduction-style framework benchmark found |
+| Fine-grained parallel graph algorithms can be both fast and scalable | openalex:W4416889000 | forward from GBBS | rejected: UpDown hardware |
+| Graph traversal on tensor cores; DiggerBees; Edgeway | – | GBBS/PASGAL citers | rejected: GPU |
+| Parallel BFS for large-scale graph processing (IJACSA'26); hybrid degree-aware traversal (IC3SIS'26) | – | GBBS/PASGAL citers | rejected: low-tier venues, no reference baselines |
+| Parallel integer sort (PPoPP'24) | doi:10.1145/3627535.3638483 | forward from GBBS | pending, marginal (ingest; r5) |
+| Scaling parallel algorithms to massive datasets using multi-SSD machines (SPAA'25) | doi:10.1145/3694906.3743308 | forward from GBBS | rejected for r2: route to r1-ooc |
+| Read-only semi-external model (APOCS'21) | doi:10.1137/1.9781611976489.6 | frameworks helper | pending (high; shared with r1-ooc) |
+| Rust core-decomposition library (BigData'25) | doi:10.1109/BigData66926.2025.11402436 | frameworks helper | pending (k-core; Rust) |
+| Parallel contraction hierarchies (ICS'25) | doi:10.1145/3721145.3725744 | forward from GBBS; wen-2025 | pending (#91) |
+| Multi-bucket queues (SPAA'24); SMBQ (CCPE'26); waste-efficient work stealing (PPoPP'26) | – | GBBS citers | pending, marginal |
+| PaC-trees, Aspen, CPAM, Terrace | – | BYO references | rejected for r2: route to r9-dynamic |
 | ConnectIt, Afforest, det. union-find, BGSS SCC, Liu k-core, Liu batched, SemiCore, Montresor, Khaouid, internally deterministic, priority updates, phase-concurrent hash, Deterministic Galois, Demmel–Nguyen | various | seeds, earlier review | pending (connectivity reader) |
 | ρ-stepping, Mind the Gap, AdaMW, Δ-stepping, ordered GraphIt, MultiQueues, LAGraph, push-pull GraphBLAS, Galois, Rusty-PBBS, Abdi SPAA'24 | various | seeds, earlier review | pending (not yet assigned: subagent limit) |
 | Shun–Tangwongsan triangles, LOTUS, MGT, EmptyHeaded, Peregrine, Sandslash, GraphMineSuite, HyperBall, KADABRA, SILVAN, Bavarian, Brandes, PLL, ADS/HIP, Oasis | various | seeds, coverage gaps | pending (not yet assigned: subagent limit) |

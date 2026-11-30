@@ -54,3 +54,45 @@ Convergence reader (Opus, medium), 2026-11-30, as it reported:
 Catalog reader (Opus, medium), 2026-11-30: the documentation pages, clones and PyPI
 lookups listed in `catalogs.md` (versions and URLs per catalog), plus two web searches
 (GDS "billions", cuGraph "billion edges").
+
+Locality reader (Opus, high), 2026-11-30, as it reported (its raw logs are in
+/home/tux/graphlab/scratch/r2-tools/{dblp,s2,arx,oa}-log.txt):
+- DBLP API, 12 queries (propagation blocking, PageRank cache blocking, partition-centric
+  graph, graph prefetching software, SpMV graph locality cache, Graptor, in-hub temporal
+  locality, graph reordering locality analysis, P-OPT, HATS, LaganLighter, pull-based
+  vectorization): 0 hits each; the API returned an Anubis "not a bot" page, not bypassed.
+- Semantic Scholar, 2016–2026 and 2019–2026, 18 queries: "partition-centric PageRank"
+  (30 shown; GPOP TOPC kept), "Graptor vectorized graph processing" (30; Graptor and the
+  ICS'22 soft-float paper kept), "LaganLighter structure-aware graph" (15; none kept);
+  the rest returned 429 or nothing.
+- arXiv API from 2019: "propagation blocking" (15; COBRA kept); PageRank + cache +
+  locality (1; 0); "partition-centric" (4; 0); SpMV + graph + temporal locality (1; 0);
+  graph analytics + prefetch (8; 0, all hardware or ML prefetchers); ti:Graptor (0);
+  ti:LaganLighter (0); graph reordering + locality (6; 0, BOBA noted); half-precision
+  PageRank (0); au:Vandierendonck + graph (8; 0).
+- OpenAlex, 8 queries (2 hit 429): open routes for HATS, P-OPT, PB (eScholarship),
+  soft-float; none for Graptor or IISWC'21; the IPDPS'24 DOI led to UPCommons.
+- Web search, 9 queries (Grazelle PDF; IPDPS'24 title; GraphGrind ICS and ICPP; iHTL;
+  Graptor; P-OPT; LaganLighter; "PageRank faster than GPOP/PCPM"; "optimizing PageRank
+  CPUs"; Syze; APPR): kept iHTL, Syze, APPR, P-OPT, HATS.
+- Adjacent-community query (hardware architecture: "graph analytics prefetch",
+  P-OPT, HATS, COBRA): all simulated hardware; recorded as rejected near-misses.
+
+Frameworks reader (Opus, high), 2026-11-30, as it reported:
+- OpenAlex single-record lookups (work by DOI or id) still answered; `search=` and
+  `filter=cites:` failed on the daily budget. Records: W3161374268, W2802440256,
+  W4410037283, W4253426709, W2394534308, W3107316479, W4401352238, W1807272711,
+  W4396812314, W4406142257. Two guessed DOIs (Azad, BYO) resolved to wrong works and
+  were corrected through a Crossref bibliographic search.
+- Backward hop: PASGAL's `referenced_works` (25): all already in the corpus. GBBS TOPC
+  (138 references, the Ligra lineage): not expanded.
+- Forward hop (Semantic Scholar): GBBS SPAA: 202 citers, about 90 from 2023 on reviewed
+  by title, 9 kept as candidates; GBBS TOPC: 0 (indexing gap); PASGAL: 14 citers, 4 kept
+  (BFSBlitz, HisOrder, Orionet, Hyb-Stepping). Abstract batch: 429; fallback OpenAlex
+  single lookups for 10 candidates.
+- Negative results and reproductions: Crossref "reproducibility graph processing
+  frameworks evaluation" (8 hits, 0 relevant); Crossref "GAP benchmark evaluation graph
+  frameworks Ligra GBBS comparison" (1 kept: Ligra-DAT); arXiv "graph processing" AND
+  reproducib*/"negative result" AND framework (0); arXiv ti:benchmark graph frameworks
+  (6, 0 relevant). Only one reproduction-style paper found (Loukil 2025, closed).
+- To re-run when OpenAlex returns: `filter=cites:` W2802440256, W3161374268, W4396812314.
