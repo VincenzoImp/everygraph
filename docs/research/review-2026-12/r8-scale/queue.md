@@ -122,10 +122,10 @@ that matters for a decision; anti-echo-chamber checks of PROTOCOL.md done.
 | All roads lead to Rome: optimistic recovery | 10.1145/2505515.2505753 | seed | accepted: card schelter-2013-optimistic |
 | Fast failure recovery in distributed graph processing | 10.14778/2735496.2735506 | seed | accepted: card shen-2014-recovery (abstract; rejected technique) |
 | Zorro: zero-cost reactive failure recovery | SoCC 2015 | seed | pending (frontier) |
-| Pregel | 10.1145/1807167.1807184 | seed | missing (ACM DL); checkpoint scheme known from citers |
+| Pregel | 10.1145/1807167.1807184 | seed | accepted: card malewicz-2010-pregel, read in full (owner download, 2026-11-30) |
 | Build systems à la carte | 10.1145/3236774 | adjacent community (build systems) | accepted: card mokhov-2018-buildsystems |
 | A higher order estimate of the optimum checkpoint interval (Daly) | 10.1016/j.future.2004.11.016 | seed (HPC) | accepted: card daly-2006-checkpoint, read in full (owner download, 2026-11-30) |
-| A first order approximation to the optimum checkpoint interval (Young) | 10.1145/361147.361115 | backward from Daly | missing (ACM DL) |
+| A first order approximation to the optimum checkpoint interval (Young) | 10.1145/361147.361115 | backward from Daly | accepted: card young-1974-checkpoint, read in full (owner download, 2026-11-30) |
 | DMTCP: transparent checkpointing | 10.1109/IPDPS.2009.5161063 | adjacent community (HPC) | accepted: card ansel-2009-dmtcp (abstract; rejected technique) |
 | TeraHAC: HAC of trillion-edge graphs | 10.1145/3617341 | seed | accepted: card dhulipala-2024-terahac |
 | ParHAC / HAC in poly-logarithmic depth | NeurIPS 2022 | backward from TeraHAC | pending (frontier) |
@@ -161,7 +161,7 @@ are listed one by one. The rest are rejected by class, with the reason.
 | System evaluation of the Intel Optane byte-addressable NVM | 2019 | citegraph row 241 | rejected: discontinued hardware; gill-2020-optane covers the graph side |
 | XPGraph; DGAP; NVGraph | rows 43, 302, 340 | citegraph | rejected: persistent-memory dynamic stores (r9-dynamic; Optane discontinued) |
 | Replication-based fault-tolerance for large-scale graph processing (Imitator) | DSN 2014 | citegraph row 190 | rejected: distributed replication; our resume is one process |
-| Pregel | 10.1145/1807167.1807184 | citegraph row 32 | missing (ACM; in owner-downloads LINKS, not yet downloaded) |
+| Pregel | 10.1145/1807167.1807184 | citegraph row 32 | accepted: card malewicz-2010-pregel (full; owner download 2026-11-30) |
 | ShenTu; Scaling graph traversal to 281 trillion edges; XTree; 3-D partitioning | rows 4, 312, 219, 349 | citegraph | rejected: supercomputer communication; nothing transfers to one machine |
 | One trillion edges (Facebook); GraM; Chaos; GraphD; ScaleG; Start late or finish early | rows 390, 389, 267, 53, 94, 50 | citegraph | rejected: distributed systems whose contribution is communication |
 | Multithreaded asynchronous graph traversal for in-memory and semi-external memory | 10.1109/SC.2010.34 | citegraph row 25 | rejected here: semi-external traversal, r1-ooc's scope |

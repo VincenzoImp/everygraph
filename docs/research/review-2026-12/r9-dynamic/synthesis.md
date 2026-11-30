@@ -10,9 +10,11 @@ paper's, on that paper's machine; nothing was built, run or measured here.
 
 ## 1. What was covered, and how deeply
 
-- **76 cards** (`cards/`). Read depth, honestly: **17 read in full** (3 before the
-  continuation round of 2026-11-30, 12 in it, 2 late papers from the owner's downloads:
-  LLAMA and the 2025 landscape survey), 59 read in part (named sections: abstract,
+- **82 cards** (`cards/`). Read depth, honestly: **20 read in full** (3 before the
+  continuation round of 2026-11-30, 12 in it, 5 late papers from the owner's downloads:
+  LLAMA, the 2025 landscape survey, the 2026 TKDE survey, Bubble and Sallinen et al.'s
+  real-time PageRank), 62 read in part (Bw-Graph, Spruce and MBFGraph are among them:
+  their method sections were skimmed, their result sections read) (named sections: abstract,
   method, the tables or text that carry the numbers quoted). Two of the partial cards are the Iceberg and Delta
   specifications, read in every section on versions, identity, lineage and deletes and
   not in the rest, by choice. The coordinator's target for this round is 15–25 full
@@ -31,7 +33,12 @@ paper's, on that paper's machine; nothing was built, run or measured here.
   formats (Iceberg, Delta) and code of LLAMA and Raphtory.
   A fourth, independent coverage check: the 2025 IEEE Access survey of dynamic graph
   processing (`dossantos-2025-landscape`, read in full); every framework it groups as
-  relevant already had a card or a queue row.
+  relevant already had a card or a queue row. A fifth: the 2026 TKDE survey
+  (`zhang-2026-dynsurvey`, read in full), the most-connected node of the citation graph.
+  Of the roughly 65 stores and incremental systems it names, all but five have a card or
+  a queue row; the five (Wind-Bell Index, GraphTau, QRelevant, Grapin, GPMA/LPMA) are
+  GPU-only or single-edge index structures and bear on no decision (queue.md, last
+  section).
 - **Plan issues mapped**: m7-05 (temporal windows; segments designed), m9-04 (segments and
   incremental appends), m9-11 (compaction never changes a result); and the dynamic parts
   of m2-01 (container § 13), m2-07/ADR 0008 (dictionary growth), m2-12 (artifact cache),
@@ -134,6 +141,18 @@ the layered dictionary S5; per-run `t_min`/`t_max`.
   `dhulipala-2022-pactrees` Table 4, arithmetic in the card) inside one crash-safe file
   with readable older commits. Per-edge versions and in-place containers buy transactions
   and single-edge latency, which Everygraph does not sell.
+- **Late reads that confirm the run design** (2026-11-30). Bubble builds sorted segments
+  from L2-sized sorts and merges them when Σ Lᵢ / max Lᵢ ≥ α; with α = 2 both the run count
+  and the rewrites per edge are at most log₂(N/L), and its packed runs used 55–66% of
+  LSGraph's memory even with both endpoints stored (`deng-2025-bubble` §3.3.3, Table 2;
+  insert-only, in memory, 80 threads). This is a second derivation of the merge bound for
+  m9-11, beside the leveling rule. Spruce, the most space-saving in-place store, is
+  1.0–3.0× slower than a static CSR on its own BFS/PR/SSSP/WCC runs (`shi-2024-spruce`
+  Table 3), inside the BYO band. Bw-Graph packs pages by a KaMinPar + Gorder partition
+  instead of by id and cut CDLP 8.8× on one graph (`wang-2026-bwgraph` Fig. 17c): a merge
+  must keep the run's node order, so that a build-time locality reorder survives merges.
+  MBFGraph's per-block Bloom filters are for unsorted edge files; sorted runs with a
+  sparse index already skip blocks exactly (`liu-2023-mbfgraph`).
 
 ## 5. Results after an append: reuse, update, or recompute
 
@@ -141,8 +160,9 @@ the layered dictionary S5; per-run `t_min`/`t_max`.
 |---|---|---|---|---|
 | Degrees, multiplicities, event counts, integer/decimal pair sums, column statistics | Update from the new run | yes (Z-set aggregates) | none | `budiu-2023-dbsp`; ADR 0028 S1–S2 |
 | WCC (min-id labels), reachability, BFS levels, SSSP (w ≥ 0) | Continue from the stored result | yes; unique fixed point | none (insertions); a parent column for deletions | `vora-2017-kickstarter` § 1–2; `feng-2021-risgraph` |
+| SCC | Recompute (0.1); after appends only, an update merges components on the stored condensation | yes; SCCs are unique | the condensation and topological ranks | `fan-2017-doable` (TODS 2022 § 5.3: relatively bounded, O(\|AFF\|(\|ΔG\| + log \|AFF\|)); unbounded for any locally persistent algorithm) |
 | Core numbers | Exact sequential insertion per edge, or recompute for large appends | yes | none | `sariyuce-2013-streamingkcore` § 3–4; PLDS is approximate (`liu-2022-batchkcore`) |
-| PageRank (and other float iterations) | Recompute; a delta update is a different, history-keyed result | no (tolerance only) | per-iteration aggregates (≥ 2× the graph in GraphBolt) or none (delta PageRank) | `mariappan-2019-graphbolt`, `mariappan-2021-dzig`, `gong-2021-ingress`, `sahu-2024-dfpagerank`, `vaziri-2021-memoryfootprint` |
+| PageRank (and other float iterations) | Recompute; a delta update is a different, history-keyed result | no (tolerance only) | per-iteration aggregates (≥ 2× the graph in GraphBolt) or O(\|V\|) mass and residual (flow-based delta PageRank, insertions and deletions) | `mariappan-2019-graphbolt`, `mariappan-2021-dzig`, `gong-2021-ingress`, `sahu-2024-dfpagerank`, `vaziri-2021-memoryfootprint`, `sallinen-2023-realtimepagerank` (tracking cost ≤ 1.63× one recomputation, Table 4) |
 | Leiden partition and hierarchy | Recompute; incremental Leiden is research and history-keyed | no (path-dependent) | full hierarchy with exact integer aggregates (m4-06) | `sahu-2024-heuristicleiden` (84%→44% match after delete-reinsert), `zarayeneh-2021-deltascreening` (order inside a batch changes Q), `bokov-2025-ldleiden` (0.38% Q spread over threads), `lin-2026-hitleiden` |
 | Map (hierarchy layout, tiles) | Anchored update or rebuild; a function of (graph, previous map) | no | the previous map file | `hu-2014-dynamicmaps`, `mashima-2011-dynamicmaps`, `sondag-2018-stabletreemaps`, `vernier-2020-timetreemaps` |
 
@@ -151,7 +171,8 @@ Rules that follow:
   append: update | continue | carry forward if check passes | recompute", and "equal to
   from-scratch: exact | to tolerance | no", plus the guarantee class of the update:
   "bounded | relatively bounded | localizable | none" (`fan-2017-doable`: reachability
-  is bounded under insertions only; SCC is unbounded even under one insertion). Ingress
+  is bounded under insertions only; SCC is unbounded even under one insertion, but
+  relatively bounded by merging on the condensation, TODS 2022 § 5.3). Ingress
   shows the right memo level is a property of the algorithm, from O(1) extra state for
   delta PageRank to O(rounds × |E|), chosen from checkable conditions
   (`gong-2021-ingress` § 3–5).
@@ -287,6 +308,21 @@ extrapolations; and nothing in `.eg` or `.egmap` must change now (§ 3, last row
   - CommonGraph's headline gain comes from deletions; for append-only data it is free,
     so its weight in § 6 is lower than the earlier text implied.
   - No full read contradicted R1–R8.
+- **Corrections from the late papers of 2026-11-30.**
+  - `missing.md` and `queue.md` listed "Real-Time PageRank on Dynamic Graphs" (HPDC 2023,
+    10.1145/3588195.3593004) as the published version of Sahu's DF PageRank. It is a
+    different paper by Sallinen, Luo and Ripeanu (`sallinen-2023-realtimepagerank`);
+    `sahu-2024-dfpagerank` is corrected.
+  - `queue.md` gave Bubble's venue as ICS 2025; it is SC 2025.
+  - § 5's SCC rule "recompute is the safe default" stays for 0.1, but it is not the only
+    exact option: with appends only, merging on the condensation is exact and relatively
+    bounded (`fan-2017-doable`, TODS § 5.3). The incremental algorithms there were 37×
+    (SCC) to 393× faster than batch on unit updates and 1.7–11.6× at 5–20% changes,
+    single-threaded.
+  - Sallinen et al. report that the PageRank of GraphLab, GraphChi, Galois, TOTEM,
+    HavoqGT, GraphOne and GraphBolt mishandled sinks in directed graphs (§ 2.2, citing
+    their earlier work). Everygraph's PageRank oracle should include sinks and a vertex
+    that becomes a sink (proposal for r7-trust / m3-16).
 
 ## 10. Experiments proposed (none run)
 
@@ -300,24 +336,27 @@ extrapolations; and nothing in `.eg` or `.egmap` must change now (§ 3, last row
 
 ## 11. Open doubts, saturation and the frontier
 
-- **Read depth.** 15 cards read in full (§ 1, § 3 "Read depth behind each rule"); 59 in
+- **Read depth.** 20 cards read in full (§ 1, § 3 "Read depth behind each rule"); 62 in
   part. The partial reads behind a rule are R7's (Holme & Saramäki, Wu et al., Casteigts
   et al.) and R8's Tegra; both rules are cheap text options, so this does not block them.
   The Leiden, map and dynamic-drawing cards (§ 5 rows 5–6, § 7) are partial; their
   takeaways ("recompute", "anchored update or rebuild") are conservative defaults and
   would not change with a full read of the speed numbers.
 - **Missing** (`missing.md`; 5 found by the owner in the continuation round, 2 more in
-  the late-papers round): top four — the 2026 TKDE survey of dynamic graph processing
-  (coverage check, IEEE), Postmortem PageRank on temporal graphs (PageRank at many time
-  points), Spruce, Naiad (OpenAlex lists an ACM open-access URL that blocks scripts).
-  LLAMA's paper and the 2025 IEEE Access survey arrived in the owner's downloads on
-  2026-11-30 and are read in full.
+  the late-papers round): top three now — Postmortem PageRank on temporal graphs
+  (PageRank at many time points), Naiad (OpenAlex lists an ACM open-access URL that
+  blocks scripts), TeGraph. LLAMA's paper, the 2025 IEEE Access survey and the 2026 TKDE
+  survey arrived in the owner's downloads on 2026-11-30 and are read in full, with
+  Bubble, Bw-Graph, Spruce, MBFGraph, Sallinen et al. and the TODS version of Fan et al.
 - **Saturation: reached for the decision-relevant questions.** PROTOCOL's rule needs two
   passes of different query families and a snowball from the most relevant works that
   find nothing new that matters. Done: pass 1 (Semantic Scholar graph), pass 2 (Crossref,
   adjacent communities), pass 3 (OpenAlex graph seeded with LSMGraph, GraphBolt, RisGraph
   and the other core works): pass 3 added 106 new candidates and none changed a rule; the
   five found papers confirmed R5 and the capability-sheet field and changed no rule.
+  The late round (seven papers, 2026-11-30) closed the coverage check against the 2026
+  TKDE survey with no new decision-relevant system, and refined two rows of § 5 (SCC,
+  PageRank state); no rule changed.
   The twelve full reads made three rules more precise and corrected five sentences of
   this file (§ 9), but overturned nothing.
 - **Unexpanded frontier, recorded as such**: about 125 `pending` rows in `queue.md`
