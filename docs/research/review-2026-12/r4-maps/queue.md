@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 34 cards; pass 1 not complete; citation graph running.
+- **Status (checkpoint 1).** 35 cards; pass 1 not complete; citation graph running.
 
 ## Candidates
 
@@ -72,7 +72,7 @@ missing.md). "via" names how it was found.
 | A review and characterization of PVA (Angelini 2018) | doi:10.3390/informatics5030031 | AREAS seed | accepted |
 | Trust, but verify (CHI 2017) | doi:10.1145/3025453.3025456 | search "approximate visualization trust" | accepted |
 | Interactive dynamics for visual analysis (CACM 2012) | doi:10.1145/2133806.2133821 | AREAS seed family | accepted |
-| Generalized selection (Heer 2008) | doi:10.1145/1357054.1357203 | AREAS seed family | pending (downloaded, not read) |
+| Generalized selection (Heer 2008) | doi:10.1145/1357054.1357203 | AREAS seed family | accepted |
 | Selection: 524,288 ways (Wills 1996) | doi:10.1109/INFVIS.1996.559216 | AREAS seed family | missing (M10) |
 | CMV state of the art (Roberts 2007) | doi:10.1109/CMV.2007.20 | AREAS seed family | accepted |
 | Snap-Together (North & Shneiderman 2000) | doi:10.1145/345513.345282 | AREAS seed | pending |
