@@ -31,13 +31,16 @@ first, unstyled mockup, which had a switch for every alternative.
 
 ### First open: it says what it will do before doing it
 
-| Drop a file | Plan and estimate | Progress |
+| Drop a file | Plan | Progress |
 |---|---|---|
 | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/01-first-open.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/02-preflight.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/03-progress.webp?raw=true) |
 
-> **V1 — the plan card.** ★ As shown: what was detected, what will happen, time, memory
-> and disk against what the machine has, then Start. Alternative: start immediately and
-> show the same information while running.
+> **V1 — the plan card.** ★ As shown: what was detected, what will happen, memory and
+> disk against what the machine has, then Start. Alternative: start immediately and
+> show the same information while running. The screenshot predates the review of
+> 2026-12: the plan no longer predicts a time (`docs/ux-contract.md` P-19); time appears
+> only as measured, while and after the work runs. `style/viewer.html` shows the card as
+> it is now.
 
 ### The map style — the biggest question of taste
 
@@ -50,8 +53,10 @@ first, unstyled mockup, which had a switch for every alternative.
 > ★ **Bubbles by default, Cells as a second view.** Bubbles show size exactly, nesting
 > shows the hierarchy, and a parent can be clicked in the gaps. They waste space.
 > **Cells by default.** They fill the screen and look like a real map (the light version
-> is the most attractive image here), but area is only approximate, a shared border looks
-> like "related" when it means nothing, and deep inside one region everything is one hue.
+> is the most attractive image here), but area is only approximate, a map-like view
+> invites readers to apply the rules of real maps, and deep inside one region everything
+> is one hue. (The reason first given here, that a shared border reads as "related", is
+> not supported: the one test found was not significant, on two trials; r10-users M2.)
 > **Only one of the two**, to halve the work.
 
 > **V3 — default theme.** ★ Dark for the viewer, light for exported images. Or: follow
@@ -63,6 +68,12 @@ first, unstyled mockup, which had a switch for every alternative.
 > political map); names and borders carry identity.
 > **One colour per top region** (as in the screenshots): prettier, but some pairs are too
 > close and colours repeat anyway beyond eight.
+> **Proposed by the review of 2026-12, for the owner to decide:** a **hue family per
+> top-level region**, from `regions.parent`, lighter or darker with depth. Readers take
+> the same colour to mean "related" (one study of 2006, 48 people: 6.8 on a 9-point
+> scale), so reused colours suggest links that are not there; a family makes the same
+> colour mean "inside the same top-level region", which is true. The viewer's **Preview
+> options** switch between the three, and `style/data.html` § 2 shows them side by side.
 
 ### Zooming in, selecting, inspecting
 
@@ -123,6 +134,9 @@ first, unstyled mockup, which had a switch for every alternative.
 
 > **V12 — the caption strip at the bottom of every view** ("182 of 280 sub-regions on
 > screen · no links drawn until you select something · distance is not a measurement").
+> It also says what position means at the level on screen: inside a parent, regions that
+> exchange more tend to sit closer; between top-level regions, position means nothing
+> (DESIGN D17).
 > ★ Always visible, and always included in exported images. Alternative: shown on demand.
 
 **What is faked and will be hard for real** (so the mockup does not promise too much):
@@ -163,8 +177,8 @@ error card and the viewer around a map. These are the images to judge by.
 
 What was measured: in Datum the orange accent is too close to the error red and, for some
 colour-blind users, to the warning amber; the other systems fix this. Every data palette
-keeps its ten colours distinguishable for the two common forms of colour blindness, none
-by a wide margin. Heavy versions of the mark read as a target or an eye; thin and medium
+keeps its ten colours apart under simulated protanopia and deuteranopia, none by a wide
+margin; that is a measured floor, not a claim to be colour-blind safe. Heavy versions of the mark read as a target or an eye; thin and medium
 weights read as nested contours.
 
 > **I0 — which system?**
@@ -212,7 +226,8 @@ The landing page in the three round-1 directions:
 | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-09-notebook-html.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-10-notebook-text.webp?raw=true) |
 
 > **N1 — rich output.** ★ Styled cards in notebooks, the same content as plain text in a
-> terminal. Alternative: plain text everywhere.
+> terminal. Alternative: plain text everywhere. In 0.1 a map opens in the browser with
+> `g.map().show()`; the map as a notebook widget comes in 0.2.
 
 > **N2 — errors.** ★ The explanation first, the Python traceback folded away. Alternative:
 > always show the traceback.

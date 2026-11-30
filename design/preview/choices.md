@@ -25,7 +25,9 @@ during development, not at 0.1).
 > otherwise, with a line in the summary. **Always ask explicitly** and refuse to guess.
 
 > **A5 — how much of the machine to use**
-> ★ **All physical cores, half of free memory**, unless told otherwise.
+> ★ **All physical cores, and a share of the memory the process may use** (the
+> container's limit when there is one, otherwise the physical memory), unless told
+> otherwise.
 > **A polite fraction** (half the cores, a fifth of memory) for shared machines.
 
 ## B. Words

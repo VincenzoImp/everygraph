@@ -23,10 +23,10 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
-  machine   16 cores · 61 GB RAM (16 GB free) · NVMe, 1.4 TB free
-  budget    8.0 GB memory (default: half of free RAM)
+  machine   16 cores · 61 GB RAM (16 GB free) · 1.4 TB free on disk
+  budget    8.0 GB memory (default)
   plan      build on disk — the graph is 4.6× the memory budget
-  estimate  3 min 40 s · peak 5.9 GB · 61 GB scratch · result 9.3 GB
+  needs     peak 5.9 GB · 61 GB scratch · result 9.3 GB
 
   reading       ████████████████  1,830,402,118 rows          1 min 41 s
   identifiers   ████████████████  212,418,907 addresses            38 s
@@ -57,18 +57,21 @@ Ctrl-C to stop.
 ```
 
 > **Choice 2 — how much does it say?**
-> ★ **A.** As above: a summary of what it understood, the plan with estimates, one line
-> per phase, a result line and a suggested next command.
+> ★ **A.** As above: a summary of what it understood, the plan with the memory, scratch
+> and output it needs, one line per phase, a result line and a suggested next command.
+> The plan never predicts a time; time appears only as measured, while and after it runs.
 > **B.** Quiet by default (one progress line, one result line); the detail with `-v`.
 
 > **Choice 3 — does it wait for a yes?**
 > ★ **A.** It starts immediately; `--dry-run` shows the plan without running.
-> **B.** It asks "Proceed? [Y/n]" when the estimate exceeds 10 minutes or 20 GB of
-> scratch; `--yes` skips the question.
+> **B.** It asks "Proceed? [Y/n]" when the job needs more than 20 GB of scratch;
+> `--yes` skips the question.
 
 > **Choice 4 — default memory budget**
 > **A.** A fifth of free RAM: polite on a shared machine, slower.
-> ★ **B.** Half of free RAM: usually what a person at their own computer wants.
+> ★ **B.** A share of the memory the process may use: the container's limit when there
+> is one, otherwise the physical memory, less some room for the system. The same rule
+> as DuckDB's default memory limit; the share is set when the planner is built.
 > **C.** Everything that is free.
 
 ---
@@ -139,12 +142,12 @@ transfers.eg · 9.3 GB · created 2026-11-24 from transfers.parquet
 $ everygraph doctor
   cores        16 physical (32 threads)         ✓
   memory       61 GB · 44 GB free               ✓
-  storage      NVMe · 5.4 GB/s sequential read  ✓  out-of-core work will be fast
   scratch      /tmp on the same disk · 1.4 TB   ✓
   limits       no container memory limit        ✓
   graphics     discrete GPU found               ✓  the map will be smooth
 
-  Suggested: --memory 22GB for single jobs on this machine.
+  Default budget: 8.0 GB, a share of the 61 GB this process may use.
+  Read rates are measured during each run; explain shows them after it.
 ```
 
 ---
