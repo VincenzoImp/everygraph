@@ -1,0 +1,103 @@
+time 1796055717.305773265
+loadavg 14.82 16.36 15.97 1/2824 755726
+cgroup /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/run-p755144-i340255332.scope
+memory.max 21474836480 memory.swap.max 0
+memory.current 8990081024 memory.peak 21474836480
+## proc_self_io
+rchar: 10985301085
+wchar: 3076
+syscr: 386
+syscw: 39
+read_bytes: 10320924672
+write_bytes: 12288
+cancelled_write_bytes: 0
+## cpu.stat
+usage_usec 550585607
+user_usec 545936242
+system_usec 4649364
+nice_usec 0
+nr_periods 0
+nr_throttled 0
+throttled_usec 0
+nr_bursts 0
+burst_usec 0
+## memory.pressure
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5791
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5791
+## memory.events
+low 0
+high 0
+max 548
+oom 0
+oom_kill 0
+oom_group_kill 0
+## memory.stat
+anon 475136
+file 8964079616
+kernel 24215552
+kernel_stack 16384
+pagetables 102400
+sec_pagetables 0
+percpu 4896
+sock 0
+vmalloc 0
+shmem 0
+zswap 0
+zswapped 0
+file_mapped 0
+file_dirty 8192
+file_writeback 0
+swapcached 0
+anon_thp 0
+file_thp 0
+shmem_thp 0
+inactive_anon 0
+active_anon 356352
+inactive_file 8964079616
+active_file 0
+unevictable 0
+slab_reclaimable 23691144
+slab_unreclaimable 297272
+slab 23988416
+workingset_refault_anon 0
+workingset_refault_file 0
+workingset_activate_anon 0
+workingset_activate_file 0
+workingset_restore_anon 0
+workingset_restore_file 0
+workingset_nodereclaim 0
+pgdemote_kswapd 0
+pgdemote_direct 0
+pgdemote_khugepaged 0
+pgpromote_success 0
+pgscan 331264
+pgsteal 331264
+pgscan_kswapd 0
+pgscan_direct 331264
+pgscan_khugepaged 0
+pgsteal_kswapd 0
+pgsteal_direct 331264
+pgsteal_khugepaged 0
+pgfault 1237889
+pgmajfault 0
+pgrefill 0
+pgactivate 0
+pgdeactivate 0
+pglazyfree 0
+pglazyfreed 0
+swpin_zero 0
+swpout_zero 0
+zswpin 0
+zswpout 0
+zswpwb 0
+thp_fault_alloc 3733
+thp_collapse_alloc 0
+thp_swpout 0
+thp_swpout_fallback 0
+numa_pages_migrated 0
+numa_pte_updates 0
+numa_hint_faults 0
+## host io.stat (root cgroup, whole device)
+259:0 rbytes=85949245936640 wbytes=15952588177408 rios=2898728364 wios=165810954 dbytes=2763887214592 dios=157083
+## host diskstats
+ 259       0 nvme0n1 2898728364 19184243 167869620970 1510864087 165810954 60591568 31157398784 2416971783 0 36966480 3929510720 157083 0 5398217216 53825 1018899 1621024

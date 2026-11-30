@@ -1,0 +1,103 @@
+time 1796056517.169643920
+loadavg 9.74 11.90 13.55 1/2801 766432
+cgroup /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/run-p766346-i340266534.scope
+memory.max 21474836480 memory.swap.max 0
+memory.current 4767879168 memory.peak 15439507456
+## proc_self_io
+rchar: 5172087027
+wchar: 4752080381
+syscr: 18543
+syscw: 18167
+read_bytes: 4752080896
+write_bytes: 12288
+cancelled_write_bytes: 0
+## cpu.stat
+usage_usec 23183889
+user_usec 18834651
+system_usec 4349238
+nice_usec 0
+nr_periods 0
+nr_throttled 0
+throttled_usec 0
+nr_bursts 0
+burst_usec 0
+## memory.pressure
+some avg10=0.00 avg60=0.00 avg300=0.00 total=0
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+## memory.events
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+## memory.stat
+anon 471040
+file 4752093184
+kernel 11440128
+kernel_stack 16384
+pagetables 106496
+sec_pagetables 0
+percpu 3808
+sock 0
+vmalloc 0
+shmem 0
+zswap 0
+zswapped 0
+file_mapped 0
+file_dirty 12288
+file_writeback 0
+swapcached 0
+anon_thp 0
+file_thp 0
+shmem_thp 0
+inactive_anon 0
+active_anon 368640
+inactive_file 4752072704
+active_file 0
+unevictable 0
+slab_reclaimable 10907648
+slab_unreclaimable 314224
+slab 11221872
+workingset_refault_anon 0
+workingset_refault_file 0
+workingset_activate_anon 0
+workingset_activate_file 0
+workingset_restore_anon 0
+workingset_restore_file 0
+workingset_nodereclaim 0
+pgdemote_kswapd 0
+pgdemote_direct 0
+pgdemote_khugepaged 0
+pgpromote_success 0
+pgscan 0
+pgsteal 0
+pgscan_kswapd 0
+pgscan_direct 0
+pgscan_khugepaged 0
+pgsteal_kswapd 0
+pgsteal_direct 0
+pgsteal_khugepaged 0
+pgfault 681569
+pgmajfault 0
+pgrefill 0
+pgactivate 0
+pgdeactivate 0
+pglazyfree 0
+pglazyfreed 0
+swpin_zero 0
+swpout_zero 0
+zswpin 0
+zswpout 0
+zswpwb 0
+thp_fault_alloc 4126
+thp_collapse_alloc 0
+thp_swpout 0
+thp_swpout_fallback 0
+numa_pages_migrated 0
+numa_pte_updates 0
+numa_hint_faults 0
+## host io.stat (root cgroup, whole device)
+259:0 rbytes=86490095178752 wbytes=15955650244608 rios=2902917532 wios=165838416 dbytes=2763887214592 dios=157083
+## host diskstats
+ 259       0 nvme0n1 2902917532 19185655 168925967146 1512433431 165838416 60594664 31163379384 2417006803 0 37113888 3931115542 157083 0 5398217216 53825 1019134 1621481
