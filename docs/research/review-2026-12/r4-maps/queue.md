@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 37 cards; pass 1 not complete. **Citation-graph pass: pending** (OpenAlex budget spent on 2026-11-30; seeds in citegraph/seeds.txt, 2 hops, keywords in search-log.md; the coordinator runs it once a key is in place).
+- **Status (round 2, 2026-11-30).** 51 cards (19 read in full, 11 read from code at a commit, the rest partial, secondary or abstract). The coordinator's citation graph (citegraph/r4-maps-seeds.tsv, 400 rows) is triaged below. Not covered: see synthesis § 9 for the frontier.
 
 ## Candidates
 
@@ -48,7 +48,7 @@ missing.md). "via" names how it was found.
 | Title | Id | Found via | Decision |
 |---|---|---|---|
 | Graph Cities (BigVis 2021) | abello-2021-graphcities | AREAS seed | accepted |
-| Giga Graph Cities (CG&A 2022) | doi:10.1109/MCG.2022.3172650 | AREAS seed | missing (M1) |
+| Giga Graph Cities (CG&A 2022) | doi:10.1109/MCG.2022.3172650 | AREAS seed | accepted (full text from the owner, round 2) |
 | Graph-Cities code | github endlesstory0428/Graph-Cities | AREAS seed | accepted (in abello-2021-graphcities) |
 | BGS: Big Graph Surfer (EI 2018) | doi:10.2352/ISSN.2470-1173.2018.01.VDA-378 | AREAS seed | accepted (abstract card); full text missing (M2, M3) |
 | Graph mapping (InfoVis journal 2017) | doi:10.1177/1473871616661195 | AREAS seed | missing (M4); code carded as jonker-2017-graphmapping |
@@ -69,7 +69,7 @@ missing.md). "via" names how it was found.
 | VegaFusion, M4, DIEL, Khameleon, ForeCache | — | backward from Mosaic | pending |
 | Progressive analytics (Fekete–Primet 2016) | arXiv:1607.05162 | AREAS seed | accepted |
 | Progressive VA (Stolper 2014) | doi:10.1109/TVCG.2014.2346574 | AREAS seed | missing (M6; Unpaywall is_oa false) |
-| How progressive visualizations affect exploratory analysis (Zgraggen 2017) | doi:10.1109/TVCG.2016.2607714 | AREAS seed | pending (HAL hal-01377896 returned HTML to curl; retry) |
+| How progressive visualizations affect exploratory analysis (Zgraggen 2017) | doi:10.1109/TVCG.2016.2607714 | AREAS seed | accepted (thesis ch. 5 from the owner, round 2) |
 | A review and characterization of PVA (Angelini 2018) | doi:10.3390/informatics5030031 | AREAS seed | accepted |
 | Trust, but verify (CHI 2017) | doi:10.1145/3025453.3025456 | search "approximate visualization trust" | accepted |
 | Interactive dynamics for visual analysis (CACM 2012) | doi:10.1145/2133806.2133821 | AREAS seed family | accepted |
@@ -81,10 +81,10 @@ missing.md). "via" names how it was found.
 | Crossfilter (Square, library) | github crossfilter/crossfilter | AREAS seed | pending (code) |
 | Improvise (Weaver 2004) | doi:10.1109/INFVIS.2004.12 | backward from Roberts | pending |
 | Guidelines for using multiple views (Wang Baldonado 2000) | doi:10.1145/345513.345271 | backward from Roberts | pending |
-| NodeTrix (TVCG 2007) | doi:10.1109/TVCG.2007.70582 | AREAS seed | accepted |
+| NodeTrix (TVCG 2007) | doi:10.1109/TVCG.2007.70582 | AREAS seed | accepted (full read in round 2) |
 | ZAME (PacificVis 2008) | doi:10.1109/PACIFICVIS.2008.4475479 | AREAS seed | accepted earlier (sota-2026-11-26, read in full); card pending |
 | Visual analysis of large graphs STAR (von Landesberger 2011) | doi:10.1111/j.1467-8659.2011.01898.x | AREAS seed family | pending |
-| Visual comparison (Gleicher 2011) | doi:10.1177/1473871611416549 | AREAS seed family | missing (M8; Unpaywall is_oa false) |
+| Visual comparison (Gleicher 2011) | doi:10.1177/1473871611416549 | AREAS seed family | accepted (preprint from the owner, round 2) |
 | Considerations for visualizing comparison (Gleicher 2018) | doi:10.1109/TVCG.2017.2744199 | AREAS seed family | pending |
 | Mapping change in large networks (Rosvall 2010) | doi:10.1371/journal.pone.0008694 | alluvial for partitions | accepted |
 | Design space of implicit hierarchy visualization (Schulz 2011) | doi:10.1109/TVCG.2010.79 | hierarchy views | pending |
@@ -114,3 +114,120 @@ missing.md). "via" names how it was found.
 | Earlier review, abstract only: Grouse 2007, MapSets 2015, Mondal 2018, graphVizdb 2016, GPU FA2 2017, Wang 2024 stress, Smelser 2024 normalized stress | papers/maps | earlier review | pending (read the ones that carry a rule we use: Zinsmaier LOD, Smelser/Wang stress) |
 | Earlier review, not accessible: Gronemann–Jünger 2012, Wang circle packing CHI 2006, OpenOrd 2011, Lhuillier bundling STAR 2017, Cornac 2020 | — | earlier review | pending (re-search with Unpaywall; then missing.md) |
 | 3D graph cities, VR graph tools | — | search | rejected: 3D/VR out of scope |
+
+## Round 2 additions (2026-11-30): cells, power diagrams, geometric honesty
+
+Found via the earlier review's downloaded PDFs (papers/maps), the r10-users cards, and
+search-log pass 2 queries. Decisions:
+
+| Title | Id | Found via | Decision |
+|---|---|---|---|
+| Computing Voronoi treemaps (Nocaj–Brandes 2012) | doi:10.1111/j.1467-8659.2012.03078.x | earlier review (downloaded) | accepted |
+| Bubble treemaps (Görtler 2018) | doi:10.1109/TVCG.2017.2743959 | earlier review (downloaded) | accepted |
+| Neighborhood-preserving Voronoi treemaps (Paetzold 2025) | doi:10.1109/TVCG.2025.3633905 | earlier review (downloaded) | accepted |
+| NCP circle packing (Li 2026) | doi:10.26599/cvm.2025.9450499 | earlier review (downloaded) | accepted |
+| Multi-scale community visualization (Langevin 2015) | Uncharted PDF | earlier review (downloaded) | accepted |
+| Treemap-based graph layout (Muelder–Ma 2008) | doi:10.1109/PACIFICVIS.2008.4475481 | earlier review (downloaded) | accepted |
+| GosperMap (Auber 2013) | doi:10.1109/TVCG.2013.91 | earlier review (downloaded) | accepted |
+| GMap (Gansner 2010) | doi:10.1109/PACIFICVIS.2010.5429590 | earlier review (downloaded) | accepted |
+| Interactive hierarchical data evaluation (Woodburn 2019) | doi:10.1109/VISUAL.2019.8933545 | arXiv title search | accepted |
+| Map-like vs treemaps experiment (Pang 2019) | arXiv:1909.09351 | OpenAlex search "Voronoi treemap user study" | accepted |
+| Perceptual guidelines for rectangular treemaps (Kong 2010) | doi:10.1109/TVCG.2010.186 | OpenAlex search | accepted |
+| Crowdsourcing graphical perception (Heer–Bostock 2010) | doi:10.1145/1753326.1753357 | backward from Kong | accepted (partial: area experiments) |
+| Spatialization design: points vs landscapes (Tory 2007) | doi:10.1109/TVCG.2007.70596 | r10 card hograefer-2020-maplike | missing (M13) |
+| Dot vs landscape spatializations, memory (Tory 2009) | doi:10.1109/TVCG.2009.127 | r10 card hograefer-2020-maplike | missing (M14) |
+| Space efficiency of 2D tree drawings (McGuffin–Robert 2010) | doi:10.1057/ivs.2009.4 | backward from Görtler | missing (M15) |
+| Survey on user studies of treemaps (Fiedler 2020) | doi:10.1145/3430036.3430054 | OpenAlex search | missing (M16, ACM) |
+| What makes you think this is a map? (Pang 2016) | doi:10.1145/2968220.2968239 | backward from Pang 2019 | missing (M17, low) |
+| Stasko et al. 2000; Barlow & Neville 2001 (space-filling hierarchy studies) | doi:10.1006/ijhc.2000.0420 ; doi:10.1109/INFVIS.2001.963290 | backward from Woodburn | pending (older, small; read only if M16 is not obtained) |
+| Hogräfer 2020, map-like STAR; Fabrikant 2004/2006; Montello 2003; Saket 2014/2015; Jianu 2014; McNutt 2020; vanham 2009; Nobre 2019 | r10-users cards | r10-users | accepted by r10-users; cited, not duplicated |
+
+## Citation-graph triage (coordinator run: citegraph/r4-maps-seeds.tsv, 27 seeds, 2 hops, 400 rows)
+
+The graph is dominated by the progressive-analytics and database seeds (Fekete, Mosaic,
+Falcon, imMens, Stolper, Zgraggen): about 60 % of the rows are approximate query
+processing, data cubes and progressive systems. Row numbers refer to the TSV order.
+Found via: citegraph (OpenAlex, 2 hops).
+
+**Accepted for reading (next round, in this order):**
+
+| Row | Title | Id | Decision and reason |
+|---|---|---|---|
+| 264 | Visualizing Group Structures in Graphs: A Survey (Vehlow 2016) | doi:10.1111/cgf.12872 | pending → read: the survey of group/region drawings (containment, Euler, colour); the closest survey to cells vs discs |
+| 239 | State of the Art in Empirical User Evaluation of Graph Visualizations (Burch 2020) | doi:10.1109/access.2020.3047616 (OA) | pending → read: a second index of user studies; anti-echo check for § 10 |
+| 18 | Improved Visual Saliency of Graph Clusters with Orderable Node-Link Layouts (2024) | doi:10.1109/tvcg.2024.3456167 | pending → read: cluster saliency in node-link, overlaps r10's alnaami-2024 |
+| 205 | Investigating Visual Perception of Degree Centrality (2025) | doi:10.1109/tvcg.2025.3567129 | pending → read: node size/position misreading (m5-12) |
+| 75 | De-Emphasise, Aggregate, and Hide (2024) | doi:10.1109/tvcg.2024.3397785 (OA) | pending → read: group-level transformations study; fits display-filter semantics (§ 3) |
+| 74 | Design and Evaluation of Visual Summaries for Large Networks (2025) | — | pending → read: summary views of large networks |
+| 206 | Mosaic Selections (2025) | doi:10.1109/tvcg.2025.3634649 (OA) | pending → read: selection model at scale (§ 3) |
+| 9 | Kyrix (CGF 2019) | doi:10.1111/cgf.13708 | pending (already queued) |
+| 63 | Nanocubes (VIS 2013) | doi:10.1109/TVCG.2013.179 | pending (already queued) |
+| 10 | Hashedcubes (VIS 2016) | doi:10.1109/tvcg.2016.2598624 | pending → read with Nanocubes: memory of pre-aggregates |
+| 252 | Declarative rendering model for multiclass density maps (Jo 2018) | (OA) | pending → read: input to X5 (edge-density raster) |
+| 250 | Cornac: huge graph visualization with big data infrastructure (2018) | (OA) | pending → read: closes an earlier-review gap (not accessible before) |
+| 321 | Matrix Zoom: a visual interface to semi-external graphs (Abello–van Ham 2004/05) | doi:10.1109/INFVIS.2004.46 | pending → read: semi-external graph browsing, the closest old prior art to the budgeted viewer |
+| 327 | Multiscale visualization of small world networks (Auber 2003) | (OA) | pending → read: aggregated node-link prior art |
+| 328 | Overlaying Graph Links on Treemaps (Fekete 2003) | poster | pending → read if found: links over a containment layout = our selection links |
+| 330 | Squarified Treemaps (Bruls 2000) | doi:10.1007/978-3-7091-6783-0_4 | pending (low): background for kong-2010 |
+| 377 | Multiscale Visualization: A Structured Literature Analysis (2021) | doi:10.1109/tvcg.2021.3109387 (OA) | pending → read: anti-echo check on semantic zoom |
+| 222 | Scalability in Visualization (2022) | doi:10.1109/tvcg.2022.3231230 (OA) | pending → read: definitions for the scale claims |
+| 1, 15, 133, 34, 168, 184 | Steering the Craft (2017); ProReveal (2019); Survey on Progressive Visualization (2023); cognitive biases in progressive vis (2021); visual stability in PVA (2017); Trust me, I'm partially right (2012) | various | pending → read the 2023 survey first; the others only if it changes § 5 |
+| 369, 367, 228 | DuckDB-wasm; VegaFusion; DIEL | various | pending (already queued from Mosaic) |
+
+**Rejected, by group (with reason):**
+
+- Approximate query processing and sampling engines (rows 3, 4, 30, 37, 41, 43, 44, 58,
+  61, 64, 68, 86, 87, 102, 106, 111, 136, 141, 164, 175, 211, 225, 235, 237, 243, 244,
+  253, 260, 266, 267, 272, 284, 286, 372, 373, 378, 379, 381, 391): rejected — database
+  techniques for tabular aggregates; our pre-aggregates are exact and per region; r6 and
+  r12 cover query engines.
+- Progressive analytics for non-graph data (rows 6, 13, 14, 26, 32, 33, 35, 36, 42, 51,
+  53, 54, 80, 89, 92, 107, 110, 123, 125, 127, 129, 134, 150, 160, 161, 207, 218, 220,
+  221, 230, 236, 242, 249, 251, 261, 345, 384, 385, 394): rejected — domain systems; the
+  user-level evidence is covered by zgraggen-2017 and the 2023 survey (accepted above).
+- Visualization grammars, dashboards, recommendation and NL interfaces (rows 45, 55, 57,
+  78, 98, 103, 124, 135, 137, 139, 154, 155, 156, 158, 159, 165, 166, 246, 255, 256,
+  304, 306, 322, 347, 355, 363, 366, 370, 371, 380, 382, 392, 202, 203): rejected —
+  outside the map and graph scope; r12 covers notebook and widget interfaces.
+- Edge bundling (rows 20, 22, 47, 48, 69, 171, 181, 182, 186, 190, 318): rejected for
+  0.1 — D25 excludes bundling; Wallinger 2021 (read earlier) shows bundles invent
+  structure; keep the 2017 STAR (row 20) as a monitor item.
+- Dynamic and multilayer network visualization (rows 19, 21, 79, 140, 180, 231, 281,
+  290, 375): rejected here — area r9-dynamic owns time; the time strip (F11) needs only
+  per-region buckets.
+- Domain applications and tools on small graphs (rows 25, 46, 49, 82, 85, 96, 108, 109,
+  112, 113, 119, 142, 144, 162, 169, 177, 185, 187, 192, 193, 195, 196, 210, 212, 213,
+  226, 232, 240, 247, 257, 258, 263, 268, 269, 270, 276, 277, 279, 285, 287, 292, 293,
+  294, 296, 298, 301, 302, 305, 314, 316, 317, 319, 325, 351, 353, 356, 358, 364, 388,
+  389, 390, 396, 397, 400): rejected — ≤ 10⁴ nodes, no rule that transfers, or a
+  domain case study.
+- Layout algorithms already covered by the earlier review or r2 (rows 29, 50, 95, 116,
+  145, 146, 153, 163, 173, 197, 199, 214, 241, 288, 297, 299, 326, 339, 341, 348):
+  rejected here — classic or ML layouts; sota-maps.md and m1-18 cover the decision.
+- Surveys of general visualization, big-data tooling and position papers (rows 7, 8, 11,
+  16, 17, 27, 28, 38, 39, 40, 56, 59, 60, 62, 65, 66, 67, 70, 71, 72, 73, 76, 77, 81,
+  83, 84, 88, 90, 91, 93, 94, 97, 99, 100, 101, 104, 105, 114, 115, 117, 118, 120, 121,
+  122, 126, 128, 130, 131, 132, 138, 143, 147, 148, 149, 151, 152, 157, 167, 170, 172,
+  174, 176, 178, 179, 183, 188, 189, 191, 194, 198, 200, 201, 204, 208, 209, 215, 216,
+  217, 219, 223, 224, 227, 229, 233, 234, 238, 245, 248, 254, 259, 262, 265, 271, 273,
+  274, 275, 278, 280, 282, 283, 289, 291, 295, 300, 303, 307, 308, 310, 312,
+  313, 315, 320, 323, 324, 329, 331, 332, 333, 334, 335, 336, 337, 338, 340, 342, 343,
+  344, 346, 349, 350, 352, 354, 357, 359, 360, 361, 362, 365, 368, 374, 376, 383, 386,
+  387, 393, 395, 398, 399): rejected or already carded — either already read in this
+  area or by r10-users (e.g. rows 2 Nobre 2019, 23 van Ham DOI 2009, 97 Moritz 2017,
+  143 Hogräfer 2020, 152 Yoghourdjian 2018, 248 Falcon, 282 Liu–Heer 2014, 295 Brehmer,
+  296 GraphTrail, 393 Kyrix-S), or generic surveys and position papers with no technique
+  for an open issue. Near-misses looked at again (anti-echo check): rows 24 and 311
+  (Grouse/GrouseFlocks, steerable hierarchy exploration) and 309 (visual comparison of
+  hierarchies, Holten–van Wijk 2008) — kept as pending low (see the list below); row 223 (BrowVis, large
+  graphs in the browser) and 383 (NetV.js) — rejected, rendering libraries without a
+  memory model beyond ours.
+
+**Rows already in the queue or carded elsewhere:** 2 (Nobre 2019, carded by r10-users:
+cited), 5 (Bikakis hierarchical aggregation framework, already pending from the earlier
+review), 12 (Polaris, already pending), 23 (van Ham DOI 2009, carded by r10-users: cited),
+31 (Di Bartolomeo 2024, carded here). **Pending, low:** 24 GrouseFlocks and 311 Grouse
+(steerable hierarchy exploration; our hierarchy is fixed per map, read only if a "choose
+your hierarchy" view is planned), 309 Holten–van Wijk 2008 (visual comparison of
+hierarchies; read with the comparison views), 52 Revisiting the design patterns of
+composite visualizations (2022, OA; read with the CMV items).
