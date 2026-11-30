@@ -9,8 +9,8 @@ arxiv: 1709.07122
 fulltext: https://www.usenix.org/conference/atc18/presentation/lakhotia
 local: /home/tux/graphlab/papers/kernels/2018-lakhotia-pcpm-atc.pdf sha256:c6dd1af538c300bb5bad0c9baeb12b50beaa3bc3801b4b7000a4afa6a2786614; /home/tux/graphlab/papers/kernels/2017-lakhotia-pcpm.pdf sha256:6b322b3559890c5b629da422c925bb9d9daae73fee609a198b9fcc4f021f8005
 code: https://github.com/kartiklakhotia/pcpm @ bef886ca10eb2a9f6d7efef761a4820b8749f412 (NO LICENCE FILE: read only, copy nothing)
-read: partial
-read_parts: [ATC §5.1 (communication model), §6 (Tables 3–8, Figs. 6–11); earlier full read delegated (sota-kernels row 43); code src/pcpm/pr.cpp allocation sites lines 69–255]
+read: full
+read_parts: [ATC §1–7, Alg. 1–5, Tables 1–8, Figs. 1–11 (read in full by the area author on 2026-11-30, continuation round); code src/pcpm/pr.cpp allocation sites lines 69–255]
 retrieved: 2026-11-30
 record: openalex:pending (USENIX ATC 2018; arXiv 1709.07122)
 cites: [beamer-2017-propagation]
@@ -42,6 +42,16 @@ entry), plus the CSR.
 - Fig. 10–11: partitions above L2 (256 KB) cut DRAM bytes but raise time, because the
   values then come from L3.
 - The pull baseline is their own code, not GAP's; Friendster is not in the set.
+- Checked in the full read: 20 iterations, mean of 5 runs, 16 cores; BVGAS is their own
+  re-implementation of propagation blocking with destination ids written once (DPB in
+  Beamer's terms), 256 KB bins; times exclude preprocessing (Table 8 lists it). PCPM's
+  gather walks the destination stream and advances the update pointer by the MSB of
+  each id (Alg. 4, branch-free), so ids are limited to 2^31.
+- Cross-paper scale check (not a ratio): GAP's pull on the same twitter took 1.02 s per
+  iteration and Beamer's DPB 0.69 s on a 3.3 GHz E5-2667 v2 (beamer-2017-propagation
+  Table III), against PDPR 1.83 s and BVGAS 1.11 s here on a 2.6 GHz E5-2650 v2. Against
+  a GAP-class pull, PCPM's gain on twitter is nearer 2× than 4.1× (inference across two
+  machines of the same generation).
 
 **Limits.** Extra memory of about 8–12 B per edge beyond the CSR. All in RAM. Gains are
 smaller on graphs with good order (web: PCPM 0.21 s = pull 0.21 s). Ivy Bridge, a
@@ -57,7 +67,8 @@ partition-centric PageRank strategy. Two specific points:
 **Safe claims and do-not-claim.**
 - Safe: "On a 2 × 8-core Ivy Bridge, PCPM ran a twitter PageRank iteration in 0.45 s
   against 1.11 s for propagation blocking and 1.83 s for the authors' pull (Table 5)."
-- Do not claim: a speed-up over GAP: the pull baseline is the authors' own code.
+- Do not claim: a speed-up over GAP: the pull baseline is the authors' own code, and
+  it is about 1.8× slower than GAP's pull on the same graph (cross-paper).
 
 **Citation leads.** G-Store (smallest-bit representation, ref. [18]); GOrder (ref.
 [39]); edge-partitioning models (refs. [21, 8]); citers in HBM and disk-based PageRank.
