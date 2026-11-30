@@ -1,0 +1,102 @@
+# r2-kernels: exploration queue
+
+## Scope
+
+- **Research question.** For every in-memory kernel Everygraph has or plans (PageRank
+  and its variants, BFS with parents, SSSP, WCC, SCC, k-core, degrees, triangles and
+  LCC, label propagation, centralities, point-to-point paths, distance indexes), and for
+  the primitives and frameworks under them: what is the best known algorithm and
+  implementation on a shared-memory CPU, at what memory, with what determinism and
+  out-of-core fit; how far are we, why; which primitives and strategy slots should the
+  engine have; how cheap is adding an algorithm; which algorithms to add, in what order.
+- **Open issues mapped to this area** (plan/issues/, open on 2026-11-30): m1-08 (#22,
+  memory bandwidth), m1-13 (compressed end to end), m1-14 (relabel at ingest; shared
+  with r5), m1-20 and m8-11 (Graphalytics), m3-01 (#44 edge map), m3-04 PageRank,
+  m3-05 components, m3-06 traversal, m3-07 k-core and degrees, m3-08 triangles, m3-09
+  centrality, m3-12 perf tracking, m3-16 metamorphic oracle (shared with r7), m3-20
+  SCC, m3-22 performance pass, m3-27 frontier counters, m3-32 kernel memory bounds
+  (shared with r11), m4-09 label propagation, m6-06 NetworkX backend (catalog part),
+  m6-09 API gaps (graph profile, batch path pairs), m7-02 shortest paths, m7-07
+  distance index, m7-08 query performance (kernel part).
+- **Keywords, synonyms, adjacent terms.** graph analytics framework; shared-memory /
+  multicore / parallel graph algorithms; edgeMap, vertexSubset, frontier, direction
+  optimization, push-pull; partition-centric, propagation blocking, cache blocking,
+  CSR segmenting, PCPM, GPOP, prefetch, coroutines; SpMV, GraphBLAS, semiring, masked
+  SpMV, SpMSpV; Δ-stepping, ρ-stepping, relaxed priority queue, MultiQueue, label
+  correcting; union-find, connectivity, Afforest, ConnectIt, label propagation; SCC,
+  reachability, FW-BW; k-core, peeling, degeneracy, h-index; triangle counting,
+  intersection, worst-case optimal join, subgraph mining; betweenness, closeness,
+  harmonic, HyperBall, HyperANF, all-distances sketches, sampling with guarantees;
+  landmark labelling, distance oracle; Gauss–Seidel, extrapolation, Krylov PageRank;
+  deterministic parallelism, internally deterministic, reproducible summation;
+  graph library, algorithm catalog.
+- **Inclusion.** Shared-memory CPU algorithms or implementations with an evaluation on
+  graphs ≥ 10^8 edges, or seminal algorithms our kernels use or plan; frameworks and
+  libraries that define the best known implementation or the primitive set; catalogs.
+  2003–2026; earlier only for seminal works.
+- **Exclusion.** GPU-only, FPGA, processing-in-memory and new hardware (ideas only, no
+  card); distributed systems unless their single-node numbers define a frontier;
+  dynamic/streaming kernels (r9-dynamic); out-of-core engines (r1-ooc); community
+  detection (r3); storage codecs and orderings (r5), except where a kernel's speed
+  depends on them; graph neural networks.
+- **Review scale.** Full survey (50+ works read in full where the literature exists).
+- **Stopping rule.** Saturation: two search passes in a row, with different query
+  families and one-hop snowballing from the five most relevant works, find nothing that
+  changes a decision; plus the anti-echo-chamber checks of PROTOCOL.md. At budget end,
+  the unexpanded frontier stays below as `pending`.
+- **Blind spots recorded.** OpenAlex's anonymous daily budget was exhausted on
+  2026-11-30 (shared host IP), and Semantic Scholar returned 429: the 2-hop citation
+  graph (`citegraph/`) is incomplete until the budget resets. Crossref is used for
+  records meanwhile.
+
+## Candidates
+
+Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (see
+`missing.md`), `pending`.
+
+| title | id | found via | decision |
+|---|---|---|---|
+| GPOP (TOPC 2020; arXiv v3) | arXiv:1806.08092 | seed (AREAS.md, handoff) | accepted: lakhotia-2020-gpop |
+| GPOP, ACM journal version | doi:10.1145/3380942 | seed | missing (ACM 403) |
+| PCPM (ATC'18) | arXiv:1709.07122 | seed | accepted: lakhotia-2018-pcpm |
+| Propagation blocking (IPDPS'17) | doi:10.1109/IPDPS.2017.112 | seed | accepted: beamer-2017-propagation |
+| GraphIt (OOPSLA'18) | arXiv:1805.00923 | seed | accepted: zhang-2018-graphit |
+| GoGraph | arXiv:2407.14544 | seed | accepted: zhou-2024-gograph |
+| GoGraph, TKDE version | doi:10.1109/TKDE.2025.3623928 | seed | missing (closed; arXiv v1 read) |
+| Extrapolation methods for PageRank | doi:10.1145/775152.775190 | seed | accepted: kamvar-2003-extrapolation |
+| Adaptive methods for PageRank | doi:10.1016/j.laa.2003.12.008 | convergence reader, search | accepted: kamvar-2004-adaptive |
+| BlockRank | Stanford TR 2003 | convergence reader, search | accepted: kamvar-2003-blockrank |
+| PageRank beyond the web | doi:10.1137/140976649 | convergence reader, search | accepted: gleich-2015-beyondweb |
+| Inner-outer iteration for PageRank | doi:10.1137/080727397 | convergence reader, search | accepted: gleich-2010-innerouter |
+| Convergence of SOR for PageRank | doi:10.1137/110823523 | backward from gleich-2010 | accepted: greif-2011-sor |
+| Arnoldi-type algorithm for PageRank | doi:10.1007/s10543-006-0091-y | backward from kamvar-2003 | accepted: golub-2006-arnoldi |
+| Fast parallel PageRank: a linear system approach | Yahoo TR 2004 | convergence reader, search | accepted: gleich-2004-parallel |
+| PRPACK (code) | github dgleich/prpack | igraph's PageRank (reference runs) | accepted: prpack-2022 |
+| Scalable data-driven PageRank | doi:10.1007/978-3-662-48096-0_34 | convergence reader, search | accepted: whang-2015-datadriven |
+| Dynamic Frontier PageRank; DF* | arXiv:2401.03256; arXiv:2401.15870 | convergence reader, search | accepted: sahu-2024-dynfrontier |
+| Efficient and accurate PageRank approximation (szu-pagerank) | doi:10.1145/3677132 | seed (handoff link) | accepted: wu-2024-pagerankapprox |
+| PageRank computation and the structure of the web | WWW'02 poster | convergence reader, search | accepted: arasu-2002-pagerank |
+| Asynchronous Gauss–Seidel PageRank (simulated) | unresolved | convergence reader, search | accepted: hespanha-2017-asyncgs (marginal) |
+| Asynchronous iterative computations, PageRank case | arXiv:cs/0606047 | convergence reader, search | accepted: kollias-2006-asyncpagerank (marginal) |
+| Del Corso, Gullì, Romani, fast PageRank via linear system | Internet Math. 2(3) 2005 | convergence reader, search | missing (Project Euclid bot wall) |
+| McSherry, uniform approach to accelerated PageRank | doi:10.1145/1060745.1060829 | convergence reader | missing (ACM) |
+| Anderson acceleration for PageRank | search | convergence reader | rejected: no paper applies it to the standard power method (only multilinear PageRank, arXiv 2509.23374) |
+| IFP / ITA residual PageRank | arXiv:2302.03245; arXiv:2112.07363; arXiv:2507.00949 | convergence reader, search | rejected: push/threshold methods change the fixed point |
+| Lock-free / GPU dynamic PageRank (Sahu) | arXiv:2407.19562; arXiv:2404.08299 | convergence reader, search | rejected: GPU and dynamic |
+| puzzlef/pagerank-optimization (skip converged) | github | convergence reader | rejected: README claim only, cited inside kamvar-2004-adaptive |
+| Cagra / CSR segmenting | arXiv:1608.01362 | seed | pending (read in full in the earlier review; to re-card) |
+| DBG lightweight reordering | arXiv:2001.08448 | earlier review | pending (r5 owns orderings; card if a kernel decision needs it) |
+| Grazelle (PPoPP'18) | doi:10.1145/3178487.3178506 | seed | pending (locality reader) |
+| GraphGrind (ICS'17) | – | seed | pending (locality reader) |
+| Gemini (OSDI'16) | – | seed | pending (locality reader) |
+| CoroGraph (PVLDB 17) | doi:10.14778/3636218.3636240 | seed | pending (locality reader) |
+| Practically tackling memory bottlenecks (IPDPS'24) | doi:10.1109/IPDPS57955.2024.00096 | coverage gap | pending (locality reader) |
+| Wasp (SC'25) | doi:10.1145/3712285.3759872 | seed | pending (gaps reader) |
+| PKC (IPDPSW'17), ParK (BigData'14) | – | seed | pending (gaps reader) |
+| SuiteSparse:GraphBLAS Alg. 1000 and 1037 | doi:10.1145/3577195 | seed | pending (gaps reader) |
+| Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | pending (gaps reader) |
+| FAST-BCC (PPoPP'23) | arXiv:2301.01356 | earlier review | pending (gaps reader) |
+| Ligra, Ligra+, Julienne, GBBS, GAP, Azad IISWC'20, DO-BFS, MS-BFS, PASGAL, De Man FCPC'25, ParlayLib, BYO | various | seeds, earlier review | pending (frameworks reader) |
+| ConnectIt, Afforest, det. union-find, BGSS SCC, Liu k-core, Liu batched, SemiCore, Montresor, Khaouid, internally deterministic, priority updates, phase-concurrent hash, Deterministic Galois, Demmel–Nguyen | various | seeds, earlier review | pending (connectivity reader) |
+| ρ-stepping, Mind the Gap, AdaMW, Δ-stepping, ordered GraphIt, MultiQueues, LAGraph, push-pull GraphBLAS, Galois, Rusty-PBBS, Abdi SPAA'24 | various | seeds, earlier review | pending (not yet assigned: subagent limit) |
+| Shun–Tangwongsan triangles, LOTUS, MGT, EmptyHeaded, Peregrine, Sandslash, GraphMineSuite, HyperBall, KADABRA, SILVAN, Bavarian, Brandes, PLL, ADS/HIP, Oasis | various | seeds, coverage gaps | pending (not yet assigned: subagent limit) |
