@@ -84,3 +84,20 @@ Kyrix, ForeCache); (2) failures and reproductions (layout evaluations that fail 
 reproduce, user studies with negative results on bundling and on node-link at scale);
 (3) one-hop snowball both ways from the five most relevant works: Mosaic, SNAP-tFDP,
 MSAGL.js tiles, ZAME, Graph Cities.
+
+## Round 3 (2026-11-30): second citation graph, full reads of the decision cards
+
+| Date | Tool | Terms / target | Filters | Hits | Kept | Why |
+|---|---|---|---|---|---|---|
+| 2026-11-30 | citegraph.py (OpenAlex, run by the coordinator) | 25 seeds from the layout, hierarchy and selection cards (citegraph/seeds-layout.txt), 2 hops | — | 400 rows (citegraph/r4-maps-seeds-layout.tsv) | 2 read in full, 27 pending, rest triaged in queue.md | the second graph asked for in round 2 (skew of the first graph to progressive/DB seeds) |
+| 2026-11-30 | /home/tux/graphlab/papers/owner-downloads | listing at start and end of round | — | LINKS.html, LINKS.txt only | 0 | Been 2006/2010 (M11, M12) not supplied |
+| 2026-11-30 | found.tsv | DOIs of M11, M12 | — | both "missing" | 0 | — |
+| 2026-11-30 | arXiv API | ti:"active ranges"; ti:"dynamic map labeling"; ti:"consistent dynamic map labeling"; ti:"consistent labeling"; ti:"area balancing"; ti:"effectiveness of treemaps"; ti:"clustered graphs as topographic" | — | 0 originals; 2 open restatements (1104.5634, 1309.3963) | 0 read | M11/M12 substitutes, recorded in missing.md |
+| 2026-11-30 | Semantic Scholar API (6 requests, ≥ 1.5 s apart) | DOIs of M11, M12, M16, row 129, row 93, Vehlow 2016 | openAccessPdf | M16 CC BY (ACM), row 129 CC BY (IEEE), row 93 bronze; M11 and Vehlow closed; M12 not found | — | legal open copies |
+| 2026-11-30 | OpenAlex works API (keyed, 5 requests) | locations of M16, row 129, M12, M11, row 93 | — | Zenodo record for M16; Cologne preprints for row 93; KAUST handle for row 129 | M16 PDF (Zenodo) | closes M16 |
+| 2026-11-30 | arXiv | 2507.19690 (Mosaic Selections) | — | 1 PDF | 1 full read | selection model |
+| 2026-11-30 | local PDFs | blelloch-2012, tao-2021-kyrixs, heer-2024-mosaic, satyanarayan-2017-vegalite, heer-2008-generalizedselection | — | 5 | 5 upgraded from partial to full | decision cards behind § 1.2 item 3 and § 3 |
+
+Negative result recorded: no user study comparing nested circles with Voronoi or other
+polygonal cells exists in the 69 studies indexed by fiedler-2020 (to 2018). Kyrix-S's
+border fix-up turned out not to preserve a global greedy order (card tao-2021-kyrixs).
