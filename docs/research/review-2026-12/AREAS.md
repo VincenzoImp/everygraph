@@ -33,6 +33,7 @@ The audit of the code and the plan, done on 2026-11-27, is in
 | `r8-scale` | server scale, NUMA, fully external, extreme graphs, resume | 2 |
 | `r9-dynamic` | graphs that change, temporal | 2 |
 | `r10-users` | human factors, workflow, usability, accessibility | 2 |
+| `r12-interfaces` | Python, Rust and CLI APIs, packaging, WASM, notebooks | 2 |
 
 ## a0-audit — the repository
 
@@ -263,3 +264,9 @@ and the earlier reports of the same name.
   resume.
 - `r9-dynamic`: dynamic and temporal graphs, and what the core must reserve now.
 - `r10-users`: workflow completeness, usability, accessibility, studies with people.
+- `r12-interfaces`: the design of the Python, Rust and CLI APIs (NetworkX, igraph,
+  graph-tool, NetworKit, Polars, DuckDB and Arrow as references), packaging and wheels,
+  WASM, notebooks and widgets, and NetworkX backends.
+
+Wave 2 starts at once, beside wave 1 (owner, 2026-11-30), because research does not load
+the machine.
