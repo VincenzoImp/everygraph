@@ -20,3 +20,5 @@ labels: type:experiment, area:python, P2, risk:low, size:S, lab-evidence
 - [ ] A statement in ADR 0020 of whether its "what would change our mind" has fired, and the form the backend takes
 
 It runs on the 0.1 Python package ({{#f5-01-python-core}}).
+
+**Depends on** {{#m8-08-release}}

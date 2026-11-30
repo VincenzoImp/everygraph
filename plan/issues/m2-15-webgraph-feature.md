@@ -13,4 +13,4 @@ labels: type:feature, area:interop, P2, risk:low, size:M, lab-evidence
 - twitter-2010 BV → `.eg`, timed against webgraph-rs's own conversion to its offsets and arcs on the same machine (exploratory, like for like); exported BV re-imports to an identical graph
 - Default build has no webgraph code or dependencies
 
-**Depends on** {{#m2-08-csr-build}}
+**Depends on** {{#m2-08-csr-build}}, {{#m8-08-release}}
