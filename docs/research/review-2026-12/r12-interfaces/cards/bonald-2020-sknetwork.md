@@ -3,7 +3,7 @@ id: bonald-2020-sknetwork
 title: "Scikit-network: Graph Analysis in Python"
 authors: Thomas Bonald, Nathan de Lara, Quentin Lutz, Bertrand Charpentier
 year: 2020
-venue: Journal of Machine Learning Research 21(185):1-6
+venue: Journal of Machine Learning Research (2020; arXiv 2009.07660)
 arxiv: 2009.07660
 fulltext: https://arxiv.org/pdf/2009.07660
 local: /home/tux/graphlab/papers/r12-interfaces/2020-bonald-sknetwork.pdf sha256:c58c76a4638e57e414644d3159758bf242295e0f450e42c742f29e6873fb89a0

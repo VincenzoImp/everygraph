@@ -3,7 +3,7 @@ id: manz-2024-anywidget
 title: "anywidget: reusable widgets for interactive analysis and visualization in computational notebooks (JOSS); Any notebook served: authoring and sharing reusable interactive widgets (SciPy 2024)"
 authors: Trevor Manz, Nezar Abdennur, Nils Gehlenborg
 year: 2024
-venue: Journal of Open Source Software 9(102), 6939; Proceedings of SciPy 2024, 247-255
+venue: Journal of Open Source Software 9(102), 6939; Proceedings of SciPy 2024, 247-255 (Crossref)
 doi: 10.21105/joss.06939
 fulltext: https://www.theoj.org/joss-papers/joss.06939/10.21105.joss.06939.pdf ; https://proceedings.scipy.org/articles/NRPV2311.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2024-manz-anywidget-joss.pdf sha256:c8ddcca5b044bc5e3a4c48cb23fc3059f305b5799749d4c355de35609f854982 ; /home/tux/graphlab/papers/r12-interfaces/2024-manz-anynotebook-scipy.pdf sha256:70e3073497e84ac8ed4c0b2359c63b0935d99152c5ebbb548273ff03ff7cb961

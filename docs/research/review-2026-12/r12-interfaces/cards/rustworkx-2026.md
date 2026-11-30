@@ -6,7 +6,7 @@ year: 2026
 venue: software (rustworkx 0.18.1; rustworkx-core 0.18)
 code: https://github.com/Qiskit/rustworkx @ 0175620ebb9579eb1766c398754334f18f37bede (Apache-2.0)
 read: code
-read_parts: [Cargo.toml:6-80; src/lib.rs:195-210; src/link_analysis.rs:96-110; src/iterators.rs (count of return-type macros); rustworkx/__init__.py:951-960; rustworkx-core/src/lib.rs:1-90; rustworkx-core/src/centrality.rs:70-85; grep for GIL release]
+read_parts: [JOSS paper (Treinish et al. 2022, doi:10.21105/joss.03968; local /home/tux/graphlab/papers/r12-interfaces/2022-treinish-rustworkx.pdf sha256:fc1a51c7b4736c20c3f5cfca70321cc669445e2ccbd60aa1f2f0f3c115ee7fbd) in full; Cargo.toml:6-80; src/lib.rs:195-210; src/link_analysis.rs:96-110; src/iterators.rs (count of return-type macros); rustworkx/__init__.py:951-960; rustworkx-core/src/lib.rs:1-90; rustworkx-core/src/centrality.rs:70-85; grep for GIL release]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (software)
@@ -56,7 +56,11 @@ access from Python.
 does not release the GIL in its algorithms (code, 2026-11)". Do not claim rustworkx is
 slow; not measured here.
 
-**Citation leads.** Treinish et al., "rustworkx: A High-Performance Graph Library for
-Python" (JOSS 2022); petgraph.
+**Paper (JOSS 2022).** The authors' statement: rustworkx keeps "the ease of use of
+NetworkX without sacrificing performance"; it is "not a drop-in replacement for
+NetworkX" and offers a conversion guide instead; payloads are any Python objects,
+reached through callbacks; node and edge indices are stable across removals.
+
+**Citation leads.** petgraph; the rustworkx NetworkX conversion guide.
 
 **Decision proposed.** monitor.

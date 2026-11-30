@@ -54,8 +54,11 @@ safety of Everygraph's `#[pyclass]` types not checked.
   wheel per platform when PyO3 ≥ 0.29 is used; only 3.13t and 3.14t would need
   per-version wheels, and they can be skipped. Where: ADR 0019, m6-02 scope (replace
   "separate free-threaded wheels"). Test: import and run the story-10 script on 3.15t.
-  Everygraph's objects are immutable (api-sketch § 2.9), so `gil_used = false` is
-  plausible; the progress callback and the `Map` widget state need review.
+  Everygraph's module already builds with PyO3 0.30 (crates/everygraph-py/Cargo.toml),
+  so it declares itself free-threading safe by PyO3's default; both its classes are
+  `#[pyclass(frozen)]` (graph.rs:248, table.rs:138), which suits that. No test runs it
+  on a free-threaded interpreter yet; the progress callback path (run.rs) and the
+  future `Map` widget state are the parts to review.
 - A Pyodide wheel is a cheap second browser path beside #108: it runs Everygraph inside
   JupyterLite or a Pyodide page with the Python API, single-threaded by rule. Where: new
   issue under M9, linked to #108 and ADR 0022. Cost: one CI job; the core's no-thread

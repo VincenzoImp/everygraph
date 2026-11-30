@@ -3,7 +3,7 @@ id: raasveldt-2017-hostage
 title: "Don't Hold My Data Hostage: A Case For Client Protocol Redesign"
 authors: Mark Raasveldt, Hannes Mühleisen
 year: 2017
-venue: PVLDB 10(10), 1022-1033
+venue: PVLDB 10(10)
 doi: 10.14778/3115404.3115408
 fulltext: https://www.vldb.org/pvldb/vol10/p1022-muehleisen.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2017-raasveldt-hostage.pdf sha256:ece46e5c95a9b24667043ede938803f473c912fa3b5c9f06477a2801b7197a19

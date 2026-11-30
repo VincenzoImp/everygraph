@@ -37,8 +37,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and one
   hop of citation chasing both ways from the five most relevant works, find no new
   technique that changes a decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status at checkpoint 1.** Not saturated. Pass 1 (seeds, reference systems, API
-  usability core) done. The OpenAlex citation graph is pending (seeds handed to the
+- **Status at checkpoint 2.** Not saturated. Passes 1 and 2 done (see search-log.md). The OpenAlex citation graph is pending (seeds handed to the
   coordinator's run, `citegraph/seeds.txt`). The frontier is the `pending` rows.
 
 ## Candidates
@@ -89,24 +88,59 @@ Decision values: accepted (carded), pending, rejected: reason, owned: area, miss
 | Sigstore | 10.1145/3548606.3560596 | seed | owned: r7-trust |
 | in-toto | USENIX Security 2019 | supply-chain search | owned: r7-trust (downloaded, not carded here) |
 | Revisiting graph analytics benchmark (LLM API usability) | arXiv:2506.21811 | r6 card | owned: r6-systems / r10-users (meng-2025-revisiting) |
-| Breaking bad? Semantic versioning in Maven Central | arXiv:2110.07889 | API evolution search | pending (downloaded) |
-| How to break an API (Bogart et al.) | 10.1145/2950290.2950325 | seed | pending |
-| Do developers read compiler error messages? | 10.1109/ICSE.2017.59 | seed | pending (author PDF not fetched) |
-| Compiler error messages considered unhelpful | ITiCSE WG 2019 | r10 lead | pending |
-| What's wrong with computational notebooks? | 10.1145/3313831.3376729 | seed | pending |
+| Breaking bad? Semantic versioning in Maven Central | arXiv:2110.07889 | API evolution search | accepted (ochoa-2022-breaking) |
+| How to break an API (Bogart et al.) | 10.1145/2950290.2950325 | seed | accepted (bogart-2016-breakapi) |
+| Do developers read compiler error messages? | 10.1109/ICSE.2017.59 | seed | missing (author URL failed; web search budget spent) |
+| Compiler error messages considered unhelpful | 10.1145/3344429.3372508 | r10 lead | missing |
+| What's wrong with computational notebooks? | 10.1145/3313831.3376729 | seed | accepted (chattopadhyay-2020-notebooks) |
 | B2: bridging code and interactive visualization | 10.1145/3379337.3415851 | seed | pending |
 | Exploration and explanation in computational notebooks (Rule et al.) | CHI 2018 | Lux leads | pending |
-| Split annotations (Palkar et al.) | 10.1145/3341301.3359652 | seed | pending |
-| The importance of percent-done progress indicators | 10.1145/1165385.317459 | seed | pending |
-| Rethinking the progress bar (Harrison et al.) | UIST 2007 | progress search | pending |
-| Bringing the web up to speed with WebAssembly | 10.1145/3062341.3062363 | seed | pending |
-| Weakening WebAssembly (threads memory model) | OOPSLA 2019 | Wasm search | pending |
-| Exploring network structure using NetworkX (Hagberg et al.) | SciPy 2008 | seed | pending (PDF link gave HTML) |
-| rustworkx JOSS paper (Treinish et al.) | JOSS 2022 | rustworkx card | pending |
+| Split annotations (Palkar et al.) | 10.1145/3341301.3359652 | seed | accepted (palkar-2019-splitannotations) |
+| The importance of percent-done progress indicators | 10.1145/1165385.317459 | seed | missing |
+| Rethinking the progress bar (Harrison et al.) | 10.1145/1294211.1294231 | progress search | accepted (harrison-2007-progressbar) |
+| Bringing the web up to speed with WebAssembly | 10.1145/3062341.3062363 | seed | accepted (haas-2017-wasm) |
+| Weakening WebAssembly (threads memory model) | 10.1145/3360559 | Wasm search | missing |
+| Exploring network structure using NetworkX (Hagberg et al.) | SciPy 2008 | seed | missing (two URLs gave HTML) |
+| rustworkx JOSS paper (Treinish et al.) | 10.21105/joss.03968 | rustworkx card | accepted (in rustworkx-2026) |
 | Exploring how deprecated Python library APIs are (not) handled | FSE 2020 | API evolution search | pending |
-| How do programmers use unsafe Rust? | OOPSLA 2020 | FFI search | pending |
+| How do programmers use unsafe Rust? | 10.1145/3428204 | FFI search | rejected: owned by r7-trust (Rust safety); not needed for an interface decision |
 | Studies of bugs in Python native extensions | — | FFI search | pending (search not yet run) |
-| GraphFrames | GRADES 2016 | graph API search | pending |
-| graph-tool API (GraphView, property maps) | software | AREAS seed | pending (r6 has graph-tool-2026; API aspects not yet read here) |
-| python-graphblas lazy expressions | software | AREAS seed | pending (code skimmed: graphblas/core/expr.py) |
-| OpenAlex 2-hop citation graph of `citegraph/seeds.txt` | — | brief | pending (coordinator's run; key in place, not yet run for r12) |
+| GraphFrames | 10.1145/2960414.2960416 | graph API search | accepted (dave-2016-graphframes) |
+| graph-tool API (GraphView, property maps) | software | AREAS seed | accepted (graphtool-2026-views) |
+| python-graphblas lazy expressions | software | AREAS seed | accepted (pythongraphblas-2026) |
+| When and how to make breaking changes, 18 ecosystems (Bogart et al. 2021) | TOSEM 2021 | Bogart 2016 citers | accepted (abstract, in bogart-2016-breakapi) |
+| NetworkX API conventions (code) | software | m6-06 parity | accepted (networkx-api-2026) |
+| DuckDB CLI and agent mode (code) | software | AREAS scope | accepted (duckdb-cli-2026) |
+| Wasm platform data 2026 | data | ADR 0022 | accepted (wasm-platform-2026) |
+| Grill et al. 2012, Methods towards API usability | 10.1007/978-3-642-34347-6_10 | Myers 2016 references | missing |
+| Rauf et al. 2019, mapping study of API usability evaluation methods | 10.1016/j.cosrev.2019.05.001 | seed | missing |
+| Scheller and Kühn 2015, API Concepts Framework | 10.1016/j.infsof.2015.01.009 | Myers 2016 references | missing |
+| Clarke 2004, Measuring API usability (Dr Dobb's) | web article | Myers 2016 references | missing (site does not resolve) |
+| Rule et al. 2018, Exploration and explanation in computational notebooks | 10.1145/3173574.3173606 | Lux leads | missing |
+| Wu, Hellerstein, Satyanarayan 2020, B2 | 10.1145/3379337.3415851 | seed | pending (frontier) |
+| Kery et al. 2018, The story in the notebook | 10.1145/3173574.3173748 | Chattopadhyay leads | pending (frontier) |
+| Lau et al. 2020, design space of notebooks | VL/HCC 2020 | Chattopadhyay leads | pending (frontier) |
+| Wang et al. 2020, deprecated Python library APIs | FSE 2020 | evolution search | pending (frontier) |
+| OpenAlex 2-hop citation graph of `citegraph/seeds.txt` | — | brief | done by the coordinator's run (15:49-15:51); `citegraph/r12-interfaces-seeds.tsv`, 400 of 8,399 candidates; top 80 triaged below |
+| An Empirical Study of API Usability (Piccioni et al.) | 10.1109/esem.2013.14 | citegraph rank 1 | accepted (piccioni-2013-apiusability) |
+| Some structural measures of API usability (Scheller, Kühn) | 10.1002/spe.2215 | citegraph rank 2 | pending (frontier; closed publisher, search not run) |
+| Useful, but usable? Factors affecting the usability of APIs (Zibran et al.) | 10.1109/wcre.2011.26 | citegraph | pending (frontier) |
+| A case study of API redesign for improved usability (SAP) | 10.1109/vlhcc.2008.4639083 | citegraph | accepted (stylos-2008-sap) |
+| Mapping the space of API design decisions | 10.1109/vlhcc.2007.44 | citegraph | accepted (stylos-2007-designspace) |
+| Asking and answering questions about unfamiliar APIs (Duala-Ekoko, Robillard) | 10.1109/icse.2012.6227187 | citegraph | pending (frontier) |
+| Automatic evaluation of API usability using complexity metrics | 10.1109/icse-companion.2009.5071006 | citegraph | rejected: superseded by Scheller and Kühn 2015 for the same question |
+| Building more usable APIs (McLellan et al. 1998) | 10.1109/52.676963 | citegraph | pending (frontier) |
+| API: Design Matters (Henning 2007) | 10.1145/1255421.1255422 | citegraph (OA) | pending (frontier; opinion essay) |
+| How to design a good API and why it matters (Bloch 2006) | 10.1145/1176617.1176622 | citegraph | rejected: expert opinion, partly contradicted by studies already carded (Myers 2016) |
+| Usable results from the field of API usability: a systematic mapping | 10.1109/vlhcc.2012.6344511 | citegraph | pending (frontier; a mapping that would serve the anti-echo-chamber check) |
+| API peer reviews (Farooq et al. 2010) | 10.1145/1718918.1718957 | citegraph | pending (frontier; method for T12) |
+| A large-scale study of linguistic antipatterns in APIs | 10.1109/icsme.2018.00012 | citegraph | rejected: Java identifier lint, no transfer to a small Python surface |
+| MARBLE: mining boilerplate code to find API usability problems | 10.1109/ase.2019.00063 | citegraph | pending (frontier; needs a user corpus Everygraph does not have yet) |
+| A systematic literature review of SE research on Jupyter notebooks | 10.1016/j.jss.2025.112758 | citegraph | pending (frontier; closed publisher) |
+| EDAssistant (notebook EDA support) | 10.1145/3545995 | citegraph | rejected: code-search assistant, not an interface decision |
+| The perfection paradox: AI-assisted API design | 10.1145/3772363.3798429 | citegraph | pending (frontier; 2026, agents designing APIs) |
+| Blindspots in Python and Java APIs result in vulnerable code | 10.1145/3571850 | citegraph | rejected: security API misuse; owned by r7-trust |
+| Interactive visualization of terascale data in the browser | arXiv:2009.03254 | citegraph | owned: r4-maps (browser rendering); downloaded |
+| Six learning barriers in end-user programming systems (Ko et al. 2004) | 10.1109/vlhcc.2004.47 | citegraph | pending (frontier; seminal for error and help design) |
+| scikit-image, Matplotlib, PyMC, Astropy, NeuroKit2, pulsar and biology papers | various | citegraph | rejected: cite the seeds for their software, no interface design content |
+| D3, Voyager, Reactive Vega | various | citegraph | owned: r4-maps |
