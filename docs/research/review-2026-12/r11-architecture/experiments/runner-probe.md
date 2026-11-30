@@ -158,7 +158,7 @@ provenance holds the start time (`everygraph-py/src/read.rs`), as intended.
 
 **The planner's memory estimate holds; its time estimate does not.**
 - Peak: the engine's peak is at or below the estimated peak on every machine and call
-  (at most 1.6 MB under it for PageRank, 7–16 MB for WCC). The peaks are the same on
+  (0.4–2.1 MB under it for PageRank, 7–17 MB for WCC). The peaks are the same on
   every platform to 0.1 MB, page size included.
 - Regime: the same budget gives the same regime everywhere except where the thread
   count changes it (roadNet-CA WCC at 56 MiB is in memory at 1–2 threads, streamed at
@@ -167,12 +167,13 @@ provenance holds the start time (`everygraph-py/src/read.rs`), as intended.
   runner. Linux classes the Azure disk by its device name or its rotational flag:
   `nvme…` gives 3.9 GB/s in the model, `rotational=1` gives "HDD" at 0.1 GB/s; both
   disks measured 0.41 GB/s. The same `ubuntu-latest` label gave NVMe in run 1 and HDD in
-  run 2, so the estimate of the same call moved 24× between two runs (0.22 s → 5.03 s
+  run 2, so the estimate of the same call moved 23× between two runs (0.22 s → 5.03 s
   for web-google PageRank at 32 MiB). macOS and Windows have no storage probe
   (`everygraph-io` `storage()` is Linux only), so the planner assumes slow storage and
   writes `"kind": "unknown", "free_bytes": 0` in the plan document; 0 is "not known",
-  printed as a measured zero. Result: the out-of-core estimates are 10–20× too high
-  (`s / est.` 0.1) where storage is "HDD" or unknown, while the small÷large measured
+  printed as a measured zero. Result, where storage is "HDD" or unknown: the mapped PageRank
+  estimate (web-google) is 8–16× too high and the streamed WCC one 1.4–2.5× too high,
+  while streamed roadNet-CA PageRank is still 2–5× too low (compute dominates), and the small÷large measured
   ratio is 1.0–1.4 everywhere: the graphs fit in the page cache, so after the first pass
   no call waits on the drive.
 - The in-memory estimates are 4–22× too low on every machine, the owner's host
@@ -180,8 +181,8 @@ provenance holds the start time (`everygraph-py/src/read.rs`), as intended.
   50 ms for PageRank on the host), not a machine effect; it is the "small graphs" gap of
   `coherence.md` § 4.
 - Threads: the 1t÷default estimate follows the measure on the two Linux runners (1.88
-  against 1.9–2.0; 3.55 against 3.4–3.6) and is 10–40% high on macOS and Windows and on
-  the host for these small graphs.
+  against 1.9–2.0; 3.55 against 3.4–3.6) and is 15–80% high on macOS, Windows and the
+  host for these small graphs.
 - The estimate is not monotone in the budget on the host for web-google PageRank:
   0.058 s mapped at 48 MiB, 0.095 s in memory at 56 MiB, 0.014 s at 64 MiB (dry runs
   while choosing the budgets; not in the raw files). A side note for G5.
@@ -191,7 +192,7 @@ provenance holds the start time (`everygraph-py/src/read.rs`), as intended.
   (6.50 against 1.86 GB/s); 4 threads 7.37 against 5.74.
 - Linux runners (x86-64 and arm64): all cold reads are 0.41–0.43 GB/s, direct or
   buffered, 1 or 4 threads: the disk is a capped network volume, and the cap is the
-  bottleneck. Direct reads neither help nor hurt; the warm page cache is 33–46× faster.
+  bottleneck. Direct reads neither help nor hurt; the warm page cache is 33–51× faster.
 - Windows: the same cap (0.41 GB/s) for every cold read. `FILE_FLAG_NO_BUFFERING` works.
   A direct read of a file drops its cached pages (run 1: a buffered read after a direct
   one was always cold). So on Windows a direct read is not free for a later buffered
@@ -222,7 +223,7 @@ small-graph estimates stop being 4–22× low.
 on all four (2.3–4.8 min), every call finished, the hashes match, and 16 KiB pages give
 the same peaks and bits. Open points:
 - no storage probe off Linux: storage "unknown", free space reported as 0 bytes, the
-  slow-storage time estimate (10–20× too high here);
+  slow-storage time estimate (8–16× too high for mapped PageRank here);
 - macOS: `F_NOCACHE` does not bypass pages already cached; no per-process read count;
 - Windows: a direct read drops the file's cached pages; `read_bytes` counts logical
   reads, so the bytes-read evidence of the review cannot be taken from Windows this way.
