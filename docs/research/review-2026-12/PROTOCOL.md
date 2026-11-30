@@ -49,6 +49,37 @@ which every area answers where they apply, are in [QUESTIONS.md](QUESTIONS.md).
   - Scratch goes under `/home/tux/graphlab/scratch/`, never `/tmp`.
 - **Language.** Simple Technical English, as everywhere in the repository.
 
+## Scope: the whole product, rebuilt from the start
+
+The review rebuilds the state of the art from scratch for everything Everygraph is or plans
+to be. It is not limited to the gaps the earlier reviews named or to the seed lists. That
+covers:
+- ingest and the `.eg` format;
+- compression, ids and storage;
+- the planner and every kernel;
+- communities and hierarchies;
+- layout, tiles, `.egmap` and the viewer;
+- queries and views;
+- the Python, CLI and WASM interfaces;
+- interop, dynamic graphs, numerics, testing, measurement, scale and usability.
+
+Every open issue in `plan/issues/` falls in one area. The audit (`a0-audit`) checks that
+none is left without one. The review scale is a full survey per area. Where the
+literature exists, that means 50 or more works read in full, as many as saturation needs,
+and never padded with weak ones.
+
+The method follows the owner's research scaffold (`VincenzoImp/create-academic-research`
+and its `explore-sota` and `digest-paper` skills):
+- a queue as the only record of the frontier;
+- triage with written reasons;
+- citation chasing one hop at a time in both directions;
+- a bibliographic record from a scholarly API, never from memory;
+- safe claims and do-not-claim lists;
+- anti-echo-chamber checks before declaring saturation.
+
+The one difference is that the review uses legal sources only, so there is no shadow
+library at any step.
+
 ## Where results go
 
 ```
@@ -56,6 +87,11 @@ docs/research/review-2026-12/
   PROTOCOL.md  AREAS.md  QUESTIONS.md
   <area>/
     search-log.md   every query: tool, date, terms, filters, hits, kept, why
+    queue.md        the frontier: Scope block (question, terms, inclusion and exclusion
+                    criteria, stopping rule), then one row per candidate: title | id |
+                    found via | decision (pending, accepted, rejected: reason, missing)
+    citegraph/      seeds and outputs of the citation-graph tool
+    references.bib  the area's bibliography: one entry per card, from a scholarly API
     cards/<id>.md   one card per source (format below)
     synthesis.md    the area's answer: findings, takeaways table, open doubts
     missing.md      sources not obtained after a real search
@@ -108,8 +144,18 @@ what the comparison counted and what it left out.
 - the alternatives;
 - the cheapest falsifiable test.
 
+**Safe claims and do-not-claim.** What citing this work can support, and which wording
+would overclaim.
+
+**Citation leads.** References, citers, terms and venues worth chasing. They feed
+queue.md.
+
 **Decision proposed.** adopt | experiment | defer | reject | monitor, and why.
 ```
+
+The front matter also carries `record:`, the scholarly API record the bibliographic data
+came from (an OpenAlex, Semantic Scholar, Crossref or arXiv id). It also carries `cites:`
+and `cited_by:`, the relevant links within the review, by card id.
 
 Cards for marginal sources may be short (`read: abstract`, a one-line reason). A source
 that influences a decision may not be abstract-only.
@@ -124,6 +170,16 @@ An area counts as covered when all four hold:
 2. Two search passes in a row find no new technique that matters for a decision. The
    passes differ in their query families, and they snowball backward and forward from the
    five most relevant works. The search log shows both passes.
+
+   Before declaring saturation, run the anti-echo-chamber checks:
+   - the seeds span project-specific, seminal and recent works;
+   - at least one query uses the terms of an adjacent community;
+   - at least one query looks for failures, negative results or reproductions;
+   - a sample of rejected near-misses has been looked at again;
+   - no single group, venue or benchmark dominates without a stated reason.
+
+   No pending row is left in queue.md, or the frontier not yet expanded is listed as
+   such.
 3. Every takeaway that would change a decision cites its primary source, and a second
    reader checked it: the coordinator, or the coherence pass of CLAUDE.md § 6.
 4. The area's `synthesis.md` answers the questions of QUESTIONS.md that apply to it, or

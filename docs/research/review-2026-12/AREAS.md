@@ -28,10 +28,12 @@ The audit of the code and the plan, done on 2026-11-27, is in
 | `r4-maps` | layout, maps, visual analytics, `.egmap` | 1 |
 | `r5-storage` | storage, compression, orderings, ingest, interop formats | 1 |
 | `r6-systems` | competing systems and ecosystems | 1 |
+| `r11-architecture` | planner, use of the budget, engine and repository architecture | 1 |
 | `r7-trust` | numerics, determinism, testing, security, measurement | 2 |
 | `r8-scale` | server scale, NUMA, fully external, extreme graphs, resume | 2 |
 | `r9-dynamic` | graphs that change, temporal | 2 |
 | `r10-users` | human factors, workflow, usability, accessibility | 2 |
+| `r12-interfaces` | Python, Rust and CLI APIs, packaging, WASM, notebooks | 2 |
 
 ## a0-audit — the repository
 
@@ -217,6 +219,41 @@ the claims with the result files, and the declared dependencies with the real on
 - For each important system, the techniques worth taking, with code references.
 - The benchmark candidates for the experiments step.
 
+## r11-architecture — planner, use of the budget, architecture
+
+**Questions.**
+- How should the engine decide how to use the resources the user gives?
+  - Avoid step-wise plans that leave most of a budget unused: given 12 GiB when RAM needs
+    15, today it may stream with 2. Prefer partial residency and gradual degradation.
+  - Avoid avoidable cliffs.
+  - Do not force the use of every resource.
+- What cost model and what search keep the choice explainable and cheap? How do the plan
+  and run-time adaptation interact under the determinism contract?
+- How should the engine and the repository be structured for modularity, so that adding
+  an algorithm is cheap and the pipeline stages stay separate?
+- What makes the code readable and maintainable? Which abstractions pay for themselves,
+  measured on the real code?
+
+**Seeds.**
+- Query optimizers and adaptive execution: DuckDB, Velox, Umbra, DataFusion, Spark
+  adaptive query execution, robust and parametric query optimization, memory-adaptive
+  operators.
+- Graph-system planners and schedules: GraphIt's scheduling language and autotuning,
+  Gunrock, Ligra and GBBS interfaces, Galois.
+- Extension architectures: DuckDB extensions, DataFusion, Polars plugins, NetworKit's
+  algorithm base, LAGraph.
+- Our code: the planner (`crates/everygraph-kernels/src/planner/`), `run.rs`,
+  `edge_map`, the memory crate.
+- The audit of 2026-11-27: `engine.txt`, cliffs C1–C15.
+- The other areas' syntheses: r1 ("Smooth use of the budget"), r2 ("Extensibility"),
+  a0. Read them as they land.
+
+**Deliverables.**
+- A planner and resource-use design note: the options, the evidence, and the smallest
+  experiments.
+- An engine and repository architecture note: module boundaries, extension points, the
+  operation registry, the primitive set, the result model, and what to decide before 0.1.
+
 ## Wave 2
 
 These areas start when wave 1 has delivered. Their seeds come from the handoff (§ 5.7–5.9)
@@ -227,3 +264,9 @@ and the earlier reports of the same name.
   resume.
 - `r9-dynamic`: dynamic and temporal graphs, and what the core must reserve now.
 - `r10-users`: workflow completeness, usability, accessibility, studies with people.
+- `r12-interfaces`: the design of the Python, Rust and CLI APIs (NetworkX, igraph,
+  graph-tool, NetworKit, Polars, DuckDB and Arrow as references), packaging and wheels,
+  WASM, notebooks and widgets, and NetworkX backends.
+
+Wave 2 starts at once, beside wave 1 (owner, 2026-11-30), because research does not load
+the machine.
