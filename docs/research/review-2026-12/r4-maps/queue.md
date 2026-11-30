@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 36 cards; pass 1 not complete. **Citation-graph pass: pending** (OpenAlex budget spent on 2026-11-30; seeds in citegraph/seeds.txt, 2 hops, keywords in search-log.md; the coordinator runs it once a key is in place).
+- **Status (checkpoint 1).** 37 cards; pass 1 not complete. **Citation-graph pass: pending** (OpenAlex budget spent on 2026-11-30; seeds in citegraph/seeds.txt, 2 hops, keywords in search-log.md; the coordinator runs it once a key is in place).
 
 ## Candidates
 
@@ -86,7 +86,7 @@ missing.md). "via" names how it was found.
 | Visual analysis of large graphs STAR (von Landesberger 2011) | doi:10.1111/j.1467-8659.2011.01898.x | AREAS seed family | pending |
 | Visual comparison (Gleicher 2011) | doi:10.1177/1473871611416549 | AREAS seed family | missing (M8; Unpaywall is_oa false) |
 | Considerations for visualizing comparison (Gleicher 2018) | doi:10.1109/TVCG.2017.2744199 | AREAS seed family | pending |
-| Mapping change in large networks (Rosvall 2010) | doi:10.1371/journal.pone.0008694 | alluvial for partitions | pending (open, PLoS ONE) |
+| Mapping change in large networks (Rosvall 2010) | doi:10.1371/journal.pone.0008694 | alluvial for partitions | accepted |
 | Design space of implicit hierarchy visualization (Schulz 2011) | doi:10.1109/TVCG.2010.79 | hierarchy views | pending |
 | Understanding barriers to network exploration (AlKadi 2022) | doi:10.1109/TVCG.2022.3209487 | earlier review gap | pending (HAL file returned HTML; Edinburgh repository to try) |
 | Evaluating graph layout algorithms (CGF 2024) | doi:10.1111/cgf.15073 | earlier review gap | accepted |

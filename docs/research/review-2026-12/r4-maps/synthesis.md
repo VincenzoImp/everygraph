@@ -2,7 +2,7 @@
 
 Status: **checkpoint 1, not covered.** This pass read the large-graph map systems from
 their code, the tile-pipeline tools, the PMTiles specification, the `.egmap` code, and a
-first set of visual-analytics papers and tools. 36 cards. The full survey that PROTOCOL.md
+first set of visual-analytics papers and tools. 37 cards. The full survey that PROTOCOL.md
 now asks for (50+ full reads, saturation, anti-echo-chamber checks) is not done; the
 frontier is in [queue.md](queue.md). Earlier work this builds on and does not repeat:
 `docs/research/sota-maps.md` (2026-11-25), `/home/tux/graphlab/sota-2026-11-26/maps.md`,
@@ -201,7 +201,7 @@ Status from visual.txt (IMPL, ADEQ, PART, NONE). "Scale" is the strategy at 10โ
 | Core-number layer | dense core vs periphery | communities | k-core result as a layer | small | NONE | abello-2021-graphcities |
 | Timeline strip | when, and how activity changes | structure | `time.*` per region (F11) | medium | PART (#79, M7) | viewer.html |
 | Member / edge table | exact rows | the picture | virtualized; map-order ranges (F2) | medium | NONE (mocks) | Embedding Atlas |
-| Alluvial between levels, seeds or windows | how partitions differ | layout | contingency table (#64) | medium | NONE | Rosvall 2010 (queue) |
+| Alluvial between levels, seeds or windows | how partitions differ | layout | contingency table (#64), top-k blocks per column | medium | NONE | [rosvall-2010-alluvial](cards/rosvall-2010-alluvial.md) |
 | Diverging map of two results | where a change happens | absolute values | two region layers | small | design only | data.html ยง3 |
 | Edge-density raster | where edge mass lies without selection | single edges | exact per-tile raster | unknown | NONE | datashader-2026 |
 | Text / non-visual tree | the same hierarchy for screen readers | geometry | region table | small | PART (#197) | sota-human-factors |
