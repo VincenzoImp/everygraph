@@ -1,0 +1,26 @@
+---
+title: F1 close: dogfood, cleanup and simplification, mutation audit, report
+milestone: F1 · Foundations
+labels: type:infra, area:foundations, P0, risk:low, size:M
+---
+**Goal.** F1 ends as every milestone does (CLAUDE.md § 6, § 10): a dogfood pass, a cleanup and simplification pass, a mutation audit of the code F1 changed, the official window if a number is published, and the report.
+
+**Context**
+- REPORT § 9.1: each milestone ends with the dogfood pass, a cleanup and simplification pass (§ 6.13), the official window and the report.
+- F1 changes what users see: the CLI through the planner, `explain` without seconds, the registry-derived interfaces, the result model. The dogfood pass checks them from the outside.
+- The milestone-close issues of M2 and M3 (#200, #255) are merged into the F0 and F1 closes.
+
+**Design**
+- **Dogfood:** an agent uses the CLI and Python as a user would, on real datasets of the validation subset and the stories of `docs/api-sketch.md` that F1 makes possible (Stories 2 and 8 at least), and files each problem as an issue.
+- **Cleanup and simplification:** `cargo machete`; public items with no caller; duplicated helpers; for each module F1 added or changed, one line: can it be smaller, with fewer types or variants? Each "yes" fixed here or filed.
+- **Mutation audit** of the crates F1 changed (the engine, kernels, format, cli, py), as {{#f0-10-tests}} did: each surviving mutant killed or explained.
+- **Official window:** only for numbers that go where CLAUDE.md § 3 requires an official run. F1's exit is on guarantees and in-job ratios, so the window may be empty; the report says so.
+- **Report** `docs/reports/F1.md`: each exit criterion of {{#f1-00-epic}} with its evidence; what slipped and why; decisions changed; source and test lines per crate.
+
+**Acceptance criteria**
+- [ ] The dogfood issues filed, linked from the report
+- [ ] `cargo machete` and the unused-public-item check report nothing for product crates
+- [ ] The `missed.txt` of each audited crate, each mutant killed or explained
+- [ ] `docs/reports/F1.md` merged
+
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-05-graph-stats}}, {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f1-08-cli-planner}}, {{#f1-09-validation-matrix}}, {{#f1-10-defects}}, {{#f1-11-plan-hygiene}}, {{#m1-10-graph-families}}, {{#m1-17-chunked-hub-records}}, {{#m2-18-portability-lint-shared}}, {{#m2-33-signed-integer-ids}}, {{#m2-36-format-freeze}}, {{#m3-29-plan-in-provenance}}, {{#m3-34-test-compile-weight}}

@@ -1,26 +1,25 @@
 ---
-title: Past the memory-bandwidth ceiling: blocked PageRank and locality
-milestone: M1 · De-risking lab, round 2
-labels: type:experiment, area:engine, P1, risk:medium, size:M, lab-evidence
+title: Past the memory-bandwidth ceiling: roofline first, then partition-centric PageRank with lane bits
+milestone: Research
+labels: type:experiment, area:engine, P2, risk:high, size:M, lab-evidence
 ---
-**Question.** On Friendster, PageRank costs 3.4 s/iteration at 32 threads — about 11× more per edge than on orkut, whose state fits in L3 — and it looked flat from 8 threads up. That flatness was only observed while the machine was loaded (about 4.8, 5.5, 4.1 s at 8, 16, 32 threads — read off the screen in the first lab, not kept in a result file, so an observation, not a measurement); no idle scaling curve exists for Friendster. Is this the memory-bandwidth limit of a dual-channel desktop, and how much can cache-aware techniques recover?
+**Goal.** Know where PageRank on graphs whose state is far larger than the L3 cache loses its time, and whether a partition-centric layout recovers it with the same bits. The track may end "not worth it".
 
-**Method**
-- [ ] First, an idle-machine scaling curve at 1, 2, 4, 8, 16, 32 threads
-- [ ] Confirm with hardware counters (`perf stat`: LLC misses, memory bandwidth) at 4, 8, 16 threads
-- [ ] Zero-code step before any prototype: DRAM bytes per adjacency entry of the current pull kernel on Friendster at 16 threads, from the AMD UMC counters. The review's estimate, to be checked: about 53 B/entry today against about 15–20 B/entry binned (`docs/research/sota-kernels.md` challenge 5, arithmetic)
-- [ ] Propagation-blocked PageRank, deterministic by construction (sharpened 2026-11-25, `docs/research/README.md` B13):
-  - a push scan of the compressed adjacency in ascending source order into bins of 64 K destinations (f64 value + u16 local id), accumulated bin by bin;
-  - bins are per **fixed source chunk**, not per thread, and are read in chunk order. Each destination then receives its contributions in ascending source order, whatever the bin width and thread count;
-  - it can be made bit-identical to the current pull if the accumulator reproduces the pull's 4-lane association.
+**Context**
+- PageRank per entry costs far more on Friendster than on orkut, whose state fits in L3; about one cache line per entry in pull (REPORT § 4.2). There is no same-host reference for PageRank with state ≫ L3.
+- r2's counts expect a partition-centric gain nearer 1.75× than 4× on Friendster against a GAP-class pull (r2 T3; `docs/research/review-2026-12/r2-kernels/counts/png-count.md`; arithmetic, not measured). Beamer et al. (IPDPS'17) report 1.75× on the friends graph and 1.48× on Twitter for propagation blocking (2 × 8-core Ivy Bridge, their machine).
+- Bit identity is possible if each entry carries its lane (position mod 4 in the in-list, tail to lane 0) in the derived layout (`docs/research/review-2026-12/r2-kernels/primitives.md` § 3). r8's lane rule for the fully external regime is a second claim on the same bits: freeze neither layout before r8 E2 (REPORT § 6.11; `docs/research/review-2026-12/coherence.md` § 3.11).
+- ADR 0013 still waits on an idle scaling curve on Friendster (ADR 0013 l. 54, 60).
+- Earlier text claimed a flat curve from 8 threads up; it was read off a screen on a loaded machine and is not a measurement.
 
-  Transient bins take 10 B/entry (Friendster about 36 GB unchunked), so source chunks are sized by the budget; wasm has no streaming stores. Published: 1.75× on the friends graph (GAP pull 3.72 → 2.12 s/iteration) and 1.48× on Twitter (Beamer et al., IPDPS'17, 2 × 8-core Ivy Bridge, 16 threads, their machine). Lab A/B against pull, interleaved: Friendster, twitter-sym, and orkut as a control, 16 threads, s/iteration and hash identity
-- [ ] Node orderings on Friendster and twitter: original, degree-sorted, hub-clustered, BFS, Leiden-hierarchy order ({{#m1-09-hierarchy-order}})
-- [ ] f32 vs f64 state; compressed vs raw source (#118: at 16 threads compressed scans beat raw on all four graphs (14.9–27.5 vs 12.4–13.7 G entries/s); orkut PageRank IPC 0.49 raw vs 1.97 compressed; Friendster PageRank 3.19 vs 3.36 s/iteration)
-- [ ] Same questions for the Leiden local-moving phase
-- [ ] Rayon against a static worker pool behind the parallel facade (added 2026-11-25, `docs/research/README.md` R6; `docs/research/sota-approx-rust.md` challenge 6): Abdi et al. (SPAA'24, c5.metal, 24 cores, Rayon 1.7) found Rust/Rayon gmean 1.09× faster than PBBS/OpenCilk at 1 thread and 1.44× slower at 24, scaling worse on all 14 benchmarks, partly from "Rayon's runtime management". Part of D13's flat curve may be the scheduler, not bandwidth; our tasks are coarse (≥ 64K entries), which should hide it (inference). An interleaved A/B in one binary: PageRank and frontier BFS on orkut and twitter-sym at 16 and 32 threads, s/iteration, hashes identical. Keep Rayon on wasm (`wasm-bindgen-rayon`)
-- [ ] Ratio intervals, not single ratios (added 2026-11-25, `docs/research/README.md` M6; `docs/research/sota-measurement.md` § 3.4): this issue re-measures D4's compressed-against-raw ratios and D13's "SMT gives nothing for scans", and both are restated only from interleaved rounds with a ratio interval ({{#m3-19-harness-interleave}}). Ratios of 0.97–1.04 lie inside layout and ordering bias (Mytkowicz et al., Duplyakin et al.), and k-core at 16 threads spread 27% in our own A/A
+**Design.** Production first (REPORT § 6.13 rule): GAP's pull and GPOP/PCPM's partition-centric code are the references read (cards `lakhotia-2018-pcpm`, `lakhotia-2020-gpop`).
+1. **r2 P0, roofline, no new code:** DRAM bytes per adjacency entry of the product pull kernel on Friendster at 1, 4, 8, 16 and 32 threads, from the AMD UMC counters where `perf_event_paranoid` allows (else the owner's hands, REPORT § 10 item 8), and the idle scaling curve ADR 0013 needs, in the official window.
+2. **r2 P1, only if P0 shows the kernel is bandwidth-bound:** a lab partition-centric PageRank with lane bits, sized by the budget in fixed source chunks so the bits do not depend on the chunk count (primitives.md § 4). Interleaved A/B against the product pull on Friendster and twitter-sym, orkut as control, 16 threads; hashes compared.
+3. Kill rule: no gain over the product pull beyond the A/B interval, or no bit identity → the track ends "not worth it", recorded in FINDINGS.
 
-**Success.** ≥ 1.5× on Friendster PageRank at 16 threads, or a documented explanation of why not.
+**Acceptance criteria**
+- [ ] P0: bytes per entry and the idle scaling curve in a result file; ADR 0013 updated from it
+- [ ] P1 (if run): the A/B table with intervals and hashes; a go/no-go in FINDINGS; on go, a strategy slot as r11 A8 describes, through {{#f1-01-engine-registry}}
+- [ ] The lane layout is not frozen before r8 E2 reports
 
-**Decision it feeds.** D13 defaults and whether the edge-map framework ({{#m3-01-edge-map}}) (built without one, PR #202) gains a blocked variant.
+**Depends on** {{#f1-01-engine-registry}}

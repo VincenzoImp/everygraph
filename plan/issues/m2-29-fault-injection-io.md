@@ -1,9 +1,9 @@
 ---
 title: Fault-injecting ByteSource and ByteSink for tests
-milestone: M2 · Format and ingest
+milestone: F2 · Engine on every machine
 labels: type:infra, area:engine, P1, risk:low, size:S
 ---
-**Why.** Error paths that are never exercised drop errors: Gunawi et al. (FAST'08) found 13% of error-propagating calls dropped in Linux 2.6.15 file systems, 19.6% on sync, wait and write paths. Nothing in the product code makes a write fail with ENOSPC or a read with EIO. The only injection is the container test's `Recording` sink (`crates/everygraph-format/tests/container.rs`): it fails one chosen sink operation (a write, a length change or a sync) with a generic error, and never a read. After a failed `fsync`, ext4 and XFS keep the new data in the page cache and btrfs reverts it, and a retry is useless (Rebello et al., ATC'20). `ByteSource` and `ByteSink` (D2) are already the seam a simulator needs; FoundationDB attributes its record to exactly this style of testing (SIGMOD'21 § 4). Decided 2026-11-25 (`docs/research/README.md` T3).
+**Why.** Error paths that are never exercised drop errors: Gunawi et al. (FAST'08) found 13% of error-propagating calls dropped in Linux 2.6.15 file systems, 19.6% on sync, wait and write paths. Nothing in the product code makes a write fail with ENOSPC or a read with EIO. The only injection is the container test's `Recording` sink (`crates/everygraph-format/tests/container.rs`): it fails one chosen sink operation (a write, a length change or a sync) with a generic error, and never a read. After a failed `fsync`, ext4 and XFS keep the new data in the page cache and btrfs reverts it, and a retry is useless (Rebello et al., ATC'20). `ByteSource` and `ByteSink` (D2) are already the seam a simulator needs; FoundationDB attributes its record to exactly this style of testing (SIGMOD'21 § 4).
 
 **Scope**
 - [ ] In a test-support module: a wrapper over any `ByteSource`/`ByteSink`, driven by a seed, that returns `ENOSPC` at the k-th write or `set_len`, `EIO` at the k-th read or sync, a short read, or (for the HTTP source) a transient error; and, after a failed sync, serves either the new bytes (ext4/XFS behaviour) or the old ones (btrfs)
@@ -21,7 +21,14 @@ labels: type:infra, area:engine, P1, risk:low, size:S
 - [ ] The resume manifests ({{#m2-13-preflight-resume}}) and `everygraph_io::persist` (the `.partial` and rename step)
 - [ ] The `sudo mount -t tmpfs` variant of the ENOSPC test on GitHub-hosted runners, where user namespaces are refused
 
-**Feeds.** {{#m2-13-preflight-resume}}, {{#m2-04-arrays-accountant}} (the k-th reservation failure of {{#m3-10-no-oom-ci}} is the same pattern for memory), #28, {{#m8-01-cli}} (C-8).
+**Added by the review of 2026-12** (r7 § 4.5, `docs/research/review-2026-12/r7-trust/synthesis.md`; r5 T17, `…/r5-storage/synthesis.md`). Each is a fate the wrapper can produce and a test that sweeps it:
+- [ ] **Lost synced writes:** a write acknowledged by a successful sync is lost (13 of 15 SSDs lost acknowledged writes under power faults, zheng-2013-ssd). The promise tested is "never a silent mix": the reader reports the damage
+- [ ] **A lost header write after an acknowledged flush** (r5 T17): today undetected; the test shows what the reader does, and the container specification states it
+- [ ] **All pairs of pending writes** replayed in `crash_images`, and the double-crash test widened (10 of 11 mid-call bugs needed one replayed write, leblanc-2023-chipmunk)
+- [ ] **Continuing after a failed sync:** Linux marks the failed pages clean and never writes them (rebello-2020-fsync); `Faulty::sync` must not treat data as durable after a later successful sync
+- [ ] **An ALICE-style multi-file model** for `persist` and the resume manifests of {{#m2-13-preflight-resume}}, with short exhaustive workloads (pillai-2014-alice, mohan-2018-crashmonkey)
+
+**Feeds.** {{#m2-13-preflight-resume}}, {{#m2-04-arrays-accountant}} (the k-th reservation failure of {{#m3-10-no-oom-ci}} is the same pattern for memory), #28, {{#m8-12-cli-rest}} (C-8).
 
 **Pointers.** `docs/research/sota-testing.md` § 2 ("Devices and errors", "Deterministic simulation"), § 3 (D2 row), § 4 challenge 4; `crates/everygraph-core` (`ByteSource`, `ByteSink`), `crates/everygraph-io`.
 

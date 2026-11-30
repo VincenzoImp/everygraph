@@ -1,0 +1,29 @@
+---
+title: Ingest ids: compare the dictionary and perfect hash with a sort-based mapping, keep the simpler
+milestone: F0 · Rework to the new design
+labels: type:experiment, area:ingest, P1, risk:medium, size:L
+---
+**Goal.** The id mapping of ingest is the simplest code that meets the scale path. Today's dictionary with a minimal perfect hash is compared, like for like, with a mapping by sorting; the simpler one that meets the scale path stays, and the other is deleted.
+
+**Context**
+- `crates/everygraph-ingest/src/ids/` holds about 6,400 source lines without its 1,305-line `tests.rs`: `build.rs` 1,483, `dict.rs` 1,316, `kind.rs` 862, `mphf.rs` 653, `scratch.rs` 640, `table.rs` 453, `mod.rs` 364, `dense.rs` 336, `prefix.rs` 211, `hash.rs` 143 (`wc -l` at `45aa0d7c`). REPORT § 6.13 names it as the largest rework candidate in the product.
+- ADR 0008 chose typed keys, a rank bitmap for integers and a minimal perfect hash (`ptr_hash`) with an id-ordered key store for other keys. Measured: 500 M 20-byte keys under a 4 GiB budget in 76.4 s, and 3.6 B mappings in 34–37 s, both official (`bench/results/id-dictionary/20261126T042659Z-c0d7f248bb47.jsonl`, `…/20261125T220117Z-c855fdd77cf9.jsonl`; audit `issues.md` § 6, #34).
+- The scale path of REPORT § 6.12 needs ingest of 10^11 edges with an external sort and bounded memory. A mapping by sorting distinct keys and joining endpoints to their ranks needs no hash function and no dictionary structure, and it reuses the external sort the build needs anyway (REPORT § 6.13: "compare with a sort-based mapping, as production loaders use").
+- Dense ids follow graph order: results are ordered and tie-broken by the original keys (`docs/api-sketch.md` § 2.2, § 2.12). A rank in sorted key order gives that order by construction.
+
+**Design.**
+1. Read how production loaders map keys to dense ids, with code references: DuckDB (hash aggregate and join with spilling), Kùzu/LadybugDB (`COPY` into a node table), Neo4j's `neo4j-admin import`, Spark/GraphFrames. Write the finding in the pull request: which use sorting, which hashing, and why.
+2. Build a sort-based mapping on the product's external sort, as a lab arm or behind a test-only switch: distinct keys sorted, ids = ranks; endpoints mapped by a sort-merge pass in bounded memory.
+3. Compare it with today's code, interleaved, same process, same budgets: Friendster-shaped input with 42-byte hex keys and with URL-like keys, 500 M and 3.6 B endpoints, under 4 and 16 GiB (`systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`). Record time ratio with interval, ledger and anonymous peaks, scratch bytes written and read, and source lines of each.
+4. Keep the one with fewer lines that meets the scale path: bounded memory at any key count, no allocation above the budget, the same ids at any thread count and budget. If both meet it, fewer lines wins unless the other is faster by a recorded margin the pull request explains.
+5. Delete the other. Amend ADR 0008 with the measurement (CLAUDE.md § 5).
+
+The type rules of `kind.rs` (integers, hex, strings; `docs/spec/graph-semantics.md` § 2) do not change.
+
+**Acceptance criteria**
+- [ ] The production-loader reading, with code references, in the pull request
+- [ ] The comparison table (time ratio with interval, peaks, scratch bytes, lines), exploratory, from interleaved runs; the commands in the pull request
+- [ ] The kept mapping gives byte-identical `.eg` files on the oracle corpus to today's (same ids), at 1 and 16 threads and two budgets
+- [ ] The other mapping is deleted; source lines of `ids/` before and after
+- [ ] ADR 0008 amended with the result
+- [ ] The fault-injection sweep of the dictionary build ({{#m2-29-fault-injection-io}}) still covers the kept code
