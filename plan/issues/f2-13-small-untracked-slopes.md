@@ -1,7 +1,7 @@
 ---
 title: Untracked heap slopes in k-hop, SSSP, verify and cached Leiden
 milestone: F2 · Engine on every machine
-labels: area:engine, type:feature, P1, risk:low, size:S
+labels: type:feature, area:engine, P1, risk:low, size:S
 ---
 **Goal.** Each of four operations that the nightly search flagged holds no heap outside the ledger that grows with the nodes, or the flag is shown to be noise of the search and the search is fixed.
 

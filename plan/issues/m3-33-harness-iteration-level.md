@@ -1,7 +1,7 @@
 ---
 title: Harness: record every in-process iteration, name the measurement level, report CPU-seconds and GiB-seconds
 milestone: F2 · Engine on every machine
-labels: type:infra, area:bench, P1, risk:low, size:S
+labels: type:infra, area:bench, P0, risk:low, size:S
 ---
 **Goal.** Every number the harness reports says its level and statistic, keeps all iterations, and comes with the resources the run used.
 

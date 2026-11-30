@@ -1,7 +1,7 @@
 ---
 title: Parquet and Arrow readers for edges and node tables
 milestone: F2 · Engine on every machine
-labels: type:feature, area:ingest, P1, risk:medium, size:M
+labels: type:feature, area:ingest, P0, risk:medium, size:M
 ---
 **Why.** Parquet is how large tabular data actually arrives (DuckDB, Spark and data-lake exports), it avoids the gzip bottleneck, and dictionary-encoded id columns can make id mapping cheaper. Not tested in the lab.
 

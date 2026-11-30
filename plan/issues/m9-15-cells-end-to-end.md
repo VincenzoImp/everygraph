@@ -1,5 +1,5 @@
 ---
-title: Experiment: power-diagram cells against nested discs, measured end to end
+title: Power-diagram cells against nested discs, measured end to end
 milestone: Research
 labels: type:experiment, area:map, P2, risk:low, size:M
 ---

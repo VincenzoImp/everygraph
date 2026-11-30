@@ -1,7 +1,7 @@
 ---
 title: Unsafe code: a panic-safety checklist, and SIMD paths equal on arm64 and in Node
 milestone: F2 · Engine on every machine
-labels: area:engine, type:infra, P2, risk:medium, size:S
+labels: type:infra, area:engine, P2, risk:medium, size:S
 ---
 **Goal.** Every `unsafe` block in product code holds its invariants when a panic unwinds through it, and every SIMD path gives the same bytes as the scalar path on x86-64, arm64 (NEON) and wasm32 (simd128).
 

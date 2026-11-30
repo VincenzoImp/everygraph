@@ -1,7 +1,7 @@
 ---
 title: Negative integers as identifiers in text edge lists
 milestone: F1 · Foundations
-labels: type:feature, area:ingest, P1, risk:low, size:S
+labels: type:feature, area:ingest, P0, risk:low, size:S
 ---
 **Why.** The text reader detects an identifier column as integers only when every field of its sample is an unsigned decimal integer (`IdType::Integer`: below 2^64; `KeyKind::Integers`: "text never negative"). So a column with one negative value, as in `-1,5`, is read as text: the graph's `node` column is `utf8`, and `5` and `-1` come back as the strings `"5"` and `"-1"`. `docs/api-sketch.md` § 2.2 says that an integer column gives integers of the same type. In a text file the column has no type of its own, so the rule needs a decision for signed values (review of PR #229, S11). The Python package finds such a node from an `int` through its decimal text, so lookups already work.
 

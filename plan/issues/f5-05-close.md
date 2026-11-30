@@ -1,5 +1,5 @@
 ---
-title: F5 close: dogfood, cleanup and simplification pass, official window, report
+title: F5 close: dogfood, simplification pass, official window, report
 milestone: F5 · Packages and v0.1 launch
 labels: type:infra, area:foundations, P0, risk:low, size:M
 ---

@@ -1,5 +1,5 @@
 ---
-title: Research: the form of fully external PageRank and WCC
+title: The form of fully external PageRank and WCC
 milestone: Research
 labels: type:experiment, area:engine, P1, risk:high, size:M
 ---

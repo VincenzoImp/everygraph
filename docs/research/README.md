@@ -1,20 +1,21 @@
 # Research reports
 
 Literature reviews written for Everygraph. They are evidence, not decisions: the plan
-(`plan/issues/`), the ADRs and `docs/DESIGN.md` decide (CLAUDE.md § 1). Every number in a
-report is the paper's own, on the paper's machine, and is not comparable with ours as it
-stands, unless the report names one of our result files.
+(`plan/issues/`), the ADRs and `docs/DESIGN.md` decide (CLAUDE.md § 1). Production
+systems come first as the source of a design, papers second. Every number in a report is
+the paper's own, on the paper's machine, and is not comparable with ours as it stands,
+unless the report names one of our result files.
 
 ## The reports
 
-The **review of 2026-12** is the evidence base of the present plan:
+**The review of 2026-12** is the evidence base of the plan:
 [review-2026-12/REPORT.md](review-2026-12/REPORT.md), with its audit, twelve area reviews
 (each a `synthesis.md`, one card per source in `cards/`, and the experiments that checked
 the decisive claims) and its method in [PROTOCOL.md](review-2026-12/PROTOCOL.md). Where it
-and an older report below disagree, the review of 2026-12 and the ADRs win.
+and a report below disagree, the review of 2026-12 and the ADRs win.
 
-The older reports of 2026-11 are still cited by ADRs, specifications, issues and code for
-the literature behind a rule:
+**The reports of 2026-11** hold the literature behind rules that ADRs, specifications,
+issues and code cite:
 
 | Report | Area | What it covers | Read depth |
 |---|---|---|---|
@@ -33,12 +34,14 @@ the literature behind a rule:
 | [sota-approx-rust.md](sota-approx-rust.md) | approximation and Rust practice | sketching and approximation under a memory budget (HyperBall, sampling for centralities), Rust parallel practice (Rayon, `unsafe`, fearless parallelism) | full, method-and-evaluation or abstract, marked per work |
 | [sota-review-2026-11.md](sota-review-2026-11.md) | eight areas | a condensed synthesis with its conclusions, sources and the proposals S1–S14 (its § 4): out-of-core systems, parallel kernels, compression and orderings, community detection, ingest and query, maps, GPU and resources, benchmarks and tests. Its area reports are not in the repository (`/home/tux/graphlab/sota-2026-11-26/` on the owner's machine) | as stated per area |
 
-## What the reports of 2026-11 changed
+## Findings cited by label
 
-Each item below names a finding of the reports above and the rule, issue or text it
-changed. Documents and code cite the items by label (A1, B2, N1, H7, …). The labels are
-this file's own, not DESIGN's D-numbers. Where an item set a numeric target, the review of
-2026-12 replaced it: the plan has no numeric targets (CLAUDE.md § 3).
+Documents and code cite the findings below by label (A1, B2, N1, H7, …), so the labels
+are stable. The labels are this file's own, not DESIGN's D-numbers. Each item names a
+finding of the reports of 2026-11 and the rule, issue or text that holds it. Many of the
+issues named are closed: the rule then lives in the code, the specification or the ADR.
+The plan has no numeric targets (CLAUDE.md § 3): where an item names a reference value,
+it is the like-for-like comparison to record, not a bar.
 
 ### A. Corrections (text only)
 
@@ -58,11 +61,11 @@ this file's own, not DESIGN's D-numbers. Where an item set a numeric target, the
   super-level rule is a heuristic (no prior art found).
 - **A2. DESIGN § 6, Friendster quality target.** "Q ≥ 0.60" is not a quality claim: plain
   Louvain, NetworKit PLM and Grappolo publish 0.622–0.627 ([communities § 3](sota-communities.md),
-  DSLM Table 2). New target: the quality mode within 1% of the best of NetworKit PLM and
-  GVE-Leiden run on this machine (same graph, same preprocessing), with the fast mode's gap
-  stated; three iterations on Friendster must be measured (#57).
-- **A3. The 1%-of-best gate on lj** names its reference: igraph Leiden 0.7695 (one run, this
-  machine); Traag et al.'s 0.7739 is a best of 10 and not like for like.
+  DSLM Table 2). The comparison to record: the quality mode against the best of NetworKit
+  PLM and GVE-Leiden run on this machine (same graph, same preprocessing), with the fast
+  mode's gap stated.
+- **A3. The quality reference on lj** is igraph Leiden 0.7695 (one run, this machine);
+  Traag et al.'s 0.7739 is a best of 10 and not like for like.
 - **A4. #114 (u64 ids).** The Web Data Commons page graph has 3.56 B nodes, below 2^32.
   Validation needs a synthetic RMAT graph above 2^32 nodes (Seraph used 8.6 B) or Software
   Heritage. The WDC host graph (101 M nodes, 2.0 B arcs) goes to #24 as a web-family graph
@@ -92,9 +95,8 @@ this file's own, not DESIGN's D-numbers. Where an item set a numeric target, the
   thread-count-independent rule, plus bucket fusion; a fixed Δ is fragile (up to 4.92×).
 - **A13. m3-04 PageRank:** f64 is required for LDBC-comparable runs (#100); f32 stays an
   option.
-- **A14. M3 exit criterion:** "faster than NetworKit" becomes "at least GAP reference speed
-  on this machine, reported against GBBS" (#55 runs GAP, GBBS, ConnectIt and Liu's k-core
-  here).
+- **A14. Kernel references:** the kernels are compared with GAP, GBBS, ConnectIt and Liu's
+  k-core run on this machine (#55), not with NetworKit alone.
 - **A15. m2-07 / #34:** the default id order is natural (sorted integers, first appearance
   otherwise), recorded as an acceptance criterion; never hash order.
 

@@ -1,7 +1,7 @@
 ---
 title: Supply chain: one effect scan of the lock file, a reproducible-build check planned
 milestone: F2 · Engine on every machine
-labels: area:foundations, type:infra, P2, risk:low, size:S
+labels: type:infra, area:foundations, P2, risk:low, size:S
 ---
 **Goal.** Every dependency's effects are known once, and the first binary release can be checked for reproducible builds.
 

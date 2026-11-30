@@ -1,7 +1,7 @@
 ---
 title: Streams of the in-lists and of the undirected projection of a directed graph
 milestone: F2 · Engine on every machine
-labels: area:engine, type:feature, P0, risk:medium, size:M
+labels: type:feature, area:engine, P0, risk:medium, size:M
 ---
 **Goal.** Every kernel that reads the in-lists or the undirected projection of a directed graph runs in the streamed regime, so no such kernel is mapped without a guard or refused because its input must sit in the heap.
 
