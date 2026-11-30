@@ -4,7 +4,7 @@ title: ConnectIt: A Framework for Static and Incremental Parallel Graph Connecti
 authors: Laxman Dhulipala, Changwan Hong, Julian Shun
 year: 2020
 venue: PVLDB 14(4) (VLDB'21)
-doi: 10.14778/3436905.3436911 (PVLDB; not re-checked); arXiv extended version read
+doi: PVLDB 14(4) DOI not verified (an earlier guess resolved to another work); arXiv extended version read
 arxiv: 2008.03909
 record: s2:7230bfd908ad47e0c4cfb4fe8b90637ac03cc153 (OpenAlex budget exhausted)
 fulltext: https://arxiv.org/abs/2008.03909v4

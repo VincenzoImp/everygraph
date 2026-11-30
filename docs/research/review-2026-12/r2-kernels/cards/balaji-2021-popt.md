@@ -4,8 +4,8 @@ title: P-OPT: Practical Optimal Cache Replacement for Graph Analytics
 authors: Vignesh Balaji, Neal Crago, Aamer Jaleel, Brandon Lucia
 year: 2021
 venue: HPCA 2021
-doi: 10.1109/HPCA51647.2021.00063
-record: crossref:10.1109/HPCA51647.2021.00063
+doi: not verified (an earlier guess resolved to another work)
+record: none yet
 local: /home/tux/graphlab/papers/r2-kernels/2021-balaji-popt.pdf sha256:fed37436c9f692a52f1b11d550e55d492edd5fff8c3d07f0f885e57c292785e1
 read: partial
 read_parts: [abstract, method] (delegated)

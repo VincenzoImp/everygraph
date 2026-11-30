@@ -150,3 +150,27 @@ SSSP reader (Opus, high), 2026-11-30, as it reported:
   text link was blocked by the local permission classifier and not retried.
 - arXiv direct: 1411.1209, 2107.01350, 2109.00657, 2504.11652.
 - Backward references followed from ρ-stepping, ordered GraphIt, Mind the Gap, AdaMW.
+
+Triangles and centrality reader (Opus, high, with two helpers), 2026-11-30, as it reported:
+- Crossref works/DOI for 16 identities (all resolved except the LIPIcs KADABRA DOI, 404);
+  Crossref bibliographic search gave the HyperBall venue (ICDMW, 10.1109/icdmw.2013.10),
+  GMS, the Oasis TOS extension and RRB. arXiv API: Bavarian has no arXiv id; abstracts of
+  2604.08374, 2502.19205, 2403.02997, 2308.16744.
+- Web search: MGT (KAIST lab copy, CUHK TODS'14 extension); Brandes (KOPS).
+- Semantic Scholar `/citations`: LOTUS 10 (7 from 2023 on, none carded: GPU, PIM, tensor
+  cores, streaming, datasets); HyperBall 51 (9 from 2023 on, none carded); KADABRA 95 (34
+  from 2023 on; one frontier paper carded).
+- Adjacent-community queries: "sketch-based closeness centrality estimation HyperBall
+  ADS" (RRB, Akiba–Yano); "subgraph counting worst-case optimal join" (7 recent, none
+  carded); "GPU multi-core approximate betweenness" (the IPDPS'20 MPI paper).
+- Out-of-core query "out-of-core triangle counting SSD semi-external 2024/2025": nothing
+  new on CPU (TC-Stream GPU, Graphyti, FlashGraph).
+- Negative results: "triangle counting reproducibility GAP GBBS" (the CETC comparison);
+  "betweenness approximation reproducibility deterministic" (no determinism study; Matta
+  et al. 2019).
+- Code: clones of laganlighter (GPL-3.0, no LOTUS code), oasis (no licence), peregrine,
+  silvan, kadabra-orig; webgraph-rs hyperball.rs and gapbs tc.cc read.
+
+Citation graph: the run of 2026-11-30 (`citegraph/seeds.txt`, 2 hops) failed on the
+OpenAlex keyless budget and was stopped by PID; no output was kept. The pass is pending in
+`queue.md`, to be run by the coordinator once an API key is in place (brief, third addendum).

@@ -63,3 +63,7 @@ answers the question on our machine.
 | Vedadi Gargary, Fuad, Hyb-Stepping (FCPC'25) | 10.1145/3711708.3723447 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723447 | full text (a candidate that claims to beat ρ/Δ*) | the SSSP frontier check (low) |
 | Hu, Li, Du, Ji, Adaptive optimizations for parallel SSSP (FCPC'25) | 10.1145/3711708.3723450 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723450 | full text | the SSSP frontier check (low) |
 | Grimes et al., QPID (SPAA'26 BA) | 10.1145/3816782.3819208 | https://dl.acm.org/doi/pdf/10.1145/3816782.3819208 | full text | nothing |
+| Inariba, Akiba, Yoshida, Random-radius ball method for estimating closeness centrality (AAAI'17) | 10.1609/aaai.v31i1.10498 | https://ojs.aaai.org/index.php/AAAI/article/view/10498/10357 (anti-bot page); Semantic Scholar (429) | full text: it claims HyperBall's centrality estimates are biased | #52's default estimator (medium priority) |
+| Borassi, Natale, KADABRA (ACM JEA 2019) | 10.1145/3284359 | https://dl.acm.org/doi/pdf/10.1145/3284359 | journal extensions (arXiv v4 read) | nothing |
+| Yang et al., Oasis extension (ACM TOS 2026) | 10.1145/3813113 | https://dl.acm.org/doi/pdf/10.1145/3813113 | extensions (FAST'25 read) | nothing |
+| HoneyComb parallel WCOJ (SIGMOD'25) | 10.1145/3725307 | https://dl.acm.org/doi/pdf/10.1145/3725307 | full text | nothing |

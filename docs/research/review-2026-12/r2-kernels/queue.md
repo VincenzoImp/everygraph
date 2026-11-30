@@ -170,4 +170,25 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Communication-efficient Δ-stepping (WiMob'23) | – | forward from ρ-stepping | rejected: distributed |
 | OPMOS / MPMOS | arXiv:2411.16667 | adjacent-community query | rejected: multi-objective |
 | A heuristic algorithm for shortest path search | arXiv:2506.19349 | forward from ρ-stepping | pending, low |
-| Shun–Tangwongsan triangles, LOTUS, MGT, EmptyHeaded, Peregrine, Sandslash, GraphMineSuite, HyperBall, KADABRA, SILVAN, Bavarian, Brandes, PLL, ADS/HIP, Oasis | various | seeds, coverage gaps | pending (not yet assigned: subagent limit) |
+| Shun–Tangwongsan; LOTUS; MGT; EmptyHeaded; Peregrine; Sandslash; GraphMineSuite; HyperBall; KADABRA; SILVAN; Bavarian; Brandes; PLL; ADS/HIP; Oasis | see cards | seeds, coverage gaps | accepted: shun-2015-triangles, koohi-2022-lotus, hu-2013-mgt, aberger-2016-emptyheaded, jamshidi-2020-peregrine, chen-2021-sandslash, besta-2021-graphminesuite, boldi-2013-hyperball, borassi-2016-kadabra, pellegrina-2021-silvan, cousins-2021-bavarian, brandes-2001-betweenness, akiba-2013-pll, cohen-2014-ads-hip, yang-2025-oasis |
+| Parallel adaptive sampling with almost no synchronization (Euro-Par'19) | arXiv:1903.09422 | forward from KADABRA | accepted: vandergrinten-2019-parallel-adaptive |
+| I/O-efficient triangle listing and counting (TODS 2014) | cse.cuhk.edu.hk/~taoyf/paper/tods14-triangle.pdf | MGT search | pending (read when #51 starts) |
+| PDTL (2015) | – | #51 text | pending |
+| Cover-edge triangle counting, 11 parallel methods compared (2024) | arXiv:2403.02997 | reproduction query | pending (an independent comparison) |
+| Graphyti semi-external triangle counting | arXiv:1907.03335 | out-of-core query | pending |
+| Efficient and adaptive estimation of local triadic coefficients (VLDB'25) | arXiv:2507.07536 | forward from KADABRA | pending (approximate LCC variant) |
+| HoneyComb parallel WCOJ (SIGMOD'25) | doi:10.1145/3725307 | WCOJ query | missing (ACM) |
+| Algebraic subgraph counting | arXiv:2606.29128 | WCOJ query | pending, only if motifs enter scope |
+| Free Join; cuMatch; per-split plans; WCOJ superpowers; graph widths | various | WCOJ query | rejected: DB engines, GPU or theory |
+| TC-Stream; ToT; lock-free GPU TC; PRISM; TCSG; hypergraph simplices; trillion-scale datasets; MS-BioGraphs | various | LOTUS forward, out-of-core query | rejected: GPU, hardware, streaming, hypergraphs or datasets |
+| GPU HyperBall for visibility graphs | arXiv:2604.08374 | HyperBall forward | rejected: GPU (note its streamed LEB128 CSR) |
+| Graph models for Bitcoin and large-distance analysis (TNSE 2026) | doi:10.1109/TNSE.2026.3743291 | HyperBall forward | pending (high-diameter HyperBall use) |
+| Akiba–Yano, compact graph neighbourhood sketching (KDD'16) | – | Oasis reference | pending |
+| Scaling betweenness approximation with MPI adaptive sampling (IPDPS'20) | arXiv:1910.11039 | forward from KADABRA | pending (orkut and Friendster at ε = 10⁻³; worth a full card) |
+| Balanced bidirectional BFS on scale-free networks; bidirectional Dijkstra is instance-optimal; sublinear approximate shortest paths | arXiv:2410.22186; arXiv:2410.14638; arXiv:2406.08624 | forward from KADABRA | pending (#91, #96) |
+| Matta et al., comparing betweenness approximations (2019) | doi:10.1186/s40649-019-0062-5 | reproduction query | pending (open benchmark) |
+| Riondato–Kornaropoulos (DMKD 2016); Brandes–Pich 2007; PSL (SIGMOD'19); ALT (SODA'05) | – | KADABRA and PLL references | pending |
+| Random-radius ball method for closeness (AAAI'17) | doi:10.1609/aaai.v31i1.10498 | sketch query | missing (anti-bot page); claims HyperBall is biased |
+| About 20 learned, temporal, group or percolation centrality papers; dynamic 2-hop; Wikipedia ranking; distance-count matrices | various | KADABRA and HyperBall forward | rejected: no guarantee, other measures or out of scope |
+| Citation-graph pass, 2 hops, 23 seeds (`citegraph/seeds.txt`) | – | PROTOCOL.md | pending: OpenAlex keyless budget spent on 2026-11-30; the coordinator runs it once a key is in place |
+| OpenAlex forward hops: `filter=cites:` W2802440256 (GBBS SPAA), W3161374268 (GBBS TOPC), W4396812314 (PASGAL), and the seeds of every reader batch | – | readers | pending (same reason; Semantic Scholar was used instead and may miss citers) |

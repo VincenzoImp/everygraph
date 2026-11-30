@@ -4,7 +4,7 @@ title: Single Machine Graph Analytics on Massive Datasets Using Intel Optane DC 
 authors: Gurbinder Gill, Roshan Dathathri, Loc Hoang, Ramesh Peri, Keshav Pingali
 year: 2020
 venue: PVLDB 13(8)
-doi: 10.14778/3389133.3389134
+doi: PVLDB 13(8) DOI not verified (an earlier guess resolved to another work)
 arxiv: 1904.07162
 record: arxiv:1904.07162
 local: /home/tux/graphlab/papers/kernels/2020-gill-optane-galois.pdf sha256:d79b72798bdb3ded5230729ff24f5e4ebc7320d22cbc1a543299e831c28c3e5f
