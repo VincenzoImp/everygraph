@@ -1,44 +1,31 @@
 ---
-title: Filtered views: mask or materialize
-milestone: M7 · Queries and views
-labels: type:feature, area:query, P0, risk:medium, size:L, lab-evidence
+title: Views: saved views, the mask-or-materialize rule from measurement, and views that skip work
+milestone: 0.2 · Queries and the live map
+labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence
 ---
-**Why.** "Only edges above 10 ETH", "only this community", "only 2024" must compose with every kernel and query. The lab changed the plan here: **a mask never clearly beats the unfiltered scan** (0.91–2.09× per PageRank iteration; the kernel still visits every entry), while a materialized filtered CSR costs 47–135 ms to build on orkut — about 1–2.5 unfiltered PageRank iterations (DESIGN D10) — and then runs PageRank at 0.09–0.17× the time for 1–10% selectivity (orkut, 32 threads; 0.09× at 4 threads).
+**Goal.** Views that persist (`save()`), that skip whole lists and blocks, and a planner rule for mask against materialized taken from a measured crossover.
+
+**Context**
+- **Built** (PR #315): `edge_map::View` (mask with node and entry bitsets, rank directory, map to parent ids; or the same view copied into a `RawCopy`); `everygraph_query::ViewSpec` (predicates on node, pair and event columns, node sets, labels; built in parallel; counted by one pass); per-entry columns of a view; directed out- and in-views from one definition; the provisional rule `planner::view_form`; `bench/specs/views.toml`.
+- Views in the command line and Python, with counts on first access, are in 0.1: {{#f2-07-expose-kernels}}.
+- Lab: a mask never clearly beats the unfiltered scan (0.91–2.09× per PageRank iteration); a materialized view costs 47–135 ms to build on orkut and then runs PageRank at 0.09–0.17× for 1–10% selectivity (orkut, 32 threads; DESIGN D10). The "~25%" threshold was never measured (ADR 0010). Exploratory (PR #315): a 5% edge view of orkut ran PageRank 2.9–3.1× faster than the whole graph with build and materialization; the view keeps 78% of the nodes.
+- A materialized view reduces like its mask (D14; `design/DECISIONS.md`, "How a mask and the materialized view give the same bits").
+
+**Design.** graph-tool's mask views and Kùzu's semijoin filters are the precedent for skipping; DuckDB's zone maps for blocks. The rule comes from the crossover, not a constant.
 
 **Scope**
-- [x] View definition: predicates on node and edge properties, node sets, community membership, time ranges; composable; stored by definition (cheap) and optionally materialized
-- [x] Edge predicates on per-event columns (time, each row's weight) select events through the event offsets, and the view recomputes each pair's multiplicity and sums from the events it keeps (ADR 0028; `docs/spec/graph-semantics.md` § 6)
-- [ ] A materialized view reduces like its mask (D14; `design/DECISIONS.md`, "Masked and materialized views give the same bits"). It renumbers its nodes densely and stores the map from its new ids to the parent's ids; the mask hands out the same lists in the same ids, so both reduce over the same blocks (`design/DECISIONS.md`, "How a mask and the materialized view give the same bits", which replaces the lookup through the parent's blocks). A view saved with `save()` keeps the map, so it reduces the same way when opened again
-- [ ] Mask representation: plain bitset over events, entries or nodes (3% of topology bytes for an entry bitset); Roaring only below ~5% density or for persisted views (same size as a bitset at ≥ 10% random density)
-- [x] Parallel mask build (lab: ~10 G entries/s for a time predicate)
-- [ ] Materialization into the standard adjacency format, cached as a derived artifact
-- [ ] Planner rule derived from measurement ({{#m3-02-planner}}): on orkut and twitter-sym, idle machine, 16 threads, at 1, 5, 10, 25, 50 and 90% selectivity, measure PageRank (20 iterations), BFS and components on a mask and on a materialized view, including build time and memory, and write the rule from the crossover. The lab found the materialized view faster per PageRank iteration at every selectivity it measured (1–90%; no point between 10% and 50%), the mask ahead only for few-pass work and on memory — so "~25%" was never a measurement (ADR 0010, D10 open)
-- [ ] Views that skip work (added 2026-11-25, `docs/research/sota-ingest-query.md` § 3 D10, § 4 C5; `docs/research/README.md` B18). The lab's mask was an *entry* bitset that still visits every entry. Add two arms to the crossover grid above (orkut, twitter-sym, 16 threads, 1–90%):
-  - a **node mask that skips whole lists** through the per-node Elias–Fano offsets (D4);
-  - a **time or weight predicate with block zone maps**: per-block min/max, so a window or `value > x` skips whole ~64K-edge blocks. This issue specifies and builds them (moved from {{#m2-10-property-columns}}): "Per-block min/max of time and weight columns (zone maps aligned to the ~64K-edge adjacency blocks), as one optional section", a container kind of its own beside the columns of `docs/spec/eg-columns.md`.
+- [ ] `save()` of a view with its node map; the materialized view as a derived representation of the graph file.
+- [ ] The crossover measurement on orkut, twitter-sym and one web graph from the matrix, at 1, 5, 10, 25, 50 and 90% selectivity, for PageRank, BFS and components, mask against materialized, build time and memory included; the rule written from it into planner v2.
+- [ ] A node mask that skips whole lists through the per-node offsets.
+- [ ] Block zone maps for time and weight predicates: per-block min/max as one optional section, specified in `docs/spec/eg-columns.md`, and the skipping.
+- [ ] Roaring masks below the density where they are smaller, and for saved views.
+- [ ] Branchless list filtering in the mask.
+- [ ] Column types: `u8`, `u16`, `i8`, `i16`, booleans and decimals in `Values`; integer and decimal weights summed exactly in their own type.
 
-  Results must stay identical to the materialized view: both hand the kernels the same lists in the same ids (D14, the scope item above). graph-tool's mask views ("no overhead when not filtered") and Kùzu's semijoin filters are the precedent
-- [ ] Branchless masked kernels (50% predicates are the worst case for branch prediction — a lab todo)
-- [x] Induced subgraph vs edge-filtered semantics spelled out
+**Acceptance criteria**
+- [ ] A deterministic kernel gives identical bits on a view as a mask, materialized, and saved and reopened; tested for PageRank, components and communities at 1 and 16 threads.
+- [ ] The crossover results and the rule are in a result file and in ADR 0010.
+- [ ] Zone maps skip blocks without changing results (tests); `verify --deep` accepts the section.
+- [ ] Oracle tests compare views against NetworkX subgraphs.
 
-**Acceptance**
-- PageRank on a 5% edge view of orkut ≥ 5× faster than on the full graph, including materialization amortized over 20 iterations
-- Any kernel and any point query accepts a view; oracle tests compare against NetworkX subgraphs
-- A deterministic kernel gives the identical result on a view whether the planner runs it as a mask or materialized (a materialized view keeps graph order, so ties break the same way, and has the mask's ids and lists, so floats sum in the same order): tested for PageRank, components and communities (`design/DECISIONS.md`, 2026-11-25, "What 'repeatable' promises"); the same holds for that view saved with `save()` and opened again
-- On orkut, for a 10% edge view and a 10% node view, PageRank f64 run on the mask and on the materialized view gives byte-identical ranks at 1 and 16 threads
-- A view's `num_nodes` and `num_edges` are computed by one planned pass on first use and never by printing the view (`docs/api-sketch.md` § 3.3)
-
-**Built by PR #315 (2026-11-26); left.** PR #315 built the engine's views: `everygraph_kernels::edge_map::View`, a `Source` that is a mask (node and entry bitsets, a rank directory, the map to parent ids, the view's offsets) or the same view copied into a `RawCopy`; `everygraph_query::ViewSpec`, predicates on node, pair and event columns, node sets and labels, built in parallel and counted by one pass; the per-entry columns of a view (`pair_values`, and from the kept events `multiplicity` and `event_sums`); the out- and in-view of a directed graph from one definition, with one node map (`ViewSpec::build_directed`); the provisional rule `planner::view_form`; the benchmark `bench/specs/views.toml`. Its description lists the evidence per box. Left here:
-- the crossover measurement and the rule written from it (`everygraph-bench run views --official`), which also decides the first acceptance box: exploratory, the 5 % edge view of orkut ran PageRank 2.9–3.1× faster than the whole graph with its build and materialization (the kernel alone 4.6–5.1×), below the 5× of the box; the view keeps 78 % of the nodes;
-- `save()` of a view with its map, and the materialized view in the adjacency format as a derived artifact of the graph file;
-- Roaring masks below about 5 % density and for saved views;
-- block zone maps for time and weight predicates (the section, its specification and the skipping);
-- branchless list filtering in the mask (the predicates' bitsets are built without branches);
-- column types: `Values` reads `f64`, `f32`, `i64`, `i32`, `u64` and `u32`; not `u8` or `u16` (the codes of an edge-type dictionary, `graph-semantics.md` § 2.6), `i8`, `i16`, booleans or decimals; and `pair_values` and `event_sums` sum `f64` only, so integer and decimal weights are not summed exactly in their own type;
-- views of more than about 2^28 kept nodes, or of parents of more than about 2^29 nodes: their node arrays are one segment each ({{#m3-15-segment-size-large-state}});
-- the views of the command line and Python (`g.filter`, `g.window`, `g.subgraph`, `&`, the expression language and `InvalidExpression`, `--edges`, `--nodes`), their counts on first access, and the event offsets and columns read from a graph file;
-- point queries on a view: they take any `Source`, a `View` among them, but no test runs them on one ({{#m7-01-point-queries}} built them without views).
-
-**Pointers.** `lab/f1-query/src/bin/props.rs`.
-
-**Depends on** {{#m2-10-property-columns}}, {{#m2-34-build-columns}} (no graph carries a property to filter on before it), {{#m3-01-edge-map}}
+**Depends on** {{#f2-07-expose-kernels}}, {{#m2-34-build-columns}}

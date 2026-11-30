@@ -1,21 +1,25 @@
 ---
 title: Triangle counting and clustering coefficients
-milestone: M3 · Engine and kernels
-labels: type:feature, area:algorithms, P1, risk:low, size:S, lab-evidence
+milestone: F2 · Engine on every machine
+labels: type:feature, area:algorithms, P1, risk:low, size:M, lab-evidence
 ---
-**Scope**
-- [ ] Degree-ordered forward adjacency with merge intersection (lab, idle: orkut 9.24 s at 4 threads → 2.51 s at 16 → 1.46 s at 32, the one kernel that clearly benefits from SMT; Friendster 57.5 s on a loaded machine)
-- [ ] Global count, per-node counts, local clustering coefficient, transitivity
-- [ ] Kept loops are ignored: not a triangle, and not in the degree of the coefficients: `c(v) = 2·T(v)/(k'(k' − 1))` with `k' = |N(v) \ {v}|` (degree − 2 at a looped node), 0 when k' < 2; `τ = Σ T(v) / Σ k'(k' − 1)/2`, 0 without a connected triple (`docs/spec/graph-semantics.md` § 5.3, § 5.4, S3, S4)
-- [ ] LCC of a directed graph by the LDBC Graphalytics definition (the neighbourhood is the union of in- and out-neighbours; the count is of arcs among them), on the in-adjacency ({{#m2-11-in-adjacency}}); needed by {{#m8-11-graphalytics-eligibility}}. Out of core it uses the same MGT-style bounded-memory path as below, over the union neighbourhood (added 2026-11-26, `docs/research/sota-review-2026-11.md` § 7: LCC out of core is a weak point for graph500-30)
-- [ ] SIMD intersection for long lists; galloping for skewed pairs
-- [ ] Memory: the forward adjacency is a derived artifact — declare it to the planner; out-of-core behaviour documented (intersection is random-access heavy)
-- [ ] A bounded-memory path: MGT-style chunked listing (Hu, Tao, Chung, SIGMOD 2013; exact, Θ(m/M) passes over the oriented graph), with PDTL's parallel split; per-node counts in O(n). Approximate wedge sampling only as an explicitly labelled variant (`docs/research/memory-bounded-algorithms.md`)
+**Goal.** Exact triangle counts (global and per node), local clustering coefficients (undirected, and directed by the LDBC Graphalytics definition) and transitivity, as registry operations, built on a sorted-list intersection primitive.
 
-**Acceptance**
-- Counts equal the known values: lj 177,820,130; orkut 627,584,181; Friendster 4,173,724,142 (verify these against published figures, the lab did not look them up)
-- Per-node values equal NetworkX on oracle graphs
-- Triangles, clustering and transitivity are the same with loops kept and dropped on every oracle graph (`docs/spec/graph-semantics.md` § 5.3, § 5.4)
-- A like-for-like reference timing is added to the benchmarks (the first lab compared against NetworKit's local clustering coefficient in non-turbo mode, which is not a plain triangle count)
+**Context**
+- Triangles and LCC are the first catalog gap users meet (review r2 T13) and Graphalytics needs LCC (REPORT § 9.2). No kernel exists; the kernels crate doc names one anyway (audit D-13).
+- Design from review r2 T15: degree-ordered forward adjacency with merge intersection. Lab, idle: orkut 2.51 s at 16 threads, 1.46 s at 32; the one kernel that clearly gains from SMT.
+- Intersection is primitive 5 of REPORT § 6.4; it lands with its first two users (triangle count and LCC).
+- Semantics: `docs/spec/graph-semantics.md` § 5.3, § 5.4 (S3, S4): kept loops are not triangles and not in the degree of the coefficients; `c(v) = 2·T(v)/(k'(k' − 1))` with `k' = |N(v) \ {v}|`, 0 when k' < 2; `τ = Σ T(v) / Σ k'(k' − 1)/2`. Directed LCC: the neighbourhood is the union of in- and out-neighbours, the count is of arcs among them, on the in-adjacency ({{#m2-11-in-adjacency}}).
+- Review r5 T10: permute node ids in tests, since degree ordering can hide an id-order bug.
 
-**Depends on** {{#m3-01-edge-map}}, {{#m2-11-in-adjacency}} (the directed LCC only)
+**Design.** As GAP and GBBS: orient each edge from lower to higher (degree, id), keep the forward adjacency as a derived representation reserved in the ledger, intersect sorted lists by merge, galloping for skewed pairs. The forward adjacency is built under the budget; if it does not fit, the plan refuses with the smallest budget. The bounded-memory chunked path for data larger than the budget is {{#g-03-lcc-past-ram}}'s.
+
+**Acceptance criteria**
+- [ ] Global counts equal published values on lj, orkut and Friendster (look them up; the lab's 177,820,130, 627,584,181 and 4,173,724,142 are unverified).
+- [ ] Per-node counts, LCC and transitivity equal NetworkX on the oracle corpus, with loops kept and dropped, and under a random permutation of ids.
+- [ ] Directed LCC equals the Graphalytics reference outputs on the LDBC test graphs (`everygraph-oracle ldbc`).
+- [ ] Hashes identical at 1, 3 and 16 threads and two budgets (determinism grid).
+- [ ] A metamorphic relation (R3, R4 of {{#m3-16-metamorphic-oracle}}) and a certificate for the count.
+- [ ] A like-for-like comparison with GAP TC and GBBS on orkut and twitter-sym at 16 threads, recorded.
+
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}

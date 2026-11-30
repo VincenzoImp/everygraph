@@ -3,24 +3,15 @@ title: Semi-external streaming source with fixed memory
 milestone: M3 · Engine and kernels
 labels: type:feature, area:engine, P0, risk:medium, size:M, lab-evidence
 ---
-**Why.** This is the regime behind "1.8 B edges in 2 GB". Lab: Friendster PageRank at 3.6–3.7 s/iteration with 1.35–1.47 GB RSS under 2 GB and 8 GB limits, reading 3.9 GB/s from NVMe with only ~5% of thread time in `read()` — the kernel is not disk-bound. #118: through plain mmap of the compressed store, Friendster PageRank under 2 GB is 4.31 s/iteration vs 3.19 in RAM — 1.35×, no margin; the raw-format streaming reader achieved 1.08×. A streaming reader for the compressed format is the work of this issue.
+**Closed by the review of 2026-12.** The built source stays; the rest moved:
+- direct reads and a resident share chosen from measured rates: {{#f2-01-read-mode-residency}};
+- streams of the in-lists and of the undirected projection: {{#f2-02-directed-streams}};
+- SemiCore* (streamed core numbers): {{#f2-03-streamed-kcore}};
+- bound-based pruning (Gem): point-to-point only (review r1 T10), so it moved to {{#m7-03-ooc-queries}};
+- `io_uring`: dropped. A pread pool reached the drive's rate; more reads in flight changed nothing (review r1 P2).
 
-**Scope**
-- [x] Stream source over the compressed format: per-worker large aligned sequential reads, decode, hand chunks to the edge-map driver
-- [x] Buffered and direct modes chosen by the planner; read-ahead sizing from the remaining budget
-- [x] Pinned offsets/block directory in RAM (small), never adjacency in anonymous memory
-- [x] Multi-pass kernels reuse the stream without reopening
-- [x] **Alternating scan direction** for multi-pass kernels whose result does not depend on the visiting order (Grafu's "elevator" order, ASPLOS 2024; added 2026-11-25, `docs/research/README.md` B14). Forward, then backward: the tail of the previous pass is still in the page cache, where a forward-only scan larger than the cache gets nothing from LRU. Applies to Jacobi PageRank (fixed reduction blocks, still combined in a fixed order), WCC rounds, SemiCore* and HyperBall. Cheap test: Friendster PageRank on the compressed store (about 10 GB) under `MemoryMax=8G`, forward-only against alternating, 10 iterations; `read_bytes` per iteration and an identical output hash. The same on orkut with a budget at half its compressed size
-- [ ] **Decode only the active lists** for monotone fixpoint kernels (min-label WCC, BFS depth, SSSP, k-core), which have a unique answer, so the order of work cannot change it (`docs/research/memory-bounded-algorithms.md` addendum, "One correction to the survey above", and § F 5). Two techniques: on-demand reading of active nodes' lists through the Elias–Fano offsets (Seraph, FAST 2024), and bound-based pruning (Gem, SIGMOD 2026). Cheap test: Friendster WCC out of core with per-round active fractions logged; bytes read when decoding only active lists, against the full scan's 3.6 s; labels asserted identical. Not for order-sensitive kernels (PageRank sums, Leiden, LPA). On-demand reads are built (`CompressedStream`, #254); bound-based pruning is not
-- [ ] Core numbers within a fixed memory: SemiCore* (Wen et al., ICDE 2016; exact, O(n) memory, re-reads only the nodes whose estimate may change) over this source, identical to the in-RAM peel (moved from {{#m3-07-kcore-degrees}} when it closed; without it the planner refuses k-core on a graph that does not fit)
-- [ ] Later: `io_uring` backend (raw cold scans through mmap reached only ~55% of disk bandwidth)
-- [ ] The in-lists and the undirected projection of a directed graph streamed too: a stream of each, of one type for the kernels that take both (`Plan::with_pair`), and a merge that reads its two inputs by positional reads. Until then `PageRank`, strong components, core numbers, degrees and searches on a directed graph whose file holds its in-lists are held or mapped (PR #305)
+**Built** (PR #254): `CompressedStream` over the compressed format, per-worker large reads, pinned offsets, on-demand reads of active lists, multi-pass reuse, alternating scan direction.
 
-**Acceptance**
-- Friendster PageRank under `MemoryMax=2G` on the compressed format within 1.35× of the in-RAM time on the same format (3.19 s/iteration, f32, 16 threads), anonymous peak ≤ 1.6 GB
-- Twitter-sym under an 8 GB cap: repeated scans of the compressed form (4.8 GB, stays resident) ≥ 4× faster than of raw arrays (10 GB, re-read from disk every pass); lab: 5.2×. #118 measured PageRank 1.9× and WCC 1.3× at 8 GB through plain mmap; the ≥ 4× target is for repeated scans and stays
-- Stated plainly in the docs: out of core, each pass costs about one sequential read of the graph, so kernels that are cheap in RAM slow down by the ratio of read time to compute time (WCC on Friendster: 0.34 s in RAM, 3.6 s streamed)
+**Corrected tick.** "Buffered and direct modes chosen by the planner" was ticked with no code: no product path opens the data with direct reads; Python opens it buffered (`crates/everygraph-py/src/kernels.rs`, `FileSource::open`; audit D-07).
 
-**Pointers.** `lab/b1-core/crates/glab-core/src/extmem.rs`, FINDINGS § B1 and § C "cold".
-
-**Depends on** {{#m3-01-edge-map}}
+**Official misses, recorded** (`bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl`; audit D-08): Friendster PageRank under 2 GiB at 1.47× of in RAM against the 1.35× criterion; anonymous peak 1.70 GB against 1.6 GB; twitter-sym repeated scans raw ÷ compressed 1.87× against 4×. The review found the cause of the first: buffered reads. Direct reads gave 1.07–1.11× (exploratory, one kernel, one graph, this NVMe; review r1 P1, P2, E4).

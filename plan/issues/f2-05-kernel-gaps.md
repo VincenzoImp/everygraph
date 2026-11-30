@@ -1,0 +1,26 @@
+---
+title: Kernel gaps to the best known implementations: lab arms for components, k-core, SSSP, PageRank and strong components
+milestone: F2 · Engine on every machine
+labels: area:algorithms, type:experiment, P1, risk:medium, size:L, lab-evidence
+---
+**Goal.** For each kernel whose official comparison shows a gap, find the cause and either close it with a design that keeps the same bits, or record why it stays.
+
+**Context.** Official, orkut, 16 threads (`bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`): PageRank 1.11× GAP, components 1.43× GAP Afforest, SSSP (f64) 1.25× GAP, k-core 1.26× Parallel-KCore. The arms come from `docs/research/review-2026-12/r2-kernels/synthesis.md` § 3 and § 5. Their frontier numbers (Toggle Tree, FastCC) are leads, not targets (REPORT § 11 item 9).
+
+**Arms.** Each is a lab copy of the product kernel, an interleaved A/B against the product kernel and the best known code on the same graphs and threads, with result hashes compared. An arm whose gain does not hold across the graphs is dropped and the result recorded.
+- [ ] **Components, after FastCC** (r2 T18, P9): max-degree root from stored degrees, one edge-split push, per-worker pull with early exit, union–find on the rest, canonical labels. orkut, twitter-sym, Friendster; against `components.rs` and GAP Afforest.
+- [ ] **Components on community orders**: WCC was 1.2–2.0× slower on community orders than on input ids (`lab/m1-09-hierarchy-order/results/README.md`); find the cause, and compare first-neighbour against hybrid k-out sampling on a web graph in crawl order (uk-2005, once in the registry).
+- [ ] **k-core sets and hub counters** (r2 T6, P6): hierarchical-bitmap active set and frontier; separately, exact per-worker hub counters instead of sampled degrees. The exact counts of sampled hubs read 3.53 G entries on twitter-sym, 1.47× the graph (`lab/m3-27-frontier-counters/README.md`). orkut, twitter-sym; against Parallel-KCore.
+- [ ] **SSSP** (r2 T9, P7): Δ = median of sampled weights ÷ average degree; natural weights (an OSM extract) against uniform; integer against f64 costs, to separate the representation from the algorithm; count rounds and relaxations. Against GAP and PASGAL.
+- [ ] **PageRank on raw arrays**: after PR #339 `pr32` was 1.10× the lab at 16 threads (`bench/results/edge-map/20261127T062155Z-3b3befb5cf63.jsonl`). Candidates: the loop-count pass for strengths, the f64 strengths read per iteration, the inner loop. Also weighted PageRank on a per-pair column against unweighted.
+- [ ] **Strong components** (PR #277): BGSS without vertical granularity control and hash bags; against GBBS and PASGAL SCC on web-google, roadNet-CA, twitter-2010.
+- [ ] **In-adjacency transpose** (PR #239): count pass and scatter against the lab's raw transpose on twitter-2010; the stable-scatter design of {{#f2-06-ingest-product}} is one arm.
+
+**Design.** Production and research codes first: GAP, GBBS, ConnectIt, Parallel-KCore, PASGAL are the references built under `bench/` ({{#m3-12-perf-tracking}}). Each arm that wins lands in the product kernel on the shared primitives, with its registry entry's counted work updated.
+
+**Acceptance criteria**
+- [ ] Each arm above has a lab README with the interleaved A/B (ratio with interval, graphs, threads, precision, storage) and a decision: landed, or dropped with the cause.
+- [ ] Each landed arm keeps result hashes identical on the determinism grid ({{#m3-11-determinism-ci}}).
+- [ ] The official window of {{#f2-99-close}} records the final comparison per kernel; each remaining gap has its cause and an issue.
+
+**Depends on** {{#f1-03-node-array}}, {{#m3-12-perf-tracking}}

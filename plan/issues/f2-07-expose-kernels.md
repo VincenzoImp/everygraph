@@ -1,0 +1,29 @@
+---
+title: Every existing kernel, point query and view reaches the command line and Python through the registry
+milestone: F2 · Engine on every machine
+labels: area:engine, type:feature, P0, risk:low, size:M
+---
+**Goal.** Every algorithm that exists in the kernels and query crates is callable from the command line and Python, with plans, budgets and refusals, by one registry entry each.
+
+**Context**
+- 11 algorithms exist; 5 reach the command line and Python (REPORT § 1 item 4, § 7). Not wired: SSSP (`crates/everygraph-kernels/src/sssp.rs`), eigenvector centrality (`pagerank.rs`), multi-source BFS and k-hop (`traversal.rs`); strong components reach Python but the command line hard-codes `strong: false` (`crates/everygraph-cli/src/run.rs`).
+- Point queries (`crates/everygraph-query`, PR #307) and views (`ViewSpec`, `edge_map::View`, PR #315) are library only (audit rows of m7-01 and m7-04). The command-line and Python view syntax is in `docs/api-sketch.md` § 3.3 (`g.filter`, `g.window`, `g.subgraph`, `&`, `--edges`, `--nodes`, `InvalidExpression`).
+- After {{#f1-01-engine-registry}}, an operation is one registry entry; the command-line options, the Python method, help, completions and JSON usage are derived (REPORT § 6.3, § 7).
+
+**Design.** One registry entry per operation, beside its kernel, as DataFusion and DuckDB register functions. The entry gives parameters, result schema ({{#f1-02-result-model}}), capability sheet and counted work. No per-operation code in the command line or Python.
+
+**Scope**
+- [ ] Registry entries: SSSP (distances; parents come with 0.2's shortest paths), eigenvector centrality, multi-source BFS, k-hop, strong components (with SCC's bound from {{#m3-32-kernel-memory-bounds}}).
+- [ ] Point queries as operations: `degrees`, `neighbors`, `has_edge`, `common_neighbors`, `edges_between`, `khop`, and their batch forms, with `limit` and `timeout`.
+- [ ] Views from the command line and Python, with counts on first access; every kernel and point query accepts a view; event offsets and columns read from a graph file.
+- [ ] Point queries on a view tested (no test runs them on one today).
+
+**Acceptance criteria**
+- [ ] `everygraph run --help` and Python `help()` list every operation above from the registry, with no per-operation code outside the kernel modules.
+- [ ] Each operation's result equals the library call on the oracle corpus, through the command line and Python.
+- [ ] Each runs under a budget with a plan, and below its smallest budget refuses with that budget (no-OOM suite, {{#m3-10-no-oom-ci}}).
+- [ ] A deterministic operation on a view gives the same bits as a mask and materialized, from the command line and Python.
+
+**Design reference.** `docs/api-sketch.md` § 2 (results, § 2.12 tie rules), § 3.3 (views), § 7 (names); `docs/ux-contract.md` § 3 (plans and refusals); `design/preview/style/terminal.html` and `notebook.html` (the plan card); `design/DECISIONS.md`.
+
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}
