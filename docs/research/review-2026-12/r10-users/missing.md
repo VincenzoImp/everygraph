@@ -4,13 +4,11 @@ Sources not obtained after a real search. The owner can supply them. Each block 
 URLs, the priority, why it matters, the part missing, where we searched and the decision it
 blocks.
 
-**Summary.** 19 sources: 3 high, 7 medium, 9 low priority. The ACM Digital Library,
+**Summary.** 19 sources listed: 3 high, 7 medium, 9 low priority; three were closed by the owner's downloads (late papers f: AlKadi, Chundury, the Abowd abstract). The ACM Digital Library,
 IEEE Xplore, Springer and some university sites answer scripts with bot walls; they were not
 bypassed. The five that matter most:
 
-1. AlKadi et al. 2022, "Understanding barriers to network exploration with visualization"
-   (TVCG, 10.1109/TVCG.2022.3209487) — high; m5-12 and the goal-first onboarding (H10) rest
-   on its abstract.
+1. AlKadi et al. 2022 — **closed** (late papers f), read in full.
 2. Card, Moran, Newell 1980, "The keystroke-level model …" (CACM, 10.1145/358886.358895) —
    high; m5-06 and m7-10 count time with its operator table, unchecked.
 3. Fabrikant, Montello 2008, "The effect of instructions on distance and similarity
@@ -44,6 +42,7 @@ bypassed. The five that matter most:
 ## Cluster `tasks`
 
 ### Understanding Barriers to Network Exploration with Visualization: A Report from the Trenches
+- **Closed (late papers f, 2026-11-30):** owner download, read in full; see the card.
 - Authors: Mashael AlKadi, Vanessa Serrano, James Scott-Brown, Catherine Plaisant, Jean-Daniel Fekete, Uta Hinrichs, Benjamin Bach
 - Year: 2022 online; IEEE TVCG 29(1), 2023 (VIS 2022)
 - DOI: 10.1109/TVCG.2022.3209487
@@ -105,6 +104,7 @@ No missing sources in cluster tools: every assigned work and every addition was 
 ## Cluster `nonvisual`
 
 ### Towards Understanding Sensory Substitution for Accessible Visualization: An Interview Study
+- **Closed (late papers f, 2026-11-30):** owner download, read in full; see the card.
 - Authors: Pramod Chundury, Biswaksen Patnaik, Yasmin Reyazuddin, Christine Tang, Jonathan Lazar, Niklas Elmqvist
 - Year: 2022 (IEEE TVCG 28(1):1084-1094, VIS 2021)
 - DOI: 10.1109/TVCG.2021.3114829
@@ -169,6 +169,7 @@ No missing sources in cluster tools: every assigned work and every addition was 
 - Decision it blocks: none (card liu-2008-identity written from the chapter).
 
 ### The U.S. Census Bureau adopts differential privacy (KDD 2018, 1-page abstract)
+- **Closed (late papers f, 2026-11-30):** owner download, read in full; see the card.
 - Author: John M. Abowd. Year: 2018. DOI: 10.1145/3219819.3226070
 - URLs: https://dl.acm.org/doi/pdf/10.1145/3219819.3226070
 - Priority: low

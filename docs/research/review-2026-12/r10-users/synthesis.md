@@ -22,6 +22,9 @@ document (PROTOCOL.md, "Rules").
 | other | latency, progress, error messages, gap sources | 4 | 2 | 0 | 2 |
 | **total** | | **166** | **113** | **40** | **13** |
 
+Late papers f (2026-11-30, branch `research/late-papers-f`): AlKadi et al. 2022 and
+Chundury et al. 2022 were read in full, and the 1-page Abowd abstract. AlKadi moves W4 up
+(evidence from an observation study) and supports m5-12 as it is; Chundury adds N8.
 Late papers (2026-11-30, branch `research/late-papers-b`): purchase-1997-aesthetic and
 blythe-1996-layout were read in full from the owner's downloads; both confirm existing rows
 of § 3 and change no takeaway. The CMV survey (Roberts 2007) was read in full under
@@ -35,8 +38,7 @@ seeds, two hops) did not complete: the keyless OpenAlex budget shared by every a
 on 2026-11-30. Pass 2 used Semantic Scholar (one hop both ways from six central works), the
 Crossref and arXiv APIs and, logged as a fallback, web search. The coordinator will run the
 OpenAlex pass when a key is in place (`search-log.md`). The sources that stayed closed are
-in `missing.md`; the most important are AlKadi et al. 2022 (barriers to network
-exploration), Card–Moran–Newell 1980 (KLM operator table) and Fabrikant–Montello 2008
+in `missing.md`; the most important are Card–Moran–Newell 1980 (KLM operator table) and Fabrikant–Montello 2008
 (instructions and distance reading).
 
 ## 2. The answer in short
@@ -169,6 +171,9 @@ level 4 (lundgard-2022-fourlevel Table 4, § 4.4);
 …" (li-2024-altgeoviz, n = 5);
 **N6** a sortable children table; local questions answered by lists, global ones by the
 tree and computed answers, not by long neighbour lists (yang-2020-tactilenetwork Table 12).
+**N8** keep interface feedback (focus moved, level changed) distinct in wording or sound
+from data feedback (chundury-2022-sensory D4, read in full; 10 blind O&M instructors,
+interviews only).
 **N7** settle the key conflict: m5-16 sends Home to the root; the WAI-ARIA tree pattern and
 Chart Reader send Home to the first sibling (w3c-2026-apg). A DECISIONS row should choose.
 Defer sonification (no evidence on maps).
@@ -352,7 +357,7 @@ Proposals:
 | W1 | Back/Forward as undo over view states; map id in URL | heer-2008-collaborative; cutler-2020-trrack code | m5-06 | S | adopt | yes |
 | W2 | Copy viewer selection as code | dunne-2012-graphtrail | m5-06, m5-10 | S | experiment | yes |
 | W3 | Notes and flags in a side file, keyed by stable ids | li-2023-kgpractice § 5; bounegru-2017-narrating | m9-06 | M | defer | no |
-| W4 | Projection / wrangling story | bigelow-2019-origraph (no user study) | r2/r12 catalogue | M | defer | no |
+| W4 | Projection / wrangling story; first among post-0.1 wrangling items | bigelow-2019-origraph (no user study); alkadi-2022-barriers (full: 13% of 534 logged sessions never built a network; abstraction the most frequent course barrier, 6 of 24) | r2/r12 catalogue | M | defer | no |
 | W5 | Seed-driven local view | chau-2011-apolo | m9-16 | M | defer | no |
 | M1 | Region colour carries no false "related" | fabrikant-2006-regions Fig. 5 (checked: 6.8, t(47) = 8.51) | DECISIONS, m5-06, m5-12 | S | adopt | yes |
 | M2 | Correct V2's reason against Cells | fabrikant-2006-regions Exp. 1 | DECISIONS | S | adopt | yes |
