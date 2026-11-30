@@ -1,55 +1,44 @@
 # Research reports
 
-Literature reviews written for Everygraph. They are inputs to the plan, not decisions: a
-report says where the literature puts us (behind, level, ahead) and proposes the cheapest
-experiment that would settle each doubt; the plan (`plan/issues/`) and the ADRs decide.
-Every number in a report is the paper's own, on the paper's machine, and is not comparable
-with ours as it stands. Nothing in these reports was built or measured, except the few
-checks a report states as its own (a compile-only check of rustc's output in the numerics
-report; two of our result files re-analysed offline in the measurement report).
+Literature reviews written for Everygraph. They are evidence, not decisions: the plan
+(`plan/issues/`), the ADRs and `docs/DESIGN.md` decide (CLAUDE.md § 1). Every number in a
+report is the paper's own, on the paper's machine, and is not comparable with ours as it
+stands, unless the report names one of our result files.
 
 ## The reports
 
-| Report | Area | What it covers | Read depth |
-|---|---|---|---|
-| [memory-bounded-algorithms.md](memory-bounded-algorithms.md) | algorithms under a memory limit | per kernel class (communities, components, BFS, k-core, triangles, centrality, PageRank, layout, out-of-core systems); ideas for out-of-core Leiden level 0; an addendum (2026-11-25) verifying a second list of 18 papers and 4 resources (Seraph, Grafu, Gem, Planar, LDBC Graphalytics, Web Data Commons, …) | primary pages opened; many items abstract or snippet only, marked as such |
-| [sota-storage.md](sota-storage.md) | storage | compressed adjacency codecs (Stream VByte, Ligra+, BV/Zuckerli, Elias–Fano), vertex orderings (BP, LLP, Rabbit, Gorder, DBG, BOBA), D3–D6, m1-09, m1-14, m2-07, m2-20 | about 14 works in full, the rest partial or abstract |
-| [sota-io-memory.md](sota-io-memory.md) | I/O and memory | mmap vs buffer pools (Crotty, vmcache, TriCache, uCache), NVMe, cgroup accounting, allocators, external sort and spill; D2, D11, the accountant, m2-19, the safe-mmap row | 4 works in full by the author, about 30 in full by helpers with numbers spot-checked |
-| [sota-kernels.md](sota-kernels.md) | parallel kernels | GBBS, Ligra(+), GAP, ConnectIt, BGSS SCC, ρ-/Δ*-stepping, Liu et al. k-core, LOTUS, propagation blocking, deterministic parallelism (Mt-KaHyPar-SDet); D12–D14, #44, #47–#52 | mostly full (delegated), key numbers checked against the text |
-| [sota-communities.md](sota-communities.md) | community detection and map hierarchies | Louvain/Leiden variants (GVE, NetworKit PLM, DSLM, pLeiden, CluStRE), sub-round determinism, prolongation refinement, recursive sub-clustering (ASK-GraphView, graspologic, hierarchical Infomap); D14–D16, #18, #19, #57, #63, m4-09 | about 15 works in full, the rest results or abstract |
-| [sota-maps.md](sota-maps.md) | layout, level of detail, tiles | GMap, Uncharted (Langevin 2015), ASK-GraphView, sfdp/FM³/DRGraph/SNAP-tFDP/BatchLayout, Voronoi treemaps, Muelder–Ma, edge clutter and matrices; D16–D18, D25, #19–#21, #67, #69 | about 10 works in full, about 20 full (delegated), the rest abstract |
-| [sota-ingest-query.md](sota-ingest-query.md) | ingest, ids, format, views, API | MPHFs (PtrHash, PHastR), parsing (csveee, simdjson), CSR build and sorting (PIGO, IPS4o), containers (GraphAr, Lance, Arrow IPC, BtrBlocks), engines (Kùzu, DuckPGQ, Neo4j GDS, NetworKit), NetworkX dispatch; D7–D10, D19–D21, ADR 0026 | mixed: full, partial and docs, by four readers |
-| [sota-coverage.md](sota-coverage.md) | coverage audit | which works and topics the six area reviews missed; the scopes of the second wave | abstracts only, by design |
+The **review of 2026-12** is the evidence base of the present plan:
+[review-2026-12/REPORT.md](review-2026-12/REPORT.md), with its audit, twelve area reviews
+(each a `synthesis.md`, one card per source in `cards/`, and the experiments that checked
+the decisive claims) and its method in [PROTOCOL.md](review-2026-12/PROTOCOL.md). Where it
+and an older report below disagree, the review of 2026-12 and the ADRs win.
 
-**The second wave** (from the four briefs of `sota-coverage.md` § (d)): six reports, turned
-into decisions in section D below.
+The older reports of 2026-11 are still cited by ADRs, specifications, issues and code for
+the literature behind a rule:
 
 | Report | Area | What it covers | Read depth |
 |---|---|---|---|
-| [sota-numerics.md](sota-numerics.md) | bit-identical numerics | reproducible summation (Demmel–Nguyen, ReproBLAS, Hallberg–Adcroft fixed point, Müller in databases), FMA and contraction in Rust/LLVM, libm and correct rounding, counter-based RNG (Philox), wasm NaN bits and relaxed SIMD, order-revealing tests (FPRev); a rule list R1–R15 for the determinism CI | full for the core set; three papers not accessible (HAL anti-bot); one compile-only check of rustc's output |
+| [memory-bounded-algorithms.md](memory-bounded-algorithms.md) | algorithms under a memory limit | per kernel class (communities, components, BFS, k-core, triangles, centrality, PageRank, layout, out-of-core systems); ideas for out-of-core Leiden level 0; an addendum verifying 18 more papers and 4 resources (Seraph, Grafu, Gem, Planar, LDBC Graphalytics, Web Data Commons, …) | primary pages opened; many items abstract or snippet only, marked as such |
+| [sota-storage.md](sota-storage.md) | storage | compressed adjacency codecs (Stream VByte, Ligra+, BV/Zuckerli, Elias–Fano), vertex orderings (BP, LLP, Rabbit, Gorder, DBG, BOBA) | about 14 works in full, the rest partial or abstract |
+| [sota-io-memory.md](sota-io-memory.md) | I/O and memory | mmap vs buffer pools (Crotty, vmcache, TriCache, uCache), NVMe, cgroup accounting, allocators, external sort and spill | 4 works in full by the author, about 30 in full by helpers with numbers spot-checked |
+| [sota-kernels.md](sota-kernels.md) | parallel kernels | GBBS, Ligra(+), GAP, ConnectIt, BGSS SCC, ρ-/Δ*-stepping, Liu et al. k-core, LOTUS, propagation blocking, deterministic parallelism (Mt-KaHyPar-SDet) | mostly full (delegated), key numbers checked against the text |
+| [sota-communities.md](sota-communities.md) | community detection and map hierarchies | Louvain/Leiden variants (GVE, NetworKit PLM, DSLM, pLeiden, CluStRE), sub-round determinism, prolongation refinement, recursive sub-clustering (ASK-GraphView, graspologic, hierarchical Infomap) | about 15 works in full, the rest results or abstract |
+| [sota-maps.md](sota-maps.md) | layout, level of detail, tiles | GMap, Uncharted (Langevin 2015), ASK-GraphView, sfdp/FM³/DRGraph/SNAP-tFDP/BatchLayout, Voronoi treemaps, Muelder–Ma, edge clutter and matrices | about 10 works in full, about 20 full (delegated), the rest abstract |
+| [sota-ingest-query.md](sota-ingest-query.md) | ingest, ids, format, views, API | MPHFs (PtrHash, PHastR), parsing (csveee, simdjson), CSR build and sorting (PIGO, IPS4o), containers (GraphAr, Lance, Arrow IPC, BtrBlocks), engines (Kùzu, DuckPGQ, Neo4j GDS, NetworKit), NetworkX dispatch | mixed: full, partial and docs, by four readers |
+| [sota-numerics.md](sota-numerics.md) | bit-identical numerics | reproducible summation (Demmel–Nguyen, ReproBLAS, Hallberg–Adcroft fixed point, Müller in databases), FMA and contraction in Rust/LLVM, libm and correct rounding, counter-based RNG (Philox), wasm NaN bits and relaxed SIMD, order-revealing tests (FPRev); the rule list R1–R15 of the determinism CI | full for the core set; three papers not accessible (HAL anti-bot); one compile-only check of rustc's output |
 | [sota-testing.md](sota-testing.md) | testing a graph engine | differential and metamorphic testing (GraphFuzz, Graph-cutting/GSlicer, Gamera), property-based generation, format and resource-exhaustion fuzzing (MemLock, PerfFuzz, Singularity), decompression bombs, crash consistency (ALICE, CrashMonkey, CORDS, fsync failures), mutation testing | full by the author or by helpers, checked; GSlicer through its poster and artifact (ACM 403) |
 | [sota-measurement.md](sota-measurement.md) | honest measurement | repetition and confidence intervals, measurement bias, interleaving, CPU and drive effects (the lab drive's fast-write burst, TRIM), graph-benchmark pitfalls, how to publish comparisons | full by the author or by helpers, checked; two official result files re-analysed offline |
 | [sota-dynamic.md](sota-dynamic.md) | graphs that change | dynamic storage (LSM-of-CSR, PaC-trees, Sortledton), snapshots, incremental kernels and Leiden, map stability after an append; what `.eg` must reserve now | full, partial and abstract, marked per work |
 | [sota-human-factors.md](sota-human-factors.md) | human factors | accessibility of graph views, API usability, privacy of shared maps, graphs for LLM agents | full text for a core set; several key papers abstract only (bot walls), stated in the report |
 | [sota-approx-rust.md](sota-approx-rust.md) | approximation and Rust practice | sketching and approximation under a memory budget (HyperBall, sampling for centralities), Rust parallel practice (Rayon, `unsafe`, fearless parallelism) | full, method-and-evaluation or abstract, marked per work |
+| [sota-review-2026-11.md](sota-review-2026-11.md) | eight areas | a condensed synthesis with its conclusions, sources and the proposals S1–S14 (its § 4): out-of-core systems, parallel kernels, compression and orderings, community detection, ingest and query, maps, GPU and resources, benchmarks and tests. Its area reports are not in the repository (`/home/tux/graphlab/sota-2026-11-26/` on the owner's machine) | as stated per area |
 
-**The state-of-the-art review of 2026-11-26:** [sota-review-2026-11.md](sota-review-2026-11.md),
-a condensed English synthesis with its conclusions, sources and the decisions taken from
-it (its § 4). It covers eight areas: out-of-core systems (`ooc`), parallel kernels
-(`kernels`), compression and orderings (`compression`), community detection
-(`communities`), ingest and query (`ingest-query`), maps (`maps`), GPU and resources
-(`gpu-resources`), and benchmarks and tests (`benchmarks`). The full synthesis (in
-Italian) and the eight area reports are not in the repository: they live on the owner's
-machine in `/home/tux/graphlab/sota-2026-11-26/`, with the scripts of the few checks the
-synthesis measured.
+## What the reports of 2026-11 changed
 
-## Decisions taken from the first wave
-
-Decided 2026-11-25 by the coordinator after the first wave. Rule: nothing below changes a
-D-number decision without evidence. Where the literature says we may be wrong, the change
-is an experiment issue whose result decides (then an ADR). Text that was simply inaccurate
-was corrected at once. Where each item landed is in the pull request that applied them
-("Plan and docs: apply the first research wave").
+Each item below names a finding of the reports above and the rule, issue or text it
+changed. Documents and code cite the items by label (A1, B2, N1, H7, …). The labels are
+this file's own, not DESIGN's D-numbers. Where an item set a numeric target, the review of
+2026-12 replaced it: the plan has no numeric targets (CLAUDE.md § 3).
 
 ### A. Corrections (text only)
 
@@ -154,22 +143,15 @@ dependencies) · GraphAr, Lance or Vortex as the container · userfaultfd, UMap,
 exmap, SPDK · SSDAlloc, AIFM, OMRGx (transparent far memory) · RStream, Kaleido (pattern
 mining) · Rabbit Order (non-deterministic) · ACGraph / Grafu-style asynchrony for
 order-sensitive kernels · Demmel–Nguyen order-free summation for PageRank (3–7×; fixed
-reduction blocks kept), to be revisited by the second wave's numerics review for weighted
-Leiden.
+reduction blocks kept); weighted Leiden uses fixed-point sums instead (N1).
 
-## D. Decisions taken from the second wave
+### D. Numerics, testing, measurement, dynamic graphs, human factors, approximation
 
-Decided 2026-11-25 by the coordinator after the second wave. The rule of the first wave
-holds: text that was wrong is corrected now; a change of a D-number decision needs an
-experiment issue first and an ADR after. The item labels below (N, T, M, D, H, R) are this
-section's own and are not DESIGN's D-numbers. Already acted on elsewhere and not repeated
-here: the event-model defect of `docs/research/sota-dynamic.md` § 0.1 (PR #184, ADR 0028);
-the container reservations, float storage and crash-model additions (PR #170); the inputs
-to the edge-map framework (#44, sent to its author). Where each item landed is in the pull
-request that applied them ("Plan and docs: apply the second research wave"). Every number
-below is the paper's own, on the paper's machine, unless it names one of our result files.
+The labels N, T, M, D, H and R are this section's own. Also from these reports, and
+recorded elsewhere: the event model of `sota-dynamic.md` § 0.1 (ADR 0028) and the container
+reservations, float storage and crash model (`docs/spec/eg-container.md`).
 
-### Numerics ([sota-numerics.md](sota-numerics.md))
+#### Numerics ([sota-numerics.md](sota-numerics.md))
 
 - **N1. Fixed-point i64 for every sum whose order depends on the schedule** — in Leiden
   (σ, aggregation, the gain bookkeeping) and in map aggregates. The scale 2^s is chosen once
@@ -209,7 +191,7 @@ below is the paper's own, on the paper's machine, unless it names one of our res
   HPC (Hallberg–Adcroft 2014) and data independence in databases (Müller et al. 2018). The
   README and DESIGN novelty sections say so.
 
-### Testing ([sota-testing.md](sota-testing.md))
+#### Testing ([sota-testing.md](sota-testing.md))
 
 - **T1. Metamorphic relations on the kernel under test** as a fifth oracle family: relabel,
   disjoint union, induced-subgraph cut (Graph-cutting), arc reversal, weight scaling by 2^k
@@ -237,7 +219,7 @@ below is the paper's own, on the paper's machine, unless it names one of our res
   regression test pins that ruzstd decoders are not reused across frames (a reused decoder
   pre-reserves the frame's declared window, up to 128 MiB, outside the ledger) — in m2-30.
 
-### Measurement ([sota-measurement.md](sota-measurement.md))
+#### Measurement ([sota-measurement.md](sota-measurement.md))
 
 - **M1. Drive state against drive** (experiment m1-21; it can change ADR 0026, promise 1
   and #35): drive state in every harness row (firmware, fill, discards, time since the last
@@ -265,7 +247,7 @@ below is the paper's own, on the paper's machine, unless it names one of our res
   issues that will re-measure them (m1-08, m3-04), not to DESIGN now.
 - **M7. Laptop runs in m8-03:** a cool start and a back-to-back steady state.
 
-### Dynamic graphs ([sota-dynamic.md](sota-dynamic.md), beyond § 0)
+#### Dynamic graphs ([sota-dynamic.md](sota-dynamic.md), beyond § 0)
 
 - **D1. "Merging or compacting segments never changes a result"** gets its own issue before
   any m9-04 code (m9-11): neighbours in canonical merged order or order-independent sums,
@@ -281,7 +263,7 @@ below is the paper's own, on the paper's machine, unless it names one of our res
   PR #184's DECISIONS row). D17: a stable map update is a function of the new graph and the
   previous map file. Into m9-04 as later work.
 
-### Human factors ([sota-human-factors.md](sota-human-factors.md))
+#### Human factors ([sota-human-factors.md](sota-human-factors.md))
 
 - **H1. `reveal="summary"` is specified before the tile format freezes** (m5-02, m5-09): no
   node-level entities, per-node adjacency, search index or node attributes; regions under k
@@ -314,7 +296,7 @@ below is the paper's own, on the paper's machine, unless it names one of our res
 - **H9.** A research issue "DP map export" in M9, not in v0.1 (m9-12).
 - **H10. m5-12:** a "questions to ask of this map" page linked from the plan card.
 
-### Approximation and Rust practice ([sota-approx-rust.md](sota-approx-rust.md))
+#### Approximation and Rust practice ([sota-approx-rust.md](sota-approx-rust.md))
 
 - **R1. m3-09's betweenness was wrong as written**: batching it with multi-source bitset BFS
   needs about 84 GB on Friendster (arithmetic: ~20 B per node per source × 64 sources).
