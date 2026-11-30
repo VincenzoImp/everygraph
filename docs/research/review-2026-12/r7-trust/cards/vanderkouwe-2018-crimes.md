@@ -8,8 +8,8 @@ arxiv: 1801.02381
 record: arxiv:1801.02381; venue: crossref:10.1109/EuroSP.2019.00031 (s2:7f1902f4599287119f2fb49f1c507f4a48777dd8)
 fulltext: https://arxiv.org/abs/1801.02381 (v1, the only arXiv version)
 local: /home/tux/graphlab/papers/measurement/2018-vanderkouwe-benchmarking-crimes.pdf sha256:915270be60890682599c67c62abd8e9960a394bfdc950b5425aad0ad58af8e63
-read: partial
-read_parts: [abstract, §2 crime definitions A-F (Table I), §3 method (venues, 2010 and 2015 samples), §4 results (Table III) and per-crime discussion (A1-A3, B1-B5, C3, E1-E4); two-column text interleaved in the extract]
+read: full
+read_parts: [§I–VIII main text read (round 2, 2026-11-30: §V impact, §VI recommendations, §VII limitations added); Appendix A per-paper notes skimmed]
 retrieved: 2026-11-30
 area: r7-trust
 cites: [hoefler-2015-benchmarking, mytkowicz-2009-wrongdata]
@@ -62,3 +62,11 @@ arXiv numbers as the EuroS&P SoK's numbers without checking that version.
 
 **Decision proposed.** adopt as a checklist for m3-12 and m8-03, with C3 and E3 applied to
 the regression gate.
+
+**Round 2 (2026-11-30), full read.** §V: C3 ("same dataset for calibration and
+validation") is rated "very serious" but too rare in their sample to judge its impact; E3
+("false positives/negatives not tested") is "potentially a major issue". Both crimes are
+defined for security-defense evaluations. Our use of them for the regression gate is by
+analogy: our δ is calibrated and validated on the same A/A data, and the gate's false
+alarm rate was never measured. The analogy supports the fix (held-out A/A runs), not a
+number.

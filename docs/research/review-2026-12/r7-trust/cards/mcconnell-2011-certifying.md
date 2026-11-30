@@ -9,7 +9,7 @@ record: crossref:10.1016/j.cosrev.2010.09.009
 fulltext: https://people.mpi-inf.mpg.de/~mehlhorn/ftp/CertifyingAlgorithms.pdf (authors' preprint, Aug. 2010)
 local: /home/tux/graphlab/papers/r7-trust/2011-mcconnell-certifying.pdf sha256:847e8cb6ff8d0cb9b80503a67da15de93a04e1e65a6af235432e806e60b412c3
 read: partial
-read_parts: [abstract, contents, §1, §2.1–2.5 (bipartite, components, shortest-path trees incl. Fig. 4, matching), §3 (program failures), §6 (checkers)]
+read_parts: [abstract, contents, §1, §2.1–2.5 (bipartite, components, shortest-path trees incl. Fig. 4, matching), §3 (program failures), §5.3–5.8 (weakly certifying, efficiency, objection), §6 (checkers), §7 (advantages), §9.7–9.8 (numerical algorithms, guide to literature), §10.1 (Monte Carlo), §15; not read: §2.6, §4, §5.1–5.2, §8, §9.1–9.6, §10.2–14 (other problems: planarity, LP duality, convex hulls, matrices, cycle bases, verification)]
 retrieved: 2026-11-30
 area: r7-trust
 cites: []
@@ -72,3 +72,13 @@ Lü et al. Nature Comms 2016 (h-index and coreness).
 
 **Decision proposed.** adopt — close the three checker gaps; small, and it makes the
 large-graph runs self-checking.
+
+**Round 2 (2026-11-30), wider partial read.** The unread sections treat problems we do
+not compute (planarity, convex hulls, linear systems, cycle bases) or the theory of
+verification; T2 rests on §2.2 and §2.4, which were read, and on our own code (checked
+again on main 165e8b75: `invariants.rs` l. 97–106, 515–544, 546–565 unchanged). Added
+from §5.4: "for some problems, e.g., testing bipartiteness, maximum flow, matchings ... the
+cost of checking the witness is negligible"; certification of planarity costs 2–10×.
+§9.8: "a spanning tree certifies connectivity", which is the witness proposed for WCC.
+§10.1: Monte Carlo algorithms resist deterministic certification: for randomized
+heuristics such as Leiden there is no witness of optimality, only structural checks.

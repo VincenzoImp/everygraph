@@ -9,8 +9,8 @@ arxiv: 1708.08437
 record: crossref:10.1145/3133956.3134073
 fulltext: https://arxiv.org/abs/1708.08437 (copy taken by the earlier review)
 local: /home/tux/graphlab/papers/testing/2017-petsios-slowfuzz.pdf sha256:43a9e97732155ccf8ba97bf3b7d99f443504daec61de713da229120711e1e622
-read: partial
-read_parts: [abstract, §3 (fitness, mutation priority), Table 1, §5.5 bzip2 (Listing 2), §5.6 fitness comparison (Fig. 10, footnote 4)]
+read: full
+read_parts: [abstract, §1–2 (problem, threat model, motivating example), §3 (fitness, mutation priority), §4 (implementation on libFuzzer: SanitizerCoverage 8-bit edge counters), §5.1–5.6 (Table 1, bzip2, regexes, hash tables, Fig. 10), §6–8; related work skimmed]
 retrieved: 2026-11-30
 area: r7-trust
 cites: []
@@ -47,3 +47,9 @@ decompressors.
 **Citation leads.** PerfFuzz; Singularity; HotFuzz; Crosby & Wallach 2003 (hash DoS).
 
 **Decision proposed.** adopt the "counts, not time" rule; no tool adoption.
+
+**Round 2 (2026-11-30), full read.** §2.1: SlowFuzz maximizes "the number of executed
+instructions or CPU usage", and its experiments count instructions with perf; §4: built
+in 550 lines on libFuzzer, using SanitizerCoverage edge counters as a cheap resource
+proxy. It confirms the card: resource-guided fuzzing needs a deterministic resource
+count; nothing read changes T5.

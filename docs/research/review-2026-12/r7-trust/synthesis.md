@@ -8,13 +8,24 @@ that the cards cite.
 
 ## 1. What was studied
 
-111 cards: 36 read in full, 66 partial (the sections named in each card), 3 from code, 2
+114 cards: 42 read in full, 63 partial (the sections named in each card), 3 from code, 2
 from the abstract only (marginal), 4 inaccessible (listed in `missing.md`). Five helpers
 under the area lead's brief wrote 82 of them (numerics 20, testing 19, readers and crash
 consistency 17, benchmark statistics 18, energy and cost metrics 8); the lead wrote 29. The
 lead checked a sample of each helper's claims at the source, and every claim used in § 10
 against the source or our code; the checks are named where they matter. The frontier is
 `queue.md`.
+
+**Round 2 (2026-11-30).** The coordinator's OpenAlex citation graphs (4 × 400 rows) were
+triaged into `queue.md`; three new works were read (costa-2026-changepoint,
+schloegel-2024-sok-fuzzing, beyer-2019-reliable, all partial). Six cards behind § 10's
+takeaways were read again in full (kalibera-2012-effectsize, laaber-2019-microbenchmarking,
+vanderkouwe-2018-crimes, wei-2018-singularity, petsios-2017-slowfuzz,
+raffin-2024-rapl-software); mcconnell-2011-certifying and krause-2025-detjet were read
+further but stay partial, for the reasons in § 10. r3-communities' round 2 (its synthesis
+§ 2.5, from full reads of the two partitioning papers) corrected T4; § 2.2 and § 10 now
+carry the correction. Every other code fact in § 10 was re-checked on `origin/main`
+165e8b75.
 
 Our side, as of `origin/main` 2c861d69. The earlier reviews' challenges were mostly built:
 pinned maths, an exact accumulator and a counter-based generator in `everygraph-core`
@@ -62,18 +73,30 @@ is not inherent:
 | Internally deterministic algorithms (BFS, MIS, spanning forest, sort) | 0.96–1.12× | 64 threads, PBBS | blelloch-2012-internal |
 | Phase-concurrent hash tables, edge contraction | 1.07–1.26× | 40 cores, integer values | shun-2014-phaseconcurrent |
 | Deterministic Galois (generic DIG scheduling) | median 4.2× | the loss is locality: DRAM accesses explain it (R² = 0.72) | nguyen-2014-dig |
-| Mt-KaHyPar-SDet (synchronous local moving in sub-rounds) | ≤ 2× | 64 threads, 564 instances; 1–16 fixed sub-rounds per phase | gottesburen-2022-deterministic |
-| DetJet (deterministic partitioning, 2025) | 1.15× (geomean), same quality | 64 threads; sub-rounds grown by prefix doubling | krause-2025-detjet |
+| Mt-KaHyPar-SDet, whole partitioner | never above 2× (no geomean given) | 64 threads, 564 instances; local moving is a minority of the time; 16, 3 and 5 sub-rounds in preprocessing, coarsening and refinement | gottesburen-2022-deterministic § 4.6 |
+| Deterministic synchronous clustering by local moving (Mt-KaHyPar coarsening), like for like | **1.16× (random sub-rounds), 1.24× (prefix doubling)**, geomean, same final quality | 64 cores; prefix doubling = 100 one-vertex sub-rounds, then doubling to 1% of the vertices: about 200 sub-rounds per pass | krause-2025-detjet § 6, § 7.2 |
+| DetJet against Mt-KaHyPar-Default, whole partitioner | 1.15× (geomean) | **not like for like**: Jet refinement against parallel FM, two different algorithms | krause-2025-detjet § 7.5 |
 
 Our design is the Mt-KaHyPar one (frozen state, sub-rounds, ordered or commutative
-commits). Two differences stand out, both checked in our code: we use
-`(n_level / 65,536).next_power_of_two().clamp(4, 1024)` sub-rounds (64–128 on lj and orkut;
-`community/src/level.rs` l. 584) where they use 3–16 or grow them geometrically, and our
-commits are already cheaper (fixed-point i64, no sort). DIG's evidence points to lost
-locality as the main cost of round-based schedules. **The decision this changes:** before
-ADR 0014's trigger "deterministic Leiden above 2× async at 16 threads" is judged, run the
-experiment in § 7 (E1). It belongs to r3 (communities) for execution; this area supplies the
-evidence.
+commits), and our commits are already cheaper (fixed-point i64, no sort). **Correction
+(round 2, after r3-communities § 2.5):** the first version of this section read the
+literature as "deterministic local moving costs 1.15–2× with 1–16 sub-rounds, ours costs
+2.4–3× with 64–128". That premise does not hold. The 1.15× compares two different
+refinement algorithms; the ≤ 2× is a whole-partitioner bound. The like-for-like number is
+Mt-KaHyPar's synchronous clustering: 1.16–1.24× its asynchronous version at 64 cores, with
+about 200 sub-rounds per pass — more than our 64–128
+(`(n_level / 65,536).next_power_of_two().clamp(4, 1024)`, `community/src/level.rs` l. 584).
+Krause et al. put the cost on the approval step and more frequent synchronization, not on
+the number of sub-rounds, and our lab measured that fewer sub-rounds (4–16) raise our work
+1.4–2.3× (r3, from `lab/m1-04-det-leiden-scaling`). DIG's locality argument
+(nguyen-2014-dig) does not explain the gap either: Mt-KaHyPar's random split scatters
+memory access as much as ours. What remains: a synchronous local-moving step can cost
+about 1.2×, so our 2.4–3.0× is not a law of determinism, and the candidates are the fixed
+costs of each sub-round (scatter, barrier, commit) and avoidable conflicts (swap
+prevention, krause-2025-detjet § 6). **The decision this changes:** ADR 0014's trigger
+"deterministic Leiden above 2× async at 16 threads" is judged only after r3's E1, which
+must report a phase profile per sub-round and include swap prevention as an arm. Do not
+cite "64–128 against 1–16 sub-rounds" as the cause.
 
 ### 2.3 Three classes of kernel, three costs
 
@@ -237,8 +260,10 @@ petsios-2017-slowfuzz, dietz-2012-overflow, bratus-2017-parser, sassaman-2013-la
 covers Arrow C++ only, and its 2026 issues include allocations from Thrift-declared sizes,
 varint and RLE overflow, an infinite loop in `skip_records` (#12495, open) and arrow-ipc
 zero-filling a declared 44 TB body (#10921, open); arrow-rs's SECURITY.md classes panics and
-infinite loops as bugs, not vulnerabilities (zheng-2023-rust: DoS is 11.1% of Rust
-advisories, all in safe code). **So our wrapper must bound by itself:** footer length ≤ file
+infinite loops as bugs, not vulnerabilities (re-read by the lead at arrow-rs 76d0ac0b), so
+advisory counts undercount this class (zheng-2023-rust: resource-management
+vulnerabilities, the DoS class, are 11.1% of 360 categorized Rust advisories, and 86.67% of
+the tainted-input and resource-management ones are in safe code). **So our wrapper must bound by itself:** footer length ≤ file
 length and ≤ a cap; every chunk range inside the file; page sizes and row counts checked
 against the budget before decoding; a work bound; `catch_unwind` turned into an
 input error; its own fuzz target. This should be in m2-06's acceptance before it ships.
@@ -269,7 +294,11 @@ Tree Borrows; TSan). Against the literature:
 OSS-Fuzz detected regressions in a median of 5 days with Google's compute; timeouts and
 OOMs are its flakiest findings (30% and 20% flaky) (ding-2021-ossfuzz). Our 5-minute PR
 campaigns and 1-hour nightly runs are far smaller: the corpus replay on every PR is the
-real regression gate; a campaign result is never evidence of absence (Klees et al.). Use a
+real regression gate; a campaign result is never evidence of absence (Klees et al.). Any
+comparison of fuzzing set-ups (E7) needs at least 10 trials per arm and a rank test with an
+effect size: with three trials a Mann–Whitney test cannot reject even fully separated
+samples, and 63% of 150 recent fuzzing papers ran no test at all
+(schloegel-2024-sok-fuzzing). Use a
 deterministic work counter, not wall time, as the hang oracle in fuzz targets. After 0.1,
 apply to OSS-Fuzz (owner's account needed).
 
@@ -333,7 +362,19 @@ seeded slowdowns (laaber-2019-microbenchmarking: ≤ 5% false positives over 100
 Holm correction or a small tracked subset, since a 2.5% one-sided test per case gives
 1 − 0.975^68 ≈ 82% chance of at least one alarm per suite at δ = 0 (arithmetic). For the
 weekly series, change-point detection plus canary cases (daly-2020-changepoint: fixed
-per-test thresholds gave about 100 alerts per useful one at MongoDB).
+per-test thresholds gave about 100 alerts per useful one at MongoDB), but only once a
+series has about 50 points: the first broad test of CPD on performance series excluded
+shorter series, notes that methods fail below 30 points, and found binary segmentation at
+default parameters best (94% precision, 83% recall against expert labels), as a review
+list, not an alarm (costa-2026-changepoint, preprint). At one point a week that is about a
+year; until then the paired in-run gate is the only gate.
+
+Read depth (round 2): kalibera-2012-effectsize and laaber-2019-microbenchmarking are now
+read in full and confirm the section. Kalibera's "nearly 60%" is the case where a varying
+level is left out of the model (the build there, the run for us), which is the mechanism
+claimed here. vanderkouwe-2018-crimes (full) supports the fix by analogy only: C3 and E3
+are defined for security-defense evaluations. The ≈ 50% per-case figure is our arithmetic
+from exchangeability, not a measured number; E5 measures it.
 
 ### 5.2 What the harness still lacks, by source
 
@@ -343,7 +384,7 @@ per-test thresholds gave about 100 alerts per useful one at MongoDB).
 | Order-sensitivity check (fixed vs random order, Kruskal–Wallis) | duplyakin-2023-ordering | one window | m3-26 (already lists "interleaving checked against run order") |
 | Layout randomization (environment padding per repetition) for claims under 5% | mytkowicz-2009-wrongdata, curtsinger-2013-stabilizer | ~10 lines | m3-33 or m3-26 |
 | Steady-state check once per case | barrett-2017-warmup, traini-2023-steadystate (43.5% of 586 JMH benchmarks inconsistent) | report code | m3-33 |
-| Fingerprint: EPP, scaling driver, temperatures, effective frequency, THP fallbacks, drive firmware | barrett-2017-warmup, maricq-2018-variability, sota-measurement challenge 5 | small | m1-21, m3-26 |
+| Fingerprint: EPP, scaling driver, temperatures, effective frequency, THP fallbacks, drive firmware, SMT state and boost setting | barrett-2017-warmup, maricq-2018-variability, sota-measurement challenge 5, beyer-2019-reliable (hyper-thread sharing +53% CPU time, boost +39% vs +22% contention, § 4.3–4.5) | small | m1-21, m3-26 |
 | Adaptive stopping to an interval width; `repetitions_for` checked empirically (normal theory gives 7/151/396 runs at CoV 1/5/8.1% where CONFIRM gives 12/121/670) | hoefler-2015-benchmarking, maricq-2018-variability | small | m3-18 follow-up |
 | Never decide on the minimum | chen-2016-robust (its model assumes controlled frequency) | none | — |
 | Fairness: run the `-march=native` reference builds; a held-out graph for defaults tuned on reported graphs; preprocessing time for every tool | raasveldt-2018-fair | spec changes | m3-26, m8-03 |
@@ -447,7 +488,7 @@ and PROTOCOL.md require.
 
 | # | Experiment | What it settles | Cost |
 |---|---|---|---|
-| E5 | Re-evaluate the current gate offline on the existing A/A result files (`bench/results/headline/20261125T101402Z-…`, `…104322Z-…`): calibrate δ on one, test on the other, count alarms; then the paired-round rule on the same data | whether § 5.1's ≈ 50% per-case alarm rate holds on our data | minutes, no machine load |
+| E5 | Re-evaluate the current gate offline on the existing A/A result files (`bench/results/headline/20261125T101402Z-…`, `…104322Z-…`, the only two runs of one commit): split each run's repetitions in halves to get four pseudo-runs, calibrate δ on one pair, test on the other, count alarms; then the paired-round rule on the same data. A third A/A run of the same commit makes it a clean test | whether § 5.1's ≈ 50% per-case alarm rate holds on our data | minutes, no machine load (a third A/A run: one headline window) |
 | E3 | Feed the SSSP, WCC and core-number checkers the three wrong outputs of § 3.1 | whether the invariants accept wrong answers (expected: yes) | seconds, test code |
 | E4a | Planner estimate sweep: every kernel × generated shapes × budgets 1–64 GiB in 256 MiB steps × 1/8/16 threads, estimates only; list every jump > 1.5× between neighbouring budgets | estimate-level cliffs (§ 3.2) | seconds to minutes, no execution |
 | E6 | Order probe on a star whose list crosses decode batches and I/O buffers, streamed regime, two budgets | R4 for per-node accumulators out of core | seconds, test code |
@@ -455,8 +496,8 @@ and PROTOCOL.md require.
 | E9 | Decoder tests under `cargo miri --target aarch64-unknown-linux-gnu`, or a NEON-vs-scalar equivalence test on an arm64 runner | whether the NEON path is UB-free and equal to scalar | minutes to an hour of CI |
 | E10 | Fuzz corpus replayed in a release build (no overflow checks) against the fuzz build | silent wrap-around in decoders | minutes |
 | E2 | PageRank on orkut, interleaved A/B: one `ExactSum` per reduction block, per worker, and the used-digit-range variant | whether the fixed cost (4% case) disappears | about 15 min of machine, exploratory |
-| E7 | Output-signature corpus vs the fixed corpus on the `toy.rs` seeded bugs, ≥ 10 trials each, equal wall time | whether GraphFuzz's feedback pays for us | about 1 h CPU, one core |
-| E1 | Deterministic Leiden: sub-rounds forced to {4, 16, 32, 64, 128} and prefix doubling, × `ROUND_SHIFT` {4, 6, 8}, lj and orkut, 8 and 16 threads, seeds 0–4, interleaved; `perf stat` LLC and DRAM misses for det vs fast | whether the 2.4–3.0× price falls toward the literature's 1.15–2× (§ 2.2) | 1–2 h of machine; **needs the coordinator's approval**; r3 runs it |
+| E7 | Output-signature corpus vs the fixed corpus on the `toy.rs` seeded bugs, ≥ 10 trials each, equal wall time, rank test with an effect size (Â12); corpus building charged to its arm | whether GraphFuzz's feedback pays for us | about 1 h CPU, one core |
+| E1 | r3-communities' E1 (its synthesis § 8): a phase profile of each deterministic sub-round (decide, barrier wait, commit) against fast Leiden, swap prevention as an arm, E-entry blocks; `perf stat` LLC and DRAM misses as a side measure; the sub-round count sweep only as a secondary arm (fewer sub-rounds already cost more work in lab m1-04) | where the 2.4–3.0× goes, and whether it falls toward the ≈ 1.2× of like-for-like synchronous clustering (§ 2.2) | about 1 h of 16 threads; **needs the coordinator's approval**; r3 runs it |
 | E4b | Measured budget sweep for PageRank and WCC on Friendster around every jump E4a flags (8 budgets each), cold cache, residence proven | real cliffs, beyond the estimates | ≈ 1 h in an official window; **needs approval** |
 
 ## 8. The owner's two cross-cutting concerns
@@ -498,8 +539,9 @@ in mechanism (r1 and r11 own the mechanism):
   about half the cases (§ 5.1).
 - **Does every piece of complexity have a measurable benefit?** In this area the measured
   costs are small (ExactSum's fixed cost, 4% when per block; reproducible sums median 0.8%
-  in stelz-2025-bitrepro) except deterministic Leiden (2.4–3.0×), whose price the literature
-  says is reducible (§ 2.2). Energy measurement does not pay on this host (§ 5.4).
+  in stelz-2025-bitrepro) except deterministic Leiden (2.4–3.0×); like-for-like
+  synchronous clustering elsewhere pays about 1.2× (§ 2.2), so part of our price is likely
+  reducible, but where it goes is not yet measured (E1). Energy measurement does not pay on this host (§ 5.4).
 - **Determinism at least cost, without weakening the contract.** Keep the contract; the
   mechanisms are already the cheapest known; spend the effort on Leiden's rounds (E1) and
   ExactSum's fixed cost (E2); name the three kernel classes in ADR 0014.
@@ -520,18 +562,20 @@ in mechanism (r1 and r11 own the mechanism):
 ## 10. Takeaways that would change a decision
 
 Each cites the primary source as read in the card; second reading by the coordinator or the
-coherence pass is still required (PROTOCOL.md rule 3).
+coherence pass is still required (PROTOCOL.md rule 3). "Read" gives the depth of the
+sources behind each takeaway after round 2; code facts were re-checked on `origin/main`
+165e8b75.
 
-| # | Takeaway | Primary source (card: place) | Our code (checked) | Change |
-|---|---|---|---|---|
-| T1 | The regression gate's δ from one A/A run gives ≈ 50% per-case false alarms | kalibera-2012-effectsize § 8.3; laaber-2019-microbenchmarking § 6.1; vanderkouwe-2018-crimes C3/E3 | `bench/src/harness/compare.rs` l. 219–222 | m3-12 gate rule |
-| T2 | Invariants accept wrong SSSP (zero-weight cycles), over-merged WCC, too-small core numbers | mcconnell-2011-certifying § 2.2, § 2.4 and Fig. 4 | `oracle/src/invariants.rs` l. 97–106, 515–565 | m3-16 scope |
-| T3 | Estimate-only monotonicity testing finds optimizer issues without timing noise | ba-2024-cert § 4 (Tables 3–4) | `kernels/src/planner/mod.rs` `Estimate`, `Plan` | m3-10 or a new planner-test issue |
-| T4 | Deterministic local moving costs 1.15–2× elsewhere; lost locality explains generic deterministic scheduling's 4.2× | krause-2025-detjet § 7.5; gottesburen-2022-deterministic; nguyen-2014-dig § 5.4 | `community/src/level.rs` l. 584 (64–128 sub-rounds) | ADR 0014 trigger judged only after E1 |
-| T5 | Readers have no hang bound; release builds wrap silently | wei-2018-singularity; petsios-2017-slowfuzz Fig. 10; dietz-2012-overflow | `tools/fuzz.sh` (no `-timeout`); `Cargo.toml` l. 101–106 | m2-30; reader rule list |
-| T6 | arrow-rs has open hostile-input bugs and no fuzz targets | zheng-2023-rust; arrow-rs issues #10921, #12495 (helper C, not re-read by the lead) | m2-06 not built | m2-06 acceptance |
-| T7 | Energy on this host is root-only, modelled, without DRAM | lipp-2021-platypus § VI; raffin-2024-rapl-software § III-A; schone-2021-zen2 § VII | `/sys/class/powercap/.../energy_uj` permission denied | m9-17 split |
-| T8 | Gamera's 30/39 come from fusing or partitioning query patterns, not from splitting the graph | zhuang-2023-gamera Table 6 | m3-16 "Why", sota-testing.md § 2 | correct the plan's evidence |
+| # | Takeaway | Primary source (card: place) | Read | Our code (checked) | Change |
+|---|---|---|---|---|---|
+| T1 | The regression gate's δ from one A/A run gives ≈ 50% per-case false alarms (arithmetic; E5 measures it); gate on paired rounds inside one run with three verdicts | kalibera-2012-effectsize § 8.3; laaber-2019-microbenchmarking § 5.3, § 6.1; vanderkouwe-2018-crimes C3/E3 (by analogy) | **full** (all three) | `bench/src/harness/compare.rs` l. 219–222 | m3-12 gate rule |
+| T2 | Invariants accept wrong SSSP (zero-weight cycles), over-merged WCC, too-small core numbers | mcconnell-2011-certifying § 2.2, § 2.4 and Fig. 4 | **partial**: § 1–3, 5.3–7, 9.7–10.1 read; the unread sections treat other problems. The takeaway rests mainly on our code, which needs no paper | `oracle/src/invariants.rs` l. 97–106, 515–565 | m3-16 scope |
+| T3 | Estimate-only monotonicity testing finds optimizer issues without timing noise | ba-2024-cert § 4 (Tables 3–4) | **full** | `kernels/src/planner/mod.rs` `Estimate`, `Plan` | m3-10 or a new planner-test issue |
+| T4 | **Corrected in round 2.** Like for like, deterministic synchronous clustering costs 1.16–1.24× its asynchronous version at 64 cores with about 200 sub-rounds per pass (not 1.15× with 1–16); so our 2.4–3.0× is not a law, and the number of sub-rounds is not the lever. Measure where the time goes first | krause-2025-detjet § 6, § 7.2; gottesburen-2022-deterministic § 4.4, § 4.6; r3-communities synthesis § 2.5 | gottesburen **full**; krause **partial here** (§ 1, 6, 7, App. B; § 2–5 skimmed), **full in r3** | `community/src/level.rs` l. 584 (64–128 sub-rounds); `lab/m1-04-det-leiden-scaling` (via r3) | ADR 0014 trigger judged only after r3's E1 (phase profile, swap prevention) |
+| T5 | Readers have no hang bound; release builds wrap silently; use a deterministic work counter, not wall time, as the hang oracle | wei-2018-singularity § 6; petsios-2017-slowfuzz § 2.1; dietz-2012-overflow | **full** (all three) | `tools/fuzz.sh` l. 30, 72 (no `-timeout`); `Cargo.toml` `[profile.release]` (no `overflow-checks`) | m2-30; reader rule list |
+| T6 | arrow-rs has open hostile-input bugs and no fuzz targets, and does not treat panics or infinite loops as vulnerabilities | arrow-rs issues #10921, #12495, #5332, #9742 and SECURITY.md at 76d0ac0b; zheng-2023-rust Table 3, § 5 | issues and SECURITY.md **re-read by the lead**; zheng **partial** (method, Tables 1, 3, 7, § 5) | m2-06 not built | m2-06 acceptance |
+| T7 | Energy on this host is root-only, modelled, without DRAM | lipp-2021-platypus § VI; raffin-2024-rapl-software § III-A, § VI; schone-2021-zen2 § VII | raffin **full**; lipp **partial** (the attack sections do not bear on it); schone **partial** here, full in the 2026-11 review | `/sys/class/powercap/.../energy_uj` permission denied | m9-17 split |
+| T8 | Gamera's 30/39 come from fusing or partitioning query patterns, not from splitting the graph | zhuang-2023-gamera Table 6 | **full** | m3-16 "Why", sota-testing.md § 2 | correct the plan's evidence |
 
 ## 11. Coverage, saturation and open doubts
 
@@ -540,17 +584,28 @@ read again at its source or listed in `missing.md` (8 sources). New ground: dete
 parallelism and its cost, certifying algorithms, SQLancer's oracles and CERT, Rust safety
 studies and tools, supply chain, energy on AMD, aggregation by performance profiles.
 
-**Not covered, or only partly.** OpenAlex two-hop citation passes (budget spent; pending in
-queue.md for the coordinator). Semantic Scholar passes are one hop only and missed several
-seeds by rate limit. 34 frontier rows stay pending in queue.md. Full reads are 36 of 111
-cards; 66 are partial reads of the method and the result tables that the takeaways use.
-The 50-full-read target of PROTOCOL.md is not met; the frontier above is where to continue.
+**Not covered, or only partly.** The OpenAlex two-hop graphs were run by the coordinator
+and triaged in round 2 (search-log row 13); about 30 rows stay `pending` in queue.md, none
+expected to change a decision (the reasons are in each row). Full reads are 42 of 114
+cards; 63 are partial reads of the method and the result tables that the takeaways use.
+The coordinator's target for this review (15–25 full reads per area) is met; PROTOCOL.md's
+original 50 is not, and the coverage is stated here as the coordinator asked. Still
+partial behind a decision: mcconnell-2011-certifying (T2) and krause-2025-detjet (T4, read
+in full by r3), each with its reason in § 10.
 
 **Search passes.** Pass 1: seeds plus one-hop Semantic Scholar snowball on four seed files
 (search-log rows 2, 6, 10, 11). Pass 2: different query families (adjacent-community
-terms, negative and reproduction terms) on arXiv and Crossref (rows 7–9) found no new
-technique that changes a decision; Semantic Scholar keyword search was rate-limited (row 8).
-Saturation is therefore **not** declared: pass 2 was weak by tool limits, not by yield.
+terms, negative and reproduction terms) on arXiv and Crossref (rows 7–9). Pass 3 (round 2):
+the coordinator's OpenAlex two-hop graphs, backward and forward from the same four seed
+files (row 13). Pass 3 found no new technique that changes a decision; its one refinement
+(change-point detection needs about 50 points) narrows § 5.1. Passes 2 and 3 used
+different query families and both came up empty for decision-changing techniques.
+
+**Saturation: declared**, by PROTOCOL.md's stopping rule, with two limits stated: Semantic
+Scholar's keyword pass 2 was rate-limited (row 8), and the frontier rows marked `pending` in
+queue.md were triaged by title and abstract, not read. The unexpanded frontier is: Fawkes
+(durability oracle) and fault injection on error paths for m2-29; STADS residual risk for
+fuzz claims; "Don't Panic!" for panics as DoS; the four graph-DB oracle rows for m7.
 
 **Anti-echo-chamber checks.**
 - Seeds span project-specific (our ADR, earlier reviews), seminal (QuickCheck 2000,
@@ -558,18 +613,27 @@ Saturation is therefore **not** declared: pass 2 was weak by tool limits, not by
   done.
 - Adjacent communities: phylogenetics (stelz-2025-bitrepro), deep learning
   (shanmugavelu-2024-nonassociativity), databases (SQLancer family, CERT, Müller), climate
-  models (hallberg-2014-integer, vokhmintsev-2026-bitwise), ML energy (MLPerf Power): done.
-- Negative and reproduction work: vokhmintsev-2026-bitwise, zhao-2026-replication, the D1
-  re-check that found six errors in the earlier measurement review: done.
+  models (hallberg-2014-integer, vokhmintsev-2026-bitwise), ML energy (MLPerf Power),
+  formal verification (SV-COMP's BenchExec, beyer-2019-reliable): done.
+- Negative and reproduction work: vokhmintsev-2026-bitwise, zhao-2026-replication,
+  schloegel-2024-sok-fuzzing (eight fuzzing papers re-run, claims not fully reproduced),
+  the D1 re-check that found six errors in the earlier measurement review, and r3's
+  correction of T4 from another area's full reads: done. The T4 correction is the one case
+  where a full read changed a takeaway in this area.
 - Rejected near-misses re-inspected: EMI compiler validation (its idea is covered by R12);
-  accuracy-oriented summation (not reproducibility); LLM oracles (no evidence): criteria
-  hold.
+  accuracy-oriented summation (not reproducibility; the numerics citation graph is mostly
+  this family, rejected again in round 2); LLM oracles and LLM-written tests (no evidence):
+  criteria hold.
 - Dominance: the testing sub-area leans on one group (Rigger and co-authors: PQS, TLP,
   NoREC, CERT, GSlicer, GraphFuzz, GraphGenie, DQP, intramorphic, coverage). Stated reason:
   they are the group that publishes test oracles for query and graph engines; Segura, Chen,
-  Just, Groce, Claessen–Hughes and McKeeman balance the method side.
+  Just, Groce, Claessen–Hughes, McKeeman and Schloegel et al. balance the method side. The
+  measurement sub-area leans on the Kalibera–Jones / Laaber / Bulej / Traini line; Daly and
+  Costa et al. (industry data) and Beyer et al. (verification tools) balance it.
 
 **Open doubts.** Whether Zen 4's RAPL behaves like Zen 2's or Zen 3's (no Zen 4 accuracy
 study exists that we found); whether the 4% ExactSum cost was the accumulator or the
-per-block allocation; whether E1's sub-round counts keep modularity within seed spread.
+per-block allocation; where deterministic Leiden's time goes per sub-round (decide,
+barrier, commit), which only r3's E1 profile can show; whether the paired in-run gate's
+false-alarm rate on our data is near the 5% that Laaber et al. reached (E5).
 
