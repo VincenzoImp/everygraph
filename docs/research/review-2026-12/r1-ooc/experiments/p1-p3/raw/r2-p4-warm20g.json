@@ -1,0 +1,1 @@
+{"graph": "friendster", "source": "streamed", "kernel": "pr32", "threads": 16, "chunk": null, "batch": 8192, "window": null, "direct": null, "alternate": null, "load_seconds": 0.101216218, "seconds_all": [41.212735816], "read_bytes_all": [0], "seconds_best": 41.212735816, "rss_peak_bytes": 1681534976, "hash": "6afd5c87b30731f3", "result": {"iters": 10, "sum": 1.0000001372494904}}
