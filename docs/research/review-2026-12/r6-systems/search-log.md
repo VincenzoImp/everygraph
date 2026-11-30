@@ -39,6 +39,24 @@ the GitHub CLI; code was read from shallow clones under
 | Q13 | web (adjacent community: visualization) | large graph visualization tool 2026 million nodes browser WebGPU Cosmograph Gephi Lite Graphia comparison | 9 | 0 cards | landscape rows for r4 (Cosmograph, cosmos.gl, Gephi Lite, Graphia, MSAGL.js, Carina) |
 | CG1 | citegraph.py | 23 seeds (citegraph/seeds.txt), 2 hops, keywords in the command, max-citing 300 | see citegraph/ | see queue | started 14:35; OpenAlex returned some failed pages (run1.log) |
 
+## Pass 3: the query side (scope added 2026-11-30)
+
+One Opus subagent at medium effort read the plan files m7-01..m7-11, m9-03 and ADRs
+0004, 0010, 0021, then code (LadybugDB 0.23.1, ArcadeDB, DuckPGQ @ a0f9bf3, Grafeo
+@ 5e12db5, graph-tool), vendor docs (Neo4j, Memgraph, Spanner Graph, PostgreSQL 19.0
+release notes) and papers from arXiv and open copies (Chakraborty 2025, Gupta 2021,
+Fontana 2024 via HAL, Zuckerli, Dubuisson 2026, Ligra+, Stream VByte, Pibiri-Venturini,
+Kaskade, Deutsch 2022, Highway Labelling, Query-by-Sketch, PLL). Its search terms were
+not logged one by one; the sources are in the cards. I re-checked at the source: the
+Stream VByte and Elias-Fano layout (eg-adjacency.md § 2; ef.rs:5-12) and DuckPGQ's
+per-call allocation (shortest_path.cpp:80-85; duckpgq_utils.hpp:12).
+
+| # | Tool | Terms or target | Kept | Why |
+|---|---|---|---|---|
+| Q14 | web (subagent) | GQL SQL/PGQ implementations 2026; PostgreSQL 19 GRAPH_TABLE | 3 | Neo4j conformance page, PG19 blog, Spanner Graph docs |
+| Q15 | arXiv API (subagent) | Cologni Vigna differential graph compression | 0 | no open copy; missing.md |
+| Q16 | web (subagent) | distance labelling Friendster landmarks | 3 | HL, QbS, PLL |
+
 ## Anti-echo-chamber checks (PROTOCOL.md § "When an area is covered")
 
 - Seeds span project-specific (ArcadeDB, Ladybug, NeuG), seminal (NetworKit 2016,
@@ -47,7 +65,8 @@ the GitHub CLI; code was read from shallow clones under
   (Q13): yes.
 - Failure-seeking: Q12, and the failure of LadybugDB's extension traced in three
   independent places (our lab, ArcadeDB's harness, Bugscope's README): yes.
-- Rejected near-misses looked at again: arrow-graph and Tempest, not yet re-checked.
+- Rejected near-misses looked at again: arrow-graph (last push 2025-06-24, PageRank and
+  Leiden still "coming soon") and Tempest (last push 2017-06-21): rejections stand.
 - Dominance: the numbers in this area come mostly from vendors (ArcadeData, Alibaba,
   Graphistry). That is stated in every card; no independent benchmark of these systems
   was found (Q1).
