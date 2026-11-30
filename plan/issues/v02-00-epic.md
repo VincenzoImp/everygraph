@@ -24,4 +24,6 @@ Tracking issue for milestone 0.2.
 - [ ] The guarantees of REPORT § 8.2 hold for every new operation on the matrix subset.
 - [ ] {{#v02-03-close}} done.
 
+- {{#v02-04-linked-distribution-views}}: a distribution of a measure per selection with a brush that adds an interval clause, and a ranked list linked both ways to the map.
+
 **Depends on** 0.1 ({{#m8-08-release}}).

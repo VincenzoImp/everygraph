@@ -16,6 +16,7 @@ labels: type:docs, area:cli, P2, risk:low, size:M
 - [ ] The two rows of the "Open points" table of `docs/ux-contract.md` (§ 10) removed
 
 **Acceptance criteria**
+- [ ] `design/preview/style/terminal.html` draws the suggested next command bold in the default colour, as SPEC.md decides (blue measured 2.2:1 on stock dark terminals), and its note no longer says "until that is decided".
 - [ ] The docs-CI check passes on the four pages and fails on a copy of each page with one retired form put back (`fifth of free RAM`, `/tmp/everygraph`, "groups" for communities, `precision`, `rm -r`, `budget=` for `khop`): the check's test names it
 - [ ] The four pages still render in the three themes
 

@@ -15,6 +15,7 @@ Tracking issue for the later thread "Interfaces".
 5. {{#m9-16-local-topological-view}}: re-lay a selection by its own links.
 6. {{#m9-03-gql-subset}}: read-only GQL or Cypher through an embedded engine, if users ask.
 7. {{#m9-06-desktop-app}}: a double-click path.
+8. {{#x-ui-02-coupling-matrix-icicle}}: the coupling matrix of a parent's children and a linked icicle of the region tree.
 
 **Exit criteria** (no numeric targets)
 - [ ] Each interface that ships lists the registry's operations with no per-operation code, and gives the native build's result bits where it runs our engine.
