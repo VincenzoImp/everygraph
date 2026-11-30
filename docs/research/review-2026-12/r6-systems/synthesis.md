@@ -67,8 +67,9 @@ narrow role each:
 - *Partner* on the interchange format: icebug-disk is plain Parquet CSR, cheap to write
   (card `icebug-format-2026`).
 - Not a component for analytics: its algorithm extension depends on Icebug, Arrow 26 and
-  matching liblbug symbols, and failed to load in three independent places (our lab
-  0.22.3, ArcadeDB's harness 0.21.x, Bugscope's README) [C, P]. 0.23.0 pins the
+  matching liblbug symbols, and did not run in four independent places (our lab
+  0.22.3, ArcadeDB's harness 0.21.x, Bugscope's README, Grafeo's graph-bench 0.22.3)
+  [C, P]. 0.23.0 pins the
   dependencies (PR #1467); we have not run it.
 
 ## 2. Matrix: competitors × algorithms × resources
@@ -203,7 +204,7 @@ pinned, idle machine for any number that is published.
 | # | Takeaway | Primary source | Proposed change | Second reader |
 |---|---|---|---|---|
 | T1 | LadybugDB and Icebug accept only uint64 Arrow CSR | arrow_rel_table.cpp:158-172; GraphR.hpp | m6-03: uint64 export option, budgeted; m9-03: count the copy | pending |
-| T2 | LadybugDB's algorithm extension depends on Icebug + Arrow 26 and failed to load in three places before 0.23.0 | eng_ladybug.py:52-54; ArcadeDB multivendor doc line 136; extensions algo CMakeLists.txt; ci-workflow.yml:386-412 | m7-06 re-run pins the version and records whether it loads | pending |
+| T2 | LadybugDB's algorithm extension depends on Icebug + Arrow 26 and did not run in four places before 0.23.0 | eng_ladybug.py:52-54; ArcadeDB multivendor doc line 136; Bugscope README; graph-bench README; extensions algo CMakeLists.txt; ci-workflow.yml:386-412 | m7-06 re-run pins the version and records whether it loads | pending |
 | T3 | Bugscope's analytics run on a 10,000-edge prefix | bugscope backend.rs:91, 533-580 | r4/r10: label local views as local | pending |
 | T4 | ArcadeDB's "Leiden" is Louvain plus a connectivity split | AlgoLeiden.java | do not list ArcadeDB as a Leiden competitor | pending |
 | T5 | No competitor offers smooth partial residency | sections 2 and 5 | r1/r11: open ground | pending |

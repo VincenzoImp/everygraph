@@ -53,13 +53,14 @@ Decision values: accepted (carded), pending, rejected: reason, owned: area, miss
 | GraphAlg / AvantGraph | arXiv:2601.06705 | web search Q1 | accepted (abstract); full read pending |
 | Robust Recursive Query Parallelism in GDBMSs (Kùzu) | arXiv:2508.19379 | web search Q4 | accepted (abstract); full read pending |
 | KÙZU Graph Database Management System (CIDR 2023) | title | web search Q4 | pending: full read |
-| igraph paper | arXiv:2311.10260 | web search Q9 | pending: full read |
-| Revisiting Graph Analytics Benchmark (Meng et al. 2025) | arXiv:2506.21811 | web search Q12 | pending: full read; benchmark candidates |
+| igraph paper (Antonov et al. 2023) | arXiv:2311.10260 | web search Q9 | accepted (in igraph-2026, full) |
+| Revisiting Graph Analytics Benchmark (Meng et al. 2025) | 10.1145/3725345; arXiv:2506.21811 | web search Q12 | accepted (meng-2025-revisiting, partial) |
 | SoK: The Faults in our Graph Benchmarks | arXiv:2404.00766 | web search Q12 | owned: r7 (measurement); already cited by m8-03 |
 | LDBC Graphalytics (Iosup et al. VLDB 2016) and spec | 10.14778/3007263.3007270; arXiv:2011.15028 | citegraph seed | pending: re-read for the run rules (m1-20 read the spec) |
 | DuckPGQ (current, DuckDB 2.0) | CIDR 2023 title | earlier review | pending: re-run planned in m7-06 |
-| onager (DuckDB extension on Graphina) | github CogitatorTech/onager | web search Q10 | pending: README read |
-| Grafeo and graph-bench | github GrafeoDB | earlier review, web search Q8 | pending: graph-bench results.json read |
+| onager (DuckDB extension on Graphina) | github CogitatorTech/onager | web search Q10 | rejected for a card: early development, no numbers, no determinism or memory statement (README read 2026-11-30); landscape row |
+| graph-bench (GrafeoDB) | github GrafeoDB/graph-bench | earlier review, web search Q8 | accepted (grafeo-2026-graph-bench, README); results files pending |
+| Grafeo engine | github GrafeoDB/grafeo | earlier review | pending: query-engine scope (subagent running) |
 | Memgraph MAGE | vendor | ArcadeDB harness | pending: landscape row only |
 | FalkorDB (GraphBLAS inside) | vendor | ArcadeDB harness | pending: landscape row only |
 | ArangoDB, HugeGraph/Vermeer | vendor | ArcadeDB harness | rejected: distributed or Pregel jobs; behind in the vendor table |
