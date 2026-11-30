@@ -1,7 +1,7 @@
 ---
 title: The resident share of a streamed source, decoded in place, and residency decisions at pass boundaries
 milestone: F2 · Engine on every machine
-labels: area:engine, type:feature, P0, risk:medium, size:M, lab-evidence
+labels: type:feature, area:engine, P0, risk:medium, size:M, lab-evidence
 ---
 **Goal.** A streamed kernel that reads its data part more than once can keep part of it resident, decoded in place from its buffer. Planner v2 decides at a pass boundary, from the rates measured in the first pass, how much to keep; this issue builds the mechanism that keeps it. The choice changes time and bytes, never bits.
 

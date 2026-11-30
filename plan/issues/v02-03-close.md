@@ -1,5 +1,5 @@
 ---
-title: 0.2 close: dogfood, cleanup and simplification pass, official window, report
+title: 0.2 close: dogfood, simplification pass, official window, report
 milestone: 0.2 · Queries and the live map
 labels: type:infra, area:foundations, P1, risk:low, size:M
 ---

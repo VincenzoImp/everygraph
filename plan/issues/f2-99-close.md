@@ -1,7 +1,7 @@
 ---
-title: F2 close: dogfood pass, cleanup and simplification pass, official window, report
+title: F2 close: dogfood, simplification pass, official window, report
 milestone: F2 · Engine on every machine
-labels: area:engine, type:infra, P1, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:M
 ---
 **Goal.** F2 ends as every milestone does (CLAUDE.md § 6, § 10): a user's view of the product, a smaller code base, official numbers, and a report.
 

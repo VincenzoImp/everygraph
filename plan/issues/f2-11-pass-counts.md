@@ -1,7 +1,7 @@
 ---
 title: Correct pass counts in every kernel's counted work, and one-pass streamed components by default
 milestone: F2 · Engine on every machine
-labels: area:engine, type:feature, P0, risk:low, size:S, lab-evidence
+labels: type:feature, area:engine, P0, risk:low, size:S, lab-evidence
 ---
 **Goal.** Each kernel's counted work (passes, bytes per pass) is what the kernel actually reads, on every graph family. Streamed components read the data once unless sampling is known to skip work.
 

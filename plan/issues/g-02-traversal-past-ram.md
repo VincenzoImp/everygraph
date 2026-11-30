@@ -1,7 +1,7 @@
 ---
 title: BFS and SSSP when the data does not fit: active-list reads and direction chosen by bytes
 milestone: G · Graphalytics
-labels: area:engine, type:feature, P1, risk:high, size:L, lab-evidence
+labels: type:feature, area:engine, P1, risk:high, size:L, lab-evidence
 ---
 **Goal.** BFS and SSSP finish within the Graphalytics time limits on datasets whose adjacency does not fit the budget, with the same results as in RAM.
 

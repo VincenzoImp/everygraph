@@ -1,7 +1,7 @@
 ---
 title: The identifier dictionary holds heap outside the ledger that grows with the nodes
 milestone: F2 · Engine on every machine
-labels: area:ingest, type:feature, P0, risk:medium, size:S
+labels: type:feature, area:ingest, P0, risk:medium, size:S
 ---
 **Goal.** The identifier dictionary of the build holds no heap that grows with the number of nodes outside its reservations.
 

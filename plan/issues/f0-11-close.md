@@ -1,5 +1,5 @@
 ---
-title: F0 close: no unused or duplicated code, the simplification pass, the F0 report
+title: F0 close: no unused or duplicated code, simplification pass, report
 milestone: F0 · Rework to the new design
 labels: type:infra, area:foundations, P0, risk:low, size:M
 ---

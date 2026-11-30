@@ -1,7 +1,7 @@
 ---
 title: Leiden options: remove what no default, user or open decision needs
 milestone: F0 · Rework to the new design
-labels: type:feature, area:community, P1, risk:low, size:S
+labels: type:feature, area:community, P0, risk:low, size:S
 ---
 **Goal.** `everygraph_community::Options` keeps only options that a default uses, a user can set through the approved interfaces, or an open issue names as an arm to compare. Every other variant is deleted.
 

@@ -1,7 +1,7 @@
 ---
 title: Every existing kernel, point query and view reaches the command line and Python through the registry
 milestone: F2 · Engine on every machine
-labels: area:engine, type:feature, P0, risk:low, size:M
+labels: type:feature, area:engine, P0, risk:low, size:M
 ---
 **Goal.** Every algorithm that exists in the kernels and query crates is callable from the command line and Python, with plans, budgets and refusals, by one registry entry each.
 

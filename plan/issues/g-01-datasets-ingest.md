@@ -1,7 +1,7 @@
 ---
 title: Graphalytics datasets in the registry and built under a budget, graph500-30 included
 milestone: G · Graphalytics
-labels: area:bench, type:infra, P1, risk:high, size:L
+labels: type:infra, area:bench, P1, risk:high, size:L
 ---
 **Goal.** Every dataset of the official Graphalytics set is in the dataset registry and becomes a `.eg` file on this host under a memory budget, with its reference outputs.
 

@@ -1,7 +1,7 @@
 ---
 title: Search index inside the map file
 milestone: F4 · The map
-labels: type:feature, area:map, P1, risk:low, size:S, lab-evidence
+labels: type:feature, area:map, P0, risk:low, size:S, lab-evidence
 ---
 **Why.** "Type an id and fly there" is what makes a map of millions of nodes navigable. Lab: a search index of 64 MB for lj answers a cold lookup in 2 range requests (47 KiB).
 

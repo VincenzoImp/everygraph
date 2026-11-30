@@ -1,7 +1,7 @@
 ---
 title: Resumable ingest: checkpoints, a manifest, and clean scratch
 milestone: F2 · Engine on every machine
-labels: type:feature, area:ingest, P1, risk:medium, size:M
+labels: type:feature, area:ingest, P0, risk:medium, size:M
 ---
 **Goal.** An ingest that stops (a crash, `kill -9`, Ctrl-C, a reboot) resumes from its last completed phase and produces the same bytes as an uninterrupted run. Scratch is cleaned on success, failure and cancellation.
 

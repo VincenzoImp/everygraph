@@ -1,5 +1,5 @@
 ---
-title: Research: a differentially private map export
+title: A differentially private map export
 milestone: Research
 labels: type:experiment, area:map, P2, risk:high, size:M
 ---

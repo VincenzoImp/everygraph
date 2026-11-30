@@ -1,7 +1,7 @@
 ---
 title: Product ingest measured on Friendster and real inputs, and its gaps to the best loaders
 milestone: F2 · Engine on every machine
-labels: area:ingest, type:feature, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:ingest, P1, risk:medium, size:L, lab-evidence
 ---
 **Goal.** A measured product build of Friendster and of real inputs (text with integer, hex and string ids; gzip; Parquet), under a budget: time, bytes read and written, peak memory and identical output. Then close the gaps the profile shows.
 

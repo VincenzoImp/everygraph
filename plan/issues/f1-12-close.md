@@ -1,5 +1,5 @@
 ---
-title: F1 close: dogfood, cleanup and simplification, mutation audit, report
+title: F1 close: dogfood, simplification pass, mutation audit, report
 milestone: F1 · Foundations
 labels: type:infra, area:foundations, P0, risk:low, size:M
 ---
