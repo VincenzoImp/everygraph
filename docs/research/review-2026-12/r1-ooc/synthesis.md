@@ -502,7 +502,7 @@ From DuckDB's code (`duckdb@16b8f5f1`, MIT) and the two papers. Card `duckdb-202
 | One memory limit for persistent pages and intermediates; "kept in memory as much as possible" | buffer manager | resident fraction in the ledger (§ 2), instead of the page cache outside it |
 | Spill only the overflow; same data layout in memory and on disk ("page layout that can be spilled", Kuiper'24 § III) | aggregation, join, sort | Leiden's buckets already do this in the lab (#60: "each held in RAM while the accountant allows and written to a file otherwise"); keep it in production |
 | Reservations by state with minimums; cost-based split; 90% cap; room for other states | `temporary_memory_manager.cpp` | the planner's plan-time split (§ 3); minimums = our "refuse with the smallest budget" |
-| Eviction order by kind; later partitions evicted first | `buffer_pool.cpp` eviction queues | clean before dirty (§ 3); the lab already demotes later buckets first (`sota-io-memory.md` row m1-02) |
+| Eviction order by kind; later partitions evicted first | `buffer_pool.cpp` eviction queues | an order from the phase's cost, not a fixed clean-before-dirty rule (§ 3, corrected by the coherence pass to match T6); the lab already demotes later buckets first (`sota-io-memory.md` row m1-02) |
 | Adaptive radix bits: more partitions only when going external | `radix_partitioned_hashtable.cpp` `SetRadixBitsToExternal` | Leiden aggregation: bucket count from the budget, not fixed |
 | Default limit at 80% of RAM, min with the cgroup | config | already in `sota-io-memory.md`; our headroom issue is #m3-25 |
 | Temp-file compression, adaptive | temporary file manager | spill records compressed (the earlier review's C4) |
@@ -543,12 +543,14 @@ Items 7 and 8 now rest on full reads (checkpoint 3). Item 7 changes: checkpoint 
   review, arithmetic).
 - **Fully external** (state on disk too): Seraph's vertex passing, GridGraph's 2-D grid,
   GraFBoost's sort-reduce. The deterministic form is the 2-D grid with ascending-source
-  sums (earlier review P7, #114).
+  sums (earlier review P7, #114). Corrected by the coherence pass: r8-scale § 2
+  (round 2) shows that a combined spill can be built deterministic too, and leaves the
+  choice between the two forms open until its experiment E3.
 - **What blocks fully external for each kernel:** PageRank and WCC need a grid artifact
   and a destination-range schedule; BFS and SSSP need a frontier on disk; Leiden needs the
   community array out of core, which no system in this area does.
-- Nothing new changes the earlier conclusion: defer to #114. Seraph's TOS version (2025) is
-  still missing. Two full reads add to #114's frontier: Seraph's memory sweep (fully
+- Nothing new changes the earlier conclusion: defer to #114. Seraph's TOS version (2025) was
+  read later (§ 12, late papers). Two full reads add to #114's frontier: Seraph's memory sweep (fully
   external at 4.2 GB within 10.6% of semi-external Graphene at 16 GB on Gsh2015, their
   machine) gives an exchange rate between memory and speed; TurboGraph++'s nested windowed
   streaming runs triangle counting and LCC under a fixed budget, the known route for
@@ -616,7 +618,7 @@ TurboGraph++, "Scaling down to scale up". Saturation for this area's decisions i
 in queue.md ("Saturation").
 
 **Not covered (the frontier):**
-- Still missing (missing.md): TurboGraph KDD'13, Seraph TOS, Aquila's EuroSys graph section,
+- Still missing (missing.md): TurboGraph KDD'13, Aquila's EuroSys graph section (Seraph TOS was read later: § 12),
   RealGraph+. Two classic scans (Pang'93 partially preemptible hash joins, Chou–DeWitt'86)
   were not OCRed: `tesseract` is not installed; DBMIN'85 was read in full by r11.
 - Still partial or secondary here: GridGraph, IOE-Order, LOSC, Kuiper'25, Blaze, Mosaic,
@@ -639,7 +641,7 @@ read in full) or *partial* (at least one source read in part; named).
 | T2 | **Direct reads alone reach 1.08×** at 2 GiB (exploratory), meeting #46's ≤ 1.35×. Overlap of reads and compute can give at most the remaining 8% for this kernel and drive (H2 untested: P2) | P1 (§ 1.6) | full (our measurement); FlashGraph, Graphene, CAVE and ACGraph as context (all full) | #46 (planner rule: direct for the streamed regime) | adopt direct reads; experiment P2 before building read-ahead |
 | T3 | No product caller opens the streamed data part for direct reads; #46's tick says the planner chooses the mode. P1 shows the cost: 1.40× against 1.08× | grep of `open_direct` at f95d5749; P1 | full (code) | audit (a0), #46 | fix the code (T2), then the text |
 | T4 | PageRank still reads the lists once to build strengths (11.005 parts with 10 iterations); the twelfth pass of the official run (`loops()`) was removed by PR #339 | `degrees.rs`; P1 | full (code and measurement) | #47 or #240 | adopt after a check that the strength pass is only for loops |
-| T5 | Residency should be explicit, in the ledger, sized by f* = 1 − C·B/S. The page cache gives it outside the ledger at a CPU cost even on hits (P3: 1.147× fully cached against 1.081× direct). On this NVMe, f* = 0 for PageRank (direct runs are flat from 2 to 8 GiB); on slow drives or cheap kernels f* > 0, as GraphMP's HDD curve shows | §§ 2.3, 1.6; GraphMP, FlashGraph, NXgraph, G-Store, ACGraph (Fig. 2), ChunkGraph, COST (all full); DuckDB (code) | full | #45, r11-architecture | experiment E-R2 (WCC, and PageRank on a slower device if one exists) |
+| T5 | Residency should be explicit, in the ledger, sized by f* = 1 − C·B/S. The page cache gives it outside the ledger at a CPU cost even on hits (P3: 1.147× fully cached against 1.081× direct). On this NVMe, f* = 0 for PageRank (direct runs are flat from 2 to 8 GiB); on slow drives or cheap kernels f* > 0, as GraphMP's HDD curve shows | §§ 2.3, 1.6; GraphMP, FlashGraph, NXgraph, G-Store, ACGraph (Fig. 2), ChunkGraph, COST (all full); DuckDB (code) | full | #45, r11-architecture | experiment E-R2 (WCC, and PageRank on a slower device if one exists). **Run as r11's E2** (exploratory): f* = 0 confirmed for PageRank; components fall from 3.40× to 1.44× of in RAM with a smooth knee, and a copied resident byte costs 0.66 core-s per GB |
 | T6 | **Corrected by a full read.** Arbitration can be done by the planner per phase, but the eviction order between clean (re-readable) and dirty (spilled) data must come from the per-phase cost, not a fixed "clean first" rule: Kuiper'24 measured that rule as best with one query and worst with four | § 3; Kuiper'24 § VII (full); DuckDB code | full for the correction; DuckDB's current priority queues are code-read only | #45, #60 | design, then the Leiden split experiment (§ 3) with both orders |
 | T7 | Adapt between passes instead of refusing, for anything that changes only bytes; the mapped regime should switch to streamed direct when it refaults, since `mmap` under eviction is 2–20× below direct reads (Crotty'22) | § 4; D14; Crotty'22, FastMap, Aquila, Pang'93 (all full) | full for the mapped evidence; TMO (PSI) read in part | #296 | experiment (§ 4) |
 | T8 | The handoff's bandwidth premise (4 GB/s needed) does not hold: the run is CPU-bound, and direct reads at 2.9 GB/s average already give 1.08× | § 1.1, § 1.6 | full (our measurement) | REPORT | record |
@@ -655,7 +657,7 @@ read in full) or *partial* (at least one source read in part; named).
   about 1.3× a plain grid build (Table 1); the row-or-grid choice per chunk is a build-time
   worst-case I/O comparison (§3.3.2), the quantity r8's E3 counts with combining; traversal
   kernels stop scaling at 16 threads on 6 GB/s NVMe, PageRank at 32 (§4.2). r8's m9-07
-  verdict stands; T12's use of Seraph's LUMOS test is unchanged (same runs).
+  verdict of round 2 (open until its E3) is unchanged; T12's use of Seraph's LUMOS test is unchanged (same runs).
 - Sacco–Schkolnick TODS 1986 (`sacco-1986-buffer`) supports T5 and r11 T4: under LRU a cyclic
   scan's fault curve is a step, so a grant between steps buys nothing, and plan costs cross as
   the grant changes.

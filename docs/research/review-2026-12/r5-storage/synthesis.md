@@ -374,7 +374,8 @@ What this gives (hypotheses, each with its test):
   13.95 GiB. With a 12 GiB budget the planner can hold codec 0 plus raw lists of the top
   hubs up to what is left, instead of choosing between "all raw" and "all compressed". The
   value depends on the access pattern: degree-proportional access (traversals, random
-  walks) favours hubs; uniform node access (point queries) favours the flat index first,
+  walks) favours hubs for decode cost in RAM (for I/O under a budget this is disputed:
+  Basc measured high-degree selection below a page-utility pick, r1-ooc T11); uniform node access (point queries) favours the flat index first,
   because its fixed cost per list is the larger part.
 - **Below the compressed size,** the same knapsack applies to the block cache of the
   streaming source (r1-ooc's area): resident blocks are a divisible R.

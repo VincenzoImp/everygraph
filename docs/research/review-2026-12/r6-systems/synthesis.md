@@ -162,8 +162,10 @@ before r9 shows a need (ArcadeDB's view package is 19,536 lines).
   paging, not by refusing. graphframes-rs degrades gradually through DataFusion spill
   pools, at a large constant cost.
 - *Smooth partial residency* (hot lists in RAM, the rest streamed, the fraction chosen
-  by a cost model): not found in any competitor. It is open ground, not a known
-  technique to copy. r1 and r11 own the design. Aspen (r9) chunks lists but keeps all
+  by a cost model): not found in any product-class competitor. Corrected by the
+  coherence pass: research systems do size a resident set from the budget (GraphMP,
+  NXgraph, G-Store, ChunkGraph, TurboGraph++; r1-ooc § 2.2). What nobody has is the
+  fraction chosen by a cost model, in the ledger. r1 and r11 own the design. Aspen (r9) chunks lists but keeps all
   in RAM; it does not change this.
 - *Choose at run time from cheap statistics:* DuckDB picks binary join or WCOJ from
   sketches built during the hash-join build (card `gross-2025-factorization`); Kùzu's
@@ -233,7 +235,7 @@ pinned, idle machine for any number that is published.
 | T2 | LadybugDB's algorithm extension depends on Icebug + Arrow 26 and did not run in four places before 0.23.0 | eng_ladybug.py:52-54; ArcadeDB multivendor doc line 136; Bugscope README; graph-bench README; extensions algo CMakeLists.txt; ci-workflow.yml:386-412 | checked in code and READMEs; graph-bench results files not read | m7-06 re-run pins the version and records whether it loads | pending |
 | T3 | Bugscope's analytics run on a 10,000-edge prefix | bugscope backend.rs:91, 533-580 | checked in code | r4/r10: label local views as local | pending |
 | T4 | ArcadeDB's "Leiden" is Louvain plus a connectivity split | AlgoLeiden.java | checked in code | do not list ArcadeDB as a Leiden competitor | pending |
-| T5 | No competitor offers smooth partial residency | sections 2 and 5 | survey of 17 systems in code, absence claim | r1/r11: open ground | pending |
+| T5 | No product-class competitor offers smooth partial residency; research systems size a resident set from the budget but not by a cost model (r1-ooc § 2.2) | sections 2 and 5 | survey of 17 systems in code, absence claim | r1/r11: open ground | pending |
 | T12 | Deterministic parallel Leiden is no longer ours alone (clust-libreville-rs, in RAM); MAGE's Leiden is seeded from `random_device` | r3 card (code); leiden.cpp l. 65, 268 | r3 checked in code; MAGE checked in code (two files) | README/DESIGN claims: "identical across budgets and tiers, out of core" instead of "deterministic Leiden" | pending (r3) |
 
 ## 9. Open doubts and the frontier
