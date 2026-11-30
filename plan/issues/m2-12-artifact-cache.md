@@ -11,7 +11,7 @@ in their own issues, as listed below)
 - [ ] Store artifacts as sections of the `.eg` file. Decided: results on the whole graph live inside the graph file, and there is no hidden cache directory (`docs/api-sketch.md` § 2.8; DESIGN D7, ADR 0027); `compact` reclaims what removed results leave
 - [ ] Invalidation on engine upgrade by algorithm version numbers, not the whole engine version: the version is part of the key
 - [ ] A typed result section with its provenance record, specified in `docs/spec/eg-container.md` § 6 and checked by the independent Python reader (identity)
-- Moved to the callers (2026-11-26, when the store was built and no kernel existed yet): lookup-before-compute and `explain()` showing reuse to {{#m3-02-planner}}; `everygraph info` listing results and `everygraph compact`, and the `map` phases committed as cached results (`docs/ux-contract.md` § 5.1, C-2), to {{#m8-01-cli}}; "an identical PageRank call returns from cache in milliseconds" to {{#m3-04-pagerank}}
+- Moved to the callers when the store was built: lookup-before-compute and `explain()` showing reuse, now {{#f1-07-planner-v2}}; `everygraph info` listing results, `everygraph compact`, and the `map` phases committed as cached results (`docs/ux-contract.md` § 5.1, C-2), now {{#m8-12-cli-rest}}; the stored key and the run's facts of a cached result, now {{#f1-02-result-model}}
 
 **Acceptance**
 - A non-deterministic (`fast`) result is never served for a deterministic request

@@ -1,0 +1,28 @@
+---
+title: F0 close: no unused or duplicated code, the simplification pass, the F0 report
+milestone: F0 · Rework to the new design
+labels: type:infra, area:foundations, P0, risk:low, size:M
+---
+**Goal.** At the end of F0 the product crates hold no unused dependency, no unused public item and no duplicated helper. A simplification pass asks of each module whether it can be smaller. The report records what changed.
+
+**Context**
+- Unused dependency: `xxhash-rust` in `crates/everygraph-cli/Cargo.toml` l. 30–32 (audit D-04; r7 E8, `docs/research/review-2026-12/r7-trust/experiments/e8.md`).
+- Public functions that no product code calls, listed by the sweep of #327 and carried by {{#m2-31-cleanup-audit}}: `Dictionary::renumber`, `Dictionary::is_renumbered`, `Dictionary::range_search` (`ingest/src/ids/dict.rs`), `with_order`, `with_layout` (`ids/build.rs`), `ColumnType::edge_id` (`format/src/columns/mod.rs`), `into_source` (`container/read.rs`), `is_clean` (`columns/stats.rs`). Some may go with {{#f0-07-ingest-ids}}.
+- Three buffers allocated outside the memory accountant, marked `TODO(#200)`: the bounce buffer of `SegmentReader` (`core/src/segment.rs`) and the direct-I/O bounce buffers of `FileSource` and `BlockWriter` (`io/src/file.rs`, `io/src/sink.rs`).
+- REPORT § 6.13, "How cleanliness is kept": no unused dependency (`cargo machete`), no unused public item, no duplicated helper, no leftover branch or scratch; a simplification pass at the end of every milestone.
+
+**Design**
+- Run `cargo machete` and a check for public items with no caller outside tests (for example `cargo +nightly rustdoc` JSON with a small script, or `cargo-udeps`-style tooling that runs on stable). Remove each finding, or record the caller that needs it (a test alone is not a caller). Making `cargo machete` a CI job is {{#f2-08-supply-chain}}'s.
+- Route the three `TODO(#200)` buffers through the accountant, or record in one place why each is allowed.
+- Simplification pass: for each product module, one line in the report: can it be smaller, with fewer types or variants, without losing a needed feature? Each "yes" is fixed here if small, or becomes an issue.
+- A light dogfood pass: the commands of `README.md` and the stories of `docs/api-sketch.md` that run today give the same output as before F0, except the removed seconds ({{#f0-03-planner-time-model}}). F0 changes no result, so no official window is planned.
+- `docs/reports/F0.md` (CLAUDE.md § 10): each exit criterion of {{#f0-00-epic}} with its evidence; source and test lines per crate before and after F0; what was deleted, what was kept and why.
+
+**Acceptance criteria**
+- [ ] `cargo machete` reports nothing for product crates; its output in the pull request
+- [ ] The unused-public-item check reports nothing, or each item has a named caller
+- [ ] No `TODO(#200)` left
+- [ ] The simplification table, with an issue for each change not made here
+- [ ] `docs/reports/F0.md` merged
+
+**Depends on** {{#f0-01-sources}}, {{#f0-02-one-node-array}}, {{#f0-03-planner-time-model}}, {{#f0-04-engine-crate}}, {{#f0-05-frontier-primitive}}, {{#f0-06-block-cache}}, {{#f0-07-ingest-ids}}, {{#f0-08-leiden-variants}}, {{#f0-09-lab}}, {{#f0-10-tests}}
