@@ -11,7 +11,7 @@ labels: type:infra, area:bench, P1, risk:low, size:S
 - REPORT § 6.13: "frozen or deleted once production has the feature". Git keeps every deleted file, so a README that names the last commit with the code keeps every result reproducible.
 
 **Design.** For each directory, one of three outcomes, in a table in `lab/README.md`:
-- **kept**: it answers an open question (an open issue names it) or a spec uses it as a reference implementation that is not ours (`a-baselines`, `m3-12-reference-runs`);
+- **kept**: it answers an open question (an open issue names it) or a spec uses it as a reference implementation that is not ours (`a-baselines`, `m3-12-perf-tracking`);
 - **code deleted**: production has the feature and no spec needs the binary. `README.md` and `results/` stay; the README names the last commit with the code;
 - **spec moved**: a spec that measures a prototype where the product now exists measures the product, or is retired with a line in `bench/README.md`.
 
