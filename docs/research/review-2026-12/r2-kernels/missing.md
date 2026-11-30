@@ -55,7 +55,7 @@ answers the question on our machine.
 | Work | DOI | URLs tried | Part missing | Blocks |
 |---|---|---|---|---|
 | Kabir, Madduri, PKC (IPDPSW'17) | 10.1109/IPDPSW.2017.151 | OpenAlex (closed); Semantic Scholar (CLOSED); cse.psu.edu/~kxm85/ (no PDF; publications_bib 404); etda.libraries.psu.edu/catalog/15185hzk134 (Cloudflare 403); ResearchGate (request only) | full method and evaluation | nothing: secondary sources suffice |
-| Dasari, Ranjan, Zubair, ParK (BigData'14) | 10.1109/BigData.2014.7004366 | ResearchGate (request only); digitalcommons.odu.edu/cgi/viewcontent.cgi?article=1052&context=computerscience_etds (Cloudflare 403); IEEE Xplore (paywall) | full text | nothing |
+| **Closed 2026-11-30 (owner download; read in full).** Dasari, Ranjan, Zubair, ParK (BigData'14) | 10.1109/BigData.2014.7004366 | ResearchGate (request only); digitalcommons.odu.edu/cgi/viewcontent.cgi?article=1052&context=computerscience_etds (Cloudflare 403); IEEE Xplore (paywall) | full text | nothing |
 | Jia et al., FastCC (TACO'26) | 10.1145/3803020 | https://dl.acm.org/doi/pdf/10.1145/3803020 (403); arXiv (no hit) | everything beyond the abstract | whether the WCC frontier moved (medium priority: the only >10× claim over ConnectIt) |
 | Chen, Chung, Rebo (IPDPS'26) | 10.1109/IPDPS65963.2026.00088 | IEEE CSDL (paywall); yuang-chen.github.io; arXiv | baselines, machine | the PageRank frontier check (medium) |
 | Luo, Hu, Feng, Fast-SCC (SSRN 2026) | 10.2139/ssrn.6277055 | papers.ssrn.com (403) | evaluation setup | nothing |
@@ -63,7 +63,7 @@ answers the question on our machine.
 | A deterministic work–depth tradeoff for SCC (SPAA'25) | 10.1145/3694906.3743350 | https://dl.acm.org/doi/pdf/10.1145/3694906.3743350 | full text | nothing (theory) |
 | Montresor et al., TPDS journal version | 10.1109/TPDS.2012.124 | IEEE (paywall); arXiv 1103.5320 (6-page version read) | journal extensions | nothing |
 | Algorithm 1037, final ACM version | 10.1145/3577195 | https://dl.acm.org/doi/pdf/10.1145/3577195 (403); the 2022 preprint read | differences from the preprint, if any | nothing |
-| Meyer, Sanders, Δ-stepping (J. Algorithms 49(1), 2003) | 10.1016/S0196-6774(03)00076-2 | the Elsevier text link from Crossref (blocked by the local permission classifier); KIT author directory (only ESA'98 and Euro-Par'00 copies) | full analysis and experiments; the owner can fetch https://www.sciencedirect.com/science/article/pii/S0196677403000762 (open archive) | nothing |
+| **Closed 2026-11-30 (owner download; read in full).** Meyer, Sanders, Δ-stepping (J. Algorithms 49(1), 2003) | 10.1016/S0196-6774(03)00076-2 | the Elsevier text link from Crossref (blocked by the local permission classifier); KIT author directory (only ESA'98 and Euro-Par'00 copies) | full analysis and experiments; the owner can fetch https://www.sciencedirect.com/science/article/pii/S0196677403000762 (open archive) | nothing |
 | Vedadi Gargary, Fuad, Hyb-Stepping (FCPC'25) | 10.1145/3711708.3723447 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723447 | full text (a candidate that claims to beat ρ/Δ*) | the SSSP frontier check (low) |
 | Hu, Li, Du, Ji, Adaptive optimizations for parallel SSSP (FCPC'25) | 10.1145/3711708.3723450 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723450 | full text | the SSSP frontier check (low) |
 | Grimes et al., QPID (SPAA'26 BA) | 10.1145/3816782.3819208 | https://dl.acm.org/doi/pdf/10.1145/3816782.3819208 | full text | nothing |

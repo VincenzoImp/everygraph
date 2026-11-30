@@ -8,8 +8,8 @@ that the cards cite.
 
 ## 1. What was studied
 
-114 cards: 42 read in full, 63 partial (the sections named in each card), 3 from code, 2
-from the abstract only (marginal), 4 inaccessible (listed in `missing.md`). Five helpers
+114 cards: 45 read in full, 63 partial (the sections named in each card), 1 from code, 2
+from the abstract only (marginal), 3 inaccessible (listed in `missing.md`). Five helpers
 under the area lead's brief wrote 82 of them (numerics 20, testing 19, readers and crash
 consistency 17, benchmark statistics 18, energy and cost metrics 8); the lead wrote 29. The
 lead checked a sample of each helper's claims at the source, and every claim used in § 10
@@ -26,6 +26,12 @@ further but stay partial, for the reasons in § 10. r3-communities' round 2 (its
 § 2.5, from full reads of the two partitioning papers) corrected T4; § 2.2 and § 10 now
 carry the correction. Every other code fact in § 10 was re-checked on `origin/main`
 165e8b75.
+
+**Late papers (2026-11-30, branch `research/late-papers-b`).** The owner downloaded three
+closed works; each is now read in full: mang-2025-graph-cutting (was: code),
+lecuyer-2017-parallelrng (was: inaccessible), collange-2015-exblas (was: code). GSlicer's
+paper corrects one count and adds three points to m3-16 (§ 3.3); the other two confirm
+§ 2.1 and change nothing.
 
 Our side, as of `origin/main` 2c861d69. The earlier reviews' challenges were mostly built:
 pinned maths, an exact accumulator and a counter-based generator in `everygraph-core`
@@ -47,7 +53,7 @@ what is still missing, what is weaker than it looks, and what costs more than it
 | Global scalar (2m, Q, dangling mass, residual) | `ExactSum`, 68 × 32-bit digits, 3 digit updates per add | Neal's small superaccumulator (same class; < 2× ordered summation, serial); ReproBLAS binned K = 2–3 (≈ 6–9 FP ops per element, not exact); Neal's large accumulator (≈ 2× faster per add, 40 KiB each) | level per add; **the fixed cost is ours to cut** — one `ExactSum` per reduction block cost 4% on orkut (`pagerank.rs` l. 304–305, PR #339), now one per worker | neal-2015-superaccumulators, ahrens-2020-binned, demmel-2015-reproducible, collange-2015-exblas |
 | Schedule-dependent sums (atomics, buckets, aggregation) | fixed-point i64 (`weights.rs`) | reproducible float GROUP BY ≈ 2× (geomean 1.87–2.41), sorting to fix order 7×, integers 1× | **ahead of** float alternatives; the cheapest known | hallberg-2014-integer, muller-2018-aggregation, shun-2014-phaseconcurrent |
 | Fixed reduction tree over node ranges | reduction blocks, a function of the graph | ReproRed: fixed tree decoupled from the schedule, median slowdown 0.8% (0–12.7%) on up to 768 cores | level | stelz-2025-bitrepro |
-| Random draws | Philox4×32-10 keyed by (seed, purpose, entity, level, round, draw) | SplitMix: fewer operations per bit (estimate), but no key: streams can overlap | keep Philox | salmon-2011-philox, steele-2014-splitmix |
+| Random draws | Philox4×32-10 keyed by (seed, purpose, entity, level, round, draw) | SplitMix: fewer operations per bit (estimate), but no key: streams can overlap | keep Philox; per-use keys, never per thread, are what L'Ecuyer et al. recommend (full read) | salmon-2011-philox, steele-2014-splitmix, lecuyer-2017-parallelrng |
 | Transcendentals | pure-Rust `libm` at a pinned version; golden vectors on four targets | correct rounding (CORE-MATH): one right answer, also across libraries; slower; glibc's own CORE-MATH integration shipped a `sinh` bug | one pinned implementation suffices for ADR 0014; adopt correctly rounded functions one by one when they land in the pinned crate | arteaga-2014-bitrep, gladman-2026-libm, brisebarre-2025-correctrounding (inaccessible) |
 
 So the per-operation price of determinism is already at the floor the literature knows.
@@ -184,7 +190,7 @@ relations found 30 of 39 bugs" as support for graph union and partition. In Game
 come from fusing (25) or partitioning (5) the graph-matching *patterns of queries*; the
 data graph is never split (§ 5, checked at the source); 21 of the 39 are logic bugs
 (zhuang-2023-gamera, Table 6). Graph cutting's support comes from
-GSlicer alone (mang-2025-graph-cutting). Gamera's fusion plus TLP fit our views (m7-04);
+GSlicer alone (mang-2025-graph-cutting, read in full in the late-papers round). Gamera's fusion plus TLP fit our views (m7-04);
 its path-count relation is unsound as stated; do not adopt it.
 
 **Generation.** Tally the input distribution of every property test (QuickCheck's
@@ -217,10 +223,21 @@ our oracle has no reducer beyond proptest's shrinking. Forced-plan differential 
 switch for every planner decision.
 
 Evidence that shapes m3-16, from cards read here:
-- Graph cutting found 39 bugs (14 logic) in NetworkX, Kùzu and Neo4j, on graphs of at most
-  200 nodes, comparing with a tolerance of 1e-2 (mang-2025-graph-cutting, from the
-  artifact; the paper is closed). Ours can compare **exactly** wherever the semantics
-  allow — integers, dyadic weights, `ExactSum` totals — which is stronger.
+- Graph cutting found 39 bugs in NetworkX, Kùzu and Neo4j, 34 confirmed, of which **11
+  logic bugs** and 22 crashes (paper Tables 2–3; **corrected** from "14 logic", an earlier
+  count of the artifact's CSV that included unconfirmed and duplicate rows). Graphs of at
+  most 200 nodes, tolerance 1e-2 (artifact). Two reports were dropped by the developers as
+  "floating-point issues". Ours can compare **exactly** wherever the semantics allow —
+  integers, dyadic weights, `ExactSum` totals — which is stronger.
+- Three additions to m3-16 from the full read (mang-2025-graph-cutting, takeaways 3–5):
+  (a) the paper checks PageRank only by pairwise order; m3-16's value relation
+  `(n1/n)·PR_1(v)` is stronger but holds only without dangling nodes, so the generator
+  must enforce that and fall back to the order relation; (b) its best bug class is data
+  interference (results changed by unrelated data): draw G2 from a different generator
+  (other edge types, loops, weights) than G1; (c) relations mined by running the code were
+  wrong in 2 of 10 checked cases (τ = 20): a mined relation is a proposal, not a test.
+- Coverage did not predict GSlicer's Kùzu bugs: all were in lines the unit tests already
+  covered (paper § 5.3). Measure m3-16 by kills on seeded bugs, not by coverage.
 - TLP partitions on a predicate (rigger-2020-tlp: 175 bugs, 77 logic). Our views have an
   exact analogue: view(p) and view(¬p) partition the edges; additive results add.
 - NoREC compares the optimized system with itself made unable to optimize
@@ -459,7 +476,7 @@ energy is an optional, labelled column, never the headline and never across mach
 | Issue | State | Literature behind it (cards) | Proposed change |
 |---|---|---|---|
 | #54 m3-11 determinism CI | open (grid, probes, golden vectors done) | xie-2025-fprev, salmon-2011-philox, arteaga-2014-bitrep, hallberg-2014-integer, stelz-2025-bitrepro | add the hub order probe in the streamed regime at two budgets; keep R15e (full-hash native ↔ wasm32 and x86-64 ↔ aarch64) and R12 (FTZ/DAZ probe in Python); name kernel classes (§ 2.3) |
-| #192 m3-16 metamorphic oracle | open, not built | mang-2025-graph-cutting, rigger-2020-tlp, rigger-2020-norec, yan-2025-graphfuzz, sqlancer-2026, maciver-2020-hypothesis, zhuang-2023-gamera, segura-2016-survey, chen-2018-metamorphic, ba-2026-coverage, ba-2024-dqp | build exact relations first (§ 3.3); add the three certificate fixes (§ 3.1) to its scope or a sibling issue |
+| #192 m3-16 metamorphic oracle | open, not built | mang-2025-graph-cutting, rigger-2020-tlp, rigger-2020-norec, yan-2025-graphfuzz, sqlancer-2026, maciver-2020-hypothesis, zhuang-2023-gamera, segura-2016-survey, chen-2018-metamorphic, ba-2026-coverage, ba-2024-dqp | build exact relations first (§ 3.3); add the three certificate fixes (§ 3.1) and the PageRank, data-interference and mined-relation points of § 3.3 to its scope |
 | #53 m3-10 no-OOM | open (search, slopes, k-th failure done) | wen-2020-memlock, wei-2018-singularity, lemieux-2018-perffuzz, loscher-2017-targeted, ba-2024-cert | add the planner monotonicity oracle (§ 3.2); keep byte-count fitness (ding-2021-ossfuzz: timeouts/OOMs are the flakiest fuzz findings) |
 | #191 m2-30 fuzz CI | open (codec canaries, nightly corpus by hand) | ding-2021-ossfuzz, jung-2026-miri, klees-2018-fuzzing, wei-2018-singularity, dietz-2012-overflow, dutra-2023-formatfuzzer | `-timeout` and a work-counter hang oracle; release-build corpus replay; corpora under Miri nightly; share of valid inputs per night; OSS-Fuzz after 0.1 |
 | #190 m2-29 fault injection | open (spills, manifests, `persist`, sudo tmpfs left) | pillai-2014-alice, rebello-2020-fsync, zheng-2013-ssd, leblanc-2023-chipmunk, mohan-2018-crashmonkey, bornholt-2016-ferrite, gunawi-2008-eio | add lost-synced-write fates, all pairs of pending writes, continuing after a failed sync, and an ALICE-style multi-file model for `persist` and the manifests (§ 4.5) |
@@ -586,7 +603,7 @@ studies and tools, supply chain, energy on AMD, aggregation by performance profi
 
 **Not covered, or only partly.** The OpenAlex two-hop graphs were run by the coordinator
 and triaged in round 2 (search-log row 13); about 30 rows stay `pending` in queue.md, none
-expected to change a decision (the reasons are in each row). Full reads are 42 of 114
+expected to change a decision (the reasons are in each row). Full reads are 45 of 114
 cards; 63 are partial reads of the method and the result tables that the takeaways use.
 The coordinator's target for this review (15–25 full reads per area) is met; PROTOCOL.md's
 original 50 is not, and the coverage is stated here as the coordinator asked. Still

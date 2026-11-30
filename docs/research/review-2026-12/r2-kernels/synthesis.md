@@ -9,7 +9,9 @@ with several strategies, smooth use of the budget), `portfolio.md` (ranked algor
 
 ## 1. What is covered
 
-- **Cards: 103** (read depth: 61 full, 30 partial, 9 abstract, 2 secondary, 1 code; before the
+- **Cards: 103** (read depth: 62 full, 30 partial, 9 abstract, 1 secondary, 1 code; the
+  late-papers round of 2026-11-30 read ParK in full (was: secondary) and the journal
+  version of Δ-stepping; before the
   continuation round of 2026-11-30: 99 cards, 55 full); see `cards/` and
   the queue's `accepted` rows. Read depth is in each card; most full reads were done by
   reader agents and their decision-relevant numbers were re-checked by the area author
@@ -86,7 +88,7 @@ HyperBall (no catalog ships HyperLogLog HyperBall: `catalogs.md`); MST; generato
 | T6 | k-core: Liu's techniques change orkut by ≤ 10%; Toggle Tree (hierarchical bitmaps, about 1 bit per node per set) is about 2× faster than Liu's code end to end, but its code is not the same algorithm: it replaces sampled hub degrees with exact per-worker shares (no random numbers, no restart path) and has its own local search. The set structure alone gives 1.69× (VGC off in both). Liu's hash bags cost ≥ 120 B per node; Toggle Tree's k-core about 8.6 B per node. | liu-2025-kcore Table 3; jiang-2026-toggletree Tables 3–4 (re-checked: orkut 0.265 vs 0.435 s) and code k_core.h:19–167, index_set.h | full (paper and code) | m3-07, m3-22; P6 |
 | T7 | A streamed k-core with the same unique answer exists: the h-index iteration, 8 B per node, 62–63 passes on Twitter. | wen-2016-semicore; khaouid-2015-kcore-pc; montresor-2013-distkcore | full | m3-03 (#46); P8 |
 | T8 | WCC labels as the minimum id are canonical for any schedule, chunking or streaming order, and one streamed pass of union-find is valid. Corrected 2026-11-30: on symmetric lists, streamed WCC does **not** read twice; a cold sampled run reads the data part once (Friendster 10.33 GB of 10.32 GB) and the one-pass form is 8.7× slower in RAM, so sampling stays. It reads twice only on directed out-lists, where the finish cannot skip the giant component (not measured). | sutton-2018-afforest Theorem 1 and invariant; § 7 below (audit C17 resolution) | full; repository evidence | m3-05, m3-03 |
-| T9 | SSSP: Wasp gains little over GAP on social graphs near 16 threads; Δ choice is the fragile part (badly tuned Δ costs 2.7–4.9× under natural weights); a data-only default Δ = median(sampled w)/average degree exists. Benchmarks must include natural weights. | dantonio-2025-wasp; dantonio-2026-mind-the-gap Fig. 5; dantonio-2025-adamw | full | m3-06, m3-12, m8-11; P7 |
+| T9 | SSSP: Wasp gains little over GAP on social graphs near 16 threads; Δ choice is the fragile part (badly tuned Δ costs 2.7–4.9× under natural weights; no fixed Δ is good for every graph, Meyer–Sanders 2003 § 2.1); a data-only default Δ = median(sampled w)/average degree exists. Benchmarks must include natural weights. The light/heavy edge split has no measured gain in its source paper (its implementation omitted it, footnote 12): an untested P7 arm, not a known gain. | dantonio-2025-wasp; dantonio-2026-mind-the-gap Fig. 5; dantonio-2025-adamw; meyer-1998-delta-stepping (journal) | full | m3-06, m3-12, m8-11; P7 |
 | T10 | Cutting PageRank iterations deterministically at damping 0.85: only fixed-order Gauss–Seidel keeps the fixed point (about 2× fewer sweeps sequentially, measured at α = 0.99). A block form keeps almost none of it on social graphs in input order (0.35% of entries on Friendster at 65,536-node blocks) but nearly all on road graphs. | gleich-2010-innerouter Tables 6.2–6.3 (re-checked); `counts/gs-count.md` | partial (gleich-2010: §3, §5–6 and Tables 6.1–6.4, the parts that decide); count | defer; only with a locality order or for road graphs |
 | T11 | Determinism is cheap where it is structural (min-root 0; deterministic BFS 1.07–1.17×; write-min 1.2–2×) and expensive only as a generic runtime (2.4–4.2×). | blelloch-2012-internaldet; shun-2013-priorityupdate; nguyen-2014-detgalois | full except nguyen-2014-detgalois (partial: §1–2, §4–5) | the D14 ADR rationale |
 | T12 | The Galois "1.6× over GBBS, 1.9× over GAP" was on Optane memory mode at 96 threads, not DRAM. | gill-2020-optane Fig. 9 | partial (gill-2020: setup, §4–6.2 and Fig. 9, the parts that decide) | correct sota-kernels § 2 when cited |
@@ -165,8 +167,8 @@ core and needs the coordinator's approval first (brief).
 | P4 | Huge pages: THP always vs madvise on CSR and state arrays, orkut and twitter-sym BFS and PageRank. Prior: 4 KB pages cost ≥ 10% in 19/25 GAP cases, 1 GB pages gain ≥ 10% in 4/25 (beamer-2015-locality Fig. 8); the machine already runs THP `always`, so P4 only matters for hosts without it. | gill-2020-optane's TLB result on our machine | under an hour | no |
 | P5 | Same-machine references in the next official window: Parallel-KCore and Toggle Tree k-core, PASGAL and GBBS SCC, Wasp (int32/float32), ConnectIt and GAP on twitter-sym and Friendster. | the unknown rows of § 2 | builds of 4–5 C++ repos (minutes each, sequential), window about 2–3 h | yes |
 | P6 | Hierarchical-bitmap active set and frontier in a lab copy of `kcore.rs`, and as a separate arm exact per-worker hub counters instead of sampling (Toggle Tree's k_core.h); orkut and twitter-sym; target below Parallel-KCore's 0.455 s on orkut. | T6 | 1 agent day | no |
-| P7 | SSSP: Δ = median(sampled w)/average degree; natural weights (an OSM extract) vs uniform; leaf pruning and pull-before-push for degree ≤ 8; count rounds and relaxations (load-independent). | T9 | 1 agent day plus a dataset download | no |
-| P8 | Streamed k-core (SemiCore*): pass counts, Jacobi vs fixed blocks, orkut and twitter-sym; core numbers identical to peeling. | T7, m3-03 | 1 agent day; counts only | no |
+| P7 | SSSP: Δ = median(sampled w)/average degree; natural weights (an OSM extract) vs uniform; leaf pruning and pull-before-push for degree ≤ 8; as further arms, the light/heavy split with lists blocked by power-of-two weight class and Meyer–Sanders' Δ-doubling rule (J. Alg. 2003 § 7); count rounds and relaxations (load-independent). | T9 | 1 agent day plus a dataset download | no |
+| P8 | Streamed k-core (SemiCore*): pass counts, Jacobi vs fixed blocks, orkut and twitter-sym; core numbers identical to peeling. Side count: sub-levels of our peel, the partial passes a ParK-style streamed peel would need (dasari-2014-park). | T7, m3-03 | 1 agent day; counts only | no |
 
 Dropped by this review's counts: a deterministic block Gauss–Seidel PageRank on social
 graphs in input order (`counts/gs-count.md`).
@@ -247,8 +249,8 @@ What transfers:
 
 1. Gaps named by the earlier reviews: GPOP (now full + code), CoroGraph, the IPDPS'24
    bottleneck paper (abstract + slides; full text behind an anti-bot wall), Wasp (full),
-   SuiteSparse 1037 (repository preprint), PKC and ParK (secondary; full texts behind
-   walls), Gill (partial, decision part read), FAST-BCC (full), Liu batched (partial,
+   SuiteSparse 1037 (repository preprint), PKC (secondary; full text behind a wall),
+   ParK (full, owner download), Gill (partial, decision part read), FAST-BCC (full), Liu batched (partial,
    out of scope), PKT (secondary), Fearless Rust (full). Remaining: `missing.md`.
 2. Two search passes with different query families: done by six readers (frameworks,
    connectivity, SSSP, locality, convergence, gaps, triangles/centrality), each with a

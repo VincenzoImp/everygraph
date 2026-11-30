@@ -11,7 +11,7 @@ document (PROTOCOL.md, "Rules").
 |---|---|---|---|---|---|
 | tasks | what analysts do with graphs; task taxonomies | 14 | 10 | 2 | 2 |
 | tools | evaluated exploration tools; workflow steps | 14 | 13 | 1 | 0 |
-| misreading | what people infer from node-link, region and map displays; trust | 19 | 16 | 1 | 2 |
+| misreading | what people infer from node-link, region and map displays; trust | 19 | 18 | 1 | 0 |
 | nonvisual | non-visual access to charts, networks and maps | 13 | 12 | 0 | 1 |
 | a11y | accessibility audits; low vision, colour vision, cognition, CLI | 14 | 9 | 2 | 3 |
 | provenance | history, annotation, sharing, notebook reproducibility | 17 | 16 | 1 | 0 |
@@ -20,7 +20,12 @@ document (PROTOCOL.md, "Rules").
 | evalmethods | evaluation with people; statistics; heuristics; KLM | 16 | 11 | 1 | 4 |
 | agentusers | LLM agents as test users and evaluators | 16 | 6 | 10 | 0 |
 | other | latency, progress, error messages, gap sources | 4 | 2 | 0 | 2 |
-| **total** | | **166** | **111** | **40** | **15** |
+| **total** | | **166** | **113** | **40** | **13** |
+
+Late papers (2026-11-30, branch `research/late-papers-b`): purchase-1997-aesthetic and
+blythe-1996-layout were read in full from the owner's downloads; both confirm existing rows
+of § 3 and change no takeaway. The CMV survey (Roberts 2007) was read in full under
+r4-maps, which owns coordinated views.
 
 The exact list is `queue.md` (accepted rows) and `references.bib`. Counts are taken from the cards' `read:` field. "Partial" means the main text was read and
 some sections or appendices were not; each card names them.
@@ -121,7 +126,7 @@ These findings feed m5-12 (owned by r4-maps) and the approved visual rules.
 | Near means related, by default | montello-2003-firstlaw §2.2–3.2 | distance–similarity r = .43 to .70 untrained; grouping overrides distance (6.4–6.7 inside a cluster) | **M3.** m5-12's caption must say what distance means in the bubble layout (D17 measures layout-to-hop-distance agreement of 0.03 on lj). |
 | With links drawn, readers follow link length and width | fabrikant-2004-network Tables 1–3 | path length r = .49; straight-line .14; width overrides (r = .05) | **M4.** The "strongest links" ribbons drive the reading; set their width by coupling, not raw count (on lj raw-count ribbons mostly touch the largest region; DECISIONS "Connections with nothing selected"). |
 | Structure strength is hard to see | soni-2018-perception Table 2; alnaami-2024-saliency Fig. 8; venturini-2021-networks | clustering differences of about 0.25–0.38 needed to be told apart; cluster counting 67–80% median accuracy | **M5.** Show a weak level as weak on the map itself (outline style or caption at that level), not only in "About this map". |
-| Position changes judged centrality, mostly for weakly connected nodes | mcgrath-1997-spatial Tables 5, 10, A.1 | 40.9% judged C less prominent than E in one arrangement, against the truth | keep exact rankings beside the map (already the design). |
+| Position changes judged centrality, mostly for weakly connected nodes | mcgrath-1997-spatial Tables 5, 10, A.1; blythe-1996-layout (full; mean rank order held, values moved) | 40.9% judged C less prominent than E in one arrangement, against the truth | keep exact rankings beside the map (already the design). |
 | Recall and trust gains of map styles are fragile | saket-2015-recall (+13.6 points, n = 40) vs borner-2018-metaphors (null, p = 0.49); jianu-2014-groups (labels, not style, drove memory) | — | Do not claim "maps are easier to remember". |
 | Beauty raises trust regardless of correctness | mayr-2019-trust, elhamdadi-2022-trust, pandey-2023-trust | — | **M6.** Aim for calibrated trust; if trust is ever measured, measure behaviour (belief change), not a Likert scale. |
 | Layout and partition can be artefacts of seeds and ids | mcnutt-2020-mirages, wattenberg-2016-tsne | — | **M7.** A metamorphic lab check: permute node ids and change the Leiden seed; report how many regions and pairs keep their meaning. Overlaps r3/r4; filed as their experiment. |
