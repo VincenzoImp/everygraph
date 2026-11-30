@@ -8,7 +8,7 @@ Companion files: [plan-diff.md](plan-diff.md) (the fate of every open issue, new
 
 **The owner's principles, applied throughout.**
 - Every graph and every machine: no default rests on a few graphs or on this host.
-- The planner uses only three inputs: counts that depend on the graph and the operation, a measured machine profile, and the user's budget.
+- The planner uses only three inputs: counts that depend on the graph and the operation, rates measured during the run, and the user's budget.
 - The budget is used smoothly.
 - Modular and simple; many algorithms on one infrastructure.
 - Names, viewer and dashboard may change.
@@ -24,11 +24,11 @@ Companion files: [plan-diff.md](plan-diff.md) (the fate of every open issue, new
    - Out of sample it is off by up to 7.8× (PageRank, Friendster; r11 E3).
    - It counts passes wrongly for two kernels.
    - It hides a measured 1.20× step at the streamed → in-memory switch (r11 E4b).
-   - Fix: exact feasibility in bytes, then a choice by counted work weighted by a measured machine profile. No plan is chosen or promised by seconds until a fitted model passes out-of-sample validation (§ 6.8).
+   - Fix, as production systems do it: exact memory in bytes (Neo4j GDS), a safe default budget (DuckDB), and adaptation from rates measured during the run (Spark AQE). No machine constants, no probe, no seconds (§ 6.8).
 2. **The streamed gap is the read mode, not streaming.**
    - Direct reads bring Friendster PageRank under 2 GiB from 1.40× to 1.07–1.11× of in RAM (r1 P1, P2, E4; exploratory).
    - A drive-bound kernel re-reads every byte each run: components stay at 3.40× with direct reads and fall to 1.44× fully resident (r11 E2).
-   - So the read mode and the resident share are chosen per kernel from f* = max(0, 1 − C·B/S). The planner computes f* from counts and the profile.
+   - So the read mode and the resident share are chosen per kernel from f* = max(0, 1 − C·B/S). The executor computes f* from counts and the rates measured in the first pass.
 3. **Scale stops at 2^27 nodes, and a default call fails far below that.**
    - Every operation is refused above 134,217,728 nodes (audit C1).
    - Default `pagerank()` fails at 8.4 M nodes on a multigraph after a plan said "fits" (D-01).
@@ -127,7 +127,7 @@ From `audit/` at `3ca779a7`, re-checked where a row carries a defect or a reopen
 | D-12, D-21 | ADR 0014 stale and self-contradictory; ADR 0029 "accepted" against its failed premise | low / medium | amend both |
 | D-13, D-24 | Stale text in crate docs, issues, M0 report, README | low | first sweep after approval |
 | D-14 | CLI threads = hardware threads; the approved default is physical cores | low | CLI through the planner |
-| D-15 | Cost constants marked "not for publication" | low | replaced by the profile |
+| D-15 | Cost constants marked "not for publication" | low | deleted with the time model (§ 6.8) |
 | D-16, D-17 | CLI refuses `pagerank`/`kcore` on directed files and on graphs with a weight column, with false reasons | medium | CLI through the planner and the registry |
 | D-18 | Leiden fast-mode block order not reserved (0.25 B/node) | low | reserve it |
 | D-19 | A crafted file makes `neighbors` abort on a 16 GiB `resize` | medium (untrusted files) | bound it by the record length |
@@ -322,7 +322,7 @@ All exploratory, on this host. Generality: **M** = a mechanism or count that hol
 | r7 E5 | Is the regression gate sound? | 47% false alarms; paired rounds 0–2% per case | replace with paired rounds | M (cause); S (rate) |
 | r7 E8 | Unused dependencies? | one in product code (`xxhash-rust`, CLI) | remove; `cargo machete` in CI | M |
 | r7 E10 | Do release builds differ on the fuzz corpora? | no: 4,253 inputs × 3 builds | keep the written fix | M (these corpora) |
-| r11 runner probe | Do bits, peaks, estimates and read modes hold on other machines? | free GitHub runners: ubuntu x86-64 (AMD, Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows, plus this host; PageRank and WCC on web-google and roadNet-CA. One hash per case on all five machines, every regime, 1 and default threads. Peaks under the estimate everywhere and equal across platforms to 0.1 MB. Time estimates fail on every runner: the storage kind is guessed from the device name (same runner label: NVMe in one run, HDD in the next, 0.41 GB/s measured in both), so one estimate moved 23×; in-memory estimates 4–22× low (no fixed cost per call). Direct reads change nothing on a throughput-capped disk; Windows direct reads drop cached pages; macOS `F_NOCACHE` still serves cached pages | measure the cold read rate in the profile, never guess a storage kind; add a fixed cost per call; storage probe on macOS and Windows; "unknown" never written as 0 | M (bits, peaks); S (two small graphs; no run waited on the drive) |
+| r11 runner probe | Do bits, peaks, estimates and read modes hold on other machines? | free GitHub runners: ubuntu x86-64 (AMD, Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows, plus this host; PageRank and WCC on web-google and roadNet-CA. One hash per case on all five machines, every regime, 1 and default threads. Peaks under the estimate everywhere and equal across platforms to 0.1 MB. Time estimates fail on every runner: the storage kind is guessed from the device name (same runner label: NVMe in one run, HDD in the next, 0.41 GB/s measured in both), so one estimate moved 23×; in-memory estimates 4–22× low (no fixed cost per call). Direct reads change nothing on a throughput-capped disk; Windows direct reads drop cached pages; macOS `F_NOCACHE` still serves cached pages | measure the read rate during the run, never guess a storage kind; add a fixed cost per call; storage probe on macOS and Windows; "unknown" never written as 0 | M (bits, peaks); S (two small graphs; no run waited on the drive) |
 | audit C1, C2 | Do the hard limits fire? | yes: 134,217,730-node path refused; D-01 at 8.4 M nodes | D-01, D-03 | M |
 
 Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 X1–X8; r5 E2–E8; r6 E-r6-2 to E-r6-8; r7 E1, E2, E6, E7, E9; r8 E2–E7; r9 E1–E3; r10 people studies; r11 E1, E5, E6; all of r12.
@@ -349,16 +349,16 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
                  params, result schema, capability sheet, counted work, run)
                            │
    request + budget ──► PLANNER ◄── GRAPH STATISTICS (written in the .eg at build)
-                        1. feasibility: exact bytes per holder   ◄── MACHINE PROFILE
-                        2. choice: counted work × profile rates       (probe, cache,
-                        3. robust pick among near-best; pessimistic    invalidation)
-                           rates; budget split across holders
+   (default budget:      1. feasibility: exact bytes per holder
+    a safe share of      2. in memory if it fits; else streamed
+    available memory)    3. later passes: residency and read mode
+                            from rates MEASURED in the first pass
                            │  plan (printable; explain)
                            ▼
                         EXECUTOR ── reserves in ──► MEMORY LEDGER (exact; per holder;
                         runs passes; measures            reclaimable kinds)
                         rates; guarded adaptation
-                        at pass boundaries ──► provenance, profile feedback
+                        at pass boundaries ──► provenance, measured rates
                            │
               PRIMITIVES: per-node array (placement) · frontier · edge-balanced
                           splits · deterministic group-by · intersection
@@ -436,38 +436,31 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
   - Which records stay resident for frontier kernels (r1 T11).
   - Direct I/O on macOS, on Windows, and on file systems that refuse it (G1).
 
-### 6.7 The machine profile
+### 6.7 Measuring the machine: during the run, not before
 
-- **Today.** `planner::Machine` holds cores, threads, memory and a storage kind. The rates are constants from orkut on this host (`cost.rs:44-107`). `NVME_BYTES_PER_SECOND` stands for three quantities.
-- **Change.** A probe of a few seconds measures:
-  - on the graph file's device and file system: sequential rate per read mode, random 4 KiB rate at a few queue depths, direct-I/O support and alignment;
-  - CPU per buffered byte (k) and per copy;
-  - a latency curve by working-set size (L2/L3/DRAM), the L3 size, bandwidth, page size, huge pages;
-  - cores, SMT gain on a memory-bound loop, NUMA nodes, cgroup limits.
-
-  **Cache:** the profile is kept in the user cache directory, keyed by a fingerprint: CPU, core count, memory, kernel, and the device and file system of each file.
-
-  **Invalidation** happens three ways: the fingerprint changes; the executor measures rates outside the spread (then the next run re-probes); or the user runs `everygraph doctor --probe`. `explain` prints the profile's id and age.
-- **Why.** Rule (b). E3. Rough extrapolation from measured rates suffices for mode switches (Kohn 2018).
-- **Open.** Probe duration on a laptop, and its stability. The profile changes plans, never bits.
+- **Today.** `planner::Machine` holds cores, threads, memory and a storage kind. The rates are constants from orkut on this host (`cost.rs:44-107`). The storage kind is guessed from the device name: on one GitHub runner label it was NVMe in one run and HDD in the next, with 0.41 GB/s measured in both, and one estimate moved 23× (runner probe). macOS and Windows have no storage probe.
+- **Change.** No probe before the run, no stored profile, no machine constants.
+  - The executor measures what it needs while it works: the read rate and the compute per byte of the first streamed pass, and the fixed cost of a call.
+  - Only decisions that a later pass can use depend on these rates (§ 6.8, step 3). A one-pass operation needs none.
+  - `explain` reports the measured rates after a run.
+- **Why.**
+  - Production systems do not profile the hardware. DuckDB sets a memory limit and lets operators spill; Spark's adaptive execution re-plans at stage boundaries from runtime statistics. PostgreSQL's hand-set cost constants (`random_page_cost`) are the known anti-example.
+  - Our own evidence: E3 (constants off 4–7.8× out of sample), the runner probe (a guessed storage kind).
+  - A measured rate is right on any machine by construction: an old laptop, a slow disk, a cloud VM, a server.
+- **Later, only with a measured need:** a cached profile, if the matrix shows that a first-pass decision loses too much on short runs.
 
 ### 6.8 The planner
 
-- **Today.** Thresholds decide once. Estimates never compare two plans (`planner/mod.rs:392-451`).
-- **Change.**
-  1. **Feasibility, exact and machine-independent.** Holders declare bytes from the registry formulas and the statistics. If none fits, refuse with the smallest budget that fits.
-  2. **Choice by counted work × profile.** A grid over regime, read mode, resident bytes, tier, threads and placement. The cost is closed-form: counted bytes and entries per pass × the profile's rates, plus a state-against-cache term once validated. The search takes microseconds.
-  3. **Robust pick.** Among plans within a set factor of the best, take the least rate-sensitive (Wolf 2018). Use rates at a pessimistic percentile (Babcock–Chaudhuri 2005). Cost arms stay piecewise linear, so validity ranges and steps are exact.
-  4. **Budget split.**
-     - Required holders first.
-     - Then the rest by saving per GiB·second, with an exact grid or a small LP across phases (Nag–DeWitt; r11 T4).
-     - No memory where a holder's curve is flat.
-     - Stop when the saving is small.
-     - Computed from the budget and the counts, never from live free memory.
-  5. **Guarded adaptation** at pass boundaries, for physical choices only: grow residency, build the raw tier, switch a refaulting mapped run to direct streams. A switch happens only outside the validity range, at most 3 times a run, and goes into provenance (#295).
-  6. **Explain.** Holders and bytes, read mode, resident share, counted bytes and passes, the profile, the runner-up, the validity range and the next step. **Seconds** appear only as a range, and only after § 8.2's acceptance.
-  7. **Expert overrides:** off by default, shown by `explain`. Added only for a measured case where the default is wrong.
-- **Open.** Whether a state-against-L3 term holds across families (G4). The near-best factor and percentile (proposed 1.2×, 80th) are tuned on the calibration subset.
+- **Today.** Thresholds decide once. Estimates never compare two plans (`planner/mod.rs:392-451`). About 2,100 lines, much of it a time model that the review found wrong.
+- **Change: three steps, in the order production systems use.**
+  1. **Feasibility, exact and machine-independent** (as Neo4j GDS estimates memory per algorithm). Holders declare bytes from the registry formulas and the statistics. If none fits, refuse with the smallest budget that fits.
+  2. **The obvious choice.** In memory if it fits the budget; else streamed. The read mode is direct where the platform supports it (P1, E4) and buffered elsewhere (macOS, Windows, refusing file systems; runner probe).
+  3. **Adaptation at pass boundaries** (as Spark AQE). After the first streamed pass, the measured rates give f* = max(0, 1 − C·B/S). If f* > 0 and budget is left, later passes keep the most re-read data resident (E2). A switch happens only at a pass boundary, never changes bits (D14), and goes into provenance (#295).
+- **Default budget:** a safe share of the memory available to the process (the cgroup limit, or RAM), as DuckDB's default memory limit does. The user may set it; nothing else is required.
+- **Explain:** holders and bytes, the regime, the read mode, the resident share, counted bytes and passes, and after a run the measured rates. No predicted seconds.
+- **Expert overrides:** off by default, shown by `explain`, added only for a measured case where the default is wrong.
+- **Deleted:** the time model and its constants, the storage-kind guess.
+- **Kept as research, only with measured benefit:** a cost model across many plans, a budget split by LP across holders (r11 T4), a robust pick among near-best plans (Wolf 2018). They enter only if the matrix shows that the three steps above lose time against the best measured plan.
 
 ### 6.9 The memory ledger and the executor
 
@@ -476,7 +469,7 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
   - A reclaimable `MemoryKind` and a `shrink_to` hook.
   - Reserve at the start of a pass; allocate freely inside it.
   - On refusal, reclaimable holders shrink first, in an order set by the phase's re-read and write costs. Never evict clean data the phase re-reads.
-  - The executor measures every pass and feeds the profile and the provenance.
+  - The executor measures every pass and records the rates in the provenance and in `explain`.
   - Allocator policy and cgroup monitor (#167, #296).
 - **Why.** Velox: reclaim changes time, not bits. The promise covers the process (DECISIONS, 2026-11-25).
 - **Open.** The eviction rule rests on one relational paper.
@@ -512,6 +505,42 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
 - Leiden's schedule (Batch C).
 - The lane rule (r8 E2) against r2's lane bits: freeze neither layout first.
 - Build the flat index on the new array type (it meets 1 GiB at 67 M nodes at 16 B/node).
+
+### 6.12 Scale: the path to 10^11 edges on a workstation
+
+The owner's target: graphs of billions of nodes and hundreds of billions of edges on one workstation with 64–128 GB of RAM and 1–2 TB of disk. Today the product stops at 2^27 nodes; the largest real graph run is Friendster (65.6 M nodes, 1.8 G edges). The path, each step an issue:
+
+| Step | Limit it removes | Status |
+|---|---|---|
+| segment lift (§ 6.5) | 2^27 nodes | measured (r8 E1, 2^29 nodes) |
+| u32 node ids inside | 2^32 nodes (4.29 G) | today's design |
+| u64 ids (m9-07) | beyond 2^32 nodes | planned |
+| node state on disk (spill or 2-D blocks, r8 E3 decides) | node state larger than RAM: about 8 G nodes at 16 B/node in 128 GB (arithmetic) | open |
+| ingest with an external sort, bounded memory, parallel decompression | building a `.eg` of 10^11 edges | not measured above Friendster |
+
+- **Disk** (arithmetic): our codec takes about 16 bits per arc on twitter-2010 (3.0 GB for 1.47 G arcs). 10^11 edges then need about 200 GB; 6·10^11 about 1.2 TB. Web graphs in crawl order compress much better; Batch C measures sk-2005.
+- **RAM** (arithmetic): semi-external PageRank keeps about 12–16 B per node. Hyperlink 2012 (3.56 G nodes, 128 G arcs) then needs about 43–57 GB: it fits 64–128 GB. GBBS ran it in 1 TB of RAM.
+- **Time** (extrapolation): a pass reads the whole file. 200 GB at 3–7 GB/s is 30–70 s per pass; PageRank with 20 passes takes 10–25 minutes.
+- **Hardest at this scale:** random-access kernels (BFS, Leiden) out of core; ingest; the map builder.
+
+### 6.13 Simplification: existing code against the new design
+
+Source lines per crate today (with in-file tests): ingest 17.7 k, format 11.0 k, kernels 12.5 k (edge map 6.2 k, planner 2.1 k, `run.rs` 1.0 k), core 7.6 k, community 6.9 k, CLI 5.1 k, io 3.9 k, map 3.1 k, py 2.6 k, query 2.5 k. Tools (bench 13.2 k, oracle 7.6 k) may stay rough. No line limits: each item below is judged by whether the code serves a needed feature in the simplest form.
+
+| Item | Today | Target |
+|---|---|---|
+| Sources | six `Source` implementations | compressed (with read modes), raw, view; sealed |
+| Per-node arrays | five types | one (§ 6.5) |
+| Frontier loop | written four times | one primitive |
+| Operation wiring | 8 files per operation | one registry entry (§ 6.3) |
+| Planner | time model and constants | deleted (§ 6.8) |
+| `BlockCache` | 800 lines, not wired | wire it where E2 shows a gain, else delete |
+| Ingest ids | dictionary, minimal perfect hash, scratch files (about 5 k lines) | compare with a sort-based mapping, as production loaders use; keep the simpler one that meets the scale path |
+| Leiden variants | async, deterministic, fast, out-of-core options | one schedule per use, after r3 E1 |
+| `lab/` | prototypes beside production | frozen or deleted once production has the feature |
+| Tests | many hand-written cases | oracle, metamorphic and property tests; mutation audit removes tests that check nothing |
+
+**How cleanliness is kept.** The coordinator owns it. After every agent's pull request: no unused dependency (`cargo machete`), no unused public item, no duplicated helper, no leftover branch or scratch. The drift sweep runs every few hours; a simplification pass runs at the end of every milestone and asks of each module whether it can be smaller, with fewer types or variants, without losing a needed feature.
 
 ---
 
@@ -549,32 +578,31 @@ The 100–200-line tail was often never paid: SSSP, eigenvector, multi-BFS, Leid
 | Machine shapes | § 8.3 |
 
 - Name the calibration subset before the run; validate on the rest (E3's lesson).
-- A fixed constant (segment, block, window, grain) is accepted only where the result is flat across the matrix. Otherwise it comes from the profile.
+- A fixed constant (segment, block, window, grain) is accepted only where the result is flat across the matrix. Otherwise it comes from counts or from rates measured during the run.
 
-### 8.2 Planner acceptance
+### 8.2 What the matrix checks
 
-These thresholds are proposals. The first pass may move them; record any move.
+There are no numeric targets. The matrix checks two guarantees and records comparisons.
 
-- **Regret:** measured time of the chosen plan ÷ the best measured time among the planner's options. At most 1.15× in 95% of cells and 1.5× in all. Report regret, not the error of seconds.
-- **No OOM** in any cell. Every refusal names a smallest budget, and that budget then runs.
-- **No cliff:** between measured budgets 1/32 of the in-memory need apart, at most 1.10×. At a named switch, at most its modelled step plus 5%. Today E4b measured 1.20×.
-- **Monotone estimates;** a view never needs more than its parent.
-- **Same bits** in every cell for deterministic operations.
-- **Seconds in `explain`** only after the fitted model meets a set out-of-sample bound.
+- **Guarantees, in every cell:**
+  - no OOM: every refusal names a smallest budget, and that budget then runs;
+  - the same bits for deterministic operations, on every machine, budget and thread count;
+  - estimates of memory monotone in the budget; a view never needs more than its parent.
+- **Recorded, in every cell:** the chosen plan's time against the best measured alternative (regret), steps across budgets, and the gap to the best known implementation like for like. A large regret or a step is a finding with an issue, not a failed bar.
 
 ### 8.3 Where each machine shape comes from
 
 | Shape | Source | Who |
 |---|---|---|
 | Laptop-like, 2–8 threads, 4–16 GiB | this host restricted: thread count, `CPUQuota`, `MemoryMax` | coordinator, any time |
-| Slow drive | a lab rate limiter in the read path (the io controller is not delegated here), plus the profile model | coordinator; a real SATA SSD or HDD needs the owner (§ 10) |
+| Slow drive | a lab rate limiter in the read path (the io controller is not delegated here), | coordinator; a real SATA SSD or HDD needs the owner (§ 10) |
 | Second x86-64 machine | free GitHub-hosted Linux runners (about 4 vCPU, 16 GB, network disk; check the specs at use) | CI, scheduled, within the free quota |
 | arm64 and macOS (16 KiB pages) | free macOS arm64 runners (about 3 vCPU, 7 GB); Linux arm64 runners where free for public repositories | CI |
 | Windows | free Windows runners (about 4 vCPU, 16 GB) | CI |
 | The owner's laptop | a probe-and-run script | owner |
 | Many cores, NUMA, several drives | rented servers | only with the owner's payment |
 
-On runners, use counts, peaks, bits, refusals, in-job regret ratios and the profile's own figures. Do not use absolute times.
+On runners, use counts, peaks, bits, refusals, in-job regret ratios and the rates each run measured. Do not use absolute times.
 
 ---
 
@@ -584,12 +612,13 @@ The owner's 0.1 stands: a file becomes a graph; kernels and community detection 
 
 ### 9.1 v0.1
 
-Each milestone ends with the dogfood pass, cleanup, the official window and the report.
+Every piece of work is an issue in `plan/issues/`, ordered by milestone, priority and dependencies, and published to the board. Agents work on issues in parallel where their files do not overlap. Each milestone ends with the dogfood pass, a cleanup and simplification pass (§ 6.13), the official window and the report.
 
+0. **F0 · Rework to the new design.** Existing code gets no exemption: it meets the target architecture before new features are built on it. One issue per item of § 6.13, each reworking, merging or deleting code, with the tests moved to the oracle and property style. F0 and F1 overlap where files do not.
 1. **F1 · Foundations.**
    - engine crate and registry; result model; per-node array type with the segment lift;
-   - sealed Source with read modes; stats section; machine profile;
-   - planner v2 (no seconds); CLI through the planner;
+   - sealed Source with read modes; stats section;
+   - planner v2 (§ 6.8: exact memory, obvious choice, adaptation from measured rates); CLI through the planner;
    - defects D-01 to D-25;
    - `.eg` text decisions (R1, R3, R4, R8, u64 outside) and its freeze;
    - the matrix harness.
@@ -605,17 +634,13 @@ Each milestone ends with the dogfood pass, cleanup, the official window and the 
 4. **F4 · The map.** The `.egmap` freeze, selection-model spec, layout, tile builder (Hilbert sort, no edge passes), viewer core and experience, edges, honest-map captions, static and summary export, accessibility.
 5. **F5 · Packages and launch.** Python 0.1 core, two abi3 wheels per platform, Arrow interop, CLI `map`/`open`, docs, benchmark report, showcase 1, release.
 
-**Exit criteria of 0.1:**
-- every default passes § 8.2 on the validation subset, on this host restricted and on the GitHub runners;
-- Friendster ingest under 8 GiB measured on the product; target set from the first official run (ADR 0026);
-- Friendster PageRank under 2 GiB within 1.15× of in RAM, official (today 1.07–1.11×, exploratory);
-- components and BFS under 2 GiB at their measured f*, with regret ≤ 1.15×;
-- Friendster communities under 16 GiB: no OOM, deterministic, within 1% of the better of NetworKit PLM and GVE-Leiden on this host; the fast mode's gap stated;
-- a graph of more than 2^27 nodes runs every 0.1 operation;
-- the map of a 10^9-edge graph built under 16 GiB and opened from a static URL, first view < 250 KB;
-- identical results, layout and map at 1, 4 and 16 threads and at two budgets;
-- `pip install` on Linux, macOS and Windows; CLI and Python list the same operations from one registry;
-- the certificates catch r7 E3's wrong outputs; the paired-round gate runs on benchmark changes.
+**Exit criteria of 0.1.** No numeric targets. 0.1 ships when:
+- the guarantees of § 8.2 hold in every cell of the validation subset, on this host restricted and on the GitHub runners (Linux, macOS, Windows);
+- the owner's 0.1 works end to end: a file becomes a graph; every 0.1 operation runs inside a budget, also on a graph of more than 2^27 nodes; communities run on Friendster under a budget smaller than in RAM; the map of a 10^9-edge graph is built under a budget and opens from a static URL;
+- `pip install` works on Linux, macOS and Windows; CLI and Python list the same operations from one registry;
+- the certificates catch r7 E3's wrong outputs; the paired-round gate runs on benchmark changes;
+- every kernel has an official like-for-like comparison with the best known implementation, and every gap is recorded with its cause and an issue;
+- F0 is closed and the last simplification pass found no unused or duplicated code.
 
 **Cut from 0.1:**
 - moved to 0.2: shortest paths, live mode, overlays and time slider, the widget (0.1 opens the map in the browser from Python), temporal windows, DuckDB/SQL, the subgraph bridge, showcases 2–3;
