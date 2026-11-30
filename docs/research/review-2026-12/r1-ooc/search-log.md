@@ -55,3 +55,24 @@ Not done in checkpoints 1 and 2. Planned query families (different from pass 1):
 "cost model I/O mode graph", "page cache overhead direct I/O"), by venue sweep (FAST, ATC,
 EuroSys, SIGMOD, VLDB, ICDE, SC, PPoPP, TPDS, TOS, 2023–2026), and forward snowball of
 FlashGraph, GraphMP, Blaze, CAVE, ACGraph and DuckDB's two papers through Semantic Scholar.
+
+## Checkpoint 3 reading (2026-11-30)
+
+| Tool | What | Result |
+|---|---|---|
+| `papers/owner-downloads/` | checked at the start (only `LINKS.*`) and after the coordinator's message (26 PDFs) | 7 for this area copied to `papers/r1-ooc/` and read in full: Gem, survey, Grafu, ChunkGraph TOS, KedaGraph, TurboGraph++, Scaling down |
+| `papers/found/` and `found.tsv` | Chou–DeWitt 1986, Pang'93 (PPHJ) | image-only scans; `tesseract` is not installed, so no OCR (missing.md). `pdftoppm` exists |
+| curl, USENIX | `atc20-papagiannis.pdf` (FastMap) | obtained |
+| curl, CIDR | `cidrdb.org/cidr2015/Papers/CIDR15_Paper20.pdf` | obtained (the case against specialized engines) |
+| WebSearch | Pearce SC'10 PDF; Papon thesis; TurboGraph KDD'13; Aquila | Pearce: LLNL HavoqGT page links `parasol.tamu.edu` (host down) → Wayback copy obtained; Papon: ICDE'24 PhD-symposium paper on the author's page; TurboGraph: no open copy (missing.md); Aquila: ACM 403, read as Chapter 5 of the author's PhD thesis (`tpapagian.github.io`) |
+| Semantic Scholar API | records for Pearce, TurboGraph++, NXgraph, COST, Aquila, Papon | 6 records; the rest HTTP 429 (records marked pending, data from the papers) |
+| Crossref API | G-Store, Pearce DOIs | `10.1109/sc.2016.70`, `10.1109/sc.2010.34` |
+| `pdftotext` (with `-layout` for tables) | the 22 works read in full this round (list in synthesis § 11) | cards created or upgraded to `read: full` |
+
+## Pass 2 (second query family)
+
+Run as a citation-and-survey pass instead of the keyword sweep planned in checkpoint 2: the
+CSUR survey's taxonomy (Fig. 1, Tables 1–6) and the reference lists of the works read this
+round. New candidates and their decisions are in queue.md ("Checkpoint 3: new candidates").
+The keyword sweep by venue (FAST, ATC, EuroSys, SIGMOD, VLDB, ICDE, SC, 2023–2026) was not
+run; the survey covers those venues up to 2025.

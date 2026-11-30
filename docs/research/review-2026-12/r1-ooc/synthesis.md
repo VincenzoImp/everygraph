@@ -1,9 +1,13 @@
-# r1-ooc: synthesis (checkpoint 2)
+# r1-ooc: synthesis (checkpoint 3)
 
 Area: out of core, memory, I/O, adaptive execution. Review of 2026-12. Checkpoint 1 was
 written on 2026-11-30 from `main` at 2c861d69. Checkpoint 2 adds the exploratory
 experiments P1 and P3 ([experiments/p1-p3.md](experiments/p1-p3.md), `main` at
 f95d5749), the triage of the citation graph, and full reads (§ 11 lists them).
+Checkpoint 3 adds 22 full reads (27 in the area), among them the seven PDFs the owner
+downloaded (Gem, Grafu, ChunkGraph TOS, KedaGraph, the CSUR survey, TurboGraph++, "Scaling
+down"); it corrects § 2.4 and § 6 and declares saturation for this area's decisions
+(queue.md, "Saturation").
 
 This is not the final synthesis. What it covers and what it does not is in § 11. Nothing
 here is a decision (PROTOCOL.md, "Not a decision document").
@@ -125,6 +129,16 @@ to 80%" of its in-memory version in its best applications and more than 40% in t
 (FAST'15 § 5.1; their 32-core machine, 15-SSD array, full read). Its PageRank is a
 converging delta-push, not our fixed dense iterations, so this calibrates our 1.35× goal
 (0.74) but is not a comparison with P1's 1.08×.
+
+**What overlap (H2) gave elsewhere (full reads, checkpoint 3; their machines).** Graphene:
+one I/O thread plus one compute thread per SSD gave +54% on average over one thread doing
+both, about 2× for PageRank (FAST'17 Fig. 14(c), SATA SSD array). ACGraph: in synchronous
+MIS, its I/O pipeline alone gave 2.0–2.3× over Blaze at equal bytes read (§ 6.4, one PCIe
+SSD). CAVE and Pearce'10 get their concurrency from **more blocking threads than cores**
+(60 threads on 40 cores for CAVE's P4510; 512 threads on 16 cores for Pearce, which beat 16
+threads in every in-memory test). These are frontier or delta kernels on slower or
+I/O-bound setups; on our CPU-bound PageRank the ceiling is the 8% of idle cores (§ 1.6).
+P2 remains the test.
 
 ### 1.4 The profiling proposed (P1 and P3 ran: § 1.6; P2, P4, P5, P6 did not)
 
@@ -249,9 +263,15 @@ engine use what it is given, when it helps, without being forced to use all of i
 | GraphMP | "compressed edge cache": as many edge shards as fit, admitted first come, never evicted | picks the compression of the cache by `S ÷ γ ≤ C` (graph size, ratio, cache size); if nothing fits, the densest mode and "caches as many shards as possible" | EU-2015 PageRank, 10 iterations: 48,650 s with the page cache only, 42,075 / 34,077 / 9,678 / 5,868 s with caches holding about 20%, more, 84.3% and 100% (HDD RAID at 310 MB/s; § 4.2, Fig. 8). Time follows (1 − f): 0.86 at f ≈ 0.2, 0.20 at f = 0.843 (arithmetic). The only published time-against-residency curve found so far, and it is I/O-bound (full read) | `sun-2019-graphmp` |
 | FlashGraph | SAFS, a user-space page cache, beside the vertex state | a fixed cache size given by the user | 1 GB cache: every application ≥ 65% of its speed with 32 GB; WCC and BC about 90%; PageRank the most sensitive (FAST'15 § 5.6, Fig. 14; full read) | `zheng-2015-flashgraph` |
 | GridGraph | only stream buffers; "other free memory can be used by page cache to hold edge data" | the kernel | "when the volume of active edges … is smaller than memory capacity, the page cache could buffer almost all of the edges" (ATC'15 § 3 and § 4.2) | `zhu-2015-gridgraph` |
-| Basc (ATC'19) and IOE-Order (FAST'22) | a static cache of edge lists chosen before the run, taken from the page cache's share | Basc: vertex pre-selection (GVS) minimizing weighted I/O; IOE-Order: degree bins, "load the first bins" | Basc § 2.3: a 6× larger page cache raised hit ratios by only 5–10% for BFS-like kernels (Twitter, FlashGraph); with the total fixed, giving more of it to the static cache "consistently improves" performance (Fig. 7). IOE-Order: BFS 17–22% faster than Norder+GVS (SATA SSD, earlier review) | `lee-2019-basc`, `yang-2022-ioeorder` |
-| CAVE | a concurrent block cache | fixed share of the dataset (3% in most runs) | the blocked layout, which reads each block once per iteration, "remains unaffected by the cache size" on Friendster; the non-blocked one gains up to 5.1× over GridGraph at large caches (SIGMOD'24 § 6, Fig. 7(A)) | `papon-2024-cave` |
-| ACGraph | a 4 KiB-frame buffer pool | fixed by the user | "insensitive to cache pool size once it exceeds a modest threshold (e.g., 40 MB)" (§ 6.1): with asynchronous execution, the pool barely matters | `chen-2025-acgraph` |
+| Basc (ATC'19) and IOE-Order (FAST'22) | a static cache of edge lists chosen before the run, taken from the page cache's share | Basc: vertex pre-selection (GVS) minimizing weighted I/O; IOE-Order: degree bins, "load the first bins" | Basc § 2.3: a 6× larger page cache raised hit ratios by only 5–10% for BFS-like kernels (Twitter, FlashGraph); with the total fixed, giving more of it to the static cache "consistently improves" performance (Fig. 7); GVS beat both high-degree and low-degree selection (Fig. 6; full read). IOE-Order: BFS 17–22% faster than Norder+GVS (SATA SSD; partial read, earlier review) | `lee-2019-basc`, `yang-2022-ioeorder` |
+| CAVE | a concurrent block cache | fixed share of the dataset (3% in most runs) | the blocked layout, which reads each block once per iteration, "remains unaffected by the cache size" on Friendster; the non-blocked one gains up to 5.1× over GridGraph at large caches (SIGMOD'24 § 6, Fig. 7(A); full read) | `papon-2024-cave` |
+| ACGraph | a 4 KiB-frame buffer pool | fixed by the user | "insensitive to cache pool size once it exceeds a modest threshold (e.g., 40 MB)" (§ 6.1): with asynchronous execution, the pool barely matters. Its trace study of **synchronous** WCC: Belady's OPT, a near-OPT policy and LRU differ by under 0.7% in bytes read, and a pool of 20% of the graph cuts reads by about 10%, "near-linearly" (§ 3.1, Fig. 2; full read) | `chen-2025-acgraph` |
+| NXgraph (ICDE'16) | two copies of the vertex intervals, then **sub-shards loaded into the leftover budget** | the update strategy (SPU, DPU, or a mix with Q resident intervals) is chosen from the budget B_M | reads per iteration `m·B_e + 2n·B_a − B_M` until everything fits: linear in the leftover budget (§ III-B, Table II); Twitter's time saturates at about 10 GB, when all fits (Fig. 9). Page cache not controlled in their runs (full read) | `chi-2016-nxgraph` |
+| G-Store (SC'16) | minimal streaming memory (two 256 MB segments); **the rest is a cache pool**, processed first at the next iteration ("rewind") | rules on algorithm metadata keep the tiles the next iteration needs | with the same 8 GB, rewind beat two 4 GB segments by over 35% (PageRank, WCC) and 60% (BFS); 1 → 4 GB on Twitter: up to 46% faster (SATA SSD array; Figs. 13–14; full read) | `kumar-2016-gstore` |
+| KedaGraph (2026) | compressed grid blocks; the diagonal block pinned when memory allows | the cgroup limit | Twitter PageRank 118 / 79 / 71 / 70 / 70 s at 2 / 4 / 6 / 8 / 12 GB (Table 4; i7-4790, SSD; full read): smooth, flat once the compressed graph fits | `liao-2026-kedagraph` |
+| ChunkGraph TOS (2026) | hierarchical chunk buffers sized in proportion to each level's file | all memory left after vertex metadata (about 20 B per vertex) | Kron30 BFS: 100% → 20% budget costs 3.43× (Ligra on mmap 7.44×); "20%–40% of the total edge data is sufficient" on NVMe (§ 5.5; full read) | `wang-2026-chunkgraph` |
+| Seraph (FAST'24), fully external | vertex partitions mmapped one at a time, plus buffers | the memory given (900 MB to 16 GB on Gsh2015) | every fully external system gets faster with memory; Seraph at 4.2 GB within 10.6% of Graphene at 16 GB (§ 4.3, Fig. 12; full read) | `yang-2024-seraph` |
+| TurboGraph++ (SIGMOD'18), cluster | fixed buffers, then **all remaining memory to adjacency windows** | the minimum partition count q is computed from the budget before each query; repartition if too small (§ 4.2, Algorithm 1; full read) | none as a curve; no out-of-memory failure by construction | `ko-2018-turbographpp` |
 
 Three lessons:
 
@@ -260,7 +280,12 @@ Three lessons:
    resident subset is what GraphMP and the static caches do, and it is the optimal policy
    for a cyclic scan: with a fraction f resident, each pass reads (1 − f) of the data and
    no policy reads less. Alternating scans approach it with LRU; a pinned subset gets it
-   exactly, without the page cache.
+   exactly, without the page cache. Two full reads now measure this directly: ACGraph's
+   trace study (policy differences under 0.7%, reads falling about linearly with the pool)
+   and ChunkGraph's cache comparison (its hotness-aware policy gave nothing on CC and
+   PageRank, and up to 1.18× on BFS). For whole scans, size matters and policy does not.
+   G-Store and NXgraph built exactly this: minimal streaming buffers, the rest a resident
+   set used first.
 2. **Spill only the overflow.** DuckDB's lesson is that the in-memory and the external
    form must be one algorithm whose cost grows with the part that does not fit, not a
    switch between two algorithms (Kuiper'24 Fig. 1 and the evaluation). Our streamed regime is a
@@ -299,6 +324,14 @@ RAM for the whole kernel, `wcc-ram`) f* ≥ 1 − 0.48 × 7.07 ÷ 10.32 = 0.67 e
 "use the budget" depends on the kernel's compute per byte and on the drive, and the
 planner can compute it.
 
+**An outside check of the model (COST, HotOS'15, full read; their laptop, one thread).**
+Twenty PageRank iterations on twitter_rv, edges read with unbuffered I/O from SSD: 300 s in
+vertex order against 275 s from RAM (1.09×); in Hilbert order, which cuts compute, 242 s
+from SSD against 110 s from RAM (2.2×) (Tables 2 and 4). Same drive, same bytes: when the
+compute per byte falls, the drive becomes the bound, as `f* = 1 − C·B/S` predicts
+(arithmetic on their table). A faster kernel tier on our side (#22, #240) would raise f* for
+PageRank in the same way.
+
 **What is not known.** C for each kernel and tier on each machine (the planner's
 constants are exploratory, #240), and whether pinned residency costs anything in the
 decode path (a hit is a decode from the heap, the in-RAM path). P1 settles k for direct
@@ -312,8 +345,15 @@ resident part held by the page cache is not equivalent to one held in the heap.
 
 - **What is resident:** whole tasks of the stream, a contiguous prefix of the data part,
   or the tasks of the densest blocks. For a whole scan the choice of which blocks does not
-  change the bytes. For a frontier or an active-set kernel it does: keep the blocks of the
-  highest-degree nodes (IOE-Order's bins) or of the blocks that the active set visits most.
+  change the bytes. For a frontier or an active-set kernel it does, and **the evidence
+  disagrees on which records** (corrected by full reads; checkpoint 2 said "keep the blocks
+  of the highest-degree nodes"): Basc measured that both high-degree and low-degree
+  selection are worse than its page-utility selection GVS (ATC'19 Fig. 6, full read);
+  IOE-Order reports degree bins beating Norder + GVS (partial read); ChunkGraph and ACGraph
+  keep the **tiniest lists (degree ≤ 2) in memory with the index**, which removes I/O for
+  the most numerous vertices at almost no memory cost (full reads). The choice must come
+  from an experiment on our compressed records: E-R2's frontier variant with three resident
+  sets (tiny lists, high-degree bins, a GVS-like page-utility pick) at the same bytes.
 - **Where:** a `Source` that wraps `CompressedStream` and a pinned `SegVec<u8>` of the
   resident records, both behind the same `scan`. The oracle's cross-source check then
   covers it as one more source; determinism is untouched, because sources change bytes,
@@ -334,6 +374,10 @@ resident part held by the page cache is not equivalent to one held in the heap.
 - **E-R2 (lab code, about 100 lines in the bench):** a resident prefix of size f·S read
   once into the heap, the rest direct, for f in {0, 0.25, 0.5, 0.75}; WCC and PageRank.
   The curve of time against f checks the model of § 2.3. About 20 minutes of runs.
+  **Frontier variant (added in checkpoint 3, T11):** BFS and WCC-finish with three resident
+  sets of equal bytes: lists of degree ≤ 2 (ChunkGraph, ACGraph), the highest-degree bins
+  (IOE-Order), and a page-utility pick (Basc's GVS, simplified); count bytes read and time.
+  About 20 more minutes; bench code only.
 
 ---
 
@@ -383,6 +427,17 @@ mix. So most of the arbitration can be done by the planner, ahead of time, which
 3. **Between phases**, the reservation of the phase that ends returns to the pool, and the
    next phase takes its planned share. This is DuckDB's sync point, at a coarser grain.
 
+**Graph systems that already plan this way (full reads, checkpoint 3).** TurboGraph++
+computes the minimum partition count for a query from the budget before any work,
+repartitions instead of failing, and gives all remaining memory to its adjacency windows
+(SIGMOD'18 § 4.2). NXgraph picks its update strategy and the number of resident intervals
+from the budget (ICDE'16 § III-B). Both are the plan-time split proposed here; neither
+arbitrates between phases at run time. Pang, Carey and Livny (VLDB'93, simulation, full
+read) showed why the operator, not a pager, should give memory back: "dynamic splitting"
+beat paging, and paging beat suspension, in every setting; paging's extra I/O grows with the
+shortfall and it cannot use memory that returns later. For Leiden's buckets (#60) this means
+spilling in blocks when asked, not draining everything at once.
+
 **Smallest experiment:** out-of-core Leiden, level 0 then aggregation, at 8 GiB: a static
 split (today) against moving the block cache's frames to the aggregation buckets when
 level 0 ends. Count spill bytes, re-read bytes and time; run both eviction orders. It needs #60's production code; until then the
@@ -420,7 +475,12 @@ portable fallback through `/proc/self/io` read bytes.
 shootdowns, page-table contention; 64 cores, fast NVMe, read-only). Their advice is to
 use `mmap` only when the working set fits. So the mapped regime should stay the "fits in
 what is left" regime, and the switch above (mapped → streamed direct) is the right
-response to refaults, not more mapped memory.
+response to refaults, not more mapped memory. The two attempts to fix `mmap` itself confirm
+it (full reads): FastMap (ATC'20) found Linux page faults stop scaling at 8 threads, with
+80% of read-fault time under one contended lock, and fixed it with a **kernel module**;
+Aquila (EuroSys'21, read as the thesis chapter) needs a library OS on VT-x, and even then
+only **matched** direct I/O with a user cache on NVMe when data exceeded memory (RocksDB,
+0.96–1.06×). Neither is available to a user-space product without root.
 
 **Limits.** A switch costs one pass or one phase of reads at most. Adaptation must not
 hide a plan that is wrong by much: #296's refusal stays for the case where no regime
@@ -465,12 +525,13 @@ Rank by expected value for 0.1 and Graphalytics, with conditions.
 | 4 | Skip blocks with no active node (GridGraph's selective scheduling) | all frontier kernels | shrinking active sets | safe | GridGraph ATC'15 § 3 | built (task skip) |
 | 5 | Resident fraction (§ 2) | every multi-pass kernel | slow drives, cheap kernels (f* > 0) | safe | GraphMP; FlashGraph Fig. 14 | new |
 | 6 | Reuse a loaded block for monotone kernels (CLIP, ACGraph worklist, Seraph pre-computation) | BFS, SSSP, WCC by labels, k-core | many passes with small active sets (high diameter) | safe only for unique fixpoints | earlier review P5 | not planned |
-| 7 | Bound-based pruning (Gem) | point-to-point and monotone queries | needs a bound: a sketch or landmarks | safe if the bound is exact | Gem's abstract only (full text missing) | not planned; blocked by missing text |
-| 8 | Future values (LUMOS, Grafu): compute iteration i+1's contributions from data loaded in iteration i | PageRank-like BSP kernels | slow drives; LUMOS saw 1.8× on one HDD and about 1.4× on SSDs (earlier review) | changes the evaluation order of sums: safe only if the sum order stays fixed | LUMOS ATC'19 (earlier review, helper); Grafu abstract | reject for now: our I/O hides behind compute (§ 2.3) |
+| 7 | Bound-based pruning (Gem) | **point-to-point** monotone queries only (`src → dest`: shortest and widest path, reachability) | a destination; lower bounds from an in-memory sketch and partition abstraction | exact (valid lower bounds; Gem reports outputs identical to its baselines) | Gem, full read (checkpoint 3) | **not for #46**: no bound exists for single-source-to-all BFS/SSSP or whole-graph WCC; route to m7-03 (point queries) |
+| 8 | Future values (LUMOS, Grafu): compute iteration i+1's contributions from data loaded in iteration i | PageRank-like BSP kernels on a 2-D grid | slow drives: LUMOS 1.65–1.74× on one HDD, about 1.4× on NVMe; Grafu −42.9% time against GridGraph on a SATA SSD | changes the order of additions (LUMOS uses atomic adds): conflicts with D14 unless the in-RAM path shares the order | LUMOS and Grafu, full reads; Seraph's independent NVMe test: "barely any improvement" beyond Twitter | reject for now: it cuts bytes, and our PageRank is not byte-bound with direct reads (P1, f* = 0) |
 | 9 | Active-subgraph rewrite (dynamic shards, ATC'16) | long-tail kernels | many passes over a small active set | safe | earlier review P6 | defer |
+| 10 | Tiny lists in memory with the index (ChunkGraph, ACGraph) | frontier kernels | many vertices of degree ≤ 2 | safe | ChunkGraph TOS, ACGraph, full reads | new: one of three candidates in E-R2's frontier variant (§ 2.4) |
 
-Gem's and Grafu's full texts are missing (missing.md); items 7 and 8 rest on abstracts and
-on the earlier review's reading of LUMOS.
+Items 7 and 8 now rest on full reads (checkpoint 3). Item 7 changes: checkpoint 2 left it
+"blocked by missing text" for #46; the text shows it does not apply to #46's kernels.
 
 ---
 
@@ -486,8 +547,13 @@ on the earlier review's reading of LUMOS.
 - **What blocks fully external for each kernel:** PageRank and WCC need a grid artifact
   and a destination-range schedule; BFS and SSSP need a frontier on disk; Leiden needs the
   community array out of core, which no system in this area does.
-- Nothing new in this checkpoint changes the earlier conclusion: defer to #114. Seraph's
-  TOS version (2025) may add to it; its text is missing.
+- Nothing new changes the earlier conclusion: defer to #114. Seraph's TOS version (2025) is
+  still missing. Two full reads add to #114's frontier: Seraph's memory sweep (fully
+  external at 4.2 GB within 10.6% of semi-external Graphene at 16 GB on Gsh2015, their
+  machine) gives an exchange rate between memory and speed; TurboGraph++'s nested windowed
+  streaming runs triangle counting and LCC under a fixed budget, the known route for
+  Graphalytics LCC out of core (shared with r2). NXgraph's mixed strategy (resident vertex
+  intervals plus partial-sum hubs for the rest) is a partial-residency form of the 2-D grid.
 
 ## 8. Where out-of-core Leiden loses its I/O (shared with r3)
 
@@ -511,7 +577,7 @@ algorithmic side (visiting order).
 | "2.42 GB/s at 2 GiB would need about 4 GB/s to reach 31 s" | 123.4 GB ÷ 31 s = 3.98 GB/s | arithmetic correct, but the premise is wrong: the run is CPU-bound, not bandwidth-bound (§ 1.1). Higher bandwidth alone would not shorten it |
 | ACGraph "about 20–25 s", "PPR/forward push, not global PageRank" | ACGraph § 6.1: PageRank is forward push from a uniform residual, r_max = 10⁻¹⁰; times only on log-scale bars | the workload claim is correct; the seconds are read from a log-scale figure and cannot be quoted |
 | ACGraph's Friendster is the SNAP variant | ACGraph Table 1: 66 M nodes, 3.6 B edges, 15 GB, undirected | same variant as ours (65.6 M, 3,612 M adjacencies) |
-| KedaGraph 107.74 s, LUMOS 352.83 s at 8 GB (Tab. 3) | the text is behind Springer's client challenge | not verified; missing.md |
+| KedaGraph 107.74 s, LUMOS 352.83 s at 8 GB (Tab. 3) | Table 3 read (owner download, checkpoint 3) | **correct** for Friendster PageRank, 10 iterations, SSD, 8 GB cgroup, 8 threads, i7-4790. But not a technique comparison: KedaGraph's compressed Friendster is 6.86 GB against 14.45 GB in GridGraph's format, on which LUMOS builds, so most of it fits the 8 GB limit, and no ablation separates compression. Not comparable with our numbers |
 | Lab 1.08× | § 1.2 | real, but a different experiment (direct, raw, 32 threads, loaded machine) |
 
 ## 10. Architecture notes (how the systems read structure their code)
@@ -541,20 +607,26 @@ candidates, triaged in queue.md; full reads of GraphMP, FlashGraph, Kuiper'24, C
 and Didona'22 (the first two and Kuiper'24 were partial before). Full reads in the area
 went from 0 to 5 papers, plus our own experiment.
 
-**Not covered yet (the frontier):**
-- Full texts still missing: Gem, ChunkGraph TOS, the CSUR survey, KedaGraph's tables,
-  Seraph TOS, Grafu, RealGraph+ (missing.md).
-- Read only through the earlier review, without a new full read here: LUMOS, Blaze, CAVE,
-  Mosaic, X-Stream, GraphChi, CLIP, LeanStore, vmcache, TriCache, io_uring (Jasny),
-  Velox, Kuiper'25 (hash join). Their cards say so.
-- Not read at all: Polars memory code (DataFusion's `pool.rs` was read for § 3); uCache, Calico, StreamCache,
-  ScalaCache, AnyBlob, ExtMem, Lightswap, TMO, STXXL (the earlier review read several of
-  these; no card here yet); GraphSD, HUS-Graph, LOSC (cost models for the read mode;
-  local copies exist under `sota-2026-11-26/papers/ooc/recent/`).
-- The citation graph ran (coordinator, 2026-11-30) and is triaged; about 35 accepted
-  candidates are not read yet (queue.md, "Accepted: … to read").
-- The two search passes that PROTOCOL.md needs for coverage, and the 50 full reads of a
-  full survey: not reached. The queue lists the frontier.
+**Covered in checkpoint 3 (22 full reads; 27 in the area):** the six partial cards behind
+decisions, now full: Graphene, CAVE, Basc, LUMOS, Seraph FAST'24, ACGraph. From the queue:
+Pearce SC'10, NXgraph, G-Store, COST, the case against specialized engines (CIDR'15),
+FastMap, Aquila (thesis chapter), Papon ICDE'24 (PhD symposium), Pang'93 memory-adaptive
+sort. Downloaded by the owner: Gem, Grafu, ChunkGraph TOS, KedaGraph, the CSUR survey,
+TurboGraph++, "Scaling down to scale up". Saturation for this area's decisions is declared
+in queue.md ("Saturation").
+
+**Not covered (the frontier):**
+- Still missing (missing.md): TurboGraph KDD'13, Seraph TOS, Aquila's EuroSys graph section,
+  RealGraph+. Two classic scans (Pang'93 partially preemptible hash joins, Chou–DeWitt'86)
+  were not OCRed: `tesseract` is not installed; DBMIN'85 was read in full by r11.
+- Still partial or secondary here: GridGraph, IOE-Order, LOSC, Kuiper'25, Blaze, Mosaic,
+  X-Stream, vmcache, io_uring (Jasny), DuckDB's later eviction queues. IOE-Order matters for
+  § 2.4 (its claim is one side of the disagreement); the others carry no open decision.
+- Not read at all: Polars memory code; uCache, Calico, StreamCache, ScalaCache, AnyBlob,
+  ExtMem, Lightswap, STXXL; GraphSD and HUS-Graph (cost models for the read mode); the
+  "frontier, not read" rows of queue.md, each with its reason.
+- 50 full reads of a full survey: not reached by design (the coordinator set 15–25 for this
+  round).
 
 ## 12. Takeaways
 
@@ -564,14 +636,19 @@ read in full) or *partial* (at least one source read in part; named).
 | # | Takeaway | Evidence | Depth | Where it goes | Decision proposed |
 |---|---|---|---|---|---|
 | T1 | **Corrected by P1/P3.** The semi-external PageRank's gap (1.40× on current code, 1.47× official on older code) comes entirely from buffered reads under a hard limit: about 2/3 system time (reclaim, insertion, refault) and 1/3 user time that buffered reads cause. The stream path itself (windows, batches, decode) costs no measurable user time. The drive is not the limit | result file (§ 1.1); P1/P3 exploratory (§ 1.6) | full (our measurement) | #46, #240 | record; an official run before any public number |
-| T2 | **Direct reads alone reach 1.08×** at 2 GiB (exploratory), meeting #46's ≤ 1.35×. Overlap of reads and compute can give at most the remaining 8% for this kernel and drive (H2 untested: P2) | P1 (§ 1.6) | full (our measurement); FlashGraph and Graphene as context (FlashGraph full, Graphene partial) | #46 (planner rule: direct for the streamed regime) | adopt direct reads; experiment P2 before building read-ahead |
+| T2 | **Direct reads alone reach 1.08×** at 2 GiB (exploratory), meeting #46's ≤ 1.35×. Overlap of reads and compute can give at most the remaining 8% for this kernel and drive (H2 untested: P2) | P1 (§ 1.6) | full (our measurement); FlashGraph, Graphene, CAVE and ACGraph as context (all full) | #46 (planner rule: direct for the streamed regime) | adopt direct reads; experiment P2 before building read-ahead |
 | T3 | No product caller opens the streamed data part for direct reads; #46's tick says the planner chooses the mode. P1 shows the cost: 1.40× against 1.08× | grep of `open_direct` at f95d5749; P1 | full (code) | audit (a0), #46 | fix the code (T2), then the text |
 | T4 | PageRank still reads the lists once to build strengths (11.005 parts with 10 iterations); the twelfth pass of the official run (`loops()`) was removed by PR #339 | `degrees.rs`; P1 | full (code and measurement) | #47 or #240 | adopt after a check that the strength pass is only for loops |
-| T5 | Residency should be explicit, in the ledger, sized by f* = 1 − C·B/S. The page cache gives it outside the ledger at a CPU cost even on hits (P3: 1.147× fully cached against 1.081× direct). On this NVMe, f* = 0 for PageRank (direct runs are flat from 2 to 8 GiB); on slow drives or cheap kernels f* > 0, as GraphMP's HDD curve shows | §§ 2.3, 1.6; GraphMP (full), FlashGraph (full), DuckDB (code) | full | #45, r11-architecture | experiment E-R2 (WCC, and PageRank on a slower device if one exists) |
+| T5 | Residency should be explicit, in the ledger, sized by f* = 1 − C·B/S. The page cache gives it outside the ledger at a CPU cost even on hits (P3: 1.147× fully cached against 1.081× direct). On this NVMe, f* = 0 for PageRank (direct runs are flat from 2 to 8 GiB); on slow drives or cheap kernels f* > 0, as GraphMP's HDD curve shows | §§ 2.3, 1.6; GraphMP, FlashGraph, NXgraph, G-Store, ACGraph (Fig. 2), ChunkGraph, COST (all full); DuckDB (code) | full | #45, r11-architecture | experiment E-R2 (WCC, and PageRank on a slower device if one exists) |
 | T6 | **Corrected by a full read.** Arbitration can be done by the planner per phase, but the eviction order between clean (re-readable) and dirty (spilled) data must come from the per-phase cost, not a fixed "clean first" rule: Kuiper'24 measured that rule as best with one query and worst with four | § 3; Kuiper'24 § VII (full); DuckDB code | full for the correction; DuckDB's current priority queues are code-read only | #45, #60 | design, then the Leiden split experiment (§ 3) with both orders |
-| T7 | Adapt between passes instead of refusing, for anything that changes only bytes; the mapped regime should switch to streamed direct when it refaults, since `mmap` under eviction is 2–20× below direct reads (Crotty'22) | § 4; D14; Crotty'22 (full) | full for the mapped evidence; TMO (PSI) read in part | #296 | experiment (§ 4) |
+| T7 | Adapt between passes instead of refusing, for anything that changes only bytes; the mapped regime should switch to streamed direct when it refaults, since `mmap` under eviction is 2–20× below direct reads (Crotty'22) | § 4; D14; Crotty'22, FastMap, Aquila, Pang'93 (all full) | full for the mapped evidence; TMO (PSI) read in part | #296 | experiment (§ 4) |
 | T8 | The handoff's bandwidth premise (4 GB/s needed) does not hold: the run is CPU-bound, and direct reads at 2.9 GB/s average already give 1.08× | § 1.1, § 1.6 | full (our measurement) | REPORT | record |
 | T9 | The storage API matters only for the random phases (4 KiB requests), not for the large sequential windows: synchronous direct `pread` costs 0.07 core-s per GB in P1. io_uring with kernel submission polling needs spare cores and can collapse without them | P1; Didona'22 (full) | full | #240, block cache `ReadPool` | monitor |
+| T10 | **Changed by a full read.** Gem's bound-based pruning applies only to point-to-point queries (`src → dest`); it cannot prune single-source-to-all BFS/SSSP or whole-graph WCC. #46's open item "bound-based pruning" should be dropped from #46 and moved to m7-03 | Gem (full) | full | #46, m7-03 | drop from #46; route to m7-03 |
+| T11 | **Corrected by full reads.** For frontier kernels, which records to keep resident is disputed: Basc found degree-based picks worse than page-utility (GVS); IOE-Order claims degree bins win; ChunkGraph and ACGraph keep lists of degree ≤ 2 with the index. For whole scans, policy does not matter, only size (ACGraph Fig. 2, ChunkGraph) | § 2.4; Basc, ChunkGraph, ACGraph (full); IOE-Order (partial) | partial (IOE-Order) | #45, #46, E-R2 | experiment: three resident sets at equal bytes on our records |
+| T12 | Future values (LUMOS, Grafu) stay rejected, now on full reads: they cut bytes on I/O-bound SATA/HDD setups, LUMOS's gain falls to about 1.4× on NVMe and to "barely any" in Seraph's independent NVMe test, and they change the order of additions (D14) | § 6 item 8; LUMOS, Grafu, Seraph (full) | full | § 6 | reject for now |
+| T13 | The handoff's KedaGraph numbers (107.74 s, 352.83 s) are correct as quoted, but the comparison mixes a compressed graph that nearly fits the limit with an uncompressed one; it says nothing about out-of-core technique and is not comparable with ours | § 9; KedaGraph Table 3 (full) | full | REPORT | record |
+| T14 | Plan-time budget sizing is established practice in graph systems (TurboGraph++ computes the minimum partition count from the budget before each query and gives the rest to adjacency windows; NXgraph picks its strategy and resident intervals from the budget), and the out-of-core survey has no section on budget use or arbitration: the evidence for smooth budget use comes from databases | § 3; TurboGraph++, NXgraph, survey (full) | full | #45, r11 | supports T5/T6 design |
 
 ## 13. Answers to QUESTIONS.md, where this area applies
 
@@ -587,6 +664,8 @@ read in full) or *partial* (at least one source read in part; named).
 - **One adaptive engine or several:** in this area, one engine with several sources behind
   one `Source` trait has held (PR #254's oracle); residency is one more source, not a new
   engine.
-- **Questions this area cannot answer yet:** Gem's pruning (full text missing); the
-  survey's taxonomy (missing); the machine-independent value of f* (needs the device
-  probe on other drives: no SATA SSD or HDD on this host).
+- **Questions this area cannot answer yet:** the machine-independent value of f* (needs the
+  device probe on other drives: no SATA SSD or HDD on this host); which resident set is
+  best for frontier kernels (T11, needs E-R2's frontier variant); how much overlap gives on
+  our CPU-bound scans (P2). Gem's pruning and the survey's taxonomy are answered (T10, and
+  queue.md "Saturation").
