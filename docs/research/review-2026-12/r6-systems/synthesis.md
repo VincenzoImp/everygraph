@@ -1,10 +1,10 @@
-# r6-systems: synthesis (checkpoint 1)
+# r6-systems: synthesis (checkpoint 2)
 
 Status: **not covered yet**. This checkpoint covers the seeded systems in depth (code
 read at a recorded commit) and starts the landscape for the whole-product scope. The
 query-engine scope that the coordinator added on 2026-11-30 (point queries, views, the
-query-language bridge, GQL and SQL/PGQ; plan issues m7-01 to m7-11 and m9-03) is in
-progress and is not in this file. The open frontier is in [queue.md](queue.md).
+query-language bridge, GQL and SQL/PGQ; plan issues m7-01 to m7-11 and m9-03) has a first
+pass in section 10. The open frontier is in [queue.md](queue.md).
 
 Labels: **[C]** read in code at the commit in the card; **[P]** read in a paper or vendor
 page; **[S]** read by a subagent and not re-checked by me; **[R]** our own result file;
@@ -170,8 +170,11 @@ estimates. Graphs already on this machine: orkut, Friendster (SNAP), lj.
 | E-r6-4 | Capacity: Friendster WCC and PageRank at 4, 8 and 16 GiB, ours against graphframes-rs at 2 and 16 cores | the "same budget" comparison for m8-03 | ours under 10 min; graphframes-rs 40+ min per run | a release build of graphframes-rs (DataFusion): heavy, about 15 min of 16 cores; needs approval |
 | E-r6-5 | NeuG GDS on Friendster at 16 threads on this machine, with memory measured, against ours | an external Friendster row on the same hardware | load unknown, likely 10-20 min and > 30 GB | a wheel, if one exists; otherwise a C++ build (heavy) |
 | E-r6-6 | ArcadeDB embedded (Python wheel) GAV on orkut: PageRank, WCC, CDLP | an in-heap JVM reference row | about 20 min, heap 16 GB | wheel about 70 MB |
+| E-r6-7 | Point queries, three arms interleaved: EF offsets (today), plain decoded offsets, raw lists; neighbours and common neighbours on orkut at 1 and 16 threads (T6) | ADR 0004's point-query trigger; m7-08 | about 10 min | a lab prototype of the offsets tier, about half a day |
+| E-r6-8 | 20-landmark labelling (HL-style) on orkut in RAM, then Friendster distance queries cold under `MemoryMax` 8 GiB, blocks read against bidirectional BFS (T10) | m7-07's design | build about 10 min on Friendster [E]; queries minutes | a lab prototype, about two days |
 
-Priority: E-r6-1, then E-r6-3, then E-r6-2. E-r6-4 to E-r6-6 only if m8-03 needs them.
+Priority: E-r6-1, then E-r6-7 (cheap, decides an open ADR trigger), then E-r6-3, then
+E-r6-2. E-r6-4 to E-r6-6 only if m8-03 needs them.
 All rows follow m3-26: pinned versions, validated outputs, the same precision, threads
 pinned, idle machine for any number that is published.
 
@@ -216,4 +219,73 @@ pinned, idle machine for any number that is published.
   PageRank and the Neo4j concurrency cap were re-checked by me.
 - The citation graph (citegraph/) was still running at this checkpoint; its candidates
   are not triaged.
-- The query-engine scope (m7-01 to m7-11, m9-03) is in progress.
+- The query side (section 10) rests on one subagent pass; two of its claims were
+  re-checked by me, the rest are marked [S].
+
+## 10. The query side: point queries, views, the query-language bridge
+
+Plan issues: m7-01 to m7-11 and m9-03; ADRs 0004, 0010 and 0021. Shortest-path
+algorithms stay with r2. Sources: the cards named in each line; [S] unless marked.
+
+**Who answers graph queries on one machine, and how.**
+- LadybugDB 0.23: CSR per node group behind a buffer pool; recursive joins as frontier
+  iterations per source; a single-thread bidirectional single-pair search capped at
+  2^16 edges, then a parallel fallback; an O(n) visibility walk per recursive query
+  without an input mask (card `ladybugdb-2026-querypath`). In Kùzu, the buffer manager
+  on the read path cost about 2× against Ligra's direct lists on LiveJournal paths
+  (card `chakraborty-2025-recursive`, Table 3a, § 5.2).
+- DuckPGQ: an int64 CSR built per query (16 B per entry with edge ids); unbounded
+  shortest paths allocate 512 parent slots per node per call (shortest_path.cpp:80-85,
+  checked), about 39.7 GB on lj [E]; ANY SHORTEST ties not stable across runs (card
+  `duckpgq-2026`).
+- ArcadeDB: fused multi-hop operators over the CSR that materialize only returned
+  variables; has_edge by binary search; CCH for weighted paths, refused for social graphs
+  (card `arcadedb-2026-gavquery`).
+- Grafeo: ten required `GraphStore` methods; an allocation per neighbour call unless the
+  adapter overrides it; a per-search budget of at most 256 MiB (card `grafeo-2026`).
+- Neo4j: 128 B node blocks (Enterprise); Memgraph: objects of about 150-250 B and a
+  per-query memory limit that aborts (cards `neo4j-2026-storage`, `memgraph-2026-storage`).
+- None serves queries from compressed adjacency beyond RAM under a budget.
+
+**Point queries on compressed adjacency (ADR 0004's open trigger, m7-08).**
+- Our lists are Stream VByte with SIMD decoding (docs/spec/eg-adjacency.md § 2, checked).
+  One neighbour access locates the list through up to four Elias-Fano selects (byte
+  offsets of v and v + 1, entry offsets of v and v + 1), with a select sample every 64th
+  one (crates/everygraph-format/src/adjacency/ef.rs:5-12, checked). Bulk decoding is near
+  memcpy (card `lemire-2018-streamvbyte`); for short lists the fixed cost per call
+  dominates. The likely cause of the exploratory 2.1-2.5× neighbour gap is locating the
+  list, not decoding it. This is an inference; it is not measured.
+- By the literature's standard the gap is small: random list access costs 10-20× raw for
+  Zuckerli and WebGraph (card `versari-2020-zuckerli`, Table 9). Denser coders buy bits
+  with large latency (cards `dubuisson-2026-cpc`, `fontana-2024-webgraphrs`).
+- Whole-graph kernels hide decoding when bandwidth-bound (card `shun-2015-ligraplus`,
+  Table 2), which matches our 3-hop at 1.0-1.2×.
+
+**Views and filters (m7-04).** graph-tool's masks visit every entry and report unfiltered
+counts (card `graph-tool-2026`); LadybugDB's semi-masks are Roaring bitmaps; Roaring
+decodes fastest among posting-list codecs (card `pibiri-2021-invidx`); Kaskade chooses
+views by a knapsack under a space budget with sizes from degree percentiles (card
+`trindade-2020-kaskade`). No source found measures a node mask that skips whole lists.
+
+**Standards (m9-03).** GQL defines ANY SHORTEST, ANY, ANY k and SHORTEST k as
+nondeterministic; ALL SHORTEST and SHORTEST k GROUP as deterministic (card
+`deutsch-2022-gpml`, Fig. 8). Neo4j's Cypher covers the read-only GQL core. PostgreSQL
+19.0 shipped without GRAPH_TABLE; its beta rewrite timed out on cyclic LSQB queries
+(card `eremeev-2026-pg19`).
+
+**Distance indexes (m7-07).** In RAM on Friendster: Highway Labelling 1.1 ms per distance
+query with 20 landmarks and 2.5-5.2 GB (card `farhan-2019-highway`); Query-by-Sketch
+12 ms for all shortest paths with 1.22 GB (card `wang-2021-qbs`); full PLL does not
+finish at that scale (card `akiba-2013-pll`); ArcadeDB refuses CCH on social graphs.
+None was measured out of core.
+
+**Takeaways for the query side.**
+
+| # | Takeaway | Primary source | Proposed change | Cheapest test | Second reader |
+|---|---|---|---|---|---|
+| T6 | Test a decoded-offset tier before a raw hot tier: expand the two EF sequences into plain arrays (12-16 B per node: about 49 MB on orkut, about 1.05 GB on Friendster [E]), budgeted | eg-adjacency.md § 2; ef.rs:5-12 (checked) | m7-08 / ADR 0004 test: three arms (EF, plain offsets, raw) | `pq_bench` neighbours on orkut, 1 and 16 threads, interleaved A/B | pending |
+| T7 | Read both ends of a list with one select plus a scan to the next one bit | ef.rs | m7-08 | an EF `get_pair` microbench | pending |
+| T8 | m7-06's DuckPGQ re-run must test the bounded functions; unbounded paths will run out of memory by construction | shortest_path.cpp:80-85 (checked) | m7-06 scope line | the re-run itself | pending |
+| T9 | m9-03 spike B: override `degree` and `neighbors`, synthesize EdgeIds; the bridge must not build objects per hop | grafeo traits.rs:228-230, 638-655; ArcadeDB GAVFusedChainOperator.java:53-80 | m9-03 scope | count allocations per 2-hop | pending |
+| T10 | m7-07: start from 20-landmark labelling (HL or QbS); drop CH/CCH and full PLL for social graphs | farhan-2019 Tables 2-3; wang-2021 Table 2; ArcadeDB GlobalConfiguration.java:3838-3848 | m7-07 design | 20 BFS on orkut; Friendster queries under a cgroup, blocks touched against bidirectional BFS | pending |
+| T11 | A GQL subset under D14 offers ALL SHORTEST and ANY SHORTEST only with our tie rule | deutsch-2022 Fig. 8 | m9-03 "what the language does not promise" | – | pending |

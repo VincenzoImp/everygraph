@@ -29,7 +29,9 @@ conda-forge, Debian and Docker.
 one RNG stream per OpenMP thread (parallel_rng.hh), so random results depend on the
 thread count.
 
-**Takeaways.** Mask views without a copy: the same idea as our D10 views. Nested SBM is
+**Filtered views, by a second subagent** (graph_filtered.hh:30-410, graph_filtering.hh:157-167): masks are Boost filter_iterators; an out-edge passes when edge_pred(e) and vertex_pred(target) hold, so every entry of a list is still visited (:35-48); a filtered out_degree counts by iteration (:383-390); num_vertices() and num_edges() return the unfiltered counts on purpose (:300-317); "no overhead when not filtered" comes from dispatch to an unfiltered type (graph_filtering.hh:157).
+
+**Takeaways.** Mask views without a copy: the same idea as our D10 views. graph-tool's masks do not skip whole lists and report unfiltered counts; m7-04's node mask over the Elias-Fano offsets would go beyond it. Nested SBM is
 the quality reference for hierarchies (r3); it is costly and stochastic.
 
 **Safe claims and do-not-claim.** Safe: "graph-tool has no PyPI wheels". Do not claim its
