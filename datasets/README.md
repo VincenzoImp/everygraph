@@ -57,10 +57,9 @@ below quote them. The registry records what the source says, not legal advice. I
 - **DIMACS10** `europe.osm` is derived from 2010 OpenStreetMap data.
 - **Wikimedia** publishes the clickstream data under CC0.
 - **No registered dataset states terms that forbid commercial use**, but SNAP and LAW
-  state no terms at all, which is not the same as a licence. MovieLens 100K was in an
-  earlier version of the registry as the bipartite graph and was removed: its terms
-  allow research use only, with no redistribution. Tier 1 uses a generated bipartite
-  graph instead.
+  state no terms at all, which is not the same as a licence. MovieLens 100K is not
+  registered: its terms allow research use only, with no redistribution. Tier 1 uses a
+  generated bipartite graph instead.
 
 Fields that could not be checked against the source are listed as "not verified" in each
 section and marked † in the table. For most datasets that is the licence: a source that

@@ -14,7 +14,7 @@ labels: area:algorithms, type:experiment, P1, risk:medium, size:L, lab-evidence
 - [ ] **SSSP** (r2 T9, P7): Δ = median of sampled weights ÷ average degree; natural weights (an OSM extract) against uniform; integer against f64 costs, to separate the representation from the algorithm; count rounds and relaxations. Against GAP and PASGAL.
 - [ ] **PageRank on raw arrays**: after PR #339 `pr32` was 1.10× the lab at 16 threads (`bench/results/edge-map/20261127T062155Z-3b3befb5cf63.jsonl`). Candidates: the loop-count pass for strengths, the f64 strengths read per iteration, the inner loop. Also weighted PageRank on a per-pair column against unweighted.
 - [ ] **Strong components** (PR #277): BGSS without vertical granularity control and hash bags; against GBBS and PASGAL SCC on web-google, roadNet-CA, twitter-2010.
-- [ ] **In-adjacency transpose** (PR #239): count pass and scatter against the lab's raw transpose on twitter-2010; the stable-scatter design of {{#f2-06-ingest-product}} is one arm.
+- [ ] **In-adjacency transpose** (PR #239): count pass and scatter against the lab's raw transpose on twitter-2010 (the product's official run before F2: `bench/results/transpose/20261127T010049Z-2510b9c16c0a.jsonl`, 16 and 32 threads, 4 and 24 GiB); the stable-scatter design of {{#f2-06-ingest-product}} is one arm.
 
 **Design.** Production and research codes first: GAP, GBBS, ConnectIt, Parallel-KCore, PASGAL are the references built under `bench/` ({{#m3-12-perf-tracking}}). Each arm that wins lands in the product kernel on the shared primitives, with its registry entry's counted work updated.
 

@@ -8,6 +8,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 **Context**
 - Unused dependency: `xxhash-rust` in `crates/everygraph-cli/Cargo.toml` l. 30–32 (audit D-04; r7 E8, `docs/research/review-2026-12/r7-trust/experiments/e8.md`).
 - Public functions that no product code calls, listed by the sweep of #327 and carried by {{#m2-31-cleanup-audit}}: `Dictionary::renumber`, `Dictionary::is_renumbered`, `Dictionary::range_search` (`ingest/src/ids/dict.rs`), `with_order`, `with_layout` (`ids/build.rs`), `ColumnType::edge_id` (`format/src/columns/mod.rs`), `into_source` (`container/read.rs`), `is_clean` (`columns/stats.rs`). Some may go with {{#f0-07-ingest-ids}}.
+- Two examples that no benchmark spec, tool, CI job or open issue runs: `crates/everygraph-community/examples/map_bench.rs` (the map tree timed in-process; `bench/specs/hierarchy-shaping.toml` measures the lab instead) and `crates/everygraph-ingest/examples/build_ab.rs` (an exploratory A/B of #35; `bench/specs/build.toml` measures the build). Each is deleted, or a spec or issue that needs it is named.
 - Three buffers allocated outside the memory accountant, marked `TODO(#200)`: the bounce buffer of `SegmentReader` (`core/src/segment.rs`) and the direct-I/O bounce buffers of `FileSource` and `BlockWriter` (`io/src/file.rs`, `io/src/sink.rs`).
 - REPORT § 6.13, "How cleanliness is kept": no unused dependency (`cargo machete`), no unused public item, no duplicated helper, no leftover branch or scratch; a simplification pass at the end of every milestone.
 
@@ -16,7 +17,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - Route the three `TODO(#200)` buffers through the accountant, or record in one place why each is allowed.
 - Simplification pass: for each product module, one line in the report: can it be smaller, with fewer types or variants, without losing a needed feature? Each "yes" is fixed here if small, or becomes an issue.
 - A light dogfood pass: the commands of `README.md` and the stories of `docs/api-sketch.md` that run today give the same output as before F0, except the removed seconds ({{#f0-03-planner-time-model}}). F0 changes no result, so no official window is planned.
-- `docs/reports/F0.md` (CLAUDE.md § 10): each exit criterion of {{#f0-00-epic}} with its evidence; source and test lines per crate before and after F0; what was deleted, what was kept and why.
+- `docs/reports/F0.md` (CLAUDE.md § 10): each exit criterion of {{#f0-00-epic}} with its evidence; source and test lines per crate before and after F0 (`tools/count_lines.py`); what was deleted, what was kept and why.
 
 **Acceptance criteria**
 - [ ] `cargo machete` reports nothing for product crates; its output in the pull request
