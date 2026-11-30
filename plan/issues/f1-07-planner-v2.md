@@ -31,6 +31,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - **Deleted:** the fixed thresholds that steps 1–3 replace. A cost model across plans, a budget split across holders, or a robust pick among near-best plans enter only if the matrix shows measured regret of these three steps (REPORT § 6.8, "Kept as research").
 
 **Acceptance criteria**
+- [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: the tests `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-kernels/tests/planner.rs) and `test_kernel_events_follow_the_event_schema` (crates/everygraph-py/tests/test_kernels.py) run again (their ignore and skip marks removed).
 - [ ] On the oracle corpus and the matrix subset: every refusal names a smallest budget, and a run at that budget succeeds; the memory bound holds against `Budget::peak`
 - [ ] Estimates are monotone in the budget, and a view never needs more than its parent (r7 E4a kept as a test, over 1% budget steps)
 - [ ] Adaptation never changes bits: the determinism grid forces every switch at every pass boundary and compares hashes
