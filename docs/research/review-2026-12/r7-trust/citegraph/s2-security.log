@@ -13,3 +13,5 @@ seed: 2025 Tree Borrows
 failed: https://api.semanticscholar.org/graph/v1/paper/search/match?query=Kani%20Rust%20verifier%20model%20checking&fields=paperId,title,year,venue,externalIds,citationCount,openAccessPdf
 unresolved seed: Kani Rust verifier model checking
 seed: 2020 A marriage of pointer- and epoch-based reclamation
+seed: 2026 Miri: Practical Undefined Behavior Detection for Rust
+1416 candidates

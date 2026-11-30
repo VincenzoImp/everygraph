@@ -13,7 +13,7 @@ read: partial
 read_parts: [abstract, §I–III (data), RQ on fault types (Fig. 3), flakiness, time-to-detect (Fig. 5), time-to-fix]
 retrieved: 2026-11-30
 area: r7-trust
-cites: [klees-2018-evaluating-fuzz]
+cites: [klees-2018-fuzzing]
 cited_by: []
 ---
 **Problem and contract.** What does continuous fuzzing find in practice, how fast, and
