@@ -1,22 +1,36 @@
 ---
-title: Quality gates against reference implementations
-milestone: M4 · Communities and hierarchy
+title: Community quality protocol and references on six graph families
+milestone: F3 · Communities and hierarchy
 labels: type:infra, area:community, P0, risk:medium, size:M, lab-evidence
 ---
-**Why.** Speed without quality is a trap. Quality must be a CI gate, measured with one common routine.
+**Goal.** One routine measures the quality of our partitions and of the reference tools' partitions, on the same graphs, and records the comparison per release. A change of our deterministic output is never silent.
 
-**Scope**
-- [ ] One evaluation routine (modularity at γ, number of communities, disconnected communities, size distribution) applied to our output and to every reference partition — as `b2 eval` did in the lab
-- [ ] References with pinned versions: NetworKit ParallelLeiden and PLM, igraph multilevel and Leiden, leidenalg, GVE
-- [ ] Graph families from {{#m1-10-graph-families}}: social, web, road, bipartite, weighted, directed
-- [ ] The default number of Leiden iterations confirmed or changed: quality and time at 1, 2, 3 iterations and at convergence on these families, recorded in FINDINGS; a change of default goes through an ADR (`design/DECISIONS.md`, 2026-11-25; moved here when {{#m4-01-leiden-production}} closed)
-- [ ] Planted-partition benchmarks (LFR, degree-corrected SBM) with NMI/ARI against ground truth, across mixing levels — modularity alone is not evidence of correct communities
-- [ ] Gates: quality mode within 1% of the best reference modularity per graph; default mode within 3%; NMI on LFR within 0.02 of leidenalg
-- [ ] The reference of each gate is named per graph, with its tool, version, iterations, repetitions and machine; it is run on this machine with the same graph and preprocessing (DESIGN § 6, restated 2026-11-25). lj: igraph Leiden 0.7695, one run of two iterations (FINDINGS "Idle-machine re-runs"). Traag et al.'s 0.7739 (best of 10 replications × 10 iterations, their machine) is shown beside it as the published best, not used as the gate: against it our three-iteration 0.7647 is 1.2% below, which is a fair finding, not a regression (`docs/research/sota-communities.md` challenge 9). Friendster: the better of NetworKit PLM and GVE-Leiden on this machine
-- [ ] Beyond modularity (`docs/research/sota-communities.md` § 3, m4-05 row): seed-to-seed ARI as the baseline for every stability number; conductance and triad-participation ratio of found communities; precision and recall against SNAP's top-5,000 ground-truth communities on lj, orkut and Friendster (Yang–Leskovec: modularity ranks ground-truth communities "in nearly reverse order")
-- [ ] Track quality drift with thread count in `fast` mode (seen on orkut: 0.6836 at 1 thread → 0.6743 at 32)
+**Context.**
+- The official references file has no row for the product Leiden: it holds `leiden-lab`, `leiden-lab-det`, `leiden-gve`, `leiden-networkit` and `louvain-networkit` (`bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`; audit `issues.md` notes on #61, #259).
+- Modularity alone is not evidence of correct communities: it ranks ground-truth communities "in nearly reverse order" (Yang–Leskovec), and high-scoring partitions are rearrangements of shared building blocks (riolo-2020-consistency).
+- Seed variance: deterministic Q varies 2–3× more from seed to seed than fast varies from run to run (m1-04 finding 7). A single deterministic run is repeatable, not stable.
+- Known gap: on w-karate (34 nodes) the deterministic default is 5.0% below igraph's mean, the quality mode 0.9%; CPM 5.4% and 3.4% (PR #294).
+- The protocol is r3's (`r3-communities/synthesis.md` § 3, § 4; T9, T12, T17), checked by the second reading (`coherence.md`).
+- Production practice: NetworKit and igraph publish partition-comparison tools and benchmark on LFR; Graphalytics checks outputs against reference outputs; clusim (gates-2019-clusim) gives element-centric similarity.
 
-**Acceptance**
-- Nightly job produces the quality table; a regression beyond the gates fails the build
+**Design.** One evaluation routine applied to every partition, ours and the references':
+- modularity at γ (and CPM where used), number of communities, disconnected communities, size distribution;
+- seed spread over 7 seeds: mean, min, max of Q; element-centric similarity and per-node frustration across seeds (gates-2019); NMI only beside them;
+- the fast-vs-deterministic Q gap, stated beside D14;
+- well-connectedness: the share of communities with min cut ≤ log10 n (park-2024-wellconnected), on lj and orkut, a sample of 1,000 on Friendster (r3 E6);
+- conductance (median) and precision/recall against SNAP's top-5,000 ground-truth groups on lj, orkut and Friendster, reported as agreement with one kind of metadata, not accuracy (peel-2017-metadata);
+- planted recovery on LFR and nested SBM across mixing levels, after checking the planted communities are connected (lancichinetti-2008-lfr); Bayan's exact optimum on graphs ≤ 3,000 edges as an oracle calibration;
+- an id-permutation and seed check (r10 M7, mcnutt-2020-mirages): permute node ids, change the seed, and report how many regions and pairs keep their meaning.
 
-**Depends on** {{#m4-01-leiden-production}}, {{#m0-03-bench-harness}}, {{#m1-10-graph-families}}
+References with pinned versions, run on this host on the same CSR and preprocessing, thread count stated: NetworKit ParallelLeiden and PLM, igraph Leiden and multilevel, leidenalg, GVE-Leiden (f32 noted). The product Leiden gets its row in the references spec. Graph families from {{#m1-10-graph-families}}: social, web, road, bipartite, weighted, directed.
+
+Gate: a deterministic result is pinned per graph and seed (hash and Q). CI fails when either changes unless the pull request updates the pinned values and adds a FINDINGS line saying why. The comparison with the references is recorded per release, never gated by a fixed ratio (REPORT § 8.2).
+
+**Acceptance criteria**
+- [ ] The routine gives the same numbers for a partition read from any tool's output (test on oracle partitions against scikit-learn and igraph).
+- [ ] The quality table for the six families exists as a result file, with each reference's tool, version, iterations, repetitions and machine named.
+- [ ] Small graphs run in a scheduled GitHub-hosted workflow within the free quota; Friendster and the large families run in the coordinator's window.
+- [ ] The pinned-result gate fails on a seeded change of one Leiden decision (mutation test) and passes when the values and the FINDINGS line are updated.
+- [ ] The w-karate gap and every other recorded gap name a cause or an open issue.
+
+**Depends on** {{#f3-01-leiden-registry}}, {{#m1-10-graph-families}}

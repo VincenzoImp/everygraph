@@ -1,6 +1,6 @@
 ---
 title: Summary export: k-threshold merging, stripped provenance, a reconstruction test
-milestone: M5 · The map
+milestone: F4 · The map
 labels: type:feature, area:map, P1, risk:medium, size:M
 ---
 **Why.** `reveal=` is required when a map is written for sharing, with `"full"` or `"summary"` (`design/DECISIONS.md`, "What a shared map reveals"). The decision is right, but "summary" is not specified, and as the tile format stands it is not safe (`docs/research/sota-human-factors.md` § 3):
@@ -17,7 +17,11 @@ Decided 2026-11-25, in v0.1, before the tile format freezes (`docs/research/READ
 - [ ] Provenance reduced to a label; attribute summaries and the time slider off unless asked for ({{#m5-13-attribute-overlays}})
 - [ ] k written in the file's metadata and in the caption ("groups under k hidden"); its default and its name chosen here, recorded in `design/DECISIONS.md`
 - [ ] The export path of {{#m5-09-static-export}} (`--reveal summary`, `reveal="summary"`) writes exactly this
-- [ ] An adversarial test that tries to reconstruct any hidden count — a small region's size, a node's degree, an edge below k — from the file, by subtraction or from any section, and must fail
+- [ ] Secondary suppression (r10 P1; hundepool-2026-sdchandbook § 5.3): every merged group itself holds ≥ k nodes and ≥ 2 members, else it is recoverable by subtraction. Detect blocks of density 0 or 1 (every pair known) and hubs that dominate a small region's volume (dominance check, § 4.2.1; liu-2008-identity), and merge them too
+- [ ] An adversarial test that tries to reconstruct any hidden count (a small region's size, a node's degree, an edge below k) from the file, by subtraction or from any section, and must fail. It bounds every hidden count with a linear or integer program, a feasibility interval, not only by subtraction: a table with rule-of-three suppression still had one solution (garfinkel-2019-reconstruction; r10 P2)
+- [ ] One summary map per graph version is the documented rule; re-exporting a summary of the same graph with another k, seed, resolution or version warns, because two summaries can be differenced (r10 P3; dinur-2003-revealing)
+- [ ] A summary map omits the graph identity digest, paths and modification times: the digest is a fingerprint that confirms a candidate graph (r10 P5; {{#f4-01-egmap-freeze}} F3). A full map carries the engine version, the graph identity and the map parameters
+- [ ] Wording (r10 P4 and § 8.1, after hay-2008-resisting Def. 3): "regions of at least k nodes with exact counts; from this file alone, structure cannot narrow a node to fewer than k". It must hold for every leaf, `aggregate` and "other". The docs add that linking with outside data can name regions (nilizadeh-2014-community), and withdraw the claim that k-merging is new as a map technique
 
 **Acceptance**
 - The reconstruction test fails to recover any hidden count on every oracle graph and on lj
@@ -28,4 +32,4 @@ Decided 2026-11-25, in v0.1, before the tile format freezes (`docs/research/READ
 
 **Pointers.** `docs/research/sota-human-factors.md` § 2 ("Privacy of released graph summaries"), § 3 (the "What a shared map reveals" row), § 4 challenge 1, § 5.
 
-**Depends on** {{#m5-02-tile-format}}, {{#m5-03-tile-builder}}
+**Depends on** {{#m5-02-tile-format}}, {{#m5-03-tile-builder}}, {{#f4-01-egmap-freeze}}

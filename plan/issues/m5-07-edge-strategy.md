@@ -1,6 +1,6 @@
 ---
 title: Edges on the map: production implementation
-milestone: M5 · The map
+milestone: F4 · The map
 labels: type:feature, area:viewer, P0, risk:high, size:L, lab-evidence
 ---
 **Why.** Edges are the difference between a graph map and a bubble chart, and they are the weakest part of the lab prototype (fog inside giant communities; 90% of edge weight undrawn on orkut at the deepest zoom).
@@ -11,11 +11,13 @@ labels: type:feature, area:viewer, P0, risk:high, size:L, lab-evidence
 - [ ] On-demand ego edges for the selected node or region from the per-node adjacency section (static) or the engine (live)
 - [ ] Hub handling: degree-capped drawing with an explicit "+k more"
 - [ ] Shown vs omitted weight displayed for every view
+- [ ] The "strongest links" ribbons take their width from coupling (weight relative to the two regions' volumes), not raw count: with links drawn, readers follow link length and width (fabrikant-2004-network: width overrides distance, r = .05), and on lj raw-count ribbons mostly touch the largest region (r10 M4; `design/DECISIONS.md` "Connections with nothing selected"). A visible change: preview first
 - [ ] The overview without selection, if {{#m1-06-edge-rendering}} adopts it after its preview under `design/preview/` (added 2026-11-25, `docs/research/sota-maps.md` challenge 5): a reordered matrix of the current parent's children with exact weights; a per-region external-weight glyph; "showing X% of inter-region weight" on the strongest-links layer. Built only to the approved preview and its row in `design/DECISIONS.md`
 
 **Acceptance**
-- The evaluation tasks from {{#m1-06-edge-rendering}} — "which regions does X bridge", "what are the strongest ties of this community", "is this node a hub", and "which regions are most tightly coupled" (with and without the matrix) — are answerable in < 30 s on lj and orkut, in a formative agent-driven session as in {{#m5-06-viewer-ux}} (`design/DECISIONS.md`, "Usability, accessibility and hardware checks"): 3–5 Claude agent sessions briefed as the target personas, Playwright on the viewer, from screenshots and the accessibility tree; task success, steps, time (counted as in {{#m5-06-viewer-ux}}) and errors recorded; failures reported, no success rate claimed. A session with people is advisable after 0.1, not a gate
-- No view draws more edges than the per-frame budget; selection edges appear within 200 ms from a static file
+- The evaluation tasks from {{#m1-06-edge-rendering}} ("which regions does X bridge", "what are the strongest ties of this community", "is this node a hub", "which regions are most tightly coupled", with and without the matrix) run on lj and orkut in agent sessions under the protocol of {{#m5-06-viewer-ux}}; failures filed as issues; no success rate claimed. A session with people is advisable after 0.1, not a gate
+- No frame draws more edges than the cap the adaptive control set for it (test), and the shown and omitted weights in the caption equal the file's values exactly (test)
+- Selection-to-edges latency from a static file recorded by {{#m5-11-perf-accessibility}}
 
 **Depends on** {{#m1-06-edge-rendering}}, {{#m5-05-viewer-core}}
 
