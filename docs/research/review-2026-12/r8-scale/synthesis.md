@@ -5,9 +5,9 @@ above 2^32, extreme public graphs, checkpoint and resume, and the map pipeline a
 scale (m9-07, m9-13, m9-14, m9-18, m2-13, m3-15).
 
 Code read at origin/main `2c861d69`; the code lines of L1 and L10 re-checked at
-`53feb9ff` (no change under `crates/` since). Cards: 42 in `cards/`. Read depth: 18 full,
-12 partial, 2 code, 3 secondary, 7 abstract. Full reads went from 8 (checkpoint 1) to 18
-in this round; Seraph's §1–4.3 (r1-ooc's card) were also read in full for § 2. This
+`53feb9ff` (no change under `crates/` since). Cards: 42 in `cards/`. Read depth: 19 full,
+12 partial, 2 code, 2 secondary, 7 abstract. Full reads went from 8 (checkpoint 1) to 18
+in this round, and to 19 with Daly (late papers, 2026-11-30); Seraph's §1–4.3 (r1-ooc's card) were also read in full for § 2. This
 follows the coordinator's target of 15–25 full reads per area (2026-11-30), not
 PROTOCOL.md's 50: the review states this coverage openly. The citation graph was triaged
 in queue.md (§ "Citation-graph triage"); § 11 records the frontier not expanded.
@@ -21,14 +21,16 @@ in queue.md (§ "Citation-graph triage"); § 11 records the frontier not expande
 | 3 | m9-07: 2-D vs combined spill is open and depends on locality; batches, not mmap; lanes and sparse cell index are omitted costs (§2) | Chen–Gan–Suel, GraFBoost, NXgraph, G-Store, DFOGraph, V-Part, Seraph §1–4 | full |
 | 4 | Ids above 2^32: public u64 now; partition-local ids at m9-07 with a sparse cell index (§4) | G-Store (full), GBBS/GAP code, Graph500 spec (full) | full or code |
 | 5 | NUMA: interleave by default, placement as a property of one array type, replication only on weak interconnects; huge pages explicit and allocated first (§3) | Malicevic, Gill, Polymer, Shoal, smart arrays, Manocha 2022, Beamer (full); GBBS, Sage (partial: their NUMA lines only) | full, except the GBBS and Sage lines |
-| 6 | Resume: classes per kernel, exact snapshots at boundaries, verifying traces (§6) | Schelter, DFOGraph (full); Mokhov (partial: §2 and §4, the trace vocabulary; §3 and §5 are Haskell models that do not bear on it); Daly (secondary: the interval rule via UTEP TR-07-55) | partial: rests on Mokhov §2, §4 and on a secondary source for the interval |
+| 6 | Resume: classes per kernel, exact snapshots at boundaries, verifying traces (§6) | Schelter, DFOGraph, Daly (full; Daly read at the primary source 2026-11-30); Mokhov (partial: §2 and §4, the trace vocabulary; §3 and §5 are Haskell models that do not bear on it) | partial: rests on Mokhov §2, §4; the interval rule is now full |
 | 7 | Extreme graphs (§5) | WDC page, Graph500 spec, SWH SANER (full); SWH 2024 sizes secondary | partial for the SWH 2024 sizes |
 | 8 | Map pipeline at scale (§7) | TeraHAC (partial: §1, §5 scale claims), COST, Beamer (full) | partial |
 
 **Changed by full reads in this round:** § 2 verdict (2-D no longer the default winner;
 Seraph does send uncombined updates on sparse chunks); § 3 replication gain (interconnect
 dependent), huge-page pressure (only near the host's free memory) and the Manocha speedup
-baseline; § 6 checkpoint cost (cluster number, not ours).
+baseline; § 6 checkpoint cost (cluster number, not ours). Late papers (owner downloads,
+2026-11-30): Daly at the primary source confirms takeaway 6's interval rule and removes
+restart time from it; takeaway 6 stays partial only through Mokhov.
 
 r1-ooc owns Seraph, GridGraph, X-Stream, Mosaic, FlashGraph, Graphene, CAVE, Blaze,
 LUMOS and the CSUR survey; this area cites its cards (`yang-2024-seraph`,
@@ -297,7 +299,12 @@ happened (L10). At m9-07, prefer option 2, because it shares its artifact with �
     iteration or level boundary: n·w bytes written sequentially.
 - *Interval.* τ ≈ √(2δM) − δ (Young; Daly) with δ the snapshot time and M the mean time
   to interruption. For δ = 5 s and M = 24 h: about 15 minutes (arithmetic, assumed
-  values) (`daly-2006-checkpoint`, secondary). Never every iteration.
+  values) (`daly-2006-checkpoint`, read in full). The primary source adds two facts: the
+  simple rule is within 5% of the optimal wall time even at δ = M/2, so the higher-order
+  terms are not needed; and restart time drops out of the optimum in the full model, so
+  the time to reopen and remap a file does not change the interval (Daly §6, Table 2).
+  M is a guess on a desktop, so a fixed default plus "always at a phase end" is enough.
+  Never every iteration.
 - *Fingerprints and reuse.* Build-system traces: a verifying trace (hash of inputs,
   options, code version) decides whether a task reruns; a constructive trace stores its
   output; early cutoff skips dependants whose inputs hash equal
@@ -412,7 +419,7 @@ and a forward snowball from DFOGraph and V-Part were not run.
   two Tsinghua groups; Penn State V-Part; CUHK Seraph).
 
 **Frontier not expanded** (each with its queue.md row):
-- Fully external: TurboGraph++ (missing, ACM), PartitionedVC (abstract only), HUS-Graph
+- Fully external: TurboGraph++ (owner download 2026-11-30; read by r1-ooc, cited from r1's card, not duplicated here), PartitionedVC (abstract only), HUS-Graph
   (TPDS 2020), MultiLogVC, Wonderland, GraphSD, Chiang et al. 1995, Mehlhorn–Meyer
   external BFS, the read-only semi-external model (2021).
 - NUMA and memory: GraphGrind and Gemini NUMA parts (r2-kernels), Carrefour, HawkEye,
@@ -420,9 +427,9 @@ and a forward snowball from DFOGraph and V-Part were not run.
   graph studies (FAM-Graph, RDMA far memory, the 2026 disaggregated-memory survey).
 - Generators and datasets: TrillionG (PDF found, not read: no decision depends on it),
   Seshadhri et al. on Kronecker flaws, LAW crawls, Common Crawl host graphs.
-- Resume: Pregel (missing), Zorro, Daly at the primary source (missing).
+- Resume: Pregel (missing), Zorro.
 - Maps: ParHAC (in the citation graph), web-scale map layouts.
 - io_uring across several devices.
 
 **Not verified.** G-Store's per-iteration time (text and Table III disagree); Software
-Heritage sizes at the primary page (anti-bot wall); Daly's formula at the primary source.
+Heritage sizes at the primary page (anti-bot wall).

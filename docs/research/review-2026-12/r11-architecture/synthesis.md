@@ -42,7 +42,7 @@ Labels, as CLAUDE.md § 3 asks:
 - the `planner-kernels` rows of
   `bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl` (official).
 
-**Sources:** 50 cards in `cards/`.
+**Sources:** 52 cards in `cards/`.
 - 15 from code or source documents: DuckDB (two), Velox, DataFusion (two), Polars (two),
   GBBS, Gunrock, NetworKit, LAGraph, Neo4j GDS, GDAL, Linux, Spark's documentation.
 - 35 from papers and one thesis. Read in full: 9 (Dageville 2002, Haritsa 2020, Raman
@@ -300,7 +300,15 @@ Rules:
 2. **Divide the rest greedily by saving per byte.** DuckDB's greedy gradient
    (`temporary_memory_manager.cpp:250-294`; thesis §5.6: start every holder at its
    minimum, then give a fraction of the free memory to the steepest holder, never above
-   its size) is enough. Our holders are few, and their savings are piecewise linear in
+   its size) is enough **only when every holder lives for the whole run** (one capacity
+   constraint: a fractional knapsack, where greedy by slope is optimal). When holders
+   live in different phases and some keep their bytes from one phase into the next,
+   there is one constraint per phase, and a phase-by-phase greedy can be the worst
+   choice: in Nag and DeWitt's tests it lost even to equal shares, while one linear
+   program over all operators and phases was best and a "smallest first" heuristic was
+   close (`nag-1998-memalloc`, Figs. 7–9, read in full). Our holders are few and their
+   savings piecewise linear, so solve the multi-phase case exactly: a small linear
+   program over (holder, phase), or the grid search below over whole divisions. Our holders are few, and their savings are piecewise linear in
    the bytes they hold (O1: linear up to f*, flat after) or a step (raw copy). Oracle's rule 3
    generalizes: give no memory where a holder's curve is flat (a sort between its
    one-pass and cache sizes), and give it to a holder whose curve slopes
@@ -337,7 +345,9 @@ saves about X s, up to Y GiB". Oracle9i showed administrators the same kind of c
 hit rate against memory target (`dageville-2002-oracle`, Fig. 9). Two more outputs are
 cheap because the model has one parameter and is closed-form:
 - a validity range: "this plan stays best between a and b GiB", from the crossings of the
-  cost curves (`raman-2004-pop`, `ioannidis-1992-pqo`);
+  cost curves (`markl-2004-pop` §2.2, read in full; `raman-2004-pop`, `ioannidis-1992-pqo`).
+  POP needs a numeric root-finder because its cost functions are not piecewise linear;
+  ours are, so the crossings are exact;
 - a plan diagram along the budget axis, which shows every step before the run.
 
 Keep the time arms piecewise-linear in the budget on purpose: then crossings, ranges and
@@ -442,8 +452,18 @@ not results, may be reclaimed at any safe point. Reclaim changes time, never bit
 
    Memory is reserved at the start of a pass and allocated freely inside it, so no holder
    shrinks inside a pass (Photon's reserve-then-allocate, `behm-2022-photon` §5.3).
-   Routing that reorders work during a pass (Eddies, `avnur-2000-eddies`) stays out:
-   adaptations change where bytes come from, never the order of the arithmetic.
+   Routing that reorders work during a pass (Eddies, `avnur-2000-eddies`, read in full)
+   stays out: adaptations change where bytes come from, never the order of the
+   arithmetic. Eddies' own term fits the rule: adapt only at a "moment of symmetry",
+   where the state allows a change with no rework; for us, a pass or phase boundary.
+
+   Re-planning has a measured regression risk even when each check is sound: in POP's
+   real workload 22 of 39 queries got faster and 17 slower, the worst 5×, partly because
+   better estimates picked a worse plan (`markl-2004-pop` §6, Figs. 15–16, read in full).
+   POP's guards, to copy: check only where no work is lost (its lazy checks at
+   materialization points cost about 2–3%, Fig. 12); switch only when the measured value
+   leaves the plan's validity range, not on any difference; cap the switches per run
+   (POP: 3). For us the risk is time only: a switch never changes bits.
 3. **Provenance.** Every change made at run time is written into the result's provenance
    (#295, m3-29), beside the plan.
 
@@ -784,7 +804,7 @@ in full, or code read), *partial* (one or more sources read in part, said why), 
 | T13 | **New.** Direct reads in the product's streamed path come first: they remove most of cliff C3 and take the page cache out of the budget question | r1 P1; r1 T2–T3 | data | r1-ooc's issue; `edge_map` streamed source | adopt (r1's recommendation) |
 | T2 | The time model is off 6× in memory on Friendster and has the wrong shape out of core; the right shape is GAIL's (work × requests per edge × time per request) in memory and r1's max(C, (1−f)S/B) + (1−f)S·k out of core | § 2.3; `beamer-2015-gail`; r1 § 2.3 | full (GAIL); the thesis partial, not needed | `planner/cost.rs` | experiment E3 |
 | T3 | A resident prefix, owned and counted, with the rest streamed direct, is the only cyclic-scan policy that is optimal, deterministic and countable. Its value is bounded by f*: 0 for PageRank on this NVMe, ≥ 0.67 for WCC (r1's arithmetic) | `belady-1966-min`, `chou-1985-dbmin`, `mohan-2021-coordl`, `linux-2026-workingset-mglru`; r1's `sun-2019-graphmp` | partial: Belady and CoorDL read in part (Belady's copy was deleted for licence reasons; CoorDL's parts used are §6.1 and Fig. 12). The optimality claim is the standard MIN bound; GraphMP (r1, full) shows the curve measured | a new source (O1a); a new issue | experiment E2 (WCC first), then adopt where f* > 0 |
-| T4 | Divide the budget at plan time by a cost over the fractions each holder keeps, from exact sizes; no memory where a holder's curve is flat; stop when the saving per GiB is small. Cost-based division beat equal and proportional shares in DuckDB | `kuiper-2026-thesis` (Ch. 5), `duckdb-2026-tempmem`, `dageville-2002-oracle`, `chou-1985-dbmin`, `polars-2026-ooc` | full | `planner/`; ADR amending D11 | adopt; E2 calibrates the O1 holder |
+| T4 | Divide the budget at plan time by a cost over the fractions each holder keeps, from exact sizes; no memory where a holder's curve is flat; stop when the saving per GiB is small. Cost-based division beat equal and proportional shares in DuckDB | `kuiper-2026-thesis` (Ch. 5), `duckdb-2026-tempmem`, `dageville-2002-oracle`, `chou-1985-dbmin`, `polars-2026-ooc`, `nag-1998-memalloc` | full | `planner/`; ADR amending D11 | adopt; **corrected**: greedy by slope only when all holders live for the whole run; with phases, an exact LP or a grid search (Nag–DeWitt: a per-phase greedy lost to equal shares); E2 calibrates the O1 holder |
 | T5 | Reclaim of byte holders never changes bits; make it a ledger kind | `velox-2026-arbitration`, engine.txt Q5–Q6 | full (code) | `everygraph-core` memory | experiment E6, after 0.1 |
 | T16 | **Corrected.** The order of reclaim is not fixed ("clean first" was withdrawn): it follows the phase's cost of re-reading against writing; read-ahead windows go first | r1-ooc § 3 (Kuiper'24 § VII, full read by r1); `kuiper-2026-thesis` §5.3 states DuckDB's fixed rule | full (by r1) | `everygraph-core` memory; planner | adopt with T5 |
 | T6 | Enum dispatch spreads an operation over 8 files; registries beside the code cost 1–19 lines, and GDAL derives CLI, help, JSON usage and a generic binding from one declaration (r12 T9) | § 3.1–3.2; `gdal-2026-algorithm-registry` | full (code) | A1, A2; m6-01, m8-12 | adopt before 0.1 |
@@ -792,9 +812,9 @@ in full, or code read), *partial* (one or more sources read in part, said why), 
 | T14 | **New.** One per-node array type before 0.1, with r8's segment rule (one large segment on 64-bit), a placement property and a u64-capable index; it removes C1 and gates every new kernel | r2 `primitives.md` § 2; r8 L1–L3, § 3; § 3.1 fact 7 | data (code counts); the segment cost at 1 GiB is unmeasured | A4; ADR 0002 and 0003 amendments | adopt, after r8's E1 A/B |
 | T8 | The plan schema is closed; partial residency, the read mode and the list of holders need fields | ux-contract § 3.6; r12 synthesis § 2.7 | full (document) | schema | adopt before 0.1 |
 | T9 | Result model and per-operation version before 0.1 | § 3.1 fact 9 | full (code) | ADR | adopt |
-| T11 | `explain` shows the time-against-budget curve, the plan's validity range over the budget, and the next cliff; cost arms stay piecewise-linear so these are exact | `dageville-2002-oracle`, `raman-2004-pop`, `haritsa-2020-rqp`, `ioannidis-1992-pqo`, `hulgeri-2002-pqo` | partial: the first three in full; the PQO papers in part (their theorems on piecewise-linear costs were read; the algorithms' evaluation was not, and is not needed for a one-parameter grid) | planner/document.rs; ux-contract § 3 | adopt (needs T8's schema room) |
+| T11 | `explain` shows the time-against-budget curve, the plan's validity range over the budget, and the next cliff; cost arms stay piecewise-linear so these are exact | `dageville-2002-oracle`, `markl-2004-pop`, `raman-2004-pop`, `haritsa-2020-rqp`, `ioannidis-1992-pqo`, `hulgeri-2002-pqo` | partial: the first four in full (POP's main paper added 2026-11-30); the PQO papers in part (their theorems on piecewise-linear costs were read; the algorithms' evaluation was not, and is not needed for a one-parameter grid) | planner/document.rs; ux-contract § 3 | adopt (needs T8's schema room) |
 | T17 | **New.** Among plans within 1.2× of the estimated best, prefer the one least sensitive to the uncertain rates (drive, compute per entry); E1 asserts r7's monotone relations on estimates | `wolf-2018-robustness`; r7 T3 (`ba-2024-cert`) | full (Wolf); CERT by r7 | `planner/mod.rs`; `tests/planner.rs` | adopt E1 now; the tie-break after E3 |
-| T12 | Run-time adaptation only at pass and phase boundaries, physical choices only, by Kohn's extrapolation from measured pass rates, with named, switchable, logged rules and a distress event before failure | `kohn-2018-adaptive`, `xue-2024-aqe`, `spark-2026-aqe-docs`, `behm-2022-photon` | full for Kohn, Xue and Spark's documentation; Photon partial (§5.3 on reserve-then-allocate read; the rest is not used) | run.rs; M3-30 (#296); provenance (#295) | experiment, after 0.1 |
+| T12 | Run-time adaptation only at pass and phase boundaries, physical choices only, by Kohn's extrapolation from measured pass rates, with named, switchable, logged rules and a distress event before failure | `kohn-2018-adaptive`, `xue-2024-aqe`, `spark-2026-aqe-docs`, `behm-2022-photon`, `markl-2004-pop`, `avnur-2000-eddies` | full for Kohn, Xue, Spark's documentation, POP and Eddies; Photon partial (§5.3 on reserve-then-allocate read; the rest is not used) | run.rs; M3-30 (#296); provenance (#295) | experiment, after 0.1; **qualified**: switch only outside the validity range, at most a few times per run (POP: 17 of 39 real queries regressed) |
 | T10 | No autotuning, no DSL, no plugin ABI before 0.1 | § 3.5, `duckdb-2026-extensions`, `polars-2026-plugins`; GraphIt §4, §6.4, §7.3 | partial (GraphIt read in the sections cited; the rest is r2's) | – | reject or defer |
 
 **Takeaways changed by full reads in this round:**
@@ -809,13 +829,20 @@ in full, or code read), *partial* (one or more sources read in part, said why), 
   documentation).
 - No other takeaway was contradicted by a full read.
 
+**Late papers (owner downloads, 2026-11-30), all read in full:**
+- T4, by `nag-1998-memalloc`: rule 2's greedy by saving per byte is correct only for
+  holders that live for the whole run; across phases it needs an exact solution.
+- T12, by `markl-2004-pop`: re-planning gains a regression guard (range test, cap).
+- T11 now rests on POP's main paper, not only its demonstration; unchanged.
+- `avnur-2000-eddies` (rejection confirmed) and `lang-2007-grouping` (defer confirmed;
+  numbers now from the paper: −24% elapsed, −33% reads on five TPC-H streams) change no
+  takeaway.
+
 ## 6. Open doubts and what is not covered
 
-**Literature not obtained** (missing.md, 16 rows). The ones that matter:
-- Nag–DeWitt 1998 (memory split among the operators of one plan; high);
+**Literature not obtained** (missing.md, 11 rows). The ones that matter:
 - Aguilar-Saborit et al. 2008 (static, before-execution memory assignment; medium; new);
 - Davison–Graefe 1995 (the resource broker; medium);
-- Markl et al. 2004 (POP, main paper; medium);
 - Sacco–Schkolnick 1986 (medium).
 All are ACM papers; the owner can fetch them from the URLs in missing.md. Pang et al.
 1993 was found as a scan with no text layer; it needs OCR.

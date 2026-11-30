@@ -76,7 +76,7 @@
 | Johnson, Shasha, 2Q, VLDB 1994 | johnson-1994-2q | forward from LRU-K | accepted: card (rejected for our case) |
 | Megiddo, Modha, ARC, FAST 2003 | megiddo-2003-arc | forward from 2Q | accepted: card (rejected for our case) |
 | Zukowski et al., cooperative scans, VLDB 2007 | zukowski-2007-cscans | search: shared scans | accepted: card |
-| Lang et al., ICDE 2007 | lang-2007-grouping | search: shared scans | accepted: secondary card; full text missing |
+| Lang et al., ICDE 2007 | lang-2007-grouping | search: shared scans | accepted: card, read in full (owner download, 2026-11-30) |
 | Świtakowski et al., PBM, PVLDB 2012 | switakowski-2012-pbm | forward from cooperative scans | accepted: card |
 | Mohan et al., CoorDL, PVLDB 2021 | mohan-2021-coordl | search: pass-based caching | accepted: card |
 | Kumar, Sivathanu, Quiver, FAST 2020 | kumar-2020-quiver | backward from CoorDL | accepted: short card |
@@ -91,13 +91,13 @@
 | Dageville, Zaït, Oracle9i, VLDB 2002 | dageville-2002-oracle | seed | accepted: card (read in full) |
 | Davison, Graefe, SIGMOD 1995 (resource broker) | doi:10.1145/223784.223845 | seed | missing (ACM) |
 | Davison, Graefe, memory-contention responsive hash joins, VLDB 1994 | davison-1994-mcrhj | backward from the 1995 broker | accepted: card |
-| Nag, DeWitt, CIKM 1998 | doi:10.1145/288627.288647 | seed | missing (ACM): high priority |
+| Nag, DeWitt, CIKM 1998 | nag-1998-memalloc | seed | accepted: card, read in full as page images (owner download, 2026-11-30); corrects T4 rule 2 |
 | Kohn, Leis, Neumann, ICDE 2018 | kohn-2018-adaptive | seed | accepted: card |
 | Spark AQE: Xue et al., PVLDB 2024 | xue-2024-aqe | seed | accepted: card |
 | Spark AQE documentation 4.3.0 | spark-2026-aqe-docs | seed | accepted: card |
 | Behm et al., Photon, SIGMOD 2022 | behm-2022-photon | seed (does Photon discuss AQE) | accepted: card |
-| Markl et al., POP, SIGMOD 2004 | doi:10.1145/1007568.1007642 | seed | missing (ACM); the VLDB 2004 demonstration read: raman-2004-pop |
-| Avnur, Hellerstein, Eddies, SIGMOD 2000 | avnur-2000-eddies | seed | accepted: abstract card; rejected for kernels |
+| Markl et al., POP, SIGMOD 2004 | markl-2004-pop | seed | accepted: card, read in full (owner download, 2026-11-30); the VLDB 2004 demonstration is raman-2004-pop |
+| Avnur, Hellerstein, Eddies, SIGMOD 2000 | avnur-2000-eddies | seed | accepted: card, read in full (owner download, 2026-11-30); rejected for kernels |
 | Babcock, Chaudhuri, SIGMOD 2005 | doi:10.1145/1066157.1066172 | seed | missing (ACM; author page refused connection) |
 | Dutt, Haritsa, plan bouquets, SIGMOD 2014 | dutt-2014-bouquets | seed | accepted: secondary card; full text missing (TLS error) |
 | Haritsa, robust query processing tutorial, PVLDB 2020 | haritsa-2020-rqp | search: robust query processing overview | accepted: card |
