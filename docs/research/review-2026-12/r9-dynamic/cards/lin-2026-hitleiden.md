@@ -1,7 +1,7 @@
 ---
 id: lin-2026-hitleiden
-title: "Maintaining Leiden communities in large dynamic graphs (HIT-Leiden)"
-authors: Chunxu Lin, Yixiang Fang, and co-authors (see arXiv record)
+title: "Maintaining Leiden Communities in Large Dynamic Graphs"
+authors: Chunxu Lin, Yumao Xie, Yixiang Fang, Yongmin Hu, Yingqian Hu, Cheng Chen
 year: 2026
 venue: arXiv preprint
 arxiv: 2601.08554

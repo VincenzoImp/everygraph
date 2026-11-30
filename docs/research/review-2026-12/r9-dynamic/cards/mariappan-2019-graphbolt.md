@@ -8,7 +8,7 @@ doi: 10.1145/3302424.3303974
 record: crossref:10.1145/3302424.3303974
 fulltext: https://www.cs.sfu.ca/~keval/contents/papers/graphbolt-eurosys19.pdf (author page)
 local: /home/tux/graphlab/papers/r9-dynamic/2019-mariappan-graphbolt.pdf sha256:6914edd93f2d5ef9610e021aa5301f6abb364bb4f71de42e2afc65f45aa8f955
-code: https://github.com/pdclab/graphbolt (not cloned)
+code: https://github.com/pdclab/graphbolt [MIT, checked through the GitHub API] (not cloned)
 read: full
 read_parts: [§1–§4 incl. Theorem 4.1 statement, Algorithms 1–2, §5.1 setup, §5.2 Table 5 text]
 retrieved: 2026-11-30

@@ -9,9 +9,9 @@ arxiv: 2004.00803
 record: crossref:10.1145/3448016.3457263; unpaywall → arXiv 2004.00803v2
 fulltext: https://arxiv.org/pdf/2004.00803
 local: /home/tux/graphlab/papers/r9-dynamic/2021-feng-risgraph.pdf sha256:31e9bf7feb357e6cf261fd0ec03c379387739c4f8f4c2b693ef6696b7ad57a2e
-code: https://github.com/thu-pacman/RisGraph (not cloned)
+code: https://github.com/thu-pacman/RisGraph [Apache-2.0, checked through the GitHub API] (not cloned)
 read: partial
-read_parts: [abstract, §1, §2 API (versions, get_parent), §3 dependency tree model, §4 indexed adjacency lists, §5 safe/unsafe classification and epoch loop, §6.1 setup, Table 3]
+read_parts: [abstract, §1, §2 API (versions, get_parent), §3 dependency tree model, §4 indexed adjacency lists, §5 safe/unsafe classification and epoch loop, §6.1 setup, Tables 3–4]
 retrieved: 2026-11-30
 area: r9-dynamic
 cites: [vora-2017-kickstarter]
@@ -37,13 +37,20 @@ per-update analysis; better than KickStarter and Differential Dataflow with batc
 to 20 M updates (§1). Indexes cost 3.25× the raw data in memory (§4 text, line 697 of
 our text copy).
 
-**Limits.** Monotone algorithms only; in memory; high index memory.
+Table 4 ("the proportion of updates which modify the results"): with 10%, 50% or 90%
+of the edges preloaded, the share of updates that change BFS, SSSP, SSWP or WCC results
+is 0.00–0.13 on most graphs and up to 0.50 (BitCoin, WCC, 10% preloaded).
+
+**Limits.** Monotone algorithms only; in memory; high index memory. A batch is "all safe"
+only if every one of its updates is; with a few percent of result-changing updates, a
+batch of thousands of edges is almost never all safe.
 
 **Takeaways for Everygraph.**
 - *A cheap validity test for stored results.* For monotone results stored with a parent
   column (BFS, SSSP), a batch of insertions whose every edge is "safe" leaves the result
   unchanged, and checking that is O(batch) with random reads of two result values per
-  edge. So after an append, Everygraph could re-key such a result to the new graph
+  edge. By Table 4 this passes only for small batches; for larger ones, continuing the
+  monotone computation from the stored result is the exact and cheap path. So after an append, Everygraph could re-key such a result to the new graph
   identity without recomputing it, when the check passes. This needs the result's
   provenance to name the graph identity it was computed on, and a rule that a result may
   be *carried forward* to a later identity with a record of the check. Proposed as a

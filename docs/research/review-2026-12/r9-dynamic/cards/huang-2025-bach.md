@@ -8,7 +8,7 @@ doi: 10.14778/3718057.3718076
 record: crossref:10.14778/3718057.3718076
 fulltext: https://www.vldb.org/pvldb/vol18/p1509-miao.pdf
 local: /home/tux/graphlab/papers/r9-dynamic/2025-miao-bach.pdf sha256:eed1f7eb64c3296129427d113626909ed60d3c2201b0e4551cb14eef39f41a98
-code: https://github.com/2600254/BACH (not cloned)
+code: https://github.com/2600254/BACH [no licence file, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, §2 LSM background (tiering vs leveling), §3 overview, §8 setup, §8.2–8.3 result text]
 retrieved: 2026-11-30
