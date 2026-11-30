@@ -13,7 +13,7 @@ read: full
 read_parts: [abstract, §1–7, Figs. 4–8, Tables 2–4, App. A; src/sssp.cc, src/bfs.cc, include/bucketing/*.h, containers/chunk.h, leaves.h] (delegated to the gaps reader)
 retrieved: 2026-11-30
 area: r2-kernels
-cites: [beamer-2015-gap, dong-2021-rhostepping]
+cites: [beamer-2015-gap, dong-2021-rho-stepping]
 cited_by: []
 ---
 **Problem and contract.** SSSP distances (no parents), non-negative weights, int32 or float32 builds (no f64).

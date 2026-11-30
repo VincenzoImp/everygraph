@@ -133,3 +133,20 @@ search pass):
 - Coverage gap recorded: ICPP'26, Euro-Par'26, HPDC'26, ICS'26, CLUSTER'26, VLDB and
   SIGMOD'26 are covered only through citation graphs and web search (DBLP and S2 search
   blocked).
+
+SSSP reader (Opus, high), 2026-11-30, as it reported:
+- Semantic Scholar `/citations`: ρ-stepping 52 citers (35 from 2023–2026; kept Mind the
+  Gap, AdaMW, Wen FCPC'25); ordered GraphIt 56 citers (about 29 from 2023 on; kept MBQ
+  and PD3).
+- arXiv title searches (MBQ, Hyb-Stepping, adaptive SSSP, practical BFS/SSSP,
+  decreasing Δ): 0 hits. Crossref for licence and venue of 6 candidates.
+- Author page eecg.utoronto.ca/~mcj: MBQ (kept), a 2026 thesis (queued).
+- Adjacent-community query, web search "parallel label-correcting shortest path multicore
+  relaxed priority queue Dijkstra": 10 hits; kept the MultiQueue TOPC'25 version; rejected
+  OPMOS (multi-objective) and MLMQ (GPU).
+- Negative-results query, web search "delta-stepping reproducibility … does not
+  outperform GAP": 10 hits; kept PD3 (no gain over GAP on orkut and roads); queued LLP.
+- KIT author directory for Meyer–Sanders (ESA'98, Euro-Par'00 copies kept); the Elsevier
+  text link was blocked by the local permission classifier and not retried.
+- arXiv direct: 1411.1209, 2107.01350, 2109.00657, 2504.11652.
+- Backward references followed from ρ-stepping, ordered GraphIt, Mind the Gap, AdaMW.

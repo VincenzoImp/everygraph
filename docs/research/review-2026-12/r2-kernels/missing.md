@@ -59,3 +59,7 @@ answers the question on our machine.
 | A deterministic work–depth tradeoff for SCC (SPAA'25) | 10.1145/3694906.3743350 | https://dl.acm.org/doi/pdf/10.1145/3694906.3743350 | full text | nothing (theory) |
 | Montresor et al., TPDS journal version | 10.1109/TPDS.2012.124 | IEEE (paywall); arXiv 1103.5320 (6-page version read) | journal extensions | nothing |
 | Algorithm 1037, final ACM version | 10.1145/3577195 | https://dl.acm.org/doi/pdf/10.1145/3577195 (403); the 2022 preprint read | differences from the preprint, if any | nothing |
+| Meyer, Sanders, Δ-stepping (J. Algorithms 49(1), 2003) | 10.1016/S0196-6774(03)00076-2 | the Elsevier text link from Crossref (blocked by the local permission classifier); KIT author directory (only ESA'98 and Euro-Par'00 copies) | full analysis and experiments; the owner can fetch https://www.sciencedirect.com/science/article/pii/S0196677403000762 (open archive) | nothing |
+| Vedadi Gargary, Fuad, Hyb-Stepping (FCPC'25) | 10.1145/3711708.3723447 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723447 | full text (a candidate that claims to beat ρ/Δ*) | the SSSP frontier check (low) |
+| Hu, Li, Du, Ji, Adaptive optimizations for parallel SSSP (FCPC'25) | 10.1145/3711708.3723450 | https://dl.acm.org/doi/pdf/10.1145/3711708.3723450 | full text | the SSSP frontier check (low) |
+| Grimes et al., QPID (SPAA'26 BA) | 10.1145/3816782.3819208 | https://dl.acm.org/doi/pdf/10.1145/3816782.3819208 | full text | nothing |

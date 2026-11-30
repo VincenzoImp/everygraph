@@ -149,5 +149,25 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Lü et al., the h-index of a network node | doi:10.1038/ncomms10168 | Crossref | pending (h-index convergence) |
 | EMCore; Sarıyüce streaming k-core | – | SemiCore and Liu references | rejected: superseded / incremental |
 | Semi-external SCC | search term | BGSS gap | pending search |
-| ρ-stepping, Mind the Gap, AdaMW, Δ-stepping, ordered GraphIt, MultiQueues, LAGraph, push-pull GraphBLAS, Galois, Rusty-PBBS, Abdi SPAA'24 | various | seeds, earlier review | pending (not yet assigned: subagent limit) |
+| ρ-stepping; Mind the Gap; AdaMW; Δ-stepping; ordered GraphIt; MultiQueues; Engineering MultiQueues; Stealing MultiQueues; LAGraph; push-pull GraphBLAS; Galois; Rusty-PBBS; fearless Rust | see cards | seeds, earlier review | accepted: dong-2021-rho-stepping, dantonio-2026-mind-the-gap, dantonio-2025-adamw, meyer-1998-delta-stepping, zhang-2020-ordered-graphit, rihani-2015-multiqueues, williams-2021-engineering-multiqueues, postnikova-2022-smq, szarnyas-2021-lagraph, yang-2018-graphblas-pushpull, nguyen-2013-galois, abdi-2023-rusty-pbbs, abdi-2024-fearless-rust |
+| Multi Bucket Queues (SPAA'24) | doi:10.1145/3626183.3659962 | forward from ordered GraphIt | accepted: zhang-2024-mbq |
+| PD3, decreasing Δ-stepping (HPEC'24) | doi:10.1109/HPEC62836.2024.10938422 | negative-results query | accepted: hassan-2024-pd3 |
+| Δ-stepping journal version (J. Algorithms 2003) | doi:10.1016/S0196-6774(03)00076-2 | seed | missing (Elsevier open archive; script access blocked) |
+| Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from ρ-stepping | missing (ACM, CC-BY) |
+| Adaptive optimizations for parallel SSSP (FCPC'25) | doi:10.1145/3711708.3723450 | forward from ρ-stepping | missing (ACM) |
+| QPID strict concurrent PQ (SPAA'26 BA) | doi:10.1145/3816782.3819208 | forward from ρ-stepping | missing (ACM, CC-BY) |
+| Adaptive Δ-stepping in OpenMP (RI2C'23) | doi:10.1109/RI2C60382.2023.10355995 | forward from ρ-stepping | pending, low |
+| Walzer, Williams, exact analysis of the MultiQueue | arXiv:2410.08714 | AdaMW references | pending (theory) |
+| Meyer, Buckets strike back (IPDPS'02); Radius stepping (SPAA'16) | – | ρ-stepping references | pending |
+| Sridhar et al., Δ-stepping in GraphBLAS | arXiv:1911.06895 | LAGraph code | pending |
+| LLP framework (Δ from the median weight) | arXiv:2603.13147 | negative-results query | pending |
+| Bu, Kang, Shin, topology and edge-weight interplay | – | Mind the Gap reference | pending (weight generators) |
+| Optimized priority scheduling thesis (Toronto 2026) | TSpace 1807/153967 | author page | pending |
+| PMOD (Yesil et al.) | – | Stealing MQ references | pending |
+| FrontOrder (ICDE'25) | doi:10.1109/ICDE65448.2025.00258 | forward from ordered GraphIt | rejected for r2: route to r5 (ordering) |
+| (k,ρ)-shortcut theory; high-probability work-efficient algorithms | arXiv:2402.07771; arXiv:2605.13474 | forward from ρ-stepping | rejected: theory |
+| MLMQ (GPU), bucket-aware async GPU SSSP, bidirectional A* GPU, multi-GPU Bellman–Ford | – | forward from ρ-stepping | rejected: GPU |
+| Communication-efficient Δ-stepping (WiMob'23) | – | forward from ρ-stepping | rejected: distributed |
+| OPMOS / MPMOS | arXiv:2411.16667 | adjacent-community query | rejected: multi-objective |
+| A heuristic algorithm for shortest path search | arXiv:2506.19349 | forward from ρ-stepping | pending, low |
 | Shun–Tangwongsan triangles, LOTUS, MGT, EmptyHeaded, Peregrine, Sandslash, GraphMineSuite, HyperBall, KADABRA, SILVAN, Bavarian, Brandes, PLL, ADS/HIP, Oasis | various | seeds, coverage gaps | pending (not yet assigned: subagent limit) |
