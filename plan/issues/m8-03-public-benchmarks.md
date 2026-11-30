@@ -10,7 +10,7 @@ labels: type:docs, area:bench, P0, risk:medium, size:L, lab-evidence
 - Where we stand on orkut, 16 threads, official (`bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`): PageRank 1.11× GAP, components 1.43×, SSSP 1.25×, k-core 1.26× of Parallel-KCore, BFS with parents 5.4× GAP (REPORT § 4.2). These cover one graph family and one host.
 - The validation matrix ({{#f1-09-validation-matrix}}, REPORT § 8) records, per cell, regret, steps across budgets and the gap to the best known implementation. The report publishes these, not a speed claim from one graph.
 - The paired-round gate replaces the regression gate that alarmed on 47% of unchanged cases (r7 E5; {{#m3-12-perf-tracking}}).
-- Machine shapes (REPORT § 8.3): official numbers only from this host, idle, through the harness. On GitHub runners only counts, peaks, bits, refusals and in-job ratios. The owner's laptop through a probe-and-run script (owner's hands). Rented servers only with the owner's payment.
+- Machine shapes (REPORT § 8.3): official numbers only from this host, idle, through the harness. On GitHub runners only counts, peaks, bits, refusals and in-job ratios. The owner's laptop through a run script (owner's hands). Rented servers only with the owner's payment.
 - Published Friendster runs under a few GB are often not comparable as reported (KedaGraph uses a 6.86 GB compressed graph; ACGraph's PageRank is forward push; REPORT § 4.1).
 
 **Design**

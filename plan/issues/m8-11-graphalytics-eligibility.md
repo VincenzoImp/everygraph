@@ -6,7 +6,7 @@ labels: type:feature, area:bench, P1, risk:medium, size:L
 **Goal.** Everygraph runs the full Graphalytics suite on one machine: all six algorithms on every official dataset up to graph500-30 (447 M nodes, 17 B edges), which does not fit in this host's 61 GB. Not to win on time against clusters: to be a valid, fully disclosed entry (owner, 2026-11-26).
 
 **Context**
-- REPORT § 9.2: a breadth campaign beside 0.1, not a gate; it starts when F1 closes. Its code is mostly F1–F2 work, listed in **Depends on**. Vendors use Graphalytics as marketing and no audited results exist (r6 § 7).
+- REPORT § 9.2: a breadth campaign beside 0.1, not a gate; it starts when its dependencies close (f2-06 ingest, the segment lift, CDLP, LCC). Its code is mostly F1–F2 work, listed in **Depends on**. Vendors use Graphalytics as marketing and no audited results exist (r6 § 7).
 - Today every operation is refused above 2^27 nodes (audit C1); graph500-30 has 2^30 node ids. The segment lift removes that ({{#f1-03-node-array}}; r8 E1 ran 2^29-node WCC and PageRank in memory). The index passes one 1 GiB section at about 0.57 B nodes (D-22, {{#m2-32-large-sections}}).
 - A directed file with in-lists streams only components today (audit C4, L6): {{#f2-02-directed-streams}}.
 - {{#m1-20-ldbc-graphalytics}} validated kernels against reference outputs and recorded the run rules from specification v1.0.5 (§ 2.2.3, § 2.5.3, § 3.2.1).

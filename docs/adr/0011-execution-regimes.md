@@ -34,7 +34,7 @@ The planner (ADR 0031) runs an operation in one of these regimes:
 
 The regime, the read mode and the resident share change time and bytes read, never the
 result (ADR 0014). A switch happens only at a pass boundary and is recorded in the
-provenance (#295).
+result's run facts (`f1-02-result-model`).
 
 **The memory ledger** backs the no-OOM guarantee. It counts every holder exactly. **The
 page cache is not a holder:** the engine does not count it and does not rely on it.
@@ -195,5 +195,5 @@ programs.
 ## Closed by
 
 #60 (production out-of-core Leiden) for community detection; #296 (thrash refusal and
-the switch to direct streams); `f2-01-read-mode-residency` for the read modes and the
-resident share; #24 and ADR 0030 for graphs beyond the four social ones.
+the switch to direct streams); `f1-04-source-seal` for the read modes;
+`f2-01-read-mode-residency` for the resident share; #24 and ADR 0030 for graphs beyond the four social ones.

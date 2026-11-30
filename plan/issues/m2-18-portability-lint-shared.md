@@ -18,3 +18,5 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 - [ ] Adding a forbidden call to any covered crate fails CI with the shared message; the portability canary (`tools/check_portability_canary.py`) proves it per crate, ingest and io included
 - [ ] The numerics lists still flag the known violations when pointed at them: `lab/e-map/gmap/src/layout.rs` l. 139–140 (`cos`/`sin`) and `crates/everygraph-oracle/src/generators.rs` l. 282 (`powf`)
 - [ ] Lines of lint configuration before and after
+
+**Depends on** {{#f0-04-engine-crate}}, {{#f0-10-tests}} (this issue touches every crate, so it runs after the F0 rework that moves code across crates)

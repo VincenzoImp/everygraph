@@ -1,6 +1,6 @@
 # Review of 2026-12: report to the owner
 
-This report closes the review that the owner asked for on 2026-11-30. The review had five parts: an audit, the state of the art for the whole product, like-for-like experiments, an architecture review where nothing is fixed, and a rewritten plan with 0.1 and the releases after it. This report proposes; it decides nothing. After the owner approves it, the coordinator rewrites the issues, ADRs, documents, README and board from it and from [plan-diff.md](plan-diff.md).
+This report closes the review that the owner asked for on 2026-11-30. The review had five parts: an audit, the state of the art for the whole product, like-for-like experiments, an architecture review where nothing is fixed, and a rewritten plan with 0.1 and the releases after it. It describes the plan the owner approved on 2026-11-30, with the principles below. The issues, ADRs, documents, README and board follow it; [plan-diff.md](plan-diff.md) gives the fate of each issue that existed before.
 
 Companion files: [plan-diff.md](plan-diff.md) (the fate of every open issue, new issues, ADRs, documents); [matrix.md](matrix.md) (competitors × algorithms × resources); [register.md](register.md) (one row per card, made by [tools/register.py](tools/register.py)); [coherence.md](coherence.md) (the second reading); `audit/`; per area `synthesis.md`, `experiments/`, `cards/`, `missing.md`.
 
@@ -140,7 +140,7 @@ The review found four more:
 - Piped TSV escapes neither tabs nor newlines (`cli/src/table.rs:387-400`; r12 T6).
 - `.egmap` readers refuse unknown element codes (r4 F1).
 - Sampled components on directed out-lists read the data twice (`run.rs:824-827`; C17).
-- The storage probe exists only on Linux and guesses a kind from the device name; on macOS and Windows the plan writes `"free_bytes": 0` for "not known" (runner probe).
+- The memory query exists only on Linux, and the storage kind is guessed from the device name; on macOS and Windows the plan writes `"free_bytes": 0` for "not known" (runner probe).
 
 ### 3.2 Cliffs and hard limits
 
@@ -322,7 +322,7 @@ All exploratory, on this host. Generality: **M** = a mechanism or count that hol
 | r7 E5 | Is the regression gate sound? | 47% false alarms; paired rounds 0–2% per case | replace with paired rounds | M (cause); S (rate) |
 | r7 E8 | Unused dependencies? | one in product code (`xxhash-rust`, CLI) | remove; `cargo machete` in CI | M |
 | r7 E10 | Do release builds differ on the fuzz corpora? | no: 4,253 inputs × 3 builds | keep the written fix | M (these corpora) |
-| r11 runner probe | Do bits, peaks, estimates and read modes hold on other machines? | free GitHub runners: ubuntu x86-64 (AMD, Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows, plus this host; PageRank and WCC on web-google and roadNet-CA. One hash per case on all five machines, every regime, 1 and default threads. Peaks under the estimate everywhere and equal across platforms to 0.1 MB. Time estimates fail on every runner: the storage kind is guessed from the device name (same runner label: NVMe in one run, HDD in the next, 0.41 GB/s measured in both), so one estimate moved 23×; in-memory estimates 4–22× low (no fixed cost per call). Direct reads change nothing on a throughput-capped disk; Windows direct reads drop cached pages; macOS `F_NOCACHE` still serves cached pages | measure the read rate during the run, never guess a storage kind; add a fixed cost per call; storage probe on macOS and Windows; "unknown" never written as 0 | M (bits, peaks); S (two small graphs; no run waited on the drive) |
+| r11 runner probe | Do bits, peaks, estimates and read modes hold on other machines? | free GitHub runners: ubuntu x86-64 (AMD, Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows, plus this host; PageRank and WCC on web-google and roadNet-CA. One hash per case on all five machines, every regime, 1 and default threads. Peaks under the estimate everywhere and equal across platforms to 0.1 MB. Time estimates fail on every runner: the storage kind is guessed from the device name (same runner label: NVMe in one run, HDD in the next, 0.41 GB/s measured in both), so one estimate moved 23×; in-memory estimates 4–22× low (no fixed cost per call). Direct reads change nothing on a throughput-capped disk; Windows direct reads drop cached pages; macOS `F_NOCACHE` still serves cached pages | measure the read rate during the run, never guess a storage kind; add a fixed cost per call; the memory query on macOS and Windows; "unknown" never written as 0 | M (bits, peaks); S (two small graphs; no run waited on the drive) |
 | audit C1, C2 | Do the hard limits fire? | yes: 134,217,730-node path refused; D-01 at 8.4 M nodes | D-01, D-03 | M |
 
 Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 X1–X8; r5 E2–E8; r6 E-r6-2 to E-r6-8; r7 E1, E2, E6, E7, E9; r8 E2–E7; r9 E1–E3; r10 people studies; r11 E1, E5, E6; all of r12.
@@ -350,9 +350,10 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
                            │
    request + budget ──► PLANNER ◄── GRAPH STATISTICS (written in the .eg at build)
    (default budget:      1. feasibility: exact bytes per holder
-    a safe share of      2. in memory if it fits; else streamed
-    available memory)    3. later passes: residency and read mode
-                            from rates MEASURED in the first pass
+    a share of the       2. in memory if it fits; else streamed
+    memory the process   3. later passes: residency and read mode
+    may use, minus the      from rates MEASURED in the first pass
+    headroom)
                            │  plan (printable; explain)
                            ▼
                         EXECUTOR ── reserves in ──► MEMORY LEDGER (exact; per holder;
@@ -456,7 +457,7 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
   1. **Feasibility, exact and machine-independent** (as Neo4j GDS estimates memory per algorithm). Holders declare bytes from the registry formulas and the statistics. If none fits, refuse with the smallest budget that fits.
   2. **The obvious choice.** In memory if it fits the budget; else streamed. The read mode is direct where the platform supports it (P1, E4) and buffered elsewhere (macOS, Windows, refusing file systems; runner probe).
   3. **Adaptation at pass boundaries** (as Spark AQE). After the first streamed pass, the measured rates give f* = max(0, 1 − C·B/S). If f* > 0 and budget is left, later passes keep the most re-read data resident (E2). A switch happens only at a pass boundary, never changes bits (D14), and goes into provenance (#295).
-- **Default budget:** a safe share of the memory available to the process (the cgroup limit, or RAM), as DuckDB's default memory limit does. The user may set it; nothing else is required.
+- **Default budget:** a share of the memory the process may use (the cgroup or job limit if set, else physical memory) minus the headroom, as DuckDB's default memory limit is a share of RAM. Linux, macOS and Windows report these figures. The user may set it; nothing else is required.
 - **Explain:** holders and bytes, the regime, the read mode, the resident share, counted bytes and passes, and after a run the measured rates. No predicted seconds.
 - **Expert overrides:** off by default, shown by `explain`, added only for a measured case where the default is wrong.
 - **Deleted:** the time model and its constants, the storage-kind guess.
@@ -500,7 +501,6 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
 
 ### 6.11 Still open
 
-- The time model's shape across families.
 - O1b in code.
 - Leiden's schedule (Batch C).
 - The lane rule (r8 E2) against r2's lane bits: freeze neither layout first.
@@ -562,7 +562,7 @@ The 100–200-line tail was often never paid: SSSP, eigenvector, multi-BFS, Leid
 4. The determinism grid, the monotone-estimate test and the matrix pick up the entry. The author adds the oracle relation and a certificate.
 5. The operation lands as `experimental`; written criteria (CLAUDE.md § 6 gates) promote it to `stable`.
 
-**Test of the design:** port PageRank and Leiden. The lines outside each kernel module must be ≤ 20, and CLI and Python must list both with no per-operation code.
+**Test of the design:** port PageRank and Leiden. CLI and Python list both with no per-operation code; the lines outside each kernel module are counted, as a record, not a limit.
 
 ---
 
@@ -599,7 +599,7 @@ There are no numeric targets. The matrix checks two guarantees and records compa
 | Second x86-64 machine | free GitHub-hosted Linux runners (about 4 vCPU, 16 GB, network disk; check the specs at use) | CI, scheduled, within the free quota |
 | arm64 and macOS (16 KiB pages) | free macOS arm64 runners (about 3 vCPU, 7 GB); Linux arm64 runners where free for public repositories | CI |
 | Windows | free Windows runners (about 4 vCPU, 16 GB) | CI |
-| The owner's laptop | a probe-and-run script | owner |
+| The owner's laptop | a run script | owner |
 | Many cores, NUMA, several drives | rented servers | only with the owner's payment |
 
 On runners, use counts, peaks, bits, refusals, in-job regret ratios and the rates each run measured. Do not use absolute times.
@@ -648,7 +648,7 @@ Every piece of work is an issue in `plan/issues/`, ordered by milestone, priorit
 
 **Risks.**
 1. Out-of-core deterministic Leiden. Escape hatch: option E, a seeded relabelled working copy (lab 1.28–1.43× under 8 and 4 GiB, FINDINGS § M1-02).
-2. The time model may not validate. Then the planner chooses by counted work and pass models without seconds, and the regret bound judges.
+2. The three steps of planner v2 may show regret on the matrix. Then a cost model across plans is tried as a research track, and enters only with a measured gain.
 3. The map remains the longest chain.
 
 ### 9.2 Graphalytics: track G beside 0.1
@@ -682,7 +682,7 @@ Every piece of work is an issue in `plan/issues/`, ordered by milestone, priorit
 
 - I/O-aware deterministic Leiden (B or D)
 - residency for frontier kernels
-- the time model's shape
+- a cost model across plans, only if the matrix shows regret of planner v2
 - partition-centric PageRank with lane bits (with r8 E2)
 - fully external PR/WCC
 - differentially private map export
@@ -712,7 +712,7 @@ counted-work formulas, an oracle relation and a certificate.
 | # | Decision | Why the owner | Recommendation |
 |---|---|---|---|
 | 1 | Rent 2- and 4-socket, many-core, multi-drive servers for about a day | payment | yes, once, after F2: the only way to validate NUMA, many cores and striping (r8 E5) |
-| 2 | Run the probe script on the owner's laptop | hardware | yes; script prepared in F1, < 30 min |
+| 2 | Run the matrix's run script on the owner's laptop | hardware | yes; script prepared in F1 |
 | 3 | Attach a SATA SSD or USB HDD to this host for a session | hardware | yes if at hand: f* on a slow drive is predicted, never measured |
 | 4 | Studies with people | people | after 0.1, as decided; one paired human-and-agent study (r10 E6) |
 | 5 | Colour rule: five reused colours, or a hue per top-level region | taste; changes an approved rule | a hue family per top-level region, drawn from `regions.parent` (no format change); evidence labelled dated; preview first |
@@ -731,7 +731,7 @@ counted-work formulas, an oracle relation and a certificate.
 
 1. Direct reads: 1.07–1.11× rests on one kernel, graph, NVMe and OS. Slow drives, macOS, Windows, refusing file systems and a warm page cache are unknown.
 2. Residency: one kernel, one graph; a smooth knee; O1b open; no frontier kernel measured.
-3. The time model: up to 7.8× off; two shapes cannot be told apart. If neither validates, the planner chooses without seconds.
+3. Planner v2: its three steps have no measured regret yet; the matrix of F1 measures it.
 4. Deterministic Leiden: where the 2.4–3.0× goes is unknown; option B has no source; road and web quality is unmeasured (48% of roadNet-CA's edges already decide together).
 5. Eviction order: one relational paper.
 6. Fully external: open between two forms; the spill's only measurement is from 2002; the lane rule may change D14's bits once.
@@ -741,5 +741,4 @@ counted-work formulas, an oracle relation and a certificate.
 10. Competitors: code facts hold at the commits read. Speed comparisons beyond orkut, and Icebug, NeuG and Kùzu, are not publishable.
 11. Maps and users: no study at our scale; the colour evidence is dated; agent sessions are not usability evidence.
 12. Generality: four social graphs, one host.
-13. The § 8.2 thresholds are proposals.
-14. Effort: the ROADMAP's 16–21 months for one engineer is not re-estimated here.
+13. Effort: the ROADMAP's 16–21 months for one engineer is not re-estimated here.

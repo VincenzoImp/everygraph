@@ -26,4 +26,4 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 - [ ] The cgroup monitor of {{#m2-19-allocator-policy}} runs in every scope; the tracer's Leiden case that thrashed under 16 GiB is a case of the matrix.
 - [ ] Tier-2 real graphs run in the nightly matrix (fetched by the job, or a datasets cache).
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#m2-19-allocator-policy}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#m2-19-allocator-policy}}, {{#f2-01-read-mode-residency}}

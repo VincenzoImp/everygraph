@@ -1,7 +1,6 @@
 # State of the art: measurement — statistics, noise, drives and public comparisons
 
-Second wave, area W3 of `sota-coverage.md` § (d) (topics 3 and 7 of § (c)). Written
-2026-11-25/26 by an Opus research agent. Nothing was built, run or loaded. The only
+Literature review, written 2026-11-25/26 by an Opus research agent. Nothing was built, run or loaded. The only
 measurements of the machine taken were cheap counter reads: `/proc/diskstats`, `/sys`,
 hwmon and the fstrim timer. Two committed official result files were re-analysed offline
 (§ 3.1). Papers are in `/home/tux/graphlab/papers/measurement/` (PDFs) and its `txt/`

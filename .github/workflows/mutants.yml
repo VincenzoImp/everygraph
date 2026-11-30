@@ -39,6 +39,9 @@ on:
           - everygraph-kernels
           - everygraph-ingest
           - everygraph-community
+          - everygraph-map
+          - everygraph-query
+          - everygraph-cli
       shards:
         description: Number of parallel jobs
         required: true

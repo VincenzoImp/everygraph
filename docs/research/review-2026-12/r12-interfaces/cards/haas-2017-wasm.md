@@ -56,7 +56,7 @@ designers' own, on kernels.
 
 **Safe claims and do-not-claim.** Safe: "Wasm's only sources of non-determinism in its
 2017 design were NaN payload bits, resource exhaustion and host calls". Do not extend
-that to threaded Wasm or relaxed SIMD (non-deterministic by design, sota-coverage).
+that to threaded Wasm or relaxed SIMD (non-deterministic by design).
 
 **Citation leads.** Watt et al. (Weakening WebAssembly, OOPSLA 2019) on the threads
 memory model; Wasm 3.0 deterministic profile; memory64 proposal.

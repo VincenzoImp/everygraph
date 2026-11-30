@@ -11,4 +11,4 @@ labels: type:experiment, area:community, P1, risk:low, size:S
 
 **Done when.** The numbers are in FINDINGS with their result file, and `everygraph verify --deep` finds the file intact.
 
-**Depends on** {{#m4-06-hierarchy-artifact}}
+**Depends on** {{#m4-06-hierarchy-artifact}}, {{#f0-02-one-node-array}}, {{#f0-08-leiden-variants}}

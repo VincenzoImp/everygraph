@@ -20,3 +20,5 @@ labels: type:infra, area:foundations, P2, risk:low, size:M
 - [ ] CONTRIBUTING.md "CI" states what was kept.
 
 **Pointers.** CONTRIBUTING.md "CI", rules 3 and 4; `.github/workflows/ci.yml`; `Cargo.toml` profiles.
+
+**Depends on** {{#f0-04-engine-crate}}, {{#f0-10-tests}} (this issue touches the tests of every crate, so it runs after the F0 rework and test audit)

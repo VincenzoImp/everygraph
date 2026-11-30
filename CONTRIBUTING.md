@@ -470,7 +470,7 @@ catches every entry. What no lint sees: growth through `push`, `extend`, `collec
 `clone`. Small vectors use those; a large one is a review finding, and what catches it
 is a counting global allocator in the kernel tests that asserts heap bytes ≤
 `Budget::used()` plus a fixed slack (#53). `everygraph-ingest` and `everygraph-format` have
-code but not yet this `clippy.toml`; the M2 cleanup (#200) adds it.
+code but not yet this `clippy.toml`; the shared lint configuration (#166) adds it.
 
 ## The numerics rule
 

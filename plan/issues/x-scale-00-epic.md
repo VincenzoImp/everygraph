@@ -20,6 +20,7 @@ Tracking issue for the later thread "Scale".
 | the WDC 2012 map | the largest public graph we target | {{#m9-14-web-hyperlink-map}} |
 | WebGraph input | gzip text of web graphs | {{#m2-15-webgraph-feature}} |
 | a faster codec path | decode cost at scale | {{#m2-17-zstd-fast-path}} |
+| node orders as a compaction step | bits per arc and locality of graphs in arrival order | {{#m2-24-bp-ordering}} |
 
 **Exit criteria** (no numeric targets)
 - [ ] A graph above 2^32 nodes and a graph of more than 10^11 edges ingest and run PageRank and WCC under a budget, with the guarantees of REPORT § 8.2.

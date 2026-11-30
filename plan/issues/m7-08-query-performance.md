@@ -8,7 +8,7 @@ labels: type:feature, area:query, P2, risk:medium, size:M, lab-evidence
 **Context**
 - Review r5 E1 (`docs/research/review-2026-12/r5-storage/experiments/e1.md`, exploratory): a flat index (16 B per node, built in 0.23 s on orkut) locates 4–6× faster than Elias–Fano and removes 76–83% of the locate cost. Locating is 3% of the compressed-against-raw gap on orkut (the EF index fits L3) and 41% on twitter-sym. The rest is decode: 1,583–1,805 instructions per list against 167–210 raw.
 - At the query level the gap is small: `neighbors()` throughput passes ADR 0004's test with EF on orkut; p50 at 16 concurrent queries passes on twitter-sym only with the flat index. At the source level (`Source::list`), both fail.
-- The 2.1–2.5× of #307 did not reproduce and is dropped. ADR 0004's trigger is amended to state its measurement level (agent A; REPORT § 3.3, § 5.1).
+- #307's first throughput figure did not reproduce and is dropped. ADR 0004's trigger is amended to state its measurement level (REPORT § 3.3, § 5.1).
 - The flat index as one array meets 1 GiB at 67 M nodes at 16 B per node (REPORT § 6.11): it is built on the per-node array type ({{#f1-03-node-array}}).
 - From #90's first implementation (exploratory, `pq_bench`, PR of #90): 3-hop with a 10k limit and common neighbours slower on compressed lists than raw on orkut; twitter-2010 and Friendster not run (raw arrays above the 8 GiB limit).
 

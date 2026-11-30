@@ -5,6 +5,8 @@ labels: type:epic, area:engine, P2
 ---
 Tracking issue for the research tracks (REPORT § 9.5).
 
+**Goal.** Answer each open research question with a measurement and a written go or no-go, without gating a release.
+
 **Rule.** Each track asks one question, names the measurement that answers it, and ends with a written go or no-go. "Not worth it" is a valid result; its prototype is then deleted or frozen under `lab/`. Production systems are the first source of ideas, papers the second. Nothing here gates a release.
 
 **Tracks**
@@ -16,6 +18,8 @@ Tracking issue for the research tracks (REPORT § 9.5).
 - {{#m9-12-dp-map-export}}: a differentially private map export.
 - {{#m9-15-cells-end-to-end}}: power-diagram cells against nested discs, end to end.
 - {{#rs-05-incremental-leiden}}: incremental Leiden and stable community ids and map updates.
+- {{#rs-06-review-batch-c}}: the last experiments of the review of 2026-12 (generality, r3 E1, Icebug); it decides {{#f3-02-leiden-schedule}}.
+- {{#rs-07-direct-reads-macos-windows}}: direct reads on macOS and Windows, only with a measured gain.
 - Also here: {{#m9-05-gpu-layout}}, {{#m7-07-distance-index}}, {{#m1-16-codec-0124}}, {{#m2-20-archival-codec}}.
 
 **Exit criteria**

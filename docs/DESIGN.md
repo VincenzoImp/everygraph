@@ -37,8 +37,8 @@ Three promises, each measurable:
    (92–102 M edges/s). Encoding to the default compressed storage is a further 0.06 s,
    0.17 s and 3.4 s at 16 threads, measured separately. The product's build has not been
    measured on Friendster yet (ADR 0026).
-2. **Never run out of memory.** The user gives a memory budget, or the engine takes a safe
-   share of the memory the process may use. The engine plans before it starts, from exact
+2. **Never run out of memory.** The user gives a memory budget, or the engine takes a share
+   of the memory the process may use, minus a headroom. The engine plans before it starts, from exact
    byte counts, and stays inside the budget; when no plan fits, it refuses and names the
    smallest budget that would ([ADR 0031](adr/0031-planner-v2.md)). Out of core, a run
    costs time, never a different result (promise 3, D14). How much time depends on the
@@ -123,9 +123,10 @@ The map's super-level rule is our heuristic; no prior art was found for it.
                            │
    request + budget ──► PLANNER ◄── GRAPH STATISTICS (written in the .eg at build)
    (default budget:      1. feasibility: exact bytes per holder
-    a safe share of      2. in memory if it fits; else streamed
-    available memory)    3. later passes: residency and read mode
-                            from rates MEASURED in the first pass
+    a share of the       2. in memory if it fits; else streamed
+    memory the process   3. later passes: residency and read mode
+    may use, minus the      from rates MEASURED in the first pass
+    headroom)
                            │  plan (printable; explain)
                            ▼
                         EXECUTOR ── reserves in ──► MEMORY LEDGER (exact; per holder;
@@ -204,9 +205,9 @@ product code); the viewer is a separate TypeScript package.
 | [D24](adr/0024-visual-system.md) | **One visual system ("Vernier") for viewer, docs, notebook, terminal and figures**: warm paper and soft black, one ink-blue accent, every number in monospace, the two-ring mark; values in `design/system/tokens.css`, rules in `design/preview/style/SPEC.md`. | Three rounds of previews; data palette and text contrast measured (worst categorical pair ΔE 15 normal vision, ~7.3 colour-blind; all text tokens ≥ 4.5:1). | accepted (approved by the owner, 2026-11-25) |
 | [D25](adr/0025-user-facing-choices.md) | **User-facing choices are fixed in `design/DECISIONS.md`**: API shape and names, CLI messages, graph-semantics defaults, map style (bubbles, dark canvas, links for the selection only, five reused region colours, artefact regions drawn as such). | Owner approved the previews in `design/preview/` as a whole. | accepted; each can be reopened when built |
 | [D26](adr/0030-validation-matrix.md) | **Every graph, every machine: the validation matrix.** A default, a constant or a planner rule enters the product only after the matrix: graph families × sizes × budgets × machine shapes. Every cell checks the guarantees (no OOM; a refusal names a smallest budget that then runs; the same bits; estimates monotone in the budget) and records comparisons (regret against the best measured plan, steps across budgets, the gap to the best known implementation like for like). No numeric targets. | The time model fitted on orkut was 0.36–7.8× off out of sample (r11 E3); on five machines bits and memory peaks held and every time estimate failed (runner probe); fixed targets were missed without a record (audit D-08). | accepted, partly validated (#24, #55) |
-| [D27](adr/0031-planner-v2.md) | **The planner: exact memory, the obvious choice, adaptation from measured rates.** Feasibility from exact bytes per holder (refuse with the smallest budget that fits); in memory if it fits, else streamed; residency and read mode for later passes from rates measured in the first pass, switched only at pass boundaries. Default budget: a safe share of the memory the process may use. No probe, no stored profile, no machine constants, no predicted seconds; `explain` shows bytes, passes and measured rates. | DuckDB's default memory limit, Spark's adaptive execution, Neo4j GDS's memory estimate; PostgreSQL's cost constants as the anti-example. Ours: r11 E3, E4b (a 1.20× step hidden by a smooth estimate), the runner probe (a guessed storage kind moved one estimate 23×), r7 E4a (estimates monotone over 48,384 budget steps). | accepted, partly validated (#53, #295, #296) |
+| [D27](adr/0031-planner-v2.md) | **The planner: exact memory, the obvious choice, adaptation from measured rates.** Feasibility from exact bytes per holder (refuse with the smallest budget that fits); in memory if it fits, else streamed; residency and read mode for later passes from rates measured in the first pass, switched only at pass boundaries. Default budget: a share of the memory the process may use (the cgroup or job limit if set, else physical memory) minus the headroom. No probe, no stored profile, no machine constants, no predicted seconds; `explain` shows bytes, passes and measured rates. | DuckDB's default memory limit, Spark's adaptive execution, Neo4j GDS's memory estimate; PostgreSQL's cost constants as the anti-example. Ours: r11 E3, E4b (a 1.20× step hidden by a smooth estimate), the runner probe (a guessed storage kind moved one estimate 23×), r7 E4a (estimates monotone over 48,384 budget steps). | accepted, partly validated (#53, #296, `f1-02-result-model`) |
 | [D28](adr/0032-operation-registry.md) | **One operation registry in an `everygraph-engine` crate** above kernels and community: one entry per operation (parameters, result schema, capability sheet, counted work, run), from which the CLI, Python, help, completions, JSON usage and the planner's inputs are derived. Operations land `experimental` and become `stable` by the quality gates. | 11 algorithms exist, 5 reach the CLI and Python; one operation spans 8 files; Leiden cannot be dispatched (r11 § 3.1, code read). DataFusion, DuckDB and GDAL wire an operation in 1–19 lines (r11 T6, r12 T9). | accepted, partly validated (#54) |
-| [D29](adr/0033-result-model.md) | **The result model:** typed columns over a declared domain (nodes, pairs, levels, one row), declared before the run; the run's facts attached; a version per operation; graph or external ids only, u64-capable in public; a derived result names its inputs. | Today one per-node column type and one version for every operation (r11 § 3.1, fact 9, code read). A schema; nothing measured. | accepted, partly validated (#273, #295) |
+| [D29](adr/0033-result-model.md) | **The result model:** typed columns over a declared domain (nodes, pairs, levels, one row), declared before the run; the run's facts attached; a version per operation; graph or external ids only, u64-capable in public; a derived result names its inputs. | Today one per-node column type and one version for every operation (r11 § 3.1, fact 9, code read). A schema; nothing measured. | accepted, partly validated (#273, `f1-02-result-model`) |
 
 ## 4b. How it looks and reads
 

@@ -3,7 +3,7 @@ title: Delete the unwired block cache, its read pool and Leiden's read-ahead opt
 milestone: F0 · Rework to the new design
 labels: type:feature, area:engine, P1, risk:low, size:S
 ---
-**Goal.** Code that no product path uses and whose measured premise failed is deleted: `BlockCache`, `ReadPool`, Leiden's `Options::read_ahead` and the `Source` hook that feeds it.
+**Goal.** Code that no product path uses and whose measured premise failed is deleted: `BlockCache`, `ReadPool` and Leiden's `Options::read_ahead`. `Source::prefetch`, which the frontier driver also uses, stays.
 
 **Context**
 - `crates/everygraph-core/src/block_cache.rs` (799 lines, plus `block_cache/tests.rs`) and `crates/everygraph-io/src/read_pool.rs` (227 lines, plus `tests/read_pool.rs`) have no product caller. `BlockCache` appears in community only in a doc comment (`crates/everygraph-community/src/leiden.rs` l. 160) (audit `issues.md` § 6, #178 and #172 notes).
@@ -25,4 +25,4 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 
 **Design reference.** `read_ahead` is a public field of `everygraph_community::Options` only. `docs/api-sketch.md`, Python and the CLI do not show it, so nothing a user of the approved interfaces sees changes.
 
-**Depends on** {{#f0-01-sources}}
+**Depends on** {{#f0-01-sources}}, {{#f0-05-frontier-primitive}}

@@ -11,3 +11,5 @@ labels: type:feature, area:ingest, P2, risk:low, size:S
 
 **Acceptance**
 - An interleaved A/B on lj and Friendster at 16 threads: single-frame zstd against gzip with the parallel gzip decoder of {{#f2-06-ingest-product}} and against `pzstd` input; the adopted option is the fastest within the no-C-by-default rule, or the summary names the faster input format
+
+**Depends on** {{#m8-08-release}}

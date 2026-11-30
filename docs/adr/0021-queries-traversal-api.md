@@ -48,15 +48,15 @@ review, `docs/research/sota-review-2026-11.md` S13).
   and twitter-2010 the default costs 1.13–1.41× at p50 for bidirectional BFS and 2.5–4.2×
   (+0.02–0.11 µs per call, timer-free batch means) for neighbour lookups. The
   shared-machine figures above are 1.5–2.8× pessimistic. Point-query throughput at
-  16 threads on the default is measured only exploratory (the pull request of #90; lj and
-  orkut, loaded machine): neighbours 2.1–2.5× slower than raw on orkut without the decode
-  tier, 3-hop 1.0–1.2×; the idle-machine run is #337's.
+  16 threads on the default is measured only exploratory: the review of 2026-12 measured
+  neighbour throughput on compressed lists at 1.06× of raw on orkut and 0.98× on
+  twitter-sym (FINDINGS, row N1; ADR 0004). The idle-machine run is #337's.
 
 ## Consequences
 
 - #90 (point queries) and #91 (shortest paths) build the API; `limit` is the word for
   traversal budgets, "budget" is kept for memory (`design/DECISIONS.md`).
-- No query-language parsing before v0.1; #110 is in M9.
+- No query-language parsing before v0.1; #110 is in 0.x · Interfaces.
 - #83 lends the structure as Arrow `indptr`/`indices` arrays; #110 runs two short spikes
   (LadybugDB on Arrow CSR, Grafeo over `.eg`) and chooses one. Results through an external
   engine are outside D14, and the docs say so.

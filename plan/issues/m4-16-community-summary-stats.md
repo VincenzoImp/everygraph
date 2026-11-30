@@ -13,4 +13,4 @@ labels: type:feature, area:community, P1, risk:low, size:M
 
 **Done when.** On a graph with a categorical column, the counts of every community at every level add up to the counts of the level above and of the whole column, an independent recount in the test agrees, and `everygraph verify --deep` checks them.
 
-**Depends on** {{#m4-06-hierarchy-artifact}}, {{#m2-34-build-columns}}
+**Depends on** {{#m4-06-hierarchy-artifact}}, {{#m2-34-build-columns}}, {{#f0-02-one-node-array}}, {{#f0-08-leiden-variants}}

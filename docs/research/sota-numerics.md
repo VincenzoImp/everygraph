@@ -1,7 +1,6 @@
 # State of the art: bit-identical numerics across threads, budgets, regimes and platforms
 
-Second-wave review W1 (`docs/research/sota-coverage.md` § (c) topic 1, § (d) W1), 2026-11-25,
-Opus. Scope: reproducible summation and its cost; FMA and contraction in Rust/LLVM; libm and
+Literature review, 2026-11-25, Opus. Scope: reproducible summation and its cost; FMA and contraction in Rust/LLVM; libm and
 correct rounding; counter-based RNG and seeding; wasm NaN bits, relaxed SIMD and the Wasm
 3.0 deterministic profile; tools that reveal accumulation order. Nothing was built or
 measured except one tiny compile-only check (§ 3.2, under `MemoryMax=4G`); no graph was

@@ -31,7 +31,7 @@ shared algorithm base (r11 A3).
 The registry entry (ADR 0032) declares the schema from the parameters, before the run.
 
 **The run's facts are attached** to the result: iterations, whether it converged, the
-plan, the adaptations of the executor and the measured rates (#295). The facts never
+plan, the adaptations of the executor and the measured rates (`f1-02-result-model`). The facts never
 enter the cache key.
 
 **Each operation has its own version**, in its registry entry, and the version enters the
@@ -73,5 +73,5 @@ Nothing was measured for this decision; it is a schema.
 
 ## Closed by
 
-#273 (the `.eg` freeze writes the stored form); #295 (the plan in the provenance);
-`f1-02-result-model`.
+#273 (the `.eg` freeze writes the stored form); `f1-02-result-model` (the result type and
+the run's facts, with the plan in the provenance).

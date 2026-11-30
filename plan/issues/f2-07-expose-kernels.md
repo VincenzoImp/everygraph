@@ -8,7 +8,7 @@ labels: area:engine, type:feature, P0, risk:low, size:M
 **Context**
 - 11 algorithms exist; 5 reach the command line and Python (REPORT § 1 item 4, § 7). Not wired: SSSP (`crates/everygraph-kernels/src/sssp.rs`), eigenvector centrality (`pagerank.rs`), multi-source BFS and k-hop (`traversal.rs`); strong components reach Python but the command line hard-codes `strong: false` (`crates/everygraph-cli/src/run.rs`).
 - Point queries (`crates/everygraph-query`, PR #307) and views (`ViewSpec`, `edge_map::View`, PR #315) are library only (audit rows of m7-01 and m7-04). The command-line and Python view syntax is in `docs/api-sketch.md` § 3.3 (`g.filter`, `g.window`, `g.subgraph`, `&`, `--edges`, `--nodes`, `InvalidExpression`).
-- After {{#f1-01-engine-registry}}, an operation is one registry entry; the command-line options, the Python method, help, completions and JSON usage are derived (REPORT § 6.3, § 7).
+- After {{#f1-01-engine-registry}}, an operation is one registry entry; the command-line options, help, completions and JSON usage ({{#f1-08-cli-planner}}) and the Python method ({{#f1-14-python-from-registry}}) are derived from it (REPORT § 6.3, § 7). This issue writes the entries and adds only what the registry does not derive: the view syntax of the command line and Python, and point queries on a view.
 
 **Design.** One registry entry per operation, beside its kernel, as DataFusion and DuckDB register functions. The entry gives parameters, result schema ({{#f1-02-result-model}}), capability sheet and counted work. No per-operation code in the command line or Python.
 
@@ -26,4 +26,4 @@ labels: area:engine, type:feature, P0, risk:low, size:M
 
 **Design reference.** `docs/api-sketch.md` § 2 (results, § 2.12 tie rules), § 3.3 (views), § 7 (names); `docs/ux-contract.md` § 3 (plans and refusals); `design/preview/style/terminal.html` and `notebook.html` (the plan card); `design/DECISIONS.md`.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}

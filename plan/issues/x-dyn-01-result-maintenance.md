@@ -11,7 +11,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:L
 - How often checks pass: 0–13% (up to 50%) of updates change monotone results (`feng-2021-risgraph` Table 4); RisGraph's lead over recomputation ends near batches of 2 M updates for BFS on twitter-2010 (§ 6.4). Beyond that, continue the monotone computation from the stored result.
 - The capability sheet of each registry entry gains a field (r9 § 5): "after an append: update | continue | carry forward if check passes | recompute"; "equal to from-scratch: exact | to tolerance | no"; the update's guarantee class. The memo level is a property of the algorithm (`gong-2021-ingress`).
 - A result that is not exactly incremental, if updated incrementally, is keyed by base identity and ordered batch list (the R1 chain) and never served for a plain deterministic request (r9 § 5).
-- The provenance field for a derived result's inputs is R8 ({{#m3-29-plan-in-provenance}}).
+- The provenance field for a derived result's inputs is R8 ({{#f1-02-result-model}}).
 
 **Design**
 - Production practice: DBSP and Feldera (Z-set incremental view maintenance), Materialize; Iceberg's snapshot lineage for what was computed on which snapshot.

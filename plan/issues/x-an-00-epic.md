@@ -17,7 +17,7 @@ Tracking issue for the later thread "Analytics".
 7. {{#x-an-06-similarity-partition-comparison}} (7 of 10)
 8. {{#x-an-07-max-flow}} (8 of 10)
 9. {{#m9-10-statistical-rigor}}
-10. Storage order for analytics: {{#m2-24-bp-ordering}}
+10. {{#x-an-08-projection-wrangling}}: the projection and wrangling story (r10 W4)
 
 Partition-centric PageRank enters only if its research track passes ({{#m1-08-memory-bandwidth}}).
 

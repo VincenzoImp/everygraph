@@ -15,10 +15,11 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Design.**
 - Remove every 2^27-node refusal and cap; the per-node array type and the raw copy follow the segment rule (one segment on 64-bit native targets, 1 GiB segments on wasm32).
-- D-01: the plan's feasibility counts every holder, including the weight column, so a plan that says "fits" runs (the registry's counted work, {{#f1-01-engine-registry}}).
+- D-01: the lift alone fixes it, because the weight column no longer meets a segment cap (r8 E1 ran D-01's case). The planner's feasibility check of today keeps working; the registry's counted work ({{#f1-01-engine-registry}}) later counts every holder from one place.
 - Placement: first touch (default on one socket), interleaved, replicated read-only. The setting is part of the array; the planner sets it. On a machine with one NUMA node every setting behaves as first touch.
 - Huge pages: requested first (`MADV_HUGEPAGE` or an explicit huge-page mapping through the page backend of `everygraph-io`), falling back to normal pages; the ledger counts the rounding.
 - The index type of the array can widen to u64; node ids inside kernels stay u32 until {{#m9-07-u64-ids-server-scale}}.
+- Eager commit on Windows (REPORT § 6.5, open): Windows commits memory when it is reserved, not when it is touched, so a large array counts against the commit limit at once. The page backend reserves and commits by segment there, and the ledger counts committed bytes. Decide it here, with a test on the Windows runner.
 
 **Acceptance criteria**
 - [ ] `rg 'ONE_SEGMENT|#169|issues/169' crates` finds nothing; `unsupported` has no node-count rule
@@ -27,6 +28,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - [ ] The ledger counts huge-page rounding: a test with a forced huge-page size checks reservation ≥ bytes allocated
 - [ ] Placement settings are applied (a Linux test reads the policy back with `get_mempolicy`); NUMA timing is not testable here and waits for rented servers (REPORT § 10 item 1)
 - [ ] The determinism grid gives the same hashes as before on every graph below 2^27 nodes
+- [ ] On the Windows runner, an array larger than the free commit charge is refused by the ledger before the allocation, never by the operating system during the run (a test with a job-object memory limit)
 - [ ] Tier-2 review (memory accounting, `unsafe` in the page backend)
 
-**Depends on** {{#f0-02-one-node-array}}, {{#f1-01-engine-registry}}
+**Depends on** {{#f0-02-one-node-array}}

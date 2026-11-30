@@ -124,11 +124,11 @@ high is not the default:
 |---|---|
 | `type:docs`, `type:infra`, `type:spec`, or `risk:low`: scaffolding, CI, datasets, readers, CLI, import/export, tutorials | Opus, medium |
 | `risk:medium` features: codec, ingest, kernels, planner, viewer, Python API | Opus, high |
-| `risk:high` features and all M1 experiments | Opus, high first |
+| `risk:high` features and experiments | Opus, high first |
 | Web research | Opus, medium |
 | Final check of review fixes; plan or document edits from a decided list; experiments that only count | Opus, medium |
 | Review (`reviewer`) | Opus, high; for `risk:high` code touching `unsafe`, parallel state or the on-disk formats, a second review by Fable, medium |
-| The short hard list — edge-map framework (#44), production Leiden (#57), out-of-core Leiden (#16, #60), map-hierarchy shaping (#19, #63) | Opus, high first; hand to Fable, high if the escalation rule fires |
+| The short hard list — the operation registry (`f1-01-engine-registry`), planner v2 (`f1-07-planner-v2`), the Leiden schedule (`f3-02-leiden-schedule`), out-of-core Leiden (`m4-04-ooc-leiden`), the map hierarchy (`m4-07-map-hierarchy`) | Opus, high first; hand to Fable, high if the escalation rule fires |
 
 **Escalation rule.** Re-run an issue with Fable at high effort when the pull request fails
 review twice on correctness, an acceptance criterion is missed after two attempts, or the
@@ -201,7 +201,8 @@ coordinator itself runs on the session's model.
     (`m3-16-metamorphic-oracle`);
   - a fuzz target replayed in CI for anything that parses bytes (`m2-30-fuzz-ci`);
   - fault injection for anything that writes (`m2-29-fault-injection-io`);
-  - a mutation audit with no surviving mutant left unexplained (`m3-17-cargo-mutants`);
+  - a mutation audit with no surviving mutant left unexplained (`f0-10-tests` and each
+    milestone's close issue);
   - a performance number from an interleaved A/B against the best known implementation,
     not against our own previous code alone.
 
@@ -292,7 +293,7 @@ irreversible mistake cheaper:
 
 ## 10. Milestone reports
 
-At the end of each milestone write `docs/reports/M<n>.md`: each exit criterion with the
-measured value and its result file, what slipped and why, decisions changed, source and
-test lines per crate, and the updated estimate for the remaining milestones. Then
-summarize it for the owner.
+At the end of each milestone write `docs/reports/<milestone>.md` (for example
+`docs/reports/F1.md`): each exit criterion with its evidence and result file, what slipped
+and why, decisions changed, source and test lines per crate, and the updated estimate for
+the remaining milestones. Then summarize it for the owner.

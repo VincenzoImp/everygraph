@@ -29,9 +29,8 @@ The research proposed two fixes: a budgeted block cache over `ByteSource` (C1) a
 mmap hints now (C5). Experiment m1-15 (#172) tested both on Friendster.
 This ADR records what it found and what we do now. Every run of m1-15 was on a shared
 machine. The decision rests on the bytes read, which do not depend on the load; the times
-are exploratory. The official `mmap-hints` run (the commands at the end of
-`lab/m1-15-mmap-hints-block-cache/results/README.md`) runs in the M3 milestone window
-(CLAUDE.md § 6) and gives the times that documents may quote.
+are exploratory, and no document quotes them. No official run is planned: the decision
+needs only the byte counts.
 
 ## Decision
 
@@ -235,7 +234,7 @@ The in-RAM run took 115.2 s at load 16 (hash `753f4fff229657f6`, Q 0.57281).
   frames past the record while a fault reads only its page; read-ahead claims evict
   frames before their bytes are needed, and its merges read over held frames.
 - **The cache was faster**: 166 s at K = 64 against 336 s for the map at equal memory
-  (loads 22 and 29). Not like-for-like loads, and the time decides nothing until #240.
+  (loads 22 and 29). Not like-for-like loads, so the time decides nothing.
 - **The ledger holds on Friendster**: with the cache, its pool and Leiden in one budget,
   the budget's peak was 6.75 GiB and the resident peak 7.08–7.10 GiB, under
   `MemoryMax=8G`; 0.33–0.35 GiB was outside the ledger (the index, read into the heap,

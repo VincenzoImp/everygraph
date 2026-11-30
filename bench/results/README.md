@@ -8,7 +8,7 @@ the conditions of the case.
 
 The tables below are a short summary of the newest product results. **They come from
 development builds on one machine.** They say where the code stands today. They are not
-the numbers of a release, and they change as the performance pass (#240) lands. The
+the numbers of a release, and they change as the kernel work of F2 lands. The
 measurements of the research prototypes are in [docs/FINDINGS.md](../../docs/FINDINGS.md).
 
 The machine: AMD Ryzen 9 7950X (16 cores, 32 threads), 61 GB RAM, NVMe, Linux 6.12.
@@ -40,8 +40,9 @@ Where Everygraph is slower (ratios of the medians above): GAP is faster on every
 it runs, by 1.1× on PageRank, 1.4× on components, 1.25× on SSSP with f64 costs and 5.4×
 on BFS; Parallel-KCore is faster by 1.26× on core numbers. Our BFS gives each node the
 smallest parent one hop closer, so that the result is the same at any thread count; that
-costs a second pass over each reached list. The gaps and their causes are in the
-performance pass, [#240](../../plan/issues/m3-22-performance-pass.md). PageRank changed
+costs a second pass over each reached list. The gaps and their causes are worked
+on in [f2-04-bfs-parents](../../plan/issues/f2-04-bfs-parents.md) and
+[f2-05-kernel-gaps](../../plan/issues/f2-05-kernel-gaps.md). PageRank changed
 after this run (PR #339); the next table is after it.
 
 ## PageRank on the default storage, orkut

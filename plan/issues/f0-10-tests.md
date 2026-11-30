@@ -12,7 +12,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 - The oracle's checkers accepted 10 of 10 wrong outputs (r7 E3, `docs/research/review-2026-12/r7-trust/experiments/e3.md`). Certificates that fix that are {{#m3-16-metamorphic-oracle}}'s; this issue does not add new oracles.
 
 **Design.** Per product crate (core, io, format, ingest, kernels, community, map, query, cli, py), after the F0 rework of its code:
-1. Run `cargo mutants` (`tools/mutants.sh crate CRATE`, or `gh workflow run mutants.yml -f package=CRATE`). Keep each run's `missed.txt`.
+1. Run `cargo mutants` (`tools/mutants.sh crate CRATE`, or `gh workflow run mutants.yml -f package=CRATE`). Keep each run's `missed.txt`. The py crate's tests are Python (`crates/everygraph-py/tests/`), which cargo-mutants does not run: its audit runs them as the test command, or records why it is skipped.
 2. Every surviving mutant: killed by a new or changed test, or explained in the pull request (equivalent mutant, unreachable code to delete).
 3. A test that no mutant makes fail is rewritten to check something, or removed.
 4. A run of hand-written cases that checks one property becomes one `proptest` or one oracle comparison, where that is shorter and checks more.

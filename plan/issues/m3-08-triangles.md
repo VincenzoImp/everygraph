@@ -22,4 +22,4 @@ labels: type:feature, area:algorithms, P1, risk:low, size:M, lab-evidence
 - [ ] A metamorphic relation (R3, R4 of {{#m3-16-metamorphic-oracle}}) and a certificate for the count.
 - [ ] A like-for-like comparison with GAP TC and GBBS on orkut and twitter-sym at 16 threads, recorded.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f0-05-frontier-primitive}}

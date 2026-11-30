@@ -10,7 +10,7 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
 - "Disc packing with compaction" was a candidate of m1-07 that was never run (audit `issues.md`, #21).
 - The lab layout on Friendster: killed under 16 GiB with the graph in the heap; with it memory-mapped it fit (3.7 GiB anonymous) but took 405.1 s against 69.6 s with 56 GiB and re-read 733 GB with default readahead (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` rows 18–19, 22–23). A parent with 18.7 M children (plain Louvain) killed it at 56 GiB (rows 17, 20–21); the map tree's hard child bound ({{#m4-07-map-hierarchy}}) prevents that input.
 - The cost is `O(m·D + Σk²)` with bounded fan-out; the lab's serial apply pass scaled 6–7× at 32 threads.
-- Map order: node ids never change (r9 R4); the members of a region are found through `order.map` ({{#f4-01-egmap-freeze}} F2), not by renumbering the graph (`coherence.md` § 3.7).
+- Map order: node ids never change (r9 R4); the members of a region are found through `order.map` (F2, built by {{#f4-03-egmap-code-to-spec}}), not by renumbering the graph (`coherence.md` § 3.7).
 
 **Design.** Production practice: bounded tile builders keep each stage as a stored, resumable artifact (planetiler, tippecanoe; r4 § 1.4).
 - Input: the map tree and its sibling graph (`docs/spec/eg-communities.md` § 6). Upper levels are laid out from the hierarchy's quotient graphs, never from the full adjacency.
@@ -28,6 +28,6 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
 - [ ] Friendster under a budget below the lab's need, cold, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: completes; time, peak and bytes read recorded against the lab's 405.1 s and 733 GB. Below the smallest feasible budget the build is refused with that budget named.
 - [ ] Thread scaling from 1 to 16 threads recorded on orkut (interleaved).
 
-**Depends on** {{#m4-07-map-hierarchy}}, {{#m4-11-labelled-binning}}, {{#f2-01-read-mode-residency}}
+**Depends on** {{#m4-07-map-hierarchy}}, {{#m4-11-labelled-binning}}, {{#f2-01-read-mode-residency}}, {{#f4-03-egmap-code-to-spec}}
 
 **Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Bubbles (nested discs) are the approved default map style; "cells" stays a possible second view and is not required for 0.1 (`design/preview/style/viewer.html`, `data.html` § 4–5).

@@ -26,4 +26,4 @@ labels: type:experiment, area:bench, P0, risk:medium, size:M
 - [ ] The certificates reject all ten wrong outputs of r7 E3 (test name in the PR).
 - [ ] Every finding has an open issue or is fixed before {{#m8-08-release}}.
 
-**Depends on** {{#f1-09-validation-matrix}}, {{#f5-01-python-core}}, {{#m8-12-cli-rest}}, {{#m4-04-ooc-leiden}}, {{#m5-09-static-export}}
+**Depends on** {{#f1-09-validation-matrix}}, {{#f5-01-python-core}}, {{#m8-12-cli-rest}}, {{#m4-04-ooc-leiden}}, {{#m5-09-static-export}}, {{#f0-11-close}}, {{#f1-12-close}}, {{#f2-99-close}}, {{#f3-99-close}}, {{#f4-99-close}}

@@ -15,7 +15,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 **Design.** REPORT § 6.6 and § 6.8 step 2.
 - Seal the trait (a private supertrait). Methods a source must provide stay required; every other method gets a default built on them. With the trait sealed its safety contract binds only this crate; whether it can become a safe trait, with `unsafe` kept at the unchecked index, is the author's call, written in the pull request.
 - The compressed source of {{#f0-01-sources}} takes a read mode: `Mapped` (frontier and random access), `Buffered` and `Direct` (streams). Bits never depend on it (D14).
-- Default for streams: `Direct` on Linux; `Buffered` on macOS and Windows and wherever a direct open fails (for example `EINVAL` on tmpfs). The fallback is recorded in the plan and the run's facts, never silent.
+- This issue owns the read modes and their defaults. Default for streams: `Direct` where the platform supports it reliably (Linux); `Buffered` on macOS and Windows until a measured case says otherwise (the runner probe: macOS `F_NOCACHE` still serves cached pages, Windows direct reads drop cached pages), and wherever a direct open fails (for example `EINVAL` on tmpfs). The fallback is recorded in the plan and the run's facts, never silent. Direct paths on macOS and Windows are an optional later arm ({{#rs-07-direct-reads-macos-windows}}).
 - The source counts the bytes it reads per pass in its own read path, on every platform (macOS reports no per-process bytes read; Windows counts logical bytes; runner probe). {{#f1-06-measured-rates}} uses the count.
 - The resident share of a compressed source, decoded in place, is {{#f2-01-read-mode-residency}}'s; this issue leaves a place for it in the source, not the code.
 
@@ -23,11 +23,12 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - [ ] The trait cannot be implemented outside its crate: a `compile_fail` doctest shows it
 - [ ] The determinism grid runs every operation in every read mode and gets the same hashes
 - [ ] A streamed run on Linux uses direct reads by default; on a tmpfs file it falls back to buffered and says so in the plan (a test)
+- [ ] On the macOS and Windows GitHub runners a streamed run uses buffered reads by default and gives the hashes of Linux (a CI job)
 - [ ] Bytes read per pass are counted and equal across read modes for a scan (a test on a small graph)
 - [ ] Python and the CLI open sources only through the engine's plan (`rg 'FileSource::open' crates/everygraph-py crates/everygraph-cli` finds nothing)
 - [ ] Interleaved A/B, Friendster PageRank under 2 GiB: direct, buffered and in RAM, 16 threads, exploratory, with intervals, in the pull request. It reproduces or refutes r1 P1 in the product
 - [ ] Tier-2 review (`unsafe` trait, direct I/O)
 
-**Design reference.** `docs/ux-contract.md` § 3.2 and § 3.6 (the plan's fields): the read mode is a new field of the plan, recorded in `design/DECISIONS.md` with its text and JSON form.
+**Design reference.** `docs/ux-contract.md` § 3.2 and § 3.6 (the plan's fields): the read mode is a new field of the plan (the `design/DECISIONS.md` row of 2026-11-30); the pull request writes its text and JSON form into the ux-contract.
 
 **Depends on** {{#f0-01-sources}}, {{#f0-05-frontier-primitive}}, {{#f0-06-block-cache}}
