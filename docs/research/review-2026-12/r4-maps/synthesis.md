@@ -8,7 +8,9 @@ geometry misleads (§ 11). Round 3 triaged the second citation graph (layout and
 seeds), read in full the five partial cards behind the parallel label rule and the
 selection model, and read two new works in full. A late-papers round (2026-11-30, branch
 `research/late-papers-b`) read three of the owner's downloads in full: the Graph mapping
-journal paper (M4), Been et al. 2010 (M12) and the CMV survey. 54 cards: 29 read in full,
+journal paper (M4), Been et al. 2010 (M12) and the CMV survey. A second late-papers round
+(`research/late-papers-f`) read five more in full: Been et al. 2006 (M11), Wills 1996
+(M10), Stolper 2014 (M6), BGS (M2) and the WebGL/WebGPU measurement. 58 cards: 29 read in full,
 8 read from code at a commit, 17 partial, secondary or abstract (counted from the cards'
 `read:` fields). This is inside the coordinator's
 15–25-full-reads target only if code reads are not counted; the 50-read survey scale is
@@ -31,7 +33,7 @@ existing result file of this repository.
 | Graph Cities ([card](cards/abello-2021-graphcities.md), [CG&A 2022](cards/abello-2022-gigacities.md)) | edge partition by degree peeling, buildings on a spiral; no node positions | Friendster: 29,692 connected fixed points, wave decomposition 501.45 s, render 11.82 s [paper Table 1; machine not stated; peeling and I/O excluded]; "about 2 hours on a 64 GB computer" [README claim, no protocol]; decomposition source not public; no user study | another overview, not a map; core-number layers and size-bucket charts are cheap ideas to take |
 | Uncharted Aperture Tiles ([card](cards/jonker-2017-graphmapping.md)) | Louvain hierarchy, nested circles, heat-map tiles | Spark, one stage per level, one task per community with all its edges [code]; edges dropped by length per zoom without accounting [code docs]; Amazon graph (2.3 M nodes): layout 29,300 s on 5 × 32 cores because one hub-made leaf community was one task; delaying hubs cut it by > 90 % for −3 % modularity [paper Tables 1–2] | prior art for our design; a counter-example for silent omission; **measured evidence that the map tree needs a hard child bound** (§ 1.2 item 8) |
 | SNAP-tFDP ([card](cards/chen-2026-snaptfdp.md)) | global layout of all nodes | Friendster 4,287 s, 16 threads, 29.48 GB peak, 220 GB machine [paper]; the peak is the doubled edge list, 28.9 GB [arith from code]; racy HOGWILD [code] | semi-external by nature: positions 0.5–1 GB resident, edges streamed per epoch; the only candidate for a second, global view under 16 GiB |
-| BGS / Big Graph Surfer ([card](cards/zhang-2018-bgs.md)) | expand/collapse over a cluster hierarchy, Spark backend | "1 billion nodes or edges in real time" [abstract claim]; full text behind an anti-bot wall | nothing new visible; missing.md |
+| BGS / Big Graph Surfer ([card](cards/zhang-2018-bgs.md), read in full) | expand/collapse over a cluster hierarchy, Spark backend | Friendster: Louvain 4.2 h on an unstated Spark cluster, about 20 s per expansion [paper, Table 2] | nothing new; a comparison point only |
 | Bugscope ([card](cards/bugscope-2026.md)) | live force layout of a query result + Leiden treemap/sunburst | 10,000 edges per view [code] | not a large-graph system; the "bounded query + breadcrumb" pattern for live mode |
 
 No system found builds a node-level, zoomable map of a 10⁹-edge graph under a memory
@@ -124,6 +126,16 @@ and they are the right model for our builder ([tippecanoe](cards/tippecanoe-2026
    NP-complete even for congruent squares. Proposed wording for § 3.4 (#69): the rule is a
    greedy in a fixed importance order within the active-range model, with no optimality
    claim. No algorithm change.
+   **Sharpened (late papers f, `been-2006-dynamiclabeling`, read in full):** our rule is
+   Been et al. 2006's level-of-detail scheme (§ 5) with one level per zoom and precedence
+   for labels already shown, which they proposed but did not implement. It meets their
+   desiderata D1 (relaxed, via `z_off`) to D4. Their optimality lemma (Lemma 1) is for
+   Algorithm G: one global priority order and labels that never vanish when zooming in.
+   Ours differs: `zmin` depends on radius and parent, so a deeper label shown at a coarser
+   zoom can block a shallower one shown later. Wording for § 3.4: "the level scheme of
+   Been et al. 2006 § 5, one level per zoom; consistent, not optimal". X8 adds a count of
+   labels whose `z_on` Algorithm G would set differently; if it is near zero, keep the
+   rule.
 
 ### 1.3 Smooth use of the memory budget (the owner's emphasis)
 
@@ -271,6 +283,10 @@ that shows level 1 before level 2 are honest without error bars. Approximate ker
 (sampled betweenness, PageRank before convergence) need the opposite: their error bound
 shown, and the exact result compared later (moritz-2017-trustverify). Proposal: one
 ux-contract rule — partial results are exact prefixes or carry a stated error bound.
+**Added (late papers f, `stolper-2014-pva`, read in full):** with exact prefixes the risk
+is a changing view, not a wrong value. The rule gains three view clauses from Stolper's
+design goals 4–6: new results do not move what the user looks at; a cue says newer results
+exist and where; the user refreshes. The evidence is one case study (n = 1).
 
 ## 6. Static, live and WASM
 
@@ -287,6 +303,10 @@ ux-contract rule — partial results are exact prefixes or carry a stated error 
   attribute filter with a soft range (deck.gl), drawing as a pure function of state
   (sigma reducers), and per-channel typed arrays per tile (cosmos.gl). Off-main-thread
   tile decode in workers is still unplanned (visual.txt § H).
+  `sengupta-2025-webgpu` (read in full, one machine, compute only) changes nothing for
+  drawing; it adds that WebGL loses its context when GPU memory runs out, so the viewer
+  sizes GPU caches to the device and handles `webglcontextlost`; any future in-browser
+  compute uses WebGPU (setup ≈ 0.2 s).
 
 ## 7. Answers to QUESTIONS.md (maps section)
 
@@ -334,6 +354,11 @@ ux-contract rule — partial results are exact prefixes or carry a stated error 
   (roberts-2007, now read in full) is the only independent one read; Wills 1996 (M10), Improvise
   and Snap-Together are not read. The selection model is therefore one school's model,
   and the desk test X7 is the check, not more reading from the same lab.
+  **Late papers f:** Wills 1996 (`wills-1996-selection`, read in full) is an independent
+  source: his five operations (replace, intersect, add, subtract, toggle) are all
+  expressible as our clauses and resolutions. It adds a gesture rule: click = replace,
+  modifier = toggle; brush or lasso = replace or add/subtract, never toggle; the full set
+  only behind a visible mode.
 
 **Saturation: not declared.** The stopping rule (two passes of different query families
 with no decision-changing technique, plus a one-hop snowball from the five most relevant
@@ -342,17 +367,15 @@ works) is met for two questions only: cells vs discs (§ 10) and the selection v
 scale, and the frontier below is not expanded.
 
 **Frontier not expanded** (each with its decision in queue.md):
-- Labels: Been et al. 2010 (M12) is read in full (§ 1.2 item 9); Been et al. 2006 (M11)
-  is still not read: the desiderata (no popping, history independence) are known from
-  2010's restatement only.
+- Labels: Been et al. 2010 (M12) and 2006 (M11) are read in full (§ 1.2 item 9).
 - Region area inside the bubble style: Wu et al. 2020 area balancing (M18), variational
   circular treemaps, Wang et al. 2006 circle packing (§ 10 takeaway 3).
 - Colour and caption rules: Tree Colors (Tennekes 2014), Ziemkiewicz–Kosara metaphors.
 - Viewer navigation and prefetch: Blanch–Lecolinet 2007, ForeCache 2016, publish-time
   optimizations 2025, Kyrix 2019.
-- CMV beyond one lab: Wills 1996 (M10), Snap-Together, Improvise, Wang Baldonado 2000.
+- CMV beyond one lab: Snap-Together, Improvise, Wang Baldonado 2000 (Wills 1996 read).
 - Group-structure and evaluation surveys: Vehlow 2016 (closed access), Burch 2020.
-- Progressive analytics: the 2023 survey and Stolper 2014 (M6).
+- Progressive analytics: the 2023 survey (Stolper 2014 read).
 - Tory 2007 and 2009 (M13, M14): the controlled studies of points vs landscapes.
 - No second reader has checked these takeaways (PROTOCOL rule 3).
 
@@ -431,10 +454,10 @@ names the graph version a summary map was made from, so that re-export can warn 
 |---|---|---|
 | § 1.2 items 1, 2, 4–7 (tiles need no edge pass; one Hilbert sort; serial writer; adjacency dominates size; validator memory; tile count) | our code at the merge base, PMTiles reference code (20,000-case check), arithmetic; MSAGL.js code + paper (read in full by the earlier review) | checked in full (code and arithmetic) |
 | § 1.2 item 3 (builder memory; parallel label rule) | arithmetic; blelloch-2012 **full** (round 3); tao-2021-kyrixs **full** (round 3) | checked in full; the full reads **corrected** the round-2 claim that Kyrix-S's border fix-up fits our rule; the speed-up of parallel labels is unmeasured (X8) |
-| § 1.2 items 8–9 (child bound; label rule in the active-range model) | jonker-2017-graphmapping **full**, been-2010-activeranges **full** (late papers); spec text | checked in full; item 9 proposes a wording fix only |
+| § 1.2 items 8–9 (child bound; label rule in the active-range model) | jonker-2017-graphmapping **full**, been-2010-activeranges **full**, been-2006-dynamiclabeling **full** (late papers); spec text | checked in full; item 9 proposes a wording fix only |
 | § 2 F1, F2, F4–F14 | code (`sections.rs`, `tools/egmap.py`, `census.rs`, `write.rs`), spec text; F4 statistic set from heer-2025-mosaicselections (full) | checked in full |
 | § 2 F3 | spec text + r10-users' full reads (hay-2008 and others) | corrected in round 2 |
-| § 3 selection model | heer-2024-mosaic, satyanarayan-2017-vegalite, heer-2008-generalizedselection, heer-2025-mosaicselections: **full** (round 3); roberts-2007-cmv: **full** (late papers) | sources checked in full; still a design proposal pending the desk test X7; four of five sources from one lab (§ 9) |
+| § 3 selection model | heer-2024-mosaic, satyanarayan-2017-vegalite, heer-2008-generalizedselection, heer-2025-mosaicselections: **full** (round 3); roberts-2007-cmv, wills-1996-selection: **full** (late papers) | sources checked in full; still a design proposal pending the desk test X7; four of five sources from one lab (§ 9) |
 | § 4 rows added in round 2 | woodburn-2019, gleicher-2011, abello-2022 (full) | checked in full |
 | § 5 progressive rule | fekete-2016 **partial**, moritz-2017 **partial**, zgraggen-2017 full | partial for the contract wording; the user evidence is full |
 | § 6 static/live/WASM | graphia-2026 secondary, heer-2024-mosaic and heer-2025-mosaicselections full, deck.gl/sigma/cosmos.gl code | partial; the WASM memory walls are vendor or single-benchmark facts |

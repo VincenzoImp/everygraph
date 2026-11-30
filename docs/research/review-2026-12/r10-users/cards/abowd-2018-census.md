@@ -9,7 +9,8 @@ record: crossref:10.1145/3219819.3226070 ; openalex:W2884738118
 fulltext: https://hdl.handle.net/1813/60392 (Cornell eCommons: the talk slides)
 local: /home/tux/graphlab/papers/r10-users/2018-abowd-census.pdf sha256:65068efcdf0fbd836241ab1ea68facdf6062e62ad073d8c642bf1cd0d46133e1
 read: full
-read_parts: [all 43 slides; the 1-page ACM abstract was not read]
+read_parts: [all 43 slides; the 1-page ACM abstract (owner download, late papers f)]
+local_abstract: /home/tux/graphlab/papers/r10-users/2018-abowd-census-abstract.pdf sha256:801726fd3719f3cafde7bfb30277ab7e605e3468582977352e506d2459348cd7
 retrieved: 2026-11-30
 area: r10-users
 cites: [dinur-2003-revealing]
@@ -53,3 +54,10 @@ tangency points as results.
 Machanavajjhala 2011 (no free lunch); Machanavajjhala et al. 2008 (OnTheMap); Dwork & Naor 2010.
 
 **Decision proposed.** adopt (as the model for m9-12), monitor TopDown follow-ups.
+
+**The ACM abstract (read 2026-11-30).** One page: motivation (internal research confirmed
+that the 2000 and 2010 disclosure systems were exposed by the Dinur–Nissim reconstruction
+theorem), two engineering problems (accuracy for a given privacy-loss budget; letting
+policy makers choose the point on the accuracy–privacy curve), and the approach (the Data
+Stewardship Executive Policy Committee picks ε after reviewing accuracy–privacy-loss
+graphs). It adds nothing to the slides; no takeaway changes.

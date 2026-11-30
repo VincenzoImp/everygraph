@@ -108,8 +108,8 @@ Decision values: accepted (carded), pending, rejected: reason, owned: area, miss
 | Highway Labelling | arXiv:1812.02363 | query subagent | accepted (farhan-2019-highway) |
 | Query-by-Sketch | arXiv:2104.09733 | query subagent | accepted (wang-2021-qbs) |
 | Pruned Landmark Labeling | arXiv:1304.4661 | query subagent | accepted (akiba-2013-pll) |
-| Fully Dynamic Shortest-Path Distance Query Acceleration (Hayashi et al. CIKM 2016) | 10.1145/2983323.2983731 | farhan-2019 Table 2 | missing (ACM) |
-| Scaling Up Distance Labeling on Graphs with Core-Periphery Properties (Li et al. SIGMOD 2020) | 10.1145/3318464.3389748 | query subagent | missing (ACM; open copy not searched yet) |
+| Fully Dynamic Shortest-Path Distance Query Acceleration (Hayashi et al. CIKM 2016) | 10.1145/2983323.2983731 | farhan-2019 Table 2 | accepted; hayashi-2016-dynamicdistance, read in full (owner download, late papers f) |
+| Scaling Up Distance Labeling on Graphs with Core-Periphery Properties (Li et al. SIGMOD 2020) | 10.1145/3318464.3389748 | query subagent | accepted; li-2020-coretree, read in full (owner download, late papers f) |
 | Partitioned Elias-Fano Indexes (Ottaviano, Venturini, SIGIR 2014) | 10.1145/2600428.2609615 | query subagent | missing (ACM); numbers used through pibiri-2021 |
 | The Price of Random Access: Measuring Block Granularity Across Four Compressed Formats (Shavidze) | arXiv:2609.16731 | downloaded by the query subagent, not reported | rejected: abstract and introduction read 2026-11-30; it measures LZ77/zstd archive blocks, not graph adjacency (no mention of graphs); no bearing on T6 |
 | Masked VByte | arXiv:1503.07387 | query subagent | owned: r5 |
