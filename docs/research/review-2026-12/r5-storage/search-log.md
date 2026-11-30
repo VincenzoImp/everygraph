@@ -208,7 +208,39 @@ labelled.
 | H5 | crates.io API | ptr_hash, ph, sux, boomphf, pthash, phast, fmph | 5 found | 5 | pure-Rust availability; pthash is a GPL C++ binding |
 | H5 | git ls-remote | jermp/pthash, ByteHamster/MPHF-Experiments HEAD | 2 | 2 | commit ids for code: fields |
 
-The one-hop chases from csveee, PIGO and PtrHash (sub-reader H6) did not finish; its queue rows are in the queue, its log rows are missing, and the chases stay pending.
+The one-hop chases from csveee, PIGO and PtrHash (sub-reader H6) finished after the bundle report; their rows follow. Four Semantic Scholar queries failed on HTTP 429 and stay pending. H6 found no published deterministic, budgeted text-to-CSR build.
+
+| Who | Tool | Terms, filters | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| H | tool | terms, filters | hits | kept | why |
+| H6 | Crossref works search | query.bibliographic="One Pass to Parse Them All Ellmann Neumann", rows=5 | 5 | 1 | csveee DOI found: 10.14778/3836663.3836710 (PVLDB, issued 2026-07) |
+| H6 | Crossref works/{doi} | 10.1109/IPDPSW52791.2021.00050 (PIGO) | 1 | 1 | DOI verified; 13 references listed; is used as backward chase since S2 elides references |
+| H6 | Crossref works/{doi} | 10.14778/3836663.3836710 (csveee) | 1 | 1 | 20 references (matches local txt list of 20); is-referenced-by-count 0 |
+| H6 | Crossref works/{doi} x17 | resolve DOI-only references of csveee and PIGO | 17 | 3 | titles resolved; kept Multi-Hypothesis CSV, Wrangling messy CSV (+ Mitlöhner, no DOI), rest known/background |
+| H6 | S2 /paper/DOI:10.14778/3836663.3836710/citations | fields title,year,venue,externalIds, limit 500 | 0 | 0 | no citers indexed (paper from 2026) |
+| H6 | S2 /paper/DOI:10.14778/3836663.3836710/references | same | 0 | 0 | publisher elided references; used Crossref + local txt |
+| H6 | S2 /paper/DOI:10.1109/IPDPSW52791.2021.00050/citations | same | 6 | 0 | ParaGrapher x2 already carded; hyperedge queries, PGAbB, MG-GCN x2 use PIGO only as loader |
+| H6 | S2 /paper/DOI:10.1109/IPDPSW52791.2021.00050/references | same | 0 | 0 | publisher elided; used Crossref (13 refs) and local txt |
+| H6 | S2 /paper/arXiv:2502.15539/citations | same | 16 | 7 | 6 already in review; kept SSHash v2, eps-cost sharding, k-perfect MPHF, JSON structural index, OnPair; rejected crypto/genomics/column |
+| H6 | S2 /paper/arXiv:2502.15539/references | same | 41 | 3 | kept FMPH (Rust ph), SSHash, eps-cost sharding; ~12 already in review; rest classic theory/background |
+| H6 | S2 search | "k-mer counting external memory parallel disk", year 2017-2026, limit 20 | 20 (total 47) | 2 | Tuna "To sort or to hash?" (high), BIKE deterministic; rest distributed/GPU/FPGA/genomics |
+| H6 | S2 search | "de Bruijn graph construction compacted parallel", 2017-2026 | 20 (total 242) | 4 | Cuttlefish 3 (high), GGCAT (Rust), Cuttlefish 2, Bifrost; rest assembly-specific |
+| H6 | S2 search | "compacted colored de Bruijn graph construction Rust", 2017-2026 | - | - | FAILED: HTTP 429 on all retries, two runs |
+| H6 | S2 search | "minimal perfect hash k-mer dictionary", 2017-2026 | 20 (total 43) | 3 | LPHash, RSHash, SSHash v2; PtrHash/k-perfect already known; rest k-mer specific or crypto |
+| H6 | S2 search | "k-mer counting memory budget partitioning minimizers", 2017-2026 | - | - | FAILED: HTTP 429, two runs |
+| H6 | S2 search | "parallel external memory duplicate elimination hashing", 2017-2026 | - | - | FAILED: HTTP 429, two runs |
+| H6 | S2 search (negative) | "graph loading bottleneck ingest time analytics", 2017-2026 | 20 (total 1006) | 0 | negative control: no hit studies graph load cost; results are generic real-time analytics, PMEM graph, GNN data loading. Supports that "ingest dominates" is rarely measured as a topic |
+| H6 | S2 search | "edge list to CSR construction parallel", 2017-2026 | - | - | FAILED: HTTP 429, two runs |
+| H6 | arXiv API | abs:"k-mer counting" AND abs:memory | - | - | FAILED: 429 on first run; replaced by next row |
+| H6 | arXiv API | abs:"k-mer counting", max 30, relevance | 30 (18 from 2017+) | 2 | AutoCSF, 1807.01566 (low); rest approximate/distributed/genomics |
+| H6 | arXiv API | abs:"de Bruijn graph" AND abs:construction AND abs:compacted | - | - | FAILED: 429 on first run; replaced by next row |
+| H6 | arXiv API | abs:"de Bruijn graph" AND abs:compacted, max 30 | 30 (8 from 2017+) | 0 | string-index theory and genomics only |
+| H6 | arXiv API | abs:"k-mer" AND abs:"minimal perfect hash" | 1 | 1 | LPHash (same as S2 hit) |
+| H6 | arXiv API | abs:"k-mer" AND abs:"external memory" | 0 | 0 | no hits |
+| H6 | arXiv API (negative) | abs:"graph loading" AND abs:bottleneck | 0 | 0 | negative control: no arXiv abstract with this phrase pair |
+| H6 | arXiv API | abs:"edge list" AND abs:CSR AND abs:construction | 2 | 0 | 2012 MPI external graph build, DGAP (PMEM dynamic); both rejected |
+| H6 | Crossref works/{doi} x6 | abstracts: Tuna, BIKE, Cuttlefish 3, GGCAT, SSHash v2, RSHash | 6 | 6 | triage by abstract; BIKE has no abstract in Crossref |
+| H6 | crates.io API | ggcat-api, sshash, ptr_hash, ph, cuttlefish, kmc-rs, needletail | 7 | 3 | sshash 0.8.2 (COMBINE-lab/sshash-rs, Rust port), ph 0.11.0 (FMPH, Rust), ptr_hash 2.1.5; GGCAT not on crates.io (GitHub algbio/ggcat); "cuttlefish" crate is unrelated |
 
 ## Pass 2: citation graph
 

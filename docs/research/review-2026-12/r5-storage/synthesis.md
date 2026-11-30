@@ -491,5 +491,6 @@ NVMe at about 7 GB/s), as labelled arithmetic from the cards; no run was made:
 (pass 1 by name; the second wave by issue and one-hop chasing), and the second wave
 still found decision-relevant corrections (T13, T16, T20). The frontier not yet expanded:
 the citation-graph pass; the pending chases of bundles G, H and I; the leads marked high
-in `queue.md` (Opt-VByte, RISE, Vigna's ε-cost sharding, the algebraic vertex ordering,
+in `queue.md` (Tuna "To sort or to hash? Revisiting k-mer counting" and GGCAT for budgeted
+deduplication; Opt-VByte, RISE, Vigna's ε-cost sharding, the algebraic vertex ordering,
 Par-RCP, the compact-representation ICDE 2025 paper).
