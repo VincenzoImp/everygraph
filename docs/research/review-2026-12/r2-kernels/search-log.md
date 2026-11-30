@@ -201,3 +201,10 @@ OpenAlex keyless budget and was stopped by PID; no output was kept. The pass is 
   `planner/cost.rs:553–555`, `examples/edge_map_bench.rs:25–35, 196–215`.
 - Full reads this round: beamer-2017-propagation and lakhotia-2018-pcpm (from partial),
   beamer-2015-locality, koohi-2021-locality, chen-2025-fcpc-bfs, hu-2025-fcpc-sssp.
+
+## Late papers (2026-11-30, branch `research/late-papers-b`)
+
+- /home/tux/graphlab/papers/owner-downloads: ParK (BigData'14) and the journal Δ-stepping
+  (J. Algorithms 2003), both read in full and copied to /home/tux/graphlab/papers/r2-kernels/.
+  ParK confirms T6; the journal corrects the Δ-stepping card (light/heavy split not
+  measured by its authors) and adds two P7 arms.

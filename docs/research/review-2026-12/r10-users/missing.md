@@ -83,6 +83,7 @@ No missing sources in cluster tools: every assigned work and every addition was 
 - Blocks: whether a caption alone is expected to correct the "near = related" reading, or whether the map must change.
 
 ### Blythe, McGrath, Krackhardt 1996, "The effect of graph layout on inference from social network data"
+- **Closed 2026-11-30:** owner download; read in full (card blythe-1996-layout).
 - GD'95, LNCS 1027, 40–51. DOI 10.1007/BFb0021789 (the brief's 10.1007/BFb0021784 is a different chapter).
 - URLs: https://link.springer.com/content/pdf/10.1007/BFb0021789.pdf (S2 says "bronze"; the request redirects to a Springer login/cookie endpoint, not used); ResearchGate 30508328.
 - Priority: low (superseded by the journal version, mcgrath-1997-spatial, read in full).
@@ -90,6 +91,7 @@ No missing sources in cluster tools: every assigned work and every addition was 
 - Blocks: nothing.
 
 ### Purchase 1997, "Which aesthetic has the greatest effect on human understanding?"
+- **Closed 2026-11-30:** owner download; read in full (card purchase-1997-aesthetic).
 - GD'97, LNCS 1353, 248–261. DOI 10.1007/3-540-63938-1_67.
 - URLs: https://link.springer.com/content/pdf/10.1007/3-540-63938-1_67.pdf (login redirect); https://eprints.gla.ac.uk/35804/ (abstract only, "full text not currently available").
 - Priority: low.

@@ -6,8 +6,11 @@ first set of visual-analytics papers and tools. Round 2 triaged the first citati
 read the owner's downloads, and covered cells against nested discs (§ 10) and whether the
 geometry misleads (§ 11). Round 3 triaged the second citation graph (layout and hierarchy
 seeds), read in full the five partial cards behind the parallel label rule and the
-selection model, and read two new works in full. 53 cards: 26 read in full, 11 read from
-code at a commit, 16 partial, secondary or abstract. This is inside the coordinator's
+selection model, and read two new works in full. A late-papers round (2026-11-30, branch
+`research/late-papers-b`) read three of the owner's downloads in full: the Graph mapping
+journal paper (M4), Been et al. 2010 (M12) and the CMV survey. 54 cards: 29 read in full,
+8 read from code at a commit, 17 partial, secondary or abstract (counted from the cards'
+`read:` fields). This is inside the coordinator's
 15–25-full-reads target only if code reads are not counted; the 50-read survey scale is
 not reached and saturation is not declared (§ 9). Each takeaway's read depth is in § 12.
 Earlier work this builds on and does not repeat:
@@ -26,7 +29,7 @@ existing result file of this repository.
 | System | Overview object | Passes and memory | What it means for us |
 |---|---|---|---|
 | Graph Cities ([card](cards/abello-2021-graphcities.md), [CG&A 2022](cards/abello-2022-gigacities.md)) | edge partition by degree peeling, buildings on a spiral; no node positions | Friendster: 29,692 connected fixed points, wave decomposition 501.45 s, render 11.82 s [paper Table 1; machine not stated; peeling and I/O excluded]; "about 2 hours on a 64 GB computer" [README claim, no protocol]; decomposition source not public; no user study | another overview, not a map; core-number layers and size-bucket charts are cheap ideas to take |
-| Uncharted Aperture Tiles ([card](cards/jonker-2017-graphmapping.md)) | Louvain hierarchy, nested circles, heat-map tiles | Spark, one stage per level, one task per community with all its edges [code]; edges dropped by length per zoom without accounting [code docs] | prior art for our design; a counter-example for silent omission |
+| Uncharted Aperture Tiles ([card](cards/jonker-2017-graphmapping.md)) | Louvain hierarchy, nested circles, heat-map tiles | Spark, one stage per level, one task per community with all its edges [code]; edges dropped by length per zoom without accounting [code docs]; Amazon graph (2.3 M nodes): layout 29,300 s on 5 × 32 cores because one hub-made leaf community was one task; delaying hubs cut it by > 90 % for −3 % modularity [paper Tables 1–2] | prior art for our design; a counter-example for silent omission; **measured evidence that the map tree needs a hard child bound** (§ 1.2 item 8) |
 | SNAP-tFDP ([card](cards/chen-2026-snaptfdp.md)) | global layout of all nodes | Friendster 4,287 s, 16 threads, 29.48 GB peak, 220 GB machine [paper]; the peak is the doubled edge list, 28.9 GB [arith from code]; racy HOGWILD [code] | semi-external by nature: positions 0.5–1 GB resident, edges streamed per epoch; the only candidate for a second, global view under 16 GiB |
 | BGS / Big Graph Surfer ([card](cards/zhang-2018-bgs.md)) | expand/collapse over a cluster hierarchy, Spark backend | "1 billion nodes or edges in real time" [abstract claim]; full text behind an anti-bot wall | nothing new visible; missing.md |
 | Bugscope ([card](cards/bugscope-2026.md)) | live force layout of a query result + Leiden treemap/sunburst | 10,000 edges per view [code] | not a large-graph system; the "bounded query + breadcrumb" pattern for live mode |
@@ -102,6 +105,25 @@ and they are the right model for our builder ([tippecanoe](cards/tippecanoe-2026
 7. **Tile count is not a constraint for 0.1.** One level of leaves × 65,536 entries ×
    (16,384 B − header − section table) at ~6 B per root entry gives ≈ 107–162 M tiles
    [arith, card pmtiles-2026]; the lab's Friendster map had 847,925.
+8. **The map tree's child bound is load-bearing, now with a measurement** [paper].
+   Without one, Uncharted's layout of a 2.3 M-node Amazon graph took 29,300 s, 50–100× its
+   synthetic graphs of the same size, because a few hubs (degree up to 237,489) built one
+   leaf community of hundreds of thousands of nodes and per-community layout is quadratic
+   in the children ([card](cards/jonker-2017-graphmapping.md), Table 1). Our map tree
+   already splits such communities (`subcommunity`, `aggregate`; spec § 3.2). Keep the
+   bound a hard rule of #63, and add a hub-heavy test graph (a few nodes of degree
+   ≥ 10^5) to its checks. Their alternative, delaying hubs to higher levels, changes the
+   partition (modularity 0.617 → 0.598); our post-hoc split does not, which suits a map
+   that must not misstate its regions.
+9. **The label rule is sound in the active-range model, without an optimality claim**
+   ([card](cards/been-2010-activeranges.md), read in full). Our labels are cones in Been
+   et al.'s model (fixed anchor, constant pixel size), so spec § 3.4's "a label once on
+   never collides again" holds. Our coarse-to-fine greedy in a fixed importance order is a
+   variant of their level-based Algorithm 2 (which adds the smallest label first); none of
+   their approximation bounds applies to our order, and maximizing the label count is
+   NP-complete even for congruent squares. Proposed wording for § 3.4 (#69): the rule is a
+   greedy in a fixed importance order within the active-range model, with no optimality
+   claim. No algorithm change.
 
 ### 1.3 Smooth use of the memory budget (the owner's emphasis)
 
@@ -309,7 +331,7 @@ ux-contract rule — partial results are exact prefixes or carry a stated error 
   relaxations misread).
 - *Same group bias.* Four of the five selection sources come from one lab (Heer, Moritz:
   Vega-Lite, Mosaic, Mosaic Selections, Generalized Selection). The CMV survey
-  (roberts-2007, partial) is the only independent one read; Wills 1996 (M10), Improvise
+  (roberts-2007, now read in full) is the only independent one read; Wills 1996 (M10), Improvise
   and Snap-Together are not read. The selection model is therefore one school's model,
   and the desk test X7 is the check, not more reading from the same lab.
 
@@ -320,8 +342,9 @@ works) is met for two questions only: cells vs discs (§ 10) and the selection v
 scale, and the frontier below is not expanded.
 
 **Frontier not expanded** (each with its decision in queue.md):
-- Labels: Been et al. 2006 and 2010 (M11, M12) are still not read; spec § 3.1 and § 3.4
-  cite them through MSAGL.js and later papers only.
+- Labels: Been et al. 2010 (M12) is read in full (§ 1.2 item 9); Been et al. 2006 (M11)
+  is still not read: the desiderata (no popping, history independence) are known from
+  2010's restatement only.
 - Region area inside the bubble style: Wu et al. 2020 area balancing (M18), variational
   circular treemaps, Wang et al. 2006 circle packing (§ 10 takeaway 3).
 - Colour and caption rules: Tree Colors (Tennekes 2014), Ziemkiewicz–Kosara metaphors.
@@ -381,7 +404,7 @@ is r10-users' (cited, not duplicated); the design evidence is this area's.
 
 | Misreading | Evidence | Where it bites in our map | Mitigation (owner issue) |
 |---|---|---|---|
-| Near means related | montello-2003-firstlaw (r10; r = .43–.70 untrained); [lab] m1-07: top-region edges as long as random pairs on lj; langevin-2015 claims the opposite without measuring | distances between top regions; position inside a parent | Caption says what distance means per level (r10 M3; m5-12); never repeat Uncharted's sentence |
+| Near means related | montello-2003-firstlaw (r10; r = .43–.70 untrained); [lab] m1-07: top-region edges as long as random pairs on lj; langevin-2015 and the journal version jonker-2017 (full) claim the opposite without measuring | distances between top regions; position inside a parent | Caption says what distance means per level (r10 M3; m5-12); never repeat Uncharted's sentence |
 | Same colour means related | fabrikant-2006-regions (r10; 6.8 on a 9-point scale, t(47) = 8.51); GMap assigns colours for neighbour contrast only ([gansner-2010](cards/gansner-2010-gmap.md) § 5) | the approved five reused region colours | Legend says colour only separates neighbours, or hue per top ancestor and lightness by depth (r10 M1; DECISIONS, m5-06) |
 | Touching means linked | [paetzold-2025](cards/paetzold-2025-npvoronoi.md): adjacency cannot carry a dense similarity graph at depth; our top quotient is nearly complete | sibling discs that touch | Caption; coupling shown explicitly (sibling matrix, ribbons by coupling — r10 M4) |
 | Area read as exact size | [kong-2010](cards/kong-2010-treemapperception.md), [heer-2010](cards/heer-2010-crowdperception.md): area underestimated, circles = rectangles; [goertler-2018](cards/goertler-2018-bubbletreemaps.md) Fig. 11: a filled coloured group reads larger than an equal single node | region discs (and node radius = activity^0.3, F9) | Exact counts in labels and tooltips; light or neutral fills; the legend states the radius rule |
@@ -408,9 +431,10 @@ names the graph version a summary map was made from, so that re-export can warn 
 |---|---|---|
 | § 1.2 items 1, 2, 4–7 (tiles need no edge pass; one Hilbert sort; serial writer; adjacency dominates size; validator memory; tile count) | our code at the merge base, PMTiles reference code (20,000-case check), arithmetic; MSAGL.js code + paper (read in full by the earlier review) | checked in full (code and arithmetic) |
 | § 1.2 item 3 (builder memory; parallel label rule) | arithmetic; blelloch-2012 **full** (round 3); tao-2021-kyrixs **full** (round 3) | checked in full; the full reads **corrected** the round-2 claim that Kyrix-S's border fix-up fits our rule; the speed-up of parallel labels is unmeasured (X8) |
+| § 1.2 items 8–9 (child bound; label rule in the active-range model) | jonker-2017-graphmapping **full**, been-2010-activeranges **full** (late papers); spec text | checked in full; item 9 proposes a wording fix only |
 | § 2 F1, F2, F4–F14 | code (`sections.rs`, `tools/egmap.py`, `census.rs`, `write.rs`), spec text; F4 statistic set from heer-2025-mosaicselections (full) | checked in full |
 | § 2 F3 | spec text + r10-users' full reads (hay-2008 and others) | corrected in round 2 |
-| § 3 selection model | heer-2024-mosaic, satyanarayan-2017-vegalite, heer-2008-generalizedselection, heer-2025-mosaicselections: **full** (round 3); roberts-2007-cmv: partial | sources checked in full; still a design proposal pending the desk test X7; four of five sources from one lab (§ 9) |
+| § 3 selection model | heer-2024-mosaic, satyanarayan-2017-vegalite, heer-2008-generalizedselection, heer-2025-mosaicselections: **full** (round 3); roberts-2007-cmv: **full** (late papers) | sources checked in full; still a design proposal pending the desk test X7; four of five sources from one lab (§ 9) |
 | § 4 rows added in round 2 | woodburn-2019, gleicher-2011, abello-2022 (full) | checked in full |
 | § 5 progressive rule | fekete-2016 **partial**, moritz-2017 **partial**, zgraggen-2017 full | partial for the contract wording; the user evidence is full |
 | § 6 static/live/WASM | graphia-2026 secondary, heer-2024-mosaic and heer-2025-mosaicselections full, deck.gl/sigma/cosmos.gl code | partial; the WASM memory walls are vendor or single-benchmark facts |

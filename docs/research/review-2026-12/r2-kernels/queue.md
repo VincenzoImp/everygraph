@@ -124,7 +124,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | PaC-trees, Aspen, CPAM, Terrace | – | BYO references | rejected for r2: route to r9-dynamic |
 | Wasp (SC'25) | doi:10.1145/3712285.3759872 | seed | accepted: dantonio-2025-wasp (CC-BY copy at Chalmers) |
 | PKC (IPDPSW'17) | doi:10.1109/IPDPSW.2017.151 | seed | accepted (secondary): kabir-2017-pkc; full text missing |
-| ParK (BigData'14) | doi:10.1109/BigData.2014.7004366 | seed | accepted (secondary): dasari-2014-park; full text missing |
+| ParK (BigData'14) | doi:10.1109/BigData.2014.7004366 | seed | accepted: dasari-2014-park, read in full (owner download 2026-11-30); confirms T6, adds a P8 side count |
 | SuiteSparse:GraphBLAS Alg. 1037 | doi:10.1145/3577195 | seed | accepted: davis-2023-graphblas1037 (repository preprint) |
 | SuiteSparse:GraphBLAS Alg. 1000 | doi:10.1145/3322125 | backward from 1037 | accepted: davis-2019-graphblas1000 (marginal) |
 | Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | accepted: gill-2020-optane |

@@ -6,66 +6,89 @@ year: 2017
 venue: Information Visualization 16(3):190–204 (online 2016)
 doi: 10.1177/1473871616661195
 record: crossref doi:10.1177/1473871616661195
-fulltext: journal version closed (SAGE 403 on 2026-11-26; no OA copy known). Read instead the 2015 workshop version (Langevin et al., uncharted.software) and the code.
-local: /home/tux/graphlab/papers/maps/2015-langevin-multiscale-community-tiles.pdf sha256:c55f135245d3783a692c4ab4ca17b960f938a1bd7e83e3e4396c86785331cb2a
+fulltext: owner download (SAGE), 2026-11-30
+local: /home/tux/graphlab/papers/r4-maps/2017-jonker-graphmapping.pdf sha256:b15fa8bcd669502cbdd54d610941f96d1795d5d6828389f39708d0516f5f83db; workshop version: /home/tux/graphlab/papers/maps/2015-langevin-multiscale-community-tiles.pdf
 code: https://github.com/unchartedsoftware/aperture-tiles @ ec24b6ef6828f84e5698df555001d8fac2f9dd60 (MIT, Oculus Info 2014); last commit 2018-05-24
-read: code
-read_parts: [2015 workshop paper read in full on 2026-11-25 (sota-maps.md); docs/src/docs/development/advanced/graph-tiling/readme.md (913 lines, read); tile-generation/src/main/scala/com/oculusinfo/tilegen/graph/util/HierarchicFDLayout.scala lines 1–235, 320–400; graph/cluster/* file list]
+read: full
+read_parts: [journal §1–end, Tables 1–2, Figs. 1–10 (references skimmed); code: docs/src/docs/development/advanced/graph-tiling/readme.md (913 lines), tile-generation/.../graph/util/HierarchicFDLayout.scala lines 1–235, 320–400, graph/cluster/* file list]
 retrieved: 2026-11-30
 area: r4-maps
 cites: []
 cited_by: []
 ---
-**Problem and contract.** The closest published pipeline to ours: a community hierarchy
-(distributed Louvain), a recursive layout of each community inside its parent's circle,
-and a tile pyramid served as a web map. The journal version is closed; this card reads
-the system through its code.
+**Problem and contract.** The closest published pipeline to ours: a Louvain community
+hierarchy, a recursive force-directed layout of each community inside its parent's
+circle, and tile pyramids served as a web map with separate node, intra-link,
+inter-link, community and label layers.
 
-**How it works (code).**
-- *Hierarchy:* `graph/cluster/LouvainCore.scala`, `HDFSLouvainRunner.scala` (Spark GraphX),
-  one directory `level_k` per level; a parent's id and label are those of its child with
-  the highest weighted degree (docs, "Hierarchical Clustering").
-- *Layout:* `HierarchicFDLayout.determineLayout` works top-down, one Spark stage per
-  level (line 91 loop). For each level it `groupByKey`s the nodes by parent, joins the
-  intra-community edges and the parent's bounding box, and runs a force-directed layout
-  of the whole community inside one task (`forceDirectedLayouter.run`, lines 176–212).
-  Communities are circles sized by internal node count; `nodeAreaPercent` (default 20 %)
-  sets the share of the parent's area given to children; `communitySizeThres` drops small
-  communities "to speed up layout of very large parent communities" (lines 47–49); leaf
-  communities below `isolatedDegreeThres` go to an outer spiral. Per level it records radii
-  and a "minimum recommended zoom level" so that a parent's radius is about one tile
-  (docs, "a parent community radius to correspond to approximately one tile length").
-- *Tiles:* `CSVGraphBinner` makes heat-map tiles of nodes and of edges separately. Edges
-  are rasterized as line segments into bins; at each zoom, edges longer than 1,024 bins
-  (4 tiles) or shorter than 2 bins are dropped unless `drawends` fades long lines near
-  their ends (docs, "Edge Length Considerations"). Hierarchy levels are assigned to zoom
-  ranges by configuration (`oculus.binning.source.levels.N`, `oculus.binning.levels.N`).
-  `GraphAnalyticsBinner` adds per-tile records of the top communities with statistics.
+**How it works.**
+- *Hierarchy:* Louvain with per-community metadata; the label of a community is its child
+  of highest weighted degree, so "this node labeling serves as a 'landmark' on each zoom
+  level" (Labels). Code: `LouvainCore.scala`, `HDFSLouvainRunner.scala` (Spark GraphX).
+- *Layout:* top-down, one Spark stage per level, each parent's children laid out in one
+  task by a modified Fruchterman–Reingold with radius-aware repulsion (ForceAtlas2),
+  quadtree approximation, adaptive cooling, then scaling into the parent's circle;
+  sparsely connected communities go to an outer spiral (Hierarchical graph layout; code
+  `HierarchicFDLayout.determineLayout`, lines 91, 176–212). Per-level radii set the zoom
+  at which each level is "reasonably visible".
+- *Tiles:* 256 × 256 bins per tile; values aggregated per bin; separate pyramids per
+  element type. "Links that are too difficult to discern (e.g. links to off-screen nodes,
+  to lower levels of the community hierarchy, or between two very close endpoints) can be
+  omitted" (Graph tile generation); the code drops edges by on-screen length per zoom
+  without a count (docs, "Edge Length Considerations").
 
-**Results.** None with cost or quality in the material read (2015 paper: Amazon graph,
-2.37 M nodes, 9.9 M links, no time or memory).
+**Results, with their conditions** (Table 1; clustering on one 2.3 GHz Opteron core with
+4–32 GB; layout and tiles on 5 nodes × 32 cores, 256 GB each).
+- Barabási 1 M / 10 M nodes: clustering 83 s / 780 s, layout 127 s / 520 s, tiles
+  1,872 s / 5,598 s. Watts–Strogatz 1 M / 10 M: 594 / 4,231 s, 279 / 1,139 s, 385 / 887 s.
+- **Amazon affinity graph (2.3 M nodes, 9.9 M links): layout 29,300 s**, two orders of
+  magnitude above synthetic graphs of the same size. Cause: one task held one leaf
+  community of hundreds of thousands of nodes, formed around hubs of degree 17,666, 69,007
+  and 237,489; per-community force layout is quadratic in the number of children.
+- Fix tried: ignore nodes of degree > B·N until hierarchy level N. Layout from over 8 h to
+  under 30 min (> 90 %), clustering about 2× slower (8 → 16 min), largest community
+  ≈ 250,000 → 40,000–50,000 elements, modularity 0.617 → 0.598 (Table 2). A cap on
+  sub-clusters per community instead needed 35–40× more iterations and did not stop
+  large communities.
+- They propose about 25 children per community (from Miller's limit on distinguishable
+  categories, cited, not tested) and a "variance from ideal size" measure as a secondary
+  score beside modularity (Table 2).
+- "On each level, the resulting proximity reflects strength of relationship"
+  (Hierarchical graph layout) — stated, not measured. No user study; two qualitative
+  applications (Chelsea FC Twitter, 554,430 accounts; Amazon).
 
-**Limits.** One task holds a whole community and its edges (a giant community is one
-task); edges are dropped by length at each zoom without counting what was dropped;
-experimental status ("considered experimental", docs line 15); abandoned in 2018.
+**Limits.** No memory figures; one real graph for the timing problem; quality of the
+hierarchy judged by modularity and evenness only; the code's experimental status
+("considered experimental", docs line 15), abandoned in 2018.
 
 **Takeaways for Everygraph.**
-- *Prior art, again:* hierarchy → recursive in-parent circles → tiles, with the zoom of a
-  level chosen so that a parent's radius is about one tile — the same idea as our `zmin`
-  from `open_px`. For the patent file (m8-10), add the code and its 2014 MIT licence date.
-- *A cautionary design:* dropping edges by on-screen length per zoom, silently, is what
-  our "omitted" counts and caption exist to avoid. Keep it as the counter-example.
-- *Pipeline:* top-down, level by level, each parent independent: the same parallel
-  structure as ours, with Spark shuffles where we would use contiguous id ranges (if node
-  ids follow the hierarchy DFS order). No technique here reduces our memory below what
-  sota-maps Challenge 4 already proposed.
+- *Prior art, unchanged:* hierarchy → recursive in-parent circles → tiles, with level
+  visibility tied to radius — the same idea as our `zmin` from `open_px`. For the patent
+  file (m8-10): journal 2016/2017, code 2014 under MIT.
+- *New, measured evidence for bounded fan-out:* a single giant leaf community made the
+  layout 50–100× slower than graphs of the same size, and the hubs caused it. Our map tree
+  already splits large communities (`subcommunity` and `aggregate` kinds, egmap spec
+  § 3.2), and r3-communities asks for bounded fan-out; this is the first published
+  measurement of what happens without it. Keep the per-region child bound as a hard rule
+  of the map tree (#63), and add the Amazon-like case (a few hubs of degree ≥ 10^5) to its
+  test graphs.
+- *Hub handling as an alternative:* delaying hubs to higher levels cut layout by > 90 % for
+  a 3 % modularity loss. Our split is post hoc (map tree over the partition) and keeps the
+  partition intact; that is preferable for a map whose regions must be honest. Not a
+  change; a recorded alternative.
+- *Cautionary design, unchanged:* omitting edges per zoom by length without a count is
+  what our "omitted" counts and caption avoid. And the proximity sentence is a claim our
+  m1-07 measurement contradicts at the top levels (synthesis § 11): never repeat it.
 
-**Safe claims and do-not-claim.** Safe: "Uncharted's Aperture Tiles (MIT, 2014–2018) laid
-out a Louvain hierarchy as nested circles and served it as tiles". Do not claim any
-scale or speed for it beyond the 2015 paper's graph sizes.
+**Safe claims and do-not-claim.** Safe: "Uncharted's graph mapping (Jonker et al. 2017)
+laid out a Louvain hierarchy as nested circles in tiles; on a 2.3 M-node Amazon graph one
+hub-made community took the layout to 29,300 s on a 160-core cluster, and delaying hubs cut
+it by over 90 % at a 3 % modularity cost (Tables 1–2)". Do not claim their proximity
+sentence as evidence; it is unmeasured.
 
-**Citation leads.** The journal version's citers (OpenAlex); "Kyrix-S" and other
-"scalable details-on-demand" systems; Uncharted's later "salt" library (Spark tiling).
+**Citation leads.** Wickramaarachchi et al. (parallel Louvain); Didimo and Montecchiani
+2014 (space-filling + force layout of clusters); Chaturvedi et al. Fitted Rectangle /
+donut layout; Rodrigues et al. Group-in-a-Box; Hu 2005 adaptive cooling.
 
-**Decision proposed.** reject as a technique source beyond what is already adopted;
-keep as prior art.
+**Decision proposed.** keep as prior art and as evidence for the fan-out bound; no
+technique to adopt.

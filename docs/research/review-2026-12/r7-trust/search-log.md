@@ -21,3 +21,9 @@ unless stated.
 | 14 | 11-30 | Direct open copies for round 2 | arXiv 2610.09023, 2405.10220, 2611.01255; OSTI purl 1581248; sosy-lab.org author copy of Beyer et al. | — | 5 files | 4 | OSTI copy was the SC2019 slides, not the paper (stored under `papers/r7-trust/rejected/`); Springer answered with an anti-bot page, author copy used |
 | 15 | 11-30 | GitHub API (`gh`), arrow-rs | issues #10921, #12495, #5332, #9742; SECURITY.md; repository root at 76d0ac0b | — | 4 issues, 1 file | — | T6 re-checked by the lead: all four issues open; no top-level fuzz directory |
 | 16 | 11-30 | `/home/tux/graphlab/papers/found/`, `found.tsv`, `owner-downloads/` | checked at start and end of round 2 for r7 sources (GSlicer, AMOEBA, L'Ecuyer, Brisebarre, ExBLAS, Gould–Scott, Fleming–Wallace, Khan) | — | 0 r7 PDFs present; GSlicer and L'Ecuyer and ExBLAS listed in `owner-downloads/LINKS.txt`, not yet downloaded | — | missing.md unchanged |
+
+## Late papers (2026-11-30, branch `research/late-papers-b`)
+
+| Date | Tool | Target | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| 2026-11-30 | /home/tux/graphlab/papers/owner-downloads | GSlicer (SIGMOD'25), L'Ecuyer et al. 2017, Collange et al. 2015 | 3 PDFs | 3 read in full; copied to /home/tux/graphlab/papers/r7-trust/ | closes three missing.md rows |

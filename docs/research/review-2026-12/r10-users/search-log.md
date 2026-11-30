@@ -326,3 +326,10 @@ Unpaywall for open copies; one Semantic Scholar batch call (openAccessPdf); Euro
 (Faulkner abstract, PMID 14587545); web searches for author copies of Saraiya, Sauro,
 Greenberg, Hertzum, Plaisant, Shneiderman, Forsell, Card, Nielsen, Faulkner.
 
+
+## Late papers (2026-11-30, branch `research/late-papers-b`)
+
+| Source | Target | Result |
+|---|---|---|
+| /home/tux/graphlab/papers/owner-downloads | Purchase 1997; Blythe et al. 1996; "Quasi-planar graphs have a linear number of edges" | first two read in full and copied to /home/tux/graphlab/papers/r10-users/; the third is the work that the brief's wrong Blythe DOI (BFb0021784) resolves to: title and abstract checked, irrelevant, not carded |
+| same | Roberts 2007 (CMV survey) | read in full under r4-maps (card roberts-2007-cmv); not duplicated here |

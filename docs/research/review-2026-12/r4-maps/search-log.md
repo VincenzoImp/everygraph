@@ -101,3 +101,9 @@ MSAGL.js tiles, ZAME, Graph Cities.
 Negative result recorded: no user study comparing nested circles with Voronoi or other
 polygonal cells exists in the 69 studies indexed by fiedler-2020 (to 2018). Kyrix-S's
 border fix-up turned out not to preserve a global greedy order (card tao-2021-kyrixs).
+
+## Late papers (2026-11-30, branch `research/late-papers-b`)
+
+| Date | Tool | Target | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| 2026-11-30 | /home/tux/graphlab/papers/owner-downloads | Jonker et al. 2017 (M4), Been et al. 2010 (M12), Roberts 2007 (M9), "Quasi-planar graphs" | 4 PDFs | 3 read in full (copied to /home/tux/graphlab/papers/r4-maps/; Roberts identical to the round-1 copy); quasi-planar rejected (wrong-DOI request) | closes M4, M12; completes the CMV read |

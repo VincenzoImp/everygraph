@@ -51,7 +51,7 @@ missing.md). "via" names how it was found.
 | Giga Graph Cities (CG&A 2022) | doi:10.1109/MCG.2022.3172650 | AREAS seed | accepted (full text from the owner, round 2) |
 | Graph-Cities code | github endlesstory0428/Graph-Cities | AREAS seed | accepted (in abello-2021-graphcities) |
 | BGS: Big Graph Surfer (EI 2018) | doi:10.2352/ISSN.2470-1173.2018.01.VDA-378 | AREAS seed | accepted (abstract card); full text missing (M2, M3) |
-| Graph mapping (InfoVis journal 2017) | doi:10.1177/1473871616661195 | AREAS seed | missing (M4); code carded as jonker-2017-graphmapping |
+| Graph mapping (InfoVis journal 2017) | doi:10.1177/1473871616661195 | AREAS seed | accepted: jonker-2017-graphmapping, journal read in full (owner download 2026-11-30); evidence for the child bound (§ 1.2 item 8) |
 | Aperture Tiles code | github unchartedsoftware/aperture-tiles | AREAS seed | accepted |
 | SNAP-tFDP (VIS 2026) + code | arXiv:2608.01907 | AREAS seed | accepted |
 | Bugscope | github LadybugDB/bugscope | AREAS seed | accepted |
@@ -75,7 +75,7 @@ missing.md). "via" names how it was found.
 | Interactive dynamics for visual analysis (CACM 2012) | doi:10.1145/2133806.2133821 | AREAS seed family | accepted |
 | Generalized selection (Heer 2008) | doi:10.1145/1357054.1357203 | AREAS seed family | accepted |
 | Selection: 524,288 ways (Wills 1996) | doi:10.1109/INFVIS.1996.559216 | AREAS seed family | missing (M10) |
-| CMV state of the art (Roberts 2007) | doi:10.1109/CMV.2007.20 | AREAS seed family | accepted |
+| CMV state of the art (Roberts 2007) | doi:10.1109/CMV.2007.20 | AREAS seed family | accepted: roberts-2007-cmv, read in full (late papers) |
 | Snap-Together (North & Shneiderman 2000) | doi:10.1145/345513.345282 | AREAS seed | pending |
 | Polaris (Stolte 2002) | doi:10.1109/2945.981851 | AREAS seed | pending |
 | Crossfilter (Square, library) | github crossfilter/crossfilter | AREAS seed | pending (code) |
@@ -108,7 +108,7 @@ missing.md). "via" names how it was found.
 | MSAGL.js (code of tile generation) | github microsoft/msagljs | AREAS seed | accepted |
 | Blelloch–Fineman–Shun, greedy MIS parallel (SPAA 2012) | doi:10.1145/2312005.2312058 | our label rule (deterministic parallel greedy) | accepted |
 | COPC / untwine / Potree converter (out-of-core LOD of points) | — | adjacent community (sci-vis) | pending |
-| Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 ; doi:10.1016/j.comgeo.2009.03.006 | label consistency (earlier review: abstracts) | missing (M11, M12): spec § 3.4 rests on them |
+| Been, Daiches, Yap 2006; Been et al. 2010 (active ranges) | doi:10.1109/TVCG.2006.136 ; doi:10.1016/j.comgeo.2009.03.006 | label consistency (earlier review: abstracts) | 2010: accepted, been-2010-activeranges, read in full (late papers; § 1.2 item 9); 2006: missing (M11) |
 | Earlier review, downloaded not read: Bikakis framework 2017, Muelder treemap layout 2008, VMap 2023, overview+detail compound graphs 2024 | papers/maps | earlier review | pending |
 | Zinsmaier et al., LOD rendering of large graphs (TVCG 2012) | doi:10.1109/TVCG.2012.238 | earlier review (abstract only) | accepted |
 | Earlier review, abstract only: Grouse 2007, MapSets 2015, Mondal 2018, graphVizdb 2016, GPU FA2 2017, Wang 2024 stress, Smelser 2024 normalized stress | papers/maps | earlier review | pending (read the ones that carry a rule we use: Zinsmaier LOD, Smelser/Wang stress) |
@@ -324,3 +324,5 @@ earlier review download).
   a general survey, or a technique already covered (e.g. 281 Reactive Vega via
   satyanarayan-2017; 184 MatrixExplorer and 343 MatLink via henry-2007; 336 "search, show
   context, expand" via the local-view row of § 4; 335 and 340 belong to r3).
+
+| Quasi-planar graphs have a linear number of edges (Agarwal, Aronov, Pach, Pollack, Sharir, GD'95) | doi:10.1007/BFb0021784 | owner download (requested through r10-users' wrong Blythe DOI) | rejected: edge-count bound for drawings with no three pairwise crossing edges; no bearing on the map |
