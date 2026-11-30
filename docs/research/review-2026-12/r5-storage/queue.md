@@ -62,12 +62,12 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Roaring 2014/2016; run containers 2016; CRoaring 2018 | 10.1002/spe.2325; spe.2402; spe.2560 | seed, gap | accepted (chambi-2016-roaring, lemire-2016-roaring, lemire-2018-croaring) |
 | Masked VByte | arXiv 1503.07387 | seed, gap | accepted (plaisance-2015-maskedvbyte) |
 | SIMD compression and intersection | 10.1002/spe.2326 | seed, gap | accepted (lemire-2016-simdintersect) |
-| FrontOrder | 10.1109/ICDE65448.2025.00258 | seed, gap | accepted, code only (zhang-2025-frontorder); paper missing |
-| Corder | 10.1109/TPDS.2021.3105323 | seed, gap | accepted, code only (chen-2022-corder); paper missing |
-| Rebo | 10.1109/IPDPS65963.2026.00088 | coverage gap | accepted, code only (chen-2026-rebo); paper missing |
+| FrontOrder | 10.1109/ICDE65448.2025.00258 | seed, gap | accepted, read in full 2026-12-01 (zhang-2025-frontorder; ICDE paper and PPoPP poster, one work) |
+| Corder | 10.1109/TPDS.2021.3105323 | seed, gap | accepted, read in full 2026-12-01 (chen-2022-corder) |
+| Rebo | 10.1109/IPDPS65963.2026.00088 | coverage gap | accepted, read in full 2026-12-01 (chen-2026-rebo) |
 | GraphCSR | 10.14778/3749646.3749691 | coverage gap | accepted (gan-2025-graphcsr) |
-| When is graph reordering an optimization? | 10.1109/IISWC.2018.8573478 | gap | accepted (balaji-2018-reordering) |
-| Amortized cost in graph reordering | 10.1145/3733723.3733730 | gap | missing (li-2025-amortized, abstract card) |
+| When is graph reordering an optimization? | 10.1109/IISWC.2018.8573478 | gap | accepted, read in full 2026-12-01 from the owner copy (balaji-2018-reordering) |
+| Amortized cost in graph reordering | 10.1145/3733723.3733730 | gap | accepted, read in full 2026-12-01 (li-2025-amortized) |
 | Vertex reordering empirical evaluation | 10.1109/IISWC50251.2020.00031 | gap | missing (barik-2020-vertexreordering, abstract card) |
 | SoK: the faults in our graph benchmarks | arXiv 2404.00766 | chase (Balaji citers) | accepted (mehrotra-2024-graphbenchsok) |
 | ParaGrapher; PG-Fuse | arXiv 2404.19735; 2507.00716 | seed, gap | accepted |
@@ -124,9 +124,9 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 
 | Title | Id or DOI | Found via | Decision |
 |---|---|---|---|
-| Par-RCP, parallel randomized clique partitioning | 10.1109/tpds.2026.3743036 | chase (CompressGraph citers) | missing |
-| Space-efficient compact representations for graph analytics | 10.1109/icde65448.2025.00255 | chase (CompressGraph citers) | missing |
-| Enabling efficient update on rule-based compressed graph | 10.1145/3786646 | chase | missing |
+| Par-RCP, parallel randomized clique partitioning | 10.1109/tpds.2026.3743036 | chase (CompressGraph citers) | accepted, read in full 2026-12-01 (chavan-2026-parrcp); rejected for us: dense graphs, O(n²) input |
+| Space-efficient compact representations for graph analytics | 10.1109/icde65448.2025.00255 | chase (CompressGraph citers) | accepted, read in full 2026-12-01 (yang-2025-compactrep) |
+| Enabling efficient update on rule-based compressed graph | 10.1145/3786646 | chase | accepted, read in full 2026-12-01 (feng-2026-ruleupdate) |
 | CompressGNN | 10.1145/3711896.3736888 | chase | rejected: GNN training, outside scope |
 | C²graph | ICDE 2026 | chase | pending |
 | Karande et al., speeding up algorithms on compressed web graphs | – | chase (Besta survey) | pending |
@@ -135,14 +135,14 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Maneth, Peternek, grammar-based graph compression | – | chase (Besta survey) | pending |
 | Culpepper, Moffat, HYB+M2 | TOIS 2010 | chase (reader B) | pending |
 | Fariña et al., DFUDS k²-tree; Arroyuelo et al., parallel k²-tree RPQ | – | chase (Carmona refs) | pending |
-| HisOrder | 10.1145/3711708.3723445 | chase (FrontOrder authors) | pending |
+| HisOrder | 10.1145/3711708.3723445 | chase (FrontOrder authors) | accepted, read in full 2026-12-01 (zhang-2025-hisorder); rejected for us |
 | Graphago (SC'25); activity-aware preprocessing on SSD (TPDS 2026) | 10.1145/3712285.3759851 | chase | pending (r1-ooc overlap) |
 | UWaterloo thesis 2026, locality for storage hierarchies of graph databases | uwspace | chase | pending (download returned HTML) |
 | Hauck, High-performance graph processing, Heidelberg 2026 | archiv.ub.uni-heidelberg.de/volltextserver/38128 | chase | pending |
 | Merkel et al., reordering for GNN training | arXiv 2409.11129 | chase | rejected: GNN training, outside scope |
 | GVEL, Euro-Par 2024 Workshops version | 10.1007/978-3-031-90200-0_22 | chase | accepted (bundle H) |
 | Sahu, arXiv 2502.13862 | arXiv 2502.13862 | search | rejected: abstract gives no load rates; revisit with H |
-| Then et al., parallel graph loading | 10.1145/2960414.2960418 | chase | missing |
+| Then et al., parallel graph loading | 10.1145/2960414.2960418 | chase | accepted, read in full 2026-12-01 (then-2016-loading) |
 | WebGraph: the next generation (Rust load rates) | WWW'24 | chase (reader D) | pending (F) |
 | LaganLighter random-memory benchmark | github | chase (reader D) | pending (as a method for a probe) |
 
@@ -152,7 +152,7 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 |---|---|---|---|
 | ParaGrapher: A Parallel and Distributed Graph Loading Library for Large-Scale Compressed Graphs (IEEE BigData 2025, published short version of koohiesfahani-2024-paragrapher) | 10.1109/BigData66926.2025.11401782 | search (Crossref, published-version check) | pending (compare with arXiv v4) |
 | Depth First Representations of k²-trees (SPIRE 2025, conference version of carmona-2026-k2treedfs) | 10.1007/978-3-032-05228-5_4 | search (Crossref, published-version check) | rejected: superseded by the carded journal extension |
-| POSTER: Corder: cache-aware reordering for optimizing graph analytics (PPoPP 2021) | 10.1145/3437801.3441606 | search (Crossref) | pending (2-page poster; TPDS paper is the target) |
+| POSTER: Corder: cache-aware reordering for optimizing graph analytics (PPoPP 2021) | 10.1145/3437801.3441606 | search (Crossref) | rejected: 2-page poster; the TPDS paper was read in full (chen-2022-corder) |
 | An Unequal Caching Strategy for Shared-Memory Graph Analytics (Syze, TPDS 2023) | 10.1109/TPDS.2022.3218885 | chase (chen-2026-rebo code, divide.hpp) | pending |
 | Efficient document analytics on compressed data (TADOC, PVLDB 2018) | 10.14778/3236187.3236203 | chase (chen-2023-compressgraph §5) | pending |
 | Compact representation of Web graphs with extended functionality (Brisaboa, Ladra, Navarro, Inf. Syst. 2014) | 10.1016/j.is.2013.08.003 | chase (journal version of brisaboa-2009-k2trees) | pending |
@@ -205,7 +205,7 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Spruce (SIGMOD 2024), RapidStore (PVLDB 2025), Revisiting In-Memory Dynamic Graph Storage (SIGMOD 2025), DCSR (EDBT 2026) | 10.1145/3639282; 10.14778/3748191.3748217; 10.1145/3709720; 10.48786/edbt.2026.29 | chase (Ligra+ citers) | rejected: dynamic graph stores, area r9-dynamic |
 | Graph Summarization: Compactness Meets Efficiency (SIGMOD 2024) | 10.1145/3654943 | chase (Ligra+ citers) | pending (low; lossy/lossless summaries) |
 | Parallel Techniques for Compressing and Querying Massive Social Networks (IPDPSW 2023) | 10.1109/IPDPSW59300.2023.00140 | chase (Ligra+ citers) | pending (medium) |
-| Speeding-Up Graph Algorithms via Parallel Randomized Clique Partitioning (TPDS 2026) | 10.1109/TPDS.2026.3743036 | chase (Ligra+ citers) | pending (medium; compression by cliques for kernels) |
+| Speeding-Up Graph Algorithms via Parallel Randomized Clique Partitioning (TPDS 2026) | 10.1109/TPDS.2026.3743036 | chase (Ligra+ citers) | duplicate of the row above (chavan-2026-parrcp) |
 | Lossless Compression of Vector IDs for Approximate Nearest Neighbor Search (Severo et al.) | arXiv:2501.10479 | chase (Zuckerli citers); PDF fetched to papers/r5-storage/2025-severo-vectorids.pdf, skimmed | pending (medium; ROC/REC orderless coding, offline graph setting) |
 | Random Edge Coding: One-Shot Bits-Back Coding of Large Labeled Graphs | arXiv:2305.09705 | chase (Zuckerli citers) | pending (low; sequential archive only) |
 | Compressing bipartite graphs with a dual reordering scheme | arXiv:2209.12062 | chase (Zuckerli citers) | pending (medium; bipartite graph in m1-16 census) |
@@ -230,7 +230,7 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | GraphBrew (code) | github UVA-LavaLab/GraphBrew | seed (bundle G) | accepted, code only (graphbrew-2026) |
 | GoGraph: Accelerating Graph Processing Through Incremental Reordering (TKDE 2026) | 10.1109/TKDE.2025.3623928 | chase (Gorder citers, S2) | pending (medium; journal extension, incremental reorder for evolving graphs) |
 | Algebraic Vertex Ordering of a Sparse Graph for Adjacency Access Locality and Graph Compression (HPEC 2024) | 10.1109/HPEC62836.2024.10938496 | chase (BP citers, S2) | pending (high; ordering for locality and compression together) |
-| Space-Efficient Compact Representations for Graph Analytics (ICDE 2025) | 10.1109/ICDE65448.2025.00255 | chase (BP and Gorder citers, S2) | pending (high; compact representation plus ordering, same venue as FrontOrder) |
+| Space-Efficient Compact Representations for Graph Analytics (ICDE 2025) | 10.1109/ICDE65448.2025.00255 | chase (BP and Gorder citers, S2) | duplicate (yang-2025-compactrep, read in full) |
 | Hyperbolic embeddings for graph compression | arXiv:2607.11379 | chase (BP citers, S2) | pending (medium) |
 | Traversing Large Compressed Graphs on GPUs (IPDPS 2023) | 10.1109/IPDPS54959.2023.00013 | chase (BP citers, S2) | pending (medium; compressed traversal, reorder interplay) |
 | C2graph: compression-collaboration for CPU-GPU weighted graph traversals (ICDE 2026) | 10.1109/ICDE65706.2026.00225 | chase (BP citers, S2) | pending (low; GPU) |
@@ -246,8 +246,8 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | High-Performance Graph Processing on NVMe SSDs via Chunk-Based Representation (TOS 2026); ATC 2024 version | 10.1145/3829357 | chase (Gorder citers, S2) | pending (low here; route to r1-ooc) |
 | Locality-Aware Cache Replacement Policy for Graph Traversals (PVLDB 2025) | 10.14778/3746405.3746413 | chase (Gorder citers, S2) | pending (medium) |
 | Practically Tackling Memory Bottlenecks of Graph-Processing Workloads (IPDPS 2024) | 10.1109/IPDPS57955.2024.00096 | chase (Rabbit and Gorder citers, S2) | pending (medium) |
-| HisOrder: A Historical Frontier-Aware Graph Reordering for Efficient BFS | 10.1145/3711708.3723445 | chase (Rabbit and Gorder citers, S2) | pending (already in queue) |
-| Amortized Cost in Graph Reordering: Why BFS Ordering Deserves More Attention | 10.1145/3733723.3733730 | chase (Gorder citers, S2) | missing (already carded as li-2025-amortized, abstract) |
+| HisOrder: A Historical Frontier-Aware Graph Reordering for Efficient BFS | 10.1145/3711708.3723445 | chase (Rabbit and Gorder citers, S2) | duplicate (zhang-2025-hisorder) |
+| Amortized Cost in Graph Reordering: Why BFS Ordering Deserves More Attention | 10.1145/3733723.3733730 | chase (Gorder citers, S2) | duplicate (li-2025-amortized, read in full) |
 | A Survey of Graph Pre-processing Methods: From Algorithmic to Hardware Perspectives | arXiv:2309.07581 | chase (Rabbit and Gorder citers, S2); arXiv negative query | pending (medium; survey for anti-echo check) |
 | Community-based Matrix Reordering for Sparse Linear Algebra Optimization (ISPASS 2023) | 10.1109/ISPASS57527.2023.00029 | chase (Rabbit and Gorder citers, S2) | pending (medium; Rabbit evaluated on SpMV) |
 | Groot: Graph-Centric Row Reordering with Tree for SpMM on Tensor Cores (EuroSys 2025) | 10.1145/3689031.3717460 | chase (Rabbit and Gorder citers, S2) | rejected: GPU tensor-core SpMM |
@@ -356,7 +356,7 @@ Decisions: `accepted` (carded), `rejected: reason`, `pending`, `missing` (see mi
 | Remaining 70 BtrBlocks citers (floating-point time series, LLM storage, GPU, HTAP engines) | s2-btrblocks-citers.json | S2 citers of BtrBlocks | rejected: off-topic for .eg (floats in time series, GPU, ML model storage) |
 | CPMA: An Efficient Batch-Parallel Compressed Set Without Pointers | 10.1145/3627535.3638492 | BYO reference [83] (Crossref) | accepted (wheatman-2024-cpma) |
 | Batch-Parallel Compressed Sparse Row: A Locality-Optimized Dynamic-Graph Representation | 10.1109/HPEC62836.2024.10938461 | BYO citer (Semantic Scholar) | missing: S2 status CLOSED, IEEE paywall; no arXiv found (arXiv API 429) |
-| Enabling Efficient Update on Rule-Based Compressed Graph | 10.1145/3786646 | BYO citer (Semantic Scholar) | missing: ACM DL returns 403 anti-bot page; S2 not open access |
+| Enabling Efficient Update on Rule-Based Compressed Graph | 10.1145/3786646 | BYO citer (Semantic Scholar) | duplicate (feng-2026-ruleupdate, read in full 2026-12-01) |
 | DCSR: A Fast Data Structure with Leaf-Oriented Locks for Streaming Graph Processing | 10.48786/edbt.2026.29 | BYO citer (Semantic Scholar) | pending (EDBT open proceedings; mutable in-memory store, lower priority) |
 | A Comprehensive Survey on Dynamic Graph Processing: Storage and Analytics | 10.1109/TKDE.2026.3667713 | BYO citer (Semantic Scholar) | pending (IEEE, likely closed) |
 | Evaluating Hash Tables for Complex Graph Algorithms (SSCAD 2026) | 10.5753/sscad.2026.34993 | BYO citer (Semantic Scholar) | rejected: hash tables for community detection, not storage format |
