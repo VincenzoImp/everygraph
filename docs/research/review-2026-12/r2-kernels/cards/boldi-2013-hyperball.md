@@ -14,7 +14,7 @@ read_parts: [§I–IX, Algs. 1–2, Tables I–III, Fig. 1; hyperball.rs:1–130
 retrieved: 2026-11-30
 area: r2-kernels
 cites: [cohen-2014-ads-hip]
-cited_by: []
+cited_by: [inariba-2017-rrb]
 ---
 **Problem and contract.** Approximate ball sizes for all nodes and from them closeness, Lin, harmonic and discounted centralities; RSD per counter ≤ 1.06/√p; no proven bound on differences of balls.
 
@@ -22,7 +22,7 @@ cited_by: []
 
 **Results, with their conditions.** Kronecker 177 K nodes / 1.98 G arcs, p = 64: 23 s per iteration on a 32-core Opteron (Table I). ClueWeb09 (4.78 G nodes, 7.94 G arcs), 40 × E7-4870, about 200 iterations: p = 16 73 GiB 96 min; p = 64 234 GiB 141 min (Table III). Wikipedia, 100 runs: harmonic/closeness error close to the single-counter RSD (Fig. 1).
 
-**Limits.** No error bound for harmonic or closeness; iterations = diameter; systolic mode makes access random; RRB (AAAI'17, missing) claims a bias in HyperBall's centrality estimates.
+**Limits.** No error bound for harmonic or closeness; iterations = diameter; systolic mode makes access random; RRB (inariba-2017-rrb, read in full) asserts that HyperBall's centrality estimates are biased but shows no measurement; it gives an unbiased in-RAM alternative with a proven bound (T17).
 
 **Takeaways for Everygraph.** #52's choice holds: register max-union is order-free, so with a double buffer, stop-on-stabilization and per-node sums in hop order the result is bit-identical across threads and regimes; one sequential scan per iteration fits semi-external runs; Oasis-style destination partitions handle counters over budget. No catalog ships it (catalogs.md). webgraph-rs is a permissive Rust reference.
 

@@ -9,8 +9,11 @@ with several strategies, smooth use of the budget), `portfolio.md` (ranked algor
 
 ## 1. What is covered
 
-- **Cards: 103** (read depth: 62 full, 30 partial, 9 abstract, 1 secondary, 1 code; the
-  late-papers round of 2026-11-30 read ParK in full (was: secondary) and the journal
+- **Cards: 111** (read depth: 75 full, 29 partial, 6 abstract, 1 code; the second
+  late-papers round of 2026-11-30 (owner downloads) read 13 papers in full: 8 new cards
+  and 5 upgrades — FastCC, Fast-SCC and the IPDPS'24 bottleneck paper (were: abstract),
+  PKC (was: secondary), GoGraph's TKDE version (was: partial, arXiv); the first
+  late-papers round read ParK in full (was: secondary) and the journal
   version of Δ-stepping; before the
   continuation round of 2026-11-30: 99 cards, 55 full); see `cards/` and
   the queue's `accepted` rows. Read depth is in each card; most full reads were done by
@@ -45,7 +48,7 @@ orkut, 16 threads)
 | PageRank, state ≫ L3 | unknown here; GraphIt 1.63 s/it f64 and GPOP 8.61 s/10 it on 2-socket machines vs our 3.47 s/it f32 (scale checks only) | about one cache line per entry in pull (Beamer: 0.91 lines/edge) | no; iHTL and Rebo are hybrids of the same idea |
 | BFS with parents | 5.4× GAP (0.0836 vs 0.0156 s) | a third pass for the parent; GAP's bottom-up already yields our deterministic parent | yes for distances (Toggle Tree, road graphs); for parents, Toggle Tree's code has an unpublished variant with our design (packed distance/parent `write_min`), no numbers |
 | SSSP | 1.25× GAP f64 (0.232 vs 0.185 s) | extra passes per step (earlier review G2); Δ choice fragile on natural weights | no on social graphs (Wasp ≈ GAP near 16 threads); Mind the Gap changes how to benchmark |
-| WCC | 1.43× GAP Afforest, level with ConnectIt | finish phase (to measure) | no |
+| WCC | 1.43× GAP Afforest, level with ConnectIt | finish phase (to measure) | **yes, moderately**: FastCC is 1.3–3.5× faster than GAP's Afforest at 64–96 cores on power-law graphs (its own runs); not the 10–55× of its abstract (T18) |
 | SCC | unknown (no reference run); 1.09× faster than one-thread Tarjan on roadnet-ca | probably round count on high diameter (VGC) | no |
 | k-core | 1.26× Parallel-KCore (0.572 vs 0.455 s) | not sampling or VGC (Liu Table 3); set and bucket structures | **yes**: Toggle Tree, about 2× over Liu's code end to end (preprint, 4 sockets); its code also replaces sampling with exact per-worker hub counters, so the set structure alone accounts for 1.69× (Table 3, VGC off) |
 | Triangles | not built; GAP 3.03 s, GBBS 3.44 s | – | no on CPU (LOTUS helps skewed graphs only; no code) |
@@ -95,10 +98,30 @@ HyperBall (no catalog ships HyperLogLog HyperBall: `catalogs.md`); MST; generato
 | T13 | No library ships HyperLogLog HyperBall; the ten most common families we lack are generators, MST, colouring, matching, biconnectivity, max-flow, topological sort, cliques, diameter and link-prediction scores. | `catalogs.md` | catalog check | portfolio |
 | T15 | #51 is well founded: forward + merge is the published in-RAM design (merge beats hash 1.3–2.5×), and MGT's external algorithm maps onto the same kernel as chunked passes (Θ(m/M) passes; 4–5 for Friendster at 2 GB, arithmetic). #51's acceptance counts are verified (lj 177,820,130; orkut 627,584,181; Friendster 4,173,724,142). | shun-2015-triangles Tables II–III; hu-2013-mgt; koohi-2022-lotus Table 4 | full | m3-08 (#51) |
 | T16 | Centrality (#52): the public KADABRA, SILVAN and NetworKit samplers pick predecessors with a constant weight instead of the predecessor's path count (read in code, not run), so none can serve as an oracle; KADABRA's "100×" holds on small graphs (sample-count gain 1.79–2.05×); SILVAN's dense sums are about 200 B per node; HyperBall's venue is ICDMW 2013. A whole-graph PLL is infeasible at our scale. | kadabra-orig Sp_sampler.cpp:182 (re-checked); borassi-2016-kadabra; pellegrina-2021-silvan; akiba-2013-pll | full; code | m3-09 (#52), m7-07 (#96) corrections |
+| T17 | Centrality (#52): RRB (random-radius balls) estimates harmonic and closeness centrality **unbiased, with a proven bound**: relative RMSE ≤ 1/√k* for vertices at or above the average, with probability ≥ 1 − 4/k* − 1/s². Integer counters make it bit-identical for any thread count with no libm and none of HyperBall's four rules. Its claim that HyperBall is biased is an assertion, not a measurement. It cannot stream; HyperBall stays for neighbourhood functions and the streamed regime. | inariba-2017-rrb Prop. 3, Thms. 4, 9, 10, Table 3, Fig. 1 | full | m3-09 (#52): RRB arm in its experiment, proposed in-RAM default |
+| T18 | WCC: FastCC's "10.6–55.5× over ConnectIt" is the per-graph mean over 12 baselines, most non-sampling (recomputed from Table 3). Against the best baseline per graph it is 1.28–3.06× (GAP's Afforest on real graphs, 64 cores, HBM) and 1.3–3.5× on DDR5 at 96 cores. The design (max-degree root, one edge-split push, pull with early exit and in-round visibility, union-find on the rest) keeps the unique answer. | jia-2026-fastcc Tables 3, 5, Alg. 1–4 | full | m3-05, m3-22, P5 (lab arm) |
 | T14 | Safe Rust costs about 1.44× at 24 threads in a faithful PBBS port; relaxed atomics are almost free, SeqCst and checks are not. | abdi-2024-fearless-rust | full | an ADR on memory ordering and unsafe modules |
 
 "Read" gives the read depth of the primary evidence. "Partial" means the parts that
 decide were read and the rest was not; the card names the parts.
+
+**Changed by the second late-papers round (owner downloads, 2026-11-30).**
+- T17 new (RRB): #52 can print a proven per-vertex error for harmonic and closeness
+  centrality instead of "no proven bound". The "HyperBall is biased" lead (missing.md)
+  is resolved: RRB asserts it but shows no measurement; #52's experiment should measure
+  HyperBall's signed error itself.
+- T18 new (FastCC): the WCC row of § 2 changes from "frontier not moved" to "moved by
+  about 1.3–3.5× at high core counts"; the 10–55× headline does not hold against the
+  best baseline.
+- T6 unchanged; PKC read in full. Naming fixed: the orkut reference 0.455 s is Liu et
+  al.'s Parallel-KCore, not Kabir and Madduri's PKC (frontier-sheets.md corrected).
+- T9 confirmed by Hyb-Stepping (best per-graph stepping choice ≈ 1.5× over the best fixed
+  one on eight graphs); T10 confirmed by McSherry 2005 (sequential residual updates
+  about 2× fewer passes; block reiteration needs host-like blocks).
+- No change from Graptor, software-defined float formats (monitor: gains need vectorized
+  gathers and are over FP64), Fast-SCC (1.10× over GBBS-VGC with a mutable adjacency),
+  GoGraph TKDE (single-threaded engine; baseline is a random order), the IPDPS'24
+  hardware paper, BFSBlitz, QPID and the deterministic work–depth SCC (theory).
 
 **Changed by the full reads of 2026-11-30.**
 - T3 sharpened: PCPM's 4.1× is over a pull about 1.8× slower than GAP's (cross-paper);
@@ -168,6 +191,7 @@ core and needs the coordinator's approval first (brief).
 | P5 | Same-machine references in the next official window: Parallel-KCore and Toggle Tree k-core, PASGAL and GBBS SCC, Wasp (int32/float32), ConnectIt and GAP on twitter-sym and Friendster. | the unknown rows of § 2 | builds of 4–5 C++ repos (minutes each, sequential), window about 2–3 h | yes |
 | P6 | Hierarchical-bitmap active set and frontier in a lab copy of `kcore.rs`, and as a separate arm exact per-worker hub counters instead of sampling (Toggle Tree's k_core.h); orkut and twitter-sym; target below Parallel-KCore's 0.455 s on orkut. | T6 | 1 agent day | no |
 | P7 | SSSP: Δ = median(sampled w)/average degree; natural weights (an OSM extract) vs uniform; leaf pruning and pull-before-push for degree ≤ 8; as further arms, the light/heavy split with lists blocked by power-of-two weight class and Meyer–Sanders' Δ-doubling rule (J. Alg. 2003 § 7); count rounds and relaxations (load-independent). | T9 | 1 agent day plus a dataset download | no |
+| P9 | WCC lab arm after FastCC: max-degree root from stored degrees, one edge-split push, per-worker pull with early exit and in-round visibility (relaxed atomics), union-find on the rest, canonical labels; orkut, twitter-sym, Friendster at 16 threads; interleaved A/B against our `cc` and GAP's Afforest; label hashes identical. Kill under 1.3× over `cc` on twitter-sym and Friendster. | T18 | 1 agent day; runs minutes | yes (Friendster) |
 | P8 | Streamed k-core (SemiCore*): pass counts, Jacobi vs fixed blocks, orkut and twitter-sym; core numbers identical to peeling. Side count: sub-levels of our peel, the partial passes a ParK-style streamed peel would need (dasari-2014-park). | T7, m3-03 | 1 agent day; counts only | no |
 
 Dropped by this review's counts: a deterministic block Gauss–Seidel PageRank on social
@@ -216,7 +240,8 @@ What transfers:
 ## 7. QUESTIONS.md items that apply here
 
 - *Competitive with the best specialized implementation?* Level on PageRank in cache and
-  on WCC; behind on BFS with parents (5.4×, a fixable cause), k-core (1.26×; the frontier
+  on WCC against GAP and ConnectIt, but FastCC suggests a 2–5× gap to the newest
+  design at high core counts (T18, not measured here); behind on BFS with parents (5.4×, a fixable cause), k-core (1.26×; the frontier
   moved), SSSP (1.25×); unknown on large-graph PageRank and SCC. Ahead on memory (anon
   peaks lower than every C++ reference on orkut except GBBS's, exploratory) and alone in
   determinism across sources and budgets.
@@ -248,8 +273,8 @@ What transfers:
 ## 8. Coverage against PROTOCOL.md
 
 1. Gaps named by the earlier reviews: GPOP (now full + code), CoroGraph, the IPDPS'24
-   bottleneck paper (abstract + slides; full text behind an anti-bot wall), Wasp (full),
-   SuiteSparse 1037 (repository preprint), PKC (secondary; full text behind a wall),
+   bottleneck paper (full, owner download), Wasp (full),
+   SuiteSparse 1037 (repository preprint), PKC (full, owner download),
    ParK (full, owner download), Gill (partial, decision part read), FAST-BCC (full), Liu batched (partial,
    out of scope), PKT (secondary), Fearless Rust (full). Remaining: `missing.md`.
 2. Two search passes with different query families: done by six readers (frameworks,
@@ -291,6 +316,9 @@ it found that the paper's "same algorithm" framing does not hold in the code.
 - The iteration count behind CoroGraph's GPOP number (inferred as 10).
 - Toggle Tree is a five-day-old preprint by the authors of its baselines, measured on 4
   sockets and 192 hyper-threads, where shared atomics cost more than on our one socket.
+- FastCC's gap at 16 threads on this machine (its runs are at 64–96 cores, one with
+  HBM); P9 or P5 decides.
+- HyperBall's bias on harmonic centrality: asserted by RRB, measured by nobody we found.
 - Streamed WCC on directed graphs: the sampled form likely reads twice; not measured.
 - k-core on orkut differs between two official files of the same revision (0.572 s
   median-of-5 pinned vs 0.397 s best-of-5): the statistic matters for this kernel.

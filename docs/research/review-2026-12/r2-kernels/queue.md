@@ -62,7 +62,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Propagation blocking (IPDPS'17) | doi:10.1109/IPDPS.2017.112 | seed | accepted: beamer-2017-propagation |
 | GraphIt (OOPSLA'18) | arXiv:1805.00923 | seed | accepted: zhang-2018-graphit |
 | GoGraph | arXiv:2407.14544 | seed | accepted: zhou-2024-gograph |
-| GoGraph, TKDE version | doi:10.1109/TKDE.2025.3623928 | seed | missing (closed; arXiv v1 read) |
+| GoGraph, TKDE version | doi:10.1109/TKDE.2025.3623928 | seed | accepted: zhou-2024-gograph (TKDE read in full, owner download 2026-11-30) |
 | Extrapolation methods for PageRank | doi:10.1145/775152.775190 | seed | accepted: kamvar-2003-extrapolation |
 | Adaptive methods for PageRank | doi:10.1016/j.laa.2003.12.008 | convergence reader, search | accepted: kamvar-2004-adaptive |
 | BlockRank | Stanford TR 2003 | convergence reader, search | accepted: kamvar-2003-blockrank |
@@ -79,7 +79,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Asynchronous Gauss–Seidel PageRank (simulated) | unresolved | convergence reader, search | accepted: hespanha-2017-asyncgs (marginal) |
 | Asynchronous iterative computations, PageRank case | arXiv:cs/0606047 | convergence reader, search | accepted: kollias-2006-asyncpagerank (marginal) |
 | Del Corso, Gullì, Romani, fast PageRank via linear system | Internet Math. 2(3) 2005 | convergence reader, search | missing (Project Euclid bot wall) |
-| McSherry, uniform approach to accelerated PageRank | doi:10.1145/1060745.1060829 | convergence reader | missing (ACM) |
+| McSherry, uniform approach to accelerated PageRank | doi:10.1145/1060745.1060829 | convergence reader | accepted: mcsherry-2005-uniform (owner download, full) |
 | Anderson acceleration for PageRank | search | convergence reader | rejected: no paper applies it to the standard power method (only multilinear PageRank, arXiv 2509.23374) |
 | IFP / ITA residual PageRank | arXiv:2302.03245; arXiv:2112.07363; arXiv:2507.00949 | convergence reader, search | rejected: push/threshold methods change the fixed point |
 | Lock-free / GPU dynamic PageRank (Sahu) | arXiv:2407.19562; arXiv:2404.08299 | convergence reader, search | rejected: GPU and dynamic |
@@ -91,10 +91,10 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | GraphGrind (ICS'17) and its ICPP'17 locality paper | doi:10.1145/3079079.3079097; doi:10.1109/ICPP.2017.27 | seed | accepted: sun-2017-graphgrind |
 | Gemini (OSDI'16) | USENIX | seed | accepted: zhu-2016-gemini |
 | CoroGraph (PVLDB 17) | doi:10.14778/3636218.3636240 | seed | accepted: zhi-2024-corograph |
-| Practically tackling memory bottlenecks (IPDPS'24) | doi:10.1109/IPDPS57955.2024.00096 | coverage gap | accepted (abstract + slides): jamet-2024-sdc; full text missing (anti-bot wall) |
+| Practically tackling memory bottlenecks (IPDPS'24) | doi:10.1109/IPDPS57955.2024.00096 | coverage gap | accepted: jamet-2024-sdc (owner download, full; hardware, rejected as a lever) |
 | iHTL, in-hub temporal locality (ICPP'21) | doi:10.1145/3472456.3472462 | snowball from GraphGrind / Vandierendonck | accepted: koohi-2021-ihtl |
-| Graptor (ICS'20) | doi:10.1145/3392717.3392753 | snowball (S2 search) | missing (ACM 403; QUB Pure behind Cloudflare); monitor |
-| Software-defined floating-point formats for graphs (ICS'22) | doi:10.1145/3524059.3532360 | forward from Graptor | missing (ACM 403); monitor (bytes per node) |
+| Graptor (ICS'20) | doi:10.1145/3392717.3392753 | snowball (S2 search) | accepted: vandierendonck-2020-graptor (owner download, full); monitor |
+| Software-defined floating-point formats for graphs (ICS'22) | doi:10.1145/3524059.3532360 | forward from Graptor | accepted: vandierendonck-2022-sdfp (owner download, full); monitor |
 | Syze, unequal caching for shared-memory graph analytics (TPDS 2023) | ieeexplore 10012415 | web search "faster than GPOP" | missing (author PDF 403); claims up to 2.81× over GPOP |
 | APPR (ICPADS 2020) | – | web search | missing (author PDF 404); claim "16.4× over PCPM" implausible as stated |
 | Locality analysis of graph reordering (IISWC'21) | doi:10.1109/iiswc53511.2021.00020 | snowball; owner download (found.tsv) | accepted: koohi-2021-locality (full) |
@@ -106,10 +106,10 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Ligra; Ligra+; Julienne; GBBS; GAP; Azad IISWC'20; DO-BFS; MS-BFS; PASGAL; Wen/De Man FCPC'25; ParlayLib; BYO | see cards | seeds, earlier review | accepted: shun-2013-ligra, shun-2015-ligraplus, dhulipala-2017-julienne, dhulipala-2018-gbbs, beamer-2015-gap, azad-2020-gapframeworks, beamer-2012-dobfs, then-2014-msbfs, dong-2024-pasgal, wen-2025-practicalbfs, blelloch-2020-parlaylib, wheatman-2024-byo |
 | Parallel Cluster-BFS | arXiv:2410.17226 | forward from GBBS (S2 citers) | accepted: wang-2024-clusterbfs |
 | Parallel semisort and related problems | arXiv:2304.10078 | forward from GBBS | accepted: dong-2023-semisort |
-| BFSBlitz (FCPC'25) | doi:10.1145/3711708.3723444 | forward from PASGAL | missing (ACM); weak baseline in abstract |
+| BFSBlitz (FCPC'25) | doi:10.1145/3711708.3723444 | forward from PASGAL | accepted: fuad-2025-bfsblitz (owner download, full); rejected as a frontier: self-relative baselines |
 | HisOrder (FCPC'25) | doi:10.1145/3711708.3723445 | forward from PASGAL | missing (ACM); ordering, route to r5 |
 | Orionet, parallel point-to-point shortest paths (SPAA'25) | openalex:W4412480902 | forward from PASGAL | pending (high for #91) |
-| Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from PASGAL | pending (SSSP) |
+| Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from PASGAL | accepted: vedadi-gargary-2025-hybstepping (owner download, full); supports T9 |
 | Ligra-DAT, edge-density threshold (TST'26) | openalex:W7212036348 | Crossref, reproduction query | pending (α/β tuning; claims up to 42%) |
 | Scaling down to scale up: single-machine frameworks under hardware constraints (Computing 2025) | doi:10.1007/s00607-025-01510-2 | forward from GBBS; reproduction query | missing (closed); the only reproduction-style framework benchmark found |
 | Fine-grained parallel graph algorithms can be both fast and scalable | openalex:W4416889000 | forward from GBBS | rejected: UpDown hardware |
@@ -123,15 +123,15 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Multi-bucket queues (SPAA'24); SMBQ (CCPE'26); waste-efficient work stealing (PPoPP'26) | – | GBBS citers | pending, marginal |
 | PaC-trees, Aspen, CPAM, Terrace | – | BYO references | rejected for r2: route to r9-dynamic |
 | Wasp (SC'25) | doi:10.1145/3712285.3759872 | seed | accepted: dantonio-2025-wasp (CC-BY copy at Chalmers) |
-| PKC (IPDPSW'17) | doi:10.1109/IPDPSW.2017.151 | seed | accepted (secondary): kabir-2017-pkc; full text missing |
+| PKC (IPDPSW'17) | doi:10.1109/IPDPSW.2017.151 | seed | accepted: kabir-2017-pkc (owner download, full) |
 | ParK (BigData'14) | doi:10.1109/BigData.2014.7004366 | seed | accepted: dasari-2014-park, read in full (owner download 2026-11-30); confirms T6, adds a P8 side count |
 | SuiteSparse:GraphBLAS Alg. 1037 | doi:10.1145/3577195 | seed | accepted: davis-2023-graphblas1037 (repository preprint) |
 | SuiteSparse:GraphBLAS Alg. 1000 | doi:10.1145/3322125 | backward from 1037 | accepted: davis-2019-graphblas1000 (marginal) |
 | Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | accepted: gill-2020-optane |
 | FAST-BCC (PPoPP'23) | arXiv:2301.01356 | earlier review | accepted: dong-2023-fastbcc |
 | Toggle Tree (arXiv 2611.33738) | arXiv:2611.33738 | forward from Liu k-core and BGSS | accepted: jiang-2026-toggletree (code read 2026-11-30: k-core, IndexSet, BFS tree) |
-| FastCC (TACO'26) | doi:10.1145/3803020 | forward from ConnectIt | accepted (abstract): jia-2026-fastcc; full text missing |
-| Fast-SCC (SSRN 2026) | doi:10.2139/ssrn.6277055 | forward from BGSS | accepted (abstract): luo-2026-fastscc |
+| FastCC (TACO'26) | doi:10.1145/3803020 | forward from ConnectIt | accepted: jia-2026-fastcc (owner download, full); T18 |
+| Fast-SCC (SSRN 2026) | doi:10.2139/ssrn.6277055 | forward from BGSS | accepted: luo-2026-fastscc (owner download, full) |
 | Rebo (IPDPS'26) | doi:10.1109/IPDPS65963.2026.00088 | forward from propagation blocking | accepted (abstract): chen-2026-rebo; full text missing |
 | FCPC'25 contest papers (7) | doi:10.1145/3711708.3723443–3723452 | forward from PASGAL | rejected: serial or unnamed baselines (abstracts); 3723443 (BFS, remainder list) now read in full from the owner's download: chen-2025-fcpc-bfs, monitor |
 | Toward efficient asynchronous SSSP (IPDPSW'25) | doi:10.1109/IPDPSW66978.2025.00220 | Wasp lineage | rejected: superseded by the SC'25 full text |
@@ -139,7 +139,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Contour connectivity | arXiv:2311.02811 | forward from ConnectIt | rejected: ConnectIt re-integrated into Chapel/Arachne, not the reference build; 1.4× claim |
 | Two choices suffice: k-out sampling for k ≥ 2 | arXiv:2610.42067 | forward from ConnectIt | pending (theory behind our 2-out sampling) |
 | A Rust core-decomposition library | arXiv:2512.00233 | forward from Liu k-core | rejected: compared only with NetworkX and itself |
-| A deterministic work–depth tradeoff for SCC (SPAA'25) | doi:10.1145/3694906.3743350 | forward from BGSS | missing (ACM); theory |
+| A deterministic work–depth tradeoff for SCC (SPAA'25) | doi:10.1145/3694906.3743350 | forward from BGSS | accepted: karczmarz-2025-detscc (owner download, full); theory, no decision |
 | HistCore (ICDE'26), Geld (GPU D-core) | – | forward from Liu k-core | rejected: GPU |
 | Sub-polynomial parameterized k-core; k-core community search; FirmCore; minimal cores | – | forward from Liu k-core | rejected: theory or other problems |
 | Batch-dynamic connectivity (arXiv 2411.11781); BTS distributed union-find; machine-verified DSU | – | forward from ConnectIt | rejected: dynamic, distributed or verification (monitor) |
@@ -153,9 +153,9 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Multi Bucket Queues (SPAA'24) | doi:10.1145/3626183.3659962 | forward from ordered GraphIt | accepted: zhang-2024-mbq |
 | PD3, decreasing Δ-stepping (HPEC'24) | doi:10.1109/HPEC62836.2024.10938422 | negative-results query | accepted: hassan-2024-pd3 |
 | Δ-stepping journal version (J. Algorithms 2003) | doi:10.1016/S0196-6774(03)00076-2 | seed | missing (Elsevier open archive; script access blocked) |
-| Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from ρ-stepping | missing (ACM, CC-BY) |
+| Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from ρ-stepping | duplicate of the row above: vedadi-gargary-2025-hybstepping |
 | Adaptive optimizations for parallel SSSP (FCPC'25) | doi:10.1145/3711708.3723450 | forward from ρ-stepping; owner download | accepted: hu-2025-fcpc-sssp (full; decision reject: serial baseline only) |
-| QPID strict concurrent PQ (SPAA'26 BA) | doi:10.1145/3816782.3819208 | forward from ρ-stepping | missing (ACM, CC-BY) |
+| QPID strict concurrent PQ (SPAA'26 BA) | doi:10.1145/3816782.3819208 | forward from ρ-stepping | accepted: grimes-2026-qpid (owner download, full); rejected as a lever |
 | Adaptive Δ-stepping in OpenMP (RI2C'23) | doi:10.1109/RI2C60382.2023.10355995 | forward from ρ-stepping | pending, low |
 | Walzer, Williams, exact analysis of the MultiQueue | arXiv:2410.08714 | AdaMW references | pending (theory) |
 | Meyer, Buckets strike back (IPDPS'02); Radius stepping (SPAA'16) | – | ρ-stepping references | pending |
@@ -188,7 +188,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Balanced bidirectional BFS on scale-free networks; bidirectional Dijkstra is instance-optimal; sublinear approximate shortest paths | arXiv:2410.22186; arXiv:2410.14638; arXiv:2406.08624 | forward from KADABRA | pending (#91, #96) |
 | Matta et al., comparing betweenness approximations (2019) | doi:10.1186/s40649-019-0062-5 | reproduction query | pending (open benchmark) |
 | Riondato–Kornaropoulos (DMKD 2016); Brandes–Pich 2007; PSL (SIGMOD'19); ALT (SODA'05) | – | KADABRA and PLL references | pending |
-| Random-radius ball method for closeness (AAAI'17) | doi:10.1609/aaai.v31i1.10498 | sketch query | missing (anti-bot page); claims HyperBall is biased |
+| Random-radius ball method for closeness (AAAI'17) | doi:10.1609/aaai.v31i1.10498 | sketch query | accepted: inariba-2017-rrb (owner download, full); T17; the HyperBall-bias claim is unmeasured |
 | About 20 learned, temporal, group or percolation centrality papers; dynamic 2-hop; Wikipedia ranking; distance-count matrices | various | KADABRA and HyperBall forward | rejected: no guarantee, other measures or out of scope |
 | Citation-graph pass, 2 hops, 23 seeds (`citegraph/seeds.txt`) | – | PROTOCOL.md | done by the coordinator (2026-11-30, 5,176 candidates, top 400 kept); triaged below |
 | OpenAlex forward hops: `filter=cites:` W2802440256 (GBBS SPAA), W3161374268 (GBBS TOPC), W4396812314 (PASGAL), and the seeds of every reader batch | – | readers | pending (same reason; Semantic Scholar was used instead and may miss citers) |
