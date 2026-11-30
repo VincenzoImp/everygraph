@@ -1,0 +1,18 @@
+---
+title: F2 close: dogfood pass, cleanup and simplification pass, official window, report
+milestone: F2 · Engine on every machine
+labels: area:engine, type:infra, P1, risk:low, size:M
+---
+**Goal.** F2 ends as every milestone does (CLAUDE.md § 6, § 10): a user's view of the product, a smaller code base, official numbers, and a report.
+
+**Scope**
+- [ ] **Dogfood pass.** An agent that did not write the code uses the command line and Python on real datasets of the validation matrix, under memory limits, following the user stories of `docs/api-sketch.md` as far as the product goes. Every wrong result, wrong message or awkward step becomes an issue file.
+- [ ] **Cleanup and simplification pass** (REPORT § 6.13). For each module F2 touched: can it be smaller, with fewer types or variants, without losing a needed feature? No unused dependency (`cargo machete`), no unused public item, no duplicated helper; the `cargo mutants` audit, with tests that no mutant can fail rewritten or removed. One pull request.
+- [ ] **Official window** (CLAUDE.md § 6): the like-for-like comparisons of {{#m3-12-perf-tracking}} for every 0.1 kernel, in RAM and streamed; the runs of {{#f2-01-read-mode-residency}}, {{#f2-05-kernel-gaps}}, {{#f2-06-ingest-product}} and {{#m7-08-query-performance}} that need an official number. The coordinator runs the commands one at a time.
+- [ ] **Report** `docs/reports/F2.md`: each exit criterion of {{#f2-00-epic}} with its evidence and result file; the guarantees per matrix cell; regret and steps; each gap to the best known implementation with its cause and issue; what slipped; decisions changed; source and test lines per crate.
+- [ ] `docs/STATE.md` and `docs/ROADMAP.md` say what the report found.
+
+**Acceptance criteria**
+- [ ] The dogfood issues are filed, the cleanup pull request is merged, and the report is in `docs/reports/`.
+
+**Depends on** {{#f2-01-read-mode-residency}}, {{#f2-02-directed-streams}}, {{#f2-03-streamed-kcore}}, {{#f2-04-bfs-parents}}, {{#f2-05-kernel-gaps}}, {{#f2-06-ingest-product}}, {{#f2-07-expose-kernels}}, {{#f2-11-pass-counts}}, {{#f2-12-dictionary-untracked-heap}}, {{#m3-08-triangles}}, {{#m3-10-no-oom-ci}}, {{#m3-11-determinism-ci}}, {{#m3-12-perf-tracking}}, {{#m3-16-metamorphic-oracle}}, {{#m3-30-thrashing-refusal}}, {{#m3-32-kernel-memory-bounds}}

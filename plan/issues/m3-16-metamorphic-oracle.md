@@ -1,36 +1,29 @@
 ---
-title: Oracle: metamorphic relations on the kernels under test
-milestone: M3 · Engine and kernels
-labels: type:infra, area:algorithms, P1, risk:low, size:M
+title: Oracle: certificates and metamorphic relations that catch wrong answers
+milestone: F2 · Engine on every machine
+labels: type:infra, area:algorithms, P0, risk:medium, size:M
 ---
-**Why.** The oracle ({{#m0-05-oracle}}, {{#m2-16-oracle-semantics}}) has four families: references, in-process references, invariants and identity across configurations. It has one metamorphic relation (`answers_do_not_depend_on_node_ids`, `crates/everygraph-oracle/tests/properties.rs` l. 107–133), on the *references* only, comparing sorted summaries. Outside the oracle, `crates/everygraph-kernels/tests/metamorphic.rs` (PR #218) checks relabel, disjoint union and induced subgraph (R1–R3) for components, core numbers and degrees, on generated graphs in proptest; the scope below moves them into the plug-in harness and adds the other kernels. Identity across configurations cannot see a bug common to all of them, and references stop at the Python size cap (n > 2^20). Metamorphic relations need no reference, so they also reach graphs above that cap. In the literature they are the productive family on graph code: Graph-cutting (GSlicer, SIGMOD'25) found 39 new bugs in NetworkX, Neo4j and Kùzu, at least 8 logic bugs that baselines including differential testing missed; in Gamera (PVLDB'23) the union and partition relations found 30 of 39 bugs, on 100-node graphs. Decided 2026-11-25 as a fifth oracle family (`docs/research/README.md` T1).
+**Goal.** The oracle rejects wrong outputs. Each kernel has a certificate (a witness that a cheap checker verifies) or a metamorphic relation that would catch a wrong answer, and we measure which seeded bugs each catches.
 
-**Scope**
-- [ ] `metamorphic.rs` in the oracle: per kernel, relations `G → (G′, f)` with `run(G′) = f(run(G))` exact (bit-identical canonical output) or within a bound; run through the plug-in harness in every configuration (so through the four sources of {{#m3-01-edge-map}}), on the CI corpus and in proptest
-- [ ] The relations, from `docs/research/sota-testing.md` challenge 2, first R2/R3, R5, R7 and R11:
-  - R1 relabel by a permutation (integers exact; PageRank within its fixed-point tolerance);
-  - R2 disjoint union G1 ⊔ G2 (graph-cutting with no cut edges): per-node results equal, totals add; PageRank `(n1/n)·PR_1(v)` when neither part has dangling nodes;
-  - R3 induced-subgraph cut G[V1]: core, degree, triangles ≤; BFS/SSSP distances ≥; WCC of G[V1] refines G's;
-  - R4 add one edge (triangles ≥, each core number +0 or +1, WCC count −0 or −1, distances ≤);
-  - R5 reverse all arcs (SCC equal; BFS `in` on G = `out` on Gᵀ) — reaches the derived in-adjacency ({{#m2-11-in-adjacency}});
-  - R6 undirected G against its symmetric directed form (the loop convention A[v][v] = 2w);
-  - R7 scale all weights by 2^k: SSSP ×2^k; weighted PageRank, modularity and the deterministic Leiden partition unchanged, **bit-exact** (power-of-two scaling is exact barring overflow and underflow);
-  - R8 subdivide every edge (BFS distances ×2 on the original nodes);
-  - R9 add a kept self-loop (moved here from the references of {{#m2-16-oracle-semantics}});
-  - R10 shuffle rows; split a pair's events (`events`/`sum`, not `collapse`);
-  - R11 path decomposition (d(a,c) + d(c,b) = d(a,b) on a returned path) and a zero-weight arc u→v ⇒ d(v) ≤ d(u) — GraphFuzz's zero-weight-cycle class;
-  - R12 add a disjoint component or isolated nodes;
-  - R13 Leiden: Q of a partition equals Q of its quotient under singletons (exists); relabel gives Q within the documented spread — statistical, not exact
-- [ ] Each relation run against the toy kernel and the existing seeded bugs (`toy.rs`), counting which bugs each catches alone, so "caught by ≥ 2 independent families" becomes measurable per relation
-- [ ] R1 and R2 on PageRank use the tolerance, not identity, and are never read as a determinism claim
+**Context**
+- The oracle's invariant checkers accepted 10 of 10 wrong outputs: zero-weight cycles in SSSP, over-merged components, too-small core numbers (review r7 E3, `docs/research/review-2026-12/r7-trust/experiments/e3.md`; r7 T2; McConnell et al. 2011, certifying algorithms). Invariants are not certificates.
+- The oracle refuses zero weights that the semantics allow (`crates/everygraph-oracle/src/graph.rs`; `docs/spec/graph-semantics.md`). Its fix is {{#f1-10-defects}}'s; this issue adds zero weights to the corpus.
+- Metamorphic relations exist for components, cores and degrees in `crates/everygraph-kernels/tests/metamorphic.rs` (R1–R3, PR #218) and SCC in `tests/scc.rs`; none in the oracle itself.
+- Correction to this file's earlier evidence: Gamera's 30 of 39 bugs came from fusing or partitioning query patterns, not from splitting the graph (review r7 T8). GSlicer (SIGMOD'25) found bugs in NetworkX, Neo4j and Kùzu with graph-cutting relations.
+- PageRank needs a sink test: dangling mass follows the teleport vector (`graph-semantics.md` § 5.1).
 
-**Acceptance**
-- R1–R12 run on the CI corpus in every PR within about 1–2 minutes (the report's estimate; measured here)
-- Each seeded bug is caught by at least one relation, recorded per relation in `oracle/README.md`
-- The relations run above the Python cap on at least one tier-2 graph in the nightly job
+**Design.** Certifying algorithms, as LEDA did: a kernel returns, or the checker derives, a witness that is checked in linear time.
+- Components: a spanning forest per component (every node joined to its label's root) and no edge across labels.
+- BFS and SSSP: distances plus parents; check d(parent) + w = d(v) and d(u) + w ≥ d(v) for every edge (catches zero-weight cycles).
+- k-core: each node with core k has ≥ k neighbours of core ≥ k, and the peel order witnesses maximality.
+- Triangles: counts checked per node against an independent merge on a sample of nodes, and by relation R4.
+- Relations, first R2, R3, R5, R7, R11 of the list in `docs/research/sota-testing.md` challenge 2, run through the plug-in harness on every source.
 
-**Feeds.** {{#m0-05-oracle}}, {{#m2-16-oracle-semantics}}, {{#m2-11-in-adjacency}}, {{#m4-01-leiden-production}}, {{#m6-06-networkx-backend}} (the same relations through the public `nx.*` API).
+**Acceptance criteria**
+- [ ] Each 0.1 kernel has a certificate checker or, where none exists (PageRank, Leiden), at least two independent relations; each runs on the CI corpus.
+- [ ] The ten wrong outputs of r7 E3 are rejected (a test replays them).
+- [ ] Each seeded bug in `toy.rs` is caught by at least one check; the table of which check catches which bug is in `oracle/README.md`.
+- [ ] Zero weights and a PageRank sink case are in the corpus.
+- [ ] The relations run above the Python size cap on at least one tier-2 graph in the nightly job.
 
-**Pointers.** `docs/research/sota-testing.md` § 2 (Graph-cutting, Gamera, GraphFuzz rows), § 3 (oracle row), § 4 challenge 2; the GSlicer artifact's `oracles.py` (github.com/joyemang33/GSlicer).
-
-**Depends on** {{#m3-01-edge-map}}
+**Depends on** {{#f1-01-engine-registry}}
