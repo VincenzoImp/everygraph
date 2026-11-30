@@ -120,6 +120,9 @@ The only record of the frontier. Decisions: `accepted: card <id>` (read and card
 | LiveGraph: A Transactional Graph Storage System with Purely Sequential Adjacency List Scans (2020) | 10.14778/3384345.3384351 | seed list, earlier review, citation graph or pass 2 | accepted: card zhu-2020-livegraph (partial) |
 | DynaMo: Dynamic Community Detection by Incrementally Maximizing Modularity (2019) | 10.1109/tkde.2019.2951419 | seed list, earlier review, citation graph or pass 2 | accepted: card zhuang-2019-dynamo (partial) |
 
+| Incremental Graph Computations: Doable and Undoable (2017) | 10.1145/3035918.3035944 | missing.md → owner download (found.tsv) | accepted: card fan-2017-doable (full) |
+| Position Paper: Bitemporal Dynamic Graph Analytics (2021) | 10.1145/3461837.3464514 | missing.md → owner download (found.tsv) | accepted: card halawa-2021-bitemporal (full) |
+
 ## Citation graph, pass 1 (Semantic Scholar, 2 hops; see search-log.md row 3)
 
 First triage by rule on the title, then by hand for every row an override names. Rows still `pending` are the unexpanded frontier (synthesis § 11).
@@ -134,7 +137,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | RadixGraph: A Fast, Space-Optimized Data Structure for Dynamic Graph Storage (2026) | 10.1145/3786686 | s2 2-hop, score 31.0, 13 links | accepted: card xie-2026-radixgraph |
 | DCSR: A Fast Data Structure with Leaf-Oriented Locks for Streaming Graph Processing (2026) | 10.48786/edbt.2026.29 | s2 2-hop, score 30.0, 14 links | rejected: fine-grained lock-based in-memory container (same class as Sortledton/Teseo, covered by su-2025-revisiting) |
 | Spruce: a Fast yet Space-saving Structure for Dynamic Graph Storage (2024) | 10.1145/3639282 | s2 2-hop, score 29.88, 13 links | missing: SIGMOD 2024 (PACMMOD), ACM PDF blocks scripts (missing.md) |
-| Tripoline: generalized incremental graph processing via graph triangle inequality (2021) | 10.1145/3447786.3456226 | s2 2-hop, score 27.69, 12 links | missing: EuroSys 2021, ACM PDF blocks scripts (missing.md) |
+| Tripoline: generalized incremental graph processing via graph triangle inequality (2021) | 10.1145/3447786.3456226 | s2 2-hop, score 27.69, 12 links | found (owner, /home/tux/graphlab/papers/found/10_1145_3447786_3456226.pdf); rejected for a full read: incremental point-to-point queries without per-query state; Everygraph's catalog has no standing point-to-point queries; abstract and found copy listed, not carded (2026-11-30) |
 | WSGraph: A Framework for Tackling Redundant and Irregular Data Access in Streaming Graph Processing (2026) | 10.1145/3803023 | s2 2-hop, score 26.0, 12 links | rejected: cache/access optimisation for streaming processing; hardware-level, not a storage or semantics decision |
 | PIE: Enabling Fast and Scalable Incremental Evolving Graph Analytics on Persistent Memory (2025) | 10.1145/3721145.3730419 | s2 2-hop, score 25.94, 11 links | rejected: persistent-memory incremental analytics; hardware-specific |
 | GTX: A Write-Optimized Latch-free Graph Data System with Transactional Support (2024) | 10.48550/arxiv.2405.01418 | s2 2-hop, score 25.88, 12 links | rejected: transactional latch-free store; same class as Teseo/Sortledton, covered by su-2025-revisiting |
@@ -143,7 +146,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | SVSIG: Incremental Streaming Graph Processing with Source Vertex Suppression (2026) | 10.1145/3797905.3807850 | s2 2-hop, score 25.0, 11 links | rejected: incremental processing optimisation (source suppression) of the GraphBolt family; covered by mariappan-2019-graphbolt |
 | {SNAP Datasets}: {Stanford} Large Network Dataset Collection (2014) | s2:404ae4a2b31d5c2184861cf702f953e47db40cab | s2 2-hop, score 24.25, 12 links | rejected: static system, dataset or survey of static processing; covered by r1/r2/r5/r6 |
 | Ligra: a lightweight graph processing framework for shared memory (2013) | 10.1145/2442516.2442530 | s2 2-hop, score 24.19, 12 links | rejected: static system, dataset or survey of static processing; covered by r1/r2/r5/r6 |
-| Aion: Efficient Temporal Graph Data Management (2024) | 10.48786/edbt.2024.43 | s2 2-hop, score 23.88, 11 links | missing: EDBT 2024 open proceedings blocked script access in this pass; to retry (missing.md) |
+| Aion: Efficient Temporal Graph Data Management (2024) | 10.48786/edbt.2024.43 | s2 2-hop, score 23.88, 11 links | found (owner, /home/tux/graphlab/papers/found/10_48786_edbt_2024_43.pdf); rejected for a full read: Neo4j-based temporal store with per-entity histories, same class as carded AeonG; no format or identity consequence (2026-11-30) |
 | GraphFly: Efficient Asynchronous Streaming Graphs Processing via Dependency-Flow (2022) | 10.1109/SC41404.2022.00050 | s2 2-hop, score 23.75, 10 links | rejected: asynchronous dependency-flow streaming processing; the async family conflicts with determinism, covered by graphbolt/kickstarter cards |
 | MEGA Evolving Graph Accelerator (2023) | 10.1145/3613424.3614260 | s2 2-hop, score 22.81, 9 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | TDGraph: a topology-driven accelerator for high-performance streaming graph processing (2022) | 10.1145/3470496.3527409 | s2 2-hop, score 22.75, 9 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
@@ -266,7 +269,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | Demystifying Graph Databases: Analysis and Taxonomy of Data Organization, System Designs, and Graph Queries (2019) | 10.1145/3604932 | s2 2-hop, score 11.56, 5 links | rejected: static system, dataset or survey of static processing; covered by r1/r2/r5/r6 |
 | Efficient large-scale graph processing: optimisations for storage, performance and evolving graphs (2019) | 10.5075/EPFL-THESIS-9921 | s2 2-hop, score 11.56, 5 links | rejected: thesis; no specific new technique identified from the abstract |
 | Real-time Constrained Cycle Detection in Large Dynamic Graphs (2018) | 10.14778/3229863.3229874 | s2 2-hop, score 11.5, 5 links | rejected: cycle detection |
-| Incremental Graph Computations: Doable and Undoable (2017) | 10.1145/3035918.3035944 | s2 2-hop, score 11.44, 5 links | missing: SIGMOD 2017 / TODS 2022; Edinburgh repository copy behind an anti-bot wall (missing.md) |
+| Incremental Graph Computations: Doable and Undoable (2017) | 10.1145/3035918.3035944 | s2 2-hop, score 11.44, 5 links | accepted: card fan-2017-doable (full; found by the owner, found.tsv) |
 | cuSTINGER: Supporting dynamic graph algorithms for GPUs (2016) | 10.1109/HPEC.2016.7761622 | s2 2-hop, score 11.38, 5 links | pending: HPEC 2012; open copy not searched in this pass (frontier) |
 | ImmortalGraph: A System for Storage and Analysis of Temporal Graphs (2015) | 10.1145/2700302 | s2 2-hop, score 11.31, 5 links | missing: ACM TOS 2015, the journal version of Chronos (missing.md); Chronos is carded |
 | TVA: A Version-aware Temporal Graph Storage System for Real-time Analytics (2026) | 10.48550/arXiv.2607.00406 | s2 2-hop, score 11.0, 4 links | accepted: card li-2026-tva |
@@ -294,7 +297,7 @@ First triage by rule on the title, then by hand for every row an override names.
 | Interactive Graph Analytics at Scale in Arkouda (2022) | 10.1201/9781003033707-26 | s2 2-hop, score 10.75, 5 links | rejected: distributed (Arkouda) |
 | XPGraph: XPline-Friendly Persistent Memory Graph Stores for Large-Scale Evolving Graphs (2022) | 10.1109/MICRO56248.2022.00091 | s2 2-hop, score 10.75, 4 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
 | An analysis of the graph processing landscape (2021) | 10.1186/s40537-021-00443-9 | s2 2-hop, score 10.69, 5 links | pending |
-| Incrementalizing Graph Algorithms (2021) | 10.1145/3448016.3452796 | s2 2-hop, score 10.69, 4 links | missing: SIGMOD 2021 (Fan et al.), ACM (missing.md) |
+| Incrementalizing Graph Algorithms (2021) | 10.1145/3448016.3452796 | s2 2-hop, score 10.69, 4 links | found (owner, /home/tux/graphlab/papers/found/10_1145_3448016_3452796.pdf); accepted: to read (frontier): deduces incremental algorithms with correctness guarantees; Ingress (carded, full) is its system follow-up from the same group and already covers the capability-sheet question; read deferred (2026-11-30) |
 | Distributed temporal graph analytics with GRADOOP (2021) | 10.1007/s00778-021-00667-4 | s2 2-hop, score 10.69, 4 links | rejected: distributed (Gradoop), the TPGM model is covered by rost-2021-bitemporal |
 | Peregrine: a pattern-aware graph mining system (2020) | 10.1145/3342195.3387548 | s2 2-hop, score 10.62, 5 links | rejected: continuous pattern matching or mining; outside the product's operations |
 | NVGraph: Enforcing Crash Consistency of Evolving Network Analytics in NVMM Systems (2020) | 10.1109/TPDS.2020.2965452 | s2 2-hop, score 10.62, 4 links | rejected: hardware-specific (GPU, FPGA, persistent memory, caches); outside the single-machine CPU scope (CLAUDE.md § 7) |
@@ -641,3 +644,122 @@ First triage by rule on the title, then by hand for every row an override names.
 | Versioned database storage using unitemporal relational database (2019) | 10.1109/informatics47936.2019.9119269 | Crossref "versioned dataset content-addressed merkle database" | rejected: relational versioning; table formats carded instead |
 | Merkle DAG-based Distributed Data Model for Content-addressed Trust-less Verifiable Data (2022) | 10.1109/ubmk55850.2022.9919573 | same query | rejected: distributed content addressing; R1's chain needs no Merkle DAG |
 | Reproducibility Report for ACM SIGMOD 2025 Paper 'Clementi' (2025) | 10.1145/3785021.3787982 | Crossref "reproducibility streaming graph processing evaluation" | rejected: unrelated system |
+
+## Citation graph, pass 3 (OpenAlex, 2 hops, run by the coordinator; see search-log.md row 12)
+
+Source: `/home/tux/graphlab/review-2026-12/citegraph/r9-dynamic-seeds.tsv` (400 ranked
+candidates, seeds in `r9-dynamic-seeds.txt`). 294 of the 400 were already rows of this
+queue (pass 1 through Semantic Scholar or pass 2); their decisions stand, and the
+OpenAlex rank did not raise any of them above the rows already carded. The 106 new
+candidates are triaged below. Most are static, distributed, GPU or hardware works that
+co-cite the seeds; the decisive new rows are Rossetti & Cazabet's survey (334) and shared
+arrangements (321), both kept as frontier.
+
+| # (rank) | Score | Year | Title | Id | Found via | Decision |
+|---|---|---|---|---|---|---|
+| 39 | 36 | 2012 | Distributed GraphLab: a framework for machine learning and data mining in the cloud | 10.14778/2212351.2212354 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed ML framework, static graphs |
+| 56 | 33 | 2015 | Chaos: scale-out graph processing from secondary storage | 10.1145/2815400.2815408 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed out-of-core static processing (r1/r8 scope) |
+| 58 | 33 | 2012 | Direction-optimizing Breadth-First Search | 10.1109/sc.2012.50 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static BFS kernel (r2 scope) |
+| 61 | 33 | 1990 | A Bridging Model for Parallel Computation | 10.1145/3749740.3749753 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: BSP model, background only |
+| 78 | 30 | 2018 | Gluon: a communication-optimizing substrate for distributed heterogeneous graph analytics | 10.1145/3192366.3192404 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed communication substrate |
+| 84 | 30 | 2016 | Load the edges you need: a generic I/O optimization for disk-based graph processing | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static out-of-core I/O (r1 scope) |
+| 90 | 28 | 2026 | Efficient Learned Hierarchical Storage for Dynamic Graphs | 10.1145/3871072 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: in-memory learned index for single-edge updates (LHGstore, 2026); same class as RadixGraph/Spruce, carded; no format or result-key consequence |
+| 110 | 27 | 2018 | Scalable Graph Processing Frameworks: A Taxonomy and Open Challenges | 10.1145/3199523 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: general taxonomy of distributed frameworks |
+| 111 | 27 | 2017 | The ubiquity of large graphs and surprising challenges of graph processing | 10.1145/3186728.3164139 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: user survey of graph processing, covered by r10 |
+| 115 | 27 | 2015 | GraphQ: graph query processing with abstraction refinement: scalable and programmable analytics over | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static query refinement |
+| 116 | 27 | 2015 | GraphMat: high performance graph analytics made productive | 10.14778/2809974.2809983 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static SpMV framework (r2) |
+| 117 | 27 | 2015 | NUMA-aware graph-structured analytics | 10.1145/2688500.2688507 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: NUMA static analytics (r2) |
+| 118 | 27 | 2015 | NUMA-aware graph-structured analytics | 10.1145/2858788.2688507 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: duplicate of row above |
+| 119 | 27 | 2015 | Scalability! but at what cost? | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static baselines argument (COST), known to the project; r2/r8 |
+| 121 | 27 | 2013 | GPS: a graph processing system | 10.1145/2484838.2484843 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed Pregel clone |
+| 148 | 24 | 2020 | IncGraph: An Improved Distributed Incremental Graph Computing Model and Framework based on Spark Gra | 10.1109/tkde.2020.3014150 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed incremental on Spark; techniques covered by Ingress/GraphBolt cards |
+| 151 | 24 | 2019 | A Survey on Graph Processing Accelerators: Challenges and Opportunities | 10.1007/s11390-019-1914-z | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: hardware accelerators, excluded |
+| 165 | 24 | 2010 | Measuring User Influence in Twitter: The Million Follower Fallacy | 10.1609/icwsm.v4i1.14033 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: dataset paper |
+| 166 | 24 | 2005 | Graphs over time: densification laws, shrinking diameters and possible explanations | 10.1145/1081870.1081893 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: graph growth laws, not a technique; useful only as background for E1 shape |
+| 168 | 24 | 1999 | The PageRank Citation Ranking : Bringing Order to the Web | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: PageRank origin, static |
+| 172 | 22 | 2026 | Hardware-Accelerated Streaming Graph Processing with Fast Refinement | 10.1007/978-981-92-4805-6_30 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: hardware accelerator, excluded |
+| 198 | 21 | 2019 | GraphQ: Scalable PIM-Based Graph Processing | 10.1145/3352460.3358256 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: PIM, excluded |
+| 201 | 21 | 2018 | When is Graph Reordering an Optimization? Studying the Effect of Lightweight Graph Reordering Across | 10.1109/iiswc.2018.8573478 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static reordering (r2) |
+| 202 | 21 | 2018 | Graph Processing on GPUs: A Survey | 10.1145/3128571 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU, excluded |
+| 212 | 21 | 2017 | An experimental comparison of partitioning strategies in distributed graph processing | 10.14778/3055540.3055543 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed partitioning |
+| 214 | 21 | 2016 | Graphicionado: A high-performance and energy-efficient accelerator for graph analytics | 10.1109/micro.2016.7783759 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: accelerator |
+| 215 | 21 | 2016 | Gunrock: a high-performance graph processing library on the GPU | 10.1145/2851141.2851145 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 217 | 21 | 2014 | ASPIRE: exploiting asynchronous parallelism in iterative algorithms using a relaxed consistency base | 10.1145/2660193.2660227 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed asynchrony |
+| 219 | 21 | 2013 | TurboGraph: a fast parallel graph engine handling billion-scale graphs in a single PC | 10.1145/2487575.2487581 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static out-of-core (r1) |
+| 220 | 21 | 2013 | Discretized streams: fault-tolerant streaming computation at scale | 10.1145/2517349.2522737 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed stream engine; DBSP/differential carded instead |
+| 221 | 21 | 2013 | From "think like a vertex" to "think like a graph" | 10.14778/2732232.2732238 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed graph-centric model |
+| 222 | 21 | 2012 | Green-Marl: a DSL for easy and efficient graph analysis | 10.1145/2150976.2151013 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static DSL |
+| 223 | 21 | 2011 | Layered label propagation: a multiresolution coordinate-free ordering for compressing social network | 10.1145/1963405.1963488 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static compression ordering (r5) |
+| 234 | 19 | 2025 | An efficient and scalable graph database with built-in temporal support | 10.1007/s00778-025-00932-w | OpenAlex 2 hops (coordinator, 2026-11-30) | accepted: noted as the journal extension of carded hou-2024-aeong; no new card (same design); closed (Springer) |
+| 237 | 19 | 2024 | Dynamic Graph Databases with Out-of-order Updates (extended version) | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | accepted: same work as carded khan-2024-oooupdates (extended arXiv version); used as the full-text copy if the PVLDB one is short |
+| 247 | 19 | 2023 | LSM-Subgraph: Log-Structured Merge-Subgraph for Temporal Graph Processing | 10.1007/978-3-031-25158-0_39 | OpenAlex 2 hops (coordinator, 2026-11-30) | pending: LSM-Subgraph (2023, temporal LSM); no abstract in OpenAlex, Springer closed; low priority, same class as LSMGraph |
+| 248 | 19 | 2023 | Domain Specific Architectural Support to improve Security, Persistence, and Performance in General-P | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: architecture thesis |
+| 259 | 18 | 2020 | Single machine graph analytics on massive datasets using Intel optane DC persistent memory | 10.14778/3389133.3389145 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: persistent memory, excluded |
+| 261 | 18 | 2019 | AutoMine: harmonizing high-level abstraction and high performance for graph mining | 10.1145/3341301.3359633 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: graph mining, excluded |
+| 266 | 18 | 2017 | Julienne: A Framework for Parallel Graph Algorithms using Work-efficient Bucketing | 10.1145/3087556.3087580 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static bucketing (r2) |
+| 272 | 18 | 2016 | GTS: A Fast and Scalable Graph Processing Method based on Streaming Topology to GPUs | 10.1145/2882903.2915204 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 273 | 18 | 2016 | Exploring the hidden dimension in graph processing | 10.5555/3026877.3026900 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static partitioning |
+| 276 | 18 | 2015 | SYNC or ASYNC: time to fuse for distributed graph-parallel computation | 10.1145/2688500.2688508 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed |
+| 277 | 18 | 2015 | Dynamic interaction graphs with probabilistic edge decay | 10.1109/icde.2015.7113363 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed sampling model (probabilistic edge decay); a semantics idea only, out of the planned catalog; noted as an alternative to hard windows |
+| 281 | 18 | 2014 | FENNEL: streaming graph partitioning for massive scale graphs | 10.1145/2556195.2556213 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: partitioning |
+| 282 | 18 | 2014 | Balanced graph edge partition | 10.1145/2623330.2623660 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: partitioning |
+| 284 | 18 | 2013 | Mizan: a system for dynamic load balancing in large-scale graph processing | 10.1145/2465351.2465369 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed load balancing |
+| 287 | 18 | 2010 | Massive streaming data analytics: A case study with clustering coefficients | 10.1109/ipdpsw.2010.5470687 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: early STINGER case study, superseded by carded streaming survey |
+| 288 | 18 | 2008 | A large time-aware web graph | 10.1145/1480506.1480511 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: dataset |
+| 292 | 16 | 2024 | Investigating storage models for various types historical graphs | 10.21203/rs.3.rs-5339175/v1 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: preprint, historical graphs in MongoDB; vertex-centric model, no technique that changes a decision |
+| 299 | 16 | 2023 | An efficient hardware accelerator for monotonic graph algorithms on dynamic directed graphs | 10.1360/ssi-2022-0191 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: accelerator |
+| 301 | 16 | 2022 | Temporal Regular Path Queries | 10.1109/icde53745.2022.00226 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: temporal regular path queries (pattern queries excluded by scope) |
+| 305 | 16 | 2022 | Blaze: Fast Graph Processing on Fast SSDs | 10.1109/sc41404.2022.00049 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static SSD processing (r1 scope) |
+| 306 | 15 | 2021 | GPU-Accelerated Graph Label Propagation for Real-Time Fraud Detection | 10.1145/3448016.3452774 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 313 | 15 | 2021 | Compiling Graph Applications for GPU s with GraphIt | 10.1109/cgo51591.2021.9370321 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 315 | 15 | 2021 | SISA: Set-Centric Instruction Set Architecture for Graph Mining on Processing-in-Memory Systems | 10.1145/3466752.3480133 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: PIM |
+| 316 | 15 | 2021 | Random Walks on Huge Graphs at Cache Efficiency | 10.1145/3477132.3483575 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: random walks, excluded |
+| 317 | 15 | 2021 | Workload Balancing via Graph Reordering on Multicore Systems | 10.1109/tpds.2021.3105323 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static reordering |
+| 320 | 15 | 2020 | Distributed computing on event-sourced graphs | 10.18725/oparu-25258 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: thesis, distributed event-sourced graphs; event-sourcing idea already in R6 via DBSP and Raphtory |
+| 321 | 15 | 2020 | Shared arrangements: practical inter-query sharing for streaming dataflows | 10.14778/3401960.3401974 | OpenAlex 2 hops (coordinator, 2026-11-30) | accepted: to read (abstract read): shared arrangements = one indexed state shared by many maintained queries; supports the "one time-sorted permutation as a shared derived artifact" point in § 6; not decision-changing, abstract only |
+| 322 | 15 | 2020 | Dynamic Graphs on the GPU | 10.1109/ipdps47924.2020.00081 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 323 | 15 | 2020 | Pangolin: an efficient and flexible graph mining system on CPU and GPU | 10.14778/3389133.3389137 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: graph mining |
+| 324 | 15 | 2020 | Scaph: Scalable GPU-Accelerated Graph Processing with Value-Driven Differential Scheduling | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 328 | 15 | 2019 | KnightKing: a fast distributed graph random walk engine | 10.1145/3341301.3359634 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: random walks |
+| 329 | 15 | 2018 | GraFBoost: Using Accelerated Flash Storage for External Graph Analytics | 10.1109/isca.2018.00042 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: flash hardware (r1) |
+| 330 | 15 | 2018 | Bridging the GAP: towards approximate graph analytics | 10.1145/3210259.3210269 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: approximation of static analytics |
+| 333 | 15 | 2018 | Graphtides: a framework for evaluating stream-based graph processing platforms | 10.1145/3210259.3210262 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: benchmark for distributed stream platforms; G-Bench row already triaged |
+| 334 | 15 | 2018 | Community Discovery in Dynamic Networks: A Survey | 10.1145/3172867 | OpenAlex 2 hops (coordinator, 2026-11-30) | accepted: to read (abstract read): Rossetti & Cazabet survey of dynamic community discovery; coverage check for incremental Leiden, OA; the frontier item named in synthesis § 11 |
+| 335 | 15 | 2018 | Making pull-based graph processing performant | 10.1145/3178487.3178506 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static pull kernels (r2) |
+| 336 | 15 | 2018 | GraphP: Reducing Communication for PIM-Based Graph Processing with Efficient Data Partition | 10.1109/hpca.2018.00053 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: PIM |
+| 338 | 15 | 2017 | Squeezing out all the value of loaded data: an out-of-core graph processing system with reduced disk | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static out-of-core |
+| 339 | 15 | 2017 | Graphie: Large-Scale Asynchronous Graph Traversals on Just a GPU | 10.1109/pact.2017.41 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 340 | 15 | 2017 | GraphD: Distributed Vertex-Centric Graph Processing Beyond the Memory Limit | 10.1109/tpds.2017.2743708 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed out-of-core |
+| 341 | 15 | 2017 | ForeGraph: Exploring Large-scale Graph Processing on Multi-FPGA Architecture | 10.1145/3020078.3021739 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: FPGA |
+| 343 | 15 | 2016 | Efficient Algorithms for Temporal Path Computation | 10.1109/tkde.2016.2594065 | OpenAlex 2 hops (coordinator, 2026-11-30) | accepted: journal extension of carded wu-2014-temporalpaths; no new card (same algorithms) |
+| 344 | 15 | 2016 | iGraph: an incremental data processing system for dynamic graph | 10.1007/s11704-016-5485-7 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed incremental system; class covered |
+| 345 | 15 | 2016 | SNAP: A General-Purpose Network Analysis and Graph-Mining Library | 10.1145/2898361 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static library |
+| 346 | 15 | 2015 | Fast Serializable Multi-Version Concurrency Control for Main-Memory Database Systems | 10.1145/2723372.2749436 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: transactional MVCC, Everygraph sells no transactions |
+| 347 | 15 | 2015 | Locality Exists in Graph Processing: Workload Characterization on an Ivy Bridge Server | 10.1109/iiswc.2015.12 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static workload study |
+| 348 | 15 | 2015 | SYNC or ASYNC: time to fuse for distributed graph-parallel computation | 10.1145/2858788.2688508 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: duplicate |
+| 350 | 15 | 2015 | The case against specialized graph analytics engines | no DOI | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static engines argument |
+| 351 | 15 | 2015 | Graph analytics using vertica relational database | 10.1109/bigdata.2015.7363873 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: relational static analytics |
+| 352 | 15 | 2015 | HDRF: Stream-Based Partitioning for Power-Law Graphs | 10.1145/2806416.2806424 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: partitioning |
+| 353 | 15 | 2014 | Storm@twitter | 10.1145/2588555.2595641 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed streams |
+| 354 | 15 | 2014 | An experimental comparison of pregel-like graph processing systems | 10.14778/2732977.2732980 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed |
+| 355 | 15 | 2014 | FlashGraph: Processing Billion-Node Graphs on an Array of Commodity SSDs | 10.48550/arxiv.1408.0500 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static SSD (r1) |
+| 356 | 15 | 2014 | Fast Iterative Graph Computation: A Path Centric Approach | 10.1109/sc.2014.38 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static |
+| 357 | 15 | 2013 | Maiter: An Asynchronous Graph Processing Framework for Delta-Based Accumulative Iterative Computatio | 10.1109/tpds.2013.235 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: Maiter, delta-based accumulative iteration; the delta-PageRank class is covered by Ingress and DF-PageRank cards |
+| 358 | 15 | 2012 | Streaming graph partitioning for large distributed graphs | 10.1145/2339530.2339722 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: partitioning |
+| 360 | 15 | 2010 | Piccolo: building fast, distributed programs with partitioned tables | 10.5555/1924943.1924964 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed |
+| 361 | 15 | 2009 | User interactions in social networks and their implications | 10.1145/1519065.1519089 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: dataset study |
+| 362 | 15 | 2009 | PEGASUS: A Peta-Scale Graph Mining System Implementation and Observations | 10.1109/icdm.2009.14 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: distributed static |
+| 363 | 15 | 2007 | Link analysis using time series of web graphs | 10.1145/1321440.1321598 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: time series of PageRank over web snapshots; analysis use, no technique beyond Chronos/SAMS |
+| 364 | 15 | 2005 | Incremental page rank computation on evolving graphs | 10.1145/1062745.1062885 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: incremental PageRank (2005), superseded by carded Bahmani 2010 and DF-PageRank; history-dependent result class already recorded |
+| 366 | 15 | 1999 | On power-law relationships of the Internet topology | 10.1145/316188.316229 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: topology study |
+| 367 | 15 | 1998 | The anatomy of a large-scale hypertextual Web search engine | 10.1016/s0169-7552(98)00110-x | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static |
+| 370 | 13 | 2026 | GRBench: A Comprehensive Benchmark Evaluation for Graph-relational Data Management | 10.48550/arxiv.2608.31027 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: graph-relational benchmark (r12/r10) |
+| 372 | 13 | 2026 | Ligra-DAT: Graph-Level Edge-Density-Based Threshold Selection for Ligra | 10.26599/tst.2026.9010089 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static kernel threshold |
+| 375 | 13 | 2026 | High-Performance Graph Processing on NVMe SSDs via Chunk-Based Representation and Access | 10.1145/3829357 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: static NVMe processing; pass to r1 |
+| 379 | 13 | 2026 | GCI: GPU-Centric Concurrent Incremental Analysis on Dynamic Graphs | 10.1007/978-981-92-7741-4_19 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
+| 383 | 13 | 2025 | Recent Advances in Efficient Dynamic Graph Processing | 10.3390/app15116003 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: survey of dynamic algorithms (centrality, coloring); Hanauer quick reference carded covers it with more depth |
+| 385 | 13 | 2025 | TPVis: A Temporal Path Visualization System for Intuitive Understanding of Information Diffusion Ins | 10.1109/access.2025.3586044 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: temporal path visualization tool; r4 if anything |
+| 390 | 13 | 2024 | Graph of Thoughts: Solving Elaborate Problems with Large Language Models | 10.1609/aaai.v38i16.29720 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: unrelated (LLM) |
+| 396 | 13 | 2023 | RAGraph: A Region-Aware Framework for Geo-Distributed Graph Processing | 10.14778/3632093.3632094 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: geo-distributed |
+| 397 | 13 | 2023 | Building a High-Performance Graph Storage on Top of Tree-Structured Key-Value Stores | 10.26599/bdma.2023.9020015 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: KV-store graph storage, single-edge OLTP class |
+| 400 | 13 | 2023 | Incremental Connected Component Detection for Graph Streams on GPU | 10.3390/electronics12061465 | OpenAlex 2 hops (coordinator, 2026-11-30) | rejected: GPU |
