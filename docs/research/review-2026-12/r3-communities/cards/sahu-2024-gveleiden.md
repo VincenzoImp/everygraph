@@ -10,8 +10,8 @@ record: openalex W4401409316 (openalex (via citegraph seeds); arXiv 2312.13936)
 fulltext: https://arxiv.org/abs/2312.13936
 local: /home/tux/graphlab/papers/communities/2024-sahu-gve-leiden.pdf sha256:3985e6cf2d229e732e0a929405057922f4f917cc49a49aa82da02d806a1d424f
 code: https://github.com/puzzlef/leiden-communities-openmp @ f741a40 (MIT); file read: inc/leiden.hxx (copy at /home/tux/graphlab/sota-2026-11-26/papers/communities/code/gve-leiden.hxx), l. 219, 255–259, 412–448, 533–598
-read: code
-read_parts: [inc/leiden.hxx lines above; the paper itself was read in full by the earlier review (sota-communities.md § 1), not again here]
+read: full
+read_parts: [whole paper (arXiv v8): §1–§6, Algorithms 1–4, Table 2, Figs. 1–10; code read earlier]
 retrieved: 2026-11-30
 cites: [traag-2019-leiden, staudt-2016-plm, lu-2015-grappolo]
 cited_by: [gilbert-2026-pleiden, sahu-2026-tracking]
@@ -46,3 +46,19 @@ deterministic" (code). Do not claim: any GVE time on Friendster on our machine (
 sahu-2026-lowmemlpa, sahu-2024-sketches); ν-Leiden (GPU).
 
 **Decision proposed.** monitor (reference baseline; runs belong to the experiments step).
+
+**Full read (round 2, 2026-11-30).** Paper (arXiv v8, ICPP'24 version) now read in full, beside the earlier code read.
+Facts: asynchronous ("introduces variability into the final result"); per-thread
+collision-free tables of size N (O(T·N) memory — the m4-19 pattern); threshold scaling
+(start 0.01, divide by 10 per pass), at most 20 iterations per pass, stop aggregating
+when communities shrink less than to 0.8×. **Greedy refinement beat randomized
+refinement in both time and modularity on their 13 graphs (Figs. 1–2)** — evidence that
+our greedy default costs no quality at one iteration, though it says nothing about the
+asymptotic guarantees. Time split: 46% local moving, 19% refinement, 20% aggregation,
+63% in the first pass. Two Xeon Gold 6226R (2 × 16 cores), 64 threads; sk-2005 (3.8 G
+edges) in 9.4 s. Modularity vs NetworKit Leiden +25% on average, mainly road and k-mer
+graphs (NetworKit's greedy, lock-based refinement is weak there); vs original Leiden
+−0.3%. **Original leidenalg with ModularityVertexPartition produced disconnected
+communities on webbase-2001 and sk-2005 through floating-point precision** (gains
+scaled by total weight vanish) — independent support for our fixed-point integer gains
+(`level.rs` `GAIN_SCALE`). Social graphs spend most time in aggregation.
