@@ -57,7 +57,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | title | id | found via | decision |
 |---|---|---|---|
 | GPOP (TOPC 2020; arXiv v3) | arXiv:1806.08092 | seed (AREAS.md, handoff) | accepted: lakhotia-2020-gpop |
-| GPOP, ACM journal version | doi:10.1145/3380942 | seed | missing (ACM 403) |
+| GPOP, ACM journal version | doi:10.1145/3380942 | seed | missing: the file the owner supplied (`papers/found/10_1145_3380942.pdf`) is arXiv v3, byte-identical to the PPoPP'19 file (sha256 394b92e8…); the TOPC text is still not obtained |
 | PCPM (ATC'18) | arXiv:1709.07122 | seed | accepted: lakhotia-2018-pcpm |
 | Propagation blocking (IPDPS'17) | doi:10.1109/IPDPS.2017.112 | seed | accepted: beamer-2017-propagation |
 | GraphIt (OOPSLA'18) | arXiv:1805.00923 | seed | accepted: zhang-2018-graphit |
@@ -97,7 +97,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Software-defined floating-point formats for graphs (ICS'22) | doi:10.1145/3524059.3532360 | forward from Graptor | missing (ACM 403); monitor (bytes per node) |
 | Syze, unequal caching for shared-memory graph analytics (TPDS 2023) | ieeexplore 10012415 | web search "faster than GPOP" | missing (author PDF 403); claims up to 2.81× over GPOP |
 | APPR (ICPADS 2020) | – | web search | missing (author PDF 404); claim "16.4× over PCPM" implausible as stated |
-| Locality analysis of graph reordering (IISWC'21) | doi:10.1109/iiswc53511.2021.00020 | snowball | missing (QUB copy HTTP 500) |
+| Locality analysis of graph reordering (IISWC'21) | doi:10.1109/iiswc53511.2021.00020 | snowball; owner download (found.tsv) | accepted: koohi-2021-locality (full) |
 | HATS (MICRO'18) | doi:10.1109/MICRO.2018.00010 | snowball | accepted: mukkara-2018-hats (hardware, marginal) |
 | P-OPT (HPCA'21) | doi:10.1109/HPCA51647.2021.00063 | snowball | accepted: balaji-2021-popt (hardware, marginal) |
 | COBRA | arXiv:2011.08451 | arXiv "propagation blocking" | accepted: balaji-2020-cobra (hardware, marginal) |
@@ -129,11 +129,11 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | SuiteSparse:GraphBLAS Alg. 1000 | doi:10.1145/3322125 | backward from 1037 | accepted: davis-2019-graphblas1000 (marginal) |
 | Gill et al., Optane (VLDB'20) | arXiv:1904.07162 | earlier review | accepted: gill-2020-optane |
 | FAST-BCC (PPoPP'23) | arXiv:2301.01356 | earlier review | accepted: dong-2023-fastbcc |
-| Toggle Tree (arXiv 2611.33738) | arXiv:2611.33738 | forward from Liu k-core and BGSS | accepted: jiang-2026-toggletree |
+| Toggle Tree (arXiv 2611.33738) | arXiv:2611.33738 | forward from Liu k-core and BGSS | accepted: jiang-2026-toggletree (code read 2026-11-30: k-core, IndexSet, BFS tree) |
 | FastCC (TACO'26) | doi:10.1145/3803020 | forward from ConnectIt | accepted (abstract): jia-2026-fastcc; full text missing |
 | Fast-SCC (SSRN 2026) | doi:10.2139/ssrn.6277055 | forward from BGSS | accepted (abstract): luo-2026-fastscc |
 | Rebo (IPDPS'26) | doi:10.1109/IPDPS65963.2026.00088 | forward from propagation blocking | accepted (abstract): chen-2026-rebo; full text missing |
-| FCPC'25 contest papers (7) | doi:10.1145/3711708.3723443–3723452 | forward from PASGAL | rejected: serial or unnamed baselines (abstracts); full texts ACM-only |
+| FCPC'25 contest papers (7) | doi:10.1145/3711708.3723443–3723452 | forward from PASGAL | rejected: serial or unnamed baselines (abstracts); 3723443 (BFS, remainder list) now read in full from the owner's download: chen-2025-fcpc-bfs, monitor |
 | Toward efficient asynchronous SSSP (IPDPSW'25) | doi:10.1109/IPDPSW66978.2025.00220 | Wasp lineage | rejected: superseded by the SC'25 full text |
 | ConnectIt; Afforest; deterministic union-find; BGSS SCC; Liu k-core; Liu batched; SemiCore; Montresor; Khaouid; internally deterministic; priority updates; phase-concurrent hash; Deterministic Galois; Demmel–Nguyen | see cards | seeds, earlier review | accepted: dhulipala-2020-connectit, sutton-2018-afforest, fedorov-2023-detunionfind, wang-2023-scc, liu-2025-kcore, liu-2024-kcore-batched, wen-2016-semicore, montresor-2013-distkcore, khaouid-2015-kcore-pc, blelloch-2012-internaldet, shun-2013-priorityupdate, shun-2014-phasehash, nguyen-2014-detgalois, demmel-2015-reprosum |
 | Contour connectivity | arXiv:2311.02811 | forward from ConnectIt | rejected: ConnectIt re-integrated into Chapel/Arachne, not the reference build; 1.4× claim |
@@ -154,7 +154,7 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | PD3, decreasing Δ-stepping (HPEC'24) | doi:10.1109/HPEC62836.2024.10938422 | negative-results query | accepted: hassan-2024-pd3 |
 | Δ-stepping journal version (J. Algorithms 2003) | doi:10.1016/S0196-6774(03)00076-2 | seed | missing (Elsevier open archive; script access blocked) |
 | Hyb-Stepping (FCPC'25) | doi:10.1145/3711708.3723447 | forward from ρ-stepping | missing (ACM, CC-BY) |
-| Adaptive optimizations for parallel SSSP (FCPC'25) | doi:10.1145/3711708.3723450 | forward from ρ-stepping | missing (ACM) |
+| Adaptive optimizations for parallel SSSP (FCPC'25) | doi:10.1145/3711708.3723450 | forward from ρ-stepping; owner download | accepted: hu-2025-fcpc-sssp (full; decision reject: serial baseline only) |
 | QPID strict concurrent PQ (SPAA'26 BA) | doi:10.1145/3816782.3819208 | forward from ρ-stepping | missing (ACM, CC-BY) |
 | Adaptive Δ-stepping in OpenMP (RI2C'23) | doi:10.1109/RI2C60382.2023.10355995 | forward from ρ-stepping | pending, low |
 | Walzer, Williams, exact analysis of the MultiQueue | arXiv:2410.08714 | AdaMW references | pending (theory) |
@@ -190,5 +190,60 @@ Decisions: `accepted` (carded; see `cards/`), `rejected: <reason>`, `missing` (s
 | Riondato–Kornaropoulos (DMKD 2016); Brandes–Pich 2007; PSL (SIGMOD'19); ALT (SODA'05) | – | KADABRA and PLL references | pending |
 | Random-radius ball method for closeness (AAAI'17) | doi:10.1609/aaai.v31i1.10498 | sketch query | missing (anti-bot page); claims HyperBall is biased |
 | About 20 learned, temporal, group or percolation centrality papers; dynamic 2-hop; Wikipedia ranking; distance-count matrices | various | KADABRA and HyperBall forward | rejected: no guarantee, other measures or out of scope |
-| Citation-graph pass, 2 hops, 23 seeds (`citegraph/seeds.txt`) | – | PROTOCOL.md | pending: OpenAlex keyless budget spent on 2026-11-30; the coordinator runs it once a key is in place |
+| Citation-graph pass, 2 hops, 23 seeds (`citegraph/seeds.txt`) | – | PROTOCOL.md | done by the coordinator (2026-11-30, 5,176 candidates, top 400 kept); triaged below |
 | OpenAlex forward hops: `filter=cites:` W2802440256 (GBBS SPAA), W3161374268 (GBBS TOPC), W4396812314 (PASGAL), and the seeds of every reader batch | – | readers | pending (same reason; Semantic Scholar was used instead and may miss citers) |
+
+## Citation-graph triage (2026-11-30, continuation round)
+
+Source: `/home/tux/graphlab/review-2026-12/citegraph/r2-kernels-seeds.tsv` (the
+coordinator's 2-hop OpenAlex run on the 23 seeds of `citegraph/seeds.txt`; 5,176
+candidates, the top 400 by score kept). "found via" for every row below is
+`citegraph r2-kernels-seeds.tsv, rank N`. Every one of the 400 rows was read at title
+level; abstracts were read only where a row could change a decision. Rows not listed one
+by one are rejected by group at the end, with the reason.
+
+| title | id | found via (rank) | decision |
+|---|---|---|---|
+| Locality Exists in Graph Processing (IISWC'15) | doi:10.1109/IISWC.2015.12 | 138 | accepted: beamer-2015-locality (full; the prior for P0, P3, P4) |
+| Locality Analysis of Graph Reordering Algorithms (IISWC'21) | doi:10.1109/iiswc53511.2021.00020 | 177 | accepted: koohi-2021-locality (full) |
+| Accelerating SpMV for Scale-Free Graphs with Optimized Bins (ICDE'24) | doi:10.1109/icde60146.2024.00190 | 325 | missing (IEEE, no open copy in the TSV); high for P1: a direct competitor of propagation blocking and PCPM |
+| Speeding Up SpMV for Power-Law Graph Analytics by Enhancing Locality & Vectorization (SC'20) | doi:10.1109/sc41405.2020.00090 | 258 | missing (IEEE, no open copy); medium for P1 |
+| Connectivity-Aware Link Analysis for Skewed Graphs (ICPP'23) | doi:10.1145/3605573.3605579 | 162 | missing (ACM); medium: PageRank on skewed graphs from the iHTL group |
+| Thrifty Label Propagation (Cluster'21) | doi:10.1109/cluster48925.2021.00042 | 359 | missing (QUB Pure behind Cloudflare, as before); medium: claims faster WCC than Afforest on skewed graphs; would move the WCC row of § 2 |
+| The Implications of Page Size Management on Graph Analytics (IISWC'22) | doi:10.1109/iiswc55918.2022.00026 | 348 | missing (IEEE; arXiv search found nothing); low: P4 prior already from beamer-2015-locality |
+| An Unequal Caching Strategy for Shared-Memory Graph Analytics (TPDS'23) | doi:10.1109/tpds.2022.3218885 | 5 | missing (unchanged; see the row above) |
+| Everything you always wanted to know about multicore graph processing (ATC'17) | usenix atc17 malicevic | 15 | pending (frontier not expanded): open copy on EPFL infoscience; layout and pre-processing cost study; r5 shares it |
+| Efficient Execution of Graph Algorithms on CPU with SIMD Extensions (CGO'21) | doi:10.1109/cgo51591.2021.9370326 | 35 | pending, low (frontier): SIMD kernels; artifact on Zenodo |
+| Sage: semi-asymmetric graph algorithms for NVRAMs (VLDB'20) | arXiv:1910.12310 | 118 | routed to r1-ooc (read-only graph, O(n) DRAM: the semi-external regime); pending there |
+| Many Sequential Iterative Algorithms Can Be Parallel and (Nearly) Work-efficient (SPAA'22) | doi:10.1145/3490148.3538574 | 345 | pending, low (frontier): phase-parallel deterministic framework; T11 background |
+| Parallelizing pruned landmark labeling (ICS'20) | doi:10.1145/3392717.3392745 | 373 | pending (#96 distance index), with the PSL row above |
+| Hardware-aware algorithms for graph traversal (UPC thesis 2026) | doi:10.5821/dissertation-2117-481900 | 45 | pending, low (frontier): open PDF on tdx.cat |
+| High-Performance Graph Processing (Hauck, Heidelberg thesis 2026) | doi:10.11588/heidok.00038128 | 317 | pending, low (frontier): open PDF |
+| Speedup Graph Processing by Graph Ordering (GOrder, SIGMOD'16); Rabbit Order (IPDPS'16); When is Graph Reordering an Optimization? (IISWC'18); Vertex Reordering, an Empirical Evaluation (IISWC'20, PDF in found/); Workload Balancing via Graph Reordering (TPDS'21); Combining Data Duplication and Graph Reordering (HPDC'19); Structure Preserved Graph Reordering (HPCC'20); Frontier-guided Graph Reordering (PPoPP'25); FrontOrder (ICDE'25); HisOrder (FCPC'25); ReCALL (HiPC'17) | various | 3, 30, 285, 375, 248, 56, 259, 46, 319, 320, 88 | routed to r5 (orderings). For r2 the effect of the best orderings on Friendster PageRank is taken from koohi-2021-locality (≤ 1.33× per iteration) |
+| To Push or To Pull (HPDC'17) | doi:10.1145/3078597.3078616 | 7 | rejected: the direction trade is covered by beamer-2012-dobfs, shun-2013-ligra, yang-2018-graphblas-pushpull and grossman-2018-grazelle; no new technique for a decision |
+| Scalability! But at what COST? (HotOS'15) | – | 10 | rejected: a measurement principle (compare with a good single thread) that CLAUDE.md § 6 already exceeds (compare with the best known implementation) |
+| A simple and practical linear-work parallel algorithm for connectivity (SPAA'14) | doi:10.1145/2612669.2612692 | 143 | rejected: one of the variants inside ConnectIt (dhulipala-2020-connectit) |
+| Parallel algorithms for CC using linear algebra (LACC); FastSV; Shortcutting label propagation | various | 268, 270, 398 | rejected: distributed or GraphBLAS; ConnectIt and Afforest dominate on one node |
+| BFS and Coloring-Based Parallel SCC (IPDPS'14) | doi:10.1109/ipdps.2014.64 | 96 | rejected: superseded on one node by BGSS (wang-2023-scc), which reads it |
+| Relax and don't Stop: Graph-aware Asynchronous SSSP (FCPC'25) | doi:10.1145/3711708.3723446 | 155 | rejected: superseded by the Wasp SC'25 full text (dantonio-2025-wasp) |
+| Parallel Shortest Paths Using Radius Stepping (SPAA'16) | doi:10.1145/2935764.2935765 | 135 | pending (already listed with Meyer's Buckets) |
+| Delta-Stepping SSSP in GraphBLAS; adaptive Δ-stepping in OpenMP | doi:10.1109/ipdpsw.2019.00047; doi:10.1109/ri2c60382.2023.10355995 | 187, 339 | pending, low (already listed) |
+| Parallel Contraction Hierarchies (ICS'25); Parallel Point-to-Point Shortest Paths (SPAA'25) | doi:10.1145/3721145.3725744; doi:10.1145/3694906.3743311 | 73, 217 | pending (#91; already listed) |
+| A Top-Down Parallel Semisort (SPAA'15) | doi:10.1145/2755573.2755597 | 199 | rejected: superseded by dong-2023-semisort |
+| HiPa: hierarchical partitioning for PageRank on NUMA (ICPP'21) | doi:10.1145/3472456.3475737 | 356 | rejected: NUMA placement; this machine has one socket |
+| Understanding and Improving Graph Algorithm Performance (Beamer thesis 2016) | – | 292 | rejected: its chapters are the carded DO-BFS, GAP, propagation blocking and locality papers |
+| Ligra, Ligra+, Julienne, GBBS (both), Theoretically Efficient…, DO-BFS (both), GPOP (both), iHTL, GraphGrind, Gemini, Making pull-based graph processing performant, A New Frontier for Pull-Based Graph Processing, P-OPT, COBRA, HATS, Evaluation of GAP frameworks, ParlayLib, Phase-concurrent hash tables, Multi Bucket Queues, Multi-queues as schedulers, FAST-BCC, Parallel k-core with batched updates, Afforest, Rebo, SuiteSparse 1000, LAGraph, EmptyHeaded, Peregrine, GraphMineSuite, Mind the Gap, Δ-stepping, Brandes | various | 13, 11, 61, 53, 77, 42/44, 273/370, 115, 39, 293, 191, 388, 47, 50, 284, 117, 267, 299, 160, 242, 167, 330, 399, 315, 121, 84, 130, 378, 252, 103, 210, 33 | already in the queue (accepted, missing or rejected above) |
+| Random-walk engines and samplers (FlashMob "Random Walks on Huge Graphs at Cache Efficiency", ThunderRW, KnightKing, C-SAW, LightTraffic) | various | 34, 78, 277, 261, 171 | rejected: random walks are not in `portfolio.md`; monitor if node embeddings enter scope |
+| Pattern mining systems (Pangolin, AutoMine, GraphPi, G-Miner, Tesseract, FlexMiner, SISA) | various | 54, 83, 272, 288, 116, 357, 49 | rejected: mining beyond triangles is out of the portfolio; triangles are covered by the carded mining works |
+| Graph DSLs and compilers (Green-Marl, StarPlat, GraphIt GPU/Taming the Zoo, Abelian, compilation for GPUs, automatic code generation PACT'23, Cache and NUMA optimizations in a DSL) | various | 97, 222, 20, 176, 188, 260, 338, 396 | rejected: extensibility is covered by GraphIt, GBBS, Ligra and LAGraph (§ 6 of the synthesis); the last is Cagra, already pending |
+| Hardware accelerators, PIM, FPGA, prefetchers, cache hardware (Graphicionado, ScalaGraph, PolyGraph, GraphR, GraphP, GraphQ-PIM, GaaS-X, HitGraph, ReGraph, Swift, DepGraph, GraphPulse, PHI, Prodigy, Gretch, DMP, Leviathan, täkō, Livia, Dalorex, DX100, Piccolo, Skyway, MeNDA, SpZip, GraphLily, ACTS, the HPCA'19 memory-hierarchy study, domain-specialized cache management, Graphfire, GEM, HW-assisted propagation blocking, …) | various | 9, 23, 36, 59, 128, 123, 81, … | rejected: hardware (scope exclusion) |
+| GPU systems (Gunrock both, Tigr both, CuSha, SEP-graph, Groute, Subway, EMOGI, Graphie, Scaph, HyTGraph, CGgraph, XBFS, BerryBees, DAWN, DiggerBees, GraphBLAST, Bit-GraphBLAS, TileSpMSpV, …) | various | 16, 126, 144, 25, 193, 182, 266, … | rejected: GPU (scope exclusion) |
+| Distributed systems and partitioning (GraphLab both, Pregel, PowerGraph, PowerLyra, GraphX, Giraph, Gemini follow-ups, Mizan, GPS, Trinity, LFGraph, Naiad, ShenTu, Gluon, Gluon-Async, Phoenix, Graphite, FENNEL, HDRF, edge partitioning, TopoX, XTree, RAGraph, TD-Orch, …) | various | 1, 98, 43, 87, 302, 141, … | rejected: distributed (scope exclusion) |
+| Out-of-core and SSD engines (GraphChi, X-Stream, GridGraph, Chaos, TurboGraph, G-Store, GraM, FlashGraph-like, Graphene, Blaze, CAVE, ACGraph, Grafu, Clip, Wonderland, LUMOS, GraphMP both, MultiLogVC, LOSC, the out-of-core surveys, …) | various | 310, 300, 198, 93, 70, 62, 63, … | routed to r1-ooc |
+| Dynamic and streaming graphs (Kineograph, Chronos, ImmortalGraph, LLAMA, Aspen/CPAM-era trees, Terrace, RisGraph, GraphBolt, KickStarter, LiveGraph, XPGraph, LSMGraph, TeGraph, CommonGraph, JetStream, TDGraph, MEGA, SAGA-Bench, batch-dynamic k-core, …) | various | 148, 67, 297, 140, 14, 24, 48, … | routed to r9-dynamic |
+| GNN systems (Dorylus, FeatGraph, GNNAdvisor, Ginex, uGrapher, AdaptGear, I-GCN, the GNN-systems survey) | various | 37, 265, 384, … | rejected: GNN (scope exclusion) |
+| Community and clustering (Parallel local graph clustering, HAC in polylog depth, ground-truth communities) | various | 91, 351, 301 | routed to r3-communities |
+| Datasets, generators and graph science (KONECT, Network Repository, SuiteSparse collection, Twitter crawl, Friendster, R-MAT, Kronecker, Barabási–Albert, Watts–Strogatz, Erdős–Rényi, web structure, social network measurement, Internet power laws, group formation) | various | 69, 95, 149, 8, 4, 309, 101, 152, 344, … | rejected: data or models, not kernels (the generators feed `portfolio.md` from their own sources) |
+| Surveys and position papers (Thinking Like a Vertex, accelerator survey, Big Graph Analytics Platforms, Big graphs: challenges, processing landscape, frameworks taxonomy, graph processing on GPUs, large-scale systems survey, …) | various | 2, 6, 28, 175, 181, 125, 86, 119, … | rejected: no primary numbers; leads already followed through their primary works |
+| Seminal theory and runtime (PageRank 1999, Anatomy of a search engine, BSP, Dijkstra, Bellman, PRAM text, Shiloach–Vishkin O(log n) connectivity, work stealing, binary-forking model ×3, tao of parallelism) | various | 17, 71, 18, 153, 314, 212, 102, 312, 269, 275, 227, 31 | rejected: background; the kernels cite the specific works already carded |
+| Other single papers: SpecExec (223), ANN search (216), iQAN (166), WISE (163), ANVIL (324), graph cleaning (323), k-critical paths (316), Graspan ×2 (60, 386), Grapple (393), Mycelium (368), Core Graph (333), graph-query scheduling (360), Glign (111), cache-efficient fork processing (179), one-hop sub-query caches (327), MiniGraph (164), PRAM on one machine (159), butterfly counting (334), hypergraph systems (262) | various | as listed | rejected: other problems; the concurrent-query works (Glign, fork processing, graph-query scheduling) are routed to r1/r11 for scan sharing |
