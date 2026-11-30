@@ -33,9 +33,14 @@ session, replace what is no longer true.
 
 ## In flight
 
-**Pace from 2026-11-27 (owner):** product development is paused until the owner says
-otherwise. Only repository care: stale documents, and a review of the plan with the owner. No official window is due before the
-M3 close or a number to publish; between them, interleaved A/B runs.
+**Review before resuming (owner, 2026-11-30).** Product development is paused. The owner
+asked for a full review first: audit, state of the art read in full, experiments,
+architecture, a rewritten plan, the scope of 0.1 and later releases, and a report for the
+owner's approval. Development resumes only after that approval. How the review works is in
+`docs/research/review-2026-12/PROTOCOL.md`. Wave 1 is running: `a0-audit`, `r1-ooc`,
+`r2-kernels`, `r3-communities`, `r4-maps`, `r5-storage`, `r6-systems`. Each area works on
+the branch `research/<area>` and merges one pull request per checkpoint. Sources the agents
+cannot obtain go to `<area>/missing.md`, and the owner downloads them.
 
 ## Measurement queue
 
