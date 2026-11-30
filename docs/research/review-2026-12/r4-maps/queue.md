@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 35 cards; pass 1 not complete. **Citation-graph pass: pending** (OpenAlex budget spent on 2026-11-30; seeds in citegraph/seeds.txt, 2 hops, keywords in search-log.md; the coordinator runs it once a key is in place).
+- **Status (checkpoint 1).** 36 cards; pass 1 not complete. **Citation-graph pass: pending** (OpenAlex budget spent on 2026-11-30; seeds in citegraph/seeds.txt, 2 hops, keywords in search-log.md; the coordinator runs it once a key is in place).
 
 ## Candidates
 
@@ -64,7 +64,8 @@ missing.md). "via" names how it was found.
 | imMens (EuroVis 2013) | doi:10.1111/cgf.12129 | backward from Mosaic | accepted |
 | Falcon (CHI 2019) | doi:10.1145/3290605.3300924 | backward from Mosaic | accepted |
 | Nanocubes (VIS 2013) | doi:10.1109/TVCG.2013.179 | backward from Mosaic | pending |
-| Kyrix / Kyrix-S (SIGMOD 2019; VIS 2020) | — | backward from Mosaic | pending (details-on-demand at scale; closest DB-backed zoomable vis) |
+| Kyrix-S (TVCG 2021) | doi:10.1109/TVCG.2020.3030372 | backward from Mosaic | accepted |
+| Kyrix (2019) | arXiv:1905.04638 | backward from Mosaic | pending |
 | VegaFusion, M4, DIEL, Khameleon, ForeCache | — | backward from Mosaic | pending |
 | Progressive analytics (Fekete–Primet 2016) | arXiv:1607.05162 | AREAS seed | accepted |
 | Progressive VA (Stolper 2014) | doi:10.1109/TVCG.2014.2346574 | AREAS seed | missing (M6; Unpaywall is_oa false) |

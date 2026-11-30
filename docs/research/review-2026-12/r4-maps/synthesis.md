@@ -2,7 +2,7 @@
 
 Status: **checkpoint 1, not covered.** This pass read the large-graph map systems from
 their code, the tile-pipeline tools, the PMTiles specification, the `.egmap` code, and a
-first set of visual-analytics papers and tools. 35 cards. The full survey that PROTOCOL.md
+first set of visual-analytics papers and tools. 36 cards. The full survey that PROTOCOL.md
 now asks for (50+ full reads, saturation, anti-echo-chamber checks) is not done; the
 frontier is in [queue.md](queue.md). Earlier work this builds on and does not repeat:
 `docs/research/sota-maps.md` (2026-11-25), `/home/tux/graphlab/sota-2026-11-26/maps.md`,
@@ -63,7 +63,9 @@ and they are the right model for our builder ([tippecanoe](cards/tippecanoe-2026
    a lexicographically first independent set in a fixed order: it can run in parallel with
    the same result (Blelloch et al. 2012, Algorithm 2), but its rounds are not bounded for
    a non-random order ([card](cards/blelloch-2012-greedymis.md)); a tile sweep by
-   overlap component is the bounded form.
+   overlap component is the bounded form, and Kyrix-S shows the pattern at 10⁹ points:
+   cluster spatial partitions in parallel, then fix up only the items within reach of each
+   partition border ([card](cards/tao-2021-kyrixs.md)).
 4. **The writer is a serial compressor.** `MapWriter::add_tile` and `flush` gzip on the
    caller's thread (`write.rs`, `gzip.rs`, level 6, zlib-rs backend). Friendster has
    about 14.4 GB of raw `adjacency.targets` (3.61 B × 4 B) plus several GB of raw tile
