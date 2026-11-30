@@ -1,0 +1,24 @@
+10.1145/3769795
+10.1145/3829357
+10.1145/3838595
+10.1007/s11227-026-08638-8
+10.1145/3769755
+10.1145/3620665.3640409
+10.1145/3701037
+Seraph: Towards Scalable and Efficient Fully-external Graph Computation via On-demand Processing
+LUMOS: Dependency-Driven Disk-based Graph Processing
+FlashGraph: Processing Billion-Node Graphs on an Array of Commodity SSDs
+GridGraph: Large-Scale Graph Processing on a Single Machine Using 2-Level Hierarchical Partitioning
+X-Stream: edge-centric graph processing using streaming partitions
+Mosaic: Processing a Trillion-Edge Graph on a Single Machine
+Graphene: Fine-Grained IO Management for Graph Computing
+CAVE: Concurrency-Aware Graph Processing on SSDs
+Blaze: Fast Graph Processing on Fast SSDs
+GraphChi: Large-Scale Graph Computation on Just a PC
+arXiv:1810.04334
+Robust External Hash Aggregation in the Solid State Age
+Saving Private Hash Join
+Virtual-Memory Assisted Buffer Management
+TriCache: A User-Transparent Block Cache Enabling High-Performance Out-of-Core Processing with In-Memory Programs
+CLIP: A Disk I/O Focused Parallel Out-of-core Graph Processing System
+Load the Edges You Need: A Generic I/O Optimization for Disk-based Graph Processing
