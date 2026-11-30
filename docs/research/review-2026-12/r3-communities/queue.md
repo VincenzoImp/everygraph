@@ -34,7 +34,7 @@
 - **Stopping rule.** Two search passes in a row with different query families and
   one-hop forward/backward chasing from the five most relevant works find no technique
   that changes a decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status at checkpoint 1 (2026-11-30).** Not saturated. 35 cards. Pass 1 (out of core,
+- **Status at checkpoint 1 (2026-11-30).** Not saturated. 38 cards. Pass 1 (out of core,
   deterministic schedules) done; pass 2 (quality, significance, maps) partly done; the
   citation-graph run (`citegraph/`) was still running; one-hop chasing done by hand for
   pLeiden, DSLM, Mt-KaHyPar, Zhang–Moore, clust-libreville-rs. The pending rows below are
@@ -80,7 +80,7 @@
 | Resolution limit | 10.1073/pnas.0605965104 | earlier review | accepted (fortunato-2007-resolution) |
 | CPM | 10.1103/PhysRevE.84.016114 | earlier review | accepted (traag-2011-cpm) |
 | Modularity heuristics vs exact | arXiv 2310.10898 | earlier review | accepted (aref-2023-heuristics) |
-| Peel, Larremore, Clauset: ground truth about metadata | 10.1126/sciadv.1602548 | forward/backward (assess.rs, yang-2012) | pending |
+| Peel, Larremore, Clauset: ground truth about metadata | 10.1126/sciadv.1602548 | forward/backward (assess.rs, yang-2012) | accepted (peel-2017-metadata) |
 | Ghasemian, Hosseinmardi, Clauset: overfit and underfit | 10.1109/TKDE.2019.2911585 | seed list | pending |
 | Gates et al.: element-centric clustering comparison (CluSim) | 10.1038/s41598-019-44892-y | seed list (hierarchy comparison) | pending |
 | Calatayud et al.: solution landscape | 10.1103/PhysRevE.100.052308 | backward from good-2010 | pending |
@@ -89,12 +89,12 @@
 | Arnaudon et al.: PyGenStability | arXiv 2303.05385 | clustlibreville-2026 | pending |
 | Kojaku, Masuda: qstest | 10.1038/s41598-018-25560-z | seed list | pending |
 | Lancichinetti, Radicchi, Ramasco: C-score, OSLOM | 10.1103/PhysRevE.81.046110 | clustlibreville-2026 assess.rs | pending |
-| Peixoto 2017: microcanonical SBM | 10.1103/PhysRevE.95.012317 | clustlibreville-2026 assess.rs | pending (needed for T12) |
+| Peixoto 2017: microcanonical SBM | 10.1103/PhysRevE.95.012317 | clustlibreville-2026 assess.rs | accepted (peixoto-2017-microcanonical) |
 | Karrer, Newman: DC-SBM | 10.1103/PhysRevE.83.016107 | clustlibreville-2026 assess.rs | pending |
 | Weir et al.: CHAMP | 10.3390/a10030093 | clustlibreville-2026 | pending |
 | Reichardt, Bornholdt: When are networks truly modular? | 10.1016/j.physd.2006.09.009 | guimera-2004 | pending |
 | Riolo, Newman: consistency of community structure | 10.1103/PhysRevE.101.052306 | seed list | pending |
-| Cordasco, Gargano: semi-synchronous LPA | arXiv 1103.4550 | web search (block hybrid) | pending (evidence for option B) |
+| Cordasco, Gargano: semi-synchronous LPA | arXiv 1103.4550 | web search (block hybrid) | accepted (cordasco-2011-semisync) |
 | Anzt, Dongarra et al.: block-asynchronous relaxation on GPUs | Euro-Par 2012 | web search (block hybrid) | pending (evidence for option B) |
 | Arai et al.: Rabbit Order | 10.1109/IPDPS.2016.110 | barik-2020 | pending |
 | KaMinPar (Gottesbüren et al.) | arXiv 2105.02022 | earlier review (abstract) | pending (deterministic LP in KaMinPar?) |

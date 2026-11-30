@@ -3,7 +3,7 @@
 Status: checkpoint 1 of the area, 2026-11-30. It answers the area's central question (an
 I/O-aware deterministic Leiden), gives a quality protocol, and answers Q2 and Q3 of
 AREAS.md. The full survey that PROTOCOL.md now asks for (50+ works read in full) is **not
-reached**: 35 cards — 1 full, 16 partial, 2 code reads, 12 secondary (read in full or in
+reached**: 38 cards — 1 full, 19 partial, 2 code reads, 12 secondary (read in full or in
 part by the earlier reviews, not again here), 4 abstract. The open frontier is in `queue.md`. Coverage is in § 8.
 
 Labels. **[C]** read in code (file and line). **[M]** a load-independent count we made
@@ -96,7 +96,7 @@ source and codec then gives the same blocks [I].
 | option | what changes | reads of the store per sweep | quality risk | D14 | evidence | cost |
 |---|---|---|---|---|---|---|
 | **A. Block-granular draws** | one draw per block, for local moving and refinement | ≈ 1.07 (model) | neighbours inside a block decide together: on lj 10–13%, roadNet 72–80% of edges (§ 1.4) | holds | Akhremtsev's parallel semi-external LP processes a disk block as a synchronous batch (akhremtsev-2014-semiexternal § 4.1); Mt-KaHyPar draws per element from 256 fixed chunks (gottesburen-2022-detmtkahypar § 2) | a constant and the block table; hashes change once |
-| **B. Block-sequential, cross-block synchronous** | as A, but inside a block one worker visits the nodes in order and applies its moves at once to a block-local overlay; other blocks of the sub-round see the frozen state; overlays commit with integer adds at the sub-round end | ≈ 1.07 | intra-block conflicts vanish (they become sequential, like the fast mode); cross-block conflicts ≈ 1/R of the rest | holds: a block's result depends only on the frozen state and its own order | the fast mode is the same visit with blocks of 64 and no freeze, and it gives the best quality we have (ADR 0015: lj 0.7497, orkut 0.6689 at one iteration); no community-detection paper found for the deterministic hybrid; adjacent fields have it: block-asynchronous relaxation in numerical linear algebra (Anzt, Dongarra et al., Euro-Par 2012) and semi-synchronous label propagation with a convergence proof (Cordasco and Gargano 2011) — both in queue, abstract level only [I] | moderate: a per-worker overlay (node → community, community → volume delta), tier-2 review |
+| **B. Block-sequential, cross-block synchronous** | as A, but inside a block one worker visits the nodes in order and applies its moves at once to a block-local overlay; other blocks of the sub-round see the frozen state; overlays commit with integer adds at the sub-round end | ≈ 1.07 | intra-block conflicts vanish (they become sequential, like the fast mode); cross-block conflicts ≈ 1/R of the rest | holds: a block's result depends only on the frozen state and its own order | the fast mode is the same visit with blocks of 64 and no freeze, and it gives the best quality we have (ADR 0015: lj 0.7497, orkut 0.6689 at one iteration); no community-detection paper found for the deterministic hybrid; adjacent fields have it: block-asynchronous relaxation in numerical linear algebra (Anzt, Dongarra et al., Euro-Par 2012; in queue) and semi-synchronous label propagation, whose convergence proof needs that adjacent vertices never update together (cordasco-2011-semisync, Theorem 1) — which B keeps inside a block and not across blocks [I] | moderate: a per-worker overlay (node → community, community → volume delta), tier-2 review |
 | C. Bulk-synchronous + afterburner, storage order | no sub-rounds; decide all, filter, commit | 2 scans | high: m1-04 measured 4 sub-rounds at 1.4–2.3× the work with capped levels [R] | holds | gilbert-2026-pleiden (GPU) | moderate; quality unknown on CPU |
 | D. pLeidenR refinement | refinement without sub-rounds: one edge per vertex, forest, pointer jumping, prefix sums | 2 scans | keeps Leiden's guarantees (Theorem 1); its modularity against our greedy refinement is unknown | holds with seeded hashes [I] | gilbert-2026-pleiden § V | 300–500 lines (earlier estimate) |
 | E. Leiden-only relabelled working copy | write a seeded-random relabelled copy, visit in storage order | ≈ 1 | none from grouping (random ids); +5% (Friendster) to +26% (lj) store size | holds | lab L1: 1.28× and 1.43× of in RAM at 8 and 4 GiB, async (FINDINGS § M1-02) [R] | one extra write of the store per run |
@@ -168,7 +168,7 @@ three planted graphs (LFR and nested SBM, small):**
 | seed spread | 7 seeds: mean, min, max of Q; mean pairwise ARI | 7 runs |
 | fast vs deterministic | Q gap, stated beside D14 | 7 + 7 runs |
 | well-connectedness | share of communities with min cut ≤ log10 n (park-2024-wellconnected), on all communities of lj/orkut, a sample of 1,000 on Friendster | min cuts, in RAM per community |
-| ground truth | precision and recall against SNAP top-5,000 groups (lj, orkut, Friendster), with the caveat that metadata is not ground truth (Peel et al. 2017, in queue) | from existing runs |
+| ground truth | precision and recall against SNAP top-5,000 groups (lj, orkut, Friendster), reported as agreement with one kind of metadata, not accuracy (peel-2017-metadata, Theorems 1 and 3) | from existing runs |
 | conductance | median conductance of communities (yang-2012-groundtruth) | one scan |
 | significance per level | Traag significance and the ER bound (Eq. 19) at each map level, against the same numbers on a degree-preserving rewired copy | 1 extra run per graph |
 | planted recovery | NMI/ARI on the planted graphs, and that a pure configuration-model graph gives a flagged, non-informative top level | small graphs |
@@ -177,7 +177,7 @@ three planted graphs (LFR and nested SBM, small):**
 **A test that flags a non-informative level or region split (Q3).**
 0. Closed-form scores from the quotient graph (clustlibreville-2026, `src/assess.rs`):
    each stored hierarchy level already holds its block edge-count matrix, so its
-   microcanonical DC-SBM description length (Peixoto 2017) costs O(quotient entries). A
+   microcanonical DC-SBM description length (peixoto-2017-microcanonical, Eq. 13) costs O(quotient entries). A
    level whose description length is not shorter than its parent's adds no supported
    structure. Per block, the label surprise (the Poisson tail of its internal edges under
    the configuration model) names the weakest regions. Both are degree-corrected, unlike
@@ -261,7 +261,7 @@ E1 is the cheapest decisive test. E2 needs the coordinator's window.
 | T8 | Maps are descriptive: keep forced or weak splits but label them; science needs significance and stability | schaub-2017-facets; peixoto-2021 | ADR 0016, m4-05 | adopt |
 | T9 | Well-connectedness (min cut > log10 n) is a missing quality metric | park-2024-wellconnected Fig. 1 [P] | m4-05 | adopt |
 | T11 | "No deterministic parallel Leiden exists" is no longer true: clust-libreville-rs (MIT, Rust, Nov 2026) claims labels identical at any thread count and on x86_64/aarch64. Our remaining distinction is identity across sources and budgets, out of core, at 10^9 edges | clustlibreville-2026 (code, design.md) | sota-communities § 5, README and DESIGN claims, r6-systems | adopt (narrow the claim); monitor the crate |
-| T12 | Per-level description length and per-block label surprise come free from the quotients the hierarchy already writes | clustlibreville-2026 `assess.rs`; Peixoto 2017 (in queue) | m4-07, m4-16, m4-05 | experiment (E5) |
+| T12 | Per-level description length and per-block label surprise come free from the quotients the hierarchy already writes | clustlibreville-2026 `assess.rs`; peixoto-2017-microcanonical Eq. 13 | m4-07, m4-16, m4-05 | experiment (E5) |
 | T10 | Infomap's rejection: the 2018 OOM evidence is dated; licence (GPL-3.0) and determinism reasons stand. Nested SBM: scale reason holds on one machine; the Bayesian PP model is worth an offline check | hamann-2018-dslm Table 2; peixoto-2021 l. 2170–2182 | sota-communities § 6 | monitor |
 
 ## 8. Coverage and open doubts
@@ -271,7 +271,7 @@ load-independent count); the deterministic schedule literature (DSLM, Mt-KaHyPar
 2025, pLeiden, Grappolo, Akhremtsev); the main quality and significance works.
 
 Not covered, in `queue.md` as pending: forward citations of the seeds (the citation-graph
-run was still running at this checkpoint); Peel et al. 2017; Ghasemian et al. 2020; Gates et
+run was still running at this checkpoint); Ghasemian et al. 2020; Gates et
 al. 2019 (CluSim); Calatayud et al. 2019; Rosvall–Bergstrom 2010; Markov stability and
 PyGenStability; Kojaku–Masuda 2018; OSLOM; ModBP follow-ups; Rabbit Order; KaMinPar and
 TeraPart label propagation in full; HeiStream and BuffCut; NetworKit ParallelLeiden; the
