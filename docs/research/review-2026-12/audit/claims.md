@@ -64,6 +64,13 @@ marked "not checked" in section 6. FINDINGS.md is used as a source, not audited 
    count or the stopping rule; the handoff says "20 iterations", which this pass did not find
    in the rows. [V]
 
+8. **Documents that contradict the plan or themselves** (details in `issues.md` § 2):
+   GOVERNANCE.md makes a second release-rights holder a condition of 0.1 while #115 is
+   after 0.1 (D-20); ADR 0014 says budgets are "not measured for any kernel" and cites a
+   budget test, and describes a wasm comparison "not by a hash" that CI does by hash
+   (D-12); ADR 0029 is "accepted" against its own table (D-21); `bench/results/README.md`
+   says no official budgeted product run exists (D-08).
+
 ## 2. README.md
 
 | # | Claim (short) | Where | Evidence | Status | Note |
