@@ -1,18 +1,23 @@
 ---
 title: Build graphs from in-memory data
-milestone: M6 · Python and interop
+milestone: F5 · Packages and v0.1 launch
 labels: type:feature, area:python, P1, risk:low, size:S
 ---
-**Why.** Many users start from arrays or a DataFrame, not a file, and small graphs should not require touching the disk.
+**Goal.** A user who has arrays or a DataFrame gets a `Graph` without writing a file first.
 
-**Scope**
-- [ ] `eg.from_edges(src, dst, …)` for NumPy arrays and Arrow columns; a DataFrame or any Arrow table through `eg.read(table, source=…, target=…)` (`eg.from_dataframe` is folded into it, `docs/api-sketch.md` § 7)
-- [ ] `eg.from_scipy(sparse_matrix)`
-- [ ] In-memory backing (anonymous) with the same `Graph` API; `g.save("x.eg")` persists it
-- [ ] Automatic choice: below a size threshold stay in memory, above it spill to a temp `.eg`; the temporary `.eg` goes to the scratch directory (`temp_dir`, `docs/api-sketch.md` § 2.4) and is removed when the graph object is released, unless `g.save()` keeps it
+**Context**
+- Many users start from NumPy arrays, a SciPy sparse matrix or a DataFrame, not a file.
+- The ingest builds a `.eg` file from a stream of edges; the planner decides whether a holder fits the budget ({{#f1-07-planner-v2}}).
 
-**Acceptance**
-- 10 M edges from NumPy arrays to a usable `Graph` in < 1 s at 16 threads
-- Same results as the file-based path (oracle test)
+**Design**
+- Production practice: igraph and NetworKit build from NumPy and SciPy; Polars and DuckDB accept any Arrow object.
+- `eg.from_edges(src, dst, ...)` for NumPy arrays and Arrow columns; a DataFrame or any Arrow table through `eg.read(table, source=..., target=...)` ({{#m6-03-arrow-interop}}; `eg.from_dataframe` is folded into it, `docs/api-sketch.md` § 7); `eg.from_scipy(matrix)`.
+- One path, the ingest's: the input is streamed into the build. The planner's obvious choice decides where the graph lives: in memory (anonymous backing) if it fits the budget, else a temporary `.eg` in the scratch directory (`temp_dir`, `docs/api-sketch.md` § 2.4), removed when the graph object is released unless `g.save("x.eg")` keeps it. `explain()` says which.
 
-**Depends on** {{#m6-03-arrow-interop}}
+**Acceptance criteria**
+- [ ] Oracle test: graphs built from arrays, SciPy and Arrow give the same results (hash) as the same edges read from a file.
+- [ ] Test: with a budget below the in-memory need, the graph is built on disk in `temp_dir`, the peak stays within the budget, and the file is gone after the object is released.
+- [ ] `g.save()` of an in-memory graph writes a file that `verify --deep` accepts.
+- [ ] An interleaved A/B against igraph's and NetworKit's constructors from the same NumPy arrays, same thread count, is recorded in the PR (exploratory).
+
+**Depends on** {{#m6-03-arrow-interop}}, {{#f1-07-planner-v2}}

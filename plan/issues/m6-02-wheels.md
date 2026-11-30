@@ -1,22 +1,33 @@
 ---
-title: Wheels and packaging
-milestone: M6 · Python and interop
+title: Wheels: two stable-ABI wheels per platform on free runners
+milestone: F5 · Packages and v0.1 launch
 labels: type:infra, area:python, P0, risk:low, size:M, lab-evidence
 ---
-**Why.** Installation friction decides adoption: graph-tool still has no PyPI wheels and pays for it; Polars, DuckDB and Ruff won partly on `pip install` just working.
+**Goal.** `pip install everygraph` works on Linux, macOS and Windows, for every CPython from 3.10, GIL and free-threaded, with the CLI binary and the viewer assets inside the wheel.
 
-**Scope**
-- [ ] maturin + cibuildwheel: manylinux2014 and musllinux (x86_64, aarch64), macOS (arm64, x86_64), Windows (x86_64)
-- [ ] One abi3 wheel per platform for CPython ≥ 3.10; separate free-threaded wheels (3.13t/3.14t are not covered by abi3)
-- [ ] Runtime CPU-feature dispatch (AVX2/AVX-512/NEON) instead of `target-cpu=native`
-- [ ] Wheel size budget ≤ 5 MB; no bundled system libraries beyond what the kernels need
-- [ ] sdist that builds with a stock Rust toolchain; conda-forge recipe (after v0.1)
-- [ ] Release automation with trusted publishing to PyPI; the viewer assets ship inside the wheel for the widget and `everygraph open`, added when {{#m5-09-static-export}} lands (the release, {{#m8-08-release}}, waits for both)
+**Context**
+- ADR 0019 left free-threaded Python open. PEP 803 (Final) answers it: a `cp315-abi3.abi3t` wheel loads on 3.15 and later, GIL and free-threaded; it cannot serve 3.14 or earlier. With `requires-python >= 3.10` that is **two** wheels per platform, `cp310-abi3` and `cp315-abi3.abi3t`, and no per-version 3.13t/3.14t wheels (r12 § 2.9, T3, PEP 803 read in full). maturin and PyO3 0.29+ build `abi3.abi3t`.
+- Our classes are `frozen` and PyO3 0.30 assumes thread safety, but no test has run on a free-threaded interpreter (r12 § 6).
+- CI must stay on free GitHub runners (owner's rule). rustworkx builds its wheels with cibuildwheel on free runners, `ubuntu-26.04-arm` included, with trusted publishing (r12 § 2.9).
+- The runner probe ran PageRank and WCC on five machines (Linux x86-64 AMD and Intel, Linux arm64, macOS arm64 with 16 KiB pages, Windows): one hash per case on all five (REPORT § 5.1).
+- Lab: a PyO3 abi3 wheel served CPython 3.10–3.14; `uv run --with` worked on 3.10, 3.12, 3.14.
+- Platforms for 0.1 (`design/preview/choices.md` D6, approved): Linux and macOS fully supported; Windows builds and passes tests. Windows direct reads drop cached pages and macOS `F_NOCACHE` still serves cached pages (runner probe), so the read mode differs by platform (REPORT § 6.8 step 2).
 
-**Acceptance**
-- `pip install everygraph` in clean containers for every target, followed by a smoke test (ingest + PageRank; map export once the viewer is in the wheel)
-- `uv run --with everygraph` works as a plain script (verified in the lab for 3.10, 3.12, 3.14)
+**Design**
+- maturin + cibuildwheel on free runners: manylinux and musllinux (x86_64, aarch64), macOS (arm64, x86_64), Windows (x86_64). Two wheels per platform: `cp310-abi3` and `cp315-abi3.abi3t`.
+- Runtime CPU-feature dispatch (AVX2, AVX-512, NEON) instead of `target-cpu=native`.
+- The `everygraph` CLI binary is in the wheel's scripts; the viewer assets are in the wheel once {{#m5-09-static-export}} lands.
+- An sdist that builds with a stock Rust toolchain. A conda-forge recipe after 0.1.
+- Publishing by trusted publishing. The first upload to PyPI is announced in `docs/STATE.md` and done in a later session (CLAUDE.md § 8); creating the PyPI project and its trusted publisher needs the owner's login.
 
-**Depends on** {{#m6-01-python-api}}
+**Acceptance criteria**
+- [ ] CI builds both wheels for every platform above on free runners.
+- [ ] On each platform, a clean environment runs `pip install` of the built wheel, then a smoke test: ingest a small file, PageRank, WCC. The result hashes equal those of Linux x86-64 (test prints them).
+- [ ] A free-threaded job (CPython 3.15t) runs story 10 and a threaded point-query loop (r12 E2) with no error and the same hashes.
+- [ ] `uv run --with <wheel>` runs a plain script on 3.10 and on the newest CPython.
+- [ ] The PR records each wheel's size beside the peers' sizes in r12 § 2.9 (rustworkx, igraph, NetworKit, DuckDB, Polars). No size bar.
+- [ ] A publishing workflow uploads to TestPyPI on a tag; the PyPI step exists and is off until the release.
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Platforms for 0.1 (`choices.md` D6, approved): Linux and macOS fully supported; Windows builds and passes tests but without the out-of-core performance work.
+**Depends on** {{#f5-01-python-core}}
+
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Platforms: `design/preview/choices.md` D6. Packaging: ADR 0019 as amended for two stable-ABI wheels.

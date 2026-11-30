@@ -1,21 +1,23 @@
 ---
-title: Optional GPU acceleration for layout
-milestone: M9 · After v0.1
-labels: type:experiment, area:map, P2, risk:medium, size:L
+title: Experiment: optional GPU acceleration for layout, native and WebGPU
+milestone: Research
+labels: type:experiment, area:map, P2, risk:medium, size:M
 ---
-**Why.** Layout is already cheap on CPU (lj in 3.3 s), so this is not on the critical path. It becomes interesting for interactive re-layout of a view, and recent GPU layouts report millions of nodes in seconds (vendor claims; one had no code available at the time of the research).
+**Goal.** Decide, with measurements, whether an optional GPU path for layout (native and in the browser) is worth its code. The engine never requires a GPU.
 
-**Scope**
-- [ ] Prototype sibling force solves and leaf placement with `wgpu` (Vulkan/Metal/DX12, and WebGPU in the browser)
-- [ ] Must produce the same deterministic result class or be clearly marked interactive-only
-- [ ] The engine never requires a GPU
+**Context**
+- Layout is already cheap on CPU (lj in 3.3 s in the lab), so this is not on any critical path. It matters for interactive re-layout of a view.
+- The WebGPU line of {{#m9-01-browser-tier}} moved here (audit `issues.md` #108, #112).
+- Where a GPU cannot help, by arithmetic (`docs/research/sota-review-2026-11.md` § 5; nothing measured): a graph larger than RAM is bound by the drive; a graph in RAM but larger than VRAM crosses PCIe, below this host's DRAM bandwidth. One case could win: a compressed graph that fits in VRAM (Friendster's compressed store is 10.4 GB, ADR 0029; an RTX 4090 has 24 GB). It needs a GPU Stream VByte decoder.
+- WGSL has no f64, so a browser GPU path cannot give our f64 results. CubeCL (one Rust kernel, compiled to CUDA, HIP, Metal, Vulkan or WebGPU) is pre-1.0.
 
-**Still deferred (2026-11-26, `docs/research/sota-review-2026-11.md` § 5; the review's arithmetic, nothing measured):**
-- A graph larger than RAM is bound by the NVMe: a sequential `O_DIRECT` read of the 14.45 GB Friendster arrays runs at about 7.07 GB/s with 4 threads here (official) (`bench/results/io/20261125T205022Z-21498df39590.jsonl`). A GPU adds nothing.
-- A graph in RAM but larger than VRAM crosses PCIe 4 x16, 32 GB/s in theory (EMOGI reached about 12 GB/s on PCIe 3, their machine). That is below this desktop's DRAM bandwidth, which the CPU already uses. Little gain is likely for scans. Integrated laptop GPUs share the CPU's DRAM.
-- One case could win clearly: a compressed graph that fits in VRAM. Friendster's compressed store is 10.4 GB (ADR 0029) and an RTX 4090 has 24 GB. It needs a GPU Stream VByte decoder and is an untested hypothesis. It concerns a workstation with a large discrete GPU, not the laptop promise.
-- Routes for kernel bodies in Rust: WGSL through wgpu has no f64, so a browser GPU path cannot give our f64 PageRank. CubeCL (kernels written once in Rust, compiled to CUDA, HIP, Metal, Vulkan or WebGPU) is the only route without a second kernel language, and it is pre-1.0 (0.11 pre-releases). Its CPU backend never replaces the product's CPU path.
+**Design**
+- Production practice: cosmos.gl and Graphistry run force layout on the GPU and mark results as interactive.
+- A prototype of sibling force solves and leaf placement with `wgpu` (Vulkan, Metal, DX12, WebGPU), behind a feature flag outside the default build.
+- Its results are either identical to the CPU layout or marked interactive-only and never stored.
 
-**Done when.** Speed-up measured on lj/orkut and Friendster-size layouts on this host's RTX 4090 and with software rendering (Mesa llvmpipe for Vulkan, SwiftShader for WebGPU) as the lower bound, with a go/no-go. A run on a real integrated GPU is advisable, not a gate.
+**Acceptance criteria**
+- [ ] Interleaved A/B of CPU and GPU layout on lj, orkut and a Friendster-size layout on this host's RTX 4090, and with software rendering (Mesa llvmpipe, SwiftShader) as the lower bound; results files under `lab/`.
+- [ ] A go/no-go note. If go, an issue for the product path; if no-go, the prototype is deleted.
 
-**Depends on** {{#m5-01-layout}}
+**Depends on** {{#m5-01-layout}}, {{#m8-08-release}}
