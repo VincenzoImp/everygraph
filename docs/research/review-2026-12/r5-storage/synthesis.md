@@ -20,8 +20,8 @@ load. *Project*: a repository result file. *Arithmetic*: our calculation from th
 | Laconic (PVLDB 17) | read in full, code read | `xu-2024-laconic` |
 | CompressGraph (SIGMOD 2023) | read in full (an author's copy found), code read | `chen-2023-compressgraph` |
 | Cologni–Vigna (WAW 2026) | **closed** (embargo to 2027-06-30); the code that implements it read | `webgraph-rs-2026`, `missing.md` |
-| FrontOrder (ICDE 2025, PPoPP 2025 poster) | paper closed; code read | `zhang-2025-frontorder`, `missing.md` |
-| Corder (TPDS 2022) | paper closed to scripts; code read | `chen-2022-corder`, `missing.md` |
+| FrontOrder (ICDE 2025, PPoPP 2025 poster) | read in full 2026-12-01 (owner download); code read | `zhang-2025-frontorder`, `missing.md` |
+| Corder (TPDS 2022) | read in full 2026-12-01 (owner download); code read | `chen-2022-corder`, `missing.md` |
 | k²-trees (SPIRE 2009; depth-first k²-trees 2026) | read in full | `brisaboa-2009-k2trees`, `carmona-2026-k2treedfs` |
 | ParaGrapher, PG-Fuse | read in full | `koohiesfahani-2024-paragrapher`, `koohiesfahani-2025-pgfuse` |
 | PoTra (transposition) | read in full | `koohiesfahani-2025-potra` |
@@ -31,7 +31,7 @@ load. *Project*: a repository result file. *Arithmetic*: our calculation from th
 | Masked VByte; SIMD intersection | read in full | `plaisance-2015-maskedvbyte`, `lemire-2016-simdintersect` |
 | rapidgzip (earlier: § 4.4–4.9 only) | read in full; pure-Rust port read | `knespel-2023-rapidgzip`, `rapidgzip-core-2026` |
 | libdeflate, zlib-rs, ruzstd, zstd seekable, pugz | docs and code | `libdeflate-2026`, `zlib-rs-2026`, `ruzstd-2026`, `zstd-seekable-2026`, `kerbiriou-2019-pugz`, `gzippy-2026` |
-| GraphCSR (PVLDB 2025), Rebo (IPDPS 2026), Li–Kuo (SSDBM 2025), Barik (IISWC 2020), Balaji–Lucia (IISWC 2018) | GraphCSR and Balaji partial; Rebo code only; Li–Kuo and Barik abstract only | `gan-2025-graphcsr`, `chen-2026-rebo`, `li-2025-amortized`, `barik-2020-vertexreordering`, `balaji-2018-reordering` |
+| GraphCSR (PVLDB 2025), Rebo (IPDPS 2026), Li–Kuo (SSDBM 2025), Barik (IISWC 2020), Balaji–Lucia (IISWC 2018) | GraphCSR partial; Balaji, Rebo and Li–Kuo read in full 2026-12-01 (owner downloads); Barik abstract only | `gan-2025-graphcsr`, `chen-2026-rebo`, `li-2025-amortized`, `barik-2020-vertexreordering`, `balaji-2018-reordering` |
 | External representations: Icebug, icebug-format, LadybugDB reader, GraphAr, Arrow, Parquet | code and specification | `icebug-2026`, `icebug-format-2026`, `ladybug-2026`, `li-2025-graphar`, `arrow-2026-format`, `parquet-2026-format` |
 
 Not covered: the out-of-core caching literature (r1-ooc owns it), dynamic graph containers
@@ -45,7 +45,7 @@ condition 3 (a second reader for decision-changing takeaways) is the coordinator
 | # | Takeaway | Evidence | Where it goes |
 |---|---|---|---|
 | T1 | The ADR 0004 point-query trigger measures a 20–110 ns operation. A cheap derived index (plain per-node offsets and degrees, 12 B per node) is the first remedy to test, before the 4 B-per-entry raw tier | § 2; code `index.rs:280-335`, `ef.rs:287-305`; FINDINGS § M1-13 point queries; #337 | #337, ADR 0004 |
-| T2 | Computational (rule-based) compression has no evidence on social graphs, its speed-ups exclude compression time, and its PageRank is not deterministic | § 3; `xu-2024-laconic`, `chen-2023-compressgraph` | monitor; no issue |
+| T2 | Computational (rule-based) compression: **the one social-graph measurement is negative** (LiveJournal: CompressGraph keeps 89.12% and biclique VMiner 92.68% of the adjacency list, far from the 25% revisit threshold); its speed-ups exclude compression time, and its PageRank is not deterministic. Par-RCP is no longer a lead: dense graphs only, O(n²) input | § 3; `xu-2024-laconic`, `chen-2023-compressgraph`, `yang-2025-compactrep` Table III, `chavan-2026-parrcp` | monitor; no issue |
 | T3 | Kernels can run on an external CSR without import only when it is `u32` targets with `u64`/`i64` offsets in one chunk (true zero-copy into our `Csr` source). Icebug (`u64`), GraphAr and Parquet are a copy or a decode. Every route needs a validation pass, and undirected input needs a symmetry check | § 4; `icebug-2026`, `arrow-2026-format`, `source.rs:258-290` | m6-03, m6-05 |
 | T4 | Parquet CSR files are no smaller than codec 0 on our graphs; their value is interoperability | § 4 count | m6-05 |
 | T5 | Partial residency of hub lists (raw beside the compressed store) costs 1.0–2.0 GiB on twitter-sym and 1.25 GiB on Friendster for 9–22% of the entries, needs no format change, and is a candidate alternative to m1-17's restart points for in-RAM runs | § 6 count | m1-17, m2-36, the planner (#45) |
@@ -56,13 +56,13 @@ condition 3 (a second reader for decision-changing takeaways) is the coordinator
 | T10 | Triangle counts in some reference tools change with the vertex order (Ligra's directed variant: 187.6 M vs 946.4 M on soc-LiveJournal); our metamorphic tests should permute ids for triangles too | `mehrotra-2024-graphbenchsok` Table 4 | m3-16 |
 | T11 | Intersections: decode then gallop or SIMD-merge beats intersecting compressed blocks; the lab triangle kernel uses a scalar merge only | `lemire-2016-simdintersect` Fig. 7, Table VIII; `lab/m1-13-compressed/src/kernels.rs:426` | m3-08 performance pass |
 | T13 | m2-24 overstates BP: its "3.7× faster" is an inverted-index number (CC-News, 95 → 26 min); on graphs the faster settings give 2.7× on LiveJournal at 4% worse log gap, and the paper's −46% on Twitter is against a natural order of 21.56 BV bits, while our twitter-sym gains −8.3%. A level-synchronized BP gives the same order as the recursive one, faster, which helps D14 | `mackenzie-2021-fasterbp` § 1 (checked: text line 37-38), `mackenzie-2022-bptradeoffs` Table 7, `dhulipala-2016-bp` Table 2 (checked), m1-09 | m2-24 text |
-| T14 | Cheap degree orders repay fast; heavy orders rarely repay against a good input order: DBG breaks even after 1.9–4.4 PageRank iterations and is deterministic; Gorder needs thousands of runs; Rabbit Order varies ±5% between runs and is under an evaluation licence | `faldu-2019-dbg` Table XII, `koohiesfahani-2021-localityanalysis` Tables II, IV, `arai-2016-rabbitorder` § III-B2 | m2-24, m1-09 |
+| T14 | Cheap degree orders repay fast; heavy orders rarely repay against a good input order: DBG breaks even after 1.9–4.4 PageRank iterations and is deterministic; Gorder needs thousands of runs; Rabbit Order varies ±5% between runs and is under an evaluation licence. **Qualified by full reads (2026-12-01):** DBG's gain is not general. In GPOP's coarse static partitions HC, FBC, DBG and degree sort averaged 1.09–1.54× slower than the input order (Corder), DBG ran at 0.46–0.86× of the input order on Ligra and GPOP (FrontOrder), and degree orders were negative on pokec and liveJournal (Li–Kuo); the cause given is a critical thread holding packed hubs. m1-09's DBG gains hold for our kernels as measured; any change of scheduling grain must re-check them (m1-09 at 1, 4, 16 threads). A BFS order is about as fast as RCM for traversal kernels and repays in the fewest runs (Li–Kuo, 47 of 60 cases, 8 of 12 graphs bipartite) | `faldu-2019-dbg` Table XII, `koohiesfahani-2021-localityanalysis` Tables II, IV, `arai-2016-rabbitorder` § III-B2, `chen-2022-corder` Table 5, `zhang-2025-frontorder` Table III, `li-2025-amortized` § 4.2 | m2-24, m1-09 |
 | T15 | First-appearance ids (m2-07's default) have outside support: BOBA's sequential form is exactly that; its gains are against random ids | `drescher-2023-boba` Algorithm 2, Fig. 4 | m2-07 |
 | T16 | Outside evidence on compressed speed conflicts with ours: BYO (64 cores, warm, in RAM, GBBS framework) finds compressed CSR 1.23× slower than raw at 3.8 B/edge, while our M1-13 finds PageRank 0.73–0.97× at 16 threads with a SIMD codec and batched decode. Both may hold (different codec, decode path, machine). ADR 0004's case is strongest on the memory budget; the speed claim should stay tied to our own conditions | `wheatman-2024-byo` Table 5 (checked: text line 728), FINDINGS § M1-13 | ADR 0004 wording |
 | T17 | Integrity: a section hash is plain BLAKE3, so a Bao-style outboard (about 1.6% of a section at 4 KiB leaves, arithmetic) would let point reads, the block cache and HTTP range reads verify what they read, without a format break. A lost header write after an acknowledged flush (a real disk failure mode) is not detectable today; add it to the fault-injection tests | `oconnor-2021-blake3`, `bao-2025`, `bairavasundaram-2008-corruption` § 6.1.3 | m2-14, m2-29, m2-36 |
 | T18 | Columns: keep raw, 4 KiB-aligned Arrow buffers for 0.1; do not embed Wasm decoders (F3: 9.6–29% slower end to end); a future column codec should be a lightweight deterministic cascade (BtrBlocks, FastLanes, Vortex), seeded by position | `pace-2025-lance` § 3.2, § 6.1.4; `zeng-2025-f3` Figs. 13, 15; `kuschewski-2023-btrblocks` Fig. 8; `vortex-2026` | m2-10, m2-36 |
 | T19 | Static compressed base plus segments (m9-04) is supported: dynamic in-memory containers cost 1.31–1.44× raw time at 4.5–5.6 B/edge (BYO) and 3–11× raw memory (Su 2025); no paper measures a base plus LSM runs persisted in one file, so the merge cost of k segments is the open measurement | `wheatman-2024-byo` Table 5, `su-2025-revisiting` Table 9, `yu-2024-lsmgraph` | m9-04 (with r9-dynamic) |
-| T20 | Several ingest comparisons in the earlier report do not hold at their source: PIGO's 3.5 s on Friendster loads the edge list (1.8 B rows) into RAM, unsorted and not deduplicated, not a CSR of 3.6 B entries; csveee's 1.8–2.1 GB/s per thread counts records without parsing integers (fully typed: about 0.31 GB/s per core, arithmetic from 40 GB/s on 128 cores); IPS4o's 8.37× is against its own sequential version; the staged id-mapping loop (m2-25) can gain about 2×, not 3–4× (two DRAM lines per endpoint, arithmetic). No published loader measures our output contract (sorted, deduplicated, id-mapped, persisted, deterministic); Ringo has the contract but leaves out parsing | `gabert-2021-pigo` Fig. 8 and `csr.impl.hpp:55, 231-244`; `ellmann-2026-csveee` § 5.2, § 5.5, Fig. 10; `axtmann-2022-ips4o` Tables 1, 14; `grootkoerkamp-2025-ptrhash` Fig. 6, App. A.2; `perez-2015-ringo` Table 5 (reader H; not re-checked by this agent) | sota-ingest-query C1, C2, C6, C7; m2-08, m2-25, ADR 0026 |
+| T20 | Several ingest comparisons in the earlier report do not hold at their source: PIGO's 3.5 s on Friendster loads the edge list (1.8 B rows) into RAM, unsorted and not deduplicated, not a CSR of 3.6 B entries; csveee's 1.8–2.1 GB/s per thread counts records without parsing integers (fully typed: about 0.31 GB/s per core, arithmetic from 40 GB/s on 128 cores); IPS4o's 8.37× is against its own sequential version; the staged id-mapping loop (m2-25) can gain about 2×, not 3–4× (two DRAM lines per endpoint, arithmetic). No published loader measures our output contract (sorted, deduplicated, id-mapped, persisted, deterministic); Ringo has the contract but leaves out parsing; Then et al. (GRADES'16) load Twitter into a relabelled, sorted, not deduplicated in-RAM CSR in 37 s on 40 threads from a ramdisk, and their two tables disagree (34–37 s against 88 s) | `gabert-2021-pigo` Fig. 8 and `csr.impl.hpp:55, 231-244`; `ellmann-2026-csveee` § 5.2, § 5.5, Fig. 10; `axtmann-2022-ips4o` Tables 1, 14; `grootkoerkamp-2025-ptrhash` Fig. 6, App. A.2; `perez-2015-ringo` Table 5 (reader H; not re-checked by this agent); `then-2016-loading` Tables 1–2 | sota-ingest-query C1, C2, C6, C7; m2-08, m2-25, ADR 0026 |
 | T21 | Keep our MPHF solver: the MPHF survey names PtrHash and PHast as the practical choices, and none gives a deterministic, budget-bounded build that beats ours; `ph` output depends on the thread count | `lehmann-2026-mphfsurvey` § 9.1; `beling-2026-phast`; `vigna-2026-phastr` | m2-07 (monitor PHast, PHastR) |
 | T22 | A stable scatter over a source-sorted CSR gives sorted in-lists, so the in-adjacency build need not sort each list | `dong-2024-dovetailsort` § 6.2 | m2-08, m2-11 |
 | T12 | No codec change from this pass: Masked VByte is slower than Stream VByte; Roaring loses to a bitset at frontier densities ≥ 6%; k²-trees are 2.5 µs per neighbour | `plaisance-2015-maskedvbyte`, `lemire-2018-croaring` Tables 6–7, 12, `brisaboa-2009-k2trees` Table 3 | none |
@@ -174,8 +174,13 @@ and PageRank would lose bit-identical results across tiers (D14). The one cheap 
 could change this is a count, not a build: the share of entries covered by repeated
 neighbour pairs (the first step of both algorithms) on lj, orkut, twitter-sym and
 Friendster in input and BP order. Revisit only above 25% (`xu-2024-laconic` decision).
-Par-RCP (TPDS 2026, bipartite cliques, closed) is the lead most likely to work on social
-graphs.
+**Full reads of 2026-12-01 answer part of this count from outside:** on LiveJournal,
+CompressGraph keeps 89.12% of the adjacency list's entries and the biclique compressor VMiner
+92.68% (`yang-2025-compactrep` Table III, ICDE 2025); interval runs keep 80.98% at best. Par-RCP
+(`chavan-2026-parrcp`) is not a lead for social graphs: it takes an adjacency matrix and was
+tested at 3–98% density with at most 65 K vertices per side. Direct updates on a rule base
+exist (`feng-2026-ruleupdate`), measured only on graphs of degree ≥ 100. The own count on
+orkut, twitter-sym and Friendster stays optional.
 
 ---
 
@@ -290,7 +295,7 @@ the reorder cost is the order's computation on a loaded machine):
 | BP (lab) | −8% to −16% | 0.62–0.97 | 0.80–1.01 | 1.47–1.89 slower | 74 s lj … 9,714 s twitter-sym | yes |
 | LLP | −14% to −15% | 0.81 | 0.89–1.02 | 1.27–1.49 | 64–361 s | not shown |
 | Gorder (paper) | – | best locality | – | – | twitter 25,475 s; break-even 873–6,771 PageRank runs (Balaji Table I) | yes, sequential |
-| FrontOrder (code) | works against gaps (inference) | – | +37% BFS on Ligra (README) | – | sampling and embedding excluded from its timing | **no** (`srand(time(NULL))`, `pcp.h:83`) |
+| FrontOrder (paper) | works against gaps (inference) | 1.74–2.47× vs input on GPOP and Ligra (Δ-PageRank) | 1.31× (Ligra), 1.66× (GPOP) | 1.33–3.10× | 5.7–70.2 s, sampling excluded; 3–6× CSR peak memory (Tables VI–VII) | **no** (`srand(time(NULL))`, `pcp.h:83`) |
 
 **What the table says.**
 - No codec dominates: codec 0 is on the front for scans and random access; BV and the
@@ -493,4 +498,4 @@ still found decision-relevant corrections (T13, T16, T20). The frontier not yet 
 the citation-graph pass; the pending chases of bundles G, H and I; the leads marked high
 in `queue.md` (Tuna "To sort or to hash? Revisiting k-mer counting" and GGCAT for budgeted
 deduplication; Opt-VByte, RISE, Vigna's ε-cost sharding, the algebraic vertex ordering,
-Par-RCP, the compact-representation ICDE 2025 paper).
+the compact-representation ICDE 2025 paper and Par-RCP are now read in full, 2026-12-01).

@@ -57,7 +57,7 @@
 | A Survey of Large-Scale Out-of-Core Graph Processing (CSUR 2026) | 10.1145/3838595 | seed | read in full, checkpoint 3 (owner download; card `xu-2026-survey`); used for the saturation check |
 | KedaGraph (J. Supercomputing 2026) | 10.1007/s11227-026-08638-8 | seed | read in full, checkpoint 3 (owner download; card `liao-2026-kedagraph`); handoff numbers verified |
 | Seraph (FAST'24) | USENIX | seed | read in full, checkpoint 3 (card `yang-2024-seraph`) |
-| Seraph TOS 2025 | 10.1145/3701037 | web search for Seraph | missing (card `yang-2025-seraph`) |
+| Seraph TOS 2025 | 10.1145/3701037 | web search for Seraph | read in full 2026-12-01 (owner download; card `yang-2025-seraph`) |
 | Grafu (ASPLOS'24) | 10.1145/3620665.3640409 | seed | read in full, checkpoint 3 (owner download; card `yang-2024-grafu`) |
 | ACGraph (PACMMOD 2025) | 10.1145/3769755, arXiv 2511.07886 | seed | read in full, checkpoint 3 (card `chen-2025-acgraph`) |
 | LUMOS (ATC'19) | USENIX | seed | read in full, checkpoint 3 (card `vora-2019-lumos`) |
@@ -83,7 +83,7 @@
 | GraFBoost (ISCA'18) | to resolve | earlier review | pending: fully external, #114 |
 | Elyasi et al. (FAST'19) | USENIX | earlier review | pending: fully external, #114 |
 | MOSAIC-flash / mosaicflash (FAST'19) | USENIX | earlier review (local text) | pending |
-| Oasis (FAST'25) | USENIX | earlier review | rejected: approximate all-distance sketches, out of scope for our exact kernels |
+| Oasis (FAST'25) | USENIX | earlier review | rejected as a kernel (approximate ADS); TOS 2026 version read in full 2026-12-01 for m3-09 (card `yang-2026-oasis`) |
 | DMG (arXiv 2607.20881) | arXiv | earlier review | rejected: RDMA disaggregated memory, not one machine |
 | Robust External Hash Aggregation (ICDE'24) | 10.1109/ICDE60146.2024.00288 | seed | accepted (card `kuiper-2024-aggregation`, full read) |
 | Saving Private Hash Join (PVLDB 18(8)) | 10.14778/3742728.3742762 | seed | accepted (card `kuiper-2025-hashjoin`) |
@@ -221,3 +221,10 @@ relevant works, no new decision-relevant technique, anti-echo-chamber checks pas
   PROTOCOL sense (50+ full reads): the coordinator set 15–25 for this round. The frontier
   rows above ("frontier, not read") are what a later round would read first: PrefEdge (if
   P2 shows overlap matters), Sage and the Optane study (r8), Wonderland (m7-03).
+
+## Late papers (owner downloads, 2026-12-01)
+
+| Title | Id | Found via | Decision |
+|---|---|---|---|
+| Buffer management in relational database systems (Sacco, Schkolnick, TODS 1986) | 10.1145/7239.7336 | r11 missing.md (owner download) | accepted, read in full (card `sacco-1986-buffer`); supports r11 T4, no new rule |
+| Enabling cost-effective and efficient all-distance sketching in out-of-core approximate graph system (Oasis, TOS 2026) | 10.1145/3813113 | owner download | accepted, read in full (card `yang-2026-oasis`); notes for m3-09 only |

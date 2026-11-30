@@ -650,6 +650,20 @@ read in full) or *partial* (at least one source read in part; named).
 | T13 | The handoff's KedaGraph numbers (107.74 s, 352.83 s) are correct as quoted, but the comparison mixes a compressed graph that nearly fits the limit with an uncompressed one; it says nothing about out-of-core technique and is not comparable with ours | § 9; KedaGraph Table 3 (full) | full | REPORT | record |
 | T14 | Plan-time budget sizing is established practice in graph systems (TurboGraph++ computes the minimum partition count from the budget before each query and gives the rest to adjacency windows; NXgraph picks its strategy and resident intervals from the budget), and the out-of-core survey has no section on budget use or arbitration: the evidence for smooth budget use comes from databases | § 3; TurboGraph++, NXgraph, survey (full) | full | #45, r11 | supports T5/T6 design |
 
+**Late papers (owner downloads, read in full 2026-12-01).** No takeaway above changes.
+- Seraph TOS (`yang-2025-seraph`) repeats the FAST'24 comparisons. New: the hybrid format costs
+  about 1.3× a plain grid build (Table 1); the row-or-grid choice per chunk is a build-time
+  worst-case I/O comparison (§3.3.2), the quantity r8's E3 counts with combining; traversal
+  kernels stop scaling at 16 threads on 6 GB/s NVMe, PageRank at 32 (§4.2). r8's m9-07
+  verdict stands; T12's use of Seraph's LUMOS test is unchanged (same runs).
+- Sacco–Schkolnick TODS 1986 (`sacco-1986-buffer`) supports T5 and r11 T4: under LRU a cyclic
+  scan's fault curve is a step, so a grant between steps buys nothing, and plan costs cross as
+  the grant changes.
+- Oasis TOS (`yang-2026-oasis`) is not an exact-kernel source. It gives m3-09 two notes: the
+  primary size of ADS (k = 32: 14.1 GB, 27× soc-LiveJournal, Table 1) and the price of
+  partitioned rounds (13× less memory for 1.8× the time, Fig. 20), with "read only what
+  changed last round" (active data separation, 3.3–4.2×).
+
 ## 13. Answers to QUESTIONS.md, where this area applies
 
 - **Avoid useless work:** § 6, ranked. The cheapest new one is H5 (a pass that recomputes a

@@ -6,15 +6,15 @@ year: 2018
 venue: IISWC 2018 (pp. 203–214)
 doi: 10.1109/IISWC.2018.8573478
 record: openalex:W2904687209; crossref:10.1109/IISWC.2018.8573478
-fulltext: https://course.ece.cmu.edu/~ece742/S23/paper_pdfs/When_is_Graph_Reordering_an_Optimization_Studying_the_Effect_of_Lightweight_Graph_Reordering_Across_Applications_and_Input_Graphs.pdf (CMU course page; an IEEE Xplore copy with the "CMU Libraries" licence stamp, so its redistribution status is the course's responsibility)
-local: /home/tux/graphlab/papers/r5-storage/2018-balaji-reordering.pdf sha256:4304c715b4bdb4542c0563bfe628e4c3f492e6b59871d3580a5c6019b07477ce (slides, read earlier: /home/tux/graphlab/papers/storage/2018-balaji-reordering-slides.pdf)
+fulltext: owner download (IEEE Xplore, Sapienza licence), 2026-11-30; replaces the CMU course-page copy, which is no longer at its recorded path
+local: /home/tux/graphlab/papers/r5-storage/2018-balaji-reordering.pdf sha256:58425b7e443804f3df392d0bd08bf5b7b1c0c3eed9b1218a802a48ad26943b9c (slides: /home/tux/graphlab/papers/storage/2018-balaji-reordering-slides.pdf)
 code: https://github.com/CMUAbstract/Graph-Reordering-IISWC18 (not cloned)
-read: partial
-read_parts: [§I–V text, Table I, Tables II–V, Algorithm 2, Figs. 4, 6, 7 captions and text (bar heights not readable as text)]
-retrieved: 2026-11-30
+read: full
+read_parts: [§I–VII, Algorithm 2, Tables I–V, Figs. 4–8 captions and text (bar heights not readable as text)]
+retrieved: 2026-12-01 (full read of the owner copy)
 area: r5-storage
 cites: []
-cited_by: [barik-2020-vertexreordering, chen-2022-corder, chen-2026-rebo, li-2025-amortized, mehrotra-2024-graphbenchsok, zhang-2025-frontorder]
+cited_by: [zhang-2025-hisorder, barik-2020-vertexreordering, chen-2022-corder, chen-2026-rebo, li-2025-amortized, mehrotra-2024-graphbenchsok, zhang-2025-frontorder]
 ---
 **Problem and contract.** When does a lightweight order (Hub Sorting = frequency-based
 clustering, Hub Clustering, Rabbit) give an end-to-end gain, reordering time included?
@@ -42,6 +42,11 @@ bipartite graphs whose input order keeps the two sides apart (Finding 3, Fig. 5)
 change the iteration count of Components and MIS: 0.56×–2.27× iterations (Table IV).
 Packing Factor costs ≤ 0.1% of one baseline run (§V-C footnote 4). Triangles excluded (GAP
 already sorts by degree).
+
+**Full read (2026-12-01).** §V–VII add no number beyond the earlier read: Packing Factor's
+high-PF graphs also get fewer LLC and DTLB misses (Fig. 8, 28 threads); Takeaway 4 says push-only
+kernels (PageRank-Delta, Bellman–Ford) lose to false sharing, not to reorder cost (Table V).
+No takeaway changes.
 
 **Limits.** Hub Sorting reorder times are only in bar charts (Fig. 4); no number to quote.
 Same-machine Gorder is single-threaded, so its break-even is pessimistic. 2018 hardware,
