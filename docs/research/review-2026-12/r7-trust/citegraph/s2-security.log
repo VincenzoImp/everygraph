@@ -1,0 +1,17 @@
+seed: 2019 A better zip bomb
+seed: 2020 Is Rust Used Safely by Software Developers?
+seed: 2020 Understanding memory and thread safety practices and issues in real-world Rust programs
+seed: 2021 Rudra: Finding Memory Safety Bugs in Rust at the Ecosystem Scale
+seed: 2020 Memory-Safety Challenge Considered Solved? An In-Depth Study with All Rust CVEs
+seed: 2022 SoK: Taxonomy of Attacks on Open-Source Software Supply Chains
+seed: 2020 Backstabber’s Knife Collection: A Review of Open Source Software Supply Chain Attacks
+seed: 2021 Reproducible Builds: Increasing the Integrity of Software Supply Chains
+seed: 2022 Sigstore: Software Signing for Everybody
+seed: 2021 RULF: Rust Library Fuzzing via API Dependency Graph Traversal
+seed: 2013 Security Applications of Formal Language Theory
+seed: 2025 Tree Borrows
+failed: https://api.semanticscholar.org/graph/v1/paper/search/match?query=Kani%20Rust%20verifier%20model%20checking&fields=paperId,title,year,venue,externalIds,citationCount,openAccessPdf
+unresolved seed: Kani Rust verifier model checking
+seed: 2020 A marriage of pointer- and epoch-based reclamation
+seed: 2026 Miri: Practical Undefined Behavior Detection for Rust
+1416 candidates
