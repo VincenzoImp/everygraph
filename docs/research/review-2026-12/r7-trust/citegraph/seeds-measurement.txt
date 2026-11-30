@@ -1,0 +1,22 @@
+# measurement
+10.1145/2807591.2807644
+Rigorous benchmarking in reasonable time
+10.1007/s10664-019-09681-1
+10.1145/3030207.3030229
+Taming Performance Variability
+Avoiding the Ordering Trap in Systems Performance Measurement
+10.1145/1508244.1508275
+10.1145/2451116.2451141
+10.1145/1297027.1297033
+arXiv:1801.02381
+10.1145/3209950.3209955
+Scalability! But at what COST?
+arXiv:2404.00766
+10.1145/3725345
+arXiv:1508.03619
+10.14778/3007263.3007270
+10.1007/s101070100263
+10.1145/5666.5673
+arXiv:2108.00808
+RAPL in Action: Experiences in Using RAPL for Power Measurements
+Methodological Principles for Reproducible Performance Evaluation in Cloud Computing

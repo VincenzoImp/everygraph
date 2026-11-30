@@ -94,6 +94,9 @@ ids 14.4 GB ≈ 36 GB (arithmetic).
 - Fig. 6: dual-mode communication gives 2–3× on PageRank and CC over source-centric only.
 - §6.2.2: PageRank scales to 11.6× at 36 threads and "nearly saturates the bandwidth with
   about 20 threads".
+- Third-party number (zhi-2024-corograph, Table 5): GPOP PageRank on Friendster with
+  3,612 M edges (the SNAP edges, 125 M sparse ids) took 8.61 s at 16 threads and 7.66 s
+  at 32 on a 2-socket Xeon Gold 6230R; the iteration count is inferred as 10, not stated.
 - Not compared: GAP, GBBS, GraphIt, propagation blocking, PCPM. Preprocessing (PNG and
   bin construction) is outside the timer (pr.cpp:104–113 times only the iterations).
 - Graph variant: friend in GPOP is not SNAP com-Friendster; it has 2.57 B directed edges
