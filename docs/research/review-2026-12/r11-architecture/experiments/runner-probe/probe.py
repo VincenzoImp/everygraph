@@ -5,7 +5,7 @@ bandwidth, then PageRank and WCC on two graphs at two budgets each, with the pla
     python -I probe.py WORKDIR ROUNDS WEB-GOOGLE.txt.gz ROADNET-CA.txt.gz
 
 Linux, macOS and Windows. Direct reads: O_DIRECT (Linux), F_NOCACHE (macOS),
-FILE_FLAG_NO_BUFFERING (Windows). The cold buffered read drops the file from the page
+FILE_FLAG_NO_BUFFERING (Windows). A cold read drops the file from the page
 cache first: posix_fadvise (Linux), `sudo purge` (macOS); on Windows the file is written
 through an unbuffered handle, so the first buffered read is cold and later ones may not be.
 """
@@ -81,6 +81,7 @@ if WIN:
                              ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
     k32.WriteFile.argtypes = k32.ReadFile.argtypes
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.c_void_p, wintypes.DWORD]
     GENERIC_READ, GENERIC_WRITE = 0x80000000, 0x40000000
     NO_BUFFERING, WRITE_THROUGH, SEQUENTIAL = 0x20000000, 0x80000000, 0x08000000
     INVALID = wintypes.HANDLE(-1).value
@@ -140,42 +141,56 @@ def evict(path):
     return 'none'
 
 
-def read_file(path, direct):
+def read_range(path, direct, start, length):
+    """Reads `length` bytes from `start` in CHUNK reads; returns the bytes read."""
     buf = aligned_buffer()
-    began = time.perf_counter()
     if WIN:
         h = win_open(path, False, (NO_BUFFERING if direct else 0) | SEQUENTIAL)
         try:
-            done = win_loop(h, buf, FILE_BYTES, False)
+            if not k32.SetFilePointerEx(h, ctypes.c_longlong(start), None, 0):
+                raise OSError(ctypes.get_last_error(), 'SetFilePointerEx')
+            return win_loop(h, buf, length, False)
         finally:
             k32.CloseHandle(h)
-    else:
-        flags = os.O_RDONLY | (os.O_DIRECT if direct and LINUX else 0)
-        fd = os.open(path, flags)
-        try:
-            if direct and MAC:
-                import fcntl
-                fcntl.fcntl(fd, 48, 1)  # F_NOCACHE
-            done = 0
-            while True:
-                n = os.readv(fd, [buf])
-                if n == 0:
-                    break
-                done += n
-        finally:
-            os.close(fd)
-    seconds = time.perf_counter() - began
-    return done, seconds
+    flags = os.O_RDONLY | (os.O_DIRECT if direct and LINUX else 0)
+    fd = os.open(path, flags)
+    try:
+        if direct and MAC:
+            import fcntl
+            fcntl.fcntl(fd, 48, 1)  # F_NOCACHE
+        os.lseek(fd, start, os.SEEK_SET)
+        done = 0
+        while done < length:
+            n = os.readv(fd, [buf])
+            if n == 0:
+                break
+            done += n
+        return done
+    finally:
+        os.close(fd)
+
+
+def read_file(path, direct, threads=1):
+    """Reads the whole file, split into `threads` equal ranges read at once."""
+    import concurrent.futures as cf
+    part = FILE_BYTES // threads
+    began = time.perf_counter()
+    with cf.ThreadPoolExecutor(threads) as pool:
+        done = sum(pool.map(lambda i: read_range(path, direct, i * part, part), range(threads)))
+    return done, time.perf_counter() - began
 
 
 def drive(work, rounds):
     path = os.path.join(work, 'probe.bin')
     write_test_file(path)
     for r in range(rounds):
-        for mode in ('buffered_cold', 'buffered_warm', 'direct'):
-            how = evict(path) if mode == 'buffered_cold' else None
+        # direct_after_warm follows a buffered read, so the file's pages may be cached;
+        # direct_cold and direct_cold_4t are read right after an eviction.
+        for mode in ('buffered_cold', 'buffered_warm', 'direct_after_warm', 'direct_cold', 'direct_cold_4t',
+                     'buffered_cold_4t'):
+            how = evict(path) if 'cold' in mode else None
             try:
-                done, s = read_file(path, mode == 'direct')
+                done, s = read_file(path, mode.startswith('direct'), 4 if mode.endswith('_4t') else 1)
                 emit('drive', round=r, mode=mode, evict=how, bytes=done, seconds=s, gb_per_s=done / s / 1e9)
             except OSError as e:
                 emit('drive', round=r, mode=mode, error=repr(e))
