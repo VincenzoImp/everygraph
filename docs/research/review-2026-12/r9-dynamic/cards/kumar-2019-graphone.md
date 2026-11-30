@@ -8,7 +8,7 @@ doi: 10.1145/3364180 (TOS version)
 record: crossref:10.1145/3364180
 fulltext: https://www.usenix.org/system/files/fast19-kumar.pdf
 local: /home/tux/graphlab/papers/dynamic/2019-kumar-graphone.pdf sha256:42785384c510181d9a9bbf75bc72cffcc114fc161195fb554be6584b6600c350
-code: https://github.com/the-data-lab/GraphOne (not cloned)
+code: https://github.com/the-data-lab/GraphOne [GPL-3.0, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, §3 hybrid store, §4, §5.1 phases incl. 5.1.3 durability and 5.1.4 compaction, deletion paragraphs]
 retrieved: 2026-11-30

@@ -9,8 +9,8 @@ arxiv: 1404.4887
 fulltext: https://arxiv.org/abs/1404.4887
 local: /home/tux/graphlab/papers/communities/2014-akhremtsev-semiexternal.pdf sha256:78f447d02bbde344e944730331fc8884c05ef6e13fedfbc56eb8d281cdf58bf9
 code: none read
-read: partial
-read_parts: [abstract, §2 computational models, §4.1 semi-external and external LP, §4.2 colouring-based clustering, Fig. 1]
+read: full
+read_parts: [whole body: §1–§7, Appendices A–C, Tables 1–3, Figs. 1–5]
 retrieved: 2026-11-30
 record: openalex W293820751
 cites: []
@@ -50,3 +50,18 @@ across thread counts is not discussed.
 **Citation leads.** KaHIP external-memory follow-ups; Akhremtsev's thesis (2019); buffered streaming partitioners (HeiStream, BuffCut); time-forward processing.
 
 **Decision proposed.** experiment (as the I/O shape of option A), not as an algorithm.
+
+**Full read (round 2, 2026-11-30).** Whole body and appendices read. The parallel semi-external LP (§4.1) splits each 1 MB
+disk block into equal ranges, threads compute moves for their range, and the moves are
+**stored and then applied sequentially at the end of the block** (to keep cluster sizes
+exact). So decisions inside a block are synchronous against the state at the block's
+start, and blocks follow one another in storage order: a Jacobi-inside, Gauss–Seidel-
+across schedule. It is option A of the synthesis with sub-rounds = consecutive blocks in
+storage order. It is not deterministic as written (thread ranges and sequential approval
+depend on thread count) but becomes so with a fixed block and a fixed approval order
+[I]. External LP uses time-forward processing (Sort(|E|) per round); the colouring-based
+bucket algorithm is slower (20-byte tuples). Results: one run each; semi-external
+partitioning cuts about 1% more edges than KaHIP on average, worst 9%; 16 threads
+approach the I/O bound on uk-2007. Modularity in semi-external memory is named as future
+work, not done. TeraPart (salwasser-2024-terapart Table IV) later measured this
+algorithm as about 10× slower than in-RAM compressed TeraPart on equivalent hardware.

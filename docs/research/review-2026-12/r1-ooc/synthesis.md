@@ -1,15 +1,22 @@
-# r1-ooc: synthesis (checkpoint 1)
+# r1-ooc: synthesis (checkpoint 2)
 
-Area: out of core, memory, I/O, adaptive execution. Review of 2026-12. Written on
-2026-11-30 from the state of `main` at 2c861d69.
+Area: out of core, memory, I/O, adaptive execution. Review of 2026-12. Checkpoint 1 was
+written on 2026-11-30 from `main` at 2c861d69. Checkpoint 2 adds the exploratory
+experiments P1 and P3 ([experiments/p1-p3.md](experiments/p1-p3.md), `main` at
+f95d5749), the triage of the citation graph, and full reads (§ 11 lists them).
 
-This is the first checkpoint, not the final synthesis. What it covers and what it does
-not is in § 11. Nothing here is a decision (PROTOCOL.md, "Not a decision document").
+This is not the final synthesis. What it covers and what it does not is in § 11. Nothing
+here is a decision (PROTOCOL.md, "Not a decision document").
 
 **Labels.** *Measured* means a number read from a result file of this repository, named
-beside it. *Arithmetic* means a number I derived from measured numbers. *Paper* means a
-number from a paper, on the paper's machine. *Hypothesis* means a cause not yet tested. No
-benchmark, build or profile ran for this checkpoint.
+beside it. *Exploratory* means a ratio or a count from P1/P3 (CLAUDE.md § 3: interleaved
+rounds on a machine with background readers; no absolute time is a result). *Arithmetic*
+means a number I derived from measured numbers. *Paper* means a number from a paper, on
+the paper's machine. *Hypothesis* means a cause not yet tested.
+
+**Read depth of each takeaway.** § 12 marks each takeaway *full* (every source it rests on
+was read in full, or it rests on our own measurement) or *partial* (it rests on at least
+one partial read, named there).
 
 ---
 
@@ -105,16 +112,21 @@ slower there too, though that is a loaded-machine observation, not a measurement
 | H4 | One extra pass of bytes at 2 GiB from read-ahead thrash | 11.96 parts read against 11 needed | direct reads give 11.0–11.2 parts | direct still reads ≈ 12 parts (then a twelfth pass exists in the code) |
 | H5 | The strength pass: 1 of 11 passes exists only to count loops | `degrees.rs` `count`, `Loop::Twice` | a strength from degrees (when the file records no kept loops) removes 9% of the bytes and about 1/11 of the stream's I/O cost | the pass is needed for another reason |
 
+**Status after P1 and P3 (exploratory, § 1.6):** H1 confirmed; H2 consistent, not
+tested; H3 falsified as a cost of the stream path; H4 falsified (the twelfth pass was in
+the code, removed by PR #339); H5 not tested.
+
 H1 and H2 are the main ones. They are also exactly what FlashGraph (SAFS, own cache,
 asynchronous I/O), Graphene (direct I/O plus kernel AIO "to avoid the OS-level page cache…
 double copy") and Blaze (direct I/O, one I/O thread per drive) were built to avoid; see
 the cards `zheng-2015-flashgraph`, `liu-2017-graphene`, `kim-2022-blaze`. FlashGraph also
 found its semi-external applications "saturate CPU before saturating I/O" and reached "up
-to 80%" of its in-memory version (FAST'15 § 5.1; their 32-core machine, SSD array), which
-is a ratio of 1.25×: our 1.35× goal is in line with the best published semi-external
-engine, and 1.08× would beat it.
+to 80%" of its in-memory version in its best applications and more than 40% in the worst
+(FAST'15 § 5.1; their 32-core machine, 15-SSD array, full read). Its PageRank is a
+converging delta-push, not our fixed dense iterations, so this calibrates our 1.35× goal
+(0.74) but is not a comparison with P1's 1.08×.
 
-### 1.4 The profiling to run (proposed, not run; needs the coordinator's approval)
+### 1.4 The profiling proposed (P1 and P3 ran: § 1.6; P2, P4, P5, P6 did not)
 
 All runs under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`, Friendster,
 the store already under `bench/work/stores/friendster`, `edge_map_bench`, PageRank f32, 10
@@ -132,7 +144,7 @@ iterations. Each run takes 35–55 s of 16 cores (in the result file).
 Total about 45–60 minutes of a quiet machine, run one at a time. P1 alone answers most of
 the question; P2 and P4 decide whether a read-ahead is worth building.
 
-### 1.5 What follows if H1 and H2 hold
+### 1.5 What follows if H1 and H2 hold (H1 now holds; H2 is still open)
 
 - **A planner rule:** the streamed regime reads the data part with direct I/O when the data
   part does not fit beside the state (today no product caller of `FileSource::open_direct`
@@ -148,6 +160,58 @@ the question; P2 and P4 decide whether a read-ahead is worth building.
   68.7 GB instead of 113.5 GB). § 2 gives the explicit replacement.
 - **The strength pass** (H5) should take its loop count from the file, or the format
   should record that a graph has no kept loops.
+
+### 1.6 What P1 and P3 found (exploratory)
+
+Source: [experiments/p1-p3.md](experiments/p1-p3.md), raw files in `experiments/p1-p3/`.
+`main` at f95d5749 (after PR #339), Friendster, PageRank f32, 10 iterations, 16 threads,
+compressed store, in-process kernel time, 3 interleaved rounds of 6 cases, the result
+hash equal to the official run's in all 18 runs. Ratios are kernel time ÷ the in-RAM
+kernel time of the same round, median [min, max].
+
+| Case | Ratio | System s | Parts read | Direct reclaim (pages) |
+|---|---|---|---|---|
+| buffered, 2 GiB | 1.403 [1.392, 1.444] | 152.9 | 10.98 | 27.6 M |
+| direct, 2 GiB | **1.081** [1.080, 1.110] | 8.0 | 11.005 | 0 |
+| direct, 4 GiB | 1.087 | 7.8 | 11.005 | 0 |
+| direct, 8 GiB | 1.090 | 7.8 | 11.005 | 0 |
+| buffered, 20 GiB, every read a cache hit (P3) | 1.147 [1.144, 1.149] | 35.3 | 0 | 0 |
+
+What changes in this synthesis:
+
+1. **Direct reads alone reach the lab's 1.08×** at 2 GiB on the product's compressed
+   stream with 16 threads. So the lab's number (§ 1.2) did not need raw `u32`, 32
+   threads or a loaded machine: the read mode was the difference. This meets #46's
+   ≤ 1.35× target in an exploratory A/B; an official run is still needed before it is
+   written as a result.
+2. **The whole gap between 1.40× and 1.08× comes from buffered reads**, about 2/3 as
+   system time and 1/3 as extra user time that buffered reads cause. With direct reads
+   the user time equals in RAM's (570.7 s against 568.9 s), so windows, batches,
+   `batch_end` and decode cost no measurable user time. H3, as a cost of the stream
+   path, is falsified. The mechanism of the user time that buffered reads add is not
+   measured (hypothesis: cache pollution by the copy, or Rayon workers spinning while
+   others are in the kernel; P4 would tell).
+3. **Even a fully cached buffered stream is slower than a direct stream from the drive**
+   (1.147 against 1.081 in every round). The copy from the page cache costs about 0.24
+   core-s per GB; under the 2 GiB limit, insertion, reclaim and refault cost about 1.0
+   core-s per GB more (arithmetic, by difference). So "let the page cache hold the
+   resident part" is not free even when it hits; this strengthens T5.
+4. **With direct reads the limit does not matter between 2 and 8 GiB** (within 1%), and
+   the memory peak is 1.58–1.70 GiB whatever the limit. The extra budget is unused, as
+   § 2.3 predicted for this kernel on this drive (f* = 0).
+5. **The remaining 8% is idle-core time** (about 49 core-s, against a gap of about 3 s of
+   16 cores, arithmetic). Overlap of reads and compute (H2), or a resident fraction, can
+   give at most this 8% for this kernel on this graph and drive.
+6. **The pass count is 11, not 12, on current code.** The twelfth pass of the official
+   run was `loops()` in `pagerank`, removed by PR #339. The official 1.471 and the
+   1.403 here are not the same code. H5 (the strength pass) is still there: 11.005
+   parts with 10 iterations.
+7. `rss_peak_bytes` is 1.68–1.69 GB in the streamed runs; #46 asks for ≤ 1.6 GB, which
+   the official run (1.698 GB) did not meet either.
+
+Not done: P2 (threads above cores, the test of H2), P4 (user-space profile), P5 (kernel
+profile), P6 (window size), buffered runs at 4 and 8 GiB on the new code, and an
+official run.
 
 ---
 
@@ -182,8 +246,8 @@ engine use what it is given, when it helps, without being forced to use all of i
 |---|---|---|---|---|
 | DuckDB buffer pool | persistent pages and temporary buffers in one pool, under one `memory_limit` | persistent pages "kept in memory as much as possible"; evicted first because they need no write; temporary buffers spill only when the pool is full | Kuiper'24: aggregation "gracefully degrades" past the limit, where HyPer's switch to an external algorithm makes a "significant performance cliff" (ICDE'24, evaluation, Fig. 5 and Tables II–III) | `duckdb-2026`, `kuiper-2024-aggregation` |
 | DuckDB `TemporaryMemoryManager` | each memory-hungry operator registers a state with its remaining size and a minimum reservation | a cost function over all active states (geometric mean of reservation ÷ size, plus a materialization penalty), solved greedily in 5n steps; at most 90% of the limit; each state keeps room for 8–32 minimum reservations of others | the reservation is updated at the operator's sync points, so memory moves to where it lowers cost | `duckdb-2026` (`src/storage/temporary_memory_manager.cpp`) |
-| GraphMP | "compressed edge cache": as many edge shards as fit, kept, never evicted | picks the compression of the cache by `S ÷ γ ≤ C` (graph size, ratio, cache size); if nothing fits, the densest mode and "caches as many shards as possible" | EU-2015 PageRank, 10 iterations: 48,650 s with the page cache only, 42,075 / 34,077 / 9,678 / 5,868 s with caches holding more (their HDD RAID machine; arXiv 1810.04334, evaluation, Fig. 8) | `sun-2019-graphmp` |
-| FlashGraph | SAFS, a user-space page cache, beside the vertex state | a fixed cache size given by the user | 1 GB cache: every application ≥ 65% of its speed with 32 GB; WCC and BC about 90%; PageRank the most sensitive (FAST'15 § 5.6, Fig. 14) | `zheng-2015-flashgraph` |
+| GraphMP | "compressed edge cache": as many edge shards as fit, admitted first come, never evicted | picks the compression of the cache by `S ÷ γ ≤ C` (graph size, ratio, cache size); if nothing fits, the densest mode and "caches as many shards as possible" | EU-2015 PageRank, 10 iterations: 48,650 s with the page cache only, 42,075 / 34,077 / 9,678 / 5,868 s with caches holding about 20%, more, 84.3% and 100% (HDD RAID at 310 MB/s; § 4.2, Fig. 8). Time follows (1 − f): 0.86 at f ≈ 0.2, 0.20 at f = 0.843 (arithmetic). The only published time-against-residency curve found so far, and it is I/O-bound (full read) | `sun-2019-graphmp` |
+| FlashGraph | SAFS, a user-space page cache, beside the vertex state | a fixed cache size given by the user | 1 GB cache: every application ≥ 65% of its speed with 32 GB; WCC and BC about 90%; PageRank the most sensitive (FAST'15 § 5.6, Fig. 14; full read) | `zheng-2015-flashgraph` |
 | GridGraph | only stream buffers; "other free memory can be used by page cache to hold edge data" | the kernel | "when the volume of active edges … is smaller than memory capacity, the page cache could buffer almost all of the edges" (ATC'15 § 3 and § 4.2) | `zhu-2015-gridgraph` |
 | Basc (ATC'19) and IOE-Order (FAST'22) | a static cache of edge lists chosen before the run, taken from the page cache's share | Basc: vertex pre-selection (GVS) minimizing weighted I/O; IOE-Order: degree bins, "load the first bins" | Basc § 2.3: a 6× larger page cache raised hit ratios by only 5–10% for BFS-like kernels (Twitter, FlashGraph); with the total fixed, giving more of it to the static cache "consistently improves" performance (Fig. 7). IOE-Order: BFS 17–22% faster than Norder+GVS (SATA SSD, earlier review) | `lee-2019-basc`, `yang-2022-ioeorder` |
 | CAVE | a concurrent block cache | fixed share of the dataset (3% in most runs) | the blocked layout, which reads each block once per iteration, "remains unaffected by the cache size" on Friendster; the non-blocked one gains up to 5.1× over GridGraph at large caches (SIGMOD'24 § 6, Fig. 7(A)) | `papon-2024-cave` |
@@ -236,9 +300,13 @@ RAM for the whole kernel, `wcc-ram`) f* ≥ 1 − 0.48 × 7.07 ÷ 10.32 = 0.67 e
 planner can compute it.
 
 **What is not known.** C for each kernel and tier on each machine (the planner's
-constants are exploratory, #240), whether k is near 0 with direct reads (P1 above), and
-whether pinned residency costs anything in the decode path (a hit is a decode from the
-heap, the in-RAM path).
+constants are exploratory, #240), and whether pinned residency costs anything in the
+decode path (a hit is a decode from the heap, the in-RAM path). P1 settles k for direct
+reads on this machine: about 0.07 core-s of system time per GB and no extra user time
+(§ 1.6), so k ≈ 0. It also shows that the overlap term is not yet free: the 8% of idle
+cores is the `max(C, …)` assumption not holding without read-ahead (H2). And P3 gives k
+for a page-cache hit: about 0.24 core-s per GB of system time plus extra user time, so a
+resident part held by the page cache is not equivalent to one held in the heap.
 
 ### 2.4 How the residency could be built (a sketch for r11-architecture)
 
@@ -260,7 +328,9 @@ heap, the in-RAM path).
 - **E-R1 (no code):** the cgroup at 12 GiB with buffered streaming (page cache as the
   resident set) against `--direct 1` at 2 GiB, Friendster PageRank and WCC. If direct at
   2 GiB matches buffered at 12 GiB for PageRank, the model's f* = 0 holds for that kernel.
-  About 6 minutes.
+  About 6 minutes. P1 and P3 already answer the PageRank half: direct at 2 GiB (1.081×)
+  beats buffered even with every read a hit (1.147×), so buffered at 12 GiB cannot win.
+  Only the WCC half is still open.
 - **E-R2 (lab code, about 100 lines in the bench):** a resident prefix of size f·S read
   once into the heap, the rest direct, for f in {0, 0.25, 0.5, 0.75}; WCC and PageRank.
   The curve of time against f checks the model of § 2.3. About 20 minutes of runs.
@@ -299,16 +369,23 @@ mix. So most of the arbitration can be done by the planner, ahead of time, which
    fraction (§ 2.3), windows (fixed by threads), cache (a miss curve, or a fixed size from
    #178's measurements), buckets (spill bytes fall as their memory grows). Split the budget
    by the cost model; record the split in the plan document.
-2. **Order of eviction when a phase needs memory back:** read-ahead windows first, then
-   cache frames and resident records (clean, re-readable from `.eg`), then spill buckets
-   (dirty, must be written). This is DuckDB's order: persistent pages go before temporary
-   buffers.
+2. **Order of eviction when a phase needs memory back:** read-ahead windows first; then,
+   between cache frames and resident records (clean, re-readable from `.eg`) and spill
+   buckets (dirty, must be written), the order the cost model gives for the phase.
+   **Corrected by a full read:** checkpoint 1 said "clean before dirty, DuckDB's order".
+   Kuiper'24 § VII measured the opposite result depending on the load: evicting persistent
+   (clean) pages first was fastest with one query (66.8 s against 69.8 and 72.1 s) and
+   slowest with four (293.5 s against 216.4 s mixed and 135.9 s temporary first),
+   because the evicted clean pages were read again and the run thrashed. DuckDB 0.9.2
+   used one mixed LRU queue; the priority queues in today's code (`duckdb-2026`) are a
+   later choice whose evaluation we have not read. So no fixed order is safe: re-read
+   bytes against written bytes is a per-phase cost, which our planner can compute.
 3. **Between phases**, the reservation of the phase that ends returns to the pool, and the
    next phase takes its planned share. This is DuckDB's sync point, at a coarser grain.
 
 **Smallest experiment:** out-of-core Leiden, level 0 then aggregation, at 8 GiB: a static
 split (today) against moving the block cache's frames to the aggregation buckets when
-level 0 ends. Count spill bytes and time. It needs #60's production code; until then the
+level 0 ends. Count spill bytes, re-read bytes and time; run both eviction orders. It needs #60's production code; until then the
 lab (`lab/m1-02-ooc-leiden`) can do it by hand.
 
 ---
@@ -337,6 +414,13 @@ the limit), and PSI, the kernel's "lost work due to resource shortage" metric th
 TMO uses to decide how much memory to offload (Weiner et al., ASPLOS'22, § 3.2; read in
 part here, in full by the earlier review). PSI is Linux only; the refault count is the
 portable fallback through `/proc/self/io` read bytes.
+
+**Evidence for the mapped case.** Crotty et al. (CIDR'22, full read) measured `mmap` at
+2–20× below `O_DIRECT` once the page cache must evict (single-threaded `kswapd`, TLB
+shootdowns, page-table contention; 64 cores, fast NVMe, read-only). Their advice is to
+use `mmap` only when the working set fits. So the mapped regime should stay the "fits in
+what is left" regime, and the switch above (mapped → streamed direct) is the right
+response to refaults, not more mapped memory.
 
 **Limits.** A switch costs one pass or one phase of reads at most. Adaptation must not
 hide a plan that is wrong by much: #296's refusal stays for the case where no regime
@@ -452,6 +536,11 @@ run); smooth use of the budget, with evidence from DuckDB (code), GraphMP, Flash
 GridGraph, Graphene and ACGraph (texts read here, parts named in the cards); DuckDB's
 memory code; the gaps of the earlier review searched again.
 
+**Covered in checkpoint 2:** experiments P1 and P3 (§ 1.6); the citation graph's 400
+candidates, triaged in queue.md; full reads of GraphMP, FlashGraph, Kuiper'24, Crotty'22
+and Didona'22 (the first two and Kuiper'24 were partial before). Full reads in the area
+went from 0 to 5 papers, plus our own experiment.
+
 **Not covered yet (the frontier):**
 - Full texts still missing: Gem, ChunkGraph TOS, the CSUR survey, KedaGraph's tables,
   Seraph TOS, Grafu, RealGraph+ (missing.md).
@@ -462,23 +551,27 @@ memory code; the gaps of the earlier review searched again.
   ScalaCache, AnyBlob, ExtMem, Lightswap, TMO, STXXL (the earlier review read several of
   these; no card here yet); GraphSD, HUS-Graph, LOSC (cost models for the read mode;
   local copies exist under `sota-2026-11-26/papers/ooc/recent/`).
-- The citation graph: seeds are ready (`citegraph/seeds.txt`, 24 works); the run is
-  pending, because OpenAlex's shared daily budget was spent (search-log.md).
+- The citation graph ran (coordinator, 2026-11-30) and is triaged; about 35 accepted
+  candidates are not read yet (queue.md, "Accepted: … to read").
 - The two search passes that PROTOCOL.md needs for coverage, and the 50 full reads of a
   full survey: not reached. The queue lists the frontier.
 
 ## 12. Takeaways
 
-| # | Takeaway | Evidence | Where it goes | Decision proposed |
-|---|---|---|---|---|
-| T1 | The 1.47× is CPU spent on buffered reads under a hard limit (≈ 2/3) and extra user CPU in the stream path (≈ 1/3); the drive is at a third of its rate | result file, § 1.1 | #46, #240 | experiment: P1–P4 |
-| T2 | Direct reads plus one window of overlap are the two levers the lab had and the product lacks | lab files, `extmem.rs`; FlashGraph, Graphene, Blaze | #46 (planner rule), m2-02 (`ReadPool`) | experiment, then adopt |
-| T3 | No product caller opens the streamed data part for direct reads; #46's tick says the planner chooses the mode | grep of `open_direct` | audit (a0), #46 | fix the text or the code |
-| T4 | PageRank makes one pass only to count loops | `degrees.rs`, `count` | #47 or #240 | adopt after a check |
-| T5 | Residency should be explicit, in the ledger, sized by f* = 1 − C·B/S; the page cache does it now outside the ledger and at a CPU cost | § 2; GraphMP, FlashGraph, DuckDB | #45, r11-architecture | experiment E-R1, E-R2 |
-| T6 | Arbitration can be done by the planner, per phase, with DuckDB's eviction order (clean before dirty) | § 3; DuckDB code | #45, #60 | design, then experiment |
-| T7 | Adapt between passes instead of refusing, for anything that changes only bytes | § 4; D14 | #296 | experiment |
-| T8 | The handoff's bandwidth premise (4 GB/s needed) does not hold: the run is CPU-bound | § 1.1 | REPORT | record |
+"Depth" says what each takeaway rests on: *full* (our own measurement, code, or sources
+read in full) or *partial* (at least one source read in part; named).
+
+| # | Takeaway | Evidence | Depth | Where it goes | Decision proposed |
+|---|---|---|---|---|---|
+| T1 | **Corrected by P1/P3.** The semi-external PageRank's gap (1.40× on current code, 1.47× official on older code) comes entirely from buffered reads under a hard limit: about 2/3 system time (reclaim, insertion, refault) and 1/3 user time that buffered reads cause. The stream path itself (windows, batches, decode) costs no measurable user time. The drive is not the limit | result file (§ 1.1); P1/P3 exploratory (§ 1.6) | full (our measurement) | #46, #240 | record; an official run before any public number |
+| T2 | **Direct reads alone reach 1.08×** at 2 GiB (exploratory), meeting #46's ≤ 1.35×. Overlap of reads and compute can give at most the remaining 8% for this kernel and drive (H2 untested: P2) | P1 (§ 1.6) | full (our measurement); FlashGraph and Graphene as context (FlashGraph full, Graphene partial) | #46 (planner rule: direct for the streamed regime) | adopt direct reads; experiment P2 before building read-ahead |
+| T3 | No product caller opens the streamed data part for direct reads; #46's tick says the planner chooses the mode. P1 shows the cost: 1.40× against 1.08× | grep of `open_direct` at f95d5749; P1 | full (code) | audit (a0), #46 | fix the code (T2), then the text |
+| T4 | PageRank still reads the lists once to build strengths (11.005 parts with 10 iterations); the twelfth pass of the official run (`loops()`) was removed by PR #339 | `degrees.rs`; P1 | full (code and measurement) | #47 or #240 | adopt after a check that the strength pass is only for loops |
+| T5 | Residency should be explicit, in the ledger, sized by f* = 1 − C·B/S. The page cache gives it outside the ledger at a CPU cost even on hits (P3: 1.147× fully cached against 1.081× direct). On this NVMe, f* = 0 for PageRank (direct runs are flat from 2 to 8 GiB); on slow drives or cheap kernels f* > 0, as GraphMP's HDD curve shows | §§ 2.3, 1.6; GraphMP (full), FlashGraph (full), DuckDB (code) | full | #45, r11-architecture | experiment E-R2 (WCC, and PageRank on a slower device if one exists) |
+| T6 | **Corrected by a full read.** Arbitration can be done by the planner per phase, but the eviction order between clean (re-readable) and dirty (spilled) data must come from the per-phase cost, not a fixed "clean first" rule: Kuiper'24 measured that rule as best with one query and worst with four | § 3; Kuiper'24 § VII (full); DuckDB code | full for the correction; DuckDB's current priority queues are code-read only | #45, #60 | design, then the Leiden split experiment (§ 3) with both orders |
+| T7 | Adapt between passes instead of refusing, for anything that changes only bytes; the mapped regime should switch to streamed direct when it refaults, since `mmap` under eviction is 2–20× below direct reads (Crotty'22) | § 4; D14; Crotty'22 (full) | full for the mapped evidence; TMO (PSI) read in part | #296 | experiment (§ 4) |
+| T8 | The handoff's bandwidth premise (4 GB/s needed) does not hold: the run is CPU-bound, and direct reads at 2.9 GB/s average already give 1.08× | § 1.1, § 1.6 | full (our measurement) | REPORT | record |
+| T9 | The storage API matters only for the random phases (4 KiB requests), not for the large sequential windows: synchronous direct `pread` costs 0.07 core-s per GB in P1. io_uring with kernel submission polling needs spare cores and can collapse without them | P1; Didona'22 (full) | full | #240, block cache `ReadPool` | monitor |
 
 ## 13. Answers to QUESTIONS.md, where this area applies
 

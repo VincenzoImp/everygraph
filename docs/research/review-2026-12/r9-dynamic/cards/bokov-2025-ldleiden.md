@@ -1,7 +1,7 @@
 ---
 id: bokov-2025-ldleiden
-title: "LD-Leiden: local dynamic Leiden with exact aggregate repair"
-authors: see arXiv record 2502.18497 (Bokov et al.)
+title: "LD-Leiden: Local Parallel Community Detection in Large Dynamic Networks"
+authors: Grigoriy Bokov, Aleksandr Konovalov, Anna Uporova, Stanislav Moiseev, Ivan Safonov, Alexander Radionov
 year: 2025
 venue: arXiv preprint (revised 2026)
 arxiv: 2502.18497

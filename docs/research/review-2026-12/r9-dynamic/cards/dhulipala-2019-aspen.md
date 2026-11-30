@@ -9,7 +9,7 @@ arxiv: 1904.08380
 record: crossref:10.1145/3314221.3314598
 fulltext: https://arxiv.org/abs/1904.08380 (full version)
 local: /home/tux/graphlab/papers/dynamic/2019-dhulipala-aspen.pdf sha256:bc0454b9ca55954b587c8dfbf3d9374edea2c11e34f9c1e95ccd49b863774d2b
-code: https://github.com/ldhulipala/aspen (not cloned in this pass)
+code: https://github.com/ldhulipala/aspen [no licence file, checked through the GitHub API] (not cloned in this pass)
 read: partial
 read_parts: [abstract, §1, §3 C-trees definition and properties, §7 setup, Tables 1, 2, 12 text, §7.5 Stinger memory, summary bullets]
 retrieved: 2026-11-30

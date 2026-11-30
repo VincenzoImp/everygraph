@@ -9,10 +9,11 @@ arxiv: 2203.16684
 record: crossref:10.14778/3587136.3587137; arxiv:2203.16684 (v1 read)
 fulltext: https://arxiv.org/pdf/2203.16684
 local: /home/tux/graphlab/papers/r9-dynamic/2023-budiu-dbsp.pdf sha256:ceb677b7e611ea774106554aaa66a1d69dd39e061897f5a6e1cefe4bda2de7ce
-code: https://github.com/feldera/feldera (successor of the DBSP prototype; not cloned)
-read: partial
-read_parts: [abstract, §1 overview, §2 streams over abelian groups, integration and differentiation (Def. 2.14–2.19, Theorem 2.22), §3 incremental queries and chain rule, §4 Z-sets intro]
+code: https://github.com/feldera/feldera [licence not asserted by GitHub, checked through the GitHub API] (successor of the DBSP prototype; not cloned)
+read: full
+read_parts: [all sections §1–§10 of the PVLDB paper; technical-report appendices not read]
 retrieved: 2026-11-30
+full_read: 2026-11-30 (continuation round)
 area: r9-dynamic
 cites: [mcsherry-2013-differential]
 cited_by: []
@@ -58,6 +59,29 @@ covers floating-point aggregates or iterative graph kernels.
 **Citation leads.** Differential Dataflow (McSherry et al., CIDR 2013); Naiad (SOSP
 2013); Feldera; incremental Datalog (DRed, counting algorithm); Graphsurge (DD-based
 views).
+
+**Full read (2026-11-30, continuation round).** The parts not read before (§ 4.2–§ 4.4, § 5 recursion, § 6
+incremental recursive programs and their complexity, § 7 aggregation, grouping,
+antijoin, streaming windows and while loops, § 8 implementation, § 9 related work, § 10)
+were read now; the appendices of the technical report were not. New points:
+(1) *Linearity of SUM assumes exact arithmetic.* SUM is "a linear transformation between
+the group Z[A] and the result group (Z, and R respectively)" (§ 7.2); IEEE floating-point
+addition is not associative, so it is not a group in practice. DBSP's guarantee that an
+incremental SUM equals the recomputed one therefore holds for integers and exact
+decimals, not for floats. This is the precise reason behind ADR 0028 S1 (no appends to
+float pair sums), now stated from the source. (2) *MIN is not incremental under
+deletions*: it is computed "by brute force" with work proportional to the whole
+relation (§ 7.2). So a min-label WCC is cheap to maintain under insertions only;
+retractions (R6) need per-component state or recomputation. (3) *Recursive queries keep
+per-iteration state*: an incremental recursive query does as many fixed-point iterations
+as the batch one in the worst case, and its memory grows with the number of iterations,
+because it caches the changes of every earlier iteration (§ 6.2), the same cost class as
+GraphBolt's per-iteration state. (4) *Time.* DBSP inputs arrive in logical time order;
+unlike Differential Dataflow, past values cannot be updated (§ 9); windows are defined on
+physical timestamps carried in the data and use bounded memory only when the clock θ is
+monotone (§ 7.6.1). Both points support R5: the transaction clock and the event-time
+column are distinct, and out-of-order event times break the bounded-window argument.
+Takeaways stand; the S1 argument is sharpened.
 
 **Decision proposed.** adopt as the conceptual model for appends and retractions
 (text in the m9-04 design note); no code.

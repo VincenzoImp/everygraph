@@ -8,8 +8,8 @@ arxiv: 2504.12013
 fulltext: https://arxiv.org/abs/2504.12013
 local: /home/tux/graphlab/sota-2026-11-26/papers/communities/2025-krause-det-mtkahypar.pdf sha256:dfc1e18f636396b04297a8787d036aefc55fc9d9e0eac3ae1066e557e942c538
 code: https://github.com/kahypar/mt-kahypar (presets since v1.5.2; not read here)
-read: partial
-read_parts: [§4 afterburner (Algorithm 2), §6 "Prefix Doubling Schedule" and "Preventing Vertex Swaps", §7.2 deterministic coarsening results]
+read: full
+read_parts: [whole body: §1–§8, Algorithms 1–4, Table 1, Figs. 1–12, Appendices A–C]
 retrieved: 2026-11-30
 record: openalex W4416542748
 cites: [gottesburen-2022-detmtkahypar]
@@ -49,3 +49,22 @@ which Leiden's level 0 does not have.
 **Citation leads.** Jet (GPU, Gilbert et al.); Mt-KaHyPar releases v1.5.2–v1.6 changelogs; Appendix B ablation.
 
 **Decision proposed.** experiment (swap prevention together with E1); defer prefix doubling.
+
+**Full read (round 2, 2026-11-30).** Whole body read, with Appendices A–C. Three facts change how this work is cited.
+(1) **The 1.15× is not a price of determinism.** §7.5 compares DetJet (deterministic,
+Jet refinement) with Mt-KaHyPar-Default (non-deterministic, parallel FM refinement):
+two different refinement algorithms. The like-for-like numbers are in §7.2: the
+deterministic coarsening (a synchronous clustering by local moving, the part closest to
+Leiden's local moving) is 1.16× (old schedule) and 1.24× (prefix doubling) the time of
+non-deterministic coarsening, 64 cores. Mt-KaHyPar-SDet (all phases synchronous label
+propagation) is about 2× faster than DetJet, not slower.
+(2) **Their sub-round count is not small.** Prefix doubling runs 100 one-vertex
+sub-rounds, then doubles each sub-round up to 1% of the vertices; the rest takes about
+100 more sub-rounds of 1%. That is about 200 sub-rounds per coarsening pass, more than
+our 64–128 on lj and orkut. Few sub-rounds (r = 3) was the 2022 setting.
+(3) Refinement dominates DetJet's time on large instances (Fig. 12), so the 1.15× is
+diluted by the phase that is not local moving.
+Other details: tie-breaks and selection by sort, prefix sum and binary search;
+deterministic flows from the uniqueness of inclusion-minimal and -maximal min cuts
+(Picard–Queyranne), with a non-deterministic flow solver; a subtle termination-check bug
+that broke determinism. Instances include livejournal, orkut, twitter-2010, friendster.

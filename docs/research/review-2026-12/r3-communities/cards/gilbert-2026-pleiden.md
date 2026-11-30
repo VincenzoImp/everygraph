@@ -8,8 +8,8 @@ arxiv: 2608.01503
 fulltext: https://arxiv.org/abs/2608.01503
 local: /home/tux/graphlab/papers/communities/2026-plouvain-pleiden-gpu.pdf sha256:5dfeaccc6cb78f50e6db2e83f54f4fbe24e764c583da57d239cab72a219b4bed
 code: not read
-read: partial
-read_parts: [§IV-A local move (Algorithm 2–3, afterburner), §IV-B contraction (Algorithm 4), §V pLeiden (Algorithm 5), pLeidenR (Algorithm 6, Lemma 1–2, Theorem 1), §VI-A–C setup]
+read: full
+read_parts: [whole body: §I–§VIII, Algorithms 1–6, Lemmas 1–2, Theorem 1, Tables I–II, Figs. 1–3]
 retrieved: 2026-11-30
 record: openalex W7166731789
 cites: [traag-2019-leiden, krause-2025-detjet, sahu-2024-gveleiden, staudt-2016-plm]
@@ -62,3 +62,20 @@ out-of-core path. The afterburner sees only adjacent interactions (stated by the
 
 **Decision proposed.** experiment (pLeidenR as the out-of-core refinement); monitor the
 bulk-synchronous local move.
+
+**Full read (round 2, 2026-11-30).** Whole body read (§I–§VIII, Tables I–II, Figs. 1–3). New facts beyond the earlier parts:
+(1) **Uncoarsening (Louvain+) is the largest quality lever in the paper**: local moving
+again on each level while projecting back raises modularity by 0.0127 on average for
++29% time, more than the gap between pLouvain and the next competitor; doubling the
+coarsening passes instead gives 0.0082 less for +16% (Table II). pLeiden without
+uncoarsening is mid-pack in modularity; pLeiden+ (with it) beats every competitor on
+56 of 57 graphs. (2) Symmetry breaking matters: with none, 41% slower and much worse;
+MLH instead of the afterburner loses about a fifth of the lead; 80% of the afterburner's
+benefit comes from the temperature (accepting slightly negative moves). (3) pLeidenR is
+13.8% of pLeiden's time; Leiden processes 29.1% more edges than Louvain because it
+coarsens more slowly. (4) Their synchronous runs vary little: modularity sd 0.0002
+across seeds. (5) NetworKit Leiden locks whole clusters (no speedup past 32 threads) and
+its refinement lacks the random join, so it loses the asymptotic guarantees; GVE-Leiden's
+refinement has races that can violate them. Test set includes lj, orkut, roadUSA,
+europeOsm, uk-2002, arabic-2005 (largest connected component, unit weights). Determinism
+is not claimed by the authors.
