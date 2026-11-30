@@ -9,8 +9,8 @@ record: crossref:10.1109/sc.2016.70
 fulltext: http://www2.seas.gwu.edu/~howie/publications/GStore-SC16.pdf (author copy; the https form has a broken certificate)
 local: /home/tux/graphlab/papers/r8-scale/2016-kumar-gstore.pdf sha256:721ce9a31ff685c939866df713e49ad69095f9a548a187581892bcc75b39601d
 code: https://github.com/the-data-lab/gstore (not cloned)
-read: partial
-read_parts: [abstract, §I, §III-B (SNB representation, tile sizes, Table I), §VI-A memory layout, §VII setup, §VII-A Table III, §VII-B text, §VII-D Fig. 15 text]
+read: full
+read_parts: [abstract, §I–IX, Tables I–III, Figs. 1–15, Alg. 1–2; full read 2026-11-30 (continuation round)]
 retrieved: 2026-11-30
 area: r8-scale
 cites: []
@@ -44,6 +44,20 @@ CentOS 7.1 (§VII).
 - Fig. 15: near 4× on 4 SSDs and about 6× on 8 SSDs (Kron-30-16); PageRank becomes
   CPU-bound before the 8 SSDs saturate.
 
+- *The tile index is the hidden cost of local ids.* Kron-33 needs 512 GB of graph data
+  plus a 65 GB start-edge file (§III-C): one entry per tile of the upper half, about
+  2^33 tiles at 2^16-vertex partitions. The index grows as (n / 2^16)²; on Twitter 40%
+  of tiles are empty and 82% hold fewer than 1,000 edges (§III-B, Fig. 5).
+- Symmetry plus 16-bit ids gave 4.9× (BFS) and 4.8× (PageRank) on Kron-28-16 against the
+  plain 2-D edge list, more than the 4× byte saving, because more tiles stay cached
+  (Fig. 10). Tiles grouped 256 × 256 so that one group's metadata fits the LLC were 57%
+  faster in RAM than 32 × 32 groups on Kron-30-16 (Fig. 11).
+- Slide-cache-rewind: 7.5 GB of cache with two 256 MB segments, against two 4 GB
+  segments: over 60% faster BFS and over 35% faster PageRank and WCC on Kron-28-16
+  (Fig. 13). Cache from 1 to 8 GB: up to 30% (Kron-28-16), up to 46% (Twitter BFS)
+  (Fig. 14). Directed graphs store out-edges only; on directed Twitter BFS G-Store is 20%
+  slower than FlashGraph (Fig. 9).
+
 **Limits.** Kronecker graphs only for the trillion-edge results; tiles of 2^16 make most
 tiles tiny or empty on real graphs (Twitter: 40% of tiles empty, §III-B). The format is
 not compressed beyond the 16-bit trick. Semi-external, so it does not cover the regime
@@ -57,6 +71,15 @@ where state exceeds RAM.
    base keeps kernels at u32 speed. Where: m9-07 ("hybrid u32 local ids within
    partitions"). Test: decode a list into u32 local ids plus a base, against u64 ids, in
    the PageRank pull on a synthetic graph (in-RAM A/B, minutes).
+1b. *Local ids need a sparse cell index.* With fixed-width tiles, the cell index grows
+   quadratically in n (65 GB at 2^33 vertices). Our option 2 for ids above 2^32 (synthesis
+   § 4) must use node ranges of about 2^32, or a doubly compressed cell index (DCSR, as in
+   `yu-2021-dfograph`), not G-Store's 2^16 tiles.
+1c. *Cache what the next iteration needs, sized to the budget.* Slide-cache-rewind keeps
+   the streaming buffer small and gives the rest of the budget to a cache of whole tiles,
+   chosen from the algorithm's frontier, and processes the cached tiles first in the next
+   iteration. This is a smooth use of the budget (owner's concern 1): every extra byte
+   caches more tiles, with no step. It is r1-ooc's question for the block cache.
 2. *Several drives scale nearly linearly with RAID-0 for streaming* (Fig. 15) until the
    CPU limits. For m9-13 the drive count is a parameter of the cost model, not a
    design change.

@@ -1,14 +1,34 @@
-# r8-scale: synthesis (checkpoint 1)
+# r8-scale: synthesis (checkpoint 2)
 
 Area: server scale, NUMA, huge pages, several NVMe drives, the fully external regime, ids
 above 2^32, extreme public graphs, checkpoint and resume, and the map pipeline at server
 scale (m9-07, m9-13, m9-14, m9-18, m2-13, m3-15).
 
-Code read at origin/main `2c861d69`. Cards: 40 in `cards/`. Read depth: 8 full, 20
-partial, 2 code, 3 secondary, 7 abstract (counts from the cards' `read:` field). This is
-the first search pass. The area is **not covered** yet by PROTOCOL.md's rule: the
-citation-graph passes are pending (OpenAlex budget spent), the second search pass is not
-done, and the full-read count is below 50. Section 10 lists the frontier.
+Code read at origin/main `2c861d69`; the code lines of L1 and L10 re-checked at
+`53feb9ff` (no change under `crates/` since). Cards: 42 in `cards/`. Read depth: 18 full,
+12 partial, 2 code, 3 secondary, 7 abstract. Full reads went from 8 (checkpoint 1) to 18
+in this round; Seraph's §1–4.3 (r1-ooc's card) were also read in full for § 2. This
+follows the coordinator's target of 15–25 full reads per area (2026-11-30), not
+PROTOCOL.md's 50: the review states this coverage openly. The citation graph was triaged
+in queue.md (§ "Citation-graph triage"); § 11 records the frontier not expanded.
+
+## 0. Takeaways and how far they were checked
+
+| # | Takeaway | Basis | Read |
+|---|---|---|---|
+| 1 | L1: nothing runs above 2^27 nodes; lift the 1 GiB segment rule on 64-bit (§1) | our code, lines re-checked at `53feb9ff`; audit C1 | code, in full |
+| 2 | L10: ADR 0003 promises a generic id type; the code has `NodeId(u32)` (§1, §4) | `docs/adr/0003-dense-u32-ids.md:32`, `ids.rs:27` | code, in full |
+| 3 | m9-07: 2-D vs combined spill is open and depends on locality; batches, not mmap; lanes and sparse cell index are omitted costs (§2) | Chen–Gan–Suel, GraFBoost, NXgraph, G-Store, DFOGraph, V-Part, Seraph §1–4 | full |
+| 4 | Ids above 2^32: public u64 now; partition-local ids at m9-07 with a sparse cell index (§4) | G-Store (full), GBBS/GAP code, Graph500 spec (full) | full or code |
+| 5 | NUMA: interleave by default, placement as a property of one array type, replication only on weak interconnects; huge pages explicit and allocated first (§3) | Malicevic, Gill, Polymer, Shoal, smart arrays, Manocha 2022, Beamer (full); GBBS, Sage (partial: their NUMA lines only) | full, except the GBBS and Sage lines |
+| 6 | Resume: classes per kernel, exact snapshots at boundaries, verifying traces (§6) | Schelter, DFOGraph (full); Mokhov (partial: §2 and §4, the trace vocabulary; §3 and §5 are Haskell models that do not bear on it); Daly (secondary: the interval rule via UTEP TR-07-55) | partial: rests on Mokhov §2, §4 and on a secondary source for the interval |
+| 7 | Extreme graphs (§5) | WDC page, Graph500 spec, SWH SANER (full); SWH 2024 sizes secondary | partial for the SWH 2024 sizes |
+| 8 | Map pipeline at scale (§7) | TeraHAC (partial: §1, §5 scale claims), COST, Beamer (full) | partial |
+
+**Changed by full reads in this round:** § 2 verdict (2-D no longer the default winner;
+Seraph does send uncombined updates on sparse chunks); § 3 replication gain (interconnect
+dependent), huge-page pressure (only near the host's free memory) and the Manocha speedup
+baseline; § 6 checkpoint cost (cluster number, not ours).
 
 r1-ooc owns Seraph, GridGraph, X-Stream, Mosaic, FlashGraph, Graphene, CAVE, Blaze,
 LUMOS and the CSUR survey; this area cites its cards (`yang-2024-seraph`,
@@ -21,7 +41,7 @@ on main (C-numbers). The order is the order in which a growing graph hits them.
 
 | # | Limit | Where (verified) | Fires at | How to lift | Cost | When |
 |---|---|---|---|---|---|---|
-| L1 | Per-node state must fit one 1 GiB segment; every operation is refused | `kernels/src/run.rs:379` (`nodes*8 > MAX_ALLOCATION_BYTES`), `core/src/seg_vec.rs:18`, `edge_map/mod.rs:236-257` (`one_segment`) | n > 2^27 = 134,217,728 (audit C1, measured) | On 64-bit native targets, let a `SegVec` hold one segment as large as the budget allows (an anonymous map from the m2-19 page backend); keep 1 GiB segments on wasm32 only. The drivers then keep their slices. The alternative — segmented indexing in the hot loop — cost 1.71–1.84× at 2^16-element segments (#169 text) and is unmeasured at 1 GiB. Do the #169 measurement as an A/B of these two (experiment E1). | small code; ADR 0002 amendment | **before 0.1**: it blocks Graphalytics graph500-30, the WDC page graph, Software Heritage and every m9 goal |
+| L1 | Per-node state must fit one 1 GiB segment; every operation is refused | `crates/everygraph-kernels/src/run.rs:379` and `:967` (`nodes*8 > MAX_ALLOCATION_BYTES`), `crates/everygraph-core/src/seg_vec/mod.rs:18` (`1 << 30`), `crates/everygraph-kernels/src/edge_map/mod.rs:246-257` (`one_segment`) | n > 2^27 = 134,217,728 (audit C1, measured) | On 64-bit native targets, let a `SegVec` hold one segment as large as the budget allows (an anonymous map from the m2-19 page backend); keep 1 GiB segments on wasm32 only. The drivers then keep their slices. The alternative — segmented indexing in the hot loop — cost 1.71–1.84× at 2^16-element segments (#169 text) and is unmeasured at 1 GiB. Do the #169 measurement as an A/B of these two (experiment E1). | small code; ADR 0002 amendment | **before 0.1**: it blocks Graphalytics graph500-30, the WDC page graph, Software Heritage and every m9 goal |
 | L2 | Per-entry weights in one segment; the plan says "fits", the run fails | `run.rs:715`, `run.rs:897-901` (audit C2, a defect) | weighted PageRank, entries > 2^27 | the same change as L1; the stop-gap is a refusal in `unsupported` | small | before 0.1 |
 | L3 | Raw tier needs `8(n+1) ≤ 1 GiB` and max degree ≤ 2^28 | `planner/cost.rs:458-463` (audit C7, C22) | n > 2^27 | follows L1 | none extra | with L1 |
 | L4 | Index and `.events` built as one allocation | `plan/issues/m2-32-large-sections.md` (#226, open) | about 1.2 B nodes (index > 2 GiB), 5.7 B entries (`.events`) — arithmetic in the issue | #226 as written | M | before any graph above 1 B nodes (WDC page graph: 3.56 B) |
@@ -30,7 +50,7 @@ on main (C-numbers). The order is the order in which a growing graph hits them.
 | L7 | Readers hold a hub-sized buffer per thread | `planner/mod.rs:419-424`, `cost.rs:428-437` (audit C6) | hubs of 10^8 entries × many threads: ~0.8 GB per thread (audit arithmetic); at 128 threads ~100 GB | read long lists in parts (`list_part` exists) | M | before m9-13 |
 | L8 | Leiden coarse levels in RAM; Leiden peak grows with threads | audit C19, C20; community `column.rs:24` (one allocation, not segmented, uncapped on 64-bit) | quotient > budget; 64–128 threads | #60 (out-of-core Leiden), m4-19 (#316) | L | m9-13 |
 | L9 | u32 node ids everywhere | core `ids.rs:27` (`NodeId(u32)`); `Source::nodes() -> u32`, lists `&[u32]` (`edge_map/source.rs:66, 127, 175`); format `nodes < 2^32`, block starts `u32` (`docs/spec/eg-adjacency.md` header table and § "Opening"); ingest `ids/mod.rs:348` (MAX_NODES = 2^32 − 1); spill records `[local u16][item u32]` (`build/fill.rs:6-8`); `.egmap` ids `u32` (`docs/spec/egmap.md` element table); community results `u32` (`docs/spec/eg-communities.md`) | n ≥ 2^32 (audit C25) | §4 below: partition-local u32 ids with a u64 base, shared with the fully external grid | L | m9-07; only the public side before 0.1 |
-| L10 | ADR 0003 says "the id type is a type parameter of the core from the start"; the code has a concrete `NodeId(u32)` | `docs/adr/0003-dense-u32-ids.md` (Consequences) vs core `ids.rs:27` | — | record the drift; amend ADR 0003 to the decision of §4 | doc | before 0.1 |
+| L10 | ADR 0003 says "the id type is a type parameter of the core from the start"; the code has a concrete `NodeId(u32)` | `docs/adr/0003-dense-u32-ids.md:32` (Consequences) vs `crates/everygraph-core/src/ids.rs:27` (`pub struct NodeId(u32)`) | — | record the drift; amend ADR 0003 to the decision of §4 | doc | before 0.1 |
 | L11 | No NUMA placement, no explicit huge pages, no thread pinning | grep: no `mbind`, `set_mempolicy`, `MADV_HUGEPAGE` in `crates/*/src` (only the harness reads THP mode) | any multi-socket server; any run under memory pressure | §3: placement as a property of the per-node array type; interleave by default; explicit huge pages for state | S–M | m9-13 (the type decision before 0.1) |
 | L12 | One file on one device; several NVMe drives only through RAID-0/LVM | `io/src/read_pool.rs` (one pool of `pread` threads per process) | servers with several drives | treat a striped volume as one device in the cost model; a per-device queue only if an A/B shows the stripe loses | S | m9-13 |
 | L13 | No resume inside a phase; ingest has no resume yet | m9-18 (open), m2-13 (#40, open) | runs of hours | §6 | M | m2-13 before 0.1 (promised by the UX contract); m9-18 after |
@@ -50,57 +70,82 @@ in turn, and source state is read per block. … The alternative, vertex passing
 spill buckets (Seraph style), writes about 8 B per entry per iteration: about 29 GB per
 PageRank iteration on Friendster (arithmetic), and its sum order depends on the buckets."
 
-**Verdict: the choice is defensible, but two of its three reasons are wrong or
-incomplete, and it omits two costs.**
+**Verdict (changed by the full reads of this round): the choice between the 2-D form and
+a combined spill is open, and depends on the graph's locality.** Checkpoint 1 said the 2-D
+form wins until the state is hundreds of times larger than the budget. That used the upper
+bound `p = min(m, d·n)` for the spill and is withdrawn. The note also omits two costs.
 
 1. *The scheme has a name and a known cost.* It is Haveliwala's block nested-loop
    PageRank (`haveliwala-1999-pagerank`, cost formula in `chen-2002-iopagerank` §5.2):
    per iteration `(d+1)·|V| + (1+ε)·|L|`, with d = |V|/M destination blocks and ε ≈ 0.1.
-   The source vector is re-read d times, so the state I/O grows as n²w²/M.
-2. *The 29 GB is the arithmetic of uncombined updates.* 3,612,134,270 entries × 8 B =
-   28.9 GB is correct arithmetic, but no system sends one update per entry:
-   - Split-Accumulate combines updates per (source block, destination): on a 2001 crawl
-     the packet files were 1.9–2.4 × |V| and 12–15% of the link files
-     (`chen-2002-iopagerank`, Table 6.2).
-   - GraFBoost's sort-reduce removed > 90% of updates on WDC before the first flash
-     write (`jun-2018-grafboost`, Fig. 14).
-   - Seraph uses vertex passing only for chunks stored in row format, which hold few
-     edges; dense chunks stay in grid format, and on web graphs most edges are on the
-     diagonal chunks (Seraph FAST'24 §3.3.1–3.3.2, pp. 378–380; Twitter: 14 of 64 chunks
-     in grid format; Eu2015: all chunks in row format). r1-ooc's `yang-2024-seraph` card
-     repeats the 29 GB figure as a limit; it should be read as a worst case.
-   The fair comparison is per iteration, with p = number of distinct (source block,
-   destination) pairs, p ≤ min(m, d·n): 2-D state reads `d·n·w` against spill
-   `2·p·(id + value)` bytes.
+   The source vector is re-read d times, so the state I/O grows as n²w²/M. NXgraph calls
+   the same scheme "TurboGraph-like": `m·B_e + 2(n·B_a)²/B_M + n·B_a`
+   (`chi-2016-nxgraph` §III-C).
+2. *The fair comparison uses the combined pair count, and the evidence splits by graph.*
+   Per iteration, 2-D reads `d·n·w` bytes of state; a spill writes and reads
+   `2·p·(id + value)`, where p is the number of distinct (source block, destination) or
+   (source, destination block) pairs. 3,612,134,270 × 8 B = 28.9 GB on Friendster is the
+   uncombined worst case. Evidence on p and on the outcome:
+   - *Spill won, measured:* Split-Accumulate beat Haveliwala's 2-D form "significantly"
+     when memory was much smaller than the data, was comparable otherwise, and gained
+     more on data scaled 2× and 4× (`chen-2002-iopagerank` §6.2–6.3, Figs. 4–5; 2001 web
+     crawl, 45 M nodes, one disk). Its packet files were 1.9–2.4 × |V| for d ≤ 6
+     (Table 6.2).
+   - *Spill wins, modelled:* NXgraph's I/O model puts hub spill with partial residency
+     below the 2-D form at every budget below the state size, on Yahoo-web with an
+     assumed in-sub-shard degree of 15 (`chi-2016-nxgraph` §III-C, Fig. 6). No run had
+     state larger than memory.
+   - *2-D wins, by arithmetic from a measured factor:* V-Part's source mirrors number
+     about 4.5 per vertex on Twitter at 8 partitions, 3.07 on average on its other graphs
+     (`elyasi-2019-vpart` §3.1). With 4-byte values and ids, 2-D moves `32n` bytes and
+     the mirror form `72n` on Twitter (`48n` at 3.07).
+   - Web graphs in crawl order put most edges near the diagonal (all Eu2015 chunks fit
+     Seraph's row format, Seraph FAST'24 §3.3.2), so p is small; social graphs are not.
+     The m9-07 and m9-14 targets (WDC page graph, Software Heritage) are web-like, so
+     the spill is the likelier winner there.
+   - Seraph's vertex passing does log one (id, value) record per edge, uncombined, but
+     only for chunks with few edges; dense chunks stay in grid format (Seraph §3.3.1–3.3.2,
+     pp. 378–380; Twitter: 14 of 64 chunks in grid format). Checkpoint 1 said "no system
+     sends one update per entry": wrong for Seraph's sparse chunks. r1-ooc's
+     `yang-2024-seraph` card should read the 29 GB figure as a worst case.
+   - *On PageRank itself the form matters little on fast NVMe:* all fully external
+     systems ran PageRank within about 11% of each other; Seraph saved 22.7% of the I/O
+     against GridGraph but only 11.1% of the time, because PageRank was compute bound at
+     16 threads and 6 GB/s (Seraph §4.1). Ligra+ in RAM was 2.87× faster than Seraph on
+     PageRank (§4.3).
+   **Experiment E3 (pair counts per block count, on our graphs and our order) decides.**
 3. *Determinism is not what separates them.* In Split-Accumulate the packets for one
-   destination arrive in ascending source-block order, and inside a block in ascending
-   source order (`chen-2002-iopagerank` §5.4: packets from one `L_i` are written in
-   destination order, phases run i = 0 … d−1). So the term order equals the in-RAM pull
-   order. DFOGraph applies messages per batch on one thread in a fixed source-node order
-   (`yu-2021-dfograph` §4). The bucket form is deterministic if it is built that way.
+   destination block are written phase by phase, i = 0 … d−1, each `L_i` in destination
+   order (`chen-2002-iopagerank` §5.4). So per destination the terms arrive in ascending
+   source-block order, and a packet sums its sources in record order: the in-RAM pull
+   order is reproducible. DFOGraph applies messages per batch on one thread in a fixed
+   source order (`yu-2021-dfograph` §4). The bucket form is deterministic if it is built
+   that way.
 4. *Omitted cost 1: the four lanes.* Our pull sums each list in four lanes fixed by
    position, then `(s0+s1)+(s2+s3)`, with the `len % 4` remainder in lane 0
-   (`kernels/src/pagerank.rs:527-567`, the sum at l. 563). Bit-identity across source blocks therefore needs
-   four lane accumulators per destination (16 B in f32, 32 B in f64) while its block is
-   open. That makes the 2-D scheme's d four times larger than the note implies, and its
-   state I/O four times larger. Packets of a bucket form would carry the same four
-   partials.
+   (`crates/everygraph-kernels/src/pagerank.rs:527-567`, the sum at l. 563). Bit-identity
+   across source blocks therefore needs four lane accumulators per destination (16 B in
+   f32, 32 B in f64) while its block is open. That makes the 2-D scheme's d four times
+   larger than the note implies, and its state I/O four times larger. Packets of a spill
+   would carry the same four partials (20 B with the id), which moves the comparison in
+   the same direction for both.
 5. *Omitted cost 2: the grid depends on the budget.* d follows M, so the grid artifact
    either is rebuilt per budget or is built once at a fine granularity (fixed 2^k-node
    blocks) and grouped at run time. Fine grids have many near-empty cells: per-cell
-   offsets need a doubly compressed form (`yu-2021-dfograph` DCSR; Seraph §3.2.1: 53.6%
-   of Twitter's grid indexes point to empty lists).
+   offsets need a doubly compressed form (`yu-2021-dfograph` §4.1: DCSR when
+   |V_src|/|E| > 32; Seraph §3.2.1: 53.6% of Twitter's grid indexes point to empty
+   lists). G-Store's fixed 2^16 tiles needed a 65 GB tile index at 2^33 vertices
+   (`kumar-2016-gstore` §III-C).
+6. *Batching, not mmap, is the mechanism.* With vertex data 1.33× the memory, memory-mapped
+   vertex arrays did not finish one PageRank iteration in 6 hours; explicit batches took
+   23 minutes, and cost 8% when memory sufficed (`yu-2021-dfograph` §5.4, Table 6, four
+   nodes). This is L6's failure in another system; GridGraph has it too (§1.1 there).
 
-**Arithmetic for the decision (estimates, w = 4 for f32, lanes included):**
-- 2-D is cheaper than a lane-carrying spill (20 B packets) whenever `d·n·4 < 2·p·20`.
-  With p = min(m, d·n): always when d·n ≤ m; otherwise until d > 10·k (k = average
-  in-degree). Friendster k ≈ 55, WDC page graph k ≈ 36: the 2-D form wins until the state
-  is hundreds of times larger than the budget. **So the note's choice stands; its reason
-  changes to this inequality.**
+**Arithmetic for the 2-D side (estimates, w = 4 for f32, lanes included):**
 - WDC page graph (n = 3.56 B), f32, budget 8 GiB: d = 4·n·4/M ≈ 7 → 7 × 14.3 GB ≈ 100 GB
   of state reads per iteration, against an adjacency of 257–370 GB at our measured 16–23
   bits per entry on social graphs (web graphs not measured). With one lane: d = 2 →
-  29 GB.
+  29 GB. The spill side needs p for this graph: E3 on the WDC host graph first.
 - Software Heritage 2024 (n = 39 B), f32, budget 48 GiB: d = 13 (four lanes) → about
   2 TB of state reads per iteration; d = 4 (one lane) → about 0.6 TB. At this scale the
   lane rule costs more than reading the adjacency once (604 B arcs ≈ 0.37 TB at the
@@ -110,13 +155,16 @@ incomplete, and it omits two costs.**
 
 **Partial residency, the owner's concern.** NXgraph's mixed-phase update keeps Q of P
 intervals resident and spills only the (P−Q)² sub-shards whose two ends are on disk
-(`chi-2016-nxgraph` §III-B3). In the 2-D form the same idea is: keep as many destination
+(`chi-2016-nxgraph` §III-B3; modelled, never run with state above memory). In the 2-D form the same idea is: keep as many destination
 blocks and as many source blocks resident as the budget allows; bytes moved fall smoothly
 as the budget grows, with no step at "the state fits". GraFBoost shows the flattest
 time-versus-memory curve once state exceeds memory, while the semi-external system is 2–4×
 faster when it fits (`jun-2018-grafboost` §I-B, Fig. 13b). So: semi-external stays the
 default; the fully external form is a graceful extension below the state size, not a
-replacement.
+replacement. For the adjacency side, G-Store's slide-cache-rewind is the smooth form: a
+small fixed streaming buffer, the rest of the budget a cache of whole tiles chosen from
+the next iteration's needs, processed first; 7.5 GB of cache against two 4 GB buffers was
+35–60% faster on Kron-28-16 (`kumar-2016-gstore` §VI, Figs. 13–14).
 
 **Which kernels the regime can cover** (`vitter-2008-emalgorithms` Tables 9.1–9.2):
 - PageRank, eigenvector, Katz, degree statistics: scan plus routing per iteration; 2-D.
@@ -129,14 +177,21 @@ replacement.
   agrees).
 
 **Recommendation.** Rewrite the m9-07 design note with: the Haveliwala name and cost
-formula; the corrected comparison inequality; the lane cost; the fine-grid artifact; the
-partial-residency form; the kernel list above. Keep the regime deferred. Run E2 and E3
-first; they are cheap and they set the constants.
+formula; the comparison by pair count, with both outcomes possible and the evidence above;
+explicit batches, never mmap, for state; the lane cost; the fine-grid artifact with a
+sparse cell index; the partial-residency form; the kernel list above. Do not fix the form
+before E3. Keep the regime deferred. Run E2 and E3 first; they are cheap and they set the
+constants.
 
 ## 3. Many cores, NUMA, memory bandwidth, huge pages
 
 Evidence:
 - *Interleave beats NUMA-aware partitioning except for long dense kernels on ≥ 4 nodes.*
+  Counterweight, read in full this round: Polymer's placement by owner plus topology
+  replicas scaled PageRank 12.1× from one to eight sockets and beat Ligra 2.84× at eight
+  sockets, in algorithm time; traversals gained little (`zhang-2015-polymer` Fig. 7,
+  Table 3). On a 2-socket machine interleave cost a median 1.16× against local placement
+  (`beamer-2015-locality` Fig. 12): that bounds what placement can win there.
   NUMA partitioning gave PageRank 1.3× (2 nodes) and 2× (4 nodes) in algorithm time,
   but end to end paid only on 4 nodes; BFS was 1.8–3.5× slower end to end and 12× slower
   on US-Road, even in algorithm time (memory contention) (`malicevic-2017-multicore`
@@ -145,16 +200,24 @@ Evidence:
 - *On large machines the runtime must own placement.* First-touch put 320 GB on one
   socket and ran 39× slower at ≤ 24 threads; interleave fixed it; OS page migration
   mostly hurt (`gill-2020-optane` §4.1–4.2).
-- *Replicate read-only arrays.* Replicated arrays doubled PGX PageRank on 2 sockets
-  (`psaroudakis-2018-smartarrays` Fig. 1); Shoal replicates only read-only arrays and
+- *Replicate read-only arrays, where the interconnect is weak.* Replicated arrays doubled
+  PGX PageRank on a 2-socket Xeon with one QPI link, and were only marginally better with
+  three links (`psaroudakis-2018-smartarrays` §5.2, Fig. 12); a profiled model chose the
+  right placement in 62 of 64 cases (§6); Shoal replicates only read-only arrays and
   chooses placement statically from the access pattern, beating online migration
   (`kaestle-2015-shoal` §3, §5). Per-socket copies of a read-only graph were 6.2× faster
   than cross-socket reads on NVRAM (`dhulipala-2020-sage` §5.2; DRAM gain not measured).
 - *Huge pages help only if the engine asks for them.* 2 MB pages cut TLB misses 1.9–11.2×
-  on web crawls (`gill-2020-optane` §4.3). Under memory pressure (free memory 3 GB above
-  the working set, 50% fragmented), THP gave 1.02× instead of 1.63×; selective huge pages
-  for the hot part of the per-vertex array recovered 1.26–1.57× (`manocha-2022-pagesize`
-  §1). **Every budgeted Everygraph run is that memory-pressure case.**
+  on web crawls (`gill-2020-optane` §4.3). With free host memory 3 GB above the working
+  set and 50% fragmentation, THP gave 1.02× instead of 1.63×; huge pages on the hot part
+  of the per-vertex array gave 1.26–1.57× over 4 KB pages and 1.18–1.49× over THP; simply
+  allocating the per-vertex array first reached 92.1% (+0.5 GB) and 80% (50% fragmented)
+  of the ideal (`manocha-2022-pagesize` §4.3–5, Figs. 7–11). **Correction of
+  checkpoint 1:** a budgeted run is this case only when the budget is close to the host's
+  free memory (a user who gives most of the RAM, or a busy host); a `MemoryMax` well
+  below free memory does not limit 2 MB regions. For random access to state of many GB,
+  2 MB pages lost bandwidth to TLB refills and 1 GB pages restored it
+  (`beamer-2015-locality` Fig. 3).
 - *Bandwidth is not the roofline of random access; memory-level parallelism is*
   (`beamer-2015-locality` §1).
 - *Scheduling*: morsels with NUMA-local preference and an elastic thread count
@@ -165,7 +228,8 @@ Design proposal (for the per-node array type the audit asks to decide before 0.1
 - one array type for kernels (atomic and plain, segmented under the hood), with a
   **placement** property: default (first touch), interleaved, replicated read-only;
 - its pages come from the m2-19 page backend: 2 MiB-aligned anonymous maps with
-  `MADV_HUGEPAGE`, and `mbind` for placement; the ledger counts huge-page rounding;
+  `MADV_HUGEPAGE`, allocated before the large buffers so they get the 2 MB regions first,
+  and `mbind` for placement; the ledger counts huge-page rounding;
 - the planner chooses placement from the kernel's access pattern and prints it;
   interleave by default on more than one NUMA node; replication of the pull source vector
   only when the budget holds one copy per node;
@@ -188,7 +252,9 @@ Design proposal (for the per-node array type the audit asks to decide before 0.1
 Options for m9-07:
 1. *Generic `NodeId`, two monomorphized builds.* Simple to state; doubles kernel code size
    and compile time; the u64 build pays the +71–87% on every list decoded to u64.
-2. *Partition-local u32 ids with a u64 base* (m9-07's "hybrid"). The graph is cut into
+2. *Partition-local u32 ids with a u64 base* (m9-07's "hybrid"). Node ranges must be
+   near 2^32, or the cell index must be sparse: G-Store's 2^16 tiles needed a 65 GB tile
+   index at 2^33 vertices (`kumar-2016-gstore` §III-C). The graph is cut into
    node ranges below 2^32; a list is decoded as u32 offsets within the range of its
    targets' block plus a block base. This is the 2-D grid of §2: the same artifact serves
    ids above 2^32 and the fully external regime. Above 2^32 nodes an f32 state vector is
@@ -239,6 +305,15 @@ happened (L10). At m9-07, prefer option 2, because it shares its artifact with �
   identity and cache key (m2-12, closed). m9-18 extends that inside a phase: hierarchy
   subtrees and tile ranges become tasks with verifying traces. D14 makes every task
   deterministic, which is what makes stored outputs safe to reuse.
+- *In an external regime, resume is free.* DFOGraph never overwrites state blocks: each
+  step writes new blocks and keeps 1–2 old versions by reference count, so a failure
+  loses at most one step, with no extra I/O (`yu-2021-dfograph` §3.2, Fig. 4).
+- *Do not import cluster checkpoint costs.* Schelter's "checkpoint iterations take > 5×
+  longer" was HDFS with three replicas over a network (`schelter-2013-optimistic` §6,
+  Figs. 8–9). One machine writing n·w bytes sequentially to NVMe pays little: Friendster
+  f64 state ≈ 0.5 GB (arithmetic). Their PageRank compensation cost up to 22 extra
+  iterations when the failure came late, so optimistic recovery is not a substitute for
+  an exact snapshot even where bit-identity is not required.
 - *Process images* (DMTCP, CRIU) are the wrong tool: whole RSS per snapshot, no
   validation against inputs (`ansel-2009-dmtcp`).
 - *Proposal for m2-13 and m9-18.* (a) Each long phase declares its resume class.
@@ -305,28 +380,49 @@ happened (L10). At m9-07, prefer option 2, because it shares its artifact with �
 |---|---|---|---|
 | E1 | L1 / #169: one large segment vs 1 GiB segments | PageRank pull and WCC on a synthetic graph of 2^28–2^29 nodes, in RAM, interleaved A/B, 16 threads, `MemoryMax` 40 G | ~1 h of machine after the code change |
 | E2 | lane rule (§2) | PageRank pull with 1 lane vs 4 lanes, in RAM, orkut and Friendster, f32 and f64, 16 threads, interleaved A/B | ~20 min of machine; a few lines of lab code |
-| E3 | fully external constants (§2) | count distinct (source block, destination) pairs for d = 2…64 on Friendster, twitter-2010 and (after download) the WDC host graph | minutes of one core per graph |
+| E3 | fully external form (§2): 2-D vs combined spill vs replicated sources | count, for d = 2…64 blocks, the distinct (source block, destination) and (source, destination block) pairs on Friendster, twitter-2010 and (after download) the WDC host graph, in input order and in a locality order; plug into the § 2 byte formulas | minutes of one core per graph |
 | E4 | explicit huge pages under a budget (§3) | `MADV_HUGEPAGE` on state segments vs none, PageRank on orkut/Friendster, `MemoryMax` = budget + 1 GiB | ~30 min |
 | E5 | NUMA placement and replication (§3) | rented 2- and 4-socket servers: PageRank, BFS, WCC at 16–128 threads; interleave vs first touch vs replicated source vector; single-thread COST baseline | a day of rental — **needs the owner (payment)** |
 | E6 | codec on web graphs (§5, L17) | ingest the WDC host graph (10 GB download), report bits per entry and bytes written | ~1 h; 10 GB download; coordinate |
 | E7 | resume (§6) | `kill -9` / resume digests for ingest (m2-13) and PageRank | part of the feature work |
 
-## 11. Open doubts and the frontier not expanded
+## 11. Open doubts, saturation and the frontier not expanded
 
-- Citation-graph passes: pending (OpenAlex budget). Seeds are in `citegraph/seeds.txt`.
-- Not read, listed pending in queue.md: Polymer and TurboGraph++ (missing), Carrefour,
-  HawkEye, Trident (1 GB pages), Chiang et al. 1995, Mehlhorn–Meyer external BFS,
-  VENUS, GraphZ, Wonderland, HUS-Graph, TrillionG, Seshadhri et al. on Kronecker flaws,
-  LAW crawls (gsh-2015, eu-2015, clueweb12), Common Crawl host graphs, ParHAC, Pregel
-  and Zorro, CXL graph studies, io_uring across several devices.
-- Not verified: G-Store's per-iteration time (text and Table III disagree); Software
-  Heritage sizes at the primary page (anti-bot wall); Daly's formula at the primary
-  source.
-- One author group (Dhulipala, Blelloch, Shun) appears in three cards (GBBS, Sage,
-  TeraHAC): it is the group that publishes single-machine web-scale results; the NUMA and
-  fully external conclusions do not rest on it.
-- Anti-echo checks done in this pass: adjacent communities (databases: morsels, build
-  systems; operating systems: Ingens, Mitosis, TPP; HPC: Daly, DMTCP); negative results
-  (NUMA-aware slower, THP useless under pressure, external techniques losing when data is
-  only slightly larger than memory, GridGraph thrashing, GraFSoft 2–4× slower than
-  semi-external). Not done: the re-look at rejected near-misses, and the second pass.
+**Saturation: not reached.** Within the coordinator's 15–25 budget the decisive works
+are read in full, and the citation graph (`r8-scale-seeds.tsv`, 400 candidates, run by
+the coordinator) added two works that changed or tested a decision: Polymer (the
+pro-NUMA counterweight) and V-Part (a measured pair count for § 2). PROTOCOL.md's rule
+(two passes with no new decision-relevant technique) is not met: the second query pass
+and a forward snowball from DFOGraph and V-Part were not run.
+
+**Anti-echo checks (this round).**
+- Seeds span project-specific (m9-07 note), seminal (Haveliwala/Chen 2002, Vitter,
+  R-MAT) and recent work (Seraph 2024, TeraHAC, Manocha 2023).
+- Adjacent communities: databases (morsels, smart arrays), build systems, operating
+  systems (huge pages, page tables, tiering), HPC (checkpoint interval, DMTCP).
+- Failures and negative results: NUMA-aware slower end to end (Malicevic), THP useless
+  under pressure, mmap thrash at 1.33× (DFOGraph), GraFBoost's sort phase 61% of time
+  (V-Part), PageRank form barely matters on NVMe (Seraph), NXgraph's MPU never measured.
+- Rejected near-misses re-examined: Polymer (missing at checkpoint 1, now read; it
+  softens but does not reverse the interleave default) and MMap (2014, the pro-mmap view;
+  no open copy found, missing.md).
+- Dominance: three cards from the Dhulipala–Blelloch–Shun group (GBBS, Sage, TeraHAC) and
+  two from Tsinghua (different groups: NXgraph, DFOGraph); no takeaway rests on one group
+  alone. The § 2 evidence comes from six groups (Polytechnic University, Chen–Gan–Suel; MIT GraFBoost; the
+  two Tsinghua groups; Penn State V-Part; CUHK Seraph).
+
+**Frontier not expanded** (each with its queue.md row):
+- Fully external: TurboGraph++ (missing, ACM), PartitionedVC (abstract only), HUS-Graph
+  (TPDS 2020), MultiLogVC, Wonderland, GraphSD, Chiang et al. 1995, Mehlhorn–Meyer
+  external BFS, the read-only semi-external model (2021).
+- NUMA and memory: GraphGrind and Gemini NUMA parts (r2-kernels), Carrefour, HawkEye,
+  Trident (1 GB pages), Basak et al. HPCA 2019 (memory hierarchy), CXL and far-memory
+  graph studies (FAM-Graph, RDMA far memory, the 2026 disaggregated-memory survey).
+- Generators and datasets: TrillionG (PDF found, not read: no decision depends on it),
+  Seshadhri et al. on Kronecker flaws, LAW crawls, Common Crawl host graphs.
+- Resume: Pregel (missing), Zorro, Daly at the primary source (missing).
+- Maps: ParHAC (in the citation graph), web-scale map layouts.
+- io_uring across several devices.
+
+**Not verified.** G-Store's per-iteration time (text and Table III disagree); Software
+Heritage sizes at the primary page (anti-bot wall); Daly's formula at the primary source.
