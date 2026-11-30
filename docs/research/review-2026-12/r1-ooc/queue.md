@@ -53,18 +53,18 @@
 | GridGraph (ATC'15) | USENIX | seed | accepted (card) |
 | Graphene (FAST'17) | USENIX | earlier review | accepted (card) |
 | GraphMP (arXiv 1810.04334) | arXiv | earlier review; owner's "smooth budget" ask | accepted (card) |
-| Blaze (SC'22) | to resolve | seed | pending: read Kim's dissertation chapter in full (local copy) |
-| CAVE (SIGMOD'24) | to resolve | seed | pending: read the evaluation (local copy; earlier review read design and setup) |
-| X-Stream (SOSP'13) | to resolve | seed | pending: no local copy; fetch the SOSP PDF (open) |
-| Mosaic (EuroSys'17) | to resolve | seed | pending: local copy, read in full |
+| Blaze (SC'22) | 10.1109/SC41404.2022.00049 | seed | accepted (card `kim-2022-blaze`, secondary); full read of the dissertation chapter pending |
+| CAVE (SIGMOD'24) | 10.1145/3654928 | seed | accepted (card `papon-2024-cave`, partial: § 6 cache and concurrency) |
+| X-Stream (SOSP'13) | 10.1145/2517349.2522740 | seed | accepted (card `roy-2013-xstream`, secondary); full read pending |
+| Mosaic (EuroSys'17) | 10.1145/3064176.3064191 | seed | accepted (card `maass-2017-mosaic`, secondary); full read pending |
 | GraphChi (OSDI'12) | USENIX | seed | pending: local copy (rejected technique; a short card is enough) |
 | CLIP (ATC'17) | USENIX | earlier review | pending: local copy |
 | Load the Edges You Need (ATC'16) | USENIX | earlier review | pending: local copy |
-| LOSC (JPDC 2023) | to resolve | earlier review | pending: local text; cost model for the read mode (synthesis § 4) |
+| LOSC (JPDC 2023) | 10.1016/j.jpdc.2022.10.005 | earlier review | accepted (card `xu-2023-losc`) |
 | GraphSD (ICPP'22) | to resolve | earlier review | pending: local copy; cost model, cross-iteration updates |
 | HUS-Graph (TPDS 2020) | to resolve | earlier review | pending: local copy |
-| IOE-Order (FAST'22) | USENIX | earlier review | pending: static cache, evidence for § 2 |
-| Basc (ATC'19) | USENIX | earlier review | pending: static cache, evidence for § 2 |
+| IOE-Order (FAST'22) | USENIX | earlier review | accepted (card `yang-2022-ioeorder`) |
+| Basc (ATC'19) | USENIX | earlier review | accepted (card `lee-2019-basc`) |
 | LAC (PVLDB 18(9), 2025) | VLDB | earlier review | pending: cache policy |
 | Graphago (SC'25) | to resolve | earlier review | pending: no full text found before |
 | GoCache (ICDE'26) | to resolve | earlier review | pending |
@@ -73,8 +73,8 @@
 | MOSAIC-flash / mosaicflash (FAST'19) | USENIX | earlier review (local text) | pending |
 | Oasis (FAST'25) | USENIX | earlier review | rejected: approximate all-distance sketches, out of scope for our exact kernels |
 | DMG (arXiv 2607.20881) | arXiv | earlier review | rejected: RDMA disaggregated memory, not one machine |
-| Robust External Hash Aggregation (ICDE'24) | to resolve | seed | accepted (card) |
-| Saving Private Hash Join (PVLDB 18(8)) | VLDB | seed | pending: earlier review read it; card to write |
+| Robust External Hash Aggregation (ICDE'24) | 10.1109/ICDE60146.2024.00288 | seed | accepted (card) |
+| Saving Private Hash Join (PVLDB 18(8)) | 10.14778/3742728.3742762 | seed | accepted (card `kuiper-2025-hashjoin`) |
 | DuckDB code | software | seed | accepted (card `duckdb-2026`) |
 | DuckDB sorting (ICDE'23) | to resolve | earlier review | pending |
 | Velox (PVLDB'22) | S2:9e21453ffc3ef4567a2358c2a27f6b42fefbd0c9 | seed | pending: memory sections read by the earlier review; card in checkpoint 2 |
@@ -82,7 +82,7 @@
 | Polars streaming engine (code) | software | seed | pending: not read |
 | LeanStore (ICDE'18), LeanStore retrospective (PVLDB'24) | to resolve | seed | pending |
 | Umbra (CIDR'20) | CIDR | seed | pending |
-| vmcache (SIGMOD'23) | 10.1145/3588687 | seed | pending |
+| vmcache (SIGMOD'23) | 10.1145/3588687 | seed | accepted (card `leis-2023-vmcache`, secondary) |
 | TriCache (OSDI'22) | USENIX | seed | pending |
 | uCache (2026), Calico (2026), StreamCache, ScalaCache (2024) | to resolve | seed | pending (local copies in papers/io-memory) |
 | AnyBlob (PVLDB'23) | VLDB | seed | pending |
@@ -90,7 +90,7 @@
 | TMO (ASPLOS'22) | to resolve | seed | pending: PSI and memory.high as control signals for #296 |
 | Lightswap | to resolve | seed | pending: not yet located |
 | STXXL | to resolve | seed | pending |
-| io_uring for High-Performance DBMSs (Jasny et al., PVLDB 19) | arXiv 2512.04859 | seed | pending |
+| High-Performance DBMSs with io_uring (Jasny et al., PVLDB 19) | arXiv 2512.04859 | seed | accepted (card `jasny-2026-iouring`, secondary) |
 | Didona et al., storage APIs (SYSTOR'22) | to resolve | earlier review | pending |
 | Haas and Leis, modern NVMe (2023) | to resolve | earlier review | pending |
 | Crotty et al., mmap in DBMSs (CIDR'22) | CIDR | earlier review | pending: supports regime choice |

@@ -6,7 +6,7 @@ year: 2023
 venue: Journal of Parallel and Distributed Computing 172, 51–68
 doi: 10.1016/j.jpdc.2022.10.005
 fulltext: authors' version (earlier review, helper)
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/losc-jpdc22.pdf
+local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/losc-jpdc22.pdf sha256:290cc00b018a81f28af6a1653fabfcd84723d26ab93842018406ae8cb7c82144
 code: none found
 record: S2:0d4b47651e28110facb1aa56147e5f58d787ca80
 read: partial

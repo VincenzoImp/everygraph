@@ -6,7 +6,7 @@ year: 2022
 venue: FAST 2022
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/fast22/presentation/yang
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/recent/ioeorder-fast22.pdf
+local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/recent/ioeorder-fast22.pdf sha256:5410d1fc90a5678bbf449dff60552af3229c431343095120cbed92600a2cd5cf
 code: not checked
 record: S2:392e208a701521d19c5561e1fc62a86667e4adb7
 read: partial

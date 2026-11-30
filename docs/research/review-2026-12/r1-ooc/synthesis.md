@@ -136,8 +136,8 @@ the question; P2 and P4 decide whether a read-ahead is worth building.
 
 - **A planner rule:** the streamed regime reads the data part with direct I/O when the data
   part does not fit beside the state (today no product caller of `FileSource::open_direct`
-  exists; the Python and run paths read through `file.section(OUT_DATA)` or
-  `lists.data`). #46 ticks "Buffered and direct modes chosen by the planner", but in the
+  exists; the Python path opens the file with the buffered `FileSource::open`,
+  `crates/everygraph-py/src/kernels.rs` l. 112–116, and streams its `OUT_DATA` section). #46 ticks "Buffered and direct modes chosen by the planner", but in the
   code only the benchmark examples open the file for direct reads. The audit (a0) should
   check this tick.
 - **Overlap:** one window of read-ahead per worker (double buffering), or a shared reader
@@ -185,7 +185,8 @@ engine use what it is given, when it helps, without being forced to use all of i
 | GraphMP | "compressed edge cache": as many edge shards as fit, kept, never evicted | picks the compression of the cache by `S ÷ γ ≤ C` (graph size, ratio, cache size); if nothing fits, the densest mode and "caches as many shards as possible" | EU-2015 PageRank, 10 iterations: 48,650 s with the page cache only, 42,075 / 34,077 / 9,678 / 5,868 s with caches holding more (their HDD RAID machine; arXiv 1810.04334, evaluation, Fig. 8) | `sun-2019-graphmp` |
 | FlashGraph | SAFS, a user-space page cache, beside the vertex state | a fixed cache size given by the user | 1 GB cache: every application ≥ 65% of its speed with 32 GB; WCC and BC about 90%; PageRank the most sensitive (FAST'15 § 5.6, Fig. 14) | `zheng-2015-flashgraph` |
 | GridGraph | only stream buffers; "other free memory can be used by page cache to hold edge data" | the kernel | "when the volume of active edges … is smaller than memory capacity, the page cache could buffer almost all of the edges" (ATC'15 § 3 and § 4.2) | `zhu-2015-gridgraph` |
-| Basc / IOE-Order (earlier review, helper) | a static cache of edge lists chosen before the run | by out-degree bins, "load the first bins" | BFS 17–22% faster than Norder+GVS (SATA SSD; FAST'22) | in the earlier `ooc.md` § 1b; no card yet |
+| Basc (ATC'19) and IOE-Order (FAST'22) | a static cache of edge lists chosen before the run, taken from the page cache's share | Basc: vertex pre-selection (GVS) minimizing weighted I/O; IOE-Order: degree bins, "load the first bins" | Basc § 2.3: a 6× larger page cache raised hit ratios by only 5–10% for BFS-like kernels (Twitter, FlashGraph); with the total fixed, giving more of it to the static cache "consistently improves" performance (Fig. 7). IOE-Order: BFS 17–22% faster than Norder+GVS (SATA SSD, earlier review) | `lee-2019-basc`, `yang-2022-ioeorder` |
+| CAVE | a concurrent block cache | fixed share of the dataset (3% in most runs) | the blocked layout, which reads each block once per iteration, "remains unaffected by the cache size" on Friendster; the non-blocked one gains up to 5.1× over GridGraph at large caches (SIGMOD'24 § 6, Fig. 7(A)) | `papon-2024-cave` |
 | ACGraph | a 4 KiB-frame buffer pool | fixed by the user | "insensitive to cache pool size once it exceeds a modest threshold (e.g., 40 MB)" (§ 6.1): with asynchronous execution, the pool barely matters | `chen-2025-acgraph` |
 
 Three lessons:
@@ -330,9 +331,16 @@ the sub-round schedule, or seeds.
    (CAVE fixes concurrency by a device probe; ACGraph by an online scheduler).
 3. **Between phases:** the memory split (§ 3).
 
+**Signals.** Refaults per pass (#296's plan), the cgroup's system time per byte read
+(§ 1.1 shows it is a clean signal: 1.33–1.45 s/GB whenever the page cache works against
+the limit), and PSI, the kernel's "lost work due to resource shortage" metric that Meta's
+TMO uses to decide how much memory to offload (Weiner et al., ASPLOS'22, § 3.2; read in
+part here, in full by the earlier review). PSI is Linux only; the refault count is the
+portable fallback through `/proc/self/io` read bytes.
+
 **Limits.** A switch costs one pass or one phase of reads at most. Adaptation must not
 hide a plan that is wrong by much: #296's refusal stays for the case where no regime
-fits. The decision log goes into the result's provenance (#m3-29).
+fits. The decision log goes into the result's provenance (m3-29).
 
 **Smallest experiment:** Friendster PageRank mapped under 8 GiB (the thrashing case of
 #296), with a hand-made switch to the streamed source after pass 1 when refaults exceed
