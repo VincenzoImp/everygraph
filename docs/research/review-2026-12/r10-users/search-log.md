@@ -18,6 +18,8 @@ search. The OpenAlex citation-graph pass is pending (see the first table).
 | 2026-11-30 | Unpaywall | DOIs of the exploration-tool cluster (8) | — | 1 | 1 | Only Pavlopoulos 2017 has an open copy (PMC). |
 | 2026-11-30 | Web search | "GraphTrail analyzing large multivariate heterogeneous networks exploration history pdf" | — | 10 | 1 | Microsoft Research copy of GraphTrail. |
 | 2026-11-30 | Crossref, arXiv API | record lookups for every card of the area agent | — | — | — | OpenAlex records used where fetched before the budget ran out; Crossref or arXiv otherwise. |
+| 2026-11-30 | Web search (fallback; arXiv API and OpenAlex unavailable) | "study comparing LLM agent simulated users with real users usability test behavior differences 2025 2026" | — | 9 | 3 | Pass 2, negative/contrastive query. Kept 2603.11245 (Sim2Real, 451 people), 2601.17087 (Lost in Simulation), 2601.15777 (UXCascade, seeded issues); seen and not carded: 2509.17619 (human vs agent in conversations), 2605.20204 (RealUserSim): same finding, conversational tasks. |
+| 2026-11-30 | Semantic Scholar, one hop both ways (`tools/s2snowball.py`) | seeds: zong-2022-screenreader, fabrikant-2006-regions, hay-2008-resisting, duan-2024-uifeedback, hamalainen-2023-synthetic, dunne-2012-graphtrail | title keyword filter; not already carded | 634 | 4 | Pass 2 snowball (`pass2/snowball-top5.tsv` in scratch). Hay 2008 not resolved by S2. Kept: Exploring MLLMs perception of network visualization principles (miller-2026-mllmstress), "This human study did not involve human subjects" (hullman-2026-llmsimulations); frontier rows: HindSight (Feng 2017), Cognitive biases in visualizations (Dimara 2018 book), AI in automated and remote UX evaluation review (2025), "Will AI also replace inspectors?" (2025). Most other hits: LLM persona and social-simulation work outside usability, chart accessibility systems (VizAbility, MAIDR, chart QA for BLV) for charts not networks, and r4-area map-like layouts (Cartograph, Mapsets). |
 
 ## Cluster `tasks`
 
@@ -48,9 +50,52 @@ Additions carded: li-2023-networknarratives (partial), behrisch-2026-graphpolari
 leads, not carded. The searches are weak because the scholarly APIs were down; a rerun of
 searches 1, 2 and 6 after the OpenAlex reset is advisable.
 
+## Cluster `tools`
+
+API status: OpenAlex answered "Rate limit exceeded" (free daily budget for this IP used up)
+on the first call; not retried. Crossref worked for DOI records and keyword searches.
+Unpaywall worked for open-access lookups. Keyword searches on Crossref returned mostly
+noise, so the web-search tool was used as a fallback and is logged as such.
+
+### Locating full texts of the assigned list
+
+| # | Tool | Terms or id | Result |
+|---|---|---|---|
+| 1 | Unpaywall ×8 | the 8 DOIs of the list | only Nobre 2019 open (OSF preprint upbm2); others closed at the publisher |
+| 2 | poloclub.github.io/polochau page | links matching bigcomp, vigor | author PDFs: 15-bigcomp-sensemaking.pdf, 17-vast-vigor.pdf |
+| 3 | perer.org page | PDF links | only CV listed; papers found by web search |
+| 4 | Web search | Perer Shneiderman "Balancing systematic and flexible exploration of social networks" pdf | cs.umd.edu/~ben/papers/Perer2006Balancing.pdf used (gatech course copy timed out) |
+| 5 | Web search | van Ham Perer "Search, show context, expand on demand" pdf | perer.org/papers/adamPerer-DOIGraphs-InfoVis2009.pdf |
+| 6 | Web search | "Integrating statistics and visualization" Perer Shneiderman CHI 2008 pdf | HCIL TR URL returned HTML; cs.umd.edu/~ben/papers/Perer2008Integrating.pdf used |
+| 7 | Web search | "First steps to NetViz Nirvana" NodeXL Bonsignore pdf | cs.umd.edu/users/ben/papers/Bonsignore2009First.pdf |
+| 8 | Web search ×2 | Batch Elmqvist "interactive visualization gap" pdf; visgap umd/aarhus | umiacs URLs dead; cs.au.dk/~elm/pdf/visgap.pdf (submitted version) |
+| 9 | r4-maps cards directory | grep van Ham, TVCG.2009.108, Nobre, cgf.13728 | no r4 card for either; both carded here |
+
+### Keyword searches for additions
+
+| # | Tool | Date | Terms | Filters | Hits | Kept | Why |
+|---|---|---|---|---|---|---|---|
+| 10 | OpenAlex `/works?search=` | 2026-11-30 | large graph exploration user study | from 2019 | error (rate limit) | — | API unavailable |
+| 11 | Crossref `query.bibliographic` | 2026-11-30 | large graph exploration visualization user study evaluation | from-pub-date 2019, rows 20 | 5,053,381 total; top 20 read | 0 | KG exploration tools, temporal encodings, hybrid layouts; none an evaluated large-graph exploration tool with analysts |
+| 12 | Crossref `query.bibliographic` | 2026-11-30 | Gephi users study network analysis practice | as 11 | 7,900,797; top 20 read | 0 | all are studies that *use* Gephi, none studies its users |
+| 13 | Crossref `query.bibliographic` | 2026-11-30 | NetworkX igraph users usability study | as 11 | 3,478,353; top 20 read | 0 | noise (generic usability); matlab-igraph JOSS paper only |
+| 14 | Web search (fallback) | 2026-11-30 | user study large network exploration tool analysts evaluation TVCG 2022–2024 node-link scalable graph exploration participants | none | 9 | 1 | Yoghourdjian et al. 2021 (22 participants, node-link scalability limit) → yoghourdjian-2021-scalability. Seen, not kept: bipartite vs node-link vs matrix crowd study (TVCG 2022, r4-maps territory); GEGraph embedding-guided layouts (arXiv 2208.13699, lead) |
+| 15 | Web search (fallback) | 2026-11-30 | study of how researchers use Gephi Cytoscape interviews network visualization practice users survey | none | 9 | 1 | Alzahrani & Fernstad 2023 (98-person survey + 5 interviews) → alzahrani-2023-biotools (weak). DiVA requirement survey (25 users) → lead. Li 2023 KG practice already carded |
+| 16 | Web search (fallback) | 2026-11-30 | NetworkX igraph user study usability network analysis library programmers interview notebook | none | 9 | 0 | only benchmarks (Research Square 2024 SNA tool comparison), the igraph software paper and notebook studies without graph libraries |
+| 17 | Unpaywall + figshare API | 2026-11-30 | 10.1177/14738716231181545 | — | CC BY copies; SAGE PDF returned HTML; Newcastle eprints has a self-signed TLS certificate (not bypassed); figshare file 70130808 used | — | — |
+| 18 | Crossref `query.bibliographic` | 2026-11-30 | Scalability of Network Visualisation from a Cognitive Load Perspective Yoghourdjian | rows 3 | 1 match | — | DOI 10.1109/tvcg.2020.3030459 |
+
+### Verdict on the NetworkX / igraph / graph-tool gap
+
+Confirmed, within the limits of searches 13 and 16 (no OpenAlex, no Semantic Scholar):
+no study that observes or interviews users of NetworkX, igraph or graph-tool was found.
+Studies of Gephi and Cytoscape users exist only as surveys of opinion on predefined
+factors (Alzahrani 2023) or as requirement surveys inside tool papers (DiVA). A rerun of
+search 10 on OpenAlex after the budget reset is advisable.
+
 ## Cluster `misreading`
 
-## Service status
+### Service status
 - OpenAlex: worked for the first batch of DOI lookups (13 records saved in
   `meta/misreading/oa_*.json`), then returned "Rate limit exceeded … $0 remaining" for every
   call (shared IP budget). No OpenAlex keyword search was possible.
@@ -62,7 +107,7 @@ searches 1, 2 and 6 after the OpenAlex reset is advisable.
 - Fallback for discovery: the WebSearch tool (general web). Every candidate found there was then
   checked against Crossref.
 
-## Identifier lookups (brief list)
+### Identifier lookups (brief list)
 | Work | Query | Result |
 |---|---|---|
 | Blythe 1995/96 | OpenAlex doi:10.1007/BFb0021784 | wrong work (Agarwal et al., quasi-planar graphs) |
@@ -75,7 +120,7 @@ searches 1, 2 and 6 after the OpenAlex reset is advisable.
 | Elhamdadi 2022 | arXiv 2209.14276 | used directly |
 | others | OpenAlex doi:… | matched the brief |
 
-## Keyword searches
+### Keyword searches
 | # | Engine | Query | Hits looked at | Kept |
 |---|---|---|---|---|
 | 1 | Semantic Scholar (2016–2026) | spatialization distance similarity user study | none (429) | — |
@@ -88,11 +133,122 @@ searches 1, 2 and 6 after the OpenAlex reset is advisable.
 | 8 | WebSearch (trust) | Xiong "Examining the components of trust in map-based visualizations" TrustVis 2019 | 10 | **pandey-2023-trust** (card); leads: Xiong 2019, Vistrust 2024, Prestby 2023 "Trust in maps" (CaGIS) |
 | 9 | WebSearch (finding copies) | Venturini/Jacomy/Jensen pdf; Fabrikant/Montello/Mark pdf; Saket recall pdf; Purchase 1997 pdf; Blythe pdf; Hogräfer pdf | — | located author/repository copies; found fabrikant-2004-network via the author's /pubs/ directory |
 
-## Citation chasing
+### Citation chasing
 - fabrikant-2006-regions → ref. 3 → **fabrikant-2004-network** (read, carded).
 - fabrikant-2006-regions → Fabrikant & Montello 2008 IJGIS (instructions): author PDF is
   password-protected → missing file.
 - hograefer-2020-maplike → Tory et al. 2007, 2009 (points vs landscapes; recall) → leads.
+
+## Cluster `nonvisual`
+
+OpenAlex was unavailable for most of the work: the free daily budget for this IP was used up
+("Rate limit exceeded", reset at 00:00 UTC). Seven record lookups by DOI succeeded before that
+(Zong, Lundgard, Thompson, Srinivasan, Chundury, Sharif 2021, Sharif 2022). Semantic Scholar
+returned 429 on the first calls. Searches below use Crossref (`/works?query.bibliographic=...
+&filter=from-pub-date:2015-01-01`), the arXiv export API, Unpaywall and web search.
+
+### Records and copies of the given list
+| Query / lookup | Service | Result |
+|---|---|---|
+| doi 10.1111/cgf.14519, 10.1109/TVCG.2021.3114770, 10.1145/3544548.3581186, 10.1145/3597638.3608405, 10.1109/TVCG.2021.3114829, 10.1145/3441852.3471202, 10.1145/3491102.3517431 | OpenAlex works/doi | records W4280523692, W3202687543, W4366549553, W4387793649, W3202733979, W3205973265, W4225166214 |
+| id_list 2311.04502, 2308.08475 | arXiv export API | TADA = 10.1145/3613904.3642222 (CHI'24); Data Navigator = 10.1109/TVCG.2023.3327393 (VIS 2023, TVCG) |
+| the 9 DOIs | Crossref works/doi | all confirmed (titles, venues, pages) |
+| "Understanding Screen-Reader Users' Experiences with Online Data Visualizations" pdf wobbrock | web search | faculty.washington.edu/wobbrock/pubs/assets-21.01.pdf |
+| "Chart Reader" ... pdf microsoft | web search | cutrell.org/papers/Thompson-CHI2023-ChartReader.pdf |
+| VoxLens | Wobbrock pubs index | chi-22.04.pdf (chi-22.01 is Ga11y, discarded) |
+| Azimuth pdf | web search; Tableau page 403; dl.acm.org pdf = HTML (bot wall, not retried) | arjun010.github.io/assets/papers/azimuth-assets23.pdf |
+| "Towards Understanding Sensory Substitution..." pdf | web search x2, Unpaywall (none), Europe PMC (subscription), pure.au.dk (no file), ca3.dk, Patnaik site | no legal copy |
+
+### Topic searches (Crossref, 2015-)
+| Query | Useful hits |
+|---|---|
+| screen reader network diagram blind | none on networks (artboards CHI'21 10.1145/3411764.3445242, off topic) |
+| blind users graph exploration audio node-link | none on networks; tabular exploration DIS'24 10.1145/3643834.3661609 (lead) |
+| accessible tree navigation screen reader hierarchy | Chart Reader, Azimuth, Zong (already listed); AccessViz'24 screen reader + sonification 10.1109/accessviz64636.2024.00009 (lead) |
+| audio-tactile interactive map visually impaired | Brock et al. SIGACCESS 2015 10.1145/2850440.2850441; Visually augmented audio-tactile graphics TACCESS 2018 10.1145/3186894 |
+| accessible node-link diagram screen reader | TADA (already listed) |
+| sonification network graph blind | nothing on networks of size |
+| tactile presentation of network data text matrix or diagram | Yang et al. CHI'20 10.1145/3313831.3376367 -> carded |
+| accessible interactive maps for visually impaired users review | Ducasse, Brock, Jouffrais 2018 10.1007/978-3-319-54446-5_17 -> carded; Cartographic Perspectives 2017 10.14714/cp88.1391 (lead) |
+| AltGeoViz accessible geovisualization screen reader pan zoom | AltGeoViz VIS'24 10.1109/vis55277.2024.00020 -> carded |
+| geospatial data visualizations screen-reader users information extraction | Sharif ASSETS'22 10.1145/3517428.3550363 (lead); drill-down W4A'23 10.1145/3587281.3587284 (lead) |
+| non-visual auditory map viewer Audiom | Biggs et al. ICAD'22 10.21785/icad2022.027 -> carded; Audiom Indoor W4A'26 10.1145/3800424.3800435 (lead) |
+| Umwelt accessible structured editing multi-modal data representations | Umwelt CHI'24 10.1145/3613904.3641996 (lead) |
+| screen reader hierarchical data treemap accessible | nothing new |
+| blind people network graph comprehension accessible | nothing new |
+| Olli accessible visualization screen reader tree | nothing new in Crossref (Olli is a VIS'22 short/toolkit; lead) |
+| chart question answering blind low vision | Crossref error (no result) |
+
+### Copies of the additions
+| Work | Where found |
+|---|---|
+| Yang CHI'20 | Unpaywall -> arxiv.org/pdf/2003.14274 |
+| AltGeoViz | arXiv export API ti:AltGeoViz -> 2406.13853 |
+| Biggs ICAD'22 | Unpaywall -> smartech (DNS dead), PMC pdf (bot wall, not bypassed), Europe PMC render (HTML); repository.gatech.edu handle 1853/67387 bitstream via its public REST API |
+| Ducasse 2018 | Unpaywall -> arxiv.org/pdf/2208.14685 (also inria HAL hal-01515347) |
+
+### Decisions
+- Four additions chosen for the m5-16 question: one network study with blind readers (Yang),
+  one screen-reader zoom/pan map (AltGeoViz), two from the geographic-map accessibility
+  community (Biggs Audiom; Ducasse/Brock/Jouffrais review).
+- Not carded, kept as leads: Sharif ASSETS'22 geospatial, Umwelt, Olli, Brock 2015.
+- Raw Crossref outputs: raw/nonvisual-crossref-1.txt, raw/nonvisual-crossref-2.txt
+
+## Cluster `a11y`
+
+OpenAlex answered normally during this run (used for open-access checks and the Szpiro abstract).
+Semantic Scholar returned 429 on the first batch, then two single calls succeeded. Bibliographic
+records come from Crossref through tools/reccr.py. ACM DL PDF links returned the bot wall (HTML),
+not retried.
+
+### Records and copies of the given list
+| Query / lookup | Service | Result |
+|---|---|---|
+| 8 DOIs of the list | Unpaywall | OA only for 10.1145/3411764.3445544 and 10.1145/3557899, both ACM links (bot wall) |
+| "How accessible is my visualization" Chartability pdf | web search | domoritz.de/papers/2022-Chartability.pdf -> read |
+| "Accessibility of Command Line Interfaces" Sampath pdf | web search | research.google page -> storage.googleapis.com/.../6065.pdf -> read |
+| Kim et al. 2021 design space pdf (x2, incl. filetype:pdf) | web search, EG DL, S2, OpenAlex | EG DL bitstream needs login; supplementary zip only; no author copy -> missing |
+| Vigo et al. 2013 pdf (x3: generic, Manchester, ECU) | web search, OpenAlex, ECU repository | ECU record has abstract only; RG not fetched (anti-bot) -> missing |
+| Angerbauer CVD pdf | web search | visvar.github.io PDF -> read |
+| Szpiro et al. 2016 pdf (x2, incl. filetype:pdf) | web search, AmpliLab, OpenAlex, S2 | no copy; OpenAlex abstract index -> abstract |
+| Wu/Szafir IDD pdf | web search | stateofthestates.ku.edu copy -> read |
+| Fan/Siu COVID TACCESS pdf | web search, NSF PAR | par.nsf.gov/servlets/purl/10379157 -> read |
+| WCAG 2.2; APG tree view; APG grid | w3.org | fetched HTML, converted to text, read |
+| Deque "automated testing coverage" report 57% | web search; deque.com page | blog -> PDFs on accessibility.deque.com (automated and semi-automated) -> read |
+
+### Topic searches (2019-2026)
+| # | Query | Service | Useful hits |
+|---|---|---|---|
+| a11y-1 | empirical comparison automated web accessibility testing tools axe WAVE Lighthouse missed issues manual audit study 2020..2025 | web search | Pool W4A 2023 "Accessibility Metatesting" (arXiv 2304.07591) -> carded; Frazao & Duarte W4A 2020 (lead); vendor Evinced 2026 figure (secondhand, not used) |
+| a11y-1b | study percentage of accessibility issues found by axe-core automated tools versus manual audit 2020..2025 empirical | web search | Deque semi-automated report PDF (primary); otherwise blogs (not used) |
+| a11y-2 | low vision screen magnifier interactive data visualization zoom study arXiv 2025 2026 | web search | Sechayk et al. CHI 2026 (arXiv 2603.02498) -> carded; GraphLite TVCG 2025 (lead); VeasyGuide (lead) |
+| a11y-2b | "How People with Low Vision Access Computing Devices" filetype:pdf | web search | Wang, Zhao, Kim CHI 2024 (citing paper) -> carded |
+| a11y-3 (negative) | accessibility overlay harm study screen reader users overlays empirical | web search | ASSETS 2024 "Promise and pitfalls of overlays" (lead, not carded: Everygraph plans no overlay); several blog claims of studies that could not be traced (not used) |
+
+Not done: a Crossref keyword query for "automated accessibility testing false negatives"; the
+negative query above was the overlay one. No other sources carded beyond the three additions.
+
+## Cluster `provenance`
+
+API notes: OpenAlex worked for one DOI lookup, then "Rate limit exceeded" (daily budget, resets 00:00 UTC); not retried. Semantic Scholar batch returned "Too Many Requests"; not retried. Crossref and Unpaywall used instead.
+
+| # | Where | Query | Hits kept | Notes |
+|---|---|---|---|---|
+| 1 | Unpaywall | 13 DOIs of the assigned list | OA copies for Ragan (OSTI), Xu (OSF), Gratzl (bioRxiv/PMC), Samuel (db-thueringen), RO-Crate (arXiv 2108.06503), ManyEyes (TU/e), Rule (HAL, bot wall) | DOI 10.1109/VIS47514.2020.00024 given for Trrack is a COVID decision-making paper, not Trrack |
+| 2 | Crossref | query.bibliographic="Trrack library provenance tracking web-based visualizations" | 10.1109/VIS47514.2020.00030 (VIS 2020), OSF preprint 10.31219/osf.io/wnctb | correct Trrack DOI is ...00030 |
+| 3 | OpenAlex | search=Trrack ... | — | rate limit exceeded |
+| 4 | Semantic Scholar | batch of 8 DOIs | — | 429 Too Many Requests |
+| 5 | web | Heer Agrawala "Design considerations for collaborative visual analytics" pdf | idl.cs.washington.edu/files/2008-DesignCollabVis-IVS.pdf | author copy |
+| 6 | web | "VisTrails: visualization meets data management" pdf | sci.utah.edu/~csilva/papers/sigmod2006.pdf | author copy |
+| 7 | web | Shrinivasan van Wijk "Supporting the analytical reasoning process..." pdf | cs.tufts.edu course copy (used); ACM DL bot wall; TU/e portal 403 | institutional course page |
+| 8 | web | Rule Tabard Hollan "Exploration and explanation in computational notebooks" pdf | adamrule.com/files/papers/chi_2018.pdf | author copy |
+| 9 | author site | leomurta.github.io/papers/pimentel2019a.pdf | Pimentel MSR 2019 full text | author copy |
+| 10 | web | survey annotations in information visualization empirical insights applications challenges arXiv | Rahman et al. arXiv 2410.05579 / TVCG 2025 10.1109/TVCG.2025.3600957 | chosen for item 14 |
+| 11 | web (graph, 2020-2026) | provenance history sessions network graph exploration tool visual analytics 2022 2023 2024 | Provectories (TVCG 2021), VAST 2024 MC3 provenance map, Lee 2022 workflow environment, ProvenanceLens | none is a study of graph-tool users' history needs |
+| 12 | web (graph, 2020-2026) | graph visualization exploration history undo bookmarks reproducible sharing state study arXiv 2021..2025 | NetworkNarratives (2023), Argo Lite (2020), Raji 2021 dataless sharing, Lee 2022 | no direct study found |
+| 13 | web (graph, 2020-2026) | network exploration provenance "graph" visualization interaction history study analysts 2020..2026 node-link provenance tracking | NetworkCanvas (CHI 2026, 10.1145/3772318.3791211, not on arXiv), Visilant (arXiv 2009.09082), Lumos, ProvenanceWidgets | NetworkCanvas has no open copy found (arXiv title search empty) |
+| 14 | web (contrastive) | analysts do not use provenance history feature visualization study "history" rarely used | ProvenanceLens (arXiv 2505.11784), Block et al. VIS 2022 (arXiv 2208.03900), Lee 2022 pilot | carded: ProvenanceLens, Block 2022 |
+| 15 | arXiv API | ti:NetworkCanvas | 0 | |
 
 ## Cluster `privacy`
 
@@ -125,58 +281,48 @@ Strong additions carded: boninsegna-2025-topdown (hierarchical pair counts under
 nilizadeh-2014-community (attack that maps a weighted community graph, i.e. a summary, to outside
 data). Chen et al. 2019 (arXiv 1911.09534, periodic releases) fetched and logged as a lead, not carded.
 
-## Cluster `nonvisual`
+## Cluster `llmgraphs`
 
-OpenAlex was unavailable for most of the work: the free daily budget for this IP was used up
-("Rate limit exceeded", reset at 00:00 UTC). Seven record lookups by DOI succeeded before that
-(Zong, Lundgard, Thompson, Srinivasan, Chundury, Sharif 2021, Sharif 2022). Semantic Scholar
-returned 429 on the first calls. Searches below use Crossref (`/works?query.bibliographic=...
-&filter=from-pub-date:2015-01-01`), the arXiv export API, Unpaywall and web search.
+Raw results saved in `meta/llmgraphs/` (a1–a5 arXiv XML, c1 Crossref JSON, s1 Semantic Scholar).
 
-## Records and copies of the given list
-| Query / lookup | Service | Result |
-|---|---|---|
-| doi 10.1111/cgf.14519, 10.1109/TVCG.2021.3114770, 10.1145/3544548.3581186, 10.1145/3597638.3608405, 10.1109/TVCG.2021.3114829, 10.1145/3441852.3471202, 10.1145/3491102.3517431 | OpenAlex works/doi | records W4280523692, W3202687543, W4366549553, W4387793649, W3202733979, W3205973265, W4225166214 |
-| id_list 2311.04502, 2308.08475 | arXiv export API | TADA = 10.1145/3613904.3642222 (CHI'24); Data Navigator = 10.1109/TVCG.2023.3327393 (VIS 2023, TVCG) |
-| the 9 DOIs | Crossref works/doi | all confirmed (titles, venues, pages) |
-| "Understanding Screen-Reader Users' Experiences with Online Data Visualizations" pdf wobbrock | web search | faculty.washington.edu/wobbrock/pubs/assets-21.01.pdf |
-| "Chart Reader" ... pdf microsoft | web search | cutrell.org/papers/Thompson-CHI2023-ChartReader.pdf |
-| VoxLens | Wobbrock pubs index | chi-22.04.pdf (chi-22.01 is Ga11y, discarded) |
-| Azimuth pdf | web search; Tableau page 403; dl.acm.org pdf = HTML (bot wall, not retried) | arjun010.github.io/assets/papers/azimuth-assets23.pdf |
-| "Towards Understanding Sensory Substitution..." pdf | web search x2, Unpaywall (none), Europe PMC (subscription), pure.au.dk (no file), ca3.dk, Patnaik site | no legal copy |
+| # | Source | Query | Date | Hits shown | Kept (carded) | Leads |
+|---|---|---|---|---|---|---|
+| 1 | arXiv API | `abs:"graph" AND abs:"LLM" AND abs:"agent" AND (abs:"NetworkX" OR abs:"graph analytics" OR abs:"graph analysis")`, relevance, 25 | 2026-11-30 | 11 | 2608.01684 GABench (tan-2026-gabench), 2508.20637 GDS Agent (shi-2025-gdsagent) | 2410.18032 GraphTeam; 2602.21604 Analytics-Augmented Generation (position paper) |
+| 2 | arXiv API | `abs:"prompt injection" AND (abs:"defense" OR abs:"defence") AND abs:"AgentDojo"`, 25 | 2026-11-30 | 25 | 2503.18813 CaMeL (debenedetti-2025-camel) | 2502.05174 MELON; 2507.15219 PromptArmor; 2606.15057 AutoDojo; 2510.05244 firewalls vs benchmarks; 2610.23254 low ASR in small agents |
+| 3 | Crossref | `query.bibliographic=LLM agent graph analytics tool calling benchmark`, from 2024-01-01, 15 | 2026-11-30 | 15 | none (mostly off-topic) | 10.18653/2026.realm-1.51 MCPAgentBench; 10.21203/rs.3.rs-10962146/v1 "Are LLM-agent prompt-injection benchmarks still valid?"; 10.2139/ssrn.6607420 agent-facing information design in tool registries |
+| 4 | Semantic Scholar | `adaptive attacks break prompt injection defenses agents`, 2024–2026 | 2026-11-30 | 0 | — | HTTP 429 (rate limit); not retried. Replaced by query 5 on arXiv. |
+| 5 | arXiv API (negative/contrastive) | `abs:"adaptive attacks" AND abs:"prompt injection" AND (abs:"bypass" OR abs:"break" OR abs:"circumvent")`, 15 | 2026-11-30 | 13 | 2510.09023 (nasr-2025-attackermovessecond) | 2503.00061 Zhan et al. adaptive attacks on 8 IPI defences |
+| 6 | arXiv API (negative, GraphRAG) | `abs:"GraphRAG" AND (abs:"underperforms" OR abs:"fails" OR abs:"no benefit" OR abs:"not always")`, 15 | 2026-11-30 | 15 | none | 2506.05690 When to use graphs in RAG (GraphRAG-Bench); 2508.04276 knowledge poisoning of GraphRAG |
+| 7 | arXiv API | `abs:"text-to-cypher" OR (abs:"graph query" AND abs:"LLM" AND abs:"benchmark" AND abs:"agent")`, 15 | 2026-11-30 | 15 | none | 2412.18702 CypherBench; 2609.12746 agentic text-to-Cypher recovery |
+| 8 | Lead from area agent | arXiv 2609.35381 | 2026-11-30 | 1 | xu-2026-mcperrors | — |
 
-## Topic searches (Crossref, 2015-)
-| Query | Useful hits |
-|---|---|
-| screen reader network diagram blind | none on networks (artboards CHI'21 10.1145/3411764.3445242, off topic) |
-| blind users graph exploration audio node-link | none on networks; tabular exploration DIS'24 10.1145/3643834.3661609 (lead) |
-| accessible tree navigation screen reader hierarchy | Chart Reader, Azimuth, Zong (already listed); AccessViz'24 screen reader + sonification 10.1109/accessviz64636.2024.00009 (lead) |
-| audio-tactile interactive map visually impaired | Brock et al. SIGACCESS 2015 10.1145/2850440.2850441; Visually augmented audio-tactile graphics TACCESS 2018 10.1145/3186894 |
-| accessible node-link diagram screen reader | TADA (already listed) |
-| sonification network graph blind | nothing on networks of size |
-| tactile presentation of network data text matrix or diagram | Yang et al. CHI'20 10.1145/3313831.3376367 -> carded |
-| accessible interactive maps for visually impaired users review | Ducasse, Brock, Jouffrais 2018 10.1007/978-3-319-54446-5_17 -> carded; Cartographic Perspectives 2017 10.14714/cp88.1391 (lead) |
-| AltGeoViz accessible geovisualization screen reader pan zoom | AltGeoViz VIS'24 10.1109/vis55277.2024.00020 -> carded |
-| geospatial data visualizations screen-reader users information extraction | Sharif ASSETS'22 10.1145/3517428.3550363 (lead); drill-down W4A'23 10.1145/3587281.3587284 (lead) |
-| non-visual auditory map viewer Audiom | Biggs et al. ICAD'22 10.21785/icad2022.027 -> carded; Audiom Indoor W4A'26 10.1145/3800424.3800435 (lead) |
-| Umwelt accessible structured editing multi-modal data representations | Umwelt CHI'24 10.1145/3613904.3641996 (lead) |
-| screen reader hierarchical data treemap accessible | nothing new |
-| blind people network graph comprehension accessible | nothing new |
-| Olli accessible visualization screen reader tree | nothing new in Crossref (Olli is a VIS'22 short/toolkit; lead) |
-| chart question answering blind low vision | Crossref error (no result) |
+Notes. Semantic Scholar answered 429 on most calls today (also for record lookups); the
+arXiv API answered 429 from about mid-session, so the records of debenedetti-2025-camel,
+nasr-2025-attackermovessecond and xu-2026-mcperrors come from OpenAlex (it answered).
+OpenAlex was not used for searching.
 
-## Copies of the additions
-| Work | Where found |
-|---|---|
-| Yang CHI'20 | Unpaywall -> arxiv.org/pdf/2003.14274 |
-| AltGeoViz | arXiv export API ti:AltGeoViz -> 2406.13853 |
-| Biggs ICAD'22 | Unpaywall -> smartech (DNS dead), PMC pdf (bot wall, not bypassed), Europe PMC render (HTML); repository.gatech.edu handle 1853/67387 bitstream via its public REST API |
-| Ducasse 2018 | Unpaywall -> arxiv.org/pdf/2208.14685 (also inria HAL hal-01515347) |
+## Cluster `evalmethods`
 
-## Decisions
-- Four additions chosen for the m5-16 question: one network study with blind readers (Yang),
-  one screen-reader zoom/pan map (AltGeoViz), two from the geographic-map accessibility
-  community (Biggs Audiom; Ducasse/Brock/Jouffrais review).
-- Not carded, kept as leads: Sharif ASSETS'22 geospatial, Umwelt, Olli, Brock 2015.
-- Raw Crossref outputs: raw/nonvisual-crossref-1.txt, raw/nonvisual-crossref-2.txt
+OpenAlex budget exhausted for the day. arXiv API and Semantic Scholar search answered
+HTTP 429 when the keyword searches ran; Crossref and the web search tool were used.
+
+| # | Engine | Query | Filters | Hits seen | Kept |
+|---|---|---|---|---|---|
+| 1 | Crossref /works?query.bibliographic | visualization evaluation practice review | from-pub-date 2018-01-01, rows 8 | 8, all off-topic (GAN, book reviews, BELIV front matter) | none |
+| 2 | Crossref | think-aloud visual analytics evaluation | 2018+, rows 8 | 8, off-topic (think-aloud in driving, maps, learning analytics) | none |
+| 3 | Crossref | number of participants usability problems replication sample size | 2018+, rows 8 | 8, psychology replication papers | none |
+| 4 | Crossref | graph visualization user study evaluation tasks | 2018+, rows 8 | 8 single-system studies | none |
+| 5 | Semantic Scholar search | evaluation of visual analytics systems review practice | year 2018-2026 | HTTP 429 | — |
+| 6 | Semantic Scholar search | usability testing sample size problem discovery how many participants | 2018-2026 | HTTP 429 | — |
+| 7 | Semantic Scholar search (contrastive) | limits of LLM simulated participants replacing human participants user studies | 2018-2026 | HTTP 429 | — |
+| 8 | arXiv API | abs:visualization AND abs:evaluation AND (user study/studies) AND (review/survey/practice); abs:think-aloud AND (visualization OR visual analytics); abs:usability AND abs:"sample size"; contrastive LLM simulated participants | max 10 | HTTP 429 (empty) | — |
+| 9 | Web search | systematic review evaluation of visual analytics systems user studies practice 2020..2025 TVCG | — | 9 | Islam et al. 2024 (carded: islam-2024-vareview); Khayat et al. 2019 (carded: khayat-2019-summative); arXiv 2408.16080 (lead) |
+| 10 | Web search | usability problem discovery sample size reanalysis "number of participants" 2019–2023 | — | 10, mostly pre-2018 (Lewis 1994/2006, Schmettow 2012) and a MeasuringU article | leads only |
+| 11 | Web search (contrastive / negative) | LLM simulated participants cannot replace human participants HCI user studies limitations arXiv | — | 9 (UXAgent, Simulacrum of Stories, surrogate-validity papers) | leads for the area agent; no card (outside this cluster's scope) |
+| 12 | Crossref | Strategies for evaluating visual analytics systems systematic review new perspectives; validity generalizability feasibility summative evaluation methods visual analytics | rows 3 | records for the two additions | 10.1177/14738716231212568, 10.1109/tvcg.2019.2934264 |
+
+Source look-ups (not keyword searches): Crossref records for all 14 listed works;
+Unpaywall for open copies; one Semantic Scholar batch call (openAccessPdf); Europe PMC
+(Faulkner abstract, PMID 14587545); web searches for author copies of Saraiya, Sauro,
+Greenberg, Hertzum, Plaisant, Shneiderman, Forsell, Card, Nielsen, Faulkner.
 
