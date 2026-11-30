@@ -1,20 +1,27 @@
 ---
 title: Showcase map 1: the Wikipedia link graph
-milestone: M8 · CLI, docs and v0.1 launch
+milestone: F5 · Packages and v0.1 launch
 labels: type:feature, area:launch, P0, risk:medium, size:M
 ---
-**Why.** A public map everyone understands at a glance, with real labels (article titles), is the clearest demonstration of semantic zoom. English Wikipedia's link graph is on the order of 10^7 nodes and several 10^8 links — comfortably in range.
+**Goal.** One public map that everyone understands at a glance, with real labels, built by the released tools under a budget, from a script anyone can run.
 
-**Scope**
-- [ ] Pipeline from the public dumps (pagelinks + page tables) to `.eg` with titles as ids and namespace/category as properties
-- [ ] Communities, map hierarchy, region labels from top-PageRank article titles
-- [ ] Published as a static map with search by title; a short write-up of what the map shows and what it does not
-- [ ] Review with the checklist from {{#m5-12-honest-map}}
-- [ ] Record full build time, peak memory and file size on a laptop-class budget
+**Context**
+- English Wikipedia's link graph is about 10^7 nodes and several 10^8 links (estimate from the dumps' sizes): in range for one machine, and labelled by article titles, which shows semantic zoom.
+- Approved as the first public showcase (`design/preview/choices.md` D3).
+- The honest-map rules ({{#m5-12-honest-map}}) apply: captions say what the map shows and what it does not.
 
-**Acceptance**
-- Link opens on desktop and mobile; searching an article flies to it; build reproducible from a script in the repository
+**Design**
+- A script in the repository: the public dumps (pagelinks and page tables) → `.eg` with titles as ids and namespace and category as properties → communities → map → static export with search by title.
+- Region labels from the top-PageRank titles of each region.
+- Built with the CLI only, under a budget below the in-memory need of the build, with the default settings.
+- A short write-up: what the map shows, what it does not, how to rebuild it.
 
-**Depends on** {{#m8-01-cli}}, {{#m5-04-search-index}}, {{#m5-12-honest-map}}
+**Acceptance criteria**
+- [ ] The script rebuilds the map from the dumps; two runs give byte-identical `.egmap` files.
+- [ ] Build time, peak memory (cgroup), bytes read and written and file sizes per phase are recorded in a result file, with the budget used.
+- [ ] The link opens on desktop and in a mobile emulation in Playwright; searching an article flies to it (scripted check).
+- [ ] The honest-map checklist of {{#m5-12-honest-map}} is filled in the PR.
 
-**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Approved as the first public showcase (`choices.md` D3).
+**Depends on** {{#m8-12-cli-rest}}, {{#m5-04-search-index}}, {{#m5-12-honest-map}}
+
+**Design reference (decided 2026-11-25, `design/DECISIONS.md`).** `design/preview/choices.md` D3; the viewer and export pages under `design/preview/style/`.

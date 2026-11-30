@@ -1,27 +1,36 @@
 ---
-title: Temporal segments and incremental appends
-milestone: M9 · After v0.1
-labels: type:feature, area:format, P1, risk:high, size:XL, lab-evidence
+title: Segments and appends: manifest, levelled merge, layered dictionary, multi-run source
+milestone: 0.x · Dynamic
+labels: type:feature, area:format, P1, risk:high, size:L, lab-evidence
 ---
-**Why.** v0.1 graphs are immutable snapshots. Real datasets grow daily (new blocks, new messages). The design from {{#m7-05-temporal}}: append-only, time-partitioned adjacency segments, LSM-style — "as of T" is a union of whole segments with only boundary segments filtered, and appending is writing a new segment.
+**Goal.** A graph file can grow: an append writes a new run of edges, kernels read the base and the runs as one graph, and merges keep the file small, all without changing any result or the file's identity.
 
-**Scope**
-- [ ] Segment format and manifest inside `.eg`; merge/compaction policy. Already fixed by the 0.1 container and kept: required feature bit 0 `segments`, set exactly when the file has segments; the manifest as kind 6, named `segments`; segment sections named `seg/NNNNNNNN/…`; the graph identity of a segmented file (`docs/spec/eg-container.md` §§ 4, 6, 10, 13). This issue specifies the manifest's byte layout, the merge policy and the reading rules
-- [ ] Id dictionary growth: layered, new keys get new dense ids after the existing ones, and a merge that rebuilds the MPHF keeps every id (ADR 0028, S5)
-- [ ] Kernels over multi-segment sources through the edge-map framework
-- [ ] Incremental maintenance where cheap (degrees, components by union-find); recompute otherwise. Stored results are keyed by the graph identity, which for a segmented file covers the manifest and so the ordered list of runs (`docs/spec/eg-container.md` § 6)
-- [ ] Incremental community update and map stability across updates (research: dynamic Leiden variants)
-- [ ] Time-respecting path queries
-- [ ] The rules already written for segments (ADR 0028): `.events` per run; the reserved `sparse` index flag (`docs/spec/eg-adjacency.md` § 3); byte-identical merges (§ 4); pair aggregates stored by the newest run that touches a pair, over all runs, superseding older values; `duplicates="sum"` with float weights, and an append that would overflow a pair sum's type, not appendable (`docs/spec/graph-semantics.md` § 4.3); statistics per run and updated exactly and incrementally for the whole graph (§ 2.7); graph order and a layered dictionary that keeps every id on merge (§ 2.3, ADR 0008); results that do not depend on how runs are merged or compacted (`design/DECISIONS.md`)
+**Context**
+- 0.1 graphs are immutable. Real datasets grow daily (blocks, messages).
+- Already fixed by the 0.1 container: required feature bit 0 `segments`, set exactly when the file has segments; the manifest as kind 6, named `segments`; segment sections `seg/NNNNNNNN/…` (`docs/spec/eg-container.md` §§ 4, 6, 10, 13). Rules written for segments (ADR 0028): `.events` per run; the reserved `sparse` index flag (`docs/spec/eg-adjacency.md` § 3); byte-identical merges (§ 4); pair aggregates stored by the newest run that touches a pair; `duplicates="sum"` with float weights not appendable (`docs/spec/graph-semantics.md` § 4.3); statistics per run, updated exactly (§ 2.7); a layered dictionary that keeps every id on merge (§ 2.3, ADR 0008).
+- The review split the old XL issue in three (r9 § 8a): (a) this issue; (b) result maintenance after an append, {{#x-dyn-01-result-maintenance}}; (c) incremental Leiden and stable map updates, research, {{#rs-05-incremental-leiden}}.
+- Decided as text before 0.1 (r9 R1, R3, R4; written by the `.eg` freeze {{#m2-36-format-freeze}}):
+  - **R1:** the identity of a segmented file is a chain over its batches, `id_k = BLAKE3(id_{k−1} ‖ digest_k)`, with `digest_k` recorded at append and never recomputed. A merge or compaction never changes the identity. Today's manifest-hash identity would lose every stored result on each merge.
+  - **R3:** an event's edge id is the run's first edge id plus its position in the batch, kept across merges.
+  - **R4:** node and edge ids are never reused.
+- Storage design from the literature (r9; `docs/research/sota-dynamic.md` C4): a levelled log of compressed immutable runs; each level about 10× the one above (LSMGraph's T = 10, their machine); a merge is a pure function of its inputs; "as of T" takes whole runs with `t_max ≤ T` and filters only runs with `t_min ≤ T < t_max`.
+- {{#m9-11-compaction-invariant}} fixes, before any code here, how results stay independent of merging.
+- Retractions get only a reserved run flag in the manifest (r9 R6); they are not built.
 
-**Acceptance**
-- Appending 1% new edges to a 1 B-edge graph takes time proportional to the new data, and "as of" queries at 100 time points do not rescan the whole graph
+**Design**
+- Production practice: Iceberg and Delta Lake (snapshot identity that compaction does not change; `replace` / `dataChange = false`), LSMGraph and RocksDB's levelled compaction.
+- The manifest's byte layout: runs with their batch number, digest, event-time range, edge-id base and level; the reserved retraction flag.
+- Append: a new run in the D4 format with the sparse segment index; the dictionary grows by a layer (new keys get new dense ids after the existing ones).
+- Merge policy: deterministic (the four primitives of r9 § 8a), levelled, triggered by counts only (runs per level), never by timers.
+- A multi-run `Source` that merges each node's lists in canonical order into its reader's buffer; the drivers do not change (sealed Source, {{#f1-04-source-seal}}).
+- `verify` checks a merged run byte for byte against the run an encoder writes for the same pairs.
 
-**Second research wave (2026-11-25, `docs/research/README.md` D1, D2, D4).** No code here before {{#m9-11-compaction-invariant}} has fixed how results stay independent of merging.
-- *Storage:* a levelled log of compressed, immutable runs, each in the D4 format with the sparse segment index; a levelled (Bentley–Saxe) merge with each level about 10× the one above (LSMGraph's T = 10, ≤ 5 levels, MemGraph 64 MB; SIGMOD'24, their machine); a merge is a pure function of its inputs; the manifest holds event-time ranges, and "as of T" takes whole runs with `t_max ≤ T` and filters runs with `t_min ≤ T < t_max`. Append cost is then proportional to Δ (amortized O(log_T(m/Δ)) rewrites per event, `docs/research/sota-dynamic.md` C4). That the edge-map sources must accept a merging source was sent to #44's author. Experiment before building: lj and orkut with a fixed random time stamp per edge, base 90% + 10 runs of 1%, PageRank iteration and BFS on 1, 2, 4 and 11 runs against compacted, 16 threads, idle
-- *Later work, research:* incremental Leiden and stable map updates. Both can be deterministic: synchronous rounds with a total-order tie-break (LD-Leiden is one step away; it still varies 0.38% in Q on average across 1–64 threads, its machine) and exact repair of the per-level aggregates of {{#m4-06-hierarchy-artifact}} (integer weights). But their results depend on the batch sequence: no incremental method returns the from-scratch partition (memberships matched 84% down to 44% after delete-and-reinsert in Sahu's heuristic dynamic Leiden; delta-screening gave Q 0.658227 against 0.652412 by the order within one batch, their machines). So D14's "same input" means the same base and the same sequence of batches, as the `design/DECISIONS.md` row on files built by appends says, and incrementally maintained results are cached keyed by the ordered batch list. For D17, a stable map update is a function of the new graph and the previous map file, not of the graph alone: anchored layout, regions matched to the previous map by maximum-weight overlap with a fixed tie-break, hysteresis on moves, a full relayout of a level when its quality falls a fixed margin below a fresh one (`docs/research/sota-dynamic.md` C6, C7)
-- *Retractions:* deletions as retraction runs get only a reserved run flag in the manifest (under the `segments` required bit), written into the manifest's layout by this issue; they are not built (C8)
+**Acceptance criteria**
+- [ ] The manifest layout is in `docs/spec/eg-container.md` and the reserved flags are documented.
+- [ ] The tests of {{#m9-11-compaction-invariant}} pass on files built by appends: same hashes for every split and merge order, at 1 and 32 threads.
+- [ ] The file identity after any sequence of merges equals `id_k` (test).
+- [ ] Edge ids and node ids survive merges unchanged (test).
+- [ ] An append's bytes written and an as-of query's bytes read, counted by the I/O layer, depend only on the new runs and on the runs the query covers (test with growing bases).
+- [ ] An interleaved A/B on lj and orkut with a fixed random time per edge (base 90% plus ten 1% runs): PageRank iteration and BFS on 1, 2, 4 and 11 runs against the compacted file, recorded (r9 experiment; exploratory).
 
-**Depends on** {{#m7-05-temporal}}, {{#m9-11-compaction-invariant}}
-
-**Where it plugs in (edge-map, #44).** A merged base-plus-delta source implements `Source` and merges each node's lists, in canonical order, into its reader's buffer; the drivers do not change.
+**Depends on** {{#m9-11-compaction-invariant}}, {{#m2-36-format-freeze}}, {{#m7-05-temporal}}, {{#m8-08-release}}

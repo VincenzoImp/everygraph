@@ -1,37 +1,43 @@
 ---
-title: Public, reproducible benchmark report
-milestone: M8 · CLI, docs and v0.1 launch
-labels: type:docs, area:bench, P0, risk:medium, size:M, lab-evidence
+title: Public, reproducible benchmark report and the comparison protocol
+milestone: F5 · Packages and v0.1 launch
+labels: type:docs, area:bench, P0, risk:medium, size:L, lab-evidence
 ---
-**Why.** The adoption pattern shared by DuckDB, Polars and Ruff is one reproducible 10–100× claim with open code. Ours must survive hostile review: the first lab's numbers came from a shared machine and single runs.
+**Goal.** Every kernel of 0.1 has an official like-for-like comparison with the best known implementation, every gap is recorded with its cause and an issue, and anyone can reproduce the tables with one kit. This issue owns the comparison protocol for the whole project.
 
-**Scope**
-- [ ] Report generated from `everygraph-bench` result files ({{#m3-12-perf-tracking}}): ingest, kernels, communities (speed *and* quality), out-of-core under cgroup limits, point queries, map build and transfer sizes
-- [ ] Hardware: the lab workstation plus one 16 GB laptop and one cloud instance type, so "laptop" claims are measured on a laptop
-- [ ] Comparisons with pinned versions and per-tool notes on what is included; invite maintainers of compared tools to review before publication
-- [ ] Default-storage numbers come from FINDINGS § M1-13 with their conditions; raw-array numbers are labelled as such
-- [ ] One-command reproduction kit with dataset fetchers
-- [ ] LDBC Graphalytics as one recognised workload: the table of {{#m8-11-graphalytics-eligibility}} (which owns the run rules and graph500-30, 447 M nodes and 17 B edges, as the public bigger-than-RAM case), with the rows complete at publication, PageRank in f64, and the sentence "These are not LDBC Benchmark Results" with how the runs differ
-- [ ] A written comparison protocol, applied to every published comparison (decided 2026-11-25, `docs/research/README.md` M4; `docs/research/sota-measurement.md` § 4 challenge 4). Each rule with its source:
-  1. the same input file (by hash) and the same vertex ordering for every tool, with results in at least three orderings — input, degree, reverse degree (SoK, Mehrotra et al. 2024: degree order ≈ 40% faster PageRank on twitter-2010, their systems);
-  2. n stated with and without isolated vertices, every tool fed the packed graph (Friendster: 65.6 M, not 124 M; SoK: up to 13% on PageRank/CC and > 30% on triangles from isolated vertices);
-  3. BFS and SSSP from 64 seeded non-zero-degree sources, the same for every tool (GAP; SoK: BFS from a zero-degree root is 6–10× "faster");
-  4. PageRank in f64 with a stated tolerance and iteration count, reported to convergence and per iteration; triangles only on undirected graphs, exact;
-  5. load and build (T_l), kernel (T_p) and end to end (T_m) reported separately, per-kernel relabelling charged to the kernel (GAP, Graphalytics);
-  6. a 1-thread line and COST for every tool (McSherry et al., HotOS'15), each tool at its best thread count and at a common one, SMT stated;
-  7. outputs validated with Graphalytics' match rules, never called "LDBC results";
-  8. tools run interleaved in randomized rounds, at least 6 rounds, ratios with intervals ({{#m3-19-harness-interleave}}, {{#m3-18-harness-statistics}}); geometric means only across cases;
+**Context**
+- The 0.1 exit criteria (REPORT § 9.1) ask for exactly this; there are no numeric targets (REPORT § 8.2).
+- Where we stand on orkut, 16 threads, official (`bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`): PageRank 1.11× GAP, components 1.43×, SSSP 1.25×, k-core 1.26× of Parallel-KCore, BFS with parents 5.4× GAP (REPORT § 4.2). These cover one graph family and one host.
+- The validation matrix ({{#f1-09-validation-matrix}}, REPORT § 8) records, per cell, regret, steps across budgets and the gap to the best known implementation. The report publishes these, not a speed claim from one graph.
+- The paired-round gate replaces the regression gate that alarmed on 47% of unchanged cases (r7 E5; {{#m3-12-perf-tracking}}).
+- Machine shapes (REPORT § 8.3): official numbers only from this host, idle, through the harness. On GitHub runners only counts, peaks, bits, refusals and in-job ratios. The owner's laptop through a probe-and-run script (owner's hands). Rented servers only with the owner's payment.
+- Published Friendster runs under a few GB are often not comparable as reported (KedaGraph uses a 6.86 GB compressed graph; ACGraph's PageRank is forward push; REPORT § 4.1).
+
+**Design**
+- Production practice: GAP's and Graphalytics' run rules; the SoK of Mehrotra et al. 2024; McSherry's COST; Papadopoulos et al.'s eight principles as the outline of the methods page (r7 § 5.3).
+- The protocol, written once in `bench/PROTOCOL.md`, applied to every published comparison:
+  1. the same input file (by hash and DOI) and the same vertex order for every tool, with results in at least three orders (input, degree, reverse degree); preprocessing and its time stated per tool;
+  2. n with and without isolated vertices; every tool fed the packed graph;
+  3. BFS and SSSP from 64 seeded non-zero-degree sources, the same for every tool;
+  4. PageRank in f64 with a stated tolerance: time to convergence as the headline, fixed iterations beside it, edges traversed from our work counters; triangles exact, with the triangle type on directed graphs;
+  5. load and build (T_l), kernel (T_p) and end to end (T_m) apart; per-kernel relabelling and any adaptive choice timed; only the graph reused between trials;
+  6. a 1-thread line and COST for every tool, plus the budget form of COST (the smallest budget at which our run beats the one-thread in-RAM COST code); each tool at its best thread count and at a common one; SMT stated;
+  7. outputs validated (Graphalytics' match rules; GAP's checks), never called "LDBC results";
+  8. tools interleaved in randomized rounds; ratios with intervals; geometric means only across cases; performance profiles (Dolan–Moré) that count a failure instead of dropping it, with the tool set stated;
   9. peak memory through the cgroup for every tool;
-  10. each tool's recommended configuration, checked with its maintainers; hot runs labelled hot, cold runs reported separately;
-  11. drive and CPU state recorded ({{#m1-21-drive-state}})
-- [ ] The laptop runs (decided 2026-11-25, `docs/research/README.md` M7): a "cool start" and a "back-to-back steady state", with a cooldown to a recorded temperature between rounds and AC or battery recorded. No peer-reviewed laptop study was found (`docs/research/sota-measurement.md` § 2): a boost frequency differs by up to 16% between chips of one model (Acun et al., ICS'16), so a laptop number belongs to one unit, not to the model
-- [ ] A cheap check of the published ratios first: BFS on orkut from the hub against 64 seeded non-zero-degree sources, ours and NetworKit, interleaved — does the 4.4–19× range of D1 move?
-- [ ] The capacity curve of {{#m3-12-perf-tracking}} (S9) is the headline table: time or OOM per kernel from 2 to 56 GB, with residence proven and the COST line, against GBBS on mmap, GAP and NetworKit
-- [ ] A "where we lose" section (e.g. Gephi on styling small graphs, Neo4j on Cypher, GPUs on raw throughput, BV on web-graph compression)
-- [ ] Comparison runners left unavailable by {{#m0-03-bench-harness}}: Neo4j + GDS (needs a server-lifecycle runner: download, import, start bound to 127.0.0.1, stop by PID) and DuckPGQ (needs a DuckDB release compatible with the extension, beside the pinned one); each recorded with tool, version, algorithm and options like the others
+  10. each tool's recommended configuration, checked with its maintainers; hot and cold runs apart;
+  11. drive and CPU state recorded (the harness fields of {{#m1-21-drive-state}}).
+- The report, generated from `everygraph-bench` result files: ingest, kernels, communities (speed and quality), out of core under cgroup limits, point queries, map build and transfer sizes; the matrix tables (regret, steps, gaps); the capacity curve (time or OOM per kernel against the budget, with the COST line) and its stress-test dual (the smallest graph that breaks each tool).
+- Comparison runners still missing from the harness: Neo4j + GDS (a server-lifecycle runner bound to 127.0.0.1, stopped by PID) and DuckPGQ (a DuckDB release that loads the extension).
+- A "where we lose" section.
+- The Graphalytics table from {{#m8-11-graphalytics-eligibility}} where it exists, with "These are not LDBC Benchmark Results".
 
-**Acceptance**
-- An outside person reproduces the headline table on their own machine using only the kit: the ratios between tools fall within their published intervals and the rankings are the same. Absolute times on another machine are not expected to match (corrected 2026-11-26, `docs/research/sota-review-2026-11.md` § 8)
-- No number in the README or launch post is absent from the report
+**Acceptance criteria**
+- [ ] `bench/PROTOCOL.md` exists and each published comparison's result file names the protocol version.
+- [ ] Every 0.1 kernel has an official like-for-like row against the best known implementation on at least one graph of each matrix family the kernel applies to, with a result file under `bench/results/`.
+- [ ] Every gap is in the report with its measured cause and an open issue.
+- [ ] The matrix tables of {{#f5-04-v01-acceptance}} are in the report.
+- [ ] A one-command kit with dataset fetchers reproduces the tables. A run of the kit on a GitHub runner gives the same rankings and ratios within their published intervals; absolute times are not compared.
+- [ ] No number in the README or the launch post is absent from the report.
 
-**Depends on** {{#m0-03-bench-harness}}, {{#m3-12-perf-tracking}}, {{#m4-04-ooc-leiden}}, {{#m5-03-tile-builder}}, {{#m7-01-point-queries}}
+**Depends on** {{#m3-12-perf-tracking}}, {{#f1-09-validation-matrix}}, {{#m4-04-ooc-leiden}}, {{#m5-03-tile-builder}}

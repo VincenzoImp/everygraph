@@ -1,15 +1,29 @@
 ---
-title: Communities and their levels in the Python API: Arrow tables and community views
-milestone: M6 · Python and interop
-labels: type:feature, area:python, P1, risk:low, size:M
+title: Communities and their levels in Python: Arrow tables and community views
+milestone: F3 · Communities and hierarchy
+labels: type:feature, area:python, P0, risk:low, size:M
 ---
-**Why.** {{#m4-06-hierarchy-artifact}} stores every level of a community result in the graph file and reads it back in Rust as columns (`everygraph_community::hierarchy::Hierarchy`). The user-facing objects of `docs/api-sketch.md` § 3.5 are not built on it yet: there is no Arrow table and no view of a community.
+**Goal.** `g.communities()` returns the approved `Communities` object: per-level Arrow tables, the levels of a node, and each community usable wherever a node set is expected. Story 1 of `docs/api-sketch.md` (file → table of communities) runs from Python.
 
-**Scope**
-- [ ] `c.table(level)` and `c.nodes(level)` as Arrow tables with the columns of `docs/api-sketch.md` § 3.4 (`community`, `nodes`, `internal_edges`, `external_edges`, `share`, `parent`), built zero-copy from the stored columns ({{#m6-03-arrow-interop}}).
-- [ ] `c.of(nodes)` (level, community, nodes, from level 1 down) and `c.levels`, from the stored hierarchy.
-- [ ] `c[i]` usable wherever a node set is expected: `g.subgraph(c[i])` as a `View` ({{#m7-09-subgraph-bridge}}), with its edge count known from the table for the size guard.
+**Context**
+- {{#m4-06-hierarchy-artifact}} stores every level of a community result in the graph file and reads it back in Rust as columns (`everygraph_community::hierarchy::Hierarchy`). No Arrow table and no community view is built on it.
+- Story 1 runs in no front end today: `everygraph-py` does not depend on `everygraph-community`, and dispatch lives below the community crate (audit `issues.md` #281, `components.md` § 2). The registry in `everygraph-engine`, above both, removes this ({{#f1-01-engine-registry}}); Leiden's registry entry is {{#f3-01-leiden-registry}}.
+- People holding a result object look on it for the next step (`stylos-2008-placement`, r12 T14): "analyse community 4" needs a method on the community, not only `g.subgraph(c[4])`.
 
-**Done when.** The tables equal the stored hierarchy column for column on the oracle graphs; reading a table of 1 M communities stays under 50 ms (the target of {{#m4-06-hierarchy-artifact}}), measured cold and warm; `g.subgraph(c[i])` has the community's nodes and internal edges.
+**Design**
+- Production practice: igraph's `VertexClustering` (membership, sizes, `subgraph(i)`) and NetworkX's partition as a list of sets, with our columns kept in Arrow.
+- `g.communities(...)` comes from the registry; the Python object wraps the stored hierarchy.
+- `c.table(level)` and `c.nodes(level)`: Arrow tables with the columns of `docs/api-sketch.md` § 3.4 (`community`, `nodes`, `internal_edges`, `external_edges`, `share`, `parent`), lent from the stored columns without a copy.
+- `c.of(nodes)` (level, community, nodes, from level 1 down) and `c.levels`.
+- `c[i]` is a node set: `g.subgraph(c[i])` is a `View` (views in Python come from {{#f2-07-expose-kernels}}), and `c[i].subgraph()` is the same call from the community (r12 T14). The edge count is known from the table for the size guard.
 
-**Depends on** {{#m4-06-hierarchy-artifact}}, {{#m6-01-python-api}}, {{#m6-03-arrow-interop}}
+**Acceptance criteria**
+- [ ] On the oracle graphs, the tables equal the stored hierarchy column for column (test).
+- [ ] A test asserts that `c.table(level)` lends the stored buffers (buffer address) and reads no adjacency byte.
+- [ ] `g.subgraph(c[i])` and `c[i].subgraph()` have the community's nodes and internal edges (test).
+- [ ] Story 1 runs as written in a notebook test.
+- [ ] The time to read a table of 1 M communities, cold and warm, is recorded in the PR beside reading the same columns with pyarrow from Parquet (exploratory).
+
+**Depends on** {{#f3-01-leiden-registry}}, {{#f2-07-expose-kernels}}
+
+**Design reference.** `docs/api-sketch.md` § 3.4, § 3.5; `design/preview/api.md`.

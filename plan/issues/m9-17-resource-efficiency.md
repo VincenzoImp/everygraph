@@ -3,9 +3,6 @@ title: Resource efficiency beyond peak memory: memory over time, CPU time, energ
 milestone: M9 · After v0.1
 labels: type:infra, area:bench, P2, risk:low, size:S
 ---
-**Why.** 16 GB for ten hours can cost more than 64 GB for five minutes. The harness records wall time, CPU time, peak memory, bytes read and written, and page faults. It does not record memory integrated over time or energy, and the capacity curve of m3-12 (S9) shows time against memory only.
+**Closed by the review of 2026-12.** Scope moved to {{#m3-33-harness-iteration-level}}: the harness records CPU-seconds from the cgroup and "used GiB·s" (the integral of sampled cgroup memory) beside wall time and peak, and reports cold and warm cost apart (r7 § 5.4; REPORT § 4.7).
 
-**Scope**
-- [ ] Memory integrated over time from the cgroup samples; CPU-seconds per run
-- [ ] Energy where the host exposes it reliably (RAPL), labelled with its source; none otherwise
-- [ ] A Pareto view of time, memory and quality per kernel and per map build
+Dropped: energy. RAPL on this host is root-only (`perf_event_paranoid = 2`), AMD Zen exposes no DRAM domain, and its bias depends on the workload, so it cannot support a claim across variants with different memory traffic (r7 § 5.4). REPORT § 10 item 8 recommends CPU-seconds and GiB·s instead; a published energy number would need a wall meter, which is the owner's hands.

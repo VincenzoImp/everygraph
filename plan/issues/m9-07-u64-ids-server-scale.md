@@ -1,21 +1,31 @@
 ---
-title: Beyond 2^32 nodes and server-class tuning
-milestone: M9 · After v0.1
-labels: type:feature, area:engine, P2, risk:medium, size:L, lab-evidence
+title: Graphs beyond 2^32 nodes: partition-local u32 ids with a u64 base
+milestone: 0.x · Scale
+labels: type:feature, area:engine, P1, risk:medium, size:L, lab-evidence
 ---
-**Why.** Dense u32 ids are the default because u64 targets cost +71% (f64) to +87% (f32) on PageRank (orkut, 32 threads, idle; DESIGN D3), and they cover every graph a laptop or workstation can hold. Web-scale graphs (Software Heritage: tens of billions of nodes) need more, on machines with hundreds of gigabytes and many NUMA nodes.
+**Goal.** Ingest and run kernels on graphs with more than 2^32 nodes (Software Heritage, Graph500 SCALE 33), with no regression for graphs below 2^32.
 
-**Scope**
-- [ ] `NodeId` generic over u32/u64 selected at open time; the gap codec is already width-agnostic (identical bits/edge with ids shifted by 2^33 in the lab)
-- [ ] Hybrid: u32 local ids within partitions to keep kernels fast
-- [ ] NUMA-aware allocation and scheduling; huge pages for state arrays (≤ 10% in the lab on one socket)
-- [ ] Validation on a ≥ 10 B-edge public web graph on a rented large-memory server. The Web Data Commons 2012 page graph (3,563 M nodes, 128,736 M arcs) is a near-limit u32 test, not a test above 2^32 nodes: 3.56 B is 83% of 2^32 (`docs/research/memory-bounded-algorithms.md`, addendum item 18)
-- [ ] The graph for the acceptance below, named: a synthetic RMAT graph above 2^32 nodes, generated deterministically from a seed (Seraph, FAST 2024, ran RMAT with 8.6 B nodes and 112 B edges on 8-byte ids, their machine), or the Software Heritage graph (tens of billions of nodes); the choice and its download or generation cost recorded here before work starts
-- [ ] Fully external regime when even the O(n) state does not fit (not measured in the lab). Deferred; design note below
+**Context**
+- The owner's target scale (REPORT § 6.12): billions of nodes and hundreds of billions of edges on a workstation with 64–128 GB of RAM and 1–2 TB of disk. The path: segment lift (2^27, {{#f1-03-node-array}}) → u32 ids to 4.29 G nodes → **this issue** → node state on disk ({{#x-scale-02-external-node-state}}).
+- Before 0.1 the public side already carries u64: results and Python columns in external ids or u64, the per-node array with a u64-capable index (r8 § 4 option 3; {{#f1-02-result-model}}, {{#f1-03-node-array}}). ADR 0003's "the id type is a type parameter from the start" never happened; the code has `NodeId(u32)` (r8 L10), and ADR 0003 is amended.
+- u32 is everywhere inside: `NodeId(u32)`, `Source::nodes() -> u32`, lists `&[u32]`, the format's `nodes < 2^32`, ingest's `MAX_NODES` (r8 L9).
+- u64 targets cost +71% (f64) to +87% (f32) on in-RAM PageRank in the lab (orkut, 32 threads, idle; ADR 0003). The gap codec is width-agnostic on disk (identical bits per edge with ids shifted by 2^33).
+- Options (r8 § 4): a generic `NodeId` with two monomorphized builds (doubles code, pays the u64 cost on every decoded list); or partition-local u32 ids with a u64 base, the 2-D grid that also serves the fully external regime. Above 2^32 nodes an f32 state vector is at least 17 GB, so such graphs are mostly fully external anyway. G-Store's 2^16 tiles needed a 65 GB tile index at 2^33 vertices (`kumar-2016-gstore` § III-C): node ranges must be large or the cell index sparse.
+- Reference frameworks pick the width at compile time (GBBS `GBBSEDGELONG`, GAP `int32_t`); GAP and GraphIt could not load wdc12 because of signed 32-bit ids (`gill-2020-optane` § 6.1). Graph500 requires at least 48 bits per vertex number.
+- The WDC 2012 page graph (3.56 G nodes) is a near-limit u32 test (83% of 2^32), not a test above 2^32.
 
-**Design note: a deterministic fully external regime** (2026-11-26, `docs/research/sota-review-2026-11.md` § 5; deferred, nothing to build now). If this regime is built, the form that keeps D14 is 2-D streaming over a derived grid artifact. Destination ranges are held in RAM in turn, and source state is read per block. Each destination adds its in-neighbours in ascending source order, and each term's lane is fixed by its position in the list. Then the sums are bit-identical to the in-RAM pull kernel for any grid size, so the grid size may follow the budget. The alternative, vertex passing through spill buckets (Seraph style), writes about 8 B per entry per iteration: about 29 GB per PageRank iteration on Friendster (arithmetic, not measured), and its sum order depends on the buckets. At u32 ids the planner's refusal is honest and rare, so the regime waits.
+**Design**
+- Production practice: Polars ships 32-bit and 64-bit index builds as separate wheels (r12 § 2.9); G-Store and GridGraph use partition-local ids.
+- Partition-local u32 ids with a u64 base (r8 § 4 option 2): the graph is cut into node ranges below 2^32; a list decodes as u32 offsets in its target range plus the range base; the cell index is sparse. The same derived artifact serves {{#x-scale-02-external-node-state}}.
+- Kernels stay on u32 within a range; the drivers handle the base. Below 2^32 nodes there is one range and no change.
+- The `.eg` format: the range table as a new section, under a feature bit; files below 2^32 are unchanged.
+- Ingest: the dictionary and spill records widened where they carry global ids (`[local u16][item u32]` today).
+- The acceptance graph: Graph500 Kronecker SCALE 33 (8.59 G node ids, 137 G edges), generated deterministically from a seed per chunk and streamed into the ingest (`graph500-2026-spec`, `funke-2019-kagen`), so nothing of 2.2 TB is stored as an edge list. Software Heritage only if its sizes are confirmed (a partial read, `coherence.md` § 6).
 
-**Acceptance**
-- A graph with > 2^32 nodes (the synthetic RMAT graph or Software Heritage, as named above; not Web Data Commons) ingests and runs WCC and PageRank; u32 graphs show no regression
+**Acceptance criteria**
+- [ ] A graph with more than 2^32 nodes ingests and runs WCC and PageRank under a budget; the results match an independent u64 reference on a sample (oracle relation and certificates of the kernels).
+- [ ] Graphs below 2^32 nodes: identical file bytes and result hashes before and after this change (test on the oracle and matrix graphs).
+- [ ] An interleaved A/B of PageRank and WCC on orkut and Friendster before and after the change records any cost of the range drivers (exploratory).
+- [ ] ADR 0003 records the partition-local design.
 
-**Depends on** {{#m3-04-pagerank}}, {{#m3-05-components}}
+**Depends on** {{#f1-03-node-array}}, {{#f1-02-result-model}}, {{#x-scale-01-ingest-at-scale}}, {{#rs-04-fully-external-form}}

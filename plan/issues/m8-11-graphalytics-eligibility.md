@@ -1,28 +1,33 @@
 ---
-title: LDBC Graphalytics: eligible for the full suite, every algorithm and every dataset
-milestone: M8 · CLI, docs and v0.1 launch
+title: LDBC Graphalytics: every algorithm on every dataset of the official set
+milestone: G · Graphalytics
 labels: type:feature, area:bench, P1, risk:medium, size:L
 ---
-**Why.** The owner's goal (2026-11-26): Everygraph should be able to run every Graphalytics benchmark on one machine — not to win on time against clusters, but to be a valid entry for all six algorithms on all datasets, including graph500-30 (447 M nodes, 17 B edges), which does not fit in 61 GB. {{#m1-20-ldbc-graphalytics}} validates kernels against reference outputs; {{#m8-03-public-benchmarks}} publishes comparisons. This issue makes the full suite run end to end.
+**Goal.** Everygraph runs the full Graphalytics suite on one machine: all six algorithms on every official dataset up to graph500-30 (447 M nodes, 17 B edges), which does not fit in this host's 61 GB. Not to win on time against clusters: to be a valid, fully disclosed entry (owner, 2026-11-26).
 
-**Scope**
-- [ ] All six algorithms with Graphalytics semantics: BFS, PageRank (f64, fixed iterations, dangling-node rule as specified), WCC, CDLP (initial label = vertex id, ties to the smallest label — see the CDLP row in `design/DECISIONS.md`), LCC (directed and undirected definitions), SSSP (weighted datasets only)
-- [ ] Directed and undirected, weighted and unweighted inputs in Graphalytics' file format (`.v`, `.e`, `.properties`), read by the ingest path ({{#m2-08-csr-build}})
-- [ ] A Graphalytics platform driver (the benchmark harness calls a platform through its driver interface): load, run, write output in the expected format; licence and code location decided in the PR (outside the product crates)
-- [ ] Every dataset of the official set runs within the benchmark's time limit per job on this machine (61 GB RAM, one NVMe), out of core where needed; the list of datasets, sizes and limits is copied into the PR from the current Graphalytics specification, not from memory
-- [ ] LCC on bigger-than-RAM graphs: the known weak case (random access to many neighbour lists); depends on {{#m2-23-block-cache}} and {{#m1-17-chunked-hub-records}}; if it cannot meet the time limit on the largest datasets, record the measured time and the reason
-- [ ] Output validated with the Graphalytics validator on every dataset, and with `everygraph-oracle ldbc` (the specification's match rules) before a time is reported
-- [ ] The run rules, as {{#m1-20-ldbc-graphalytics}} recorded them from specification v1.0.5 (§ 2.2.3, § 2.5.3, § 3.2.1): each algorithm runs 3 times per graph; the time limit is 15 min for size class S, 30 min for M, 1 h for L, 2 h for XL, 3 h for 2XL and above (scale = ⌊10 · log₁₀(n + m)⌋ / 10); a run that times out reports the limit as its time; per run: load time T_l (once per graph), processing time T_p, makespan T_m, whether it breached the SLA (a timeout or a failed validation), and EVPS = (n + m) / T_p. "LDBC Benchmark Result" is never used: LDBC's fair-use policy keeps it for audited runs
-- [ ] Datasets and disk, planned before the first large run: every dataset of the official set in the registry (`datasets/datasets.toml` has the test graphs, graph500-22 and dota-league today) with its download size; for graph500-30, the `.eg` size and the build's scratch stated first as estimates from bytes per edge, and the build refused by the preflight if the drive cannot hold them
-- [ ] **Full disclosure, and a baseline on this machine** (corrected 2026-11-26, `docs/research/sota-review-2026-11.md` S14). LDBC does not audit Graphalytics results; it runs competitions with full disclosure. So each published run carries what a complete result must contain by the specification (v1.0.6-draft § 3.4, as read by the review): target scale, environment, versions, non-default options, T_p, T_m and SLA per run, with Graphalytics' own summaries (arithmetic mean of T_p, throughput from the mean time), which differ from ours. Beside it, a same-machine run of the GraphBLAS (LAGraph) reference platform, `ldbc/ldbc_graphalytics_platforms_graphblas` (Apache-2.0), on the S and M datasets. The LAGraph run is dropped if it does not run here in two days; the disclosure format stays. Pricing (TCO) needs a price list and may need the owner's hands
-- [ ] The single-allocation limits at this size, checked: the index of a 447 M-node graph is about 0.84 GB by {{#m2-32-large-sections}}'s arithmetic (15 bits per node; an estimate), under the 1 GiB cap. If a section passes the cap, {{#m2-32-large-sections}} comes first
+**Context**
+- REPORT § 9.2: a breadth campaign beside 0.1, not a gate; it starts when F1 closes. Its code is mostly F1–F2 work, listed in **Depends on**. Vendors use Graphalytics as marketing and no audited results exist (r6 § 7).
+- Today every operation is refused above 2^27 nodes (audit C1); graph500-30 has 2^30 node ids. The segment lift removes that ({{#f1-03-node-array}}; r8 E1 ran 2^29-node WCC and PageRank in memory). The index passes one 1 GiB section at about 0.57 B nodes (D-22, {{#m2-32-large-sections}}).
+- A directed file with in-lists streams only components today (audit C4, L6): {{#f2-02-directed-streams}}.
+- {{#m1-20-ldbc-graphalytics}} validated kernels against reference outputs and recorded the run rules from specification v1.0.5 (§ 2.2.3, § 2.5.3, § 3.2.1).
+- LDBC does not audit Graphalytics results; it runs competitions with full disclosure (`docs/research/sota-review-2026-11.md` S14).
 
-**Done when.** A table "dataset × algorithm → completed / time / validated" for the full official set on this machine, results files under `bench/results/`, and the published sentence "These are not LDBC Benchmark Results" wherever they appear. Each published run has the full disclosure above, beside the LAGraph baseline where it ran.
+**Design**
+- Production practice: the Graphalytics platform driver interface, as the GraphBLAS (LAGraph) reference platform implements it.
+- Six algorithms with Graphalytics semantics: BFS, PageRank (f64, fixed iterations, the specified dangling-node rule), WCC, CDLP ({{#m4-09-label-propagation}}: initial label = vertex id, ties to the smallest label), LCC (directed and undirected definitions, {{#m3-08-triangles}}), SSSP (weighted datasets only).
+- Graphalytics' file format (`.v`, `.e`, `.properties`) read by the ingest.
+- A platform driver (load, run, write output) outside the product crates; licence and location decided in the PR.
+- The run rules as recorded by {{#m1-20-ldbc-graphalytics}}: three runs per algorithm and graph; the specification's time limit per size class, a timeout reporting the limit as its time; per run T_l, T_p, T_m, SLA breach (timeout or failed validation), EVPS = (n + m) / T_p. "LDBC Benchmark Result" is never used.
+- Datasets and disk planned before the first large run: every official dataset in `datasets/datasets.toml` with its download size; for graph500-30, the `.eg` size and the build's scratch estimated first from bytes per edge (labelled estimates), and the build refused by the preflight if the drive cannot hold them.
+- The work under the driver is in the track's own issues: datasets and their ingest ({{#g-01-datasets-ingest}}), BFS and SSSP past RAM ({{#g-02-traversal-past-ram}}), LCC past RAM, the known weak case of random access to many lists ({{#g-03-lcc-past-ram}}; {{#m1-17-chunked-hub-records}} informs it). CDLP is built in F2 ({{#m4-09-label-propagation}}).
 
-**Feeds.** {{#m8-03-public-benchmarks}} (its Graphalytics table is this issue's), the paper ({{#m8-07-paper}}).
+**Acceptance criteria**
+- [ ] A table "dataset × algorithm → completed, T_p, T_m, validated, SLA" for the full official set on this host, with result files under `bench/results/`. SLA failures are reported with their cause and an issue.
+- [ ] Every output validated by the Graphalytics validator and by `everygraph-oracle ldbc` before a time is reported.
+- [ ] Each published run has the full disclosure of the specification (v1.0.6-draft § 3.4): target scale, environment, versions, non-default options, T_p, T_m and SLA per run, with Graphalytics' own summaries.
+- [ ] A same-host run of the LAGraph reference platform on the S and M datasets beside ours, like for like; dropped if it does not run here in two days, with the reason recorded.
+- [ ] "These are not LDBC Benchmark Results" wherever the results appear; the table feeds {{#m8-03-public-benchmarks}}.
 
-**Pointers.** `docs/research/memory-bounded-algorithms.md` (addendum, LDBC section); `docs/research/sota-measurement.md` challenge 4.
-
-**Depends on** {{#m2-11-in-adjacency}} (directed graphs), {{#m2-34-build-columns}} (weights for SSSP), {{#m3-02-planner}}, {{#m3-03-semi-external}} (every scan kernel past RAM), {{#m3-08-triangles}} (LCC), {{#m4-09-label-propagation}} (CDLP), {{#m2-23-block-cache}} (LCC, BFS and SSSP past RAM)
+**Depends on** {{#g-01-datasets-ingest}}, {{#g-02-traversal-past-ram}}, {{#g-03-lcc-past-ram}}, {{#f1-03-node-array}}, {{#m2-32-large-sections}}, {{#f2-02-directed-streams}}, {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#f1-08-cli-planner}}
 
 **Informs it, does not block it.** {{#m1-17-chunked-hub-records}} (LCC on hub lists).
