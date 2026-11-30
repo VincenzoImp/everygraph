@@ -1,0 +1,23 @@
+arXiv:2611.07971
+KÙZU Graph Database Management System
+arXiv:2508.19379
+arXiv:1403.3005
+arXiv:2209.13355
+arXiv:2311.10260
+arXiv:2104.01661
+10.1145/3322125
+10.1145/3577195
+10.14778/3476311.3476369
+arXiv:2312.12107
+10.1145/3035918.3035942
+Gemini: A Computation-Centric Distributed Graph Processing System
+10.14778/3007263.3007270
+arXiv:2011.15028
+arXiv:2601.06705
+DuckPGQ: Efficient Property Graph Queries in an analytical RDBMS
+arXiv:1508.03619
+arXiv:1805.05208
+10.1145/2517349.2522739
+10.1145/2442516.2442530
+10.1145/2960414.2960416
+Exploring network structure, dynamics, and function using NetworkX
