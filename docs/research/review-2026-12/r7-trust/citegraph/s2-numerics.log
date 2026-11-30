@@ -1,0 +1,19 @@
+seed: 2015 Parallel Reproducible Summation
+seed: 2020 Algorithms for Efficient Reproducible Floating Point Summation
+seed: 2014 An order-invariant real-to-integer conversion sum
+seed: 2014 Designing Bit-Reproducible Portable High-Performance Applications
+failed: https://api.semanticscholar.org/graph/v1/paper/ARXIV:1802.09883?fields=paperId,title,year,venue,externalIds,citationCount,openAccessPdf
+unresolved seed: arXiv:1802.09883
+failed: https://api.semanticscholar.org/graph/v1/paper/ARXIV:1505.05571?fields=paperId,title,year,venue,externalIds,citationCount,openAccessPdf
+unresolved seed: arXiv:1505.05571
+seed: 2011 Parallel random numbers: As easy as 1, 2, 3
+seed: 2015 Numerical reproducibility for the parallel reduction on multi- and many-core architectures
+seed: 2023 Floating-point arithmetic
+seed: 2025 Correctly Rounded Evaluation of a Function: Why, How, and at What Cost?
+seed: 2012 Internally deterministic parallel algorithms can be fast
+seed: 2014 Deterministic galois: on-demand, portable and parameterless
+unresolved seed: 10.1145/2660193.2660195
+unresolved seed: Xie FPRev revealing the order of floating-point accumulation
+seed: 2024 Impacts of floating-point non-associativity on reproducibility for HPC and deep learning applications
+seed: 2021 Deterministic Parallel Hypergraph Partitioning
+1096 candidates
