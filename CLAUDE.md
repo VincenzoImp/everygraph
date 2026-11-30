@@ -46,8 +46,8 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 - The pull request copies the issue's acceptance criteria as a checklist. Tick a box only
   with its evidence beside it: a test name, a result file, or a command and its output.
 - If a criterion cannot be met, do not quietly relax it. Record the measured value and the
-  reason; then change the issue text and republish, or open a follow-up. A missed speed
-  target moves to the milestone's performance-pass issue (§ 6).
+  reason; then change the issue text and republish, or open a follow-up. A gap to the best
+  known implementation is recorded in the milestone's performance-pass issue (§ 6).
 - A pull request that closes an issue, or a slice of one, also updates every forward-looking
   reference to it (`rg '#N|<issue-file>'`), and moves each leftover criterion to a named open
   issue.
@@ -75,7 +75,13 @@ Each rule comes from an error that reached the plan.
 - **Compare like with like.** Same algorithm, numeric precision, thread count,
   measurement level (in-process kernel or call through a query interface), durability
   (with or without `fsync`) and storage format, said in the same sentence as the number.
-- **Never generalize from one kernel or one graph.** State the case measured.
+- **Never generalize from one kernel, one graph or one machine.** State the case measured.
+  A default or constant enters the product only through counts that depend on the graph and
+  the operation, rates measured during the run, or the user's budget, and only after the
+  validation matrix (ADR 0030). Numbers measured on this host show mechanisms, not constants.
+- **No numeric targets.** Acceptance is the guarantees (no OOM, same bits, a refusal names
+  the smallest budget that fits) plus a recorded like-for-like comparison with the best known
+  implementation. A gap is a finding with an issue, not a failed bar.
 - **Check what a reference tool actually ran.**
 - **Add up estimates before quoting a total.**
 - **Extrapolations are labelled as extrapolations**, every time they are repeated.
@@ -158,7 +164,7 @@ coordinator itself runs on the session's model.
 
 - **Development comes first; official runs only when a number is published** (owner,
   2026-11-26). An issue closes on its tests plus labelled exploratory evidence (§ 3). The
-  speed targets it misses move to the milestone's performance-pass issue.
+  gaps it leaves go to the milestone's performance-pass issue.
 - Decisions between two variants come from interleaved A/B runs in the same process or
   the same harness run. Agents run these themselves at any time.
 - **Official runs happen once per milestone, in one planned window,** and before a number
@@ -177,6 +183,11 @@ coordinator itself runs on the session's model.
   (dead code, duplicated helpers, and a `cargo-mutants` test audit: a test that no
   mutation can make fail is rewritten or removed), the official window and the report
   (§ 10).
+- **Production practice first.** A design starts from how production systems solve the
+  problem (DuckDB, Spark, Neo4j GDS, Polars, …), then papers; complexity is added only with
+  a measured benefit.
+- **Existing code has no exemption.** When the design changes, code already written is
+  reworked to it, merged or deleted, as issues (F0 after the review of 2026-12).
 - **Keep the code small.** No code without an issue; prefer deleting to adding; each crate
   states what it owns in its crate docs. A `lab/` prototype is frozen once its production
   counterpart lands. Prefer property and oracle tests to many hand-written ones.
@@ -204,6 +215,12 @@ coordinator itself runs on the session's model.
   source file holds only a short `#[cfg(test)] mod tests` for private helpers; past about
   150 lines it moves to a sibling `tests.rs` or to `tests/`. Shared test helpers live
   once, in a `tests/support` module or a dev-only crate.
+- **The coordinator owns cleanliness.** After every agent's pull request: no unused
+  dependency or public item, no duplicated helper, no leftover branch, worktree or scratch.
+  No line-count limits: judge whether each piece serves a needed feature in its simplest form.
+- **Simplification pass.** At the end of every milestone an agent rereads each module and asks
+  whether it can be smaller, with fewer types or variants, without losing a needed feature,
+  and opens one pull request.
 - **Periodic sweep.** Every few hours a sweep agent goes over the repository and the
   GitHub project: drift, contradictions, old material, dead files and code, stale issues,
   narrating comments in product code. It deletes what has no reader, opens one pull

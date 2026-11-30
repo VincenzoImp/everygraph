@@ -3,75 +3,68 @@
 Read this first. It says where the project is now; it is not a journal. At the end of a
 session, replace what is no longer true.
 
-## Where we are (2026-11-27)
+## Where we are (2026-11-30)
 
 - **The repository** is public (`VincenzoImp/everygraph`). The board is
   `users/VincenzoImp/projects/7`. Every commit is signed off; the DCO check runs on every
   pull request.
-- **The plan** is `plan/issues/*.md`: 206 issue files in 10 milestones (`python3
-  plan/next.py` lists what is ready). The order of work and the critical path are in
-  `docs/ROADMAP.md`.
+- **The review of 2026-12 is done.** `docs/research/review-2026-12/REPORT.md` holds the
+  audit, the state of the art, the experiments, the target architecture and the releases;
+  `plan-diff.md`, `matrix.md`, `register.md` and `coherence.md` sit beside it. The owner
+  approved its direction on 2026-11-30, with these decisions: every graph and every machine
+  (no constant from one host or a few graphs; the validation matrix, ADR 0030); a planner
+  that follows production practice (exact memory, the obvious choice, adaptation from rates
+  measured during the run; no probe, no profile, no predicted seconds; ADR 0031); no
+  numeric targets; existing code reworked to the new design first (F0); production systems
+  first, papers second.
+- **The plan** is `plan/issues/*.md` in the milestones F0 rework, F1 foundations, F2 engine
+  on every machine, F3 communities, F4 map, F5 packages and 0.1 launch, G Graphalytics
+  (beside 0.1), 0.2, the 0.x threads and Research. M0–M9 are history. The order of work is
+  in `docs/ROADMAP.md`; `python3 plan/next.py` lists what is ready.
 - **The product** so far: the `.eg` container, the compressed adjacency and the property
-  columns; the I/O layer, the memory accountant and the block cache; the text reader, the
-  identifier dictionary and the graph build with columns; the edge-map framework with
-  PageRank, BFS, SSSP, weak and strong components, core numbers and degrees; the planner;
-  production Leiden and the map hierarchy; the `.egmap` file; point queries and filtered
-  views; `everygraph ingest`, `verify`, `run`, `info`, `export` and `compact` (the command
-  line does not use the planner yet, #247); a first slice of the Python package. Nothing is
-  released.
-- **Milestones.** M0 done. M1: lab round 2, experiments open. M2: open and P0 the allocator
-  policy (#167) and the Parquet reader (#33). M3: kernels, planner and the official window
-  done; open the semi-external source (#46), the no-OOM and determinism checks (#53, #54)
-  and the performance pass (#240). M4: Leiden merged; next the out-of-core Leiden (#60), the
-  hierarchy artifact and the map hierarchy (#62, #63). M5: layout (#67) and tile builder
-  (#69) not started. M7: point queries and views merged.
-- **CI** was redesigned on 2026-11-27 (#323–#330): one lint gate, a build with four test
-  partitions, one job per concern, platforms in ci.yml, `ci-ok` at the end; rules in
-  CONTRIBUTING.md.
-- **Decisions in force** are in `docs/DESIGN.md` and `docs/adr/`; user-facing choices in
-  `design/DECISIONS.md`.
+  columns; the I/O layer and the memory accountant; ingest with the identifier dictionary;
+  the edge-map framework with PageRank, BFS, SSSP, weak and strong components, core numbers
+  and degrees; the planner; production Leiden and the map hierarchy; the `.egmap` file;
+  point queries and filtered views; the command line (without the planner) and a first
+  slice of the Python package. Nothing is released. Known defects and cliffs are in
+  `docs/research/review-2026-12/audit/` and the F0/F1 issues.
+- **CI** runs on GitHub-hosted runners only; rules in CONTRIBUTING.md.
+- **Decisions in force** are in `docs/DESIGN.md` and `docs/adr/` (amended by the review:
+  0002, 0003, 0004, 0011–0014, 0016, 0019–0022, 0026, 0028, 0029; new 0030–0034); user-facing
+  choices in `design/DECISIONS.md`. Promise 2's wording and two public claims were narrowed
+  (REPORT § 10 #6, ADR 0011).
 
 ## In flight
 
-**Review before resuming (owner, 2026-11-30).** Product development is paused. The owner
-asked for a full review first: audit, state of the art read in full, experiments,
-architecture, a rewritten plan, the scope of 0.1 and later releases, and a report for the
-owner's approval. Development resumes only after that approval. How the review works is in
-`docs/research/review-2026-12/PROTOCOL.md`. Wave 1 is running: `a0-audit`, `r1-ooc`,
-`r2-kernels`, `r3-communities`, `r4-maps`, `r5-storage`, `r6-systems`. Each area works on
-the branch `research/<area>` and merges one pull request per checkpoint. Sources the agents
-cannot obtain go to `<area>/missing.md`, and the owner downloads them.
+- **Plan integration** on the branch `plan/integration`: the rewritten issues, ADRs, DESIGN,
+  specs, ROADMAP, README and user documents (PRs #391–#396 merged into it). Before it is
+  published and development resumes, the owner asked for a full review round: an
+  independent reader checks the whole plan and repository, the coordinator fixes what it
+  finds, and a second check confirms nothing broke.
+- **Batch C** of the review's experiments (generality on web, road and synthetic graphs,
+  4 threads and a slow drive; r3 E1 Leiden schedule; Icebug): its results fill REPORT § 5.2
+  and decide `f3-02-leiden-schedule`.
+- **Next:** publish the plan, close the superseded issues and the old milestones, sync the
+  board, then development by priority from F0 and F1 with parallel agents on separate
+  parts of the code.
 
-## Measurement queue
+## Waiting on the owner's hands
 
-Official runs happen once per milestone and before a number is published (CLAUDE.md § 6).
-Issues close on tests plus labelled exploratory evidence. Missed speed targets go to the
-milestone's performance pass (M2 and M3: #240). The official commands of each issue are in
-its pull request and its issue file. The M3 window runs the smallest set that answers the
-M3 exit criteria.
-
-- **Accounts with 2FA** on PyPI, crates.io and npm, at the first release. The names are
-  reserved as 0.0.0 placeholders (crates `everygraph` and `everygraph-cli`, PyPI
-  `everygraph`, npm `everygraph`).
+- **Accounts with 2FA** on PyPI, crates.io and npm, and trusted publishers, at the first
+  release. The names are reserved as 0.0.0 placeholders.
 - **Domains, a GitHub organization and the npm scope** `@everygraph` (#122).
-- **A trademark and patent professional** (#122): advisable before the first release, not
-  a blocker (`design/DECISIONS.md`, "When the repository becomes public").
-- **Optional after 0.1, never a gate** (owner, 2026-11-26; `design/DECISIONS.md`, "Usability, accessibility and hardware checks"): a session with real users and screen-reader users, a run on an integrated GPU and on Safari, outside reviewers. Before 0.1 these checks are agent-driven sessions (Playwright) and rendering bounds (software renderers, the RTX 4090).
-
-## Decided on 2026-11-26
-
-- CI runs on GitHub-hosted runners only; no self-hosted runner is registered on this public host. Nightly jobs are GitHub-hosted scheduled workflows; tier-2 graphs and GPU checks run in the coordinator's official window on this host.
-- Graphalytics eligibility (#209) is a goal beside 0.1, not a gate.
-
-**Decision changes recorded:** ADR 0021 and DESIGN D21 amended on 2026-11-26 (PR #272): the query language comes by choosing an embedded engine (LadybugDB on Arrow CSR or Grafeo over a read-only `.eg` store) and bridging to it, not by our own parser; review in `docs/research/sota-review-2026-11.md`.
-
-**Open decision trigger:** ADR 0004 (compressed adjacency by default). Point queries read neighbours 2.1–2.5× slower compressed than raw on orkut at 16 threads (PR #307, exploratory, loaded machine), above the ADR's 1.5× threshold. The idle-machine run of m7-08 decides it; a result above 1.5× means a new ADR.
-
-**Official window, 2026-11-27 07:21 (3b3befb5).** edge-map after #339: PageRank raw 0.92× of the previous run at 16 threads, 1.09–1.10× the lab (target ≤ 1.05, m3-22); engine-cc-compressed lj and orkut measured (`bench/results/edge-map/20261127T062155Z-3b3befb5cf63.jsonl`, `bench/results/components-kcore/20261127T064455Z-3b3befb5cf63.jsonl`). Watch: cc on the raw copy at 1 thread 1.09× (3 repetitions).
-
-**Official window, 2026-11-26/27.** Done. The headline is in `bench/results/headline/20261126T223356Z-fd29f95d486e.jsonl`; the other suites (edge-map, semi-external, scc, transpose, components-kcore, references on orkut) are the result files of commit 588b76ab, all on revision 2510b9c1.
+- **A trademark and patent professional** (#122, m8-10): advisable before the first
+  release, not a blocker.
+- **REPORT § 10:** renting multi-socket servers for a day (NUMA, many cores); a probe run on
+  the owner's laptop; a slow drive on this host; the colour rule of the map (preview first);
+  branch protection; RAPL access; a second release-rights holder (D-20); deleting the two
+  stale `lab-m1-*` branches.
 
 ## Lessons that still change behaviour
+- Constants fitted on one graph and one host were off 4–7.8× elsewhere, and a storage kind guessed from a device name moved one estimate 23× on a CI runner (review of 2026-12, E3 and the runner probe). Measure during the run; validate on the matrix.
+- During the review, agents that only read still disturbed experiment runs, and two agents committed in the main checkout. Every agent works in its own worktree, even for reading and writing documents (2026-11-30).
+- Subagents cannot write some Markdown files (the harness refused REPORT.md); they return the text and the coordinator commits it (2026-11-30).
+- The OpenAlex budget without a key (about 1,000 requests a day) is shared by IP; use the owner's key in `~/.config/openalex/key`, never printed (2026-11-30).
 - Read-only agents disturb an official window: the sweep's sub-agents ran greps during the window of 2026-11-27, and the harness marked 7 components-kcore rows disturbed. During a window, run only work bound by the network (2026-11-27).
 - Never commit in the main checkout during a window: the next official run records the new revision (2026-11-27).
 - A CI agent force-pushed its own branch once, before its pull request existed. The rule is no force-push at all, on any branch (2026-11-27).
