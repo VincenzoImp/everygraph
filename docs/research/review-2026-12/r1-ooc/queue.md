@@ -1,0 +1,99 @@
+# r1-ooc: queue
+
+## Scope
+
+- **Question.** How should a single-machine graph engine run its kernels when the graph,
+  or the state, or the intermediates do not fit the memory it is given: which regimes,
+  which I/O, how to use the whole budget smoothly, how to arbitrate memory among its
+  holders, how to adapt during a run, and how to avoid work, without changing results
+  (D14) and without running out of memory (DESIGN § 2)?
+- **Plan issues in this area.** #46 (m3-03 semi-external), #45 (m3-02 planner), #296
+  (m3-30 thrashing refusal), #240 (m3-22 performance pass, out-of-core items), #60 (m4-04
+  out-of-core Leiden, shared with r3), #178 (m2-23 block cache, closed; its leftovers in
+  #240), #22 (m1-08 memory bandwidth, shared with r2), #167 (m2-19 allocator policy), m2-04
+  (accountant), m3-25 (headroom), m3-32 (kernel memory bounds), m7-03 (out-of-core
+  queries), #114 (m9-07 server scale, fully external), m1-21 (drive state); #29 (m2-02 I/O
+  layer) and #263 (m2-35 random-read probe) are closed.
+- **Terms.** out-of-core, external memory, semi-external, fully external, SSD, NVMe,
+  graph processing, streaming partitions, edge-centric, vertex-centric, grid, on-demand
+  I/O, selective scheduling, asynchronous I/O, io_uring, direct I/O, page cache, buffer
+  pool, buffer manager, block cache, edge cache, static cache, hotness, partial
+  residency, spilling, external aggregation, external hash join, memory arbitration,
+  memory pool, reservation, performance cliff, graceful degradation, future value,
+  cross-iteration, work avoidance, pruning, monotonic.
+- **Inclusion.** Systems and algorithms for graph kernels beyond memory on one machine;
+  buffer managers, I/O stacks and memory managers of data systems where they bear on our
+  regimes; works from 1999 to 2026 that state their machine and their workload.
+- **Exclusion.** GPU-only out-of-core works (r2 or r8 when relevant); distributed systems
+  (unless a technique transfers to one machine); vector search and GNN training on SSDs
+  (I/O ideas only, not cards); dynamic graph stores (r9); works without an evaluation.
+- **Review scale.** Full survey (50 or more full reads where the literature exists).
+- **Stopping rule.** Two search passes of different query families, plus one hop of
+  citations in both directions from the 5 most relevant works, find no new technique that
+  matters for a decision of the plan; the anti-echo-chamber checks pass (not only one
+  author group, venue, or the survey's own taxonomy).
+- **State at checkpoint 1.** Pass 1 done; citation graph run 1 done (with rate-limit
+  gaps); pass 2 not done; full reads in this checkpoint: 0 new complete reads, 9 partial
+  reads of named sections, plus the earlier review's full reads (cards say which).
+
+## Candidates
+
+| Title | Id | Found via | Decision |
+|---|---|---|---|
+| Gem (PACMMOD 2025) | 10.1145/3769795 | seed (AREAS.md) | missing (card `huan-2025-gem`) |
+| ChunkGraph TOS 2026 | 10.1145/3829357 | seed | missing (card `wang-2026-chunkgraph`) |
+| A Survey of Large-Scale Out-of-Core Graph Processing (CSUR 2026) | 10.1145/3838595 | seed | missing (card `xu-2026-survey`) |
+| KedaGraph (J. Supercomputing 2026) | 10.1007/s11227-026-08638-8 | seed | missing, tables (card `liao-2026-kedagraph`) |
+| Seraph (FAST'24) | USENIX | seed | accepted (card, secondary) |
+| Seraph TOS 2025 | 10.1145/3701037 | web search for Seraph | missing (card `yang-2025-seraph`) |
+| Grafu (ASPLOS'24) | 10.1145/3620665.3640409 | seed | missing (card `yang-2024-grafu`) |
+| ACGraph (PACMMOD 2025) | 10.1145/3769755, arXiv 2511.07886 | seed | accepted (card) |
+| LUMOS (ATC'19) | USENIX | seed | accepted (card) |
+| FlashGraph (FAST'15) | USENIX | seed | accepted (card) |
+| GridGraph (ATC'15) | USENIX | seed | accepted (card) |
+| Graphene (FAST'17) | USENIX | earlier review | accepted (card) |
+| GraphMP (arXiv 1810.04334) | arXiv | earlier review; owner's "smooth budget" ask | accepted (card) |
+| Blaze (SC'22) | to resolve | seed | pending: read Kim's dissertation chapter in full (local copy) |
+| CAVE (SIGMOD'24) | to resolve | seed | pending: read the evaluation (local copy; earlier review read design and setup) |
+| X-Stream (SOSP'13) | to resolve | seed | pending: no local copy; fetch the SOSP PDF (open) |
+| Mosaic (EuroSys'17) | to resolve | seed | pending: local copy, read in full |
+| GraphChi (OSDI'12) | USENIX | seed | pending: local copy (rejected technique; a short card is enough) |
+| CLIP (ATC'17) | USENIX | earlier review | pending: local copy |
+| Load the Edges You Need (ATC'16) | USENIX | earlier review | pending: local copy |
+| LOSC (JPDC 2023) | to resolve | earlier review | pending: local text; cost model for the read mode (synthesis § 4) |
+| GraphSD (ICPP'22) | to resolve | earlier review | pending: local copy; cost model, cross-iteration updates |
+| HUS-Graph (TPDS 2020) | to resolve | earlier review | pending: local copy |
+| IOE-Order (FAST'22) | USENIX | earlier review | pending: static cache, evidence for § 2 |
+| Basc (ATC'19) | USENIX | earlier review | pending: static cache, evidence for § 2 |
+| LAC (PVLDB 18(9), 2025) | VLDB | earlier review | pending: cache policy |
+| Graphago (SC'25) | to resolve | earlier review | pending: no full text found before |
+| GoCache (ICDE'26) | to resolve | earlier review | pending |
+| GraFBoost (ISCA'18) | to resolve | earlier review | pending: fully external, #114 |
+| Elyasi et al. (FAST'19) | USENIX | earlier review | pending: fully external, #114 |
+| MOSAIC-flash / mosaicflash (FAST'19) | USENIX | earlier review (local text) | pending |
+| Oasis (FAST'25) | USENIX | earlier review | rejected: approximate all-distance sketches, out of scope for our exact kernels |
+| DMG (arXiv 2607.20881) | arXiv | earlier review | rejected: RDMA disaggregated memory, not one machine |
+| Robust External Hash Aggregation (ICDE'24) | to resolve | seed | accepted (card) |
+| Saving Private Hash Join (PVLDB 18(8)) | VLDB | seed | pending: earlier review read it; card to write |
+| DuckDB code | software | seed | accepted (card `duckdb-2026`) |
+| DuckDB sorting (ICDE'23) | to resolve | earlier review | pending |
+| Velox (PVLDB'22) | S2:9e21453ffc3ef4567a2358c2a27f6b42fefbd0c9 | seed | pending: memory sections read by the earlier review; card in checkpoint 2 |
+| DataFusion memory pool (code) | software | seed | accepted: `pool.rs` read (synthesis § 3); a card in checkpoint 2 |
+| Polars streaming engine (code) | software | seed | pending: not read |
+| LeanStore (ICDE'18), LeanStore retrospective (PVLDB'24) | to resolve | seed | pending |
+| Umbra (CIDR'20) | CIDR | seed | pending |
+| vmcache (SIGMOD'23) | 10.1145/3588687 | seed | pending |
+| TriCache (OSDI'22) | USENIX | seed | pending |
+| uCache (2026), Calico (2026), StreamCache, ScalaCache (2024) | to resolve | seed | pending (local copies in papers/io-memory) |
+| AnyBlob (PVLDB'23) | VLDB | seed | pending |
+| ExtMem (2024) | to resolve | seed | pending |
+| TMO (ASPLOS'22) | to resolve | seed | pending: PSI and memory.high as control signals for #296 |
+| Lightswap | to resolve | seed | pending: not yet located |
+| STXXL | to resolve | seed | pending |
+| io_uring for High-Performance DBMSs (Jasny et al., PVLDB 19) | arXiv 2512.04859 | seed | pending |
+| Didona et al., storage APIs (SYSTOR'22) | to resolve | earlier review | pending |
+| Haas and Leis, modern NVMe (2023) | to resolve | earlier review | pending |
+| Crotty et al., mmap in DBMSs (CIDR'22) | CIDR | earlier review | pending: supports regime choice |
+| Pang et al., memory-adaptive sorting (1993); Zhang and Larson, dynamic memory mergesort (1997) | to resolve | earlier review (local copies) | pending: classic memory-adaptive operators, for § 4 |
+| LOSC, GraphSD and HUS-Graph authors' group | – | anti-echo-chamber note | the survey (xu-2026) comes from the same group: check its taxonomy against others |
+| citegraph run 1 candidates | `citegraph/hop2.tsv` | citation graph | to triage when the run completes (rate-limited) |
