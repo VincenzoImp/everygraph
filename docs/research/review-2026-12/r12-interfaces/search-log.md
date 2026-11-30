@@ -69,3 +69,35 @@ The graph confirms the bias noted in synthesis § 7: its top 30 is dominated by 
 usability line (CMU, Robillard, Scheller) and by software papers that cite the seeds for
 their tools. Notebook and Wasm works rank lower; the graph surfaced no new packaging or
 command-line research.
+
+## Continuation round (checkpoint 3), 2026-11-30
+
+No subagents; OpenAlex was not queried again (the graph G1 was reused). Owner downloads
+(`/home/tux/graphlab/papers/owner-downloads/`) and `found.tsv` were checked at the start
+and the end: nothing for this area.
+
+| # | Tool | Terms or target | Hits | Kept | Why |
+|---|---|---|---|---|---|
+| G1b | triage | `citegraph/r12-interfaces-seeds.tsv` ranks 81-400 and the untriaged rows of 1-80 | 320 + 30 | 3 cards, 5 downloads | read by topic, not by score, to offset the API-usability bias of the seed set |
+| C1 | curl | raw sources: python/peps pep-0803.rst, pep-0783.rst; OSGeo/gdal rfc104_gdal_cli.rst; apache/arrow PyCapsuleInterface.rst; cli-guidelines content/_index.md (to `/home/tux/graphlab/scratch/r12/dl2/`) | 5 | 5 | full reads of the documents behind T3, T5, T6, T8, T9, T15 |
+| C2 | PyPI JSON | polars-runtime-32, polars-runtime-64 (2.2.0) | 2 | 2 | check whether any peer ships `abi3t` wheels (none) |
+| C3 | curl | arXiv 2305.03039, 2205.04557, 2409.10450, 2609.36730, 2311.00646; SBC SBES 2024 UAX | 6 | 6 | promoted candidates (to `/home/tux/graphlab/papers/r12-interfaces/`) |
+| C4 | curl | dl.acm.org PDFs of 10.1145/2851581.2851602, 10.1145/3639477.3639713 | 2 | 0 | HTML returned (ACM blocks scripts); missing.md #11-12 |
+| S1 | Semantic Scholar | DOIs of 6 ACM and ACM-like candidates (open-access lookup) | 6 | 1 | Waseem 2024 found on arXiv |
+| W1 | web | "API Governance at Scale" Ahmad Geewax Macvean Karger pdf | 10 | 0 | MIT DSpace copy exists but returns HTML to curl; missing.md #11 |
+| S2 | Semantic Scholar search | "bugs in Python C extensions empirical study"; "NetworkX backend dispatch performance conversion overhead" | 0 | 0 | empty responses (rate limit or no index hit) |
+| W2 | web | empirical study bugs Python native C extensions PyO3 cross-language failures (failure query) | 10 | 0 cards | abstract-level triage in queue.md: Python-C bug studies (arXiv:2608.29851; Yang et al. FSE 2025) |
+
+Full reads completed in this round: meurer-2023-arrayapi, ellis-2007-factory,
+kery-2020-mage, bogart-2016-breakapi, ochoa-2022-breaking, haas-2017-wasm,
+python-packaging-2026 (PEP 803 and 783), gdal-2026-cli (RFC 104), arrow-pycapsule-2026,
+orlanski-2026-librarydesign (new), zimmerle-2024-uax (new). Re-read in part:
+clig-2026 (Output, Errors, Future-proofing, Signals). New partial card:
+wootton-2024-chartingeda.
+
+Corrections made by full reads:
+- `python-packaging-2026` and synthesis § 2.9 / T3: an `abi3.abi3t` wheel needs CPython
+  3.15+; "one wheel per platform" became two (`cp310-abi3`, `cp315-abi3.abi3t`). "Polars
+  already does" became "Polars enables it at HEAD; its released wheels are `cp311-abi3`".
+- `kery-2020-mage` and T16: the study is need-finding with paper prototypes and does not
+  evaluate mage; the "copy as code" action stays an experiment.

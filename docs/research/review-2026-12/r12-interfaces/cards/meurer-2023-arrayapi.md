@@ -7,8 +7,8 @@ venue: Proceedings of the 22nd Python in Science Conference (SciPy 2023)
 doi: 10.25080/gerudo-f2bc6f59-001
 fulltext: https://pdfs.semanticscholar.org/6229/daf67ded2d5796191b6a63d2cb31de905332.pdf
 local: /home/tux/graphlab/papers/r12-interfaces/2023-meurer-arrayapi.pdf sha256:0aaedf1e12442932870713ce0cc77277a577cc79225e3239b5403aa8b07e3f42
-read: partial
-read_parts: [introduction, consortium overview, objectives, design principles, methodology (design and usage analysis), the namespace and interchange parts]
+read: full
+read_parts: [all sections: introduction, history, objectives, design principles, methodology, the standard, status, adoption, tooling (test suite, array-api-compat), discussion with Fig. 2, future work, conclusion; completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: Crossref doi:10.25080/gerudo-f2bc6f59-001 (author list as printed; confirm in references.bib)
@@ -33,7 +33,17 @@ and exchange data through DLPack.
 **Results, with their conditions.** A specification and a test suite; usage counts from
 downstream test suites (NetworkX among them).
 
-**Limits.** A standard is slow; consumers still special-case libraries.
+Fig. 2 (i9-9900K, RTX 2080, 10 runs averaged): scikit-learn LDA ported to the standard runs
+1.9× (PyTorch CPU) to 45.1× (PyTorch GPU) faster than NumPy for fit. SciPy's Welch method
+is 1.4× to 52.4× faster with library-specific stride tricks, but **12-25× slower than
+NumPy on every non-NumPy backend when written strictly with standard APIs** (Fig. 2d).
+The authors conclude the standard "will never fully eliminate" library-specific code.
+Tooling: a Hypothesis-based conformance suite that runs against any conforming library,
+and `array-api-compat`, a thin vendorable layer that wraps only the non-compliant calls
+and passes compliant ones through.
+
+**Limits.** A standard is slow; consumers still special-case libraries. The benchmarks are
+two kernels on one machine, with no variance reported.
 
 **Takeaways for Everygraph.**
 - Two interop models exist in Python. NetworkX dispatch switches the implementation
@@ -45,6 +55,17 @@ downstream test suites (NetworkX among them).
   evidence-based way to pick the first ~60 NetworkX functions of `m6-06-networkx-backend`
   instead of "by usage" guesses. Where: m6-06 scope. Cost: run a few downstream suites
   with NetworkX instrumented. Test: the ranked list.
+- The full read adds a caution for T1: code written against a portable interface lost
+  12-25× against code using one library's internals (Fig. 2d). A NetworkX backend gives
+  native speed only where it implements the call; generic NetworkX code that walks
+  `G.adj` dicts stays slow or forces reification. This supports measuring m1-19 with
+  real scripts, not with implemented calls only.
+- The standard prefers standalone functions to methods ("function-based APIs are
+  generally preferred", design principles). This is a rule for code written against many
+  array libraries, not for end users of one library; it does not contradict Choice 3,
+  whose evidence is a study of end users (`stylos-2008-placement`).
+- `array-api-compat`'s pattern (pass compliant calls through, wrap the rest) is the same
+  shape as nx-cugraph's compat graph (`nxcugraph-2026`).
 - "Output type predictable from inputs" matches our rule that every result is a table
   with fixed columns (api-sketch § 3.4).
 
