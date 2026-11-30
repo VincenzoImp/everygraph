@@ -8,7 +8,7 @@ doi: 10.14778/3461535.3461550 (journal: 10.1007/s00778-024-00838-z)
 record: crossref:10.1007/s00778-024-00838-z; PVLDB doi from the paper's own reference line
 fulltext: http://www.vldb.org/pvldb/vol14/p1613-gong.pdf
 local: /home/tux/graphlab/papers/r9-dynamic/2021-gong-ingress.pdf sha256:d0b65b15e634c8d419fcfbc893e7124eba7ddce1ce3b78b0ef96495c37a6f4d7
-code: https://github.com/BearBiscuit05/Ingress (not checked)
+code: none found in this pass (a guessed repository URL did not exist)
 read: partial
 read_parts: [abstract, §1 incl. Table 1 text, §2 model and examples (delta PageRank, SSSP), §3 cancellation/compensation overview, policy list]
 retrieved: 2026-11-30

@@ -9,7 +9,7 @@ arxiv: 2203.16684
 record: crossref:10.14778/3587136.3587137; arxiv:2203.16684 (v1 read)
 fulltext: https://arxiv.org/pdf/2203.16684
 local: /home/tux/graphlab/papers/r9-dynamic/2023-budiu-dbsp.pdf sha256:ceb677b7e611ea774106554aaa66a1d69dd39e061897f5a6e1cefe4bda2de7ce
-code: https://github.com/feldera/feldera (successor of the DBSP prototype; not cloned)
+code: https://github.com/feldera/feldera [licence not asserted by GitHub, checked through the GitHub API] (successor of the DBSP prototype; not cloned)
 read: partial
 read_parts: [abstract, §1 overview, §2 streams over abelian groups, integration and differentiation (Def. 2.14–2.19, Theorem 2.22), §3 incremental queries and chain rule, §4 Z-sets intro]
 retrieved: 2026-11-30

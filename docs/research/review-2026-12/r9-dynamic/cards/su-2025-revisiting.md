@@ -9,7 +9,7 @@ arxiv: 2502.10959
 record: crossref:10.1145/3709720; arxiv:2502.10959
 fulltext: https://arxiv.org/abs/2502.10959
 local: /home/tux/graphlab/papers/dynamic/2025-su-revisiting-dgs.pdf sha256:7eb807b94f4d683732cd46d8cebbd71fda1818f4f3576185f2393a5c7a4feeb4
-code: https://github.com/SJTU-Liquid/DynamicGraphStorage (not cloned in this pass)
+code: https://github.com/SJTU-Liquid/DynamicGraphStorage [MIT, checked through the GitHub API] (not cloned in this pass)
 read: partial
 read_parts: [abstract, §1, §5.1, §5.2, §6.1 Tables 5–6 and summary, §6.3, §6.4 Table 9]
 retrieved: 2026-11-30
