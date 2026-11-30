@@ -36,7 +36,7 @@
   that changes a decision; then the anti-echo-chamber checks of PROTOCOL.md.
 - **Status at checkpoint 1 (2026-11-30).** Not saturated. 40 cards. Pass 1 (out of core,
   deterministic schedules) done; pass 2 (quality, significance, maps) partly done; the
-  citation-graph run (`citegraph/`) was still running; one-hop chasing done by hand for
+  citation-graph passes (`citegraph/`) are pending: OpenAlex's shared budget was spent; one-hop chasing done by hand for
   pLeiden, DSLM, Mt-KaHyPar, Zhang–Moore, clust-libreville-rs. The pending rows below are
   the frontier not yet expanded. Every DOI in the pending rows was checked against OpenAlex
   (`api.openalex.org/works/doi:…`) on 2026-11-30: all 18 resolve to the titles given.
@@ -119,4 +119,4 @@
 | gLeiden (GPU, bioinformatics) | PMC12987761 | earlier review | rejected: GPU only, no licence, no technique for us |
 | Graph HAC (TeraHAC, ParHAC, SCC) | — | earlier review | rejected: similarity graphs, binary dendrograms (sota-communities § 6) |
 | SCoDA | arXiv 1703.02955 | earlier review | rejected: Q 0.03 on Friendster (CluStRE's run), GPL-3.0 |
-| Citation-graph candidates (citegraph/) | — | citegraph.py, 2 hops | pending: run still in progress at checkpoint 1 |
+| Citation-graph candidates (citegraph/) | — | citegraph.py, 2 hops, both seed files | pending: not run; OpenAlex's shared keyless budget was spent (brief, third addendum); the coordinator runs both passes with a key |

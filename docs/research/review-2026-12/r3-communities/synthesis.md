@@ -44,8 +44,10 @@ per-node draw, not the cache policy.** A bigger cache helps little (ADR 0029: 0.
 moving (4 sweeps) plus refinement would read about 5 × 1.07 × 10.3 ≈ 55 GB on Friendster
 at 8 GiB, against 305–331 GB today [I]. At the 4.96 GB/s that m2-35 measured for merged
 64 KiB reads (`lab/m2-35-random-read-probe/README.md`, exploratory), 55 GB is about 11 s
-of reading against about 42 s of in-RAM level-0 compute (ADR 0029, `leiden_inram.jsonl`,
-exploratory) [I]. If reads overlap compute, the 1.5× target of m2-23 is within reach;
+of reading. The in-RAM compute it must hide behind is 42.0 s for the lab's async level-0
+local moving (ADR 0029, `leiden_inram.jsonl`) and 115.2 s for production deterministic
+level 0 with refinement at load 16 (ADR 0029, "The cache as built"); both exploratory and
+not like for like [I]. If reads overlap compute, the 1.5× target of m2-23 is within reach;
 this is an extrapolation until E1 runs.
 
 **1.3 The other phases are not I/O-aware either** [C]:
@@ -271,8 +273,8 @@ Covered: the I/O question in depth (code, ADR 0029 rows, a model and a new
 load-independent count); the deterministic schedule literature (DSLM, Mt-KaHyPar 2022 and
 2025, pLeiden, Grappolo, Akhremtsev); the main quality and significance works.
 
-Not covered, in `queue.md` as pending: forward citations of the seeds (the citation-graph
-run was still running at this checkpoint); Ghasemian et al. 2020; Gates et
+Not covered, in `queue.md` as pending: forward citations of the seeds (both citation-graph passes are pending:
+OpenAlex's shared budget was spent); Ghasemian et al. 2020; Gates et
 al. 2019 (CluSim); Calatayud et al. 2019; Rosvall–Bergstrom 2010; Markov stability and
 PyGenStability; Kojaku–Masuda 2018; OSLOM; ModBP follow-ups; Rabbit Order; KaMinPar and
 TeraPart label propagation in full; HeiStream and BuffCut; NetworKit ParallelLeiden; the

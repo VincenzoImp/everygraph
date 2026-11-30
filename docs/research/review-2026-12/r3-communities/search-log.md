@@ -39,7 +39,7 @@ All queries on 2026-11-30. "Kept" names the card or queue row it fed.
 | WebSearch | buffered streaming graph partitioning HeiStream BuffCut label propagation blocks one pass memory | — | 10 | queue (HeiStream, BuffCut) | adjacent community (partitioning) |
 | WebSearch | block Gauss-Seidel hybrid synchronous asynchronous label propagation deterministic graph clustering blocks | — | 9 | queue (Cordasco–Gargano; Anzt–Dongarra) | adjacent communities for option B |
 | local count | same-group adjacency share for G = 1…65,536 on lj, orkut, twitter-sym, Friendster, web-google, roadNet-CA | `MemoryMax` 4–6G | 6 rows | `data/locality.jsonl` | load-independent evidence for § 1.4 |
-| citegraph.py | seeds `citegraph/seeds-algorithms.txt` (19), `--hops 2`, keywords out-of-core, external memory, semi-external, locality, cache, deterministic, Leiden, Louvain, label propagation, streaming, I/O, synchronous | default `--max-citing 400` | still running at checkpoint 1 | — | output to `citegraph/algorithms.tsv` |
+| citegraph.py | seeds `citegraph/seeds-algorithms.txt` (19), `--hops 2`, keywords out-of-core, external memory, semi-external, locality, cache, deterministic, Leiden, Louvain, label propagation, streaming, I/O, synchronous | default `--max-citing 400` | stopped after about 35 minutes with no output: OpenAlex's shared keyless budget ran out (repeated `failed:` lines; brief, third addendum) | — | **pending**: the coordinator runs it once a key is in place; a hop-1 retry was stopped at once |
 
 Hand chasing, one hop: pLeiden → Jet afterburner, Krause 2025 (carded); DSLM → Thrill,
 Akhremtsev (carded); Mt-KaHyPar 2022 → RandSort/RandDist (queue); Barik → Rabbit Order
@@ -57,7 +57,7 @@ Lancichinetti 2010 (queue).
 | WebSearch (failures and reproductions) | Leiden algorithm results not reproducible nondeterministic different runs thread count issue | — | 9 | clustlibreville-2026 | finds a deterministic parallel Leiden that contradicts our novelty claim; scanpy issues on CPU-dependent results (not kept: anecdotes) |
 | GitHub | btraven00/clust-libreville-rs, shallow clone @ f78346f | — | 1 | clustlibreville-2026 | code read |
 | WebSearch (failures) | parallel Louvain Leiden poor quality road networks mesh graphs synchronous moves oscillation negative result | — | 9 | queue (Verweij 2020 thesis) | no published negative result on road graphs found; GVE reports only higher runtime per edge on road graphs |
-| citegraph.py | seeds `citegraph/seeds-quality.txt` (17) | — | not yet run | — | queued behind the algorithms run |
+| citegraph.py | seeds `citegraph/seeds-quality.txt` (17) | — | not run | — | **pending** (OpenAlex budget) |
 
 ## Anti-echo-chamber checks (status at checkpoint 1)
 
