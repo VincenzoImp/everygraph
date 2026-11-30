@@ -225,6 +225,11 @@ Every source hands out the same lists, and blocks are cut by node count alone
   against O1b (decode straight from the buffer, 300–400 lines) to E2. P1 decides it: the
   copy into the window costs no measurable user time (H3 falsified), so O1b's extra code
   buys nothing measured. Choose O1a.
+  **Reopened by E2 (coherence pass):** [experiments/e2.md](experiments/e2.md) § 5
+  measured the copy of resident bytes at 0.66 core-s per GB of user time. P1 saw no
+  such cost because there the device wrote into the window. O1a with every byte
+  resident is 1.15× of in RAM. The form is open again: decode resident records in
+  place (O1b), or make the in-memory regime the F = 1 end of the ramp.
 - **Where it helps.** Only where f* > 0: kernels with little compute per byte (WCC,
   degrees, the strength pass) and slower drives. For Friendster PageRank on this NVMe it
   can give at most the 8% of idle cores, and overlap of reads and compute (r1's H2) is
@@ -803,7 +808,7 @@ in full, or code read), *partial* (one or more sources read in part, said why), 
 | T1 | **Corrected.** The streamed gap on Friendster PageRank comes from buffered reads (page-cache insertion, reclaim, refault, copy), not from streaming: direct reads cost 1.08× against 1.40× buffered, with in-RAM user time. A larger budget saves reads, not time, and with direct reads not even reads | § 2.2; official file; r1 P1/P3 (exploratory) | data | design input for O0 and O1 | adopt as a finding (r1 owns the cause; an official run is still needed before it is published) |
 | T13 | **New.** Direct reads in the product's streamed path come first: they remove most of cliff C3 and take the page cache out of the budget question | r1 P1; r1 T2–T3 | data | r1-ooc's issue; `edge_map` streamed source | adopt (r1's recommendation) |
 | T2 | The time model is off 6× in memory on Friendster and has the wrong shape out of core; the right shape is GAIL's (work × requests per edge × time per request) in memory and r1's max(C, (1−f)S/B) + (1−f)S·k out of core | § 2.3; `beamer-2015-gail`; r1 § 2.3 | full (GAIL); the thesis partial, not needed | `planner/cost.rs` | experiment E3 |
-| T3 | A resident prefix, owned and counted, with the rest streamed direct, is the only cyclic-scan policy that is optimal, deterministic and countable. Its value is bounded by f*: 0 for PageRank on this NVMe, ≥ 0.67 for WCC (r1's arithmetic) | `belady-1966-min`, `chou-1985-dbmin`, `mohan-2021-coordl`, `linux-2026-workingset-mglru`; r1's `sun-2019-graphmp` | partial: CoorDL read in part (§6.1 and Fig. 12); Belady now read in full (owner download, late papers): MIN minimizes pulls (pp. 86–89); the cyclic-scan result stays our derivation. GraphMP (r1, full) shows the curve measured | a new source (O1a); a new issue | experiment E2 (WCC first), then adopt where f* > 0 |
+| T3 | A resident prefix, owned and counted, with the rest streamed direct, is the only cyclic-scan policy that is optimal, deterministic and countable. Its value is bounded by f*: 0 for PageRank on this NVMe, ≥ 0.67 for WCC (r1's arithmetic) | `belady-1966-min`, `chou-1985-dbmin`, `mohan-2021-coordl`, `linux-2026-workingset-mglru`; r1's `sun-2019-graphmp` | partial: CoorDL read in part (§6.1 and Fig. 12); Belady now read in full (owner download, late papers): MIN minimizes pulls (pp. 86–89); the cyclic-scan result stays our derivation. GraphMP (r1, full) shows the curve measured | a new source (form reopened by E2: O1a or O1b); a new issue | experiment E2 (WCC first), then adopt where f* > 0 |
 | T4 | Divide the budget at plan time by a cost over the fractions each holder keeps, from exact sizes; no memory where a holder's curve is flat; stop when the saving per GiB is small. Cost-based division beat equal and proportional shares in DuckDB | `kuiper-2026-thesis` (Ch. 5), `duckdb-2026-tempmem`, `dageville-2002-oracle`, `chou-1985-dbmin`, `polars-2026-ooc`, `nag-1998-memalloc`, `davison-1995-brokering` | full | `planner/`; ADR amending D11 | adopt; **corrected**: greedy by slope only when all holders live for the whole run; with phases, an exact LP or a grid search (Nag–DeWitt: a per-phase greedy lost to equal shares); E2 calibrates the O1 holder. **Refined (late papers):** price memory by time saved per GiB·second of residence (return on consumption, `davison-1995-brokering` §4.2), so holders of different phases compare correctly; ROC curves are not concave near the minimum, so each holder gets a minimum effective allocation; I/O windows are sized after memory, by a floor, not by the optimization |
 | T5 | Reclaim of byte holders never changes bits; make it a ledger kind | `velox-2026-arbitration`, engine.txt Q5–Q6 | full (code) | `everygraph-core` memory | experiment E6, after 0.1 |
 | T16 | **Corrected.** The order of reclaim is not fixed ("clean first" was withdrawn): it follows the phase's cost of re-reading against writing; read-ahead windows go first | r1-ooc § 3 (Kuiper'24 § VII, full read by r1); `kuiper-2026-thesis` §5.3 states DuckDB's fixed rule | full (by r1) | `everygraph-core` memory; planner | adopt with T5 |
@@ -834,7 +839,8 @@ in full, or code read), *partial* (one or more sources read in part, said why), 
 **Takeaways changed by full reads in this round:**
 - T1, by r1's experiment (data, not a read): the cause is buffered reads; checkpoint 1's
   "CPU per byte of streaming" is withdrawn.
-- O1's form (O1a against O1b) is decided by P1: O1a.
+- O1's form (O1a against O1b) is decided by P1: O1a. **Reopened by E2** (§ 2.4,
+  coherence pass): the copy costs 0.66 core-s per GB.
 - T16, by r1's full read of Kuiper'24: the fixed reclaim order is withdrawn.
 - T4 now rests on a primary source with measurements (Kuiper's Ch. 5), and gains a
   limit: sizes at plan time, rates treated as uncertain.
