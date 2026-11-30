@@ -39,7 +39,7 @@ repositories.
 | 2026-11-30 | DataCite | 10.4230/LIPIcs.GD.2025.51 | — | 1 | references.bib | — |
 | 2026-11-30 | arXiv API | id_list 2608.01907, 1607.05162, 2505.06386, 2306.09328 | — | 4 | records | — |
 | 2026-11-30 | Crossref API | 14 queued DOIs (Nanocubes, Snap-Together, Polaris, Improvise, Wang Baldonado, Gleicher 2018, Rosvall 2010, Schulz 2011, Heer 2008, Blelloch 2012, Been 2006, ZAME, von Landesberger, Angelini) | — | 14 resolved | queue rows | check of the queue's ids |
-| 2026-11-30 | citegraph.py (OpenAlex) | 27 seeds (citegraph/seeds.txt), 2 hops, keywords graph, layout, tile, zoom, hierarchy, progressive, linked, selection, brushing, coordinated, billion, scalable, community, map, network, interactive, multiscale | — | running at checkpoint 1; many OpenAlex requests failed (rate limit) | — | to triage at checkpoint 2 |
+| 2026-11-30 | citegraph.py (OpenAlex) | 27 seeds (citegraph/seeds.txt), 2 hops, keywords graph, layout, tile, zoom, hierarchy, progressive, linked, selection, brushing, coordinated, billion, scalable, community, map, network, interactive, multiscale | — | stopped after 34 min (PID killed by us) with no output: the shared keyless OpenAlex budget was spent (42 failed requests); no candidates.tsv | — | **pending**: the coordinator runs the graph passes once a key is in place (brief, 2026-11-30 third addition) |
 
 ## Checks run on code (not literature queries)
 

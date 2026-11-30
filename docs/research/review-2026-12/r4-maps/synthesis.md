@@ -267,6 +267,6 @@ ux-contract rule — partial results are exact prefixes or carry a stated error 
   Snap-Together, Polaris, Improvise), progressive VA (Stolper 2014, Zgraggen 2017,
   Angelini 2018), comparison (Gleicher 2011/2018), NodeTrix, LargeNetVis, WizMap and
   others are queued or missing.
-- The citation-graph run (citegraph/) started on 27 seeds and was still running at
-  this checkpoint; its candidates are not yet triaged.
+- The citation-graph pass (citegraph/, 27 seeds, 2 hops) is pending: the shared OpenAlex
+  budget was spent and the run produced no output. The coordinator runs it later.
 - No second reader has checked these takeaways (PROTOCOL rule 3).

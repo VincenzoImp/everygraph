@@ -38,7 +38,7 @@
 - **Stopping rule.** Two search passes in a row, with different query families and a
   one-hop snowball from the five most relevant works, that add no technique changing a
   decision; then the anti-echo-chamber checks of PROTOCOL.md.
-- **Status (checkpoint 1).** 35 cards; pass 1 not complete; citation graph running.
+- **Status (checkpoint 1).** 35 cards; pass 1 not complete. **Citation-graph pass: pending** (OpenAlex budget spent on 2026-11-30; seeds in citegraph/seeds.txt, 2 hops, keywords in search-log.md; the coordinator runs it once a key is in place).
 
 ## Candidates
 
