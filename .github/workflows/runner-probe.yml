@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# TEMPORARY (review 2026-12, r11 runner probe): removed from the branch before merge.
+# Runs docs/research/review-2026-12/r11-architecture/experiments/runner-probe/probe.py
+# on the four free GitHub-hosted runners and uploads its raw output.
+
+name: runner probe
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'research/runner-probe'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROBE: docs/research/review-2026-12/r11-architecture/experiments/runner-probe
+      OUT: probe-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust and Python
+        run: |
+          mkdir -p "$OUT"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          { rustc -vV; python --version || python3 --version; } | tee "$OUT/versions.txt"
+          PY=$(command -v python || command -v python3)
+          "$PY" -m venv "$RUNNER_TEMP/venv"
+          if [ -x "$RUNNER_TEMP/venv/Scripts/python.exe" ]; then V="$RUNNER_TEMP/venv/Scripts"; else V="$RUNNER_TEMP/venv/bin"; fi
+          echo "V=$V" >> "$GITHUB_ENV"
+          "$V/python" -m pip install -q --upgrade pip
+          "$V/python" -m pip install -q maturin==1.16.0 pyarrow==26.0.1 numpy==2.5.5 psutil==7.2.2 \
+            || "$V/python" -m pip install -q maturin==1.16.0 pyarrow numpy psutil
+          "$V/python" -m pip freeze | tee -a "$OUT/versions.txt"
+      - name: Build the wheel
+        run: |
+          start=$(date +%s)
+          "$V/maturin" build --release -i "$V/python" -m crates/everygraph-py/Cargo.toml -o "$RUNNER_TEMP/wheels" 2>&1 | tail -5 | tee "$OUT/build.txt"
+          echo "build_seconds $(( $(date +%s) - start ))" | tee -a "$OUT/build.txt"
+          "$V/python" -m pip install -q "$RUNNER_TEMP"/wheels/*.whl
+      - name: Download the graphs (SNAP)
+        run: |
+          mkdir -p "$RUNNER_TEMP/graphs"
+          for f in web-Google.txt.gz roadNet-CA.txt.gz; do
+            curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/graphs/$f" "https://snap.stanford.edu/data/$f"
+          done
+          ls -l "$RUNNER_TEMP/graphs" | tee "$OUT/graphs.txt"
+      - name: Probe
+        run: |
+          "$V/python" -I "$PROBE/probe.py" "$RUNNER_TEMP/probe" 5 \
+            "$RUNNER_TEMP/graphs/web-Google.txt.gz" "$RUNNER_TEMP/graphs/roadNet-CA.txt.gz" \
+            > "$OUT/probe.jsonl" 2> "$OUT/probe.stderr.txt"
+          tail -c 4000 "$OUT/probe.stderr.txt"
+          wc -l "$OUT/probe.jsonl"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: runner-probe-${{ matrix.os }}-attempt${{ github.run_attempt }}
+          path: probe-out
+          retention-days: 30
