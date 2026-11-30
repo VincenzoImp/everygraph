@@ -6,7 +6,7 @@ or a bug. This is the estimate side of "no cliff at 63 vs 64 GiB"; real cliffs n
 measured sweep (E4b).
 
 **Label: model output, no execution.** Nothing was run on a graph; every number below is
-the planner's estimate, not a measurement. `origin/main` at c936b06a.
+the planner's estimate, not a measurement. `origin/main` at 8635d09d.
 
 ## 1. Method
 
