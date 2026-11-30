@@ -285,8 +285,11 @@ contract fixes the names and the words.
 | `streamed` | `edges on disk, read in passes` | Per-node state fits, the graph does not, and the operation scans the edges. |
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
 
-`regime.read_mode` is `mapped`, `buffered` or `direct`: direct where the platform and the
-file system allow it, buffered elsewhere. `regime.resident_share` is the share of the
+`regime.read_mode` is `mapped`, `buffered` or `direct`, chosen per run: direct when the
+memory the operating system could give the page cache, outside the budget, is smaller
+than the graph's edge bytes, or when the operation reads them once; buffered otherwise,
+because the page cache then serves the repeated passes. macOS, Windows and file systems
+that refuse direct reads use buffered. `regime.resident_share` is the share of the
 edge bytes held in memory across passes, from 0 to 1. It starts at 0 for a streamed
 operation; after the first pass the executor may raise it, from the rates it measured,
 when budget is left and the operation re-reads its data (REPORT § 6.8, step 3). Every

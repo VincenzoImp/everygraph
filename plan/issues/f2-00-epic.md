@@ -5,7 +5,7 @@ labels: type:epic, area:engine, P0
 ---
 Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1, item 2).
 
-**Goal.** Every 0.1 kernel runs inside any feasible budget, on any machine, with the same bits, and uses the budget smoothly. Out of core, the engine reads with the platform's default read mode (direct on Linux, buffered on macOS and Windows, {{#f1-04-source-seal}}) and keeps a resident share where the rates measured during the run show a gain. Every kernel that exists reaches the command line and Python. Each kernel has a recorded like-for-like comparison with the best known implementation.
+**Goal.** Every 0.1 kernel runs inside any feasible budget, on any machine, with the same bits, and uses the budget smoothly. Out of core, the engine reads in the read mode the plan chooses for each run (direct or buffered, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}), runs a streamed frontier kernel only within a pass bound, and keeps a resident share where the rates measured during the run show a gain. Every kernel that exists reaches the command line and Python. Each kernel has a recorded like-for-like comparison with the best known implementation.
 
 **Starts when** F1 has the registry, the sealed source with read modes, the per-node array and planner v2 ({{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}). Issues with no F1 dependency may start earlier where their files do not overlap F0 or F1 work.
 

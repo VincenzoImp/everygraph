@@ -23,8 +23,12 @@ The planner (ADR 0031) runs an operation in one of these regimes:
    and warm, or in the heap (they cost the same, below).
 2. **Streamed**, otherwise: the graph is read once per pass, in node order, and only
    per-node state and the holders of the pass stay in memory. The stream has a **read
-   mode**: direct (no page cache) where the platform supports it, buffered elsewhere
-   (macOS, Windows, and file systems that refuse direct I/O). After the first streamed
+   mode**, chosen per run: **direct** (no page cache) when the memory the operating
+   system could give the page cache (the memory it reports available to the process,
+   minus the budget) is smaller than the store's data bytes, or when the operation reads
+   the data once; **buffered** otherwise, because the page cache then serves the
+   repeated passes. macOS, Windows and file systems that refuse direct I/O stream
+   buffered. After the first streamed
    pass the executor knows three counts and rates of this run: C, the compute time of a
    pass; B, the read rate; S, the bytes a pass reads. The **resident share**
    `f* = max(0, 1 − C·B / S)` is the fraction of the streamed data worth keeping in
@@ -155,9 +159,29 @@ direct reads change nothing on a drive capped at 0.41 GB/s; Windows direct reads
 cached pages; macOS `F_NOCACHE` still serves cached pages. So the read mode is chosen
 per platform, and the rates come from the run, not from a guessed storage kind.
 
-Case measured: one compute-bound and one drive-bound kernel, one graph, one NVMe. Not
-measured: a slow local drive, frontier kernels, a warm page cache shared with other
-programs.
+**On other graphs and machine shapes** (r11 G1; exploratory; the sk-2005 web graph and
+the europe-osm road graph; 4 and 16 threads; this NVMe and emulated drives of 500 and
+150 MB/s; `docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` §§ 2–3):
+
+- Direct beats buffered only when the page cache cannot hold the data and the drive is
+  fast: 1.34–1.47× on sk-2005, 1.04–1.10× on europe-osm. On a slow drive it gives nothing
+  (buffered 0.94–0.99× of direct).
+- When the page cache can hold the data part and the run reads it more than once,
+  buffered wins on every drive: 0.34–0.70× of direct for PageRank, down to 0.009× for a
+  repeated components run on a slow drive. Direct reads the data again in every pass.
+  The budget is a ledger, not a cgroup, so this room is common. Hence the per-run choice
+  above, and no fixed mode per platform.
+- f* from measured C, B and S holds on both graphs and all five shapes (within 0.03 where
+  the drive dominates, 0.14 at the knee). Its value changes with the graph (PageRank on
+  this NVMe: sk-2005 0.53, europe-osm 0.09, Friendster 0), the drive and the cores.
+- Fully resident, the stream still costs 1.22–1.65× of in RAM (a per-node cost of the
+  stream path), so in memory stays the choice when it fits.
+- Frontier kernels read the data part once per level when streamed: k-core 12–195 parts,
+  BFS 3 to more than 708 (europe-osm, unfinished). A streamed frontier kernel runs only
+  within a pass bound; past it the run continues in memory or is refused (ADR 0031).
+
+Not measured: a real slow drive (the emulation has no latency), macOS and Windows
+drives, a page cache shared with other programs.
 
 ## Consequences
 
@@ -169,7 +193,7 @@ programs.
   in the lab) — part of #60 — and, for the map hierarchy, every level's quotient graph
   unless they are streamed to disk.
 - The documentation says plainly what out of core costs, per kernel: close to in RAM for
-  compute-bound kernels with direct reads; one read of the data per pass for drive-bound
+  compute-bound kernels; one read of the data per pass for drive-bound
   kernels unless data stays resident. Promise 2 of DESIGN § 2 says this, with the
   numbers above.
 - Thrashing is refused, and a run switches to direct streams at a pass boundary when
@@ -189,8 +213,8 @@ programs.
   the best measured plan at the same budget (its regret), and adaptation at pass
   boundaries does not close it: the choice gains a cost model across plans (ADR 0031,
   "Kept as research").
-- Direct reads lose against buffered reads on a platform or drive of the matrix: the
-  read mode for that platform changes, by an amendment.
+- On a cell of the matrix the read mode chosen by the rule above loses clearly against
+  the other mode: the rule changes, by an amendment.
 
 ## Closed by
 

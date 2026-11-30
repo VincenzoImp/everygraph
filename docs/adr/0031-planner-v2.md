@@ -41,8 +41,13 @@ The planner has three steps, in this order.
    the file. If no plan fits the budget, the planner refuses before any work and names
    the smallest budget that fits.
 2. **The obvious choice.** In memory if it fits the budget; streamed otherwise
-   (ADR 0011). The read mode is direct where the platform supports it, buffered elsewhere
-   (macOS, Windows, file systems that refuse direct I/O). Random access under a budget
+   (ADR 0011). The read mode is chosen per run (ADR 0011): direct when the memory the
+   operating system could give the page cache is smaller than the store's data bytes, or
+   the operation reads the data once; buffered otherwise; buffered on macOS, Windows and
+   file systems that refuse direct I/O. That memory is a query of the operating system,
+   like the default budget. A streamed frontier kernel (BFS, k-core) is planned only
+   within a pass bound: the levels known from a stored result, else the bound of its
+   registry entry. Random access under a budget
    follows ADR 0029. The thread count is ADR 0013's default.
 3. **Adaptation at pass boundaries.** During the first streamed pass the executor
    measures the read rate, the compute time per byte, and the fixed cost of a call.
@@ -50,6 +55,8 @@ The planner has three steps, in this order.
    `f* > 0` and budget is left, later passes keep the most re-read data resident. A switch
    happens only at a pass boundary, never changes the result (ADR 0014), and is recorded
    in the result's run facts (`f1-02-result-model`). A one-pass operation needs no measured rate.
+   When a streamed frontier kernel passes its bound, the run continues in memory if
+   that fits, else it is refused with the smallest budget at which it runs in memory.
 
 **No probe before the run, no stored machine profile, no machine constants, no predicted
 seconds.** The planner knows of the machine only what the operating system states: the
@@ -91,6 +98,11 @@ removes that loss.
   are monotone in the budget over 48,384 steps. A planner oracle needs no timing.
 - r11 E2 and r1 P1–P3 (ADR 0011): the read mode and the resident share are the levers,
   and f* separates the kernels that gain from residency from those that do not.
+- r11 G1 (`docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md`):
+  on a web and a road graph and five machine shapes, f* from measured rates holds and its value changes with graph, drive and
+  cores; neither read mode wins everywhere (ADR 0011); streamed BFS and k-core read the
+  data once per level, 3 to more than 708 times; pass counts are PageRank iterations + 1
+  and 1–2 for sampled components; the time model is off 0.22–112× on seven graphs.
 - r8 E1 (ADR 0002): with one large segment, engine peaks are within 0.3% of the planner's
   estimate for PageRank at 2^29 nodes.
 

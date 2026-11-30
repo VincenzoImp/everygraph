@@ -40,9 +40,13 @@ measured by #118:
 5. **A raw CSR is an in-RAM decode cache, a planner tier (#45)**, built only by the rule
    in "Result of #118", with its break-even.
 6. **A flat index is a derived representation**, 16 bytes per node, built under the
-   budget for point queries and frontier work when the Elias–Fano index does not fit the
-   CPU's last-level cache (a count the planner reads from the graph and the operating
-   system, not a timer). It comes before the raw tier, which costs far more memory. It is
+   budget for point queries and frontier work only on graphs with many entries per node
+   whose Elias–Fano index does not fit the CPU's last-level cache (counts the planner
+   reads from the graph statistics and the operating system, not a timer). On graphs
+   with few entries per node it is not built: its memory follows the node count, so it
+   can exceed the store, and the gap there is the per-call decode, which it does not
+   remove. It comes before the raw tier, which costs far more memory on high-degree
+   graphs. It is
    one per-node array (ADR 0034), so the 1 GiB segment rule does not limit it on 64-bit
    targets.
 
@@ -209,8 +213,21 @@ arms in one binary; `docs/research/review-2026-12/r5-storage/experiments/e1.md`)
   than 0.4 µs, so the reported 113–136 M queries per second at 16 threads cannot be the
   same call. That number is not quoted again.
 
+r11 G1 (exploratory, warm, in RAM; the same binary and command on the sk-2005 web graph,
+71 entries per node, and the europe-osm road graph, 2.1 entries per node;
+`docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` § 5):
+
+- **Web graph:** neighbour p50 at 1 thread is 1.39× of raw with the Elias–Fano index and
+  1.14× with the flat index, which adds 16% to the store.
+- **Road graph:** 2.41× with the Elias–Fano index and 1.64× with the flat index. A list
+  holds about 2 entries, so a raw lookup is 20 ns, and the compressed call has a fixed
+  cost of 237–448 ns. The flat index halves the locate cost, not the decode cost, and its
+  815 MB are about 4× the store (199 MB). Its raw CSR is 0.84 GB.
+
 So the default holds for point queries at the query level, with the flat-index tier on
-graphs whose index leaves the cache. For kernels that make many random single-list reads,
+graphs with many entries per node whose index leaves the cache. On low-degree graphs
+neither index closes the gap at the query level; whether the raw tier should serve their
+point queries is a question for the matrix comparison of #337. For kernels that make many random single-list reads,
 the remaining gap is the per-list decode path; a leaner single-list decode is the next
 lever (#337).
 

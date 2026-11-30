@@ -28,7 +28,9 @@ Companion files: [plan-diff.md](plan-diff.md) (the fate of every open issue, new
 2. **The streamed gap is the read mode, not streaming.**
    - Direct reads bring Friendster PageRank under 2 GiB from 1.40× to 1.07–1.11× of in RAM (r1 P1, P2, E4; exploratory).
    - A drive-bound kernel re-reads every byte each run: components stay at 3.40× with direct reads and fall to 1.44× fully resident (r11 E2).
-   - So the read mode and the resident share are chosen per kernel from f* = max(0, 1 − C·B/S). The executor computes f* from counts and the rates measured in the first pass.
+   - Neither read mode wins everywhere (r11 G1, a web and a road graph, five machine shapes). Direct wins when the page cache cannot hold the data and the drive is fast; buffered wins when the page cache can hold a data part that the run reads more than once (0.34–0.70× of direct).
+   - So the read mode is chosen per run: direct when the memory the page cache could use, outside the budget, is smaller than the store, or the data is read once; buffered otherwise. The resident share follows f* = max(0, 1 − C·B/S), which G1 confirms on both graph families; its value changes with graph, drive and cores, so the executor computes it from the rates measured in the first pass.
+   - Streamed BFS and k-core read the data once per level (BFS more than 708 times on a road graph). They run streamed only within a pass bound.
 3. **Scale stops at 2^27 nodes, and a default call fails far below that.**
    - Every operation is refused above 134,217,728 nodes (audit C1).
    - Default `pagerank()` fails at 8.4 M nodes on a multigraph after a plan said "fits" (D-01).
@@ -60,8 +62,8 @@ Companion files: [plan-diff.md](plan-diff.md) (the fate of every open issue, new
    - Fuzzing has no hang bound.
    - Each has a small, known fix.
 10. **Generality is the weakest side of all the above.**
-    - Almost every ratio comes from four symmetric social graphs and one host.
-    - Nothing was measured on a web graph, a slow drive, NUMA, macOS or Windows, or above 2^27 nodes in the product.
+    - Batches A and B measured four symmetric social graphs on one host. G1 (§ 5.2) repeated the key out-of-core experiments on web, road, Kronecker and forest graphs and on emulated slow drives and fewer cores: the mechanisms hold, and the defaults that rested on one graph flip (read mode, components form, flat index).
+    - Nothing was measured on a real slow drive, NUMA, macOS or Windows drives, or above 2^27 nodes in the product.
     - A validation matrix (§ 8) gates every default.
 
 ---
@@ -308,7 +310,7 @@ All exploratory, on this host. Generality: **M** = a mechanism or count that hol
 
 | # | Question | Result | Decision | Generality |
 |---|---|---|---|---|
-| r1 P1/P3 | Where does the streamed PageRank gap come from? | buffered 1.403× at 2 GiB; direct 1.081×; fully cached buffered 1.147×; direct user time = in RAM; buffered adds 145 s of system time | the gap is buffered reads; direct reads first for compute-bound kernels | M (mechanism); S (Friendster, PR f32, 16 t, this NVMe) |
+| r1 P1/P3 | Where does the streamed PageRank gap come from? | buffered 1.403× at 2 GiB; direct 1.081×; fully cached buffered 1.147×; direct user time = in RAM; buffered adds 145 s of system time | the gap is buffered reads under a tight page cache; direct reads when the page cache cannot hold the data (G1, § 5.2) | M (mechanism); S (Friendster, PR f32, 16 t, this NVMe) |
 | r1 P2 | Do more threads or more reads in flight close the last 8%? | 32 threads 2–4% faster than 16; 256 MiB in flight: no change | no read-ahead pool; carry 1.07–1.11× | S |
 | r1 E4 | Without a cgroup, where does the leftover go? | to the page cache, all of it; buffered 60 GiB 1.19×, 8 GiB 1.35×; direct 1.09× | the page cache is outside the ledger and still costs CPU | M / S |
 | r11 E2 | Does time follow f* in the resident fraction? | PR: f* = 0 confirmed (+3.5% from F = 0 to 1); components 3.40× → 1.44×, smooth knee; a copied resident byte costs 0.66 core-s/GB | residency only where f* > 0; decode in place (O1b) or make in-memory the F = 1 end; one-pass kernels gain only across runs | M (shape); S (constants) |
@@ -329,12 +331,17 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
 
 ### 5.2 Batch C (generality, Leiden E1, Icebug)
 
-> **Placeholder: the coordinator fills this section when Batch C ends.** Expected rows, each as question → result → decision → generality, in the form of § 5.1:
-> - generality runs: other graph families and machine shapes for the S rows above;
-> - r3 E1: E-entry blocks, options A and B, the phase profile, swap prevention, on lj, orkut, roadNet-CA, web-google and twitter-sym;
-> - r6 E-r6-1: Icebug against ours, orkut and Friendster.
->
-> §§ 6.11, 9 and 11 name the decisions these rows gate.
+G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (symmetric and directed), the europe-osm road graph, roadNet-CA, web-google, graph500-22, a Kronecker graph and a generated forest with no giant component; 4 and 16 threads; this NVMe and emulated drives of 500 and 150 MB/s (rate only, no latency).
+
+| # | Question | Result | Decision | Generality |
+|---|---|---|---|---|
+| G1 Q1 | Do direct reads still beat buffered reads? | page cache too small, fast drive: direct 1.34–1.47× faster on sk-2005, 1.04–1.10× on europe-osm (buffered spends 21–31 s of system time in reclaim); slow drive: buffered 0.94–0.99× of direct; page cache able to hold the data, data read more than once: buffered 0.34–0.70× of direct, a repeated components run 0.009–0.34× | read mode chosen per run: direct when the memory the page cache could use, outside the budget, is smaller than the store, or the data is read once; buffered otherwise; no fixed mode per platform (ADR 0011, 0031) | M (mechanism, two families, five shapes); S (ratios) |
+| G1 Q2 | Does f* = max(0, 1 − C·B/S) hold off Friendster? | model and measured f* within 0.03 where the drive dominates, 0.14 at the knee; f* changes with graph (PageRank on this NVMe: sk-2005 0.53, europe-osm 0.09, Friendster 0), drive (0.89–0.99 at 150 MB/s) and cores (0.53 → 0.24 from 16 to 4 threads); fully resident still costs 1.22–1.65× of in RAM | f* from rates measured in the run (f1-06, f1-07); in RAM stays the choice when it fits (f2-01) | M |
+| G1 Q3 | Pass counts and the time model on seven graphs | PageRank iterations + 1 everywhere; sampled components 1.00–2.00 parts by the windows outside the largest component; streamed k-core 12–195 parts, BFS 3 to more than 708 (europe-osm, unfinished); the time model off 0.22–112× | counted passes fixed in the registry (f2-11); streamed BFS and k-core only within a pass bound, else in memory or refuse (f1-07, f2-03, g-02); no seconds in plan choices | M (counts); S (time factors) |
+| G1 Q4 | One-pass components without a giant and on directed web lists? | directed sk-2005: one pass 0.51× of sampled (direct), 0.62× in RAM; symmetric forest without a giant: 0.50–0.57×; symmetric sk-2005 with a giant: 0.94×, a near tie (C17's twitter-sym: sampled 2.1× faster) | one pass by default; sampled only on symmetric lists with a known giant component (f2-11) | M (bytes); S (speed) |
+| G1 Q5 | Does the flat index help on web and road graphs? | sk-2005 (71 entries per node): neighbour p50 1.39× of raw with Elias–Fano, 1.14× flat, +16% memory; europe-osm (2.1 per node): 2.41× and 1.64×, the flat index 4× the store | flat-index tier only for graphs with many entries per node whose index exceeds the cache (ADR 0004, m7-08) | M (memory per node); S (ratios) |
+
+> **Placeholder, still running:** r3 E1 (Leiden: E-entry blocks, options A and B, the phase profile, swap prevention) and r6 E-r6-1 (Icebug against ours). §§ 6.11, 9 and 11 name the decisions they gate.
 
 ---
 
@@ -428,14 +435,14 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
 
 - **Today.** `pub unsafe trait Source`, not sealed; a new required method touched 6 impls. The stream is buffered only.
 - **Change.** Seal the trait; give non-core methods defaults. The compressed source gains:
-  - a **read mode**: mapped, streamed buffered or streamed direct;
+  - a **read mode**: mapped, streamed buffered or streamed direct; the planner chooses it per run (§ 6.8);
   - a **resident share**, decoded in place (O1b).
 
   The flat index (16 B/node) and the raw tier become derived representations built under the budget.
-- **Why.** P1, P2, E4, E2, r5 E1.
+- **Why.** P1, P2, E4, E2, r5 E1, G1.
 - **Open.**
   - Which records stay resident for frontier kernels (r1 T11).
-  - Direct I/O on macOS, on Windows, and on file systems that refuse it (G1).
+  - Direct I/O on macOS, on Windows, and on file systems that refuse it (rs-07).
 
 ### 6.7 Measuring the machine: during the run, not before
 
@@ -455,8 +462,8 @@ Not run, and still proposals: r1 P4–P6; r2 P0–P9 except C17; r3 E1–E6; r4 
 - **Today.** Thresholds decide once. Estimates never compare two plans (`planner/mod.rs:392-451`). About 2,100 lines, much of it a time model that the review found wrong.
 - **Change: three steps, in the order production systems use.**
   1. **Feasibility, exact and machine-independent** (as Neo4j GDS estimates memory per algorithm). Holders declare bytes from the registry formulas and the statistics. If none fits, refuse with the smallest budget that fits.
-  2. **The obvious choice.** In memory if it fits the budget; else streamed. The read mode is direct where the platform supports it (P1, E4) and buffered elsewhere (macOS, Windows, refusing file systems; runner probe).
-  3. **Adaptation at pass boundaries** (as Spark AQE). After the first streamed pass, the measured rates give f* = max(0, 1 − C·B/S). If f* > 0 and budget is left, later passes keep the most re-read data resident (E2). A switch happens only at a pass boundary, never changes bits (D14), and goes into provenance (#295).
+  2. **The obvious choice.** In memory if it fits the budget; else streamed. The read mode is chosen per run (P1, E4, G1): direct when the memory the operating system could give the page cache, outside the budget, is smaller than the store, or the operation reads the data once; buffered otherwise, because the page cache then serves the repeated passes. macOS, Windows and refusing file systems stream buffered (runner probe). The free memory is a query of the operating system, not a probe. A streamed BFS or k-core is planned only within a pass bound (G1: one pass per level).
+  3. **Adaptation at pass boundaries** (as Spark AQE). After the first streamed pass, the measured rates give f* = max(0, 1 − C·B/S). If f* > 0 and budget is left, later passes keep the most re-read data resident (E2, G1). When a streamed frontier kernel passes its pass bound, the run continues in memory if that fits, else it is refused with the smallest budget at which it runs in memory. A switch happens only at a pass boundary, never changes bits (D14), and goes into provenance (#295).
 - **Default budget:** a share of the memory the process may use (the cgroup or job limit if set, else physical memory) minus the headroom, as DuckDB's default memory limit is a share of RAM. Linux, macOS and Windows report these figures. The user may set it; nothing else is required.
 - **Explain:** holders and bytes, the regime, the read mode, the resident share, counted bytes and passes, and after a run the measured rates. No predicted seconds.
 - **Expert overrides:** off by default, shown by `explain`, added only for a measured case where the default is wrong.
@@ -729,8 +736,8 @@ counted-work formulas, an oracle relation and a certificate.
 
 ## 11. What stays uncertain
 
-1. Direct reads: 1.07–1.11× rests on one kernel, graph, NVMe and OS. Slow drives, macOS, Windows, refusing file systems and a warm page cache are unknown.
-2. Residency: one kernel, one graph; a smooth knee; O1b open; no frontier kernel measured.
+1. Read mode: the per-run rule rests on two graph families, one NVMe and drives emulated by rate only. Real slow drives (latency, seeks), macOS and Windows drives, refusing file systems and a page cache shared with other programs are unmeasured.
+2. Residency: f* holds on three graphs and five machine shapes, for PageRank and components; O1b is open; which records a frontier kernel should keep resident is unmeasured.
 3. Planner v2: its three steps have no measured regret yet; the matrix of F1 measures it.
 4. Deterministic Leiden: where the 2.4–3.0× goes is unknown; option B has no source; road and web quality is unmeasured (48% of roadNet-CA's edges already decide together).
 5. Eviction order: one relational paper.
@@ -740,5 +747,5 @@ counted-work formulas, an oracle relation and a certificate.
 9. Frontier numbers (Toggle Tree, FastCC, the partition-centric gain, RRB) are leads for lab arms, not targets.
 10. Competitors: code facts hold at the commits read. Speed comparisons beyond orkut, and Icebug, NeuG and Kùzu, are not publishable.
 11. Maps and users: no study at our scale; the colour evidence is dated; agent sessions are not usability evidence.
-12. Generality: four social graphs, one host.
+12. Generality: G1 covered web, road, Kronecker and forest graphs and emulated drives and core counts on one host; another machine, NUMA, arm64 at scale and the time model's three graph statistics (entries per node, id locality, levels) are not validated.
 13. Effort: the ROADMAP's 16–21 months for one engineer is not re-estimated here.
