@@ -31,17 +31,19 @@ session, replace what is no longer true.
 
 ## In flight
 
-- **Plan integration** on the branch `plan/integration`: the rewritten issues, ADRs,
-  DESIGN, specifications, ROADMAP, README and user documents. PRs #391–#396 are merged
-  into this branch and close when it merges. The branch changes `docs/spec/`, so it
-  reaches `main` through a pull request. Before it merges, the owner asked for a full
-  review round of the plan and the repository; its fixes land on this branch.
-- **Batch C** of the review's experiments (`rs-06-review-batch-c`: generality on web, road
-  and synthetic graphs, 4 threads and a slow drive; r3 E1 Leiden schedule; Icebug). Its
-  results fill REPORT § 5.2 and decide `f3-02-leiden-schedule`.
-- **Next:** merge the plan, publish it (`plan/publish.py`), close the superseded issues
-  and the old milestones on GitHub, sync the board. Then development by priority from F0
-  and F1, with parallel agents on separate parts of the code.
+Development runs from F0 and F1, one agent per issue on separate parts of the code, with
+`sccache` as the shared compiler cache:
+
+- #406 `f0-01-sources` (owns the edge-map `Source` trait and the sources);
+- #408 `f0-03-planner-time-model` (owns `planner/` until it merges);
+- #192 `m3-16-metamorphic-oracle` (owns the oracle crate);
+- #432 `f1-15-eg-identity-and-results` (owns `eg-container.md` and the container identity);
+- #24 `m1-10-graph-families` (owns `datasets/`);
+- #414 `f0-09-lab` (owns `lab/`).
+
+`rs-06-review-batch-c` is done (PRs #397, #403, #404): its Leiden result decides
+`f3-02-leiden-schedule` (option A in local moving only, plus swap prevention, in RAM;
+refinement out of core still needs option B or D).
 
 ## Waiting on the owner's hands
 

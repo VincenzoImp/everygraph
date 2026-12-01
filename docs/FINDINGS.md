@@ -279,7 +279,7 @@ no hand-written SIMD. The machine was never quiet (load 10–45): the same orkut
     temperature, and other load on the machine (the harness's disturbance check saw others
     at ≤ 0.31 cores and ≤ 0.5 MB/s in every official window).
   - *Protocol that follows:* a case that writes tens of gigabytes per repetition runs one
-    untimed warm-up repetition (`warmup = 1` in `bench/specs/headline.toml`,
+    untimed warm-up repetition (`warmup = 1` in `79446ebc88b2:bench/specs/headline.toml`,
     `ingest-friendster`), so that every measured repetition meets the sustained rate that
     back-to-back ingests meet; the rested-drive figure is reported beside it, never instead
     of it. Under that protocol: 29.06 s at 32 GB and 36.97 s at 8 GB (§ Idle-machine
@@ -899,7 +899,7 @@ complete on com-Friendster (65.6 M nodes, 1.8 B edges) inside a hard 16 GiB limi
 does each stage cost? **No.** Under 56 GiB it completes, but only with the map-shaped
 Louvain hierarchy: the map-shaped Leiden is killed at 56 GiB too.
 
-**Setup.** One official run of `bench/specs/tracer.toml` through the benchmark harness,
+**Setup.** One official run of `79446ebc88b2:bench/specs/tracer.toml` through the benchmark harness,
 revision `3e764d1`, 2026-11-25 12:26–14:36 UTC:
 `bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` ("row N" below is line N of
 that file). The gate saw a 1-minute load of 0.85 and 59.2 GiB available; other processes
@@ -908,7 +908,7 @@ start is the run's own previous stage. Verification, screenshots, the lab tools'
 reports and the failure logs are in `lab/m1-01-tracer/results/`; bare file names below are
 relative to it.
 
-- *Tools:* the lab binaries glued by `lab/m1-01-tracer/tracer.py`, no new algorithms: glab
+- *Tools:* the lab binaries glued by `79446ebc88b2:lab/m1-01-tracer/tracer.py`, no new algorithms: glab
   ingest; b2 Leiden or Louvain, async, 1 iteration, f32 quotient weights, `--lowmem
   --no-populate`, CSR memory-mapped; gmap layout and tiles; the lab viewer in headless
   Chromium on the RTX 4090 through ANGLE, 1600×1000.
@@ -1046,7 +1046,7 @@ Repetitions: 1 for the expected-OOM cases and for tiles, 2 for communities and l
 
 ## M1-02 — out-of-core Leiden (#16; 2026-11-25, idle machine)
 
-Code `lab/m1-02-ooc-leiden`; spec `bench/specs/ooc-leiden.toml`; official runs
+Code `lab/m1-02-ooc-leiden`; spec `79446ebc88b2:bench/specs/ooc-leiden.toml`; official runs
 `bench/results/ooc-leiden/20261125T160906Z-e501e2cf5727.jsonl` (25 rows, revision
 e501e2c) and `…20261125T174959Z-b61036e59740.jsonl` (the same-algorithm in-RAM reference,
 6 rows, revision b61036e, which differs from e501e2c only by the review fixes), each with
@@ -1223,9 +1223,9 @@ something, in bounded memory? **Answer: recursive sub-clustering of the partitio
 90.7–99.9% of parents in 4–64 on five graphs. On Friendster it fits `MemoryMax=16G` and
 the lab layout places it.
 
-**Code and records.** Lab driver `lab/m1-05-hierarchy-shaping/shape.py` over
+**Code and records.** Lab driver `79446ebc88b2:lab/m1-05-hierarchy-shaping/shape.py` over
 `lab/m1-02-ooc-leiden` (`m102`: deterministic Leiden, one iteration, 16 threads, f64
-weights, level 0 in the D4 compressed store). Spec `bench/specs/hierarchy-shaping.toml`.
+weights, level 0 in the D4 compressed store). Spec `79446ebc88b2:bench/specs/hierarchy-shaping.toml`.
 - Official, Friendster (idle machine; the gate's 1-minute load was 0.73–0.74 at the start
   of each run):
   - `bench/results/hierarchy-shaping/20261125T221248Z-4efe4bc4defe.jsonl`: solve,

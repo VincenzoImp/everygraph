@@ -203,8 +203,8 @@ changes cover more than S10 there:
 ## Reproduce
 
 ```sh
-lab/m3-27-frontier-counters/run.sh          # about 10 minutes; results/ is rewritten
-python3 -I lab/m3-27-frontier-counters/summarize.py lab/m3-27-frontier-counters/results
+79446ebc88b2:lab/m3-27-frontier-counters/run.sh          # about 10 minutes; results/ is rewritten
+python3 -I 79446ebc88b2:lab/m3-27-frontier-counters/summarize.py lab/m3-27-frontier-counters/results
 ```
 
 `run.sh` builds `fc`, encodes the three stores under `/home/tux/graphlab/scratch/m3-27`,

@@ -46,7 +46,7 @@ operation adds an arm to a central `match`.
 ## Evidence
 
 - **Same body, two sources — but copied, not shared**: in the prototype the per-vertex
-  loop of in-RAM PageRank (`lab/b1-core/crates/glab-core/src/kernels.rs`, `pagerank`) and
+  loop of in-RAM PageRank (`79446ebc88b2:lab/b1-core/crates/glab-core/src/kernels.rs`, `pagerank`) and
   of semi-external PageRank (`lab/b1-core/crates/glab-core/src/extmem.rs`,
   `pagerank_semiext`) is the same code, the second receiving each chunk's targets from a
   stream. No framework was built. Components used two different algorithms (Afforest in

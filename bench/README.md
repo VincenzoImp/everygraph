@@ -16,7 +16,7 @@ and result formats.
 | `references/` | What the `references` spec builds and runs: `build.sh` (the C++ tools from pinned sources), drivers for GAP, GBBS and ConnectIt, Parallel-KCore and PASGAL, `eg-driver` (Everygraph's kernels), `cost-line` (the COST line) and `pin.sh` | yes |
 
 The **work directory** holds builds, decompressed inputs, cold-cache copies and logs
-(after `headline`, about 80 GB). It is `--work`, else `$EVERYGRAPH_BENCH_WORK`, else
+(tens of GB after the specs that use Friendster). It is `--work`, else `$EVERYGRAPH_BENCH_WORK`, else
 `$EVERYGRAPH_SCRATCH/bench-work`, else `bench/work/` in the checkout (ignored by git).
 It must be on a disk: a work directory on tmpfs or ramfs is refused before anything is
 written, because what the harness puts there would sit in RAM outside every memory
@@ -24,15 +24,33 @@ limit, and eviction cannot work there. `everygraph-bench clean` deletes it (only
 directory the harness has marked as its own; `--spec NAME` for one spec's part,
 `--dry-run` to see the size).
 
+## Retired specs
+
+A spec is deleted when it measures a lab prototype where the product now does the work
+(`lab/README.md`). Its result files stay where a document cites them; each row records
+the command and the SHA-256 of the binary it ran, and git holds the spec. The specs below
+were deleted together, the last commit that holds them is
+`79446ebc88b261a2960b4ef77359139025fb8d04`.
+
+| Spec | What it measured | Where the question went |
+|---|---|---|
+| `headline` | the first lab's `glab` (`lab/b1-core`): ingest, in-RAM kernels, larger than RAM | `build`, `kernels`, `components-kcore`, `semi-external` and `references` measure the product |
+| `tracer` | text to a map on Friendster through `glab`, `b2` and `gmap` (#15) | the map pipeline in the product is F4 (#458) |
+| `det-leiden` | the sub-round rule of deterministic Leiden on `b2` and `m102` (#18) | the rule is in the product; `leiden` measures it |
+| `ooc-leiden` | out-of-core Leiden in `lab/m1-02-ooc-leiden` (#16) | the product version is #60 |
+| `mmap-hints` | madvise hints on `gmap`, `pq`, `b2` and `m102` (#172) | ADR 0029; the product reads with `MADV_RANDOM` |
+| `hierarchy-order` | node orders against `b2` and the lab codec (#23) | BP ordering is #179 |
+| `hierarchy-shaping` | the map hierarchy in `m102` and `gmap` (#19) | the product's map hierarchy (#62); its Friendster run is #280 |
+
 ## Running
 
 ```sh
 everygraph-bench check                       # every spec parses and passes the lint; list the cases
-everygraph-bench check headline --commands   # the expanded commands, for this machine
+everygraph-bench check kernels --commands     # the expanded commands, for this machine
 everygraph-bench selftest                    # on an idle machine, before official runs
-everygraph-bench run headline --only kernels-orkut --repetitions 1   # exploratory
-everygraph-bench run headline --official     # an official run (see below)
-everygraph-bench report bench/results/headline/*.jsonl --json chart.json
+everygraph-bench run kernels --only pagerank --repetitions 1   # exploratory
+everygraph-bench run kernels --official      # an official run (see below)
+everygraph-bench report bench/results/references/*.jsonl --json chart.json
 everygraph-bench report --compare A.jsonl B.jsonl --max-diff 0.05
 everygraph-bench run SPEC --interleave --seed 1 --compare-by build=main   # an A/B
 everygraph-bench clean
@@ -224,7 +242,7 @@ synthetic rows.
 
 ## Spec format
 
-A spec is `specs/<name>.toml`; `name` must equal the file name. See `headline.toml`
+A spec is `specs/<name>.toml`; `name` must equal the file name. See `kernels.toml`
 for a full example.
 
 ```toml
@@ -233,7 +251,7 @@ name = "demo"
 description = "what it measures"
 reference = "where the numbers it reproduces are published"   # optional
 interleave = true          # optional: allow --interleave with cold cases; false forbids it
-binaries = ["{glab}"]      # hashed into every row (top-level keys come before tables)
+binaries = ["{bench}"]     # hashed into every row (top-level keys come before tables)
 
 [defaults]                 # inherited by every benchmark
 memory_limit = "8G"        # required here or in each benchmark; systemd syntax, 1024-based
@@ -254,12 +272,12 @@ disturbed_above_io_mb_s = 50
 min_mem_available = "16G"  # default: the largest memory limit selected
 
 [vars]                     # placeholders for every command
-glab = "{repo}/lab/b1-core/target/release/glab"
+bench = "{repo}/target/release/examples/edge_map_bench"
 
 [[prepare]]                # untimed, before the benchmarks, under a memory limit
 name = "build"
-cwd = "{repo}/lab/b1-core"
-command = ["cargo", "build", "--release", "--offline"]
+cwd = "{repo}"
+command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
 creates = "{work}/x"       # skipped when it exists
 needed_by = ["k"]          # skipped unless a selected case belongs to these benchmarks
 
@@ -270,7 +288,7 @@ dataset_path = "csr/orkut" # under the data root, or absolute, or "{work}/…"; 
 matrix = { algo = ["pr32", "wcc"] }          # cartesian product, with threads
 exclude = [{ algo = "wcc", threads = 1 }]
 memory_limit = "{algo}"    # limits and dataset names may use matrix values
-command = ["{glab}", "run", "--graph", "{dataset}", "--algo", "{algo}", "--threads", "{threads}"]
+command = ["{bench}", "run", "--graph", "{dataset}", "--kernel", "{algo}", "--threads", "{threads}"]
 # or: shell = "…"  (run with sh -c)
 cwd = "{case_work}"        # the default
 env = { OMP_NUM_THREADS = "{threads}" }

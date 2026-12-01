@@ -3,14 +3,11 @@
 #
 # The nightly oracle suite (issue #6): the CI suite at larger scale, the golden files of
 # every tier-1 dataset of the registry and of the extra SNAP graphs, the LDBC Graphalytics
-# graphs of the S class (issue #177), and the lab prototype through its adapter. Needs
-# network (SNAP, Wikimedia, LDBC) and, for the lab step, a toolchain that builds
-# lab/b1-core.
+# graphs of the S class (issue #177). Needs network (SNAP, Wikimedia, LDBC).
 #
 #   oracle/run-nightly.sh               # work directory under $TMPDIR, removed at the end
 #   ORACLE_WORK=dir oracle/run-nightly.sh
 #   ORACLE_DATA=dir oracle/run-nightly.sh   # reuse a data root already holding tier 1
-#   ORACLE_SKIP_LAB=1 oracle/run-nightly.sh
 #
 # On a shared machine run it under a memory limit:
 #   systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 oracle/run-nightly.sh
@@ -67,18 +64,5 @@ ldbc_unpack "$ROOT/target/release/everygraph-bench" "$DATA" "$WORK/ldbc" \
 "$ORACLE" ldbc --graphs "$WORK/ldbc" --expect "$ROOT/oracle/ldbc-expected.json" --max-memory 7
 EVERYGRAPH_LDBC_GRAPHS="$WORK/ldbc" cargo test -p everygraph-kernels --release --locked \
     --test ldbc -- --nocapture
-
-if [[ -z "${ORACLE_SKIP_LAB:-}" ]]; then
-    step "Lab prototype B1 through its adapter (undirected graphs; 3 regimes x 2 thread counts x 2 chunk sizes)"
-    (cd lab/b1-core && cargo build --release -p glab-oracle)
-    # Reported, not gating: the prototype is research code that will not be fixed. Its
-    # known finding (PR #131): PageRank's dangling-mass sum follows the chunking, so
-    # results differ in the last bits between chunk sizes on graphs with isolated nodes.
-    TMPDIR="$WORK" "$ORACLE" check --corpus "$WORK/nightly" --plugin external \
-        --program "$ROOT/lab/b1-core/target/release/glab-oracle" \
-        --kernels adjacency,degree,pagerank,wcc,bfs,core_number,triangle_total \
-        --threads 1,2 --chunks 64,65536 --regimes in_memory,mmap,stream --require-python \
-        || echo "lab prototype: findings above (reported, not gating)"
-fi
 
 printf '\noracle nightly suite passed in %d s\n' "$((SECONDS - START))"

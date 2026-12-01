@@ -26,7 +26,7 @@ hwmon and the fstrim timer. Two committed official result files were re-analysed
   and wear.
 - Faults in graph benchmarks, LDBC/GAP rules, and generator validity.
 - Our side: `crates/everygraph-bench` (gate, disturbance, warm-up, report, compare),
-  `bench/specs/headline.toml`, `bench/README.md`, CLAUDE.md § 3 and § 6, ADR 0026,
+  `79446ebc88b2:bench/specs/headline.toml`, `bench/README.md`, CLAUDE.md § 3 and § 6, ADR 0026,
   FINDINGS § B1 and § Idle-machine re-runs, and issues m0-03, m3-12, m3-14, m8-03, m3-02,
   m2-08, m4-04, m1-10, m0-04 and m3-13.
 - Not redone: the earlier survey's LDBC Graphalytics algorithm definitions

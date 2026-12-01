@@ -8,7 +8,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 **Context**
 - Unused dependency: `xxhash-rust` in `crates/everygraph-cli/Cargo.toml` l. 30–32 (audit D-04; r7 E8, `docs/research/review-2026-12/r7-trust/experiments/e8.md`).
 - Public functions that no product code calls, listed by the sweep of #327 and carried by {{#m2-31-cleanup-audit}}: `Dictionary::renumber`, `Dictionary::is_renumbered`, `Dictionary::range_search` (`ingest/src/ids/dict.rs`), `with_order`, `with_layout` (`ids/build.rs`), `ColumnType::edge_id` (`format/src/columns/mod.rs`), `into_source` (`container/read.rs`), `is_clean` (`columns/stats.rs`). Some may go with {{#f0-07-ingest-ids}}, which the close does not wait for: what the close removes from `ids/` it removes from today's code.
-- Two examples that no benchmark spec, tool, CI job or open issue runs: `crates/everygraph-community/examples/map_bench.rs` (the map tree timed in-process; `bench/specs/hierarchy-shaping.toml` measures the lab instead) and `crates/everygraph-ingest/examples/build_ab.rs` (an exploratory A/B of #35; `bench/specs/build.toml` measures the build). Each is deleted, or a spec or issue that needs it is named.
+- Two examples that no benchmark spec, tool, CI job or open issue runs: `crates/everygraph-community/examples/map_bench.rs` (the map tree timed in-process; no spec runs it since the lab spec `hierarchy-shaping` was retired, `bench/README.md` "Retired specs") and `crates/everygraph-ingest/examples/build_ab.rs` (an exploratory A/B of #35; `bench/specs/build.toml` measures the build). Each is deleted, or a spec or issue that needs it is named.
 - Three buffers allocated outside the memory accountant, marked `TODO(#200)`: the bounce buffer of `SegmentReader` (`core/src/segment.rs`) and the direct-I/O bounce buffers of `FileSource` and `BlockWriter` (`io/src/file.rs`, `io/src/sink.rs`).
 - REPORT § 6.13, "How cleanliness is kept": no unused dependency (`cargo machete`), no unused public item, no duplicated helper, no leftover branch or scratch; a simplification pass at the end of every milestone.
 
@@ -20,6 +20,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - `docs/reports/F0.md` (CLAUDE.md § 10): each exit criterion of {{#f0-00-epic}} with its evidence; source and test lines per crate before and after F0 (`tools/count_lines.py`); what was deleted, what was kept and why.
 
 **Acceptance criteria**
+- [ ] No product code cites deleted lab code by a live path: `everygraph-kernels/src/proof.rs`, `everygraph-format/src/adjacency/svb.rs`, `everygraph-community/src/map/upper.rs` and `everygraph-community/examples/map_bench.rs` cite it as `79446ebc88b2:<path>` or no longer need it.
 - [ ] `cargo machete` reports nothing for product crates; its output in the pull request
 - [ ] `cargo machete` runs in the pull-request CI and fails on an unused dependency (a CI run on a branch that adds one, linked)
 - [ ] The unused-public-item check reports nothing, or each item has a named caller
