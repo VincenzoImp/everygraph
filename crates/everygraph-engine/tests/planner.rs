@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, NoDirect, Pages, ReadMode, ReadModes, Rounding, Storage, SystemMemory, par,
+    MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -3011,6 +3011,8 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
+    use everygraph_core::ReadModes as _;
+
     let s = directed(50_000, 1_000_000, 7);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cold-open");
     std::fs::create_dir_all(&dir).unwrap();
