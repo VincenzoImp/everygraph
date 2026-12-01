@@ -19,6 +19,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - **Report** `docs/reports/F1.md`: each exit criterion of {{#f1-00-epic}} with its evidence; what slipped and why; decisions changed; source and test lines per crate.
 
 **Acceptance criteria**
+- [ ] A retrospective by Fable at high effort over F1 (design, code and process: what was built badly or could be done better); each finding fixed or filed as an issue.
 - [ ] An exploratory refresh of the per-kernel comparison (`bench/results/README.md`) through the product path (the CLI and Python with the planner's choices) on a graph of each family (social, web in crawl order, road, R-MAT, many components), interleaved A/B with intervals: it feeds {{#f2-26-architecture-review}} and the order of {{#f2-05-kernel-gaps}}'s arms. The official numbers stay in {{#f2-99-close}}'s window.
 - [ ] The matrix result files under `bench/results/matrix/`, cited by the report for each exit criterion
 - [ ] The dogfood issues filed, linked from the report
