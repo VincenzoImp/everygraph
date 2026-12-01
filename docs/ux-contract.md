@@ -398,6 +398,42 @@ Rules for the lines:
   Linux, macOS and Windows report these figures; on a platform that reports none, the
   default is the smallest budget that fits, and the plan says why. The `budget` line always says where the figure came
   from. This is the one setting a user may give; nothing else needs configuring.
+- **P-21** The budget bounds the process, and the ledger gets the budget less a
+  **reserve** for the memory that no ledger counts. A plan's `peak` and its smallest
+  budget include the reserve, so a run at its smallest budget fits under a hard limit
+  equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
+  maps `m` bytes of files and holds `l` bytes in its ledger is
+  `16 MiB + t × 2 MiB + (m + l) / 512`:
+  - *16 MiB, the process.* The runtime's data, the main thread's stack, the
+    allocator's first arena and the kernel's memory for the process. A process holds
+    it once, whatever number of calls it makes at a time.
+  - *2 MiB a thread.* The touched pages of its stack, its kernel stack (16 KiB on
+    Linux), and the blocks below 128 KiB that the allocator keeps for it.
+  - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
+    graph file and of the ledger's memory; fewer with larger pages.
+
+  Measured on the validation matrix's runner subset under `MemoryMax` = budget
+  (exploratory; rows in `bench/results/matrix/exploratory/`, files
+  `20261201T095800Z-runner-reserve-host-linux-x86_64` for this host and
+  `20261201T103000Z-runner-reserve-*` for the GitHub runners):
+  - no OOM kill at any budget the plan names: 0 in 3,340 cells on this host, 0 on the
+    x86-64 and arm64 runners; no anonymous peak above its budget; on Windows no peak
+    commit charge above it; on macOS no peak resident memory above it once the mapped
+    graph file's pages, which the budget does not count, are taken off;
+  - the rows test the rule; they do not fit its terms. The 16 MiB and the 2 MiB a
+    thread are checked by the absence of kills and of anonymous peaks above the budget:
+    at 1 to 16 threads on this host, and at 1 to 4 threads on the runners, so the term
+    of a thread above 4 rests on this host alone. Every row reads its graph through the
+    page cache (buffered): a direct read's bounce buffer is in no row.
+
+  The process's ledger counts the freed blocks that the page backend keeps for reuse,
+  and after every reservation gives back what would take it above its limit. In Python
+  the budget is the engine's: what the host program allocates itself is not counted.
+  The process's ledger holds the process's part of the reserve once, and a process
+  budget smaller than that part is refused before any work; each call claims
+  its threads' and page tables' part with its plan while it runs. A build (`eg.read`)
+  claims nothing, so its threads' part is not held in the process's ledger: beside a
+  call, the two share the call's part.
 
 A dry run prints the same blocks, then what would happen instead of doing it. All of it
 is on standard output, because the plan is the result of a dry run (§ 2.1):
@@ -2467,6 +2503,7 @@ on an idle machine (`CLAUDE.md` § 3).
 | § 3.6, P-13 – P-15, M-5, G-15 – G-17 | **Schemas.** The plan, error, event, stop and file schemas, and the result schema of `docs/api-sketch.md` § 5.3, are kept as files beside the tests, identical to the ones in the two documents. Every plan, error, event, stop, file and result document produced in the test suite is validated against them, closed as they are; the examples in the two documents are validated by `docs/tools/check_schemas.py`. Every error class the code can raise or the command can report is in the enumeration of the error schema. A sequence check on recorded streams: `plan` first, exactly one final event, one final `phase` event per phase. A test that no refusal for `communities` offers anything but `--memory` or a phrase. | #45, #81, #98 |
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
+| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |

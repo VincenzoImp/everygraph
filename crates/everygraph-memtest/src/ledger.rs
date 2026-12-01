@@ -36,6 +36,17 @@ impl Ledger {
         }
     }
 
+    /// A ledger over `budget`, as made: a call's, inside a root (`Budget::within`).
+    #[must_use]
+    pub fn over(budget: Budget) -> Self {
+        Self {
+            budget,
+            fail_at: None,
+            calls: AtomicU64::new(0),
+            refused: OnceLock::new(),
+        }
+    }
+
     /// The budget underneath, for its peak and its report.
     #[must_use]
     pub const fn budget(&self) -> &Budget {

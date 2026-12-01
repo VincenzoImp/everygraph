@@ -34,11 +34,6 @@ WAITING = {
     ("crates/everygraph-kernels/src/edge_map/mod.rs", "169"): 551,
     ("crates/everygraph-kernels/src/edge_map/view.rs", "169"): 551,
     ("crates/everygraph-query/src/views.rs", "169"): 551,
-    ("plan/issues/f1-07-planner-v2.md", "l. 32, 396–398"): 546,
-    ("plan/issues/f1-07-planner-v2.md", "l. 389–448"): 546,
-    ("plan/issues/m2-19-allocator-policy.md", "l. 387–414"): 546,
-    ("plan/issues/m2-19-allocator-policy.md", "l. 872"): 546,
-    ("plan/issues/m2-19-allocator-policy.md", "l. 59–66"): 546,
 }
 
 CODE_DIRS = ("crates", "tools", "bench")

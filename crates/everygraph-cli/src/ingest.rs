@@ -533,7 +533,7 @@ impl Run<'_> {
     /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.
     fn write<S: ByteSource + Sync>(&self, reader: &TextReader<S>) -> Result<(), WriteError> {
         let (args, plan, output, job) = (self.args, self.plan, self.output, self.job);
-        let memory = machine::memory(plan.budget);
+        let memory = machine::memory(plan.budget, plan.threads, 0);
         let mut options = BuildOptions::new(self.graph, plan.threads);
         if args.ids == IdType::String {
             options.ids = options.ids.with_kind(KeyKind::Bytes);

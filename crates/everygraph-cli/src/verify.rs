@@ -10,6 +10,7 @@
 //! standard error, status 0, or 5 with `--strict` ("A lost newest commit").
 
 use std::fmt::Write as _;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_community::hierarchy;
@@ -74,7 +75,7 @@ fn run(path: &Path, options: &Args) -> u8 {
     let free = ProcMemoryProbe::new()
         .probe()
         .map_or(u64::MAX, |m| m.available() / 2);
-    let memory = machine::memory(free);
+    let memory = machine::memory(free, NonZeroUsize::MIN, machine::file_bytes(path));
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))
     } else {

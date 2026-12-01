@@ -2,8 +2,8 @@
 
 //! [`Budget`], the accountant of the engine.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::{InsufficientBudget, MemoryAccountant, MemoryKind, Pages};
 
@@ -17,8 +17,18 @@ const OTHER_PURPOSES: &str = "(other purposes)";
 /// A fixed memory budget: limits anonymous memory, records file-backed memory, and
 /// keeps current and peak bytes overall and per purpose.
 ///
-/// Everything is lock-free: a reservation is a few atomic operations, and nothing here
-/// can block, so the accountant can be used from a browser's main thread.
+/// A budget made with [`new`](Self::new) is a root: the ledger of a process. Everything
+/// in it is lock-free, a reservation is a few atomic operations, and nothing can block,
+/// so it can be used from a browser's main thread. When its [`Pages`] keep freed blocks
+/// ([`Kept`](super::Kept)), the root counts them as held: a reservation that would take
+/// the ledger and the kept blocks above the limit has the allocator give blocks back
+/// first.
+///
+/// A budget made with [`within`](Self::within) is a call's, inside a root: each of its
+/// reservations is also a reservation of the root, so every call and every graph of a
+/// process shares the root's limit (ADR 0031, "Promise 2"). It can start with a claim on
+/// the root, which its reservations use first: a call that claims its plan when it
+/// starts cannot be refused later because another call took the memory meanwhile.
 ///
 /// # Panics
 ///
@@ -27,7 +37,7 @@ const OTHER_PURPOSES: &str = "(other purposes)";
 /// be wrong from then on. The guards of this crate cannot cause it.
 #[derive(Debug)]
 pub struct Budget {
-    limit: u64,
+    limit: AtomicU64,
     used: AtomicU64,
     peak: AtomicU64,
     file_backed: AtomicU64,
@@ -37,7 +47,31 @@ pub struct Budget {
     /// the budget is made, so that no reservation ever initializes a shared label.
     other: [Slot; 2],
     pages: Pages,
+    root: Option<Link>,
 }
+
+/// What a budget made [`within`](Budget::within) a root holds of it.
+#[derive(Debug)]
+struct Link {
+    root: Arc<Budget>,
+    claim: Mutex<Claim>,
+}
+
+/// Bytes the root holds for a budget inside it: `claimed` of its claim, of which `left` is
+/// not used yet, and `extra` reserved one by one beyond the claim. The budget's own
+/// reservations are `claimed - left + extra` at every moment the lock is free. Once
+/// `settled`, `left` is 0 and stays 0.
+#[derive(Debug)]
+struct Claim {
+    claimed: u64,
+    left: u64,
+    extra: u64,
+    settled: bool,
+}
+
+/// The purpose under which a root holds what the budgets inside it hold or claim: their
+/// own purposes are in their own reports.
+const INSIDE: &str = "graphs and calls";
 
 /// Counters of one (purpose, kind) pair. A slot is claimed by writing its key with a
 /// compare-and-swap; only the winner sets the label, so `OnceLock::set` never waits.
@@ -153,7 +187,7 @@ impl Budget {
     #[must_use]
     pub fn new(limit: u64) -> Self {
         Self {
-            limit,
+            limit: AtomicU64::new(limit),
             used: AtomicU64::new(0),
             peak: AtomicU64::new(0),
             file_backed: AtomicU64::new(0),
@@ -164,7 +198,55 @@ impl Budget {
                 Slot::labelled(OTHER_PURPOSES, MemoryKind::FileBacked),
             ],
             pages: Pages::HEAP,
+            root: None,
         }
+    }
+
+    /// A budget of `limit` bytes inside `root`, with `claim` bytes of the root reserved
+    /// for it at once. Its buffers come from the root's pages.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] if the root does not have `claim` bytes left. Nothing is
+    /// reserved then.
+    pub fn within(root: &Arc<Self>, limit: u64, claim: u64) -> Result<Self, InsufficientBudget> {
+        if claim > 0 {
+            root.try_reserve(INSIDE, MemoryKind::Anonymous, claim)?;
+        }
+        Ok(Self {
+            pages: root.pages,
+            root: Some(Link {
+                root: Arc::clone(root),
+                claim: Mutex::new(Claim {
+                    claimed: claim,
+                    left: claim,
+                    extra: 0,
+                    settled: false,
+                }),
+            }),
+            ..Self::new(limit)
+        })
+    }
+
+    /// Gives the root what is left of the claim: the call it was for has ended, and what
+    /// it still holds (a result, a representation kept for the next call) stays reserved
+    /// in the root. Does nothing for a root.
+    pub fn settle(&self) {
+        if let Some(link) = &self.root {
+            let mut claim = link.lock();
+            let left = std::mem::take(&mut claim.left);
+            claim.claimed -= left;
+            claim.settled = true;
+            link.root.release(INSIDE, MemoryKind::Anonymous, left);
+        }
+    }
+
+    /// The root this budget is inside, or itself.
+    #[must_use]
+    pub fn root(self: &Arc<Self>) -> Arc<Self> {
+        self.root
+            .as_ref()
+            .map_or_else(|| Arc::clone(self), |link| Arc::clone(&link.root))
     }
 
     /// The same budget, with its buffers allocated from `pages` instead of the heap.
@@ -182,8 +264,14 @@ impl Budget {
 
     /// The limit on anonymous memory, in bytes.
     #[must_use]
-    pub const fn limit(&self) -> u64 {
-        self.limit
+    pub fn limit(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    /// Raises the limit to `bytes` if it is lower: a budget the user gave a graph or a
+    /// call is honoured inside the process's root (P-17).
+    pub fn raise_to(&self, bytes: u64) {
+        self.limit.fetch_max(bytes, Ordering::Relaxed);
     }
 
     /// Anonymous bytes reserved now.
@@ -225,7 +313,7 @@ impl Budget {
                 .cmp(&(b.purpose, b.kind == MemoryKind::FileBacked))
         });
         MemoryReport {
-            limit: self.limit,
+            limit: self.limit(),
             used: self.used(),
             peak: self.peak(),
             file_backed: self.file_backed.load(Ordering::Relaxed),
@@ -260,6 +348,69 @@ impl Budget {
     }
 }
 
+impl Link {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Claim> {
+        self.claim.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes `bytes` from the claim, and what it lacks from the root.
+    fn take(&self, purpose: &'static str, bytes: u64) -> Result<(), InsufficientBudget> {
+        let mut claim = self.lock();
+        let from_claim = bytes.min(claim.left);
+        let beyond = bytes - from_claim;
+        if beyond > 0 {
+            self.root
+                .try_reserve(INSIDE, MemoryKind::Anonymous, beyond)
+                .map_err(|refused| {
+                    InsufficientBudget::new(purpose, bytes, refused.available + claim.left)
+                })?;
+        }
+        claim.left -= from_claim;
+        claim.extra += beyond;
+        // What the claim pays for will be allocated: the blocks the pages keep must
+        // leave room for it, as for a reservation of the root itself (which gave them
+        // back already when the reservation went beyond the claim).
+        if beyond == 0 {
+            self.root.give_back_kept();
+        }
+        Ok(())
+    }
+
+    /// Gives back `bytes`: to the root what was reserved beyond the claim, then to the
+    /// claim.
+    fn give(&self, bytes: u64) {
+        let mut claim = self.lock();
+        let to_root = bytes.min(claim.extra);
+        claim.extra -= to_root;
+        let to_claim = bytes - to_root;
+        if claim.settled {
+            claim.claimed -= to_claim;
+            self.root.release(INSIDE, MemoryKind::Anonymous, to_claim);
+        } else {
+            claim.left += to_claim;
+        }
+        if to_root > 0 {
+            self.root.release(INSIDE, MemoryKind::Anonymous, to_root);
+        }
+    }
+
+    /// What a budget inside the root can still take from it.
+    fn available(&self) -> u64 {
+        let left = self.lock().left;
+        self.root.available().saturating_add(left)
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        // Every guard holds the budget, so none is left when it is dropped: what the root
+        // holds for it is the claim, unused.
+        let claim = self.lock();
+        self.root
+            .release(INSIDE, MemoryKind::Anonymous, claim.claimed + claim.extra);
+    }
+}
+
 impl MemoryAccountant for Budget {
     fn try_reserve(
         &self,
@@ -270,13 +421,23 @@ impl MemoryAccountant for Budget {
         if kind == MemoryKind::FileBacked {
             let now = saturating_add(&self.file_backed, bytes);
             self.file_backed_peak.fetch_max(now, Ordering::Relaxed);
+            if let Some(link) = &self.root {
+                link.root.try_reserve(INSIDE, kind, bytes)?;
+            }
         } else {
+            let limit = self.limit();
             let previous = update(&self.used, |used| {
-                used.checked_add(bytes).filter(|&total| total <= self.limit)
+                used.checked_add(bytes).filter(|&total| total <= limit)
             })
-            .map_err(|used| {
-                InsufficientBudget::new(purpose, bytes, self.limit.saturating_sub(used))
-            })?;
+            .map_err(|used| InsufficientBudget::new(purpose, bytes, self.available_beside(used)))?;
+            if let Some(link) = &self.root {
+                if let Err(refused) = link.take(purpose, bytes) {
+                    let _ = update(&self.used, |used| used.checked_sub(bytes));
+                    return Err(refused);
+                }
+            } else {
+                self.give_back_kept();
+            }
             self.peak.fetch_max(previous + bytes, Ordering::Relaxed);
         }
         self.slot(purpose, kind).add(bytes);
@@ -288,22 +449,52 @@ impl MemoryAccountant for Budget {
             let _ = update(&self.file_backed, |current| {
                 Some(current.saturating_sub(bytes))
             });
+            if let Some(link) = &self.root {
+                link.root.release(INSIDE, kind, bytes);
+            }
         } else {
             let released = update(&self.used, |used| used.checked_sub(bytes));
             assert!(
                 released.is_ok(),
                 "{bytes} bytes of {purpose} released, more than the budget has reserved"
             );
+            if let Some(link) = &self.root {
+                link.give(bytes);
+            }
         }
         self.slot(purpose, kind).sub(bytes);
     }
 
     fn available(&self) -> u64 {
-        self.limit.saturating_sub(self.used())
+        self.available_beside(self.used())
     }
 
     fn pages(&self) -> Pages {
         self.pages
+    }
+}
+
+impl Budget {
+    /// Has the pages give back the freed blocks they keep beyond what the limit leaves
+    /// beside the reservations: in a root, the ledger and the kept blocks together stay
+    /// within the limit.
+    fn give_back_kept(&self) {
+        let over = self
+            .used()
+            .saturating_add(self.pages.kept())
+            .saturating_sub(self.limit());
+        if over > 0 {
+            self.pages.give_back(over);
+        }
+    }
+
+    /// What can still be reserved when `used` bytes are: the limit's room, and in a
+    /// budget inside a root, at most what the root has left.
+    fn available_beside(&self, used: u64) -> u64 {
+        let own = self.limit().saturating_sub(used);
+        self.root
+            .as_ref()
+            .map_or(own, |link| own.min(link.available()))
     }
 }
 

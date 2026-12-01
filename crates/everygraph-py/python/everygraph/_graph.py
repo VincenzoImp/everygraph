@@ -61,10 +61,35 @@ def _threads(value: int | None) -> int:
     return _thread_count(value)
 
 
+def _process() -> None:
+    """Sets the budget of the process the first time a graph or a call needs it:
+    `EVERYGRAPH_MEMORY`, else the default. Every graph and call of the process shares it;
+    a larger budget given to one raises it (ADR 0031, "Promise 2")."""
+    value = os.environ.get("EVERYGRAPH_MEMORY")
+    try:
+        _native.process_budget(_text.parse_size(value) if value else None)
+    except _native.NativeError as e:
+        f = dict(e.args[1])
+        smallest, budget = f["needs_bytes"], f["budget_bytes"]
+        typed = _text.typed(smallest)
+        raise _errors.InsufficientBudget(
+            f"The process budget is {_text.size(budget)}, less than the {_text.size(smallest)} "
+            "that the process itself holds.",
+            why="The engine keeps this much for its own runtime, once, beside every call (P-21).",
+            ways_forward=[_errors.Way(f"EVERYGRAPH_MEMORY={typed}", f"EVERYGRAPH_MEMORY={typed}",
+                                      "the smallest process budget", smallest)],
+            step=f["step"],
+            needs_bytes=smallest,
+            budget_bytes=budget,
+            smallest_budget_bytes=smallest,
+        ) from None
+
+
 def _memory(value: Size | None, given: str = "memory=") -> tuple[int, str]:
     """The budget in bytes and where it came from: the argument, else
     `EVERYGRAPH_MEMORY`, else half of the memory free now (`docs/api-sketch.md` § 2.4).
     A budget larger than the machine is a `ValueError` (P-16)."""
+    _process()
     machine = _machine()
     origin = given
     if value is None:
@@ -516,6 +541,7 @@ class Graph:
                     return parse(value), origin
             return None, "default"
 
+        _process()
         budget = pick(memory, self._memory, "EVERYGRAPH_MEMORY", _text.parse_size)
         pool = pick(threads, self._threads, "EVERYGRAPH_THREADS", _thread_count)
         return (*budget, *pool, dry_run)
