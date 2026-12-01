@@ -7,7 +7,7 @@
 # read compressed, transposed, the in-adjacency encoded and written, the commit with
 # fsync. Each repetition copies the base file first (not timed) and is a separate
 # process, which then compares every in-list with the raw transpose in
-# `csr/twitter-dir-in` (after the timer).
+# `export/twitter-dir-in` (after the timer).
 #
 # Acceptance (#38): <= 15 s at 16 threads in RAM. The 24 GB budget holds every bucket in
 # memory (the harness's write_bytes is then about the output alone); 4 GB spills, for the record.
@@ -18,7 +18,7 @@
 
 schema = 1
 name = "transpose"
-description = "add_in_adjacency (#38): the in-adjacency of twitter-2010, in memory and with spills"
+description = "add_in_adjacency: the in-adjacency of twitter-2010, in memory and with spills"
 reference = "plan/issues/m2-11-in-adjacency.md, Acceptance"
 binaries = ["{transpose}"]
 
@@ -33,6 +33,11 @@ transpose = "{repo}/target/release/examples/transpose"
 base = "{work}/twitter-out.eg"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "twitter-dir", "twitter-dir-in"]
+
+[[prepare]]
 name = "build-transpose"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--locked", "-p", "everygraph-ingest", "--example", "transpose"]
@@ -40,7 +45,7 @@ command = ["cargo", "build", "--release", "--locked", "-p", "everygraph-ingest",
 [[prepare]]
 name = "base-twitter"
 memory_limit = "24G"
-shell = "{transpose} prepare --csr {data}/csr/twitter-dir --out {base}.part && mv {base}.part {base}"
+shell = "{transpose} prepare --csr {data}/export/twitter-dir --out {base}.part && mv {base}.part {base}"
 creates = "{base}"
 needed_by = ["twitter"]
 
@@ -48,10 +53,10 @@ needed_by = ["twitter"]
 name = "twitter"
 group = "transpose"
 description = "twitter-2010: the in-adjacency added to a file with its out-adjacency"
-dataset_path = "csr/twitter-dir"
+dataset_path = "export/twitter-dir"
 matrix = { budget = ["24G", "4G"] }
 env = { RAYON_NUM_THREADS = "{threads}" }
-shell = "{transpose} run --base {base} --work {case_work}/in.eg --budget {budget} --check {data}/csr/twitter-dir-in && rm -f {case_work}/in.eg"
+shell = "{transpose} run --base {base} --work {case_work}/in.eg --budget {budget} --check {data}/export/twitter-dir-in && rm -f {case_work}/in.eg"
 conditions = { graph = "twitter-2010", input = "compressed out-adjacency in a .eg, page cache warm", budget = "{budget}", fsync = "yes, commit", output = "compressed in-adjacency appended to the file" }
 metric = [
   { name = "seconds", json = "/elapsed_seconds", unit = "s" },

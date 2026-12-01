@@ -17,7 +17,7 @@
 Promise 1 said that a file becomes an analysis-ready graph "at about 100 M edges/s", backed
 by the lab's runs of 2026-11-24 (one run each; lj and orkut the best of 3): lj 0.42 s,
 orkut 0.89 s, Friendster 21.1 s with a 32 GB budget (86 M edges/s) and 52.4 s with 8 GB
-(34 M edges/s; `lab/b1-core/results/bench/ingest.jsonl`). The benchmark harness (#4)
+(34 M edges/s; `79446ebc88b2:lab/b1-core/results/bench/ingest.jsonl`). The benchmark harness (#4)
 repeated these runs on an idle machine on 2026-11-25. lj and orkut came out faster.
 Friendster at 32 GB came out about 40% slower than the lab's run on every repetition but
 the first (29.06 s against 21.1 s), and at 8 GB faster (36.97 s against 52.4 s). The

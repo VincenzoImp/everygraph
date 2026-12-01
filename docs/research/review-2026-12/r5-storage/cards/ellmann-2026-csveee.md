@@ -93,7 +93,7 @@ effects must be chunk-local. Code status, verified:
    forbids line breaks inside quotes, so newline resync is exact and needs no speculation. Keep
    that. If multi-line quoted fields are ever needed, csveee's merge + reparse gives output equal
    to a sequential parse provided `acc` is pure per chunk; Everygraph's pass 1 sets bits in a
-   shared id bitmap (lab/b1-core/crates/glab-core/src/ingest.rs:3-4), which is not discardable, so
+   shared id bitmap (79446ebc88b2:lab/b1-core/crates/glab-core/src/ingest.rs:3-4), which is not discardable, so
    a speculative pass would corrupt it. ParPaRaw-style quote parity is the simpler exact path.
 3. Determinism. Chunks have fixed size, the merge is sequential in chunk order, and the reported
    error is the one of the first chunk in file order. So results do not depend on thread count

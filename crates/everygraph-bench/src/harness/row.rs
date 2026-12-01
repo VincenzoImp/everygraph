@@ -659,8 +659,8 @@ pub(crate) mod tests {
             cwd: None,
             env: BTreeMap::new(),
             dataset: Some(DatasetRecord {
-                name: "csr/orkut".into(),
-                path: "/data/csr/orkut".into(),
+                name: "export/orkut".into(),
+                path: "/data/export/orkut".into(),
                 bytes: 1 << 30,
                 listing_sha256: "2".repeat(64),
             }),

@@ -28,7 +28,7 @@ or pending.
 | DataFusion, GitHub API (two files) | `datafusion/execution/src/memory_pool/pool.rs`, `mod.rs` @ a2648db769963ba033347ab1e77a28289ebb2e8e, Apache-2.0 | `/home/tux/graphlab/scratch/competitors/datafusion-files`; synthesis § 3 |
 | Semantic Scholar Graph API | `paper/DOI:`, `paper/ARXIV:`, `paper/search/match` for the 25 cards' records; OpenAlex returned HTTP 429 at the same time | references.bib |
 | duckdb.org | memory-management post (2024-07-09); OOM guide (docs 2.0) | card `duckdb-2026` |
-| Everygraph | `bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl`; `bench/specs/semi-external.toml`; `crates/everygraph-kernels/src/edge_map/compressed_stream.rs`; `examples/edge_map_bench.rs`; `planner/cost.rs`; `run.rs`; `degrees.rs`; `pagerank.rs`; `everygraph-core/src/memory.rs`, `block_cache.rs`; `everygraph-io/src/file.rs`; `lab/b1-core` (`extmem.rs`, `results/*.jsonl`); issues #46, #296, #22, #240, #60, #178 | synthesis § 1 |
+| Everygraph | `bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl`; `bench/specs/semi-external.toml`; `crates/everygraph-kernels/src/edge_map/compressed_stream.rs`; `examples/edge_map_bench.rs`; `planner/cost.rs`; `run.rs`; `degrees.rs`; `pagerank.rs`; `everygraph-core/src/memory.rs`, `block_cache.rs`; `everygraph-io/src/file.rs`; `79446ebc88b2:lab/b1-core` (`extmem.rs`, `results/*.jsonl`); issues #46, #296, #22, #240, #60, #178 | synthesis § 1 |
 
 ## Citation graph
 

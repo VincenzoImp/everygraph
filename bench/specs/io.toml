@@ -28,7 +28,7 @@
 # configurations: "direct at T threads X GB/s = R of the device's Y GB/s (raw at T'
 # threads | dd)", with the temperature range.
 #
-# Inputs: csr/friendster/targets.u32 (14.4 GB) for the record; csr/orkut/targets.u32
+# Inputs: export/friendster/targets.u32 (14.4 GB) for the record; export/orkut/targets.u32
 # (0.94 GB) as the quick development check (`--only orkut`), too short to quote.
 #
 # Run: everygraph-bench run io --official --only friendster --data /home/tux/graphlab/data
@@ -37,7 +37,7 @@
 
 schema = 1
 name = "io"
-description = "Sequential O_DIRECT scan through everygraph-io against raw O_DIRECT and dd (#29)"
+description = "Sequential O_DIRECT scan through everygraph-io against raw O_DIRECT and dd"
 reference = "plan/issues/m2-02-io-layer.md, acceptance"
 binaries = ["{scan}"]
 
@@ -53,6 +53,11 @@ scan = "{repo}/target/release/examples/scan"
 temp = "cat /sys/class/nvme/nvme0/hwmon*/temp1_input 2>/dev/null | head -n 1"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "friendster", "orkut"]
+
+[[prepare]]
 name = "build-scan"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--locked", "-p", "everygraph-io", "--example", "scan"]
@@ -61,7 +66,7 @@ needed_by = ["scan"]
 [[benchmark]]
 name = "scan"
 group = "sequential scan"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 warm_ok = "every mode reads with O_DIRECT, which bypasses the page cache"
 matrix = { batch = ["1", "2", "3"], graph = ["friendster", "orkut"], mode = ["dd", "direct", "raw"] }
 exclude = [
