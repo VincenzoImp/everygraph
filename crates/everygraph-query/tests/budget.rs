@@ -153,7 +153,6 @@ fn a_query_is_refused_before_it_reads_or_it_answers_in_full() {
         sweep(&f, &f.out.csr(), inn.map(Stored::csr).as_ref());
         sweep(&f, &f.out.raw, inn.map(|s| &s.raw));
         sweep(&f, &f.out.mapped(), inn.map(Stored::mapped).as_ref());
-        sweep(&f, &f.out.stream(), inn.map(Stored::stream).as_ref());
         sweep(&f, &f.out.streamed(), inn.map(Stored::streamed).as_ref());
     }
 }

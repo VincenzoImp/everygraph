@@ -10,7 +10,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M, lab-evidence
 - bound-based pruning (Gem): point-to-point only (review r1 T10), so it moved to {{#m7-03-ooc-queries}};
 - `io_uring`: dropped. A pread pool reached the drive's rate; more reads in flight changed nothing (review r1 P2).
 
-**Built** (PR #254): `CompressedStream` over the compressed format, per-worker large reads, pinned offsets, on-demand reads of active lists, multi-pass reuse, alternating scan direction.
+**Built** (PR #254): the compressed stream (`Compressed::streamed` since {{#f0-01-sources}}), per-worker large reads, pinned offsets, on-demand reads of active lists, multi-pass reuse, alternating scan direction.
 
 **Corrected tick.** "Buffered and direct modes chosen by the planner" was ticked with no code: no product path opens the data with direct reads; Python opens it buffered (`crates/everygraph-py/src/kernels.rs`, `FileSource::open`; audit D-07).
 

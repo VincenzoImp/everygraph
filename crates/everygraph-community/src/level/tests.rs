@@ -5,13 +5,13 @@
 // Small generated graphs and draws: casts cannot truncate, and counts are exact floats.
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
-use everygraph_kernels::edge_map::{Csr, Settings};
+use everygraph_kernels::edge_map::{Raw, Settings};
 
 use super::*;
 
 /// The heavy nodes of a star with `leaves` leaves, and of a cycle of `n` nodes.
 fn heavy_ids(offsets: &[u64], targets: &[u32]) -> Vec<u32> {
-    let csr = Csr::new(offsets, targets).unwrap();
+    let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let k = strengths(&plan, &memory, Weights::Unit, &Options::default()).unwrap();
@@ -130,7 +130,7 @@ fn random_lists(n: u32, seed: u64) -> (Vec<u64>, Vec<u32>) {
 /// nodes that stayed alone with a neighbour.
 fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize, usize) {
     let (offsets, targets) = random_lists(n, seed);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options {
         resolution,
@@ -259,7 +259,7 @@ fn the_split_does_not_follow_zero_weights() {
         (4, 5, 1),
     ];
     let (offsets, targets, weights) = weighted_lists(6, &pairs);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let one = plan.node_cells(&memory).unwrap();
@@ -288,7 +288,7 @@ fn local_moving_skips_a_candidate_with_no_weight() {
         }
     }
     let (offsets, targets, weights) = weighted_lists(7, &pairs);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options {
         resolution: 2.0,

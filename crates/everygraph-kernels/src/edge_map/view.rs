@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A filtered view of a graph as a [`Source`] (#93, ADR 0010): a mask over the parent's
-//! lists, or the same view materialized as a [`RawCopy`].
+//! lists, or the same view materialized as a [`Raw`] copy.
 //!
 //! A view is made from two optional bitsets in the parent's ids: the nodes it may keep,
 //! and the parent's entries (list positions) it may keep. It keeps an entry `u → t` when
@@ -25,9 +25,9 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{Memory, MemoryKind, Reservation, SegVec, par};
 
 use super::source::in_range;
-use super::{Error, Plan, RawCopy, Settings, Source, ix, one_segment_mut};
+use super::{Error, Plan, Raw, Settings, Source, ix, one_segment_mut};
 
-/// Entries a task of [`View::gather`] and [`RawCopy::copy`] reads, about.
+/// Entries a task of [`View::gather`] and [`Raw::copy`] reads, about.
 pub(super) const CHUNK_ENTRIES: u64 = 1 << 16;
 /// Entries per decoded or read batch of those tasks.
 const BATCH: usize = 8192;
@@ -87,7 +87,7 @@ impl Nodes {
 
 /// A filtered view of `parent` (module documentation). It runs as a mask over the
 /// parent's lists until [`materialize`](Self::materialize) copies its lists into a
-/// [`RawCopy`]; [`release`](Self::release) drops the copy.
+/// [`Raw`] copy; [`release`](Self::release) drops the copy.
 pub struct View<'s, S: Source> {
     parent: &'s S,
     /// `None` when every parent node is kept: the view's ids are the parent's.
@@ -100,7 +100,7 @@ pub struct View<'s, S: Source> {
     /// The longest parent list of a kept node: what a mask reads to hand out one list.
     longest: u64,
     /// The materialized form: the view's own lists, with the same `n` and offsets.
-    raw: Option<RawCopy>,
+    raw: Option<Raw<'static>>,
 }
 
 impl<S: Source> fmt::Debug for View<'_, S> {
@@ -315,7 +315,7 @@ impl<'s, S: Source> View<'s, S> {
     /// Bytes the materialized lists hold of their budget; 0 for a mask.
     #[must_use]
     pub fn materialized_bytes(&self) -> u64 {
-        self.raw.as_ref().map_or(0, RawCopy::held)
+        self.raw.as_ref().map_or(0, Raw::held)
     }
 
     /// Whether the view runs on its own lists.
@@ -324,15 +324,15 @@ impl<'s, S: Source> View<'s, S> {
         self.raw.is_some()
     }
 
-    /// Copies the view's lists into a [`RawCopy`] in `memory`: from then on the view
+    /// Copies the view's lists into a [`Raw`] copy in `memory`: from then on the view
     /// reads its own lists. The mask stays, for [`gather`](Self::gather).
     ///
     /// # Errors
     ///
-    /// As [`RawCopy::copy`].
+    /// As [`Raw::copy`].
     pub fn materialize(&mut self, memory: &Memory) -> Result<(), Error> {
         if self.raw.is_none() {
-            let raw = RawCopy::copy(&*self, memory)?;
+            let raw = Raw::copy(&*self, memory)?;
             debug_assert_eq!(raw.nodes(), self.n);
             self.raw = Some(raw);
         }
@@ -574,7 +574,7 @@ impl<R> fmt::Debug for ViewReader<R> {
 const FORM: Error = Error::Invalid("a reader of a view in another form");
 
 // SAFETY: `n` is fixed at `new` and the fields are private. A materialized view hands
-// out the lists of its `RawCopy`, made from this view with the same `n` (its own `Source`
+// out the lists of its `Raw` copy, made from this view with the same `n` (its own `Source`
 // guarantee). A mask hands out only a prefix of the reader's `list` buffer, which
 // `filter` checks to be below `n` after writing it, in the same call. `scan` and `lists`
 // call `f` only with nodes they were given: the parent's ids when every parent node is
@@ -742,7 +742,7 @@ unsafe impl<S: Source> Source for View<'_, S> {
     fn list<'r>(&'r self, r: &'r mut Self::Reader, v: u32) -> Result<(u64, &'r [u32]), Error> {
         if let Some(raw) = &self.raw {
             assert!(v < self.n, "node {v} outside the view");
-            return Ok(raw.get_in(raw.part_of(v), v));
+            return Ok(raw.get(v));
         }
         let p = self.parent_id(v);
         let ViewReader { inner, list, .. } = r;

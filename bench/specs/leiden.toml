@@ -16,8 +16,8 @@
 #   `hash_levels_low53` must be one value per graph, mode and iteration count), and the
 #   modularity and disconnected count of both. prod's `check_modularity` evaluates the
 #   result again on level 0 and must equal `modularity`.
-# - `sources`: prod det at 16 threads over the compressed format in the heap and mapped,
-#   and raw targets streamed: the hash must equal the raw rows'.
+# - `sources`: prod det at 16 threads over the compressed format in the heap, mapped
+#   and streamed: the hash must equal the raw rows'.
 # - `quality`: the experiments of #57 on prod, det, 16 threads, lj and orkut: 1
 #   iteration with prolongation against 3 iterations; greedy against randomized
 #   refinement at 3 and 10 iterations; split every level against split last; iterations
@@ -119,7 +119,7 @@ description = "prod det, 1 iteration, over the other sources: the hash equals th
 dataset_path = "csr/{graph}"
 threads = [16]
 repetitions = 1
-matrix = { graph = ["lj", "orkut"], source = ["compressed", "mmap", "stream"] }
+matrix = { graph = ["lj", "orkut"], source = ["compressed", "mmap", "streamed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/store-{graph}", "--source", "{source}", "--threads", "{threads}"]
 conditions = { graph = "{graph}", code = "everygraph-community", algorithm = "Leiden, 1 iteration, det", storage = "{source}" }
 record_json = { hash = "/hash_levels" }
