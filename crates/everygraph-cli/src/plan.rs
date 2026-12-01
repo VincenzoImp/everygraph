@@ -18,24 +18,17 @@ use everygraph_io::FileSource;
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
 use crate::machine::{Disk, Machine, disk};
-use crate::render::{Style, about, count, json_string, rough_count, rough_size, size, to_f64};
+use crate::render::{Style, count, json_string, rough_count, rough_size, size, to_f64};
 
-/// Text read per second and per thread, for the time estimate. A placeholder of the
-/// cost model, not a measurement.
-const MODEL_BYTES_PER_SECOND_PER_THREAD: f64 = 50e6;
 /// A compressed edge list holds about this many times its size in text, in lines of
 /// about this many bytes (placeholders of the cost model).
 const MODEL_COMPRESSION_RATIO: u64 = 4;
 const MODEL_LINE_BYTES: u64 = 15;
-/// The share of the time estimate of each phase (placeholders of the cost model).
-const PHASES: [(&str, f64); 4] = [
-    ("reading", 0.3),
-    ("identifiers", 0.05),
-    ("building", 0.6),
-    ("checking", 0.05),
-];
-/// An operation estimated to take at least this long prints its plan (P-3; placeholder).
-const LONG_SECONDS: f64 = 5.0;
+/// The phases of an ingest, in order.
+const PHASES: [&str; 4] = ["reading", "identifiers", "building", "checking"];
+/// An ingest that reads at least this many bytes of text is long and prints its plan
+/// (`docs/ux-contract.md` § 1, `B_PLAN`, and P-3; a placeholder).
+const LONG_BYTES: u64 = 1_000_000_000;
 
 /// What the start of the input says about its rows.
 struct Sample {
@@ -99,7 +92,8 @@ pub(crate) struct Plan {
     pub(crate) estimate: Estimate,
     machine: Machine,
     sample: Sample,
-    seconds: f64,
+    /// Bytes of text the build reads: the counted work of P-3.
+    text_bytes: u64,
     directed: (bool, DirectedFrom),
     scratch_root: PathBuf,
     scratch: Option<Disk>,
@@ -130,16 +124,13 @@ impl Plan {
             Compression::None => reader.source().len(),
             _ => reader.source().len() * MODEL_COMPRESSION_RATIO,
         };
-        let seconds = to_f64(text_bytes)
-            / (MODEL_BYTES_PER_SECOND_PER_THREAD
-                * to_f64(u64::try_from(threads.get()).unwrap_or(u64::MAX)));
         Ok(Self {
             budget,
             threads,
             estimate,
             machine,
             sample,
-            seconds,
+            text_bytes,
             directed,
             scratch: disk(scratch_root),
             scratch_root: scratch_root.to_path_buf(),
@@ -161,7 +152,7 @@ impl Plan {
 
     /// Whether the plan block is printed without being asked (P-3).
     pub(crate) fn long(&self) -> bool {
-        self.seconds >= LONG_SECONDS
+        self.text_bytes >= LONG_BYTES
     }
 
     /// The machine's memory in all, if known.
@@ -311,9 +302,8 @@ impl Plan {
         };
         let _ = writeln!(
             out,
-            "  {}  {}{dot}peak {}{dot}{scratch}{dot}result {}",
-            style.dim("estimate"),
-            about(self.seconds),
+            "  {}     peak {}{dot}{scratch}{dot}result {}",
+            style.dim("needs"),
             rough_size(self.estimate.peak_bytes),
             rough_size(self.estimate.output_bytes)
         );
@@ -355,12 +345,7 @@ impl Plan {
         };
         let phases: Vec<String> = PHASES
             .iter()
-            .map(|(name, share)| {
-                format!(
-                    "{{\"name\":\"{name}\",\"kept\":false,\"regime\":\"{regime}\",\"seconds\":{}}}",
-                    estimate_json(self.seconds * share, "model")
-                )
-            })
+            .map(|name| format!("{{\"name\":\"{name}\",\"kept\":false,\"regime\":\"{regime}\"}}"))
             .collect();
         let ids_kind = if layout.ids == IdType::String {
             "text"
@@ -394,14 +379,13 @@ impl Plan {
              \"duplicates\":\"{dup_text}\",\"self_loops\":\"{loop_text}\"}},\
              \"columns\":[{columns}]}},\
              \"machine\":{{\"cores\":{cores},\"hardware_threads\":{hw},\"memory_bytes\":{total},\
-             \"memory_free_bytes\":{free},\"memory_limit_bytes\":{limit},\
-             \"storage\":{{\"kind\":\"unknown\",\"free_bytes\":{output_free_bytes}}}}},\
+             \"memory_free_bytes\":{free},\"memory_limit_bytes\":{limit}}},\
              \"budget\":{{\"memory_bytes\":{budget},\"memory_from\":\"{memory_from}\",\
              \"above_free\":{above},\"threads\":{threads},\"threads_from\":\"{threads_from}\"}},\
              \"regime\":{{\"name\":\"{regime}\",\"reason\":{reason},\
              \"working_bytes\":{working},\"ratio\":{ratio}}},\
              \"phases\":[{phases}],\
-             \"estimate\":{{\"seconds\":{seconds},\"peak_memory_bytes\":{peak},\
+             \"estimate\":{{\"peak_memory_bytes\":{peak},\
              \"scratch_bytes\":{scratch},\"output_bytes\":{output_bytes}}},\
              \"scratch\":{{\"path\":{scratch_path},\"from\":\"{scratch_from}\",\
              \"memory_backed\":{memory_backed},\"free_bytes\":{scratch_free}}},\
@@ -447,7 +431,6 @@ impl Plan {
             limit = memory
                 .and_then(|m| m.limit)
                 .map_or_else(|| "null".to_owned(), |l| l.to_string()),
-            output_free_bytes = self.output_disk.as_ref().map_or(0, |d| d.free),
             budget = self.budget,
             memory_from = origin(args.common.memory.is_some()),
             above = memory.is_some_and(|_| self.budget > free),
@@ -457,7 +440,6 @@ impl Plan {
             working = self.estimate.working_bytes,
             ratio = self.ratio(),
             phases = phases.join(","),
-            seconds = estimate_json(self.seconds, "model"),
             peak = estimate_json(to_f64(self.estimate.peak_bytes), "model"),
             scratch = estimate_json(to_f64(self.estimate.scratch_bytes), "model"),
             output_bytes = estimate_json(to_f64(self.estimate.output_bytes), "model"),

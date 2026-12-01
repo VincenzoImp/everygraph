@@ -11,8 +11,8 @@
 //! ```text
 //! edge_map_bench encode --graph DIR --out STORE
 //! edge_map_bench run --graph DIR [--store STORE]
-//!     --source raw|compressed|mmap|rawcopy|streamed
-//!     --kernel pr32|pr64|eig|wcc|cc|cc-one-pass|kcore|bfs|bfs-parents|msbfs|sssp|scc|tarjan|decode
+//!     --source raw|compressed|mmap|streamed
+//!     --kernel pr32|pr64|eig|wcc|cc|cc-one-pass|kcore|bfs|bfs-parents|msbfs|sssp|scc|tarjan
 //!     --threads T [--reps R]
 //!     [--iters I] [--chunk ENTRIES] [--batch ENTRIES] [--costs uniform|skewed|file]
 //!     [--delta-scale X] [--in same|DIR] [--in-store same|STORE]
@@ -30,8 +30,7 @@
 //! Afforest (first neighbours only, `proof`), `cc` the components of #48 with hybrid
 //! sampling, `cc-one-pass` the same without sampling. Sources: `raw`,
 //! arrays read into the heap; `compressed`, the store's data part read into the heap;
-//! `mmap`, the data part memory-mapped (warm after the first repetition); `rawcopy`, the
-//! planner's decode tier (`Raw::decode`, decoded from the map once); `streamed`, the
+//! `mmap`, the data part memory-mapped (warm after the first repetition); `streamed`, the
 //! store's data part read in windows of `--window` bytes (4 MiB by default), through
 //! the page cache or with `--direct 1` around it, or with `--resident 1` read into the
 //! heap first and decoded in place; every second scan in reverse order unless
@@ -294,45 +293,6 @@ fn time_plan<S: Source>(
     (secs, last.0, last.1)
 }
 
-/// `decode`: the whole adjacency decoded into raw arrays, the planner's decode tier (#45).
-fn time_decode(adj: &Adjacency<'_>, a: &Args) -> (Vec<f64>, u64, String) {
-    let reps: usize = a.get("reps").map_or(3, |s| s.parse().expect("--reps"));
-    let memory = Memory::from(std::sync::Arc::new(
-        everygraph_core::Budget::unlimited().with_pages(everygraph_io::PAGES),
-    ));
-    let mut secs = Vec::new();
-    let mut held = 0;
-    let mut hash = 0;
-    for rep in 0..reps {
-        // As the planner builds it: new arrays from the budget's pages, each time.
-        let t = Instant::now();
-        let raw = Raw::decode(adj, &memory).expect("decode");
-        secs.push(t.elapsed().as_secs_f64());
-        held = raw.held();
-        if rep + 1 == reps {
-            let mut targets = Vec::new();
-            raw.scan(
-                &mut (),
-                0..raw.nodes(),
-                |_| true,
-                |_, _, list| {
-                    targets.extend(list.iter().map(|&x| u64::from(x)));
-                },
-            )
-            .expect("the lists");
-            hash = fnv(targets.into_iter());
-        }
-    }
-    (
-        secs,
-        hash,
-        format!(
-            "{{\"entries\": {}, \"held_bytes\": {held}}}",
-            adj.index().entries()
-        ),
-    )
-}
-
 /// Times `reps` runs of `scc` on the out-lists `out` and in-lists `inn`.
 fn time_pair<S: Source>(out: &S, inn: &S, a: &Args, settings: Settings) -> (Vec<f64>, u64, String) {
     let memory = Memory::unlimited();
@@ -583,7 +543,7 @@ fn run(a: &Args) {
             let load = t.elapsed().as_secs_f64();
             (load, time(&csr, a, settings))
         }
-        "compressed" | "mmap" | "rawcopy" => {
+        "compressed" | "mmap" => {
             let (index, data) = store_paths(Path::new(&a["store"]));
             let index = std::fs::read(&index)
                 .unwrap_or_else(|e| panic!("{}: {e} (run `encode` first)", index.display()));
@@ -595,16 +555,6 @@ fn run(a: &Args) {
             } else {
                 std::fs::read(&data).expect("data")
             };
-            if a.get("kernel").map(String::as_str) == Some("decode") {
-                let bytes = if mapped { map.mapped() } else { &heap[..] };
-                let adj = Adjacency::new(&index, bytes).expect("data part");
-                return (t.elapsed().as_secs_f64(), time_decode(&adj, a));
-            }
-            if source == "rawcopy" {
-                let adj = Adjacency::new(&index, map.mapped()).expect("data part");
-                let raw = Raw::decode(&adj, &Memory::unlimited()).expect("decode");
-                return (t.elapsed().as_secs_f64(), time(&raw, a, settings));
-            }
             let adj = if mapped {
                 Compressed::mapped(&index, &map).expect("data part")
             } else {

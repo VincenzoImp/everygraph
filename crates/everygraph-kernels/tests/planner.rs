@@ -9,11 +9,11 @@
 //! - a plan's peak bounds what the run reserves, and at a budget of exactly the
 //!   smallest budget it names the run fits, while one byte less is refused before any
 //!   work; the smallest budget is the one of the fewest threads;
-//! - a session decodes the raw copy after the break-even count of traversals, counts
-//!   the copy in every later plan, drops it when it does not fit or belongs to another
-//!   graph, and serves a kept result by the lookup the plan was made with;
+//! - a session builds the raw copy only when a plan forces it, reads it in later
+//!   searches, counts it in every later plan, drops it when it does not fit or belongs
+//!   to another graph, and serves a kept result by the lookup the plan was made with;
 //! - plan and error documents are valid against the closed schemas of
-//!   `docs/ux-contract.md`.
+//!   `docs/ux-contract.md`, and neither form of a plan predicts a time (P-19).
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use everygraph_core::{
-    AccessHint, Budget, ByteSource, Memory, MemorySource, Storage, StorageKind, SystemMemory, par,
+    AccessHint, Budget, ByteSource, Memory, MemorySource, Storage, SystemMemory, par,
 };
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, Encoded, IndexBuilder, append_record, encode, encode_events,
@@ -44,7 +44,7 @@ use everygraph_io::MmapSource;
 use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
 use everygraph_kernels::planner::{
-    self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice, break_even,
+    self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
 };
 use everygraph_kernels::run::{
     self, Column, Direction, Lists, Operation, Output, Precision, RunError, Session, Weight,
@@ -67,7 +67,7 @@ fn machine() -> Machine {
         hardware_threads: threads(32),
         memory: None,
         storage: Some(Storage {
-            kind: StorageKind::Nvme,
+            memory_backed: false,
             free_bytes: 1 << 40,
         }),
     }
@@ -667,6 +667,21 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let (plan, got, _) = planned(&s, &Operation::KCore, PLENTY, one, &mut Session::new());
     let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
     assert_eq!(names, ["merging", "kcore"]);
+    // The merge decodes both lists twice: it counts, then it fills.
+    let g = s.graph();
+    let both = g.data_bytes + g.inn.unwrap().data_bytes;
+    assert_eq!(plan.phases()[0].bytes_read.unwrap().value, 2 * both);
+    // Degrees read the union of both lists once; without in-lists, only the index.
+    let read = |graph: &Graph| {
+        let plan = planner::plan(
+            &Operation::Degrees,
+            graph,
+            &machine(),
+            &request(PLENTY, one),
+        );
+        plan.unwrap().phases()[0].bytes_read.unwrap().value
+    };
+    assert_eq!(read(&g), both);
     assert!(
         got.is_ok()
             && plan
@@ -687,6 +702,7 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     // Without its in-adjacency the file answers what the out-lists answer.
     let mut bare = s.graph();
     bare.inn = None;
+    assert_eq!(read(&bare), 0);
     let plan = planner::plan(&Operation::KCore, &bare, &machine(), &request(PLENTY, one)).unwrap();
     assert_eq!(plan.refusal().map(|r| r.error), Some("Unsupported"));
     let plan = planner::plan(
@@ -775,66 +791,51 @@ fn small() -> Stored {
     Stored::new(offsets, targets, false)
 }
 
+/// The raw copy is built only when a plan forces it; a later search of the whole graph
+/// reads the copy the session holds while it fits with its margin. Scans and a search
+/// cut at a depth never read it.
 #[test]
-fn a_session_decodes_the_raw_copy_after_the_break_even_count_of_traversals() {
+fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
     let s = small();
     let bfs = search(0, None, Direction::Out);
     let reference = bits(&s.in_memory(&bfs).unwrap());
-    let t = threads(4);
-    let k = break_even(t);
-    let mut session = Session::new();
     let force = Force {
-        threads: Some(t),
+        threads: Some(threads(4)),
         ..Force::default()
     };
-    for run in 0..k + 3 {
-        let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
-        assert_eq!(got.unwrap(), reference);
-        let want = if run < k { Tier::Compressed } else { Tier::Raw };
-        assert_eq!(plan.tier(), want, "run {run}, break-even {k}");
-        assert_eq!(plan.builds_raw(), run == k, "run {run}");
-    }
-    // A scan never reads the copy, nor does a BFS cut at a depth.
-    let (plan, _, _) = planned(&s, &WCC, PLENTY, force, &mut session);
-    assert_eq!(plan.tier(), Tier::Compressed);
-    let near = search(0, Some(1), Direction::Out);
-    let mut shallow = Session::new();
-    for _ in 0..k + 2 {
-        let (plan, got, _) = planned(&s, &near, PLENTY, force, &mut shallow);
-        assert!(got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds_raw());
-    }
-    // A copy that does not fit with its margin is not built.
     let raw = Force {
         tier: Some(Tier::Raw),
         ..force
     };
+    let mut session = Session::new();
+    for _ in 0..8 {
+        let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
+        assert_eq!(got.unwrap(), reference);
+        assert!(plan.tier() == Tier::Compressed && !plan.builds_raw());
+    }
+    let (plan, got, _) = planned(&s, &bfs, PLENTY, raw, &mut session);
+    assert_eq!(got.unwrap(), reference);
+    assert!(plan.builds_raw());
+    let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
+    assert_eq!(names, ["decoding", "bfs"]);
+    let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
+    assert_eq!(got.unwrap(), reference);
+    assert!(plan.tier() == Tier::Raw && !plan.builds_raw());
+    let near = search(0, Some(1), Direction::Out);
+    for op in [WCC, near] {
+        let (plan, got, _) = planned(&s, &op, PLENTY, force, &mut session);
+        assert!(got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds_raw());
+    }
+    // A held copy that does not fit with its margin is not read.
     let tight = planned(&s, &bfs, PLENTY, raw, &mut Session::new())
         .0
         .peak_bytes();
-    let mut late = Session::new();
-    for _ in 0..k {
-        let _ = planned(&s, &bfs, PLENTY, force, &mut late);
-    }
-    assert_eq!(
-        planned(&s, &bfs, tight, force, &mut late).0.tier(),
-        Tier::Compressed
-    );
-    assert_eq!(
-        planned(&s, &bfs, tight * 10 / 9 + 1, force, &mut late)
-            .0
-            .tier(),
-        Tier::Raw
-    );
+    let tier = |budget, session: &mut Session| planned(&s, &bfs, budget, force, session).0.tier();
+    assert_eq!(tier(tight * 10 / 9 + 1, &mut session), Tier::Raw);
+    assert_eq!(tier(tight, &mut session), Tier::Compressed);
 }
 
-#[test]
-fn the_break_even_follows_the_cost_model() {
-    // The exploratory constants of cost.rs, at 16 threads.
-    assert_eq!(break_even(threads(16)), 5);
-    assert!(break_even(threads(1)) >= 1);
-}
-
-/// Traversals build the raw copy, then k-core runs in the same budget: the copy counts
+/// A search builds the raw copy, then k-core runs in the same budget: the copy counts
 /// in its plan, it does not fit beside k-core, so the plan drops it first and the run
 /// fits. Beside an operation it fits with, the copy is kept and counted.
 #[test]
@@ -860,10 +861,8 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let accountant = Arc::new(Budget::new(budget));
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
-    for _ in 0..=break_even(threads(1)) {
-        let (plan, got) = planned_in(&s, &bfs, budget, one, &mut session, &memory);
-        assert!(got.is_ok(), "{:?}", plan.tier());
-    }
+    let (plan, got) = planned_in(&s, &bfs, budget, raw, &mut session, &memory);
+    assert!(got.is_ok() && plan.builds_raw(), "{plan}");
     let held = session.raw_bytes().expect("the copy is built");
     assert!(
         alone + held > budget,
@@ -875,9 +874,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     assert!(session.raw_bytes().is_none());
     // Beside an operation that fits with it, the copy is kept and counted.
     let mut kept = Session::new();
-    for _ in 0..=break_even(threads(1)) {
-        let _ = planned(&s, &bfs, PLENTY, one, &mut kept);
-    }
+    let _ = planned(&s, &bfs, PLENTY, raw, &mut kept);
     let held = kept.raw_bytes().unwrap();
     let (plan, _, _) = planned(&s, &Operation::Degrees, PLENTY, one, &mut kept);
     let degrees = planned(&s, &Operation::Degrees, PLENTY, one, &mut Session::new()).0;
@@ -933,10 +930,12 @@ fn a_session_belongs_to_one_graph() {
         threads: Some(threads(2)),
         ..Force::default()
     };
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        ..force
+    };
     let mut session = Session::new();
-    for _ in 0..=break_even(threads(2)) {
-        let _ = planned(&p, &bfs, PLENTY, force, &mut session);
-    }
+    let _ = planned(&p, &bfs, PLENTY, raw, &mut session);
     assert!(session.raw_bytes().is_some());
     let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
     assert!(plan.drops_raw() && plan.tier() == Tier::Compressed);
@@ -1108,7 +1107,7 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     )
     .unwrap_err();
     assert_eq!(refused.error, "UsageError");
-    check_schema("error", &json(&refused.to_json()));
+    check_schema("error:1", &json(&refused.to_json()));
     let plan = planner::plan(
         &op,
         &s.graph(),
@@ -1199,9 +1198,16 @@ fn schemas() -> &'static BTreeMap<String, Value> {
     })
 }
 
-/// Checks `doc` against the closed schema `urn:everygraph:schema:NAME:1`.
+/// Checks `doc` against the closed schema `urn:everygraph:schema:NAME`, where `NAME` is
+/// a name, its version and a JSON pointer into it, if any (`plan:1#/$defs/phase`).
 fn check_schema(name: &str, doc: &Value) {
-    let id = format!("urn:everygraph:schema:{name}:1");
+    let errors = schema_errors(name, doc);
+    assert!(errors.is_empty(), "{name}: {errors:?}\n{doc}");
+}
+
+/// What `doc` breaks of the schema [`check_schema`] names.
+fn schema_errors(name: &str, doc: &Value) -> Vec<String> {
+    let id = format!("urn:everygraph:schema:{name}");
     let mut registry = jsonschema::Registry::new();
     for (uri, s) in schemas() {
         registry = registry.add(uri, s.clone()).unwrap();
@@ -1209,13 +1215,12 @@ fn check_schema(name: &str, doc: &Value) {
     let registry = registry.prepare().unwrap();
     let validator = jsonschema::options()
         .with_registry(&registry)
-        .build(&schemas()[&id])
+        .build(&serde_json::json!({ "$ref": id }))
         .unwrap();
-    let errors: Vec<String> = validator
+    validator
         .iter_errors(doc)
         .map(|e| format!("{}: {e}", e.instance_path()))
-        .collect();
-    assert!(errors.is_empty(), "{id}: {errors:?}\n{doc}");
+        .collect()
 }
 
 #[test]
@@ -1247,10 +1252,10 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
         ] {
             let plan = planner::plan(&op, &graph, &m, &request(budget, force)).unwrap();
             let doc = json(&plan.to_json());
-            check_schema("plan", &doc);
+            check_schema("plan:1", &doc);
             assert_eq!(doc["fits"], Value::Bool(plan.fits()));
             if let Some(r) = plan.refusal() {
-                check_schema("error", &json(&r.to_json()));
+                check_schema("error:1", &json(&r.to_json()));
                 assert_eq!(doc["refusal"], json(&r.to_json()));
             }
             // The text form is the step table of `explain`.
@@ -1276,6 +1281,115 @@ fn a_refusal_states_its_arithmetic() {
     assert_eq!(doc["arithmetic"]["bytes_each"], 30);
     assert_eq!(doc["smallest_budget_bytes"], plan.peak_bytes());
     assert_eq!(doc["changed"], Value::Bool(false));
+}
+
+/// Both forms of a plan, whole: the step table of `explain` and the plan document. They
+/// predict no time (P-19) and name no storage kind; the parts of the document that the
+/// code already writes in their approved form (`machine`, `budget`, `phases`,
+/// `estimate`, `scratch`, `output`, `refusal`) are valid against the closed plan schema.
+#[test]
+fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
+    let s = small();
+    let mut m = machine();
+    m.memory = Some(SystemMemory::new(
+        64_000_000_000,
+        16_000_000_000,
+        Some(32_000_000_000),
+        None,
+    ));
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let plan = |op, budget| planner::plan(&op, &s.graph(), &m, &request(budget, one)).unwrap();
+    let (fits, refused) = (plan(pagerank(Precision::Full), 1 << 30), plan(WCC, 100));
+    assert_eq!(
+        fits.to_string(),
+        "\
+Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
+  fits     peak 12.8 kB of 1.1 GB budget
+
+  1  keep per-node state              memory              248 B
+  2  compute ranks                    memory            12.4 kB   100 iterations at most
+  3  write the result                 disk                    —
+
+  why      7 nodes × 35 bytes = 248 B of state
+           the edges (20 B) fit the memory budget
+  threads  1 · reads: pagerank warmed ahead"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "\
+Plan for components() on test.eg
+  fits     no — needs 12.7 kB, the budget is 100 B
+
+  1  keep per-node state              memory              212 B
+  2  join components                  edges from disk   12.4 kB   2 passes
+  3  write the result                 disk                    —
+
+  why      7 nodes × 30 bytes = 212 B of state
+           the edges (20 B) stay on disk and are read as needed
+  threads  1 · reads: components default read-ahead
+
+  Ways forward:
+    --memory 13kB            the smallest budget that works"
+    );
+    let doc = json(&fits.to_json());
+    assert_eq!(
+        doc,
+        json(
+            r#"{"schema":1,"operation":"pagerank",
+            "parameters":{"damping":0.85,"max_iter":100,"precision":"full","tol":1e-6},
+            "input":null,
+            "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false},
+            "detected":null,
+            "machine":{"cores":16,"hardware_threads":32,"memory_bytes":32000000000,
+                "memory_free_bytes":16000000000,"memory_limit_bytes":32000000000},
+            "budget":{"memory_bytes":1073741824,"memory_from":"argument","above_free":false,
+                "threads":1,"threads_from":"default"},
+            "regime":{"name":"in_memory","reason":"the graph fits the memory budget",
+                "working_bytes":20,"ratio":1.862645149230957e-8},
+            "steps":[
+                {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
+                {"step":"compute ranks","where":"memory","memory_bytes":12424,
+                    "work":"100 iterations at most"},
+                {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
+            "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
+                "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
+            "estimate":{
+                "peak_memory_bytes":{"value":12752,"low":12752,"high":12752,"basis":"model"},
+                "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
+                "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
+            "scratch":{"path":"graphs","from":"default","memory_backed":false,
+                "free_bytes":1099511627776},
+            "output":{"path":"graphs/test.eg","kind":"result","free_bytes":1099511627776},
+            "fits":true,"refusal":null}"#
+        )
+    );
+    for plan in [&fits, &refused] {
+        let doc = json(&plan.to_json());
+        for (part, at) in [
+            ("machine", "#/$defs/machine"),
+            ("budget", "#/$defs/budget"),
+            ("estimate", "#/properties/estimate"),
+            ("scratch", "#/properties/scratch"),
+            ("output", "#/properties/output"),
+        ] {
+            check_schema(&format!("plan:1{at}"), &doc[part]);
+        }
+        for phase in doc["phases"].as_array().unwrap() {
+            check_schema("plan:1#/$defs/phase", phase);
+        }
+        if let Some(r) = plan.refusal() {
+            check_schema("error:1", &doc["refusal"]);
+            assert_eq!(doc["refusal"], json(&r.to_json()));
+        }
+        assert!(!doc.to_string().contains("seconds"), "{doc}");
+    }
+    // The closed schema refuses a predicted time.
+    let mut timed = doc["estimate"].clone();
+    timed["seconds"] = doc["estimate"]["scratch_bytes"].clone();
+    assert!(!schema_errors("plan:1#/properties/estimate", &timed).is_empty());
 }
 
 /// This machine, as `everygraph_io` probes it, with the storage of `dir`.
@@ -1316,11 +1430,15 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
             threads: Some(threads(16)),
             ..Force::default()
         };
-        // A session of traversals switches to the raw copy after the break-even count.
+        // A session builds the raw copy when asked, then reads it.
         let bfs = search(0, None, Direction::Out);
         let mut session = Session::new();
         let mut first = None;
-        for run in 0..=break_even(threads(16)) + 1 {
+        let raw = Force {
+            tier: Some(Tier::Raw),
+            ..force
+        };
+        for (run, force) in [force, raw, force].into_iter().enumerate() {
             let (plan, out, peak) = planned(&s, &bfs, 8 << 30, force, &mut session);
             let out = out.unwrap();
             assert_eq!(*first.get_or_insert_with(|| out.clone()), out);
@@ -1381,12 +1499,11 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
     }
 }
 
-/// Exploratory, on twitter-sym's offsets (2.4 B entries): the planner switches a session
-/// to the raw copy after the break-even count of traversals, and the copy's parts each
-/// fit one allocation of at most `MAX_ALLOCATION_BYTES`.
+/// Exploratory, on twitter-sym's offsets (2.4 B entries): a forced raw copy fits the
+/// budget, and its parts each fit one allocation of at most `MAX_ALLOCATION_BYTES`.
 #[test]
 #[ignore = "reads csr/twitter-sym/offsets.u64 under $EVERYGRAPH_DATA (333 MB); run under a memory limit"]
-fn twitter_sym_switches_to_a_raw_copy_in_parts_of_one_allocation() {
+fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
     let data = std::path::PathBuf::from(std::env::var("EVERYGRAPH_DATA").unwrap());
     let bytes = std::fs::read(data.join("csr/twitter-sym/offsets.u64")).unwrap();
     let offsets: Vec<u64> = bytes
@@ -1418,21 +1535,23 @@ fn twitter_sym_switches_to_a_raw_copy_in_parts_of_one_allocation() {
     };
     let bfs = search(0, None, Direction::Out);
     let budget = 16 << 30;
-    let k = break_even(threads(16));
-    for before in 0..=k {
+    for tier in [None, Some(Tier::Raw)] {
+        let force = Force {
+            tier,
+            ..Force::default()
+        };
         let r = Request {
-            traversals_before: before,
             threads: Some((threads(16), Origin::Argument)),
-            ..request(budget, Force::default())
+            ..request(budget, force)
         };
         let plan = planner::plan(&bfs, &graph, &machine(), &r).unwrap();
         eprintln!(
-            "twitter-sym bfs after {before} traversals: {:?}, builds {}, peak {}",
+            "twitter-sym bfs, tier {tier:?}: {:?}, builds {}, peak {}",
             plan.tier(),
             plan.builds_raw(),
             plan.peak_bytes()
         );
-        assert_eq!(plan.tier() == Tier::Raw, before >= k);
+        assert_eq!(plan.tier(), tier.unwrap_or(Tier::Compressed));
         assert!(plan.fits() && plan.peak_bytes() <= budget);
     }
     eprintln!("twitter-sym raw copy: {} parts", parts.len());

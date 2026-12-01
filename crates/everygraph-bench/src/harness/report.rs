@@ -628,8 +628,7 @@ pub fn markdown(rows: &[Row], target: f64) -> String {
 }
 
 /// Per quantity: rows with an estimate, how many actuals lay in `[low, high]`, and the
-/// median relative error (ux-contract P-7, P-9). Wall time counts on official,
-/// undisturbed rows only (P-7: its coverage is defined on an idle machine).
+/// median relative error (ux-contract P-7, P-9).
 #[must_use]
 pub fn coverage(run: &RunRows<'_>) -> Vec<(String, usize, usize, Option<f64>)> {
     PLAN_QUANTITIES
@@ -639,7 +638,6 @@ pub fn coverage(run: &RunRows<'_>) -> Vec<(String, usize, usize, Option<f64>)> {
                 .cases()
                 .flat_map(|c| c.rows.iter())
                 .filter(|r| r.status == Status::Ok)
-                .filter(|r| *q != "seconds" || (r.official && !r.disturbance.disturbed))
                 .filter_map(|r| r.estimate_error.as_ref()?.get(*q).copied())
                 .collect();
             if errs.is_empty() {
@@ -679,7 +677,7 @@ fn coverage_section(out: &mut String, run: &RunRows<'_>) {
     }
     let _ = writeln!(
         out,
-        "\nWall time (`seconds`) counts on official, undisturbed rows only. A relative error is undefined when the actual is 0 and the estimate is not; such a row is outside its interval.\n"
+        "\nA relative error is undefined when the actual is 0 and the estimate is not; such a row is outside its interval.\n"
     );
 }
 
@@ -891,44 +889,25 @@ mod tests {
             .enumerate()
         {
             let mut r = sample_row("ingest", u32::try_from(i).expect("small") + 1, 1.0);
-            let estimate: BTreeMap<String, EstimateValue> = [
-                ("seconds".to_string(), est(estimated)),
-                ("output_bytes".to_string(), est(estimated)),
-            ]
-            .into_iter()
-            .collect();
-            let actual: BTreeMap<String, f64> = [
-                ("seconds".to_string(), actual),
-                ("output_bytes".to_string(), actual),
-            ]
-            .into_iter()
-            .collect();
+            let estimate: BTreeMap<String, EstimateValue> =
+                [("output_bytes".to_string(), est(estimated))]
+                    .into_iter()
+                    .collect();
+            let actual: BTreeMap<String, f64> =
+                [("output_bytes".to_string(), actual)].into_iter().collect();
             r.estimate_error = Some(estimate_errors(&estimate, &actual));
             r.estimate = Some(estimate);
             r.actual = Some(actual);
             rows.push(r);
         }
-        // A disturbed row does not count for wall time, and an exploratory run's wall
-        // time never counts.
+        // A disturbed row counts: a byte count does not depend on load.
         rows[2].disturbance = busy();
         let runs = group(&rows);
         let cov = coverage(&runs[0]);
-        let get = |q: &str| cov.iter().find(|c| c.0 == q).cloned().expect("present");
-        // seconds: rows 0, 1, 3 count (2 is disturbed); inside: 10.5 only.
-        assert_eq!(get("seconds").1, 3);
-        assert_eq!(get("seconds").2, 1);
-        // output_bytes: all 4 count; inside: 10.5 and 9.0; the zero actual is a miss.
-        assert_eq!((get("output_bytes").1, get("output_bytes").2), (4, 2));
+        // All 4 count; inside: 10.5 and 9.0; the zero actual is a miss.
+        assert_eq!(cov, [("output_bytes".to_string(), 4, 2, cov[0].3)]);
         let md = markdown(&rows, 0.02);
-        assert!(md.contains("| seconds | 3 | 1 | 33% |"), "{md}");
         assert!(md.contains("| output_bytes | 4 | 2 | 50% |"), "{md}");
-
-        let mut exploratory = rows.clone();
-        for r in &mut exploratory {
-            r.official = false;
-        }
-        let runs = group(&exploratory);
-        assert!(coverage(&runs[0]).iter().all(|c| c.0 != "seconds"));
     }
 
     fn cmp(rows: &[Row], max_diff: f64) -> (String, bool) {

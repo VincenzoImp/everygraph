@@ -1043,7 +1043,6 @@ impl Runner<'_> {
         for q in PLAN_QUANTITIES {
             let source = plan.actual.get(q).map_or(
                 match q {
-                    "seconds" => "wall_seconds",
                     "peak_memory_bytes" => "memory_peak_bytes",
                     other => other,
                 },

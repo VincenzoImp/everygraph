@@ -27,9 +27,9 @@ pub fn render(registry: &Registry) -> String {
     let _ = writeln!(s);
     let _ = writeln!(
         s,
-        "| Name | Tier | Family | Dir. | Wt. | Time | Nodes | Edges | Download | Checksum | Licence / terms |"
+        "| Name | Tier | Family | Dir. | Wt. | Time | Nodes | Edges | Download | Checksum | Use | Licence / terms |"
     );
-    let _ = writeln!(s, "|---|---|---|---|---|---|--:|--:|--:|---|---|");
+    let _ = writeln!(s, "|---|---|---|---|---|---|--:|--:|--:|---|---|---|");
     for d in &registry.datasets {
         let name = match &d.page {
             Some(page) => format!("[`{}`]({page})", d.name),
@@ -53,7 +53,7 @@ pub fn render(registry: &Registry) -> String {
         };
         let _ = writeln!(
             s,
-            "| {name} | {} | {} | {} | {} | {} | {} | {} | {download} | {checksum} | {}{} |",
+            "| {name} | {} | {} | {} | {} | {} | {} | {} | {download} | {checksum} | {} | {}{} |",
             d.tier,
             d.family,
             flag(d.directed, d.is_unverified("directed")),
@@ -61,6 +61,7 @@ pub fn render(registry: &Registry) -> String {
             flag(d.temporal, d.is_unverified("temporal")),
             count(d.nodes, d.is_unverified("nodes")),
             count(d.edges, d.is_unverified("edges")),
+            usage(d),
             licence,
             mark(d.is_unverified("licence")),
         );
@@ -97,6 +98,7 @@ fn details(s: &mut String, d: &Dataset) {
         let _ = writeln!(s, "- **Counts:** {note}");
     }
     let _ = writeln!(s, "- **Licence / terms:** {}", d.licence);
+    let _ = writeln!(s, "- **Use:** {}", usage(d));
     if let Some(c) = &d.citation {
         let _ = writeln!(s, "- **Cite:** {c}");
     }
@@ -121,6 +123,10 @@ fn details(s: &mut String, d: &Dataset) {
         let _ = writeln!(s, "- **File:** {what}, {size}, {sha}");
     }
     let _ = writeln!(s);
+}
+
+fn usage(d: &Dataset) -> &'static str {
+    if d.local_only { "local only" } else { "open" }
 }
 
 fn short(licence: &str) -> String {
