@@ -19,6 +19,7 @@ labels: type:feature, area:foundations, P0, risk:low, size:M
 **Design.** Small, separate fixes; one pull request is enough. Each fix is the simplest that removes the defect. Defects owned elsewhere: D-01 and D-03 ({{#f1-03-node-array}}), D-14, D-16, D-17 ({{#f1-08-cli-planner}}), D-02 and D-09 ({{#m3-10-no-oom-ci}}), D-04 ({{#f0-11-close}}), D-15 ({{#f0-03-planner-time-model}}), D-22 ({{#m2-32-large-sections}}), D-06 (the aggregation A/B, {{#m4-12-performance-pass}}), D-07 (direct reads in the product path, {{#f1-04-source-seal}}), D-10 and D-11 (leftovers of closed issues: #48's one-pass components for streams, {{#f2-11-pass-counts}}; the Leiden experiments, {{#f3-03-quality-mode}}; the A/A delta calibration, {{#m3-12-perf-tracking}}; the state-on-disk regime of #45, {{#x-scale-02-external-node-state}}; #45's break-even, deleted by {{#f0-03-planner-time-model}}), D-08, D-23, D-24 (records, {{#f1-11-plan-hygiene}}), D-12 and D-21 (ADR amendments with the review), D-20 (the owner).
 
 **Acceptance criteria**
+- [ ] A failed scratch read during ingest is reported as a scratch error, not as a failed input read: `From<ReadError> for BuildError` no longer maps every read error to `BuildError::Text(TextError::Read)` (found by PR #518).
 - [ ] Each box above ticked with its test name; each test fails on the commit before the fix (shown in the pull request)
 
 **Design reference.** TSV and the `to_arrow` error are seen by users: `docs/api-sketch.md` § 3.10 and § 5.3; `docs/ux-contract.md` § 6.1.
