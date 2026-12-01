@@ -773,8 +773,9 @@ where
     }
     progress.begin(Phase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(memory, blocks)?;
-    // Before the dictionary, which takes what the budget has left.
-    let in_flight = InFlight::new(reader, memory, options.threads.get(), blocks, 0)?;
+    // Made at the start of each read of the dictionary, which takes what the budget
+    // has left, and given back at its end.
+    let in_flight = InFlight::new(reader, memory, options.threads.get(), blocks, 0);
     let keys = TextKeys::new(&in_flight, &fingerprints, progress);
     // A row is at least `0 0` and a line end, so the text holds at most `bytes / 2 + 1`
     // keys: integer keys far above that can only take the hashed form, at any budget.
@@ -786,7 +787,6 @@ where
         progress.begin(Phase::Identifiers, None);
     }
     let tallies = keys.into_tallies();
-    drop(in_flight);
     let summary = reader.summarize(tallies)?;
     if built.invalid.count > 0 && reader.on_invalid() == OnInvalid::Refuse {
         return Err(BuildError::InvalidKeys(built.invalid));

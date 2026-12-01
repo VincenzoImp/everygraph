@@ -48,7 +48,7 @@ use crate::text::{TextOptions, TextReader};
 /// Everygraph kept.
 const VERSIONS: [(Phase, u64); 3] = [
     (Phase::Reading, 1),
-    (Phase::Identifiers, 1),
+    (Phase::Identifiers, 2),
     (Phase::Building, 1),
 ];
 

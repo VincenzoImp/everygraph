@@ -142,6 +142,19 @@ pub trait KeySource: Sync {
     /// Number of chunks.
     fn chunks(&self) -> usize;
 
+    /// Called before each read of the chunks, which may hold memory while it lasts.
+    ///
+    /// # Errors
+    ///
+    /// [`DictionaryError::Budget`] if that memory does not fit.
+    fn begin(&self) -> Result<(), DictionaryError> {
+        Ok(())
+    }
+
+    /// Called after each read of the chunks begun by [`begin`](Self::begin), whatever
+    /// its outcome: the memory it held can be given back.
+    fn end(&self) {}
+
     /// Calls `f` with the position and the key of every identifier of chunk `chunk`, in
     /// input order.
     ///
@@ -255,7 +268,12 @@ pub fn build_dictionary<'a, Sc: Scratch>(
                 "the kind given does not fit the column",
             ));
         }
-        None => detect_from(source)?,
+        None => {
+            source.begin()?;
+            let detected = detect_from(source);
+            source.end();
+            detected?
+        }
     };
     let mut options = *options;
     options.kind = Some(kind);
@@ -334,6 +352,7 @@ fn collect<Sc: Scratch>(
     source: &dyn KeySource,
     collector: &Collector<'_, Sc>,
 ) -> Result<(), DictionaryError> {
+    source.begin()?;
     let stop = AtomicBool::new(false);
     let one = NonZeroUsize::MIN;
     let results = par::map_ranges(source.chunks(), one, |r| -> Result<(), DictionaryError> {
@@ -347,6 +366,7 @@ fn collect<Sc: Scratch>(
         }
         result
     });
+    source.end();
     results
         .into_iter()
         .find_map(Result::err)

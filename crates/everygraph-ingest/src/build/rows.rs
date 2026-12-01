@@ -74,6 +74,14 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
         self.blocks
     }
 
+    fn begin(&self) -> Result<(), DictionaryError> {
+        Ok(self.in_flight.fill()?)
+    }
+
+    fn end(&self) {
+        self.in_flight.give_back();
+    }
+
     fn read_chunk(
         &self,
         chunk: usize,
@@ -312,17 +320,26 @@ pub(super) fn in_flight_bytes(
 
 /// The blocks a pass reads at once, each in buffers of its own (`TextReader::block_buffers`),
 /// reserved as "text blocks in flight" before the pass begins: one set per thread of the
-/// build, made when the pass is, and kept from block to block until it ends. A thread
-/// that finds none idle waits for one, so a larger pool reads no more blocks at once;
-/// but a thread that already holds a set (a nested parallel loop) gets one more, if the
-/// budget holds it, as it would otherwise wait for itself.
+/// build, made when the pass begins ([`fill`](Self::fill)), and kept from block to
+/// block until it ends ([`give_back`](Self::give_back), or the end of the `InFlight`). A
+/// thread that finds none idle waits for one, so a larger pool reads no more blocks at
+/// once; but a thread that already holds a set (a nested parallel loop), or finds none
+/// made, gets one more, if the budget holds it, as it would otherwise wait for ever.
 pub(super) struct InFlight<'r, S> {
     reader: &'r TextReader<S>,
     memory: Memory,
+    /// Sets made by [`fill`](Self::fill).
+    sets: usize,
     /// Bytes reserved for each block.
     bytes: u64,
-    idle: Mutex<Vec<(BlockBuffers, Reservation)>>,
+    pool: Mutex<Pool>,
     returned: Condvar,
+}
+
+/// The sets of an [`InFlight`] not lent, and how many exist.
+struct Pool {
+    idle: Vec<(BlockBuffers, Reservation)>,
+    made: usize,
 }
 
 std::thread_local! {
@@ -335,33 +352,51 @@ const IN_FLIGHT: &str = "text blocks in flight";
 
 impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
     /// The buffers of `threads` blocks of `reader` (fewer if it has fewer blocks), with
-    /// `piece_bytes` more for each, in `memory`.
+    /// `piece_bytes` more for each, in `memory`, none made yet.
     pub(super) fn new(
         reader: &'r TextReader<S>,
         memory: &Memory,
         threads: usize,
         blocks: usize,
         piece_bytes: u64,
-    ) -> Result<Self, InsufficientBudget> {
-        let bytes = reader.block_memory().saturating_add(piece_bytes);
-        // All of them, checked before any is made: a refusal names their sum.
-        let all = in_flight_bytes(threads, blocks, reader.block_memory(), piece_bytes);
-        let available = memory.available();
+    ) -> Self {
+        let sets = threads.min(blocks);
+        Self {
+            reader,
+            memory: memory.clone(),
+            sets,
+            bytes: reader.block_memory().saturating_add(piece_bytes),
+            pool: Mutex::new(Pool {
+                idle: Vec::with_capacity(sets),
+                made: 0,
+            }),
+            returned: Condvar::new(),
+        }
+    }
+
+    /// Makes the sets not made yet, all of them checked against the budget before any
+    /// is made: a refusal names their sum.
+    pub(super) fn fill(&self) -> Result<(), InsufficientBudget> {
+        let mut pool = lock(&self.pool);
+        let missing = self.sets.saturating_sub(pool.made);
+        let all = widen(missing).saturating_mul(self.bytes);
+        let available = self.memory.available();
         if all > available {
             return Err(InsufficientBudget::new(IN_FLIGHT, all, available));
         }
-        let in_flight = Self {
-            reader,
-            memory: memory.clone(),
-            bytes,
-            idle: Mutex::new(Vec::with_capacity(threads.min(blocks))),
-            returned: Condvar::new(),
-        };
-        for _ in 0..threads.min(blocks) {
-            let held = in_flight.make()?;
-            lock(&in_flight.idle).push(held);
+        for _ in 0..missing {
+            let held = self.make()?;
+            pool.idle.push(held);
+            pool.made += 1;
         }
-        Ok(in_flight)
+        Ok(())
+    }
+
+    /// Gives back the idle sets, between passes.
+    pub(super) fn give_back(&self) {
+        let mut pool = lock(&self.pool);
+        pool.made -= pool.idle.len();
+        pool.idle.clear();
     }
 
     fn make(&self) -> Result<(BlockBuffers, Reservation), InsufficientBudget> {
@@ -376,20 +411,22 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
     fn take(&self) -> Result<Lent<'_, 'r, S>, InsufficientBudget> {
         let me = std::ptr::from_ref(self).addr();
         let nested = HOLDING.with(|h| h.borrow().contains(&me));
-        let mut idle = lock(&self.idle);
+        let mut pool = lock(&self.pool);
         let held = loop {
-            if let Some(held) = idle.pop() {
+            if let Some(held) = pool.idle.pop() {
                 break held;
             }
-            if nested {
-                drop(idle);
-                break self.make()?;
+            if nested || pool.made == 0 {
+                let held = self.make()?;
+                pool.made += 1;
+                break held;
             }
-            idle = self
+            pool = self
                 .returned
-                .wait(idle)
+                .wait(pool)
                 .unwrap_or_else(PoisonError::into_inner);
         };
+        drop(pool);
         HOLDING.with(|h| h.borrow_mut().push(me));
         Ok(Lent {
             in_flight: self,
@@ -432,7 +469,7 @@ impl<S> Drop for Lent<'_, '_, S> {
             }
         });
         if let Some(held) = self.held.take() {
-            lock(&self.in_flight.idle).push(held);
+            lock(&self.in_flight.pool).idle.push(held);
             self.in_flight.returned.notify_one();
         }
     }
@@ -454,8 +491,8 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
             ..
         } = *input;
         let blocks = fingerprints.blocks();
-        let in_flight =
-            InFlight::new(reader, memory, threads, blocks, piece_bytes::<S, T>(reader))?;
+        let in_flight = InFlight::new(reader, memory, threads, blocks, piece_bytes::<S, T>(reader));
+        in_flight.fill()?;
         let cache = match cached_rows {
             Some(rows) => {
                 let bytes = rows.saturating_mul(cache_bytes_per_row::<T>());
@@ -691,15 +728,32 @@ mod tests {
         assert!(blocks > 2);
         let per = reader.block_memory() + 10;
         let refused = Memory::from(Arc::new(Budget::new(2 * per - 1)));
-        assert!(InFlight::new(&reader, &refused, 2, blocks, 10).is_err());
+        assert!(
+            InFlight::new(&reader, &refused, 2, blocks, 10)
+                .fill()
+                .is_err()
+        );
         assert_eq!(refused.available(), 2 * per - 1);
         // A pass over fewer blocks than threads makes one set per block.
         let budget = Arc::new(Budget::new(3 * per));
         let memory = Memory::from(Arc::clone(&budget));
-        drop(InFlight::new(&reader, &memory, 8, 2, 10).unwrap());
+        let few = InFlight::new(&reader, &memory, 8, 2, 10);
+        few.fill().unwrap();
+        assert_eq!(budget.used(), 2 * per);
+        drop(few);
         assert_eq!(budget.used(), 0);
 
-        let in_flight = InFlight::new(&reader, &memory, 2, blocks, 10).unwrap();
+        // None made: a thread makes one rather than wait, and it is given back between
+        // passes; a second fill makes only what is missing.
+        let in_flight = InFlight::new(&reader, &memory, 2, blocks, 10);
+        drop(in_flight.take().unwrap());
+        assert_eq!(budget.used(), per);
+        in_flight.fill().unwrap();
+        assert_eq!(budget.used(), 2 * per);
+        in_flight.give_back();
+        assert_eq!(budget.used(), 0);
+        in_flight.fill().unwrap();
+        in_flight.fill().unwrap();
         assert_eq!(budget.used(), 2 * per);
         let a = in_flight.take().unwrap();
         let b = in_flight.take().unwrap();
