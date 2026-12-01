@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """An independent reader of the .eg container, written from docs/spec/eg-container.md
-alone, to show that the specification is enough (#28). Standard library only: BLAKE3
-is not in hashlib, so a plain implementation of it follows the reader (the `blake3`
-package is used instead when installed).
+and, for the statistics of an adjacency, docs/spec/eg-adjacency.md § 3.3 alone, to show
+that the specification is enough (#28, #422). Standard library only: BLAKE3 is not in
+hashlib, so a plain implementation of it follows the reader (the `blake3` package is used
+instead when installed).
 
     eg_container.py list FILE [--json]   the sections of the newest usable commit, with
-                                         the graph identity and the column digests
+                                         the graph identity, the column digests and the
+                                         statistics of each adjacency
     eg_container.py verify FILE          check every hash, every padding, the length
 """
 import json
@@ -159,6 +161,68 @@ def column_digests(f, found):  # § 6: `digest.<column section>` in each column'
     return out
 
 
+STATS_FIELDS = ("nodes", "entries", "max_degree", "loops", "gap_bits", "hubs", "hub_lines")
+
+
+def stats(f, entry, index, data):  # eg-adjacency.md § 3.3 and § 5: the counts of a `.stats` section; None to ignore it
+    _, kind, codec, offset, length, _, _ = entry
+    need(kind == 14 and codec == 0, "a .stats section")
+    f.seek(index[3])
+    head = f.read(48)
+    need(head[:8] == b"EGADJIDX" and struct.unpack_from("<I", head, 8)[0] == 1, "an adjacency index")
+    need(struct.unpack_from("<I", head, 12)[0] & ~2 == 0, "index flags")
+    nodes, entries = struct.unpack_from("<QQ", head, 16)
+    f.seek(offset)
+    data_ = f.read(min(length, 1 << 16))
+    need(len(data_) >= 16 and data_[:8] == b"EGADJSTA", ".stats magic")
+    s = 0
+    while -(-nodes // (1 << s)) > 1024:
+        s += 1
+    ranges = -(-nodes // (1 << s))
+    expected = 640 + 8 * ranges
+    if struct.unpack_from("<II", data_, 8) != (1, 0) or length > expected:
+        return None  # a version, flags or length this reader does not know
+    need(length == expected, ".stats length")
+    if data_[16:48] != blake3(index[5] + data[5]):
+        return None  # counted from other sections
+    counts = dict(zip(STATS_FIELDS, struct.unpack_from("<7Q", data_, 48)))
+    shift, reserved = struct.unpack_from("<II", data_, 104)
+    need((counts["nodes"], counts["entries"]) == (nodes, entries), ".stats nodes and entries")
+    need(shift == s and reserved == 0, ".stats range size")
+    lists = list(struct.unpack_from("<33Q", data_, 112))
+    in_bucket = list(struct.unpack_from("<33Q", data_, 376))
+    range_entries = list(struct.unpack_from(f"<{ranges}Q", data_, 640))
+    need(sum(lists) == nodes and sum(in_bucket) == entries == sum(range_entries), ".stats sums")
+    for k in range(33):
+        low, high = (0, 0) if k == 0 else (1 << (k - 1), (1 << k) - 1)
+        need(lists[k] * low <= in_bucket[k] <= lists[k] * high, ".stats bucket entries")
+    top = max([k for k in range(33) if lists[k]], default=0)
+    longest = counts["max_degree"]
+    need(longest < 1 << 32 and longest.bit_length() == top, ".stats longest list")
+    if top > 0:
+        n_top = lists[top]
+        need(longest + (n_top - 1) * (1 << (top - 1)) <= in_bucket[top] <= n_top * longest, ".stats last bucket")
+    loops, gap_bits = counts["loops"], counts["gap_bits"]
+    need(loops <= entries and entries <= gap_bits + loops and gap_bits <= 32 * entries, ".stats loops and gap bits")
+    hubs, hub_lines = counts["hubs"], counts["hub_lines"]
+    need(hubs <= nodes and -(-hubs // 16) <= hub_lines <= min(hubs, -(-nodes // 16)), ".stats hubs")
+    return dict(counts, range_nodes=1 << s, lists=lists, bucket_entries=in_bucket, range_entries=range_entries)
+
+
+def adjacency_stats(f, found):  # the counts of each `<adjacency>.stats`; None unless its sections are whole and it is one to use
+    by_name, out = {e[0]: e for e in found}, {}
+    for e in found:
+        if e[1] == 14 and e[0].endswith(".stats"):
+            base = e[0][:-len(".stats")]
+            index, data = by_name.get(base + ".index"), by_name.get(base + ".data")
+            whole = index is not None and data is not None and index[1] == 2 and verify(f, index) and verify(f, e)
+            try:
+                out[base] = stats(f, e, index, data) if whole else None
+            except (Bad, struct.error):
+                out[base] = None
+    return out
+
+
 def zeros(f, start, end):  # the bytes start..end exist and are zero
     f.seek(start)
     return f.read(end - start) == bytes(end - start)
@@ -234,11 +298,11 @@ def main(argv):
                 bad.append("(table of contents padding, or the file ends inside it)")
             print(f"{len(found)} sections, {len(bad)} damaged" + "".join(f"\nDAMAGED {n}" for n in bad))
             return 1 if bad else 0
-        graph, columns = identity(f, found), column_digests(f, found)
+        graph, columns, counts = identity(f, found), column_digests(f, found), adjacency_stats(f, found)
     keys = ("name", "kind", "codec", "offset", "length", "hash", "provenance")
     rows = [dict(zip(keys, e[:5] + [e[5].hex(), e[6]])) for e in found]
     if "--json" in argv:
-        print(json.dumps({"generation": generation, "recovered": recovered, "identity": graph, "columns": columns, "sections": rows}))
+        print(json.dumps({"generation": generation, "recovered": recovered, "identity": graph, "columns": columns, "stats": counts, "sections": rows}))
     else:
         print(f"commit {generation}, {len(rows)} sections")
         for r in rows:

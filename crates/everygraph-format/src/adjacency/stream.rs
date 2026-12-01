@@ -13,6 +13,7 @@ use everygraph_core::{Memory, MemoryError, MemoryKind, Reservation, SegVec, usiz
 use super::ef::EliasFano;
 use super::encode::block_starts;
 use super::index::AdjacencyIndex;
+use super::stats::DegreeProfile;
 use super::{EncodeError, svb};
 
 const PURPOSE: &str = "adjacency index";
@@ -135,6 +136,18 @@ impl IndexBuilder {
     #[must_use]
     pub fn entries(&self) -> u64 {
         self.entries
+    }
+
+    /// The degree counts of the lists pushed so far, for the `.stats` section
+    /// (`docs/spec/eg-adjacency.md` § 3.3): one pass over the degrees held, called
+    /// once every list is pushed.
+    #[must_use]
+    pub fn profile(&self) -> DegreeProfile {
+        // `push` keeps the lists at most `nodes`.
+        let nodes = u32::try_from(self.degrees.len()).unwrap_or(self.nodes);
+        DegreeProfile::from_degrees(nodes, self.entries, |range| {
+            range.map(|v| self.degrees[usize_of(v)])
+        })
     }
 
     /// The index bytes, with flag bit 1 set when `events` (the adjacency has a

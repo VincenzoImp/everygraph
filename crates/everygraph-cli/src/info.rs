@@ -348,6 +348,7 @@ fn kind_name(kind: Kind) -> String {
         Kind::COLUMN_LAYOUT => "column layout",
         Kind::COLUMN_STATS => "column statistics",
         Kind::RESULT => "result",
+        Kind::ADJACENCY_STATS => "adjacency statistics",
         other => return format!("kind {}", other.code()),
     };
     name.to_owned()
