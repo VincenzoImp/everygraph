@@ -33,12 +33,14 @@ use everygraph_format::container::{
     Writer,
 };
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw};
+pub use everygraph_kernels::operation::Unsupported;
 pub use everygraph_kernels::operation::{Call, Lanes};
 use everygraph_kernels::operation::{DETERMINISTIC, Lists as Source, Rep, Shape};
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
-use everygraph_kernels::result::{ColumnType, Domain};
+use everygraph_kernels::result::{ColumnType, Domain, Fact, FactSpec, regime_name};
+use serde_json::{Value, json};
 
 use crate::planner::{self, Request, Supply, Tier};
 use crate::represent::{self, Encoded};
@@ -99,9 +101,9 @@ const NEEDS_PROJECTION: &str =
 const NEEDS_PROPERTY: &str = "it reads an edge property, which these lists do not include";
 
 /// Why `call` cannot run on a graph that is `directed` or not, whatever the lists it is
-/// given; `None` if it can.
+/// given, with the way forward its entry declares; `None` if it can.
 #[must_use]
-pub fn unsupported(call: &Call, directed: bool) -> Option<&'static str> {
+pub fn unsupported(call: &Call, directed: bool) -> Option<Unsupported> {
     call.needs(directed).err()
 }
 
@@ -518,9 +520,11 @@ pub fn run<S: Source>(
     memory: &Memory,
 ) -> Result<Output, RunError> {
     if let Some(why) = unsupported(call, lanes.directed) {
-        return Err(RunError::Unsupported(why));
+        return Err(RunError::Unsupported(why.reason));
     }
-    let needs = call.needs(lanes.directed).map_err(RunError::Unsupported)?;
+    let needs = call
+        .needs(lanes.directed)
+        .map_err(|u| RunError::Unsupported(u.reason))?;
     if lanes.directed && needs.requires_in() && lanes.inn.is_none() {
         return Err(RunError::Unsupported(NEEDS_IN_LISTS));
     }
@@ -851,4 +855,92 @@ fn write_column<'v, K: ByteSink>(
     }
     column.finish().map_err(stored_error)?;
     Ok(())
+}
+
+/// What the executor measured of a run, as `meta.run` of a result holds it: its absent
+/// facts left out, with the error of the memory estimate (`docs/ux-contract.md` P-9).
+pub fn run_json(run: &RunFacts) -> Value {
+    let mut out = serde_json::Map::new();
+    let mut put = |k: &str, v: Option<Value>| {
+        if let Some(v) = v {
+            out.insert(k.to_owned(), v);
+        }
+    };
+    put("regime", run.regime.map(|r| regime_name(r).into()));
+    put("read_mode", run.read_mode.clone().map(Value::from));
+    put("resident_share", run.resident_share.map(Value::from));
+    put("threads", run.threads.map(Value::from));
+    let reserved: serde_json::Map<String, Value> = run
+        .reserved
+        .iter()
+        .map(|(p, b)| (p.clone(), (*b).into()))
+        .collect();
+    put(
+        "reserved_bytes",
+        (!run.reserved.is_empty()).then(|| reserved.into()),
+    );
+    put("estimate_bytes", run.estimate.map(Value::from));
+    put("peak_memory_bytes", run.peak.map(Value::from));
+    if let (Some(estimate), Some(peak)) = (run.estimate, run.peak) {
+        let absolute = i64::try_from(i128::from(estimate) - i128::from(peak)).ok();
+        put(
+            "estimate_error",
+            Some(json!({"relative": run.estimate_error(), "absolute": absolute})),
+        );
+    }
+    put("passes_counted", run.passes_counted.map(Value::from));
+    put("passes", run.passes.map(Value::from));
+    put("bytes_read", run.bytes_read.map(Value::from));
+    let rates: serde_json::Map<String, Value> = run
+        .rates
+        .iter()
+        .map(|(n, r)| (n.clone(), (*r).into()))
+        .collect();
+    put("rates", (!run.rates.is_empty()).then(|| rates.into()));
+    let adaptations: Vec<Value> = run
+        .adaptations
+        .iter()
+        .map(|a| json!({"pass": a.pass, "what": a.what, "why": a.why}))
+        .collect();
+    put(
+        "adaptations",
+        (!run.adaptations.is_empty()).then(|| adaptations.into()),
+    );
+    put("wall_ns", run.wall_ns.map(Value::from));
+    put("cpu_ns", run.cpu_ns.map(Value::from));
+    Value::Object(out)
+}
+
+/// The most columns of the detail of a phase line: `  NAME  BAR  DETAIL  TIME`, a name
+/// of 13 columns, a bar of 16 and a time of 11, then fits 80 (`docs/ux-contract.md` W-1).
+pub const PHASE_DETAIL: usize = 32;
+
+/// Fact `fact` in the words of `spec`, its count with thousands separators.
+#[must_use]
+pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
+    let (one, many) = spec.phrase?;
+    let (n, text) = match fact {
+        Fact::Count(n) => (n, planner::count(n)),
+        Fact::Real(x) => (2, x.to_string()),
+        Fact::Bool(_) => return None,
+    };
+    Some(if n == 1 { one } else { many }.replace("{}", &text))
+}
+
+/// The detail of a phase line: the facts that have a phrase, in the order the entry
+/// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
+pub fn phase_detail<'a>(
+    facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>,
+    dot: &str,
+) -> String {
+    let mut out = String::new();
+    for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
+        let dot = if out.is_empty() { "" } else { dot };
+        if out.chars().count() + dot.chars().count() + text.chars().count() > PHASE_DETAIL {
+            break;
+        }
+        out.push_str(dot);
+        out.push_str(&text);
+    }
+    out
 }

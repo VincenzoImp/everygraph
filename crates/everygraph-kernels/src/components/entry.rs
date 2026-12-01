@@ -37,7 +37,8 @@ pub(crate) fn numbered(n: Numbered) -> Output {
 pub(crate) static ENTRY: Entry = Entry::new(
     "components",
     Category::Structure,
-    "the connected component of each node, numbered from 0 by decreasing size",
+    "the connected component of each node, numbered from 0 by decreasing size; of two of \
+     equal size, the one with the earlier node first",
     Returns::Fixed(
         Schema::nodes(&[ColumnSpec::new(
             "component",

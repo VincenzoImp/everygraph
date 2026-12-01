@@ -324,7 +324,7 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert not small_budget.fits and small_budget.refusal["error"] == "InsufficientBudget"
     assert "Ways forward:" in repr(small_budget)
     with pytest.raises(ValueError, match="operation"):
-        g.explain("communities")
+        g.explain("triangles")
 
 
 def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate):
@@ -384,8 +384,9 @@ def test_components_match_networkx_and_are_numbered_by_size(small):
     assert sizes.column_names == ["component", "nodes"]
     assert sizes["nodes"].to_pylist() == [len(p) for p in parts]
     assert wcc.meta["components"] == len(parts)
-    with pytest.raises(eg.Unsupported):
+    with pytest.raises(eg.Unsupported) as e:
         g.components(strong=True, progress=False)
+    assert [(w.command, w.python) for w in e.value.ways_forward] == [("leave out --strong", "g.components()")]
 
 
 def test_components_of_a_directed_graph_are_weak(tmp_path):

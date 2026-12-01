@@ -1,0 +1,20 @@
+---
+title: Pull-request CI under 15 minutes, with no run that only waits
+milestone: F2 · Engine on every machine
+labels: type:infra, area:foundations, P1, risk:low, size:M
+---
+**Goal.** A pull request gets its required verdict in under 15 minutes (CLAUDE.md § 6), and advisory jobs do not queue required ones.
+
+**Context.** The sweep of 2026-12-01 (PR #571) measured the last 60 runs: PR CI median 16.8 min, 22 of 28 green runs over 15; pushes to `main` median 24.6 min. The critical path is lint (1) → build (~9.6, of which `nextest archive` 7.9: every workspace crate recompiles each run) → test (~4.5). The longest tests: `kernels_give_the_same_bits_everywhere` (142 s), `untracked_heap_does_not_grow_with_the_graph` (85 s), `ratio_intervals_cover_the_true_ratio` (66 s), `leiden_gives_the_same_bits_everywhere` (63 s). Advisory jobs (fuzz campaign, mutants) cost about 80 runner-minutes per PR and queue under the 20-job cap (worst queue 10.5 min). The validation matrix costs about 110 runner-minutes a run; 19 of 31 runs were cancelled.
+
+**Design.** Production CI practice first (rust-lang/rust, tokio: a compiler cache in CI, test groups, path filters for expensive advisory jobs).
+- A compiler cache for the build job (sccache with the GitHub Actions cache backend), measured against today's `rust-cache`.
+- The long tests split or put in a nextest test group that runs beside the others.
+- The fuzz campaign runs only when the format or ingest crates change; mutants only on the crates a PR touches.
+- The matrix does not start for a push that a newer push will cancel.
+- uv 0.11 → 0.13, checked first on the oracle job; cargo-deny also sees the dev-dependencies of the CLI and the engine (their licences are unchecked today).
+
+**Acceptance criteria**
+- [ ] Median PR CI under 15 minutes over 20 runs after the change, worst case stated; the table of PR #571 re-measured.
+- [ ] No required job waits in the queue behind an advisory job of the same PR.
+- [ ] cargo-deny reports on every dependency, dev-dependencies included.

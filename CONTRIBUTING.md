@@ -443,9 +443,10 @@ they link. `parallel` is a default feature of the core, so that someone who depe
 is one) with its parameters, result columns, capability sheet, counted work and run, and
 one line in its crate's `operations()`. `everygraph-engine` collects the lists; it
 dispatches, plans and keeps results through the entries, and the determinism grid and the
-planner's bound checks pick the entry up. A new entry lands `experimental`. The command
-line and Python still name each operation in their own code until
-`f1-08-cli-planner` and `f1-14-python-from-registry` derive them from the registry.
+planner's bound checks pick the entry up. A new entry lands `experimental`. Python makes
+a `Graph` method of it at import (`everygraph/_operations.py`); run
+`tools/python_stubs.py` to write its stub, which CI checks. The command line still names
+each operation in its own code until `f1-08-cli-planner` derives it from the registry.
 
 "Must build for wasm32": CI builds the core, `everygraph-ingest` and the empty
 `everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,

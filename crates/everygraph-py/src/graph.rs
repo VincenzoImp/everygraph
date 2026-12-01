@@ -30,12 +30,14 @@ use everygraph_format::container::Container;
 use everygraph_ingest::graph::Graph as GraphFile;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
 use everygraph_io::{FileSource, MmapSource};
-use everygraph_kernels::operation::Value;
+use everygraph_kernels::operation::Rep;
+use everygraph_kernels::result::Fact;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::error::{self, Fail};
-use crate::kernels::{self, Asked, Extra, Parts};
+use crate::kernels::{self, Asked, Parts};
+use crate::operations;
 use crate::run::{Event, run};
 use crate::source::Bytes;
 use crate::table::{NULL, Table};
@@ -474,17 +476,24 @@ impl Shared {
         if let Some(why) = unkept {
             info.set_item("unkept", why)?;
         }
-        let mut table = Table::per_node(Arc::clone(self), out.columns);
-        for (name, ids) in out.ids {
-            table = table.with_ids(name, ids);
-        }
-        for (key, value) in out.extra {
-            match value {
-                Extra::Count(c) => info.set_item(key, c)?,
-                Extra::Real(x) => info.set_item(key, x)?,
-                Extra::Flag(b) => info.set_item(key, b)?,
+        let table = match out.rows {
+            None => Table::per_node(Arc::clone(self), out.columns),
+            Some(rows) => Table::new(Arc::clone(self), rows, out.columns),
+        };
+        for (name, fact) in out.facts {
+            match fact {
+                Fact::Count(c) => info.set_item(name, c)?,
+                Fact::Real(x) => info.set_item(name, x)?,
+                Fact::Bool(b) => info.set_item(name, b)?,
             }
         }
+        info.set_item("detail", out.detail)?;
+        info.set_item("run", out.run)?;
+        info.set_item(
+            "projection",
+            op.needs(self.file.directed())
+                .is_ok_and(|n| n.reads(Rep::Projection)),
+        )?;
         // What the plan counted outside the run's own budget: the graph's indexes and
         // events, and the session's raw copy; the reserve is not a ledger's.
         let beside = plan.ledger().saturating_sub(limit);
@@ -555,93 +564,23 @@ impl Graph {
         self.0.lookup(&keys)
     }
 
-    /// `PageRank` (`everygraph.Graph.pagerank`); `personalize` holds dense ids. `edges`
-    /// counts the edges of a pair, which only a graph with repeated pairs tells apart.
-    #[pyo3(signature = (damping, tol, max_iter, edges, personalize, low, run, on_event))]
-    #[expect(clippy::too_many_arguments, reason = "the keywords of Graph.pagerank")]
-    fn pagerank<'py>(
+    /// The operation `name` of the registry with `params`, each a value of its type
+    /// there: a node by its dense id, a choice by its name, `None` for a value left
+    /// unset. With `rows`, the rows of those dense ids, in that order; `None` among them
+    /// gives a row of nulls.
+    #[pyo3(signature = (name, params, run, on_event, rows=None))]
+    fn run<'py>(
         &self,
         py: Python<'py>,
-        damping: f64,
-        tol: f64,
-        max_iter: u32,
-        edges: bool,
-        personalize: Option<Vec<u32>>,
-        low: bool,
+        name: &str,
+        params: &Bound<'py, PyDict>,
         run: Run,
         on_event: Bound<'py, PyAny>,
+        rows: Option<Vec<Option<u32>>>,
     ) -> Called<'py> {
-        let repeats = self.0.file.index().has_events();
-        let given = [
-            ("damping", Value::Real(damping)),
-            ("tol", Value::Real(tol)),
-            ("max_iter", Value::Count(max_iter)),
-            (
-                "personalize",
-                personalize.map_or(Value::Unset, Value::Nodes),
-            ),
-            ("precision", Value::Choice(if low { "low" } else { "full" })),
-            (
-                "weight",
-                Value::Choice(if edges && repeats { "edges" } else { "pairs" }),
-            ),
-        ];
-        self.0
-            .call(py, &called("pagerank", given)?, &run, &on_event)
-    }
-
-    /// Breadth-first search from the dense id `source` (`everygraph.Graph.bfs`).
-    #[pyo3(signature = (source, direction, max_hops, run, on_event))]
-    fn bfs<'py>(
-        &self,
-        py: Python<'py>,
-        source: u32,
-        direction: &str,
-        max_hops: Option<u32>,
-        run: Run,
-        on_event: Bound<'py, PyAny>,
-    ) -> Called<'py> {
-        let direction = match direction {
-            "in" => "in",
-            "both" => "both",
-            _ => "out",
-        };
-        let given = [
-            ("source", Value::Node(source)),
-            ("max_hops", max_hops.map_or(Value::Unset, Value::Count)),
-            ("direction", Value::Choice(direction)),
-        ];
-        self.0.call(py, &called("bfs", given)?, &run, &on_event)
-    }
-
-    /// Weakly or strongly connected components (`everygraph.Graph.components`).
-    fn components<'py>(
-        &self,
-        py: Python<'py>,
-        strong: bool,
-        run: Run,
-        on_event: Bound<'py, PyAny>,
-    ) -> Called<'py> {
-        let call = called("components", [("strong", Value::Bool(strong))])?;
-        self.0.call(py, &call, &run, &on_event)
-    }
-
-    /// Core numbers (`everygraph.Graph.kcore`).
-    fn kcore<'py>(&self, py: Python<'py>, run: Run, on_event: Bound<'py, PyAny>) -> Called<'py> {
-        self.0.call(py, &called("kcore", [])?, &run, &on_event)
-    }
-
-    /// Degrees (`everygraph.Graph.degrees`), of every node or of the dense ids `nodes`,
-    /// in that order; `None` among them gives a row of nulls.
-    fn degrees<'py>(
-        &self,
-        py: Python<'py>,
-        nodes: Option<Vec<Option<u32>>>,
-        run: Run,
-        on_event: Bound<'py, PyAny>,
-    ) -> Called<'py> {
-        let (table, info) = self.0.call(py, &called("degrees", [])?, &run, &on_event)?;
-        match (table, nodes) {
+        let call = operations::call(name, params)?;
+        let (table, info) = self.0.call(py, &call, &run, &on_event)?;
+        match (table, rows) {
             (Some(table), Some(ids)) => {
                 let rows: Vec<u32> = ids.into_iter().map(|id| id.unwrap_or(NULL)).collect();
                 Ok((Some(table.take(&rows)?), info))
@@ -649,10 +588,10 @@ impl Graph {
             (table, _) => Ok((table, info)),
         }
     }
-}
 
-/// The call of the operation `name` with `given`: a value the package checked.
-fn called<'n>(name: &str, given: impl IntoIterator<Item = (&'n str, Value)>) -> PyResult<Call> {
-    everygraph_engine::call(name, given)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    /// Whether the graph has a pair joined by more than one edge.
+    #[getter]
+    fn repeats(&self) -> bool {
+        self.0.file.index().has_events()
+    }
 }

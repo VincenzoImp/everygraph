@@ -24,7 +24,7 @@ use everygraph_kernels::pagerank::PageRank;
 use serde_json::{Value, json};
 
 use crate::args::{self, Common};
-use crate::facts::{fact_json, facts_text, run_json, summary_json};
+use crate::facts::{fact_json, facts_text, summary_json};
 use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
@@ -224,6 +224,11 @@ pub(crate) fn main(args: Args) -> u8 {
     execute(call, &on, node.as_deref()).unwrap_or_else(|failure| failure.report(on.common.json))
 }
 
+/// The detail of the line of a phase that made `output`.
+fn phase_detail(output: &Table) -> String {
+    run::phase_detail(output.facts(), Style::stderr().dot())
+}
+
 fn unsupported(what: String, why: &str) -> Failure {
     Failure::new("Unsupported", what, failure::USAGE)
         .why(vec![why.to_owned()])
@@ -282,7 +287,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
     let output = match cached {
         Some(output) => {
             lines.seconds(name);
-            lines.kept(name, &facts_text(&output, false, Style::stderr()));
+            lines.kept(name, &phase_detail(&output));
             output
         }
         None => {
@@ -297,7 +302,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
                 ..RunFacts::default()
             };
             output.run.measured(&accountant.report());
-            lines.done_if_long(name, &facts_text(&output, false, Style::stderr()));
+            lines.done_if_long(name, &phase_detail(&output));
             output
         }
     };
@@ -351,7 +356,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
         println!("{}", done.document(on, &nodes, &memory, &corrupt)?);
     } else if common.out.is_none() {
         if stdout.terminal {
-            let facts = facts_text(&output, true, stdout);
+            let facts = facts_text(&output, stdout);
             let mut text = if facts.is_empty() {
                 String::new()
             } else {
@@ -593,7 +598,7 @@ impl Done<'_> {
         for (fact, value) in self.output.facts() {
             meta[fact.name] = fact_json(value);
         }
-        meta["run"] = run_json(&self.output.run);
+        meta["run"] = run::run_json(&self.output.run);
         Ok(json!({
             "schema": 1,
             "result": self.op.name(),

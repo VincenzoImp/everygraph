@@ -31,16 +31,12 @@ session, replace what is no longer true.
 
 ## In flight
 
-Development runs F0 to F3 with one agent per issue on separate parts of the code, and
-`sccache` as the shared compiler cache:
+Few agents, on the critical path to F1's exit (CLAUDE.md § 6, "Right the first time"):
 
-- #167 `m2-19-allocator-policy`, PR #546: reviews done, on CI (owns core memory, the page
-  backend, the CLI's scope, the Python root);
-- #420 `f1-03-node-array`, PR #551: in review (owns `NodeArray`, the 2^27 lift, the
-  Windows memory probe); it rebases on #546 (both change `Pages`);
-- #427 `f1-10-defects`, PR #555: review fixes in, on CI;
-- #553 `f2-22-sssp-relax-locality` (owns `sssp.rs` and `Buckets`);
-- #453 `f3-01-leiden-registry` (owns Leiden's entry and its memory declaration).
+- #431 `f1-14-python-from-registry`, PR #568: reviewed, on CI after a merge of `main`;
+- #565 `f1-19-ingest-untracked-memory`, PR #570: review fixes in progress;
+- #421 `f1-04-source-seal`: in development (owns the `Source` trait and the read modes);
+- the sweep's PR #571 (CI health, nested crates in CI).
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -109,4 +105,10 @@ agent reads it.
   rounds (f1-14: 3 must-fixes) than at high (f3-01: 1; f1-03 and f2-22: 0). Keep Opus high
   for `risk:medium` and `risk:high` implementation, as CLAUDE.md § 6 says.
 
+- From the sweep of 2026-12-01 (PR #571): a review starts only when the PR's CI is green;
+  an author merges `main` once, after the last review, not after every merge; owners of
+  a shared type (`Pages`, the planner tests) are sequenced. A new check starts in warn
+  mode or is announced to the open PRs first (#554's rules turned two open PRs red). Plan
+  commits to `main` pass the local pre-commit hook (`.git/hooks/pre-commit`: publish
+  dry-run, `check_adrs.py`, `check_drift.py`); an unknown label reached `main` once.
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

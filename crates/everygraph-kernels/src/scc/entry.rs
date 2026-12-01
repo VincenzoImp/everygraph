@@ -10,8 +10,8 @@ use crate::components::entry::{FACTS, numbered};
 use crate::components::number;
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Args, Bytes, Category, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes, Needs,
-    Output, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
+    Args, Bytes, Category, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes, Literal,
+    Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Unsupported, Use, Work,
 };
 
 /// Strongly connected components, numbered by decreasing size. Experimental: the pairs
@@ -20,7 +20,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     "components",
     Category::Structure,
     "the strongly connected component of each node of a directed graph, numbered from 0 \
-     by decreasing size",
+     by decreasing size; of two of equal size, the one with the earlier node first",
     Returns::Fixed(
         Schema::nodes(&[ColumnSpec::new(
             "component",
@@ -38,10 +38,12 @@ pub(crate) static ENTRY: Entry = Entry::new(
     if directed {
         Ok(Needs::OUT.with(Rep::InLists, Use::Needs))
     } else {
-        Err(
-            "an undirected graph has no direction to use: its strong components are its \
-             components",
-        )
+        Err(Unsupported {
+            reason: "there is no direction to use: an undirected graph's strong components are \
+                     its components",
+            instead: &[("strong", Literal::Bool(false))],
+            gives: "the components",
+        })
     }
 });
 

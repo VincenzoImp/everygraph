@@ -25,6 +25,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - [ ] `cargo machete` runs in the pull-request CI and fails on an unused dependency (a CI run on a branch that adds one, linked)
 - [ ] The unused-public-item check reports nothing, or each item has a named caller
 - [ ] No `TODO(#416)` left
+- [ ] The counting allocator shows no heap outside the ledger that grows with threads on a direct-read scan and a direct-write ingest, at 1 and 16 threads (the direct-I/O buffers are 1 MiB per thread for reads and 1 MiB per write; second review of PR #546); a budget too small for them is refused before the run with the smallest budget.
 - [ ] The simplification table, with an issue for each change not made here
 - [ ] `docs/reports/F0.md` merged
 

@@ -73,10 +73,11 @@ use everygraph_core::{AccessHint, Rounding, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
-use everygraph_kernels::operation::{Call, Needs, Rep, Shape, Stability, Times};
+use everygraph_kernels::operation::{Call, Needs, Rep, Shape, Stability, Times, Unsupported};
 
 use cost::Supplies;
 pub use cost::{advice, default_budget};
+pub(crate) use document::count;
 pub use document::typed;
 
 use crate::hints::Hints;
@@ -434,6 +435,15 @@ const NO_BUILT_WEIGHTS: &str = "on a directed graph it counts the edges of each 
      the in-adjacency, which this file does not hold; in-lists built from the out-lists \
      have no events";
 
+/// A reason of the planner's own, which no change of the call's parameters lifts.
+const fn only(reason: &'static str) -> Unsupported {
+    Unsupported {
+        reason,
+        instead: &[],
+        gives: "",
+    }
+}
+
 /// Decides how `call` runs on `graph` (module documentation). When the plan does not fit
 /// on the threads it would choose, it takes fewer: each holds a reader, and the thread
 /// count never changes a result (DESIGN D14). A refusal names the smallest budget over
@@ -489,33 +499,33 @@ pub fn plan(
         }
     }
     let builds_in = plan.supplies.inn == Some(Supply::Build);
-    let refusal = if let Some(reason) = run::unsupported(call, graph.directed) {
-        Some(reason)
+    let refusal = if let Some(refused) = run::unsupported(call, graph.directed) {
+        Some(refused)
     } else if !cost::one_segment(graph, &plan.needs) {
-        Some(SEGMENTED)
+        Some(only(SEGMENTED))
     } else if !plan.bounded() && call.entry().sheet.stability == Stability::Stable {
-        Some(NO_BOUND)
+        Some(only(NO_BOUND))
     } else if plan.needs.reads(Rep::Property) {
-        Some(NO_PROPERTY)
+        Some(only(NO_PROPERTY))
     } else if plan.tier == Tier::Raw && !cost::raw_fits(graph) {
-        Some(NO_RAW_COPY)
+        Some(only(NO_RAW_COPY))
     } else if plan.tier == Tier::Raw && plan.reads_in() {
-        Some(NO_RAW_IN)
+        Some(only(NO_RAW_IN))
     } else if plan.tier == Tier::Raw && plan.regime == Regime::Streamed {
-        Some(RAW_STREAMED)
+        Some(only(RAW_STREAMED))
     } else if plan.regime == Regime::Streamed && !plan.streams() {
-        Some(NO_STREAM_IN)
+        Some(only(NO_STREAM_IN))
     } else if !call.entry().sheet.regimes.contains(&plan.regime) {
-        Some(NO_REGIME)
+        Some(only(NO_REGIME))
     } else if builds_in && !represent::transposable(graph) {
-        Some(NO_TRANSPOSE)
+        Some(only(NO_TRANSPOSE))
     } else if builds_in && plan.needs.reads(Rep::Events) && graph.repeats {
-        Some(NO_BUILT_WEIGHTS)
+        Some(only(NO_BUILT_WEIGHTS))
     } else {
         None
     };
-    if let Some(reason) = refusal {
-        plan.refusal = Some(document::unsupported(call, reason));
+    if let Some(refused) = refusal {
+        plan.refusal = Some(document::unsupported(call, refused));
     } else if plan.peak > budget {
         plan.refusal = Some(document::refusal(&plan, first));
     }

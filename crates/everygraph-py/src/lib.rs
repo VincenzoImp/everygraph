@@ -2,8 +2,9 @@
 
 //! The native module of the Python package, `everygraph._native` (`PyO3`, abi3; DESIGN
 //! D19). What lives here: graphs opened or built for Python (modules `graph`, `read`),
-//! the whole-graph algorithms planned and run on them with the interpreter released
-//! (`kernels`, through `everygraph_engine::planner` and `run::execute`), and results
+//! the operations of the registry as the package reads them (`operations`), each planned
+//! and run on them with the interpreter released through one generic call (`kernels`,
+//! through `everygraph_engine::planner` and `run::execute`), and results
 //! handed over as Arrow C streams without copying their numeric columns (module
 //! `table`).
 //!
@@ -17,6 +18,7 @@
 mod error;
 mod graph;
 mod kernels;
+mod operations;
 mod read;
 mod run;
 mod source;
@@ -32,6 +34,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<graph::Graph>()?;
     m.add_class::<table::Table>()?;
     m.add_function(wrap_pyfunction!(graph::open, m)?)?;
+    m.add_function(wrap_pyfunction!(operations::operations, m)?)?;
     m.add_function(wrap_pyfunction!(graph::process_budget, m)?)?;
     m.add_function(wrap_pyfunction!(read::read, m)?)?;
     m.add_function(wrap_pyfunction!(read::inspect, m)?)?;

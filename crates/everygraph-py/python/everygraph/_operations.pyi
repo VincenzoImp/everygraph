@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Written by tools/python_stubs.py from the registry: do not edit.
+"""The operations of the registry as `Graph` methods (`_operations.py`)."""
+
+from typing import Any, Literal
+
+from ._graph import Node, Nodes, ProgressArg, Size
+from ._plan import Plan
+from ._table import Table
+
+Op = dict[str, Any]
+LISTING: dict[str, Op]
+
+def is_weight(param: dict[str, Any]) -> bool: ...
+
+class Operations:
+    def pagerank(self, *, damping: float = 0.85, max_iter: int = 100, personalize: Nodes | None = None, precision: Literal["full", "low"] = "full", tol: float = 1e-06, weight: bool | str = True, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The PageRank of each node, the scores summing to 1.
+
+        Columns: `node`, `pagerank`.
+            pagerank: the PageRank of the node
+
+        `meta` has:
+            iterations: the iterations run
+            converged: whether the change fell below tol
+
+        Parameters:
+            damping: the probability of following an edge; between 0 and 1
+            max_iter: iterations at most
+            personalize: restart at these nodes only; such a result is not kept in the file
+            precision: 64-bit or 32-bit state
+            tol: stop when the sum of absolute changes is below it, not scaled by the number of nodes (unlike NetworkX); at least 0
+            weight: True: a pair counts its edges; False: each pair counts 1 (§ 2.4)
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
+
+    def communities(self, *, method: Literal["leiden"] = "leiden", resolution: float = 1.0, objective: Literal["modularity", "cpm"] = "modularity", iterations: int = 1, weight: bool | str = True, deterministic: bool = True, seed: int = 0, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The community of each node, by Leiden.
+
+        Columns: `node`, `community`.
+            community: the number of the node's community, from 0 in the order of each community's smallest node
+
+        `meta` has:
+            communities: the number of communities
+            modularity: the modularity of the communities: at the resolution for modularity, at 1 for the Constant Potts Model
+            iterations: the iterations run
+            levels: the levels of the last iteration, from the nodes to the communities
+            sweeps: the sweeps of local moving over the graph's lists, in every iteration
+            weight_unit: each weight was rounded to a multiple of this; absent when every pair weighs 1
+
+        Parameters:
+            method: how the communities are found
+            resolution: larger gives more, smaller communities; between 0 and 8191
+            objective: what is maximized: modularity, or the Constant Potts Model
+            iterations: iterations of Leiden; at least 1
+            weight: True: a pair counts its edges; False: each pair counts 1 (§ 2.4)
+            deterministic: the same communities at any thread count; false is faster and changes from run to run
+            seed: seeds the visiting order, the sub-rounds and the ties; at least 0
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
+
+    def bfs(self, source: Node, *, max_hops: int | None = None, direction: Literal["out", "in", "both"] = "out", memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """Hops from a node to every node.
+
+        Columns: `node`, `distance`, `parent`.
+            distance: hops from the source; null where unreachable
+            parent: the earliest node in graph order one hop closer to the source; null at the source and where unreachable
+
+        `meta` has:
+            reached: the nodes reached
+            hops: the largest distance reached
+
+        Parameters:
+            source: the node to search from
+            max_hops: stop at this distance
+            direction: the edges followed on a directed graph
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
+
+    def components(self, *, strong: bool = False, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The connected component of each node, numbered from 0 by decreasing size; of two of equal size, the one with the earlier node first.
+
+        Columns: `node`, `component`.
+            component: the number of the node's component, from 0 by decreasing size
+
+        `meta` has:
+            components: the number of components
+            largest: the nodes of the largest component
+
+        Parameters:
+            strong: the strongly connected component of each node of a directed graph, numbered from 0 by decreasing size; of two of equal size, the one with the earlier node first
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
+
+    def kcore(self, *, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The core number of each node, direction ignored.
+
+        Columns: `node`, `core`.
+            core: the core number of the node
+
+        `meta` has:
+            largest_core: the largest core number
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
+
+    def degrees(self, *, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The edges at each node, a kept loop counted twice; on a directed graph, the edges out of it, and when the file holds the in-lists also into it and its neighbours either way.
+
+        Columns: `node`, `degree`.
+        On a directed graph: `node`, `in_degree`, `out_degree`, `degree`.
+            degree: the neighbours of the node, in either direction
+            in_degree: the edges into the node
+            out_degree: the edges out of the node
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
