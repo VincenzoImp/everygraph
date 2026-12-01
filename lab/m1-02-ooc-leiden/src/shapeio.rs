@@ -1,6 +1,6 @@
 //! m1-05 (#19, hierarchy shaping): two streaming passes over a level-0 store that the shaping
-//! driver (`lab/m1-05-hierarchy-shaping/shape.py`) needs. Both read the store mapped, block by
-//! block, and keep only O(n) arrays in memory.
+//! driver (`79446ebc88b2:lab/m1-05-hierarchy-shaping/shape.py`) needs. Both read the
+//! store mapped, block by block, and keep only O(n) arrays in memory.
 //!
 //!   m102 cutgraph --store S --out DIR [--labels L.u32] [--selfloop] [--drop F --seed X [--drop-keep]]
 //!                 [--out-stats P] [--out-deg D.u32] --threads T

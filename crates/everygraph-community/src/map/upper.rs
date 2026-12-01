@@ -136,7 +136,7 @@ pub(super) fn groups<S: Source>(
 /// whole graph, its levels coarsened while they shrink the graph by 1% or more, up to
 /// 60 levels. The usual rule of [`leiden`](crate::leiden) stops early at a low
 /// resolution on road networks: roadnet-ca at `2^-7` gave 122 groups to cover 90% of
-/// the nodes against 16 (#19, `lab/m1-05-hierarchy-shaping/shape.py`, `upward`).
+/// the nodes against 16 (#19, `79446ebc88b2:lab/m1-05-hierarchy-shaping/shape.py`, `upward`).
 ///
 /// # Errors
 ///
