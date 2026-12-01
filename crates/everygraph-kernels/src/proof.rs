@@ -3,9 +3,9 @@
 //! The framework's proof kernel for connected components, written once against [`Plan`]
 //! and run unchanged over every [`Source`] (ADR 0012, #44).
 //!
-//! It is the lab's kernel (`lab/b1-core/crates/glab-core/src/kernels.rs`) with the same
-//! algorithm, constants and work partition, and nothing more: Afforest, which samples
-//! first neighbours only. The production kernel is [`crate::components`]; this one stays
+//! It is the lab's kernel (`79446ebc88b2:lab/b1-core/crates/glab-core/src/kernels.rs`)
+//! with the same algorithm, constants and work partition, and nothing more: Afforest,
+//! which samples first neighbours only. The production kernel is [`crate::components`]; this one stays
 //! as the first-neighbour baseline of its A/B (#48).
 
 use std::sync::atomic::Ordering::Relaxed;

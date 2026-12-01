@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::template::Scope;
 use super::units::{parse_duration, parse_size};
@@ -38,6 +38,8 @@ pub const BUILTIN_METRICS: &[(&str, &str)] = &[
     ("wall_seconds", "s"),
     ("user_seconds", "s"),
     ("system_seconds", "s"),
+    ("cpu_seconds", "s"),
+    ("gib_seconds", "GiB·s"),
     ("memory_peak_bytes", "B"),
     ("anon_peak_bytes", "B"),
     ("file_peak_bytes", "B"),
@@ -106,7 +108,7 @@ pub enum Stream {
 }
 
 /// How an array value read through a JSON pointer becomes one number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reduce {
     /// The smallest element.
@@ -119,6 +121,20 @@ pub enum Reduce {
     Median,
     /// The sum.
     Sum,
+}
+
+impl Reduce {
+    /// The name in a spec.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Mean => "mean",
+            Self::Median => "median",
+            Self::Sum => "sum",
+        }
+    }
 }
 
 /// The whole spec file as written.
@@ -649,6 +665,18 @@ impl Spec {
     }
 }
 
+/// Whether a metric is the fastest of several iterations: `reduce = "min"`, or a value
+/// the command calls best or min.
+fn is_best_of(m: &MetricDef) -> bool {
+    let source = m.json.as_deref().or(m.regex.as_deref()).unwrap_or("");
+    let leaf = source.rsplit('/').next().unwrap_or("");
+    m.reduce == Some(Reduce::Min) || source.contains("best") || says_best_of(leaf)
+}
+
+fn says_best_of(name: &str) -> bool {
+    name.split(['_', '-']).any(|w| w == "min" || w == "best")
+}
+
 fn check_name(what: &str, name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name
@@ -913,6 +941,12 @@ fn expand_benchmark(
                 }
             }
             _ => return Err(format!("metric {}: give either json or regex", m.name)),
+        }
+        if is_best_of(m) && !says_best_of(&m.name) {
+            return Err(format!(
+                "metric {} is a best-of statistic: say so in its name ({}_min)",
+                m.name, m.name
+            ));
         }
     }
     let is_metric =
@@ -1240,7 +1274,7 @@ matrix = { algo = ["pr32", "tc"], iters = [20] }
 exclude = [{ algo = "tc", threads = 1 }]
 command = ["glab", "--algo", "{algo}", "--iters", "{iters}", "--threads", "{threads}"]
 conditions = { precision = "f32", graph = "orkut" }
-metric = [{ name = "seconds", json = "/seconds_best", unit = "s" }]
+metric = [{ name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" }]
 reference = [
   { match = { algo = "pr32", threads = 32 }, metric = "seconds", value = 0.38, source = "FINDINGS" },
 ]
@@ -1309,6 +1343,18 @@ command = ["x"]
             (
                 "command = [\"x\"]\nmetric = [{ name = \"wall_seconds\", json = \"/x\" }]",
                 "measured by the harness",
+            ),
+            (
+                "command = [\"x\"]\nmetric = [{ name = \"s\", json = \"/s_all\", reduce = \"min\" }]",
+                "best-of statistic",
+            ),
+            (
+                "command = [\"x\"]\nmetric = [{ name = \"s\", json = \"/seconds_best\" }]",
+                "best-of statistic",
+            ),
+            (
+                "command = [\"x\"]\nmetric = [{ name = \"s\", regex = \"best ([0-9.]+)\" }]",
+                "best-of statistic",
             ),
             (
                 "command = [\"x\"]\nprimary = \"speed\"",

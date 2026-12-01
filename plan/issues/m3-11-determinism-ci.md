@@ -7,7 +7,7 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 
 **Context**
 - **Built** (first pull request, Part of #54): `crates/everygraph-determinism`. The build, every kernel of `everygraph run`, weighted PageRank, eigenvector, SSSP and Leiden at 1, 2, 3, 8 and 32 threads, two chunkings, four sources and repeated runs (sampled on every pull request, all nightly in `.github/workflows/determinism.yml`); weighted planted graphs (R15a); order probes of `par::map_ranges` and the edge-map reduction (R15b); Miri over `par` nightly. The rule list R1–R15 is in `docs/research/sota-numerics.md` § 4.
-- Gaps (audit row of #54): the grid's "streamed" is the raw `Stream`, not the product source; strong components are not in the grid (`crates/everygraph-determinism/src/lib.rs`, only `strong: false`).
+- Gap (audit row of #54): strong components are not in the grid (`crates/everygraph-determinism/src/lib.rs`, only `strong: false`). The grid's "streamed" is the product's compressed stream since {{#f0-01-sources}}.
 - The runner probe found one hash per case on five machines (this host, ubuntu x86-64 AMD and Intel, arm64 Linux, macOS arm64 with 16 KiB pages, Windows) for PageRank and WCC on web-google and roadNet-CA (`docs/research/review-2026-12/r11-architecture/experiments/runner-probe.md`). That is two kernels on two small graphs.
 
 **Design.** The grid is driven by the registry ({{#f1-01-engine-registry}}): every operation whose capability sheet says "deterministic" enters it with no per-operation code. Platforms run on free GitHub-hosted runners (Linux x86-64 and arm64, macOS arm64, Windows) and wasm32 in Node.

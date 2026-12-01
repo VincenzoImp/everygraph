@@ -7,10 +7,10 @@
 //! Each runs on the CI corpus under every configuration that must not change a result —
 //! 1, 3 and 8 threads,
 //! chunks of 64 and 65,536 entries, and five sources: raw arrays, the compressed format
-//! in the heap, the compressed format memory-mapped from a file, raw targets streamed
-//! from a file, and the compressed format streamed from a file in the smallest window
-//! (4 KiB), every second scan in reverse order. Results must be identical bit for bit
-//! across all 30, and match the in-process references and the invariants.
+//! in the heap, memory-mapped from a file, streamed from a file in the smallest window
+//! (4 KiB) with every second scan in reverse order, and read through a block cache.
+//! Results must be identical bit for bit across all 30, and match the in-process
+//! references and the invariants.
 //!
 //! The adjacency is stored as the engine stores it: a kept loop is the entry `v` in the
 //! list of `v`, with the loop's weight, and a cost of 0, which must never shorten a
@@ -44,9 +44,7 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
 use everygraph_io::{FileSource, MmapSource, PoolSettings, ReadPool};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
-use everygraph_kernels::edge_map::{
-    Compressed, CompressedStream, Csr, Plan, Settings, Source, Stream, View,
-};
+use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source, View};
 use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::pagerank::{self, Eigenvector, Graph, PageRank};
 use everygraph_kernels::scc::scc;
@@ -119,15 +117,12 @@ struct Stored {
     map: MmapSource,
     /// The data part, read by positional reads.
     file: FileSource,
-    stream: FileSource,
-    files: [PathBuf; 2],
+    path: PathBuf,
 }
 
 impl Drop for Stored {
     fn drop(&mut self) {
-        for f in &self.files {
-            let _ = std::fs::remove_file(f);
-        }
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -136,22 +131,16 @@ fn store(lists: Lists) -> Stored {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kernels-oracle");
     std::fs::create_dir_all(&dir).unwrap();
     let k = NEXT.fetch_add(1, Ordering::Relaxed);
-    let files = [
-        dir.join(format!("{}-{k}.data", std::process::id())),
-        dir.join(format!("{}-{k}.targets", std::process::id())),
-    ];
+    let path = dir.join(format!("{}-{k}.data", std::process::id()));
     let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-    std::fs::write(&files[0], &encoded.data).unwrap();
-    let bytes: Vec<u8> = lists.targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-    std::fs::write(&files[1], bytes).unwrap();
+    std::fs::write(&path, &encoded.data).unwrap();
     Stored {
         lists,
         index: AdjacencyIndex::parse(&encoded.index).unwrap(),
         data: encoded.data,
-        map: MmapSource::open(&files[0]).unwrap(),
-        file: FileSource::open(&files[0]).unwrap(),
-        stream: FileSource::open(&files[1]).unwrap(),
-        files,
+        map: MmapSource::open(&path).unwrap(),
+        file: FileSource::open(&path).unwrap(),
+        path,
     }
 }
 
@@ -355,7 +344,6 @@ impl KernelUnderTest for Kernels {
             (Storage::Raw, Regime::InMemory),
             (Storage::Compressed, Regime::InMemory),
             (Storage::Compressed, Regime::Mmap),
-            (Storage::Raw, Regime::Stream),
             (Storage::Compressed, Regime::Stream),
             (Storage::Compressed, Regime::Cached),
         ];
@@ -394,14 +382,16 @@ impl KernelUnderTest for Kernels {
             (Storage::Compressed, Regime::Cached) => cached(&so, |o| {
                 cached(&si, |i| run_kernel(o, i, stored, p, k, config))
             }),
-            (Storage::Compressed, _) => run_kernel(&heap(&so)?, &heap(&si)?, stored, p, k, config),
-            (Storage::Raw, _) => run_kernel(&stream(&so)?, &stream(&si)?, stored, p, k, config),
+            (Storage::Compressed, Regime::InMemory) => {
+                run_kernel(&heap(&so)?, &heap(&si)?, stored, p, k, config)
+            }
+            _ => Err(format!("no source for {config:?}")),
         }
     }
 }
 
-fn csr(s: &Stored) -> Result<Csr<'_>, String> {
-    Csr::new(&s.lists.offsets, &s.lists.targets).map_err(|e| e.to_string())
+fn csr(s: &Stored) -> Result<Raw<'_>, String> {
+    Raw::new(&s.lists.offsets, &s.lists.targets).map_err(|e| e.to_string())
 }
 
 fn mapped(s: &Stored) -> Result<Compressed<'_>, String> {
@@ -414,15 +404,15 @@ fn heap(s: &Stored) -> Result<Compressed<'_>, String> {
         .map_err(|e| e.to_string())
 }
 
-fn streamed(s: &Stored) -> Result<CompressedStream<'_>, String> {
-    CompressedStream::new(&s.index, &s.file, 0).map_err(|e| e.to_string())
+fn streamed(s: &Stored) -> Result<Compressed<'_>, String> {
+    Compressed::streamed(&s.index, &s.file, 0).map_err(|e| e.to_string())
 }
 
 /// Calls `f` with the lists of `s` read through a block cache of a quarter of the data
 /// part, read ahead by two threads.
 fn cached<R>(
     s: &Stored,
-    f: impl FnOnce(&CompressedStream<'_>) -> Result<R, String>,
+    f: impl FnOnce(&Compressed<'_>) -> Result<R, String>,
 ) -> Result<R, String> {
     let memory = Memory::unlimited();
     let pool = PoolSettings {
@@ -433,13 +423,9 @@ fn cached<R>(
         let bytes = (s.data.len() as u64 / 4).max(1);
         let cache = BlockCache::with_read_ahead(ahead, &memory, CacheSettings::new(bytes, 8))
             .map_err(|e| e.to_string())?;
-        f(&CompressedStream::new(&s.index, &cache, 0).map_err(|e| e.to_string())?)
+        f(&Compressed::streamed(&s.index, &cache, 0).map_err(|e| e.to_string())?)
     })
     .map_err(|e| e.to_string())?
-}
-
-fn stream(s: &Stored) -> Result<Stream<'_>, String> {
-    Stream::new(&s.lists.offsets, &s.stream).map_err(|e| e.to_string())
 }
 
 /// One adjacency of a graph padded with what a view then removes: a padding node
@@ -719,7 +705,7 @@ fn kernels_pass_the_oracle_under_every_configuration() {
         shown.join("\n")
     );
     assert!(report.checked > 3 * graphs.len(), "{report:?}");
-    assert_eq!(report.runs, report.checked * 36);
+    assert_eq!(report.runs, report.checked * 30);
     if python {
         assert!(
             report.python_comparisons > 0 && report.python_missing == 0,

@@ -59,12 +59,13 @@ proptest! {
         prop_assert_eq!(back, e);
     }
 
-    /// No false alarms: the references satisfy every invariant on every graph.
+    /// No false alarms: the references satisfy every invariant and every metamorphic
+    /// relation on every graph.
     #[test]
-    fn references_satisfy_every_invariant(g in arb_graph(50)) {
+    fn references_satisfy_every_invariant_and_relation(g in arb_graph(50)) {
         let p = Projection::new(&g);
         let e = Entry { kernels: kernels_for(&g, &p), graph: g };
-        let report = run(&RustReference, &[Prepared::new(e)], Options { skip_rust_reference: true, max_findings: 0 });
+        let report = run(&RustReference, &[Prepared::new(e)], Options { skip_rust_reference: true, ..Options::default() });
         let shown: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
         prop_assert!(report.findings.is_empty(), "{:#?}", shown);
     }
@@ -102,34 +103,6 @@ proptest! {
             .filter(|k| !matches!(k, Kernel::Sssp { .. } | Kernel::IngestReport))
             .collect();
         prop_assert_eq!(answers(&events, &pairs), answers(&summed, &pairs));
-    }
-
-    /// Metamorphic: relabelling the nodes does not change label-free answers.
-    #[test]
-    fn answers_do_not_depend_on_node_ids(mut spec in arb_spec(50)) {
-        spec.decorations.shuffle_ids = false;
-        let a = generate(&spec);
-        spec.decorations.shuffle_ids = true;
-        let b = generate(&spec);
-        prop_assume!(a.n == b.n && a.rows() == b.rows());
-        let (pa, pb) = (Projection::new(&a), Projection::new(&b));
-        // Shuffling consumes random draws only after the structure is built, so `b` is `a`
-        // relabelled; the label-free summaries must agree.
-        let summary = |g: &everygraph_oracle::graph::Graph, p: &Projection| {
-            let mut cores = match reference::compute(g, p, &Kernel::CoreNumber) {
-                Some(Output::Ints(v)) => v,
-                _ => Vec::new(),
-            };
-            cores.sort_unstable();
-            let tri = reference::compute(g, p, &Kernel::TriangleTotal);
-            let mut deg = match reference::compute(g, p, &Kernel::Degree) {
-                Some(Output::Ints(v)) => v,
-                _ => Vec::new(),
-            };
-            deg.sort_unstable();
-            (cores, tri, deg, p.m())
-        };
-        prop_assert_eq!(summary(&a, &pa), summary(&b, &pb));
     }
 }
 

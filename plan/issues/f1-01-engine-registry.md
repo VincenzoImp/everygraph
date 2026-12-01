@@ -7,7 +7,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 
 **Context**
 - One operation is named in 8 files; `Operation::` appears 15× in `run.rs`, 16× in `cost.rs`, 11× in `document.rs`, 15× in `cli/src/run.rs` (r11 synthesis § 3.1 fact 2). The wiring tail (100–200 lines per operation) was often never paid: SSSP, eigenvector, multi-source BFS, Leiden, k-hop and views have no CLI or Python form (fact 3; audit `issues.md` § 3 item 1).
-- Memory per operation is restated by hand in `planner/cost.rs` l. 157–300, a source of drift (r11 § 3.2 reading 3).
+- Memory per operation is restated by hand in `planner/cost.rs` l. 89–232, a source of drift (r11 § 3.2 reading 3).
 - One `VERSION` constant covers every result (`run.rs` l. 120–122; fact 9).
 - How production systems wire an operation (r11 § 3.2 table, code read): DataFusion 3 lines (per-crate `functions()` lists collected above), DuckDB 19 (a generated table), GDAL 1 (`Register<…>()`; command-line parsing, help, `--json-usage` and one generic binding derived from arguments declared once). Neo4j GDS requires a memory estimate per algorithm and refuses before the run.
 - After {{#f0-04-engine-crate}}, dispatch and the planner sit in `everygraph-engine`, above kernels and community.

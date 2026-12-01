@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The validation matrix (ADR 0030; REPORT § 8 of docs/research/review-2026-12): its
+# subsets, machine shapes and graphs. `python3 -I tools/matrix.py run SUBSET` runs one
+# subset; `bench/README.md`, "The validation matrix", says what a run does.
+#
+# The calibration and validation subsets are fixed here before their first run. A
+# constant, a rule or a model is fitted on `calibration` only and judged on
+# `validation` (r11 E3: shapes fitted on three graphs failed out of sample). The F1 exit
+# uses `validation`. A graph moves between them only with a reason in the commit.
+#
+# Subset fields:
+#   graphs       registry names (datasets/datasets.toml); the run reads
+#                <data>/<name>/<name>.eg, and with --ingest makes it from the registry's
+#                files with the options under [graphs.<name>]
+#   ops          pagerank (f64, 20 iterations), wcc, kcore, degrees
+#   threads      "default" (the planner's choice) or a thread cap
+#   budgets      measured budgets from each sweep: the smallest that fits, one byte
+#                below it, both sides of every switch of regime, the in-memory need and
+#                twice it, then points between until there are this many
+#   fixed        budgets measured on every graph as well, when the machine has them
+#   forced       also time every regime forced at each measured budget, in the same
+#                rounds as the planner's choice: the regret
+#   rounds       rounds of the chosen and forced plans, in alternating order (ABBA)
+#   repetitions  runs in each process; the row's time is their median
+#   default      a cell at the planner's default budget, with another process holding
+#                this share of the limit at the start
+#   shapes       machine shapes, below
+#   unavailable  why the subset cannot run yet
+
+schema = 1
+
+[[subset]]
+name = "runner"
+purpose = "Free GitHub-hosted runners, the owner's laptop and CI: tier 1, every family but citation, 10^2 to 6 x 10^6 edges"
+graphs = [
+  "synth-gnm-1000-5000", "synth-rmat-12", "synth-grid-30x30", "synth-path-100",
+  "synth-forest-12", "synth-bipartite-300x200", "com-youtube", "soc-epinions1",
+  "web-google", "roadnet-ca",
+]
+ops = ["pagerank", "wcc"]
+threads = ["default", "1"]
+budgets = 6
+fixed = ["2G"]
+forced = true
+rounds = 3
+repetitions = 3
+default = 0.5
+shapes = ["host"]
+
+[[subset]]
+name = "calibration"
+purpose = "Fit constants and rules: one medium graph per family, 1 to 35 million edges (datasets/README.md)"
+graphs = [
+  "com-livejournal", "web-google", "roadnet-ca", "cit-patents", "rmat-20-a570",
+  "rmat-20-a250", "grid-1024x1024", "forest-20",
+]
+ops = ["pagerank", "wcc", "kcore"]
+threads = ["default", "1"]
+budgets = 8
+fixed = ["2G", "4G", "8G", "16G"]
+forced = true
+rounds = 3
+repetitions = 3
+default = 0.5
+shapes = ["host", "laptop", "slow-drive"]
+
+[[subset]]
+name = "validation"
+purpose = "Judge what calibration fitted; the F1 exit: every other graph of tiers 2 and 3"
+graphs = [
+  "com-orkut", "twitter-2010", "com-friendster", "sk-2005", "europe-osm",
+  "usa-road-d-usa", "dblp-author-paper", "sx-stackoverflow", "rmat-20-a450",
+  "rmat-20-a700", "path-1m", "kron-25", "forest-26", "ldbc-graph500-22",
+  "ldbc-dota-league",
+]
+ops = ["pagerank", "wcc", "kcore"]
+threads = ["default", "1"]
+budgets = 8
+fixed = ["2G", "4G", "8G", "16G"]
+forced = true
+rounds = 3
+repetitions = 3
+default = 0.5
+shapes = ["host", "laptop", "slow-drive"]
+
+[[subset]]
+name = "scale"
+purpose = "Above 2^27 nodes: R-MAT at 2^28 nodes with Graph500 skew, WCC and PageRank under a budget"
+graphs = ["rmat-28"]
+ops = ["wcc", "pagerank"]
+threads = ["default"]
+budgets = 4
+fixed = []
+forced = false
+rounds = 1
+repetitions = 1
+shapes = ["host"]
+unavailable = "every operation is refused above 2^27 nodes until #420 lifts the segment limit, and a graph of 2^28 nodes needs a generator streamed into the ingest (x-an-01-generators); rmat-28 is not registered yet"
+
+# Machine shapes. `host` is the machine as it is. The others restrict it: `threads` caps
+# every cell's threads, `cpu_quota` is systemd's CPUQuota (Linux), `read_rate` makes a
+# streamed plan read through the rate limiter, in bytes per second, `memory` caps the
+# budgets measured.
+
+[[shape]]
+name = "host"
+
+[[shape]]
+name = "laptop"
+threads = 4
+cpu_quota = "400%"
+memory = "8G"
+
+[[shape]]
+name = "slow-drive"
+read_rate = 150_000_000
+
+# How the run makes a graph's .eg file from the registry's files, as datasets/README.md
+# ingested them. Graphs absent here are ingested with no option.
+
+[graphs.web-google]
+ingest = ["--directed"]
+
+[graphs.soc-epinions1]
+ingest = ["--directed"]
+
+[graphs.roadnet-ca]
+ingest = ["--duplicates", "collapse"]
+
+[graphs.synth-rmat-12]
+ingest = ["--duplicates", "collapse"]

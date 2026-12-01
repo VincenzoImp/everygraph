@@ -256,7 +256,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     use super::*;
-    use crate::edge_map::{Csr, Settings};
+    use crate::edge_map::{Raw, Settings};
     use everygraph_core::rng::{Purpose, below, draw};
 
     #[test]
@@ -277,7 +277,7 @@ mod tests {
         let large = u32::try_from(GRAIN.get() * 5 / 2).unwrap();
         for n in [4_u32, large] {
             let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
-            let csr = Csr::new(&offsets, &[]).unwrap();
+            let csr = Raw::new(&offsets, &[]).unwrap();
             let memory = Memory::unlimited();
             Plan::with(&csr, &memory, Settings::default(), |plan| {
                 let low = AtomicU32::new(0);
@@ -302,7 +302,7 @@ mod tests {
     fn pops_match_an_ordered_set() {
         let n = 3000_u32;
         let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
-        let csr = Csr::new(&offsets, &[]).unwrap();
+        let csr = Raw::new(&offsets, &[]).unwrap();
         let memory = Memory::unlimited();
         for seed in 0..4 {
             Plan::with(&csr, &memory, Settings::default(), |plan| {
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn a_node_inserted_at_the_base_comes_out_again() {
         let offsets = [0_u64; 5];
-        let csr = Csr::new(&offsets, &[]).unwrap();
+        let csr = Raw::new(&offsets, &[]).unwrap();
         let memory = Memory::unlimited();
         Plan::with(&csr, &memory, Settings::default(), |plan| {
             let keys = [5_u32, 9, 9, 40];

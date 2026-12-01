@@ -29,11 +29,63 @@ For each graph of a corpus and each kernel the graph lists, the harness
    comparator's rules;
 4. **Python references**: it matches each library's answer in `reference.json`;
 5. **invariants** (`invariants.rs`): it satisfies every invariant of its kernel, which
-   needs no reference at all.
+   needs no reference at all. Where a kernel has one, the invariants form a certificate
+   (below);
+6. **relations** (`relations.rs`): after every kernel of a graph has run, each
+   metamorphic relation runs the kernel again on a transformed graph (or from another
+   source), under the first configuration of each source (storage and regime), and
+   checks how the two answers relate.
 
-The four families are independent: an invariant knows nothing of the references, and a
-reference knows nothing of configurations. A finding names the check that fired, the
-graph (reproducible from its name), the kernel and the configuration.
+The five families are independent: an invariant knows nothing of the references, a
+reference knows nothing of configurations, and a relation knows only the kernel's own
+answers. A finding names the check that fired, the graph (reproducible from its name; a
+transformed graph is named `<graph>~<relation>`), the kernel and the configuration.
+
+## Certificates and relations
+
+A check that bounds an answer in one direction accepts wrong answers in the other: the
+review of 2026-12 (r7-trust E3) fed ten wrong outputs to the bounds of the time, and all
+ten passed. So each kernel has a **certificate** (McConnell et al. 2011, "Certifying
+algorithms", as LEDA does it): a witness, derived by the checker from the answer in
+linear time, that proves the answer right. Where no certificate exists, two or more
+**metamorphic relations** stand in. Relations need no reference, so they also check the
+graphs above the Python cap. `tests/invariants.rs` replays the ten wrong outputs of E3;
+each is rejected.
+
+| Kernel | Certificate (`invariants.rs`) | Relations (`relations.rs`) |
+|---|---|---|
+| weak components | a search from each class's smallest node, inside the class, reaches the whole class (a spanning forest); no edge joins two classes; labels are smallest ids | relabel, union, cut, reverse |
+| strong components | searches forward and backward from each class's smallest node, inside the class, reach the whole class; the graph of classes has no cycle; labels are smallest ids | relabel, union, cut, reverse |
+| BFS | the source is at 0; an edge raises the level by at most 1; every other node has a parent one level closer | relabel, union, cut, zero-arc, reroot |
+| SSSP | the source is at 0; d(v) ≤ d(u) + w on every edge; every node with a distance is reached from the source along edges with d(u) + w = d(v), and that tree path has the stated length (this catches zero-weight cycles) | relabel, union, cut, scale, zero-arc, reroot |
+| core numbers | each node has ≥ core(v) neighbours with core ≥ core(v) (not too high); by increasing core, each node can be removed with ≤ core(v) neighbours left (not too low) | relabel, union, cut, reverse |
+| degrees | a degree is a count of the analytic graph's list, recounted by the in-process reference; Σ degree = 2m | relabel, union, cut, reverse |
+| PageRank | the fixed-point residual: one step of S1 moves the answer by at most (1 + α) × its tolerance, so it is within the residual / (1 − α) of the fixed point | relabel, union, scale (weighted), reverse (undirected) |
+| eigenvector centrality | none: non-negative values and a unit norm only | relabel, diagonal, reverse (undirected) |
+| Leiden (`everygraph-community`) | none for optimality; each community connected, the modularity equal to the oracle's formula and to that of the quotient graph (`tests/leiden.rs`) | on the CI corpus: no community spans two parts of a union, isolated nodes change nothing else; on clear planted partitions: relabel and union keep the partition |
+| triangles | in `m3-08-triangles` | |
+
+The relations (R numbers are those of `docs/research/sota-testing.md`, challenge 2):
+
+| Relation | Graph G′ | Expected |
+|---|---|---|
+| relabel (R1) | the ids permuted by a fixed pseudo-random π | `out'(π v) = out(v)`; partitions equal as partitions |
+| union (R2) | `G ⊔ π(G)`, the copy on ids `n..2n` | `G`'s answer on both parts; BFS and SSSP do not reach the copy; PageRank `x / 2` on each part (personalized: `x`, and 0 on the copy); totals doubled |
+| cut (R3) | only rows inside the half of the ids that holds the source | inside the half: counts not larger, distances not smaller, classes inside `G`'s classes; outside: 0, unreachable, alone |
+| reverse (R5) | every row reversed | equal (in- and out-degree swapped); directed graphs: only kernels of the undirected projection and strong components |
+| scale (R7) | every weight × 2^5 | distances × 2^5; weighted PageRank and modularity equal |
+| zero-arc (R11) | an arc of weight 0 from the source to a node that is not its neighbour | that node at 1 hop (BFS) or at 0 (SSSP); no distance grows |
+| reroot (R11) | the same graph, from the farthest node `t` | `d_s(x) ≤ d_s(t) + d_t(x)` and back; undirected: `d_t(s) = d_s(t)` |
+| diagonal | a kept loop of weight 1 at every node | eigenvector centrality equal: `A + cI` has the eigenvectors of `A` |
+
+Integers, labels and counts are compared exactly, reals with the kernel's tolerance: a
+relation is not a claim of bit identity.
+
+**Zero weights.** The semantics allow a weight of 0 (`docs/spec/graph-semantics.md`
+§ 4.4): free on a path, nothing for PageRank, a node whose out-weights are all 0 is
+dangling. The last ten graphs of each tier have zero weights: cycles of weight 0, pairs
+whose summed weight is 0, and directed paths and stars whose sinks' PageRank mass
+follows the teleport vector, uniform or personalized.
 
 The in-process references are textbook sequential code, so property-based tests can
 compare against something without leaving Rust. They are checked against the three
@@ -63,7 +115,7 @@ Or step by step:
 
 ```sh
 cargo build -p everygraph-oracle --release
-target/release/everygraph-oracle corpus --tier ci --out /tmp/oracle/ci   # 289 graphs
+target/release/everygraph-oracle corpus --tier ci --out /tmp/oracle/ci   # 311 graphs
 cd oracle && uv sync --locked
 uv run oracle-ref run /tmp/oracle/ci                                     # reference.json per graph
 cd ..
@@ -85,16 +137,17 @@ target/release/everygraph-oracle golden --dir oracle/golden --data-root ROOT   #
 
   After `uv sync` it downloads only the LDBC test graphs (10 kB). The seeded-bug tests
   (`tests/seeded_bugs.rs`) run here, in release, on the CI corpus with the Python
-  references. The oracle's other Rust tests (unit tests, 6 properties at 96 cases each,
+  references. The oracle's other Rust tests (unit tests, 5 properties at 96 cases each,
   the karate golden file) run in the `test` job with the rest of the workspace; run
   locally, `run-ci.sh` runs them too.
 - **Nightly**, `run-nightly.sh` (not scheduled yet; run by hand or by the benchmark
   machine):
-  - the nightly corpus: 1,576 graphs, up to 100,000 rows, hubs with 2^16 neighbours, and
+  - the nightly corpus: 1,598 graphs, up to 100,000 rows, hubs with 2^16 neighbours, and
     sparse ids up to n = 2^24. It gets the same checks as CI;
   - 2,000 cases per property;
   - all 17 tier-1 edge-list datasets of the registry and the three extra SNAP graphs,
-    fetched and verified, with all 21 golden files checked;
+    fetched and verified, with all 21 golden files checked, and the relations
+    (`golden --relations`) on the two above the Python cap, com-youtube and roadnet-ca;
   - LDBC Graphalytics graph500-22 and dota-league against their reference outputs.
 
 Measured times and peaks are in the pull request that introduced the oracle (#6).
@@ -355,10 +408,25 @@ protocol.
 
 ## Seeded bugs
 
-`toy.rs` is a chunked, threaded kernel with five switchable bugs. `everygraph-oracle
-seeded-bugs` prints which checks catch each one, and `tests/seeded_bugs.rs` asserts it.
+`toy.rs` is a chunked, threaded kernel with seven switchable bugs. `everygraph-oracle
+seeded-bugs` prints which checks catch each one, and `tests/seeded_bugs.rs` asserts the
+checks of `Bug::required`. On the CI corpus with the Python references (deterministic
+counts of findings are in the command's output; this table lists the checks):
+
+| Seeded bug | Invariants | References | Cross-config | Relations |
+|---|---|---|---|---|
+| off-by-one-last-list-of-chunk | `degree_sum`, `labels_constant_along_edges`, `pagerank_fixed_point`, `quotient_weights_sum_to_m` | Rust, NetworkX, igraph, scipy | yes | relabel, union, cut |
+| drops-kept-self-loop | `degree_sum`, `entries_equal_m`, `self_loop_exactly_where_kept`, `pagerank_fixed_point`, `quotient_weights_sum_to_m` | Rust, NetworkX, igraph, scipy | no | none |
+| unsymmetrized-edge | `adjacency_symmetric`, `degree_sum`, `entries_equal_m`, `labels_constant_along_edges`, the three PageRank checks, `quotient_weights_sum_to_m` | Rust, NetworkX, igraph, scipy | no | reverse, relabel, union, cut |
+| thread-dependent-float-sum | none | none | yes | none |
+| offset-overflow-at-2^8 | `offsets_monotone`, `degree_sum`, `labels_constant_along_edges`, `classes_connected`, `pagerank_fixed_point`, `quotient_weights_sum_to_m` | Rust, NetworkX, igraph, scipy | no | relabel, union, cut |
+| undirected-loop-once-in-pagerank | `pagerank_fixed_point` | Rust, NetworkX, igraph | no | none |
+| merges-across-chunks | `classes_connected` | Rust, NetworkX, igraph, scipy | yes | relabel, union, cut |
+
 The fourth bug is the reason the cross-configuration check exists: its drift is a few
-units in the last place, far inside every reference tolerance.
+units in the last place, far inside every reference tolerance. The last one is the
+reason the components certificate exists: over-merged classes have no edge between them,
+so no bound sees them; only the spanning forest, the references and the relations do.
 
 A lesson from building the toy: a reduction whose blocks follow the *scan's* chunks gives
 a different rounding when the chunk size changes, and with it when the storage block size

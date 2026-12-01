@@ -34,8 +34,9 @@ missing_debug_implementations = "warn"
 unnameable_types = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 # `cargo fuzz` builds with `--cfg fuzzing`; `everygraph-format` exposes its decoders to the
-# fuzz targets under it.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+# fuzz targets under it. `everygraph_canary` plants the bug that the nightly fuzz run
+# must find (`tools/fuzz.sh canary`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(everygraph_canary)"] }
 
 [workspace.lints.clippy]
 # The portability rule. The lists live in the `clippy.toml` of each crate they apply to

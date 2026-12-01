@@ -16,8 +16,8 @@
 #   `hash_levels_low53` must be one value per graph, mode and iteration count), and the
 #   modularity and disconnected count of both. prod's `check_modularity` evaluates the
 #   result again on level 0 and must equal `modularity`.
-# - `sources`: prod det at 16 threads over the compressed format in the heap and mapped,
-#   and raw targets streamed: the hash must equal the raw rows'.
+# - `sources`: prod det at 16 threads over the compressed format in the heap, mapped
+#   and streamed: the hash must equal the raw rows'.
 # - `quality`: the experiments of #57 on prod, det, 16 threads, lj and orkut: 1
 #   iteration with prolongation against 3 iterations; greedy against randomized
 #   refinement at 3 and 10 iterations; split every level against split last; iterations
@@ -103,7 +103,7 @@ command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--threa
 conditions = { graph = "{graph}", code = "everygraph-community", algorithm = "Leiden, {iterations} iteration(s), {mode}", storage = "raw CSR in the heap", precision = "u64 fixed-point weights (integers, exact)", timing = "kernel only: excludes loading and evaluation" }
 record_json = { hash = "/hash_levels" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
   { name = "modularity", json = "/modularity" },
   { name = "check_modularity", json = "/check_modularity" },
   { name = "communities", json = "/communities" },
@@ -119,12 +119,12 @@ description = "prod det, 1 iteration, over the other sources: the hash equals th
 dataset_path = "csr/{graph}"
 threads = [16]
 repetitions = 1
-matrix = { graph = ["lj", "orkut"], source = ["compressed", "mmap", "stream"] }
+matrix = { graph = ["lj", "orkut"], source = ["compressed", "mmap", "streamed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/store-{graph}", "--source", "{source}", "--threads", "{threads}"]
 conditions = { graph = "{graph}", code = "everygraph-community", algorithm = "Leiden, 1 iteration, det", storage = "{source}" }
 record_json = { hash = "/hash_levels" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
   { name = "modularity", json = "/modularity" },
   { name = "hash_levels_low53", json = "/hash_levels_low53" },
 ]
@@ -142,7 +142,7 @@ matrix = { graph = ["lj", "orkut"], variant = ["it1", "it1-prolong", "it3", "it3
 shell = "case {variant} in it1) a='--iterations 1';; it1-prolong) a='--iterations 1 --prolong 1';; it3) a='--iterations 3';; it3-prolong) a='--iterations 3 --prolong 1';; it3-random) a='--iterations 3 --refine random';; it10) a='--iterations 10';; it10-random) a='--iterations 10 --refine random';; it1-split-every) a='--iterations 1 --split every';; it3-split-every) a='--iterations 3 --split every';; converge) a='--iterations converge';; esac; exec {bench} run --graph {dataset} --threads {threads} --check 1 $a"
 conditions = { graph = "{graph}", code = "everygraph-community", algorithm = "Leiden, det, {variant}", storage = "raw CSR in the heap" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
   { name = "modularity", json = "/modularity" },
   { name = "communities", json = "/communities" },
   { name = "disconnected", json = "/disconnected" },
@@ -165,7 +165,7 @@ command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--threa
 conditions = { graph = "friendster", code = "everygraph-community", algorithm = "Leiden, {iterations} iteration(s), {mode}", storage = "raw CSR in the heap (15 GB)", memory = "limit 48 GiB, Leiden's reservations at most 30 GiB" }
 record_json = { hash = "/hash_levels" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
   { name = "modularity", json = "/modularity" },
   { name = "communities", json = "/communities" },
   { name = "hash_levels_low53", json = "/hash_levels_low53" },

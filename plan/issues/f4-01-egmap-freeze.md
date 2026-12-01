@@ -30,6 +30,8 @@ labels: type:spec, area:map, P0, risk:medium, size:M
 
 **Also before the freeze:** the coordinate precision result of {{#m5-17-coordinate-precision}}; the summary-map rules of {{#m5-15-summary-export}} expressible in the format; the label wording of § 3.4 ("the level scheme of Been et al. 2006 § 5, one level per zoom; consistent, not optimal"; r4 § 1.2 item 9).
 
+**Also for the selection model.** The selection model's needs ({{#f4-02-selection-model}}; `docs/api-sketch.md` § 3.8, "Materialized form"): map order (F2: `order.map`, `order.inverse`, `regions.first`) for node clauses and for selections as interval lists; `layers.<name>.hist` with the legend's bin edges, so a static `interval` clause is counted per bin and knows when an end falls inside one, `layers.<name>.region` statistics for exact counts over unions of regions, and `layers.<name>.node` for exact counts in a full map (F4); `time.*` with half-open buckets for the time window (F11). A summary map, which has no map order, supports region clauses, `match` on region names and `interval` clauses from bins. The model needs no other name: `predicate` clauses resolve in the engine, and saved selections and highlights are not stored in the file.
+
 **Acceptance criteria**
 - [ ] F6 (from {{#m5-03-tile-builder}}'s measurement), F10 (the colour rule), F14 and the weak flag of F3 are in the spec and built in both readers; m5-17's result is in the spec
 - [ ] Each row above is in `docs/spec/egmap.md` with its decision, and the spec header says 1.0 frozen.

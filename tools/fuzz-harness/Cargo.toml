@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# What the fuzz packages share (issue #191; CONTRIBUTING.md, "Fuzzing"): the bounds on
+# the work and the heap of one input, the digest of what a target saw, and the replay of
+# a corpus outside libFuzzer. Not a member of the workspace; the fuzz packages under
+# crates/*/fuzz depend on it by path.
+
+[package]
+name = "everygraph-fuzz-harness"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+# Its own workspace, so that the product workspace never builds it.
+[workspace]

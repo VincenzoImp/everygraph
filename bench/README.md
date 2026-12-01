@@ -12,6 +12,7 @@ and result formats.
 | `results/<spec>/<timestamp>-<revision>.program.jsonl` | What the program under test logged during an official run, collected next to its rows (`lab/m1-02-ooc-leiden/collect_program.py`) | yes |
 | `results/<spec>/exploratory/…` | Exploratory rows that a pull request, an issue or an ADR cites as evidence | yes, only the cited ones |
 | `exploratory/<spec>/…` | Rows of exploratory runs | no (ignored) |
+| `matrix.toml` | The validation matrix: its subsets, machine shapes and graphs ([below](#the-validation-matrix)) | yes |
 | `runners/` | Comparison runners for other tools: a `uv`-locked Python project | yes (not `.venv/`) |
 | `references/` | What the `references` spec builds and runs: `build.sh` (the C++ tools from pinned sources), drivers for GAP, GBBS and ConnectIt, Parallel-KCore and PASGAL, `eg-driver` (Everygraph's kernels), `cost-line` (the COST line) and `pin.sh` | yes |
 
@@ -294,8 +295,9 @@ env = { OMP_NUM_THREADS = "{threads}" }
 conditions = { graph = "orkut", precision = "integer" }   # printed with every number
 when = [{ match = { algo = "pr32" }, conditions = { precision = "f32" } }]
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },                # JSON pointer, last JSON line of stdout
-  { name = "s_per_iter", json = "/iter_seconds", reduce = "median", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },  # JSON pointer, last JSON line of stdout
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
+  { name = "load_seconds", json = "/load_seconds", unit = "s" },
   { name = "rss", json = "/peak_rss_gb", scale = 1073741824, unit = "B" },
   { name = "ms", regex = 'took ([0-9.]+) ms', from = "stderr", optional = true },
 ]
@@ -317,18 +319,31 @@ private copy for cold cache), `{threads}`, `{rep}`, `{benchmark}` and the matrix
 keys; `{{` and `}}` are literal braces. Metric patterns are not templates.
 
 Metrics the harness measures for every row: `wall_seconds`, `user_seconds`,
-`system_seconds`, `memory_peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`,
+`system_seconds`, `cpu_seconds` (user and system), `gib_seconds` (`memory.current` of
+the command's cgroup, sampled with `memory.stat` and integrated over the run: the memory
+held and for how long), `memory_peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`,
 `pgmajfault` and `refaults` (the scope's `memory.stat` at the end: major page faults,
 and file and anonymous pages read again after their eviction), `read_bytes`,
 `write_bytes`, and `stop_seconds` for interrupted runs.
+
+**Levels** (Kalibera and Jones, ISMM'13). Every row is one process. A program that
+times its work several times in one process prints every iteration as an array
+(`seconds_all`), and the spec reduces the array: `reduce = "median"` for the metric and
+`reduce = "min"` for a second one, `seconds_min`. A spec never reads a best-of number
+that the program computed (Georges et al., OOPSLA'07). Each metric has a level, which
+the row records (`levels`) and the report names in every column: `per process` (a
+metric of the harness, or one number the command prints) or `<reduce> of iterations`.
+`check` refuses a best-of metric (`reduce = "min"`, or a value the program calls `best`
+or `min`) whose name does not say so.
 
 ## Rows
 
 One JSON object per line, one line per repetition, written as each finishes. Schema
 version 1 (`schema`); the fields, from `harness::row::Row`. A field added later is read
 with a default from rows written before it, and keeps the version (so far: `warmup` and
-`io.unknown`, #142; `seed`, `round` and `position`, #195; all absent or `null` meaning
-what older rows meant):
+`io.unknown`, #142; `seed`, `round` and `position`, #195; `levels` and
+`memory.gib_seconds`, #286; all absent or `null` meaning what older rows meant, and the
+report says "level not recorded"):
 
 - identity: `run_id`, `spec`, `spec_sha256`, `spec_path`, `official`, `case`,
   `benchmark`, `group`, `vars`, `runner`, `repetition`, `repetitions`, `warmup` (the
@@ -348,10 +363,12 @@ what older rows meant):
   thresholds; reasons; verdict);
 - measured: `time` (wall, user, system), `io` (read, written, and `unknown`: why the
   run's own traffic could not be established, `null` when it was), `memory` (limit and
-  swap limit applied, `peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`, samples),
+  swap limit applied, `peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`, samples,
+  `gib_seconds`),
   `oom` (`max_events`, `oom_events`, `oom_kills`), `exit` (code, signal, timed out),
   `stop`, `left_processes`;
-- read from the output: `metrics`, `units`, `primary`, `references`;
+- read from the output: `metrics`, `units`, `levels` (per metric: `"process"` or
+  `{"iterations": "<reduce>"}`), `primary`, `references`;
 - plans: `estimate`, `actual`, `estimate_error`.
 
 ## Report
@@ -360,12 +377,14 @@ what older rows meant):
 machine, revision) and one table per group: for each case its conditions, threads,
 memory limit and cache state, how many repetitions count and why the others do not,
 the confidence of their median intervals, the repetitions needed for ±2%, then each
-metric as `median [low, high]`, and the reference check. Then the benchmarks
+metric as `median [low, high]` over the processes, under a header that names its level
+(`seconds (median of iterations)`), with `cpu_seconds` and `gib_seconds` always among
+them, and the reference check. Then the benchmarks
 not run (with their reasons), the rows that did not complete, the estimate coverage,
 and the verdict on the references: `k within, j off, m unchecked`. A reference whose
 case has no counted repetition (all disturbed or failed) is unchecked, never a pass;
 the report exits 1 if any reference is off or unchecked. `--json FILE` writes the same
-numbers as chart-ready series (one per case and metric, with conditions, values,
+numbers as chart-ready series (one per case and metric, with conditions, level, values,
 interval, confidence and repetitions needed).
 
 `--compare` gives, for the primary metric, the ratio of medians (case / baseline) with a
@@ -383,6 +402,95 @@ modes:
 
 Each side needs at least two counted repetitions; the command exits 1 when an interval
 leaves 1 ± δ or a pair is not comparable.
+
+## The validation matrix
+
+ADR 0030: a default, a constant or a planner rule enters the product only after it passes
+the matrix of graph families × sizes × budgets × machine shapes × operations. Every cell
+checks the guarantees and records comparisons; there are no bars.
+
+```sh
+python3 -I tools/matrix.py run calibration --limit 16G       # one subset on this machine
+python3 -I tools/matrix.py run runner --ingest --only web-google
+python3 -I tools/matrix.py laptop                            # build, fetch, ingest, run `runner`, report
+everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl]
+```
+
+**Subsets** (`matrix.toml`). `calibration` is what a constant or a rule is fitted on;
+`validation` is where it is judged, and the F1 exit uses it; `runner` is the tier-1 set
+for the free runners, the owner's laptop and CI; `scale` is the cell above 2^27 nodes.
+Calibration and validation were fixed before their first run; a graph moves between
+them only with a reason in the commit.
+
+**A run** (`tools/matrix.py`, standard-library Python, any of the three systems). For
+each graph, operation, thread cap and machine shape of the subset:
+
+1. `everygraph-bench matrix sweep` plans the operation at budgets 1% apart, from the
+   smallest that fits to twice the in-memory need, and runs nothing. It checks that the
+   smallest budget fits, that a plan that fits still fits at a larger budget, that no
+   estimated peak is above its budget and that the estimated bytes read do not grow with
+   the budget. It lists every switch of regime or thread count; a thread count that falls
+   as the budget grows is a finding.
+2. From the sweep: the measured budgets are one byte below the smallest (a refusal), the
+   smallest, both sides of every switch of regime, the in-memory need and twice it, and
+   points spaced evenly in ratio between them up to the subset's count; then the fixed
+   budgets of the subset that the machine has.
+3. At each measured budget, `everygraph-bench matrix cell` runs the planner's choice and,
+   with `forced`, every regime forced, in `rounds` rounds whose order alternates (a new
+   seeded order, then its reverse). Each run is a process of its own; the cell plans and
+   runs the operation as the Python package does, with `repetitions` runs in the process,
+   each timed and hashed (SHA-256 of the result columns). It never serves or keeps a
+   stored result.
+4. A default-budget cell: the planner's default budget, while another process holds the
+   subset's `default` share of the limit.
+
+**Machine shapes.** `host` is the machine as it is; `laptop` caps the threads and the
+budgets and, on Linux, sets `CPUQuota`; `slow-drive` reads a streamed plan's data part
+through a rate limiter in the read path (`matrix::throttle`: a lab-only `ByteSource`
+wrapper that counts the bytes and lets them through no faster than the rate, all threads
+together). The free runners are machine shapes of their own (`.github/workflows/matrix.yml`).
+
+**The process's peak, as the operating system counts it.** On Linux, where
+`systemd-run --user` works, each process runs under `MemoryMax` = its budget (plus
+`--slack`, 0 by default) through `everygraph-bench measure`, as the harness runs a
+repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, and its
+OOM kills; the cell adds the process's `VmHWM` and page tables (`VmPTE`) at its end.
+Elsewhere the run measures the child itself: its peak resident memory (`wait4`) on macOS,
+its peak commit charge (`GetProcessMemoryInfo`) on Windows. The cell adds the ledger's
+peak and the plan's estimate.
+
+**Rows.** One JSON object per line, in `exploratory/matrix/` unless `--out` says
+otherwise: `kind` (`sweep`, `cell`, `absent`), `machine` (an id hashed from the host
+name, the processor and the memory; the system, the architecture, the page size,
+the shape), `matrix` (subset, shape, graph, family, operation, thread cap, read mode,
+budget, whether the budget bounds the process), `role` (`chosen`, `forced:<regime>`,
+`default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
+regime, threads and budget, the status and refusal, the hash, the times, the ledger's
+peak, the bytes read and their rate) and `process` (the peak and its kind, the OOM
+kills, the exit).
+
+**The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
+broken; `tools/matrix.py` passes that status on only with `--check`) reads rows of one machine or of several and prints:
+
+- every cell with its status, regime, threads, budget, estimate, ledger peak, process
+  peak and bytes read;
+- the broken guarantees: an OOM; a refusal whose smallest budget did not then run; two
+  result hashes for one graph and operation, across budgets, thread counts, regimes,
+  read modes and machines; a sweep that is not monotone; an anonymous (or, where only
+  that is known, total) peak above the budget;
+- the regret of each cell: the chosen plan's median time over the best median of the
+  plans at the same budget, with a 95% bootstrap interval; the largest step in time
+  between neighbouring budgets of each series; the gap to the best known implementation
+  from the `references` spec's rows (same algorithm, precision, threads, storage and
+  measurement level), with `--references`;
+- the default-budget cells and the slow-drive reads (limit against measured rate).
+
+Times are ratios inside one run; a matrix run is exploratory (CLAUDE.md § 3). A large
+regret, a step or a gap is a finding with an issue and a named cause.
+
+Not built yet: the cell above 2^27 nodes (`scale`; #420 and a streamed generator), the
+resident share's three ways (`f2-14-planner-adaptation`), a view against its parent, and
+the sweeps of fixed constants (no product setting overrides them yet).
 
 ## Comparison runners
 

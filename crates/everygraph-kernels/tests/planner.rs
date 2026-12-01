@@ -41,7 +41,7 @@ use everygraph_format::adjacency::{
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_io::MmapSource;
-use everygraph_kernels::edge_map::{Csr, Plan as Lanes, RawCopy, Settings};
+use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
 use everygraph_kernels::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -148,8 +148,8 @@ impl Side {
         if mapped { &self.map } else { &self.data }
     }
 
-    fn csr(&self) -> Csr<'_> {
-        Csr::new(&self.offsets, &self.targets).unwrap()
+    fn csr(&self) -> Raw<'_> {
+        Raw::new(&self.offsets, &self.targets).unwrap()
     }
 }
 
@@ -1512,7 +1512,7 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         .collect();
     let cap = everygraph_core::MAX_ALLOCATION_BYTES;
     assert!(8 * offsets.len() as u64 <= cap);
-    let parts = RawCopy::parts(&offsets).unwrap();
+    let parts = Raw::parts(&offsets).unwrap();
     for r in &parts {
         let entries = offsets[r.end as usize] - offsets[r.start as usize];
         assert!(4 * entries <= cap, "{r:?}: {entries} entries");

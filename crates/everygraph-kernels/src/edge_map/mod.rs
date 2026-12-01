@@ -2,8 +2,8 @@
 
 //! The edge-map framework (DESIGN D12, ADR 0012). A kernel body is written once, as a
 //! closure over one node and its list. It runs over every [`Source`]: raw arrays, the
-//! compressed format in the heap or memory-mapped, the raw or the compressed format
-//! streamed. It runs in many short calls.
+//! compressed format in the heap, memory-mapped or streamed, and filtered views of
+//! either. It runs in many short calls.
 //!
 //! # Drivers
 //!
@@ -111,7 +111,7 @@
 #![allow(unsafe_code)]
 
 mod buckets;
-mod compressed_stream;
+mod compressed;
 #[cfg(feature = "frontier-counters")]
 pub mod counters;
 mod node;
@@ -132,9 +132,9 @@ use everygraph_core::{
 use everygraph_format::adjacency::{DecodeError, FormatError};
 
 pub use buckets::Buckets;
-pub use compressed_stream::{CompressedStream, WindowReader};
+pub use compressed::{Compressed, CompressedReader};
 pub use node::{Node, NodeCells, NodeList, NodeSet, PerNode, ids};
-pub use source::{Compressed, Csr, DecodeReader, RawCopy, Source, Stream, StreamReader};
+pub use source::{Raw, Source};
 pub use view::{View, ViewReader};
 
 use node::{Brand, as_nodes, node_range};
@@ -618,7 +618,7 @@ fn block_nodes(n: u32) -> u32 {
 }
 
 /// Takes a value from `pool`, or makes one.
-/// A value of no size (no scratch, the reader of [`Csr`]) is made, not pooled: frontier
+/// A value of no size (no scratch, the reader of [`Raw`]) is made, not pooled: frontier
 /// runs are short, and every worker would take the one lock.
 fn take<T>(pool: &Mutex<Vec<T>>, make: impl FnOnce() -> T) -> T {
     if size_of::<T>() == 0 {
@@ -650,9 +650,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     /// # use std::sync::Mutex;
     /// # use std::sync::atomic::Ordering::Relaxed;
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, NodeList, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{NodeList, Plan, Raw, Settings};
     /// # let (offsets, targets, values) = ([0_u64, 0], [0_u32; 0], [1.0_f64]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// # let leak = Mutex::new(None);
     /// let id = Plan::with(&csr, &m, Settings::default(), |a| {
@@ -674,9 +674,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     ///
     /// ```compile_fail,E0521
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
     /// # let (offsets, targets, values) = ([0_u64, 0], [0_u32; 0], [1.0_f64]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// Plan::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
@@ -688,9 +688,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     ///
     /// ```compile_fail,E0521
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// Plan::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
@@ -703,9 +703,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     /// ```compile_fail,E0521
     /// # use std::sync::atomic::Ordering::Relaxed;
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// Plan::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
@@ -717,9 +717,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     ///
     /// ```compile_fail,E0521
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, NodeList, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{NodeList, Plan, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// Plan::with(&csr, &m, Settings::default(), |a| {
     ///     let mut list = NodeList::new(&m);
@@ -733,9 +733,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     /// ```compile_fail,E0521
     /// # use std::sync::Mutex;
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// # let leak = Mutex::new(None);
     /// Plan::with(&csr, &m, Settings::default(), |a| {
@@ -745,9 +745,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
     ///
     /// ```compile_fail
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
-    /// # let csr = Csr::new(&offsets, &targets).unwrap();
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// let v = Plan::with(&csr, &m, Settings::default(), |a| a.node(0).unwrap());
     /// ```
@@ -1004,7 +1004,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// random access. Returns the sum of the reduction blocks' `acc`.
     ///
     /// `filter` is called once or twice per node: sources that decode or read (all but
-    /// [`Csr`]) first check that it passes some node of a reduction block, and skip the
+    /// [`Raw`]) first check that it passes some node of a reduction block, and skip the
     /// block when it passes none. It may read state that the body changes, if the
     /// kernel's answer does not depend on when it sees the change.
     ///

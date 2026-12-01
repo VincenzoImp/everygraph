@@ -10,6 +10,8 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 **Design.** For each operation: replay with the repeatable search at three sizes; if the slope holds, reserve or remove the allocation; if not, record why the search flagged it.
 
 **Acceptance criteria**
+- [ ] The text reader holds heap in proportion to what it decodes on damaged zstd input: a 34-byte frame with the dictionary-id flag set holds 2.3 MB with 0 rows today, a valid 22-byte file 10 KB (found by the fuzz heap bound, PR #515).
+- [ ] The column reader holds no fixed ~16.7 KB per batch for 1-row batches (255 batches hold 4.27 MB today; PR #515).
 - [ ] One checkbox per operation in the pull request with its recipe, the slope before and after, and the cause.
 - [ ] The nightly search passes on these four operations.
 

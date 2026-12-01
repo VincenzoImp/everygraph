@@ -25,9 +25,11 @@ before the format freezes (#273, `plan/issues/m2-36-format-freeze.md`).
 3. **Where chunks gain**, one query reads one hub (twitter-sym, sk-2005): reading a
    hub's whole list at 16 threads takes 0.42–0.54× the time (its chunks decode in
    parallel), and common neighbours of a hub and a small node 0.001–0.003× with chunks of
-   1,024 (a few chunks instead of the whole list). Hub lists held raw beside the store,
-   which needs no format change, do as well or better: 0.28–0.29× and 0.001–0.005×.
-   In memory, residency (r5 T5) covers the case.
+   1,024 (a few chunks instead of the whole list). Hub lists held raw beside the store
+   need no format change and give 0.28–0.29× and 0.001–0.005× (0.0047 against 0.0035
+   with chunks for common neighbours on twitter-sym), at a memory cost: 4.0 GB on
+   twitter-sym and 5.5 GB on sk-2005, against 1.6 and 1.7 GB of compressed hub records.
+   Where that memory fits, residency (r5 T5) covers the case.
 4. **Cost.** Restart offsets cost 0.011 bits per entry at 1,024 entries per chunk
    (0.055–0.069 at 256; 32 bits per extra chunk), so size is not the reason.
 5. **The case left open:** an intersection against a hub that is not held raw (out of
@@ -261,7 +263,8 @@ What the times say:
   only where its range stays on one side of 1.
 - **Whole-graph kernels: no gain from chunks.** At 16 threads, no chunked cell of BFS,
   3-hop, k-core, `PageRank` or the forward lists has its whole range below 1 except BFS
-  from the hub on sk-2005 (0.97×, 0.92–0.99), where raw lists give 0.92×. At one thread,
+  from the hub on sk-2005 (0.97×, 0.92–0.99), where raw lists give 0.92×: the skipped
+  target check (below) is that large, so it is not a gain of chunks. At one thread,
   where chunks cannot add parallelism, BFS from a fixed node gives 0.91–0.98× with chunks
   and 0.87–0.96× with raw lists: that small gain is the skipped target check (below), not
   restart points. Chunks of 256 are slower on twitter-sym in `PageRank` (1.41×, range

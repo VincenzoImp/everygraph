@@ -3,7 +3,7 @@
 //! The point-query benchmark of #90, on a CSR directory of the dataset registry
 //! (`offsets.u64`, `targets.u32`; `--in DIR` for the in-lists of a directed graph). The
 //! graph is read into the heap and encoded there, then every query runs on the raw
-//! arrays (`Csr`, the hot tier) and on the compressed lists (`Compressed`, the
+//! arrays (`Raw`, the hot tier) and on the compressed lists (`Compressed`, the
 //! default), in interleaved rounds, timed inside the process. Prints one JSON line per
 //! measurement.
 //!
@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 
 use everygraph_core::{Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Csr, Source};
+use everygraph_kernels::edge_map::{Compressed, Raw, Source};
 use everygraph_query::{Direction, Graph, Hops, Never};
 
 fn read_words<const W: usize, T>(path: &Path, from: fn([u8; W]) -> T) -> Vec<T> {
@@ -230,8 +230,8 @@ fn main() {
         .as_ref()
         .map(|e| AdjacencyIndex::parse(&e.index).expect("an index"));
 
-    let raw = Csr::new(&offsets, &targets).expect("a CSR");
-    let raw_in = inn.as_ref().map(|(o, t)| Csr::new(o, t).expect("a CSR"));
+    let raw = Raw::new(&offsets, &targets).expect("a CSR");
+    let raw_in = inn.as_ref().map(|(o, t)| Raw::new(o, t).expect("a CSR"));
     let packed = Compressed::new(Adjacency::new(&index, &encoded.data).expect("data"));
     let packed_in = in_index
         .as_ref()

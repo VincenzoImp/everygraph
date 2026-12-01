@@ -57,10 +57,11 @@ description = "the kernels on the whole graph"
 dataset_path = "csr/{graph}"
 matrix = { graph = ["orkut", "twitter-sym"], kernel = ["pr64", "bfs", "cc"] }
 command = ["{bench}", "--graph", "{dataset}", "--select", "edges", "--keep", "100", "--form", "whole", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "3"]
-conditions = { graph = "{graph}", code = "everygraph-kernels through run::run", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, best of 3" }
+conditions = { graph = "{graph}", code = "everygraph-kernels through run::run", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, 3 iterations" }
 record_json = { hash = "/hash" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 primary = "seconds"
 
@@ -71,10 +72,11 @@ description = "the kernels on an edge or node view, as a mask and materialized"
 dataset_path = "csr/{graph}"
 matrix = { graph = ["orkut", "twitter-sym"], kernel = ["pr64", "bfs", "cc"], select = ["edges", "nodes"], keep = ["1", "5", "10", "25", "50", "90"], form = ["mask", "materialized"] }
 command = ["{bench}", "--graph", "{dataset}", "--select", "{select}", "--keep", "{keep}", "--form", "{form}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "3"]
-conditions = { graph = "{graph}", code = "everygraph-query views over everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap; view {select} {keep} %, {form}", level = "in-process kernel time, best of 3; view build and materialization timed apart" }
+conditions = { graph = "{graph}", code = "everygraph-query views over everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap; view {select} {keep} %, {form}", level = "in-process kernel time, 3 iterations; view build and materialization timed apart" }
 record_json = { hash = "/hash", nodes = "/nodes", entries = "/entries", view_bytes = "/view_bytes" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "build_seconds", json = "/build_seconds", unit = "s" },
   { name = "materialize_seconds", json = "/materialize_seconds", unit = "s" },
   { name = "peak_rss_bytes", json = "/peak_rss_bytes", unit = "B" },
@@ -92,6 +94,6 @@ command = ["{bench}", "--graph", "{dataset}", "--select", "{select}", "--keep", 
 conditions = { graph = "orkut", code = "everygraph-query views over everygraph-kernels", kernel = "pr64", storage = "raw CSR in the heap; view {select} 10 %, {form}", level = "in-process kernel time" }
 record_json = { hash = "/hash" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
 ]
 primary = "seconds"

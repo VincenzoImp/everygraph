@@ -144,6 +144,12 @@ pub enum Weights {
     Dyadic,
     /// Arbitrary doubles in `(0.001, 10)`: sums depend on their order.
     Real,
+    /// As `Dyadic`, but each row weighs 0 with probability `permille / 1000`
+    /// (`docs/spec/graph-semantics.md` § 4.4: free on a path, nothing for PageRank).
+    DyadicWithZeros {
+        /// Thousandths of the rows that weigh 0.
+        permille: u32,
+    },
 }
 
 /// Decorations applied after the family is generated, in this order.
@@ -491,6 +497,17 @@ pub fn generate(spec: &GraphSpec) -> Graph {
                 .collect(),
         ),
         Weights::Real => Some(rows.iter().map(|_| 0.001 + rng.unit() * 10.0).collect()),
+        Weights::DyadicWithZeros { permille } => Some(
+            rows.iter()
+                .map(|_| {
+                    if rng.chance(permille) {
+                        0.0
+                    } else {
+                        f64::from(1 + rng.below_u32(64)) / 16.0
+                    }
+                })
+                .collect(),
+        ),
     };
     let time = d.timestamps.then(|| {
         rows.iter()

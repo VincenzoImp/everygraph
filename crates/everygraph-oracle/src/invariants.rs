@@ -4,6 +4,12 @@
 //! answer. Each one reads only the analytic graph (counted independently, in
 //! [`crate::projection`]) and the result under test.
 //!
+//! Where a kernel has one, the checks form a certificate, as in LEDA's checkers
+//! ("Certifying algorithms", Computer Science Review 5(2), 2011): a witness, derived here
+//! from the result in linear time, that proves the result right, not only plausible. A
+//! bound in one direction is not enough: r7-trust E3 (`docs/research/review-2026-12`) fed
+//! ten wrong outputs to such bounds and all ten passed.
+//!
 //! | Invariant | Applies to |
 //! |---|---|
 //! | `offsets_monotone`, `targets_in_range`, `lists_sorted_unique` | adjacency |
@@ -13,11 +19,12 @@
 //! | `degree_sum` (Σ degree = 2m + 2·loops, m of the undirected projection; out/in: m + loops) | degrees |
 //! | `pagerank_nonnegative`, `pagerank_sums_to_one` (kept loops included) | PageRank |
 //! | `pagerank_fixed_point` (one step of the S1 equation, pushed along out-edges, moves the result by at most (1 + α) × its tolerance) | PageRank |
-//! | `labels_constant_along_edges`, `labels_are_smallest_ids` | weak components |
-//! | `labels_are_smallest_ids` | strong components |
-//! | `bfs_source_zero`, `bfs_levels_adjacent` (an edge changes the level by at most 1 forward), `bfs_has_parent` | BFS |
-//! | `sssp_source_zero`, `sssp_edges_relaxed`, `sssp_has_tight_parent` | weighted distances |
-//! | `core_bounded_by_degree`, `core_is_supported` (v has ≥ core(v) neighbours with core ≥ core(v)) | core numbers |
+//! | certificate: `labels_constant_along_edges` (no edge joins two classes), `labels_are_smallest_ids`, `classes_connected` (a search from each class's smallest node, inside the class, reaches the whole class: a spanning forest) | weak components |
+//! | certificate: `labels_are_smallest_ids`, `scc_classes_strongly_connected` (searches forward and backward from each class's smallest node, inside the class, reach the whole class), `scc_condensation_acyclic` (the graph of classes has no cycle) | strong components |
+//! | certificate: `bfs_source_zero`, `bfs_levels_adjacent` (an edge changes the level by at most 1 forward), `bfs_has_parent` (a parent one level closer, so a path of the stated length) | BFS |
+//! | certificate: `sssp_source_zero`, `sssp_edges_relaxed` (d(v) ≤ d(u) + w on every edge: no shorter path), `sssp_tight_tree` (every node with a distance is reached from the source along edges with d(u) + w = d(v), and that tree path has the stated length) | weighted distances |
+//! | certificate: `core_is_supported` (v has ≥ core(v) neighbours with core ≥ core(v): the value is not too high), `core_peel_order` (by increasing core, each node can be removed when it has ≤ core(v) neighbours left: the value is not too low) | core numbers |
+//! | `eigenvector_nonnegative`, `eigenvector_unit_norm` | eigenvector centrality |
 //! | `triangles_sum_divisible_by_3`, `triangles_bounded_by_pairs` | triangles per node |
 //! | `clustering_in_unit_interval`, `transitivity_in_unit_interval`, `modularity_in_range` | coefficients |
 //! | `modularity_equals_quotient_modularity` (modularity of the partition = modularity of its quotient graph, loops on the diagonal, under singletons) | modularity |
@@ -103,8 +110,18 @@ pub fn check(
                     });
                 }
             }
+            let reached = within_classes(&p.undirected, l);
+            if let Some(v) = (0..n).find(|&v| !reached[v]) {
+                c.fail(
+                    "classes_connected",
+                    format!(
+                        "node {v} (label {}) is not joined to its class's smallest node",
+                        l[v]
+                    ),
+                );
+            }
         }
-        (Kernel::Scc, Output::Labels(l)) if l.len() == n => labels_smallest(&mut c, l),
+        (Kernel::Scc, Output::Labels(l)) if l.len() == n => scc(&mut c, p, l),
         (Kernel::Bfs { source }, Output::Ints(d)) if d.len() == n => bfs(&mut c, p, ix(*source), d),
         (Kernel::Sssp { source }, Output::Reals(d)) if d.len() == n => {
             sssp(&mut c, p, ix(*source), d);
@@ -521,45 +538,174 @@ fn sssp(c: &mut Checker, p: &Projection, s: usize, d: &[Option<f64>]) {
     c.require(d[s] == Some(0.0), "sssp_source_zero", || {
         format!("source has {:?}", d[s])
     });
+    let w = |e: usize| p.out.weight_min[e];
     for u in 0..d.len() {
         let Some(du) = d[u] else { continue };
         for e in p.out.range(u) {
             let v = ix(p.out.targets[e]);
-            let via = du + p.out.weight_min[e];
+            let via = du + w(e);
             let ok = d[v].is_some_and(|dv| dv <= via + tol.bound(via, p.n));
             c.require(ok, "sssp_edges_relaxed", || {
                 format!("edge {u}->{v}: {du} + w > {:?}", d[v])
             });
         }
-        if u != s {
-            let tight = p.inn.range(u).any(|e| {
-                let w = ix(p.inn.targets[e]);
-                d[w].is_some_and(|dw| tol.close(dw + p.inn.weight_min[e], du, p.n))
-            });
-            c.require(tight, "sssp_has_tight_parent", || {
-                format!("node {u} at {du} has no tight parent")
-            });
+    }
+    // The tree of tight edges, searched from the source. Each node it reaches gets the
+    // exact length of its tree path. A node with a distance must be reached, and its
+    // distance must be that length: on a cycle of zero weights, values below the truth
+    // have tight edges around the cycle but none from the source into it.
+    let mut length: Vec<Option<f64>> = vec![None; d.len()];
+    length[s] = Some(0.0);
+    let mut queue = std::collections::VecDeque::from([s]);
+    while let Some(u) = queue.pop_front() {
+        let (Some(du), Some(lu)) = (d[u], length[u]) else {
+            continue;
+        };
+        for e in p.out.range(u) {
+            let v = ix(p.out.targets[e]);
+            let tight = d[v].is_some_and(|dv| tol.close(du + w(e), dv, p.n));
+            if tight && length[v].is_none() {
+                length[v] = Some(lu + w(e));
+                queue.push_back(v);
+            }
         }
+    }
+    for (v, (dv, lv)) in d.iter().zip(&length).enumerate() {
+        let Some(dv) = *dv else { continue };
+        c.require(
+            lv.is_some_and(|lv| tol.close(dv, lv, p.n)),
+            "sssp_tight_tree",
+            || match lv {
+                None => format!("node {v} at {dv} is not reached along tight edges"),
+                Some(lv) => format!("node {v} at {dv}: its tight path has length {lv}"),
+            },
+        );
     }
 }
 
+/// Strong components: every class strongly connected, and no cycle between classes.
+fn scc(c: &mut Checker, p: &Projection, l: &[u32]) {
+    labels_smallest(c, l);
+    let n = l.len();
+    let forward = within_classes(&p.out, l);
+    let backward = within_classes(&p.inn, l);
+    if let Some(v) = (0..n).find(|&v| !(forward[v] && backward[v])) {
+        c.fail(
+            "scc_classes_strongly_connected",
+            format!(
+                "node {v} (label {}) is not on a cycle with its class's smallest node",
+                l[v]
+            ),
+        );
+    }
+    // Kahn's algorithm on the graph of classes: every class must come out.
+    let mut pending = vec![0usize; n];
+    let mut class_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for u in 0..n {
+        for &v in p.out.list(u) {
+            let (a, b) = (ix(l[u]), ix(l[ix(v)]));
+            if a != b && a < n && b < n {
+                class_edges[a].push(b);
+                pending[b] += 1;
+            }
+        }
+    }
+    let classes: Vec<usize> = (0..n).filter(|&v| ix(l[v]) == v).collect();
+    let mut ready: Vec<usize> = classes
+        .iter()
+        .copied()
+        .filter(|&a| pending[a] == 0)
+        .collect();
+    let mut done = 0;
+    while let Some(a) = ready.pop() {
+        done += 1;
+        for &b in &class_edges[a] {
+            pending[b] -= 1;
+            if pending[b] == 0 {
+                ready.push(b);
+            }
+        }
+    }
+    c.require(done == classes.len(), "scc_condensation_acyclic", || {
+        format!(
+            "{} of {} classes lie on a cycle of classes",
+            classes.len() - done,
+            classes.len()
+        )
+    });
+}
+
+/// The nodes that a search from each class's smallest node (`l[r] == r`), along `adj`
+/// and inside the class, reaches.
+fn within_classes(adj: &Adjacency, l: &[u32]) -> Vec<bool> {
+    let n = l.len();
+    let mut reached = vec![false; n];
+    let mut stack = Vec::new();
+    for r in (0..n).filter(|&r| ix(l[r]) == r) {
+        reached[r] = true;
+        stack.push(r);
+        while let Some(u) = stack.pop() {
+            for &v in adj.list(u) {
+                let v = ix(v);
+                if !reached[v] && l[v] == l[u] {
+                    reached[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+    }
+    reached
+}
+
 fn cores(c: &mut Checker, sym: &Adjacency, k: &[Option<u64>]) {
+    if let Some(v) = k.iter().position(Option::is_none) {
+        c.fail("shape", format!("node {v} has no core number"));
+        return;
+    }
+    let k: Vec<u64> = k.iter().flatten().copied().collect();
     for v in 0..k.len() {
-        let Some(kv) = k[v] else {
-            c.fail("shape", format!("node {v} has no core number"));
-            continue;
-        };
-        let d = to_u64(sym.degree(v));
-        c.require(kv <= d, "core_bounded_by_degree", || {
-            format!("node {v}: core {kv} > degree {d}")
+        let support = sym.list(v).iter().filter(|&&u| k[ix(u)] >= k[v]).count();
+        c.require(to_u64(support) >= k[v], "core_is_supported", || {
+            format!(
+                "node {v}: core {}, only {support} neighbours with core >= {}",
+                k[v], k[v]
+            )
         });
-        let support = sym
-            .list(v)
-            .iter()
-            .filter(|&&u| k[ix(u)].is_some_and(|ku| ku >= kv))
-            .count();
-        c.require(to_u64(support) >= kv, "core_is_supported", || {
-            format!("node {v}: core {kv}, only {support} neighbours with core >= {kv}")
-        });
+    }
+    // Peel by increasing core: at level k, remove nodes of core k while they have at
+    // most k neighbours left. If all go, no (k + 1)-core holds any of them.
+    let mut order: Vec<usize> = (0..k.len()).collect();
+    order.sort_by_key(|&v| k[v]);
+    let mut left: Vec<u64> = (0..k.len()).map(|v| to_u64(sym.degree(v))).collect();
+    let mut gone = vec![false; k.len()];
+    let mut queue = Vec::new();
+    for level in order.chunk_by(|&a, &b| k[a] == k[b]) {
+        let kv = k[level[0]];
+        queue.extend(level.iter().copied().filter(|&v| left[v] <= kv));
+        while let Some(v) = queue.pop() {
+            if gone[v] {
+                continue;
+            }
+            gone[v] = true;
+            for &u in sym.list(v) {
+                let u = ix(u);
+                if !gone[u] {
+                    left[u] -= 1;
+                    if k[u] == kv && left[u] == kv {
+                        queue.push(u);
+                    }
+                }
+            }
+        }
+        if let Some(&v) = level.iter().find(|&&v| !gone[v]) {
+            c.fail(
+                "core_peel_order",
+                format!(
+                    "node {v}: core {kv}, but {} neighbours with core >= {kv} remain",
+                    left[v]
+                ),
+            );
+            return;
+        }
     }
 }

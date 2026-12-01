@@ -743,7 +743,7 @@ to it.
 | The degrees of a node are `in_degree`, `out_degree` and `degree`, in tables, in `top()` and in filters. | `g.top("degree", 100)`, `nodes="in_degree > 100"` |
 | One word for one thing: a repeatable result is "deterministic", in every name and every printed line. | `deterministic=True`; `Leiden, resolution 1.0, deterministic` |
 | Files: `.eg` is a graph, `.egmap` is a map. | `transfers.eg`, `transfers.egmap` |
-| A call's subjects — what it is about: the data, a file, one or two nodes or node sets, a measure, a number of rows, a level, the bounds of a window, an operation — come first and are positional, at most two of them. Every other parameter is keyword-only. | `g.khop(a, k=2, limit=10_000)`, `g.top("degree", 100)`, `pr.top(5)`, `g.window(start, end)` |
+| A call's subjects — what it is about: the data, a file, one or two nodes or node sets, a region, a measure, a text to search, a name to save under, a number of rows, a level, the bounds of a window, an operation — come first and are positional, at most two of them. Every other parameter is keyword-only. | `g.khop(a, k=2, limit=10_000)`, `g.top("degree", 100)`, `pr.top(5)`, `g.window(start, end)` |
 | A command-line option is the parameter's name with dashes. | `max_hops=5` ↔ `--max-hops 5` |
 | Column names of result tables are lowercase words with underscores, are part of the API, and are what the command prints as headers. | `node`, `pagerank`, `internal_edges` |
 | An operation's name, parameters and result columns are declared once, in its registry entry (`f1-01-engine-registry`); the Python method, the command-line subcommand and options, the help and `everygraph --json-usage` are derived from it. No surface has an operation the others lack. | `g.pagerank(damping=0.85)` ↔ `everygraph run pagerank --damping 0.85` |
@@ -1165,7 +1165,7 @@ not only the same set of rows. Ties are broken by graph order (§ 2.2).
 ---
 ## 3. The object model (Python)
 
-Ten kinds of object. The signatures are written as Python stubs; they are the
+Eleven kinds of object. The signatures are written as Python stubs; they are the
 specification of names, parameter order, types and defaults. In them:
 
 ```python
@@ -1201,7 +1201,8 @@ Any call that takes `**run` returns a `Plan` instead of its usual result when
 | `Path` | A shortest path between two nodes, or the fact that none was found. | `g.path()` |
 | `Map` | The zoomable map of a graph: a `.egmap` file and, in a notebook, a widget. | `g.map()` |
 | `Hierarchy` | The tree of regions a map is drawn from. | `m.hierarchy` |
-| `Selection` | What is selected on a displayed map. | `m.selection` |
+| `Selection` | What is selected on a map: clauses joined by a resolution (§ 3.8). | `m.selection`, `m.select()` |
+| `Clause` | One part of a selection: a region, a node set, a range, a text search, a filter or a saved name. | `m.region()`, `m.interval()`, `m.match()`, `m.where()`, `m.saved()` |
 | `Plan` | What an operation would do and cost; possibly a refusal. | `g.explain()`, `dry_run=True` |
 
 ### 3.1 Module functions
@@ -1438,6 +1439,14 @@ class View(Graph):
 | `g.window(start, end)` | The edges whose time is from `start` to `end`, both included, and the nodes that still have an edge. | Times as in § 2.3: a date means its whole day. Either bound may be `None`. Needs a time column and a graph not read with `duplicates="sum"`, else `Unsupported` (§ 2.13). | #94 |
 | `g.subgraph(nodes)` | The given nodes and the edges with both ends among them. | Accepts any node set (§ 2.2): `g.subgraph(c[0])`, `g.subgraph(m.selection)`, `g.subgraph(g.khop(a, k=2))`. | #87, #93 |
 | `a & b` | The edges both keep, and the nodes both keep; when either filters edges, only those of these nodes that still have an edge. | Both must be views of the same graph, and each part keeps its meaning on that graph. A chain (`g.window(…).filter(…)`) applies each part to the view before it. `a & b` is the chain with its node filters first, `g.filter(nodes=…).filter(edges=…)`; in the other order the node filter keeps its nodes that the edge filter left with edges leading outside it only, without edges. A node filter on degrees reads the degrees of the view it is applied to. | #93 |
+
+**Views, subgraphs and selections.** These words have one meaning each (§ 3.8, the
+selection model). A view is defined by text and computes new results. A subgraph is the
+view of a node set. A selection is what the user picked on the map, as clauses; it is a
+node set (§ 2.2), so `g.subgraph(m.selection)` is the view of the nodes it resolves to,
+fixed when the call is made. A `predicate` clause and a node filter are the same text:
+`g.filter(nodes=clause.value)` is the view of that clause, and `m.where(text)` is the
+clause of a filter.
 
 **Counts.** A view's `num_nodes` and `num_edges` are not known when it is made. The
 first access to either computes both with one planned pass — the phase `counting`,
@@ -1683,10 +1692,28 @@ class Map:
                **run: Unpack[Run]) -> pathlib.Path: ...
     def show(self) -> None: ...                          # ‡ m8-12-cli-rest
     def highlight(self, nodes: Nodes | None) -> None: ...
+    def select(self, *clauses: Clause | Nodes) -> Selection: ...
+    # one constructor for each clause kind but `list` (a node set is a list clause)
+    def region(self, region: str) -> Clause: ...                    # point
+    def interval(self, by: str, *, start: float | Time | None = None,
+                 end: float | Time | None = None) -> Clause: ...    # interval
+    def match(self, text: str) -> Clause: ...                       # match
+    def where(self, nodes: str) -> Clause: ...                      # predicate
+    def saved(self, name: str) -> Clause: ...                       # set
+
+class Clause:                         # immutable; made by the Map methods above
+    source: str                       # "map", "search", "time", "brush:<layer>", "python"
+    kind: Literal["point", "list", "interval", "match", "predicate", "set"]
+    value: object                     # per kind, below
+    views: tuple[str, ...]            # the views it came from
+    join: Literal["or", "and", "and not"]   # how it joins the clauses before it
 
 class Selection:
-    kind: Literal["none", "node", "region"]
+    clauses: tuple[Clause, ...]       # empty: nothing selected
+    # a | b, a & b, a - b, on clauses and selections: join "or", "and", "and not";
+    # str() is the panel's sentence
     def nodes(self) -> Table: ...
+    def save(self, name: str) -> None: ...
 ```
 
 | Member | Notes | Implemented by |
@@ -1695,9 +1722,12 @@ class Selection:
 | displaying `m` | In a notebook: the interactive map, the same viewer as `everygraph open`, with its caption strip. At a prompt: the text form of story 5. The notebook widget moved to 0.2 (`m5-10-jupyter-widget`); in 0.1 a notebook shows the text form and `m.show()` opens the viewer. `m.highlight` and `m.selection` need the widget and come with it. | #76, #71, #78 |
 | `m.show()` ‡ | Opens the map in the browser, from this computer only, as `everygraph open` does; returns once the page is served. The 0.1 way to look at a map from Python. | `m8-12-cli-rest` |
 | `m.export(path, reveal=…)` | Writes a map file for sharing, with `viewer.html` beside it: one static file to host anywhere. **`reveal` is required and has no default** (`design/DECISIONS.md`, "What a shared map reveals"): `"full"`, every node identifier and the links shown; `"summary"`, regions and counts only, no individual identifiers (`choices.md` C3). A map never contains more than it shows. Leaving `reveal` out raises a `TypeError` whose message gives the two ways forward (below). | #75 |
-| `m.highlight(nodes)` | Marks these nodes on the displayed map; `None` clears. A table's other columns are not used in 0.1. | #76 |
-| `m.selection` | What is selected on the displayed map right now. `kind` is `"none"` before anything is clicked. | #76 |
-| `m.selection.nodes()` | The selected nodes as a table (story 5): the node itself, or every node of the selected region, ordered as in § 2.12. `community` is the community of the partition (level 1 of `Communities`) each node belongs to: for a region of kind `community`, that community for every row; for a `subdivision`, the community it is a part of; for an `aggregate`, each node's own small community, so the rows carry several numbers. The degree columns are those of the graph the map was made from. Nothing selected gives a table with the same columns and no rows, whose footer says how to select — not an error. A `Selection` is a node set (§ 2.2). | #76 |
+| `m.highlight(nodes)` | Marks these nodes on the displayed map; `None` or an empty set clears. It reads only the `node` column of a table: a result column is shown as a layer (colour by the result, `layers.*`) or selected as an `interval` clause, never as a highlight (the model below). | #76 |
+| `m.selection` | What is selected on the displayed map right now. `clauses` is empty before anything is clicked. | #76 |
+| `m.select(*clauses)` | A `Selection` made from Python, with the same meaning as one made on the map: an identifier or a node set is a `point` or `list` clause of nodes, the other kinds come from `m.region()`, `m.interval()`, `m.match()`, `m.where()`, `m.saved()`. The arguments are joined by "or"; write `a & b` or `a - b` to join by "and" or "and not". A `Selection` given as an argument keeps its clauses. It reads the map file only, so it works without the widget, and it is what the viewer's "copy as code" writes. When the map is displayed, it also becomes the displayed selection. | `f5-01-python-core`, #76 |
+| `str(m.selection)` | The panel's sentence (the caption of the model below). | #76 |
+| `Selection.save(name)` | Keeps the selection's clauses under a name, beside the working map, for `m.saved(name)`; the viewer offers the same names. | #76 |
+| `m.selection.nodes()` | The selected nodes as a table (story 5): every node the clauses resolve to (the node itself, or every node of a selected region), ordered as in § 2.12. `community` is the community of the partition (level 1 of `Communities`) each node belongs to: for a region of kind `community`, that community for every row; for a `subdivision`, the community it is a part of; for an `aggregate`, each node's own small community, so the rows carry several numbers. The degree columns are those of the graph the map was made from. Nothing selected gives a table with the same columns and no rows, whose footer says how to select — not an error. A `Selection` is a node set (§ 2.2). | #76 |
 | `m.hierarchy` | § 3.6. | #63 |
 | `m.file`, `m.levels` | | #69 |
 
@@ -1714,6 +1744,150 @@ identifier or only regions and counts, and nothing is chosen for you.
 
 Nothing was written.
 ```
+
+**The selection model.** One model of what a user selects, highlights and filters on the
+map. The viewer, the URL and Python use it with the same words. It follows Mosaic
+Selections (heer-2025-mosaicselections § 4, § 5.1) and Vega-Lite selections
+(satyanarayan-2017-vegalite § 4): a selection is a list of clauses with a resolution.
+Its gesture rules are Wills's (wills-1996-selection § 3, § 4), which agree with
+Vega-Lite's defaults. The research is r4 § 3
+(`docs/research/review-2026-12/r4-maps/synthesis.md`); the viewer's rules are
+`design/DECISIONS.md`, "The selection: clauses joined by "or"" and "The selection
+model".
+
+*Vocabulary.* Each word has one meaning:
+
+| Word | What it is | Changes the numbers | Changes the layout | Lives in |
+|---|---|---|---|---|
+| hover | The thing under the pointer or the keyboard focus. | no | no | the viewer |
+| highlight | A node set marked on the map from outside the map: `m.highlight(nodes)`, `Table.on_map()`, `Path.on_map()`. A click never changes it. | no | no | the viewer's state |
+| selection | The node set the user is working on, made of clauses. The panel describes and counts it. | the panel's | no | the viewer's state, the URL, Python |
+| display filter | A selection whose views dim what fails it, and whose counts follow it. The viewer's time window is the display filter: one `interval` clause on time. An edge filter (`g.filter(edges=…)`) is a view, not a display filter. | yes | no | the viewer's state, the URL |
+| layer | The values of a result drawn on the map: colour by a result (`layers.*` of the map file). | no | no | the map file |
+| view | Part of a graph defined by text: a filter, a time window, a node set (§ 3.3). Results computed on it are new results. | yes (new results) | no: it is drawn on the same map | the engine |
+| subgraph | A view kept by a node set: `g.subgraph(nodes)`. Saved with `save()`, it is a graph of its own and gets its own map. Node identifiers never change. | yes | yes, once saved and mapped | the engine, a file |
+
+*Clauses.* A clause is (source, kind, value, views) and a join. The source is the
+control that made it: the map's pointer (`map`), the search box (`search`), the time
+strip (`time`), a histogram's brush (`brush:<layer>`), or Python (`python`). `views`
+names the views it was made in. The six kinds:
+
+| Kind | Value | Made by | Static map | Live mode |
+|---|---|---|---|---|
+| `point` | One node or one region. | a click; Enter in search; `m.region("5")`; an identifier | exact | exact |
+| `list` | A set of nodes or regions. | Python (`m.select(table)`); a path; a lasso (when it exists) | exact | exact |
+| `interval` | A range of one layer's values, or a time window. Either end may be open. | a brush; the time strip; `m.interval(layer, start=…, end=…)` | per-region bins, exact unless an end falls inside a bin | exact |
+| `match` | Text searched in labels: region names, and node identifiers in a full map. | `m.match(text)` | exact | exact |
+| `predicate` | A node filter expression of § 3.3, the text `g.filter(nodes=…)` takes. | `m.where(expr)` | refused: it needs the engine | exact |
+| `set` | The name of a saved selection. | `m.saved(name)`, after `Selection.save(name)` | exact, from its clauses | exact |
+
+A control that keeps changing its clause while it is used — a brush being dragged, the
+time window being moved, a search being typed — replaces its own clause. It never adds a
+second one, and the browser history gets one entry when the gesture ends (Mosaic's
+active clause).
+
+*Resolution.* How the clauses are joined into one node set:
+
+- `last` (the default): the new clause alone. It is what a gesture without a modifier
+  does: it replaces the selection (Vega-Lite's default).
+- `union`: a clause joined by "or".
+- `intersect`: a clause joined by "and".
+- complement: a clause joined by "and not" — the other clauses without its nodes.
+
+Each clause keeps its join. The clauses resolve in order, from the first: `select=5&also=10&not=5.2`
+is (5 or 10) and not 5.2. A selection whose joins are all "or" is the viewer's selection
+of 0.1. A selection with one resolution for every clause is Mosaic's and Vega-Lite's;
+mixed joins exist only through the visible mode (below) and Python.
+
+*Crossfilter.* A linked view, such as a histogram beside the map, shows the selection
+without the clauses it made itself (Mosaic's `cross`): a histogram keeps all its bars
+while its own brush moves. The map always shows every clause.
+
+*Empty.* A selection with no clauses is empty. Each view says what that means:
+
+| View | Empty selection | Empty display filter |
+|---|---|---|
+| The map: rings and dimming | nothing marked, nothing dimmed | everything shown |
+| The panel | the graph's overview and its Connections | counts of the whole graph |
+| A linked histogram | the whole graph's distribution only | every bar |
+| `Selection.nodes()` | a table with no rows, whose footer says how to select | — |
+| `g.subgraph(selection)` | an empty view (§ 2.13) | — |
+
+Clauses that resolve to no node are not an empty selection: the panel says "no node
+matches" and keeps the clauses, so that one can be removed.
+
+*Gestures.* The same gesture means the same operation in every view:
+
+| Gesture | Operation (Wills) | Clauses and resolution |
+|---|---|---|
+| Click on a region or node; Enter on a search result | replace | `last`: the selection becomes this `point` clause |
+| Click on empty space | — | the selection becomes empty |
+| Shift+click | toggle | if a clause selects exactly this region or node, it is removed; else a `point` clause joins by "or" (`union`) |
+| Shift+click on empty space | — | nothing |
+| Shift+Enter on a search result | add | a `point` clause joins by "or" |
+| A brush or a lasso | replace | `last`: the selection becomes its `interval` or `list` clause |
+| Shift with a brush or a lasso | add | its clause joins by "or" |
+| A brush or a lasso in the visible mode "Subtract" | subtract | its clause joins by "and not" (complement) |
+| Any gesture in the visible mode "Intersect" | intersect | its clause joins by "and" (`intersect`) |
+
+A brush or a lasso never toggles: an area that changes while it is dragged would make
+things flicker in and out (Wills § 4). Toggle removes a clause, not a node: Shift+click
+on a node inside a selected region adds a clause that adds nothing, and the panel says
+so ("inside another and adds nothing"). To take part of a region away, subtract it.
+The full set of five operations is offered only behind a visible mode that always shows
+the current operation; two operations on one modifier (replace and toggle for a click,
+replace and add for a brush) are the default (Wills § 3, Table 3). The 0.1 viewer has
+the clicks and search only; a brush comes with the linked views
+(`v02-04-linked-distribution-views`), and the visible mode and the lasso need a preview
+first.
+
+*"More like this."* From a selected node, one step widens the selection to the node's
+leaf region, the next to its parent, and so on to the top (heer-2008-generalizedselection,
+query relaxation on the region tree). Each step replaces the `point` clause with a `point`
+clause on the larger region, which is one interval in map order. The panel captions the
+resolved clause in words, never only the step: "Region *Lending hub* (2 levels above
+0x28c6…1d60): 41,207 addresses". In heer-2008's study a relaxed range was read correctly
+only 39 % of the time (n = 16), so the words are not optional. Neighbours,
+components and paths are engine operations in live mode; a static map offers
+neighbours only, from its adjacency chunks.
+
+*Caption.* The panel says the selection in one sentence, and `str(m.selection)` returns
+the same sentence. Each kind has its words: a region or node by its name; a `list` by its
+count and origin ("100 nodes from Python"); an `interval` by its layer and ends
+("pagerank from 0.001 to 0.01", "transfers from March to May 2024"); a `match` by its
+text ("names containing “lend”"); a `predicate` by its expression; a `set` by its name.
+Joins read "or", "and", "but not", with brackets where the order of resolution needs
+them. When a count is approximate the sentence says why ("about: 0.001 falls inside a
+bin"). The sentence is also the accessible description of the selection
+(`m5-16-nonvisual-navigation`).
+
+*Materialized form.* A resolved selection is a sorted list of half-open intervals of map
+positions (`docs/spec/egmap.md` § 5.5). A region is one interval, from
+`regions.first` and `regions.nodes`; a node is a unit interval at `order.inverse` of its
+id; a list is a short list of intervals; joins are linear merges. Counts of a selection
+made of regions and nodes are exact from the region table. An `interval` clause on a layer
+is exact in live mode. In a static map it is counted from `layers.<name>.hist`, exact for
+the bins inside the range; when an end falls inside a bin, the count says it is
+approximate, and the full map refines it from `layers.<name>.node` when those chunks are
+read. Bins serve `last` and `intersect` exactly. A union of value intervals does not merge
+from bins (Mosaic Selections § 5.1): in a static map it counts whole regions instead, and
+the caption says so. A `time` interval is counted from `time.*` buckets the same way. A
+summary map has no map order and no node arrays: its clauses are regions, `match` on
+region names and `interval` from the bins; a node clause there is refused with a message.
+In the engine, intervals become a mask or ranges of node ids of a view (D10).
+
+*Where it travels.* The URL holds clauses only, each once (a repeated clause is dropped
+when the URL is read), in the order they resolve: `select=` the first `point`, `also=`
+points joined by "or" (comma-separated), and `and=` and `not=` for the other joins.
+Values are region keys or node identifiers; `layer:start..end` for an interval;
+`~text` for a match; `where:expression`, percent-encoded, for a predicate. A saved selection is written as
+its clauses, so a link never depends on a name its reader does not have. The time window is in `win=`. A highlight is not in the URL: it
+comes from a Python session or a result, which a link cannot carry. Python reads the
+selection as `m.selection` (`.clauses`, `.nodes()` as Arrow); `g.subgraph(m.selection)`
+makes a view of its nodes; a `predicate` clause round-trips with
+`g.filter(nodes=clause.value)`, and `m.where(view.definition["nodes"])` goes the other
+way. "Copy as code" in the panel writes `m.select(...)` with one argument per clause and
+its name as a comment.
 
 ### 3.9 `Plan`
 
@@ -2785,7 +2959,8 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `m.export()` | #75 | 5 |
 | `m.highlight()` | #76 | 5 |
 | `m.show()` ‡ | `m8-12-cli-rest` | — |
-| `m.selection`, `Selection.kind`, `Selection.nodes()` | #76 | 5 |
+| `m.selection`, `Selection.clauses`, `Selection.nodes()`, `Selection.save()`, `Clause` | #76 | 5 |
+| `m.select()`, `m.region()`, `m.interval()` with `start=` and `end=`, `m.match()`, `m.where()`, `m.saved()` | `f5-01-python-core`, #76 | 5 |
 | `m.hierarchy`, `m.file`, `m.levels` | #63, #69 | — |
 | `Plan.fits`, `Plan.operation`, `Plan.estimate`, `Plan.measured`, `Plan.refusal`, `Plan.to_dict()` | `f1-07-planner-v2`, #40 | 8 |
 | `EverygraphError.message`, `EverygraphError.why`, `EverygraphError.arithmetic`, `EverygraphError.ways_forward`, `EverygraphError.changed`, `EverygraphError.kept`, `EverygraphError.machine_memory_bytes`, `EverygraphError.to_dict()` | #81 | 8 |
@@ -2917,7 +3092,6 @@ Gaps that an issue file now settles are not repeated here.
 | `duckdb.sql("select … from pr")` on an Everygraph table (`api.md` Choice 4) relies on DuckDB accepting any Arrow-stream object by variable name. | Kept as approved; #95 tests it, and documents `duckdb.from_arrow(pr)` if it does not hold. |
 | `docs/DESIGN.md` § 3 names no crate that a Rust user would depend on to get everything. | § 4 writes the functions under the crates that own them. |
 | Scratch "in /tmp" in the previews' plans and stop blocks. | Beside the output (`61 GB scratch`, `.everygraph-7c1e`), as `docs/ux-contract.md` § 3.4 and § 5.4 have it. |
-| § 3.3 and § 3.8 say a table's other columns are not used by `highlight()` in 0.1, while m5-10 asks to highlight by a result column; the viewer preview uses other words for selections. | `f4-02-selection-model` writes one model (clauses and a resolution, as Mosaic and Vega-Lite selections) into § 3.3 and § 3.8. Until then § 3.8 stands. |
 | The previews print a predicted time in every plan (`estimate  3 min 40 s`) and `NVMe` on the `machine` line. | No predicted time and no storage kind (`docs/ux-contract.md` P-19, § 9 items 29, 30); the plan's last line is `needs`. |
 | The previews' shared-map hint, `share it: upload transfers.egmap and viewer.html to any static host`, points at the working map, which is full. | The hint is the export command with `--reveal summary` (story 5, § 9 item 21). |
 
@@ -3120,8 +3294,8 @@ that makes a previewed feature usable)
 | `c.nodes()`, `c.levels`, `c.modularity`, `c.meta`, `Community`, `Community.id`, `Community.nodes()` | The membership table of story 1 has no call in the previews (`c.table()` is per community); `nodes()` follows `m.selection.nodes()`. |
 | `Table.write`, `Table.meta`, `Table.columns`, `Table.num_rows`, `Table.truncated`, `Table.head`, `Table.sizes`, `Table.to_arrow` | § 2.5, § 2.8 and the `--out` of the command; `to_arrow()` because users of Polars and DuckDB expect it. |
 | `p.found`, `p.hops`, `p.truncated`, `p.meta`, `p.nodes()`, `p.edges()`, `p.on_map()` | The `Path` object the issue asks for; `on_map()` mirrors `Table.on_map()`. |
-| `Selection.kind`; `m.file`, `m.levels`, `m.hierarchy`; `Hierarchy.depth`, `Hierarchy.table()`, `Hierarchy.siblings()`, `Hierarchy.of()`; `Plan.operation`, `Plan.fits`, `Plan.estimate`, `Plan.measured`, `Plan.refusal`, `Plan.to_dict()` | The object model the issue asks for; `measured` is what `explain` shows after a run (`docs/ux-contract.md` P-20). |
-| `progress=`, `temp_dir=`, `out=`, `overwrite=`, `reveal=`, `strong=`, `method=`, `resolution=`, `objective=`, `iterations=`, `use_direction=`, `personalize=`, `damping=`, `tol=`, `max_iter=`, `max_edges=`, `self_loops=`, `duplicates=`, `communities=` of `g.map()`, `seed=`, `weight=` of `degrees` and `to_scipy` | Parameters the implementing issues describe without naming (#36, #47, #48, #57, #58, #63, #81, #85), and `overwrite=` for § 2.7. |
+| `Selection.clauses`, `Selection.save()`, `Clause` and its fields, `m.region()`, `m.interval()`, `m.match()`, `m.where()`, `m.saved()`; `m.file`, `m.levels`, `m.hierarchy`; `Hierarchy.depth`, `Hierarchy.table()`, `Hierarchy.siblings()`, `Hierarchy.of()`; `Plan.operation`, `Plan.fits`, `Plan.estimate`, `Plan.measured`, `Plan.refusal`, `Plan.to_dict()` | The object model the issue asks for; `measured` is what `explain` shows after a run (`docs/ux-contract.md` P-20). |
+| `start=`, `end=` (of `m.interval`), `progress=`, `temp_dir=` `out=`, `overwrite=`, `reveal=`, `strong=`, `method=`, `resolution=`, `objective=`, `iterations=`, `use_direction=`, `personalize=`, `damping=`, `tol=`, `max_iter=`, `max_edges=`, `self_loops=`, `duplicates=`, `communities=` of `g.map()`, `seed=`, `weight=` of `degrees` and `to_scipy` | Parameters the implementing issues describe without naming (#36, #47, #48, #57, #58, #63, #81, #85), and `overwrite=` for § 2.7. |
 | `InsufficientDisk`, `InvalidExpression`, `UnknownNode`, `Unsupported`, `OutputExists`, `CorruptFile`, `EverygraphError` and its attributes `message`, `why`, `arithmetic`, `ways_forward`, `changed`, `kept`, `machine_memory_bytes`, `to_dict()`, `Way` and its fields `command`, `python`, `note`, `needs_bytes`, `TruncatedWarning` | § 2.7 and § 2.5; the attributes and fields are the keys of the error document of `docs/ux-contract.md` § 6.1. |
 | `--window`, `--edges`, `--nodes`, `--avoid-hubs`, `--reveal`, `--deep`, `--no-weight`, `--directed`, `--undirected`, `--strong`, `--use-direction`, `--self-loops`, `--duplicates`, `--overwrite`, `--personalize`, `--precision` of `run pagerank` | Items 9, 16, 18 and 10. |
 | `ids=` of `eg.read`; `--ids`, `--topology-only`, `compact` and its `--out` | `design/DECISIONS.md` rows of 2026-11-26: "How identifiers are read: `ids=`", "A structure-only export", "The `compact` command". |

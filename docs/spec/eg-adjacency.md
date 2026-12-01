@@ -229,14 +229,18 @@ exploratory counts and interleaved times (16 threads unless said):
   lists slower on twitter-sym.
 - Chunks gain when one query reads one hub (twitter-sym, sk-2005): its whole list in
   0.42–0.54× the time (the chunks decode in parallel), common neighbours with a small
-  node in 0.001–0.003× (a few chunks instead of the whole list). Hub lists held raw in memory beside the
-  adjacency, which needs no format change, gain as much or more: 0.28–0.29× and
-  0.001–0.005×. Restart offsets would cost 0.011 bits per entry at 1,024 entries per
-  chunk.
+  node in 0.001–0.003× (a few chunks instead of the whole list). Hub lists above 1,024
+  entries held raw in memory beside the adjacency need no format change and give
+  0.28–0.29× and 0.001–0.005× (0.0047 against 0.0035 with chunks for common neighbours
+  on twitter-sym), but they cost memory: 4.0 GB on twitter-sym and 5.5 GB on sk-2005,
+  against 1.6 and 1.7 GB of compressed hub records. Restart offsets would cost 0.011
+  bits per entry at 1,024 entries per chunk.
 
-The case left, an intersection against a hub that is not held raw (out of memory),
-can be served later by a block codec value with a chunk directory: a version-1 reader
-refuses the value (§ 6), so it needs no new version.
+The case left, an intersection against a hub that is not held raw (out of memory, or a
+budget too small for the raw lists), can be served later by a new block codec value
+with a chunk directory (§ 6). A version-1 reader refuses any non-zero codec byte when
+it opens the index (`UnsupportedBlockCodec`), so one chunked block makes the whole
+adjacency unreadable to it.
 
 **A merged run is byte-identical to the run an encoder writes for the same pairs** (and
 the same events): records, Elias–Fano sequences, the `.events` section and the greedy
@@ -288,7 +292,10 @@ the correctness oracle's corpus, property tests and a fuzz target
 ## 6. Versions
 
 The version field changes when a reader of the previous version would misread the
-bytes. A new block codec or a new flag needs a new version or a defined flag; a reader
+bytes. A new flag needs a new version or a defined flag. A new block codec needs a codec
+value that this revision does not define: a version-1 reader refuses the whole index at
+open (`UnsupportedBlockCodec`) when any block has it, so the version field need not
+change, and such a file is unreadable to version-1 readers. A reader
 refuses what it does not know (unknown version, any flag this revision does not define —
 bit 1 is defined, bit 0 is reserved and refused — any non-zero codec byte), it never
 guesses. Node ids wider than 32 bits (DESIGN D3, a later build) are a new version:

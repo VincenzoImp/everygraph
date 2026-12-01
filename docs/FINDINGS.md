@@ -1922,15 +1922,21 @@ across arms). Time of the arm over base in the same round, median:
 - Chunks of 256 are slower on twitter-sym: `PageRank` 1.41×, forward lists 1.35×.
 - Times are from a loaded machine (load average up to 74): single-thread rounds of one
   cell range from 0.33 to 1.32. Both lab arms also skip the product's per-list target
-  check, which favours them; the no-gain result holds despite it.
+  check, which favours them; this alone gives BFS 0.87–0.98× at one thread, so the
+  sk-2005 BFS-from-hub cell (0.97) is not a gain of chunks. The no-gain result holds
+  despite the bias.
 - Restart offsets cost 0.011 bits per entry at 1,024 entries per chunk on twitter-sym
   and sk-2005 (0.055–0.069 at 256), against 16.09 and 11.09 bits per entry for the store.
 
 **Decision: no-go for version 1** (`docs/spec/eg-adjacency.md` § 4): chunks gained only
-on queries that read one hub, and hub lists held raw beside the store, which need no
-format change, gained as much there (common neighbours, overlapping ranges) or more (a
-hub's whole list). An intersection against a hub that is not held raw
-(out of core) is the case left; a later block codec value can add a chunk directory.
+on queries that read one hub. Hub lists held raw beside the store need no format change
+and gain more on a hub's whole list (0.29× against 0.42×) and about as much on common
+neighbours (0.0047× against 0.0035× on twitter-sym, ranges overlapping), at a memory
+cost: raw lists above 1,024 entries hold 4.0 GB on twitter-sym and 5.5 GB on sk-2005,
+against 1.6 and 1.7 GB of compressed hub records. An intersection against a hub that is
+not held raw (out of core, or a small budget) is the case left; a later block codec value
+can add a chunk directory, and one such block makes the adjacency unreadable to
+version-1 readers.
 
 **Not done.** No out-of-core or browser-tier run, so the case left is not measured. No
 official run. Friendster ran close to its 16 GB limit (noisy) and without chunks of

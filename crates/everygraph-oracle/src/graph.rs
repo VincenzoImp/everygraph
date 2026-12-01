@@ -57,7 +57,9 @@ pub struct Graph {
     pub src: Vec<u32>,
     /// Target of each event.
     pub dst: Vec<u32>,
-    /// Optional weight of each event (positive and finite).
+    /// Optional weight of each event: finite and not negative. A weight of 0 is allowed
+    /// (`docs/spec/graph-semantics.md` § 4.4): the pair costs nothing on a path and counts
+    /// nothing for PageRank and communities, but it is still a pair.
     pub weight: Option<Vec<f64>>,
     /// Optional timestamp of each event.
     pub time: Option<Vec<i64>>,
@@ -93,8 +95,8 @@ impl Graph {
         self.src.len()
     }
 
-    /// Checks that the columns have equal lengths, ids are below `n`, weights are
-    /// positive and finite, and the partition has one label per node.
+    /// Checks that the columns have equal lengths, ids are below `n`, weights are finite
+    /// and not negative, and the partition has one label per node.
     ///
     /// # Errors
     ///
@@ -108,9 +110,10 @@ impl Graph {
             if w.len() != rows {
                 return Err(format!("weight has {} rows, expected {rows}", w.len()));
             }
-            if let Some(i) = w.iter().position(|x| !(x.is_finite() && *x > 0.0)) {
+            // `-0.0 >= 0.0`, so a negative zero passes; it is the same cost as 0.
+            if let Some(i) = w.iter().position(|x| !(x.is_finite() && *x >= 0.0)) {
                 return Err(format!(
-                    "weight of row {i} is {}, not positive and finite",
+                    "weight of row {i} is {}, negative or not finite",
                     w[i]
                 ));
             }

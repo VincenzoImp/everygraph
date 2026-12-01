@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use everygraph_core::{AccessHint, ByteSource, Memory, ReadError};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
-use everygraph_kernels::edge_map::{Compressed, CompressedStream, Csr, RawCopy, Source, Stream};
+use everygraph_kernels::edge_map::{Compressed, Raw, Source};
 use everygraph_query::{Columns, Graph};
 
 /// What a pair carries: its events, the sum of their weights, the first and last time.
@@ -168,18 +168,15 @@ pub struct Stored {
     pub lists: Lists,
     pub index: AdjacencyIndex,
     pub data: Vec<u8>,
-    pub raw: RawCopy,
+    pub raw: Raw<'static>,
     map: MmapSource,
     pub file: Counted<FileSource>,
-    stream: FileSource,
-    files: [PathBuf; 2],
+    path: PathBuf,
 }
 
 impl Drop for Stored {
     fn drop(&mut self) {
-        for f in &self.files {
-            let _ = std::fs::remove_file(f);
-        }
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -190,16 +187,11 @@ impl Stored {
         std::fs::create_dir_all(&dir).unwrap();
         let k = NEXT.fetch_add(1, Ordering::Relaxed);
         let id = std::process::id();
-        let files = [
-            dir.join(format!("{id}-{k}.data")),
-            dir.join(format!("{id}-{k}.targets")),
-        ];
+        let path = dir.join(format!("{id}-{k}.data"));
         let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-        std::fs::write(&files[0], &encoded.data).unwrap();
-        let bytes: Vec<u8> = lists.targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-        std::fs::write(&files[1], bytes).unwrap();
+        std::fs::write(&path, &encoded.data).unwrap();
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-        let raw = RawCopy::decode(
+        let raw = Raw::decode(
             &Adjacency::new(&index, &encoded.data).unwrap(),
             &Memory::unlimited(),
         )
@@ -209,13 +201,12 @@ impl Stored {
             index,
             data: encoded.data,
             raw,
-            map: MmapSource::open(&files[0]).unwrap(),
+            map: MmapSource::open(&path).unwrap(),
             file: Counted {
-                inner: FileSource::open(&files[0]).unwrap(),
+                inner: FileSource::open(&path).unwrap(),
                 reads: AtomicU64::new(0),
             },
-            stream: FileSource::open(&files[1]).unwrap(),
-            files,
+            path,
         }
     }
 
@@ -229,8 +220,8 @@ impl Stored {
         }
     }
 
-    pub fn csr(&self) -> Csr<'_> {
-        Csr::new(&self.lists.offsets, &self.lists.targets).unwrap()
+    pub fn csr(&self) -> Raw<'_> {
+        Raw::new(&self.lists.offsets, &self.lists.targets).unwrap()
     }
 
     pub fn heap(&self) -> Compressed<'_> {
@@ -241,13 +232,9 @@ impl Stored {
         Compressed::mapped(&self.index, &self.map).unwrap()
     }
 
-    pub fn stream(&self) -> Stream<'_> {
-        Stream::new(&self.lists.offsets, &self.stream).unwrap()
-    }
-
     /// The compressed lists read through the file in the smallest window.
-    pub fn streamed(&self) -> CompressedStream<'_> {
-        CompressedStream::new(&self.index, &self.file, 0).unwrap()
+    pub fn streamed(&self) -> Compressed<'_> {
+        Compressed::streamed(&self.index, &self.file, 0).unwrap()
     }
 }
 
@@ -294,7 +281,7 @@ pub fn on_every_source<Q: Query>(f: &Fixture, q: &Q) -> Q::Out {
             "csr",
             q.run(&f.graph(&f.out.csr(), inn.map(Stored::csr).as_ref())),
         ),
-        ("rawcopy", q.run(&f.graph(&f.out.raw, inn.map(|s| &s.raw)))),
+        ("raw copy", q.run(&f.graph(&f.out.raw, inn.map(|s| &s.raw)))),
         (
             "heap",
             q.run(&f.graph(&f.out.heap(), inn.map(Stored::heap).as_ref())),
@@ -302,10 +289,6 @@ pub fn on_every_source<Q: Query>(f: &Fixture, q: &Q) -> Q::Out {
         (
             "mapped",
             q.run(&f.graph(&f.out.mapped(), inn.map(Stored::mapped).as_ref())),
-        ),
-        (
-            "stream",
-            q.run(&f.graph(&f.out.stream(), inn.map(Stored::stream).as_ref())),
         ),
         (
             "streamed",
