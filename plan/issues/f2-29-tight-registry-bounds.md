@@ -16,4 +16,10 @@ For the other entries, find which holder is far above its use (the counting allo
 - [ ] Per entry and family, named smallest budget over ledger peak, before and after, in the PR (exploratory).
 - [ ] No call refused or killed at its named budget on the oracle corpus and the real graphs of the review of PR #578.
 
+**Left after the BFS slice**
+- K-core: its buckets in vectors that double, and a node's old copies in the buckets it passed through; core numbers copied into the result.
+- Components: the numbering's roots and counts by size beside the result (24 bytes a node declared).
+- A least for every `upper` holder left: SCC's per-node state has one; k-core's, Leiden's.
+- A witness graph for each `upper` holder left, where its use reaches its bound (the planner review, § 4.2).
+
 **Depends on** {{#f1-01-engine-registry}}
