@@ -120,7 +120,7 @@ fn work(args: &Args, c: &Counts) -> Work {
     // when it may stop early (`pagerank::pagerank`).
     let (undirected, counted) = (u64::from(!c.directed), u64::from(edges(args)));
     let max_iter = u64::from(args.get(MAX_ITER));
-    let first = if args.get(TOL) > 0.0 { 1 } else { max_iter };
+    let first = if args.get(TOL) > 0.0 { 1 } else { max_iter }.min(max_iter);
     Work {
         step: "compute ranks",
         holders,

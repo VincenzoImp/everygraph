@@ -2134,7 +2134,37 @@ fn every_entry_declares_what_the_engine_reads() {
     names.dedup();
     assert_eq!(names.len(), entries.len());
     assert!(names.contains(&("pagerank", None)) && names.contains(&("components", Some("strong"))));
-    assert_eq!(everygraph_engine::listing().len(), entries.len());
+    // A flagged entry has a sibling without a flag, whose parameters do not take the
+    // flag's name; the listing shows the flag beside the sibling.
+    let listed = everygraph_engine::listing();
+    for e in entries.iter().filter(|e| e.flag.is_some()) {
+        let flag = e.flag.unwrap();
+        let sibling = entries
+            .iter()
+            .find(|s| s.name == e.name && s.flag.is_none());
+        let sibling = sibling.unwrap_or_else(|| panic!("{} has no entry without a flag", e.name));
+        assert!(
+            sibling.params.iter().all(|p| p.name != flag),
+            "{} {flag}",
+            e.name
+        );
+        assert!(e.params.iter().all(|p| p.name != flag), "{} {flag}", e.name);
+        let item = listed.iter().find(|l| l.entry.name == e.name).unwrap();
+        assert!(
+            item.flags
+                .iter()
+                .any(|(f, entry)| *f == flag && std::ptr::eq(*entry, *e))
+        );
+        // A result's key selects its entry again.
+        let found = everygraph_engine::operation(e.name, [(flag, "true")]).unwrap();
+        assert!(std::ptr::eq(found, *e));
+        let found = everygraph_engine::operation(e.name, [(flag, "false")]).unwrap();
+        assert!(std::ptr::eq(found, *sibling));
+    }
+    assert_eq!(
+        listed.len(),
+        entries.iter().filter(|e| e.flag.is_none()).count()
+    );
     for e in &entries {
         assert!(
             (1..=11).contains(&e.name.len()) && e.name.bytes().all(|b| b.is_ascii_lowercase()),

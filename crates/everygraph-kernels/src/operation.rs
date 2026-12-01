@@ -129,7 +129,8 @@ impl Range {
         Self::Whole(least, i64::MAX)
     }
 
-    /// Whether `value` is in it; a value of another type is not checked here.
+    /// Whether `value` is in it. A range has its parameter's type ([`Param::range`]),
+    /// and a value of another type is refused before this check; `Unset` has no range.
     fn holds(self, value: &Value) -> bool {
         match (self, value) {
             (Self::Whole(a, b), Value::Count(x)) => (a..=b).contains(&i64::from(*x)),
@@ -268,8 +269,35 @@ impl Param {
     }
 
     /// The same, taking only the values of `range`.
+    ///
+    /// # Panics
+    ///
+    /// When `range` is of another type than the parameter, or its default is outside
+    /// it: in a static, the crate does not compile.
+    ///
+    /// ```compile_fail
+    /// use everygraph_kernels::operation::{Param, Range};
+    /// static P: Param = Param::count("n", 1, "").range(Range::Real(0.0, 1.0));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use everygraph_kernels::operation::{Param, Range};
+    /// static P: Param = Param::real("d", 1.5, "").range(Range::Real(0.0, 1.0));
+    /// ```
     #[must_use]
     pub const fn range(self, range: Range) -> Self {
+        let typed = matches!(
+            (self.ty, range),
+            (Type::Count | Type::Int, Range::Whole(..)) | (Type::Real, Range::Real(..))
+        );
+        assert!(typed, "a range of another type than its parameter");
+        let inside = match (self.default, range) {
+            (Some(Literal::Count(x)), Range::Whole(a, b)) => a <= x as i64 && x as i64 <= b,
+            (Some(Literal::Int(x)), Range::Whole(a, b)) => a <= x && x <= b,
+            (Some(Literal::Real(x)), Range::Real(a, b)) => a <= x && x <= b,
+            _ => true,
+        };
+        assert!(inside, "a default outside its range");
         Self {
             range: Some(range),
             ..self

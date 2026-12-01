@@ -12,13 +12,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{ByteSource, Memory, MemoryError, par};
+use everygraph_engine::CallError;
 use everygraph_engine::run::{self, Call, Column, Output, RunError};
 use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::Key;
 use everygraph_io::{FileSink, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings};
-use everygraph_kernels::operation::{Shape, Value as Arg};
+use everygraph_kernels::operation::{ArgError, Shape, Value as Arg};
 use everygraph_kernels::pagerank::PageRank;
 use serde_json::{Value, json};
 
@@ -95,10 +96,10 @@ enum Algorithm {
     Pagerank {
         #[command(flatten)]
         on: On,
-        #[arg(long, value_name = "X", value_parser = args::probability,
+        #[arg(long, value_name = "X", value_parser = args::real,
             default_value_t = PageRank::default().damping)]
         damping: f64,
-        #[arg(long, value_name = "X", value_parser = args::tolerance,
+        #[arg(long, value_name = "X", value_parser = args::real,
             default_value_t = PageRank::default().tol)]
         tol: f64,
         #[arg(long, value_name = "N", value_parser = args::count,
@@ -207,6 +208,16 @@ pub(crate) fn main(args: Args) -> u8 {
     };
     let call = match everygraph_engine::call(name, given) {
         Ok(call) => call,
+        Err(CallError::Args(ArgError::Range { name, value, range })) => {
+            let value = match value {
+                Arg::Real(x) => x.to_string(),
+                Arg::Count(x) => x.to_string(),
+                other => format!("{other:?}"),
+            };
+            let option = name.replace('_', "-");
+            let what = format!("--{option} must be {range}, not {value}.");
+            return failure::usage(what, "run").report(on.common.json);
+        }
         Err(e) => return failure::internal(&e.to_string()).report(on.common.json),
     };
     execute(call, &on, node.as_deref()).unwrap_or_else(|failure| failure.report(on.common.json))

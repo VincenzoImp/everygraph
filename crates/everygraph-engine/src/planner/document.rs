@@ -132,9 +132,11 @@ fn python(call: &Call) -> String {
 fn how_often(times: Times) -> String {
     match times {
         Times::Between(_, 0) => "no pass".to_owned(),
-        Times::Between(1, 1) => "1 pass".to_owned(),
-        Times::Between(low, high) if low == high => format!("{high} passes"),
-        Times::Between(_, high) => format!("at most {high} passes"),
+        Times::Between(low, high) => {
+            let unit = if high == 1 { "pass" } else { "passes" };
+            let bound = if low == high { "" } else { "at most " };
+            format!("{bound}{high} {unit}")
+        }
         Times::Open(words) => words.to_owned(),
     }
 }

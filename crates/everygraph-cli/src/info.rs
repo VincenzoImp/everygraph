@@ -90,8 +90,12 @@ fn stale(result: &ListedResult) -> Option<&'static str> {
         return Some("input");
     }
     let version = result.provenance.parameters.get("version");
-    let current =
-        everygraph_engine::operation(&result.provenance.operation).map(|e| e.version.to_string());
+    let parameters = result.provenance.parameters.iter();
+    let current = everygraph_engine::operation(
+        &result.provenance.operation,
+        parameters.map(|(k, v)| (k.as_str(), v.as_str())),
+    )
+    .map(|e| e.version.to_string());
     (version != current.as_ref()).then_some("version")
 }
 

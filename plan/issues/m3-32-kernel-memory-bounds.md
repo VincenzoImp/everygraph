@@ -24,6 +24,6 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 - [ ] Every run of the corpus holds at most its plan's peak plus the fixed slack (counting allocator).
 - [ ] Reserved ÷ planned is recorded per kernel on lj, orkut and one graph of another family; each loose bound has its cause written in the registry entry.
 - [ ] Strong components refuse with a smallest budget, and that budget runs.
-- [ ] The pairs of strong components spill: their registry holder (`crates/everygraph-kernels/src/scc/entry.rs`, `pairs found`, `unknown` today) becomes `spillable`, with its least, its most and its scratch (ADR 0032), and the pairs beyond what the budget leaves go to scratch, so a run never exceeds its budget whatever the graph's structure. The entry then becomes `stable`.
+- [ ] The pairs of strong components spill: their registry holder (`crates/everygraph-kernels/src/scc/entry.rs`, `pairs found`, `unknown` today) becomes `spillable`, with its least, its most and its scratch (ADR 0032), and the pairs beyond what the budget leaves go to scratch, so a run never exceeds its budget whatever the graph's structure. The entry then becomes `stable`. The check of `tests/planner.rs` (`check_against`) then compares a run with the plan's peak plus what spillable holders take beyond their least (`Cost::more`), since a spilling run at a large budget takes up to its most.
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}

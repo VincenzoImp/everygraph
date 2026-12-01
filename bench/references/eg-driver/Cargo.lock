@@ -111,6 +111,7 @@ dependencies = [
 name = "everygraph-kernels"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "everygraph-core",
  "everygraph-format",
 ]

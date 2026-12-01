@@ -50,12 +50,27 @@ pub fn operations() -> Vec<&'static Entry> {
     all
 }
 
-/// The operation named `name`, as a call without a flag reaches it.
+/// The operation named `name` that made a result whose key holds `parameters`: the
+/// entry whose flag is `true` among them, else the entry of that name without a flag.
 #[must_use]
-pub fn operation(name: &str) -> Option<&'static Entry> {
-    operations()
+pub fn operation<'p>(
+    name: &str,
+    parameters: impl IntoIterator<Item = (&'p str, &'p str)>,
+) -> Option<&'static Entry> {
+    let named: Vec<&'static Entry> = operations()
         .into_iter()
-        .find(|e| e.name == name && e.flag.is_none())
+        .filter(|e| e.name == name)
+        .collect();
+    let set: Vec<&str> = parameters
+        .into_iter()
+        .filter(|(_, v)| *v == "true")
+        .map(|(k, _)| k)
+        .collect();
+    named
+        .iter()
+        .find(|e| e.flag.is_some_and(|f| set.contains(&f)))
+        .or_else(|| named.iter().find(|e| e.flag.is_none()))
+        .copied()
 }
 
 /// Why a call could not be made.
@@ -63,6 +78,8 @@ pub fn operation(name: &str) -> Option<&'static Entry> {
 pub enum CallError {
     /// No operation has this name.
     Operation(String),
+    /// Two flags that each select an entry are set.
+    Flags(&'static str, &'static str),
     /// Its parameters were not taken.
     Args(ArgError),
 }
@@ -71,6 +88,7 @@ impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Operation(name) => write!(f, "no operation {name}"),
+            Self::Flags(a, b) => write!(f, "{a} and {b} select two operations: set one"),
             Self::Args(e) => e.fmt(f),
         }
     }
@@ -84,7 +102,8 @@ impl std::error::Error for CallError {}
 ///
 /// # Errors
 ///
-/// [`CallError`] for a name no operation has, or parameters its entry does not take.
+/// [`CallError`] for a name no operation has, two flags set, or parameters its entry
+/// does not take.
 pub fn call<'n>(
     name: &str,
     given: impl IntoIterator<Item = (&'n str, Value)>,
@@ -94,29 +113,37 @@ pub fn call<'n>(
         .filter(|e| e.name == name)
         .collect();
     let mut given: Vec<(&str, Value)> = given.into_iter().collect();
-    let mut chosen = named.iter().find(|e| e.flag.is_none());
+    let mut chosen: Option<&'static Entry> = None;
     for e in &named {
         let Some(flag) = e.flag else { continue };
         if let Some(i) = given.iter().position(|(n, _)| *n == flag) {
             match given.remove(i).1 {
-                Value::Bool(true) => chosen = Some(e),
+                Value::Bool(true) => match chosen.and_then(|c| c.flag) {
+                    Some(other) => return Err(CallError::Flags(other, flag)),
+                    None => chosen = Some(e),
+                },
                 Value::Bool(false) => {}
                 _ => return Err(CallError::Args(ArgError::Type(flag))),
             }
         }
     }
-    let entry = chosen.ok_or_else(|| CallError::Operation(name.to_owned()))?;
+    let entry = chosen
+        .or_else(|| named.iter().find(|e| e.flag.is_none()).copied())
+        .ok_or_else(|| CallError::Operation(name.to_owned()))?;
     entry.call(given).map_err(CallError::Args)
 }
 
 /// One operation as the interfaces list it: its entry (name, version, doc line,
-/// parameters with their defaults and doc lines, capability sheet) and its result
-/// columns on an undirected graph and on a directed one with in-lists, for a call at its
-/// defaults.
+/// parameters with their defaults and doc lines, capability sheet), the flags that select
+/// the other entries of its name, and its result columns on an undirected graph and on a
+/// directed one with in-lists, for a call at its defaults.
 #[derive(Clone, Debug)]
 pub struct Listed {
-    /// The entry.
+    /// The entry a call without a flag reaches.
     pub entry: &'static Entry,
+    /// Each flag of its name, a flag parameter (`components(strong=True)`), with the
+    /// entry it selects, whose doc line is the flag's.
+    pub flags: Vec<(&'static str, &'static Entry)>,
     /// The columns of its result on an undirected graph.
     pub undirected: &'static [ColumnSpec],
     /// The columns of its result on a directed graph whose file holds its in-lists.
@@ -130,7 +157,7 @@ pub fn listing() -> Vec<Listed> {
     list(operations())
 }
 
-/// `entries`, as [`listing`] lists them.
+/// `entries`, as [`listing`] lists them: one item per name.
 ///
 /// # Panics
 ///
@@ -140,8 +167,9 @@ pub fn listing() -> Vec<Listed> {
 pub fn list(mut entries: Vec<&'static Entry>) -> Vec<Listed> {
     entries.sort_by_key(|e| e.category);
     entries
-        .into_iter()
-        .map(|entry| {
+        .iter()
+        .filter(|e| e.flag.is_none())
+        .map(|&entry| {
             // A parameter without a default takes any value of its type: the columns do
             // not depend on it.
             let given = entry
@@ -159,8 +187,14 @@ pub fn list(mut entries: Vec<&'static Entry>) -> Vec<Listed> {
                 })
                 .columns
             };
+            let flags = entries
+                .iter()
+                .filter(|e| e.name == entry.name)
+                .filter_map(|e| Some((e.flag?, *e)))
+                .collect();
             Listed {
                 entry,
+                flags,
                 undirected: columns(false),
                 directed: columns(true),
             }
