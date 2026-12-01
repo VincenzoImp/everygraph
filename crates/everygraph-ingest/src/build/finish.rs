@@ -349,8 +349,8 @@ pub(super) fn multiplicities<'a, R: ByteSource>(
                 }
             }
         }
-        *error.lock().unwrap_or_else(PoisonError::into_inner) = Some(BuildError::Scratch(
-            io::Error::other("the multiplicities file is damaged"),
+        *error.lock().unwrap_or_else(PoisonError::into_inner) = Some(BuildError::scratch_damaged(
+            "the multiplicities file is damaged",
         ));
         None
     });

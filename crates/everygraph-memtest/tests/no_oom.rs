@@ -328,3 +328,27 @@ fn a_long_search_finds_no_graph_where_untracked_heap_grows() {
         search(&[1 << 12, 1 << 14, 1 << 16], true, 200, &dir.0);
     });
 }
+
+/// Leiden's fast mode reserves its order of node blocks (16 bytes for each 64 nodes,
+/// D-18): its untracked heap does not grow with the graph. The slope test's limit is
+/// four times what the order alone holds, so this test is tighter.
+#[test]
+fn leiden_fast_mode_holds_no_untracked_heap_that_grows() {
+    alone(|| {
+        let dir = Dir::new("leiden-fast");
+        let op = Op::Kernel(Kernel::LeidenFast, Regime::Mapped);
+        let points: Vec<_> = [1 << 16, 1 << 18]
+            .into_iter()
+            .map(|n| {
+                let input = Input::prepare(&FAMILIES[0].at(n), &dir.0.join("input"));
+                let run = measure(None, None, &dir.0.join("scratch"), |memory, scratch| {
+                    op.run(&input, memory, scratch)
+                });
+                assert!(check(op, None, &run));
+                (f64::from(n), run.untracked() as f64)
+            })
+            .collect();
+        let s = top_slope(&points);
+        assert!(s <= SLOPE_LIMIT / 16.0, "{s:.3} B/node: {points:?}");
+    });
+}

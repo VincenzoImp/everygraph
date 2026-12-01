@@ -73,7 +73,7 @@ def block(doc: Mapping[str, Any]) -> str:
     name = g["path"].replace("\\", "/").rsplit("/", 1)[-1] if g["path"] else "the graph"
     head = f"{name} · {_text.size(g['bytes'])} · {g['nodes']:,} nodes · {g['edges']:,} edges"
     machine = f"{m['cores']} cores"
-    if m["memory_bytes"]:
+    if m.get("memory_bytes"):
         free = m["memory_free_bytes"]
         limit = m["memory_limit_bytes"]
         room = (f"{_text.size(limit)} allowed by the container" if limit is not None and limit < m["memory_bytes"]

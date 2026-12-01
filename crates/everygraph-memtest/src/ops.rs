@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use everygraph_community::Mode;
 use everygraph_core::{ByteSource, Memory, MemoryError};
 use everygraph_engine::planner;
 use everygraph_engine::run::Call;
@@ -287,6 +288,8 @@ pub enum Kernel {
     Degrees,
     /// Leiden, deterministic mode.
     Leiden,
+    /// Leiden, fast mode.
+    LeidenFast,
 }
 
 /// An operation under test.
@@ -355,8 +358,8 @@ pub fn known(op: Op) -> Option<&'static Known> {
 }
 
 /// Every operation, each kernel in both regimes.
-pub const OPS: [Op; 20] = {
-    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, PageRank, Sssp, Wcc};
+pub const OPS: [Op; 21] = {
+    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, LeidenFast, PageRank, Sssp, Wcc};
     use Regime::{Mapped, Streamed};
     [
         Op::Ingest,
@@ -369,6 +372,7 @@ pub const OPS: [Op; 20] = {
         Op::Kernel(KCore, Mapped),
         Op::Kernel(Degrees, Mapped),
         Op::Kernel(Leiden, Mapped),
+        Op::Kernel(LeidenFast, Mapped),
         Op::Kernel(PageRank, Streamed),
         Op::Kernel(Bfs, Streamed),
         Op::Kernel(Hops, Streamed),
@@ -515,7 +519,7 @@ impl Kernel {
             Self::Wcc => ("components", None),
             Self::KCore => ("kcore", None),
             Self::Degrees => ("degrees", None),
-            Self::Hops | Self::Sssp | Self::Leiden => return None,
+            Self::Hops | Self::Sssp | Self::Leiden | Self::LeidenFast => return None,
         };
         everygraph_engine::call(name, given).ok()
     }
@@ -566,8 +570,15 @@ impl Kernel {
     /// Runs the kernel on `lists`.
     fn run<S: Source>(self, lists: &S, input: &Input, memory: &Memory) -> Result<(), Failure> {
         let settings = Settings::default();
-        if self == Self::Leiden {
-            let options = everygraph_community::Options::default();
+        if let Self::Leiden | Self::LeidenFast = self {
+            let options = everygraph_community::Options {
+                mode: if self == Self::Leiden {
+                    Mode::Deterministic
+                } else {
+                    Mode::Fast
+                },
+                ..everygraph_community::Options::default()
+            };
             return everygraph_community::leiden(lists, memory, settings, &options)
                 .map(drop)
                 .map_err(kernel);
@@ -604,7 +615,7 @@ impl Kernel {
             }
             Self::KCore => kcore::kcore(&plan, memory).map(drop),
             Self::Degrees => degrees::degrees(&plan, memory, Loop::Twice).map(drop),
-            Self::Leiden => Err(Error::Invalid("Leiden runs without a plan")),
+            Self::Leiden | Self::LeidenFast => Err(Error::Invalid("Leiden runs without a plan")),
         })
         .map_err(kernel)
     }

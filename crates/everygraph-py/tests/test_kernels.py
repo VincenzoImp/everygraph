@@ -473,6 +473,23 @@ def test_a_long_call_prints_its_plan_block_first(small, monkeypatch, capsys):
     assert lines[4] == "  plan      in memory — the graph fits the memory budget"
 
 
+def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, validate):
+    from everygraph import _plan
+
+    _, path = small
+    doc = eg.read(path, progress=False).explain("kcore", memory="2GB").to_dict()
+    # A platform that reports no memory and no free space (macOS, Windows): the keys
+    # are absent, never 0 (ux-contract § 3.6).
+    for key in ("memory_bytes", "memory_free_bytes"):
+        doc["machine"].pop(key, None)
+    doc["scratch"].pop("free_bytes", None)
+    doc["output"].pop("free_bytes", None)
+    doc["budget"]["above_free"] = False
+    validate(doc, "urn:everygraph:schema:plan:1")
+    machine = _plan.block(doc).splitlines()[2]
+    assert machine == f"  machine   {doc['machine']['cores']} cores", machine
+
+
 def test_a_stop_prints_the_stop_block(capsys):
     from everygraph._progress import Progress
 

@@ -5,13 +5,13 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{NodeId, par};
+use everygraph_core::{NodeId, Reservation, par, widen};
 
 use super::ef::EliasFano;
 use super::index::AdjacencyIndex;
 use super::simd::Decoder;
 use super::svb::Corrupt;
-use super::{DecodeError, FormatError};
+use super::{DecodeError, FormatError, ListError};
 
 /// Nodes per task when offsets are written in parallel.
 const OFFSET_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 16).expect("non-zero");
@@ -186,6 +186,30 @@ fn grow(buf: &mut Vec<u32>, len: usize) {
     if buf.len() < len {
         buf.resize(len, 0);
     }
+}
+
+/// [`grow`] within `held`, which holds the capacity of `buf`. The old buffer is freed
+/// before the new one is allocated, so the two are never live together: its contents
+/// are decoded again. On an error `buf` is empty and `held` holds nothing.
+fn grow_held(buf: &mut Vec<u32>, len: usize, held: &mut Reservation) -> Result<(), ListError> {
+    if buf.len() >= len {
+        return Ok(());
+    }
+    *buf = Vec::new();
+    let bytes = widen(len).saturating_mul(widen(size_of::<u32>()));
+    let grown = held
+        .try_resize(bytes)
+        .map_err(ListError::Budget)
+        .and_then(|()| {
+            buf.try_reserve_exact(len)
+                .map_err(|_| ListError::OutOfMemory { bytes })
+        });
+    if let Err(e) = grown {
+        held.shrink(held.bytes());
+        return Err(e);
+    }
+    buf.resize(len, 0);
+    Ok(())
 }
 
 /// Entries the SIMD decoders may write past the last list: their last group needs no
@@ -423,8 +447,8 @@ impl<'a> Adjacency<'a> {
         self.index
     }
 
-    /// The neighbours of `v`, decoded into `buf` (which grows as needed and is never
-    /// shrunk, so reusing it costs nothing).
+    /// The neighbours of `v`, decoded into `buf`, whose memory `held` holds: `buf`
+    /// grows as needed, with `held`, and is never shrunk, so reusing it costs nothing.
     ///
     /// # Untrusted input
     ///
@@ -435,7 +459,9 @@ impl<'a> Adjacency<'a> {
     ///
     /// # Errors
     ///
-    /// [`DecodeError`] if the record of `v` is corrupt.
+    /// [`ListError::Decode`] if the record of `v` is corrupt; [`ListError::Budget`] or
+    /// [`ListError::OutOfMemory`] if `buf` has to grow beyond what the budget of `held`
+    /// or the allocator gives.
     ///
     /// # Panics
     ///
@@ -444,20 +470,21 @@ impl<'a> Adjacency<'a> {
         &self,
         v: NodeId,
         buf: &'b mut Vec<u32>,
-    ) -> Result<&'b [u32], DecodeError> {
+        held: &mut Reservation,
+    ) -> Result<&'b [u32], ListError> {
         let d = self.index.degree(v);
         let d = usize::try_from(d).expect("usize has at least 32 bits");
-        let k = self.prefix(v, d, d, buf)?;
+        let k = self.prefix(v, d, d, buf, held)?;
         Ok(&buf[..k])
     }
 
     /// The first `k` neighbours of `v` (all of them if it has fewer), decoded into
-    /// `buf`, without decoding the rest of the list. The degree is
-    /// [`AdjacencyIndex::degree`].
+    /// `buf` as by [`neighbors`](Self::neighbors), without decoding the rest of the
+    /// list. The degree is [`AdjacencyIndex::degree`].
     ///
     /// # Errors
     ///
-    /// [`DecodeError`] if the record of `v` is corrupt where it was read.
+    /// As [`neighbors`](Self::neighbors), where the record of `v` was read.
     ///
     /// # Panics
     ///
@@ -467,9 +494,10 @@ impl<'a> Adjacency<'a> {
         v: NodeId,
         k: usize,
         buf: &'b mut Vec<u32>,
-    ) -> Result<&'b [u32], DecodeError> {
+        held: &mut Reservation,
+    ) -> Result<&'b [u32], ListError> {
         let d = usize::try_from(self.index.degree(v)).expect("usize has at least 32 bits");
-        let k = self.prefix(v, d, k.min(d), buf)?;
+        let k = self.prefix(v, d, k.min(d), buf, held)?;
         Ok(&buf[..k])
     }
 
@@ -479,7 +507,8 @@ impl<'a> Adjacency<'a> {
         d: usize,
         k: usize,
         buf: &mut Vec<u32>,
-    ) -> Result<usize, DecodeError> {
+        held: &mut Reservation,
+    ) -> Result<usize, ListError> {
         if k == 0 {
             return Ok(0);
         }
@@ -492,7 +521,7 @@ impl<'a> Adjacency<'a> {
             "node {v} outside the window"
         );
         let range = self.index.record_range(v);
-        grow(buf, k + SLACK);
+        grow_held(buf, k + SLACK, held)?;
         let used = self
             .decoder
             .list(
@@ -504,7 +533,7 @@ impl<'a> Adjacency<'a> {
             )
             .map_err(|_| corrupt)?;
         if k == d && used as u64 != range.end - range.start {
-            return Err(corrupt);
+            return Err(corrupt.into());
         }
         Ok(k)
     }
