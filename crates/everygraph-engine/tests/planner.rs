@@ -2769,11 +2769,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(data - 1), disk(Some(0)), streamed),
         (
             ReadMode::Direct,
-            format!(
-                "the page cache cannot keep the edges, with {} B free beside the budget, \
-                 and holds none of them",
-                data - 1
-            )
+            format!("the page cache cannot keep the edges: {} B free", data - 1)
         )
     );
     assert_eq!(read(Some(0), disk(None), streamed).0, ReadMode::Direct);
@@ -2781,7 +2777,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(data), disk(Some(0)), streamed),
         (
             ReadMode::Buffered,
-            format!("the page cache can keep the edges: {data} B free beside the budget")
+            format!("the page cache can keep the edges: {data} B free")
         )
     );
     assert_eq!(

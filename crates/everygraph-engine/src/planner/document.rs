@@ -515,15 +515,12 @@ impl Plan {
             ReadWhy::Memory => "in place, from memory".to_owned(),
             ReadWhy::Forced => "forced".to_owned(),
             ReadWhy::Cached(bytes) => format!("the page cache holds {} of the edges", size(bytes)),
-            ReadWhy::Fits(free) => format!(
-                "the page cache can keep the edges: {} free beside the budget",
-                size(free)
-            ),
-            ReadWhy::TooSmall(free) => format!(
-                "the page cache cannot keep the edges, with {} free beside the budget, and \
-                 holds none of them",
-                size(free)
-            ),
+            ReadWhy::Fits(free) => {
+                format!("the page cache can keep the edges: {} free", size(free))
+            }
+            ReadWhy::TooSmall(free) => {
+                format!("the page cache cannot keep the edges: {} free", size(free))
+            }
             ReadWhy::Unknown => "the free memory is not known".to_owned(),
             ReadWhy::NoDirect(no) => no.why().to_owned(),
         }

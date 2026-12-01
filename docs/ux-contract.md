@@ -285,12 +285,37 @@ contract fixes the names and the words.
 | `streamed` | `edges on disk, read in passes` | Per-node state fits, the graph does not, and the operation scans the edges. |
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
 
-`regime.read_mode` is `mapped`, `buffered` or `direct`, chosen per run: direct when the
-memory the operating system could give the page cache, outside the budget, is smaller
-than the graph's edge bytes, or when the operation reads them once; buffered otherwise,
-because the page cache then serves the repeated passes. macOS, Windows and file systems
-that refuse direct reads use buffered. `regime.resident_share` is the share of the
-edge bytes held in memory across passes, from 0 to 1. It starts at 0 for a streamed
+`regime.read_mode` is how the operation reads the edges, chosen per run. `mapped`: in
+place, through the graph file's memory map or from memory; every regime but `streamed`
+reads so, and so does a graph that was never written. A streamed operation reads the
+data part `direct` (around the page cache) only when the page cache can neither keep it
+nor holds any of it already: the memory the operating system could give the page cache
+beside the budget (the memory available to the process less the budget) is smaller than
+the edge bytes, and the page cache holds none of them (`cachestat` or `mincore` on
+Linux). It reads `buffered` otherwise, because the page cache then serves the repeated
+passes and the repeated calls; the number of passes does not decide. Direct reads are
+used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
+ramfs) and a file system that refuses a direct open read buffered, and the reason says
+so. `regime.read_mode_reason` says why, in the words the `reads` line prints:
+
+| Reason | When |
+|---|---|
+| `in place, through the graph file's memory map` | not streamed |
+| `in place, from memory` | a graph that was never written |
+| `the page cache can keep the edges: 12 GB free` | buffered: the memory free beside the budget is at least the edge bytes |
+| `the page cache holds 2.1 GB of the edges` | buffered: some of the edges are cached |
+| `the free memory is not known` | buffered: the platform reports no memory figure |
+| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory free beside the budget is less than the edge bytes, and none of them is cached |
+| `this platform reads through the page cache` | buffered in place of direct: macOS, Windows |
+| `the graph file is on a file system held in memory` | buffered in place of direct: tmpfs, ramfs |
+| `the file system refuses direct reads` | buffered in place of direct: the direct open failed |
+| `forced` | an expert override (`f1-07-planner-v2`) |
+
+The facts of the run (`meta.run.read_mode`, `docs/api-sketch.md` § 5.3) say how it
+read, and `meta.run.bytes_read` the bytes a stream read, counted in its own read path.
+
+`regime.resident_share` is the share of the edge bytes held in memory across passes,
+from 0 to 1. It starts at 0 for a streamed
 operation; after the first pass the executor may raise it, from the rates it measured,
 when budget is left and the operation re-reads its data (REPORT § 6.8, step 3). Every
 such change happens at a pass boundary, never changes a result (DESIGN D14), and is
@@ -489,11 +514,12 @@ Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
 
   why      212,418,907 nodes × 24 bytes = 5.1 GB of state
            the edges (9.3 GB) stay on disk and are read each pass
-  reads    direct · what to hold in memory is decided after pass 1
+  reads    direct · the page cache cannot keep the edges: 1.2 GB free
 ```
 
-The `reads` line gives the read mode and, for a streamed operation, when the resident
-share is decided. After the operation has run on this graph, `explain` adds what was
+The `reads` line gives the read mode and its reason (§ 3.2) and, for a streamed
+operation, when the resident share is decided (`f2-01-read-mode-residency`): `· what to
+hold in memory is decided after pass 1` on a line of its own, aligned with the reason. After the operation has run on this graph, `explain` adds what was
 measured (P-20); the lines above it are unchanged:
 
 ```text
@@ -874,7 +900,7 @@ result document of `docs/api-sketch.md` § 5.3:
       "additionalProperties": false,
       "required": [
         "name", "reason", "working_bytes", "ratio", "read_mode",
-        "resident_share"
+        "read_mode_reason", "resident_share"
       ],
       "properties": {
         "name": {"enum": ["in_memory", "mapped", "streamed", "on_disk"]},
@@ -882,6 +908,7 @@ result document of `docs/api-sketch.md` § 5.3:
         "working_bytes": {"$ref": "#/$defs/count"},
         "ratio": {"type": "number", "minimum": 0},
         "read_mode": {"enum": ["mapped", "buffered", "direct", null]},
+        "read_mode_reason": {"type": ["string", "null"]},
         "resident_share": {"type": "number", "minimum": 0, "maximum": 1}
       }
     },
@@ -954,8 +981,9 @@ result document of `docs/api-sketch.md` § 5.3:
 `regime.ratio` is `working_bytes / budget.memory_bytes` (P-6), unrounded; the text
 rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the scratch
 root; the job's own directory inside it is named in § 5.3. `holders` add up to
-`estimate.peak_memory_bytes.high`. `regime.read_mode` is null for a build that writes
-only. `measured` is null before a run (P-20). A key whose value the platform does not
+`estimate.peak_memory_bytes.high`. `regime.read_mode` is null for a build that writes only, and
+`regime.read_mode_reason` for every build: it says why an operation on a graph reads
+its edges as it does (§ 3.2). `measured` is null before a run (P-20). A key whose value the platform does not
 report (`memory_bytes`, `memory_free_bytes`, `free_bytes`) is absent, never 0.
 
 The plan of the ingest above, as that document (shortened: `call`, `detected.columns`
@@ -1009,6 +1037,7 @@ and three of the four phases are left out here, not in the real output):
     "working_bytes": 36608042360,
     "ratio": 4.576,
     "read_mode": "buffered",
+    "read_mode_reason": null,
     "resident_share": 0
   },
   "holders": [
