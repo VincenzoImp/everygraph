@@ -11,7 +11,7 @@
   its conditions)
 - **Validated:** four social graphs in RAM (lj, orkut, twitter-sym, Friendster; idle
   machine); point queries at the query level on orkut and twitter-sym (exploratory, r5 E1).
-  Not validated: web graphs, weighted or directed kernels (#24, ADR 0030); the read modes
+  Not validated: web graphs, weighted or directed kernels (#426, ADR 0030); the read modes
   of the streamed source on the format (`f2-01-read-mode-residency`).
 
 ## Context
@@ -38,7 +38,10 @@ measured by #118:
 4. **The format carries an Elias–Fano index of entry offsets**, so that degree is a lookup
    that does not touch the data (#30).
 5. **A raw CSR is an in-RAM decode cache, a planner tier (#45)**, built only by the rule
-   in "Result of #118", with its break-even.
+   in "Result of #118", with its break-even. Amended by the review of 2026-12 (ADR 0031):
+   the break-even is not computed from time constants. Until `f1-07-planner-v2` takes it
+   from rates measured during the run, the copy is built only when the caller asks for
+   it.
 6. **A flat index is a derived representation**, 16 bytes per node, built under the
    budget for point queries and frontier work only on graphs with many entries per node
    whose Elias–Fano index does not fit the CPU's last-level cache (counts the planner
@@ -251,7 +254,7 @@ for point queries at the query level on orkut and twitter-sym.
 
 ## Closed by
 
-#24 (web, weighted and directed graphs, the datasets of the validation matrix); #337
+#426 (web, weighted and directed graphs of the validation matrix; the datasets are in `datasets/`); #337
 (point queries: the flat-index tier, a leaner single-list decode, the official run). The
 read modes of the streamed source are `f2-01-read-mode-residency`; the speed of ingest
 writing the format is `f2-06-ingest-product`.

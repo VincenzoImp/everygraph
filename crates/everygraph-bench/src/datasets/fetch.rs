@@ -279,9 +279,15 @@ fn place(part: &Path, final_path: &Path) -> Result<()> {
 /// symbolic link as source is followed.
 fn copy_into(from: &Path, to: &Path) -> Result<()> {
     let _ignored = fs::remove_file(to);
-    fs::copy(from, to)
-        .map(|_| ())
-        .context(|| format!("copying {} to {}", from.display(), to.display()))
+    fs::copy(from, to).context(|| format!("copying {} to {}", from.display(), to.display()))?;
+    // `fs::copy` copies the permissions too, and the copy must stay writable until it is
+    // synced: a source placed by another fetch is read-only.
+    let mut permissions = fs::metadata(to)
+        .context(|| format!("reading {}", to.display()))?
+        .permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(to, permissions).context(|| format!("making {} writable", to.display()))
 }
 
 fn set_read_only(path: &Path) -> Result<()> {

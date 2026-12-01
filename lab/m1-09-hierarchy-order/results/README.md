@@ -21,7 +21,7 @@ at this load: see "How noisy". The official command is at the end.
 
 Code: `../src` (`m109`: orders, BP, permute, encode, kernels A/B), `../run.sh`,
 `../leiden.sh`, `../webgraph.sh`, `../leiden_orders.sh`; `lab/b2-leiden` for Leiden;
-webgraph-cli 0.5.0 (Apache-2.0 OR MIT) for LLP and BV. Spec: `bench/specs/hierarchy-order.toml`.
+webgraph-cli 0.5.0 (Apache-2.0 OR MIT) for LLP and BV. Spec: `79446ebc88b2:bench/specs/hierarchy-order.toml`.
 
 ## Conditions (every number below)
 

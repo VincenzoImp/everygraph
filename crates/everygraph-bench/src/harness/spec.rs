@@ -381,9 +381,9 @@ pub struct PlanDef {
     /// JSON pointer to the `estimate` object of the command's JSON document (default
     /// `/estimate`), in the last JSON line of standard output.
     pub estimate: Option<String>,
-    /// For each of the four quantities, the metric (spec or built-in) that holds the
-    /// actual. Defaults: `seconds` = `wall_seconds`, `peak_memory_bytes` =
-    /// `memory_peak_bytes`, `scratch_bytes` and `output_bytes` = metrics of those names.
+    /// For each of the three quantities, the metric (spec or built-in) that holds the
+    /// actual. Defaults: `peak_memory_bytes` = `memory_peak_bytes`, `scratch_bytes` and
+    /// `output_bytes` = metrics of those names.
     #[serde(default)]
     pub actual: BTreeMap<String, String>,
 }
@@ -401,13 +401,8 @@ pub struct InterruptDef {
     pub expect_exit: Option<i32>,
 }
 
-/// The four quantities of an estimate (ux-contract § 3.3).
-pub const PLAN_QUANTITIES: [&str; 4] = [
-    "seconds",
-    "peak_memory_bytes",
-    "scratch_bytes",
-    "output_bytes",
-];
+/// The three quantities of an estimate (ux-contract § 3.3, P-19: no time).
+pub const PLAN_QUANTITIES: [&str; 3] = ["peak_memory_bytes", "scratch_bytes", "output_bytes"];
 
 /// What a case runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1333,8 +1328,12 @@ command = ["x"]
                 "INT or TERM",
             ),
             (
-                "command = [\"x\"]\nplan = { actual = { seconds = \"nope\" } }",
+                "command = [\"x\"]\nplan = { actual = { scratch_bytes = \"nope\" } }",
                 "not one of its metrics",
+            ),
+            (
+                "command = [\"x\"]\nplan = { actual = { seconds = \"wall_seconds\" } }",
+                "is not one of",
             ),
             (
                 "command = [\"x\"]\nreference = [{ metric = \"wall_seconds\", source = \"s\" }]",

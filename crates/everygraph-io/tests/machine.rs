@@ -32,13 +32,12 @@ fn physical_cores_follow_the_affinity_mask() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn the_storage_of_a_directory_has_a_kind_and_free_bytes() {
-    use everygraph_core::StorageKind;
+fn the_storage_of_a_directory_says_whether_it_is_memory_and_its_free_bytes() {
     use everygraph_io::{memory_backed, storage};
     let dir = std::env::temp_dir();
     let s = storage(&dir).expect("statvfs of the temporary directory");
     // Memory-backed exactly when `memory_backed` says so, as the plan's scratch needs.
-    assert_eq!(s.kind == StorageKind::Memory, memory_backed(&dir), "{s:?}");
+    assert_eq!(s.memory_backed, memory_backed(&dir), "{s:?}");
     assert!(s.free_bytes > 0, "{s:?}");
     assert!(storage(std::path::Path::new("/no/such/directory")).is_none());
 }

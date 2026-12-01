@@ -410,14 +410,13 @@ pub struct Lists<'a, S: ByteSource> {
     pub directed: bool,
 }
 
-/// What a sequence of operations on one graph keeps from one to the next: the
-/// traversals run so far, and the raw copy of the adjacency once a plan builds it (the
-/// decode tier of `planner`). The copy holds memory of the budget it was built in.
-/// Both belong to one graph, by its identity: on another graph they are dropped.
+/// What a sequence of operations on one graph keeps from one to the next: the raw copy
+/// of the adjacency once a plan builds it (the decode tier of `planner`). The copy holds
+/// memory of the budget it was built in. It belongs to one graph, by its identity: on
+/// another graph it is dropped.
 #[derive(Debug, Default)]
 pub struct Session {
     graph: Option<GraphIdentity>,
-    traversals: u32,
     raw: Option<RawCopy>,
 }
 
@@ -429,13 +428,11 @@ impl Session {
     }
 
     /// `request`, with what the planner must know of this session on the graph of
-    /// `lists`: the traversals run on it, and the bytes the session holds, of a raw copy
-    /// of this graph or of another.
+    /// `lists`: the bytes the session holds, of a raw copy of this graph or of another.
     #[must_use]
     pub fn request<S: ByteSource>(&self, lists: &Lists<'_, S>, request: Request) -> Request {
         let same = self.graph.is_some() && self.graph == lists.file.graph_identity().ok();
         Request {
-            traversals_before: if same { self.traversals } else { 0 },
             held: self.raw.as_ref().map(|r| planner::Held {
                 bytes: r.held(),
                 usable: same,
@@ -500,11 +497,7 @@ pub fn execute<S: ByteSource + Sync>(
         }
         compute(plan, lists, memory, &mut session.raw, begin)
     };
-    let output = par::with_threads(plan.threads(), work).map_err(RunError::Threads)??;
-    if planner::traverses(op) && !plan.kept() {
-        session.traversals += 1;
-    }
-    Ok(output)
+    par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
 }
 
 /// Runs the kernel of `plan` on its tier: the raw copy of the out-lists in `raw`, built

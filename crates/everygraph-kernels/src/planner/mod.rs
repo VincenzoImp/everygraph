@@ -4,7 +4,8 @@
 //! any work, and shown as the plan of `docs/ux-contract.md` § 3.
 //!
 //! [`plan`] reads only what the graph file's index and the machine say (P-2), and the
-//! cost model of each kernel (`cost.rs`). It decides:
+//! memory model of each kernel (`cost.rs`). It predicts no time (P-19): every choice is
+//! made from counts. It decides:
 //!
 //! - **Whether the operation fits** (P-5): the kernel's per-node state, the result
 //!   columns and the readers' buffers must fit the budget. If they do not, the plan is
@@ -21,16 +22,13 @@
 //!   any thread count: the edges are read from the map, whose pages the budget never
 //!   counts (`docs/api-sketch.md` § 2.4). A stream reads the out-lists only: an
 //!   operation that reads a directed graph's in-lists too is held or mapped.
-//! - **The decode tier** (ADR 0004, condition 5): a BFS of the whole graph reads a raw
-//!   copy of the adjacency, decoded into the budget, once the session has run as many
-//!   traversals on compressed lists as the decode costs ([`break_even`]), and only when
-//!   the copy and the state fit together with a margin. `PageRank`, components, k-core,
-//!   degrees and a BFS cut at a depth always read the compressed lists, as ADR 0004
-//!   rules: there the copy does not repay its decode (#118). The copy holds the
-//!   out-lists only: a directed graph with in-lists searches on the compressed lists,
-//!   bottom-up steps included, and an operation that reads the in-lists cannot be forced
-//!   onto it. A copy the session holds counts in every later plan; a plan it does not
-//!   fit beside drops it first.
+//! - **The decode tier** (ADR 0004, condition 5): a raw copy of the adjacency, decoded
+//!   into the budget, is built only when the caller forces it ([`Force::tier`]). A BFS
+//!   of the whole graph reads a copy the session already holds, when the copy and the
+//!   state fit together with a margin. The copy holds the out-lists only: a directed
+//!   graph with in-lists searches on the compressed lists, bottom-up steps included, and
+//!   an operation that reads the in-lists cannot be forced onto it. A copy the session
+//!   holds counts in every later plan; a plan it does not fit beside drops it first.
 //! - **The undirected projection** of a directed graph, for core numbers and a search
 //!   in both directions: merged in memory from the out- and in-lists before the kernel
 //!   runs, as a phase of its own (`merging`), and counted in the plan's peak.
@@ -66,11 +64,11 @@ use std::num::NonZeroUsize;
 use everygraph_core::{AccessHint, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 
-pub use cost::{advice, break_even};
-pub use document::{about, typed};
+pub use cost::advice;
+pub use document::typed;
 
 use crate::edge_map::{CompressedStream, Settings};
-use crate::run::{self, Operation};
+use crate::run::{self, Operation, Weight};
 
 /// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,8 +226,6 @@ pub struct Request {
     pub memory: Option<(u64, Origin)>,
     /// The most threads and where that came from; `None`: the physical cores.
     pub threads: Option<(NonZeroUsize, Origin)>,
-    /// Traversals the session ran on this graph before this one.
-    pub traversals_before: u32,
     /// The raw copy the session holds, if any.
     pub held: Option<Held>,
     /// Choices forced by the caller.
@@ -303,21 +299,22 @@ pub struct Shortfall {
     pub bytes_each: u64,
 }
 
-/// An estimate: a value, an interval, and its basis (ux-contract P-7).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// An estimate of a count of bytes: a value, an interval, and its basis (ux-contract
+/// P-7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Estimate {
     /// The value.
-    pub value: f64,
+    pub value: u64,
     /// The interval's lower end.
-    pub low: f64,
-    /// The interval's upper end.
-    pub high: f64,
+    pub low: u64,
+    /// The interval's upper end, a bound.
+    pub high: u64,
     /// `exact`, `sampled` or `model`.
     pub basis: &'static str,
 }
 
 impl Estimate {
-    fn exact(value: f64) -> Self {
+    fn exact(value: u64) -> Self {
         Self {
             value,
             low: value,
@@ -328,15 +325,16 @@ impl Estimate {
 }
 
 /// One phase of a plan: its name as progress shows it, whether a stored result serves
-/// it, its time, its regime and the advice its reads get.
+/// it, the edge bytes it reads and the advice its reads get.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Phase {
     /// The name (`^[a-z]{1,11}$`).
     pub name: &'static str,
-    /// Served by a stored result (P-12): zero time.
+    /// Served by a stored result (P-12): it reads no edges.
     pub kept: bool,
-    /// The time.
-    pub seconds: Estimate,
+    /// The bytes of compressed edges it reads: the counted work of `docs/ux-contract.md`
+    /// § 1, "long operation". `None` for a search, whose passes its levels set.
+    pub bytes_read: Option<Estimate>,
     /// How its reads are advised.
     pub advice: AccessHint,
 }
@@ -361,7 +359,6 @@ pub struct Plan<'a> {
     cost: cost::Cost,
     peak: u64,
     phases: Vec<Phase>,
-    seconds: Estimate,
     refusal: Option<Refusal>,
 }
 
@@ -465,10 +462,9 @@ fn choose<'a>(
     let tier = match request.force.tier {
         Some(t) => t,
         None => {
-            let wanted = traverses(op)
+            if usable.is_some()
+                && traverses(op)
                 && !graph.has_in()
-                && (usable.is_some() || request.traversals_before >= break_even(threads));
-            if wanted
                 && cost::raw_fits(graph)
                 && cost::fits_with_margin(graph.held + raw.peak(), budget)
             {
@@ -537,7 +533,7 @@ fn choose<'a>(
         phases.push(Phase {
             name: "decoding",
             kept: false,
-            seconds: cost::decode_seconds(graph, threads),
+            bytes_read: Some(Estimate::exact(graph.data_bytes)),
             advice: AccessHint::Sequential,
         });
     }
@@ -545,29 +541,20 @@ fn choose<'a>(
         phases.push(Phase {
             name: "merging",
             kept: false,
-            seconds: cost::merge_seconds(graph, threads),
+            // `adjacency::merge` decodes both lists twice: it counts, then it fills.
+            bytes_read: Some(Estimate::exact(cost.data.saturating_mul(2))),
             advice,
         });
     }
     phases.push(Phase {
         name: cost.phase,
         kept: graph.kept,
-        seconds: if graph.kept {
-            Estimate::exact(0.0)
+        bytes_read: if graph.kept || tier == Tier::Raw {
+            Some(Estimate::exact(0))
         } else {
-            cost::seconds(op, &cost, regime, budget, machine.storage)
+            bytes_read(op, graph, cost.data)
         },
         advice,
-    });
-    let seconds = phases.iter().fold(Estimate::exact(0.0), |sum, p| Estimate {
-        value: sum.value + p.seconds.value,
-        low: sum.low + p.seconds.low,
-        high: sum.high + p.seconds.high,
-        basis: if p.seconds.basis == "exact" {
-            sum.basis
-        } else {
-            "model"
-        },
     });
     Plan {
         op: *op,
@@ -586,9 +573,52 @@ fn choose<'a>(
         cost,
         peak,
         phases,
-        seconds,
         refusal: None,
     }
+}
+
+/// The edge bytes `op` on `graph` reads from data parts of `data` bytes, as whole
+/// passes over them; `high` is a bound. `None` for a search: a bottom-up step scans the
+/// lists again at each level, so its levels set its passes.
+fn bytes_read(op: &Operation<'_>, graph: &Graph, data: u64) -> Option<Estimate> {
+    let undirected = u64::from(!graph.directed);
+    let (low, high) = match *op {
+        // An iteration reads the lists once; one may be enough when it may stop early.
+        // The strengths read them unless the graph is directed and counts pairs (its
+        // degrees come from the index), and an undirected graph that counts edges reads
+        // them once more for its loops (`pagerank::pagerank`).
+        Operation::PageRank { params, weight, .. } => {
+            let edges = u64::from(weight == Weight::Edges);
+            let first = if params.tol > 0.0 {
+                1
+            } else {
+                u64::from(params.max_iter)
+            };
+            let all = u64::from(params.max_iter) + (edges | undirected) + edges * undirected;
+            (first + undirected, all)
+        }
+        // A sample of every list when the graph has 3 entries a node, then a scan that
+        // skips the largest component found (`components::wcc`).
+        Operation::Components { strong: false } => (
+            1,
+            1 + u64::from(graph.entries >= 3 * u64::from(graph.nodes)),
+        ),
+        // The degrees, then every list once as its node is peeled (`kcore::peel`).
+        Operation::KCore => (2, 2),
+        // From the index, but for the loops of an undirected graph and the union of a
+        // directed graph's two lists.
+        Operation::Degrees => {
+            let p = u64::from(!graph.directed || graph.has_in());
+            (p, p)
+        }
+        Operation::Components { strong: true } | Operation::Bfs { .. } => return None,
+    };
+    Some(Estimate {
+        value: high.saturating_mul(data),
+        low: low.saturating_mul(data),
+        high: high.saturating_mul(data),
+        basis: "model",
+    })
 }
 
 /// How a filtered view is held (ADR 0010; `edge_map::View`). Either gives the same
@@ -645,10 +675,9 @@ fn streams(op: &Operation<'_>, graph: &Graph) -> bool {
     !graph.has_in() || matches!(op, Operation::Components { strong: false })
 }
 
-/// Whether `op` is a traversal of the whole graph, which the raw copy speeds up
-/// (ADR 0004). A BFS cut at a depth reads a few lists: it never repays the decode.
-#[must_use]
-pub fn traverses(op: &Operation<'_>) -> bool {
+/// Whether `op` is a traversal of the whole graph, which reads a raw copy the session
+/// holds (ADR 0004). A BFS cut at a depth reads a few lists.
+fn traverses(op: &Operation<'_>) -> bool {
     matches!(op, Operation::Bfs { max_hops: None, .. })
 }
 
@@ -745,11 +774,5 @@ impl<'a> Plan<'a> {
     #[must_use]
     pub fn bounded(&self) -> bool {
         self.cost.bounded
-    }
-
-    /// Wall time.
-    #[must_use]
-    pub fn seconds(&self) -> Estimate {
-        self.seconds
     }
 }

@@ -41,7 +41,7 @@ name = "build-everygraph"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--locked", "-p", "everygraph-cli"]
 
-# The same plain-text copies as `headline`, at the same paths.
+# The same plain-text copies as `text-reader`, at the same paths.
 [[prepare]]
 name = "text-lj"
 shell = "mkdir -p {inputs} && pigz -dc {data}/raw/com-lj.ungraph.txt.gz > {inputs}/lj.txt.part && mv {inputs}/lj.txt.part {inputs}/lj.txt"

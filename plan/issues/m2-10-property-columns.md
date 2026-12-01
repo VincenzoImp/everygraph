@@ -25,4 +25,4 @@ labels: type:feature, area:format, P0, risk:medium, size:L, lab-evidence
 - ~~Columns round-trip from Parquet input to Arrow output with identical values~~ — moved to {{#m2-06-parquet-reader}}, identical up to `docs/spec/eg-container.md` § 1
 - Column sections are readable by `pyarrow` given the schema, without Everygraph
 
-**Pointers.** `lab/f1-query/src/bin/props.rs`.
+**Pointers.** `79446ebc88b2:lab/f1-query/src/bin/props.rs`.
