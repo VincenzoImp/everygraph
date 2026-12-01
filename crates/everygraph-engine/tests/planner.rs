@@ -1464,12 +1464,16 @@ fn a_refusal_offers_only_what_works() {
     assert!(ways[0].starts_with("--memory ") && ways[1] == "--precision low");
     let refused = plan(&full, need_low - 1);
     assert_eq!(refused.refusal().unwrap().ways_forward.len(), 1);
-    // No budget on a machine smaller than the smallest: no `--memory` line (P-15).
+    // No budget on a machine smaller than the smallest: no `--memory` line (P-15), and
+    // the smallest budget is still named (M-5).
     let mut m = machine();
     m.memory = Some(SystemMemory::new(100, 50, None, None));
-    let r = planner::plan(&full, &s.graph(), &m, &request(10, Force::default())).unwrap();
-    let r = r.refusal().unwrap();
-    assert_eq!(r.shortfall.unwrap().smallest_budget_bytes, None);
+    let p = planner::plan(&full, &s.graph(), &m, &request(10, Force::default())).unwrap();
+    let r = p.refusal().unwrap();
+    assert_eq!(
+        r.shortfall.unwrap().smallest_budget_bytes,
+        Some(p.peak_bytes())
+    );
     assert!(
         r.ways_forward[0]
             .command
@@ -1496,7 +1500,6 @@ fn json(text: &str) -> Value {
 }
 
 #[test]
-#[ignore = "the plan schema in docs/ux-contract.md runs ahead of the code; f1-07-planner-v2 brings the code to it and re-enables this test"]
 fn plans_and_refusals_are_valid_against_the_closed_schemas() {
     let s = small();
     let mut m = machine();
@@ -1526,6 +1529,10 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
             let doc = json(&plan.to_json());
             check_schema("plan:1", &doc);
             assert_eq!(doc["fits"], Value::Bool(plan.fits()));
+            // The holders add up to the peak's high end (§ 3.6).
+            let holders = doc["holders"].as_array().unwrap();
+            let total: u64 = holders.iter().map(|h| h["bytes"].as_u64().unwrap()).sum();
+            assert_eq!(total, doc["estimate"]["peak_memory_bytes"]["high"], "{doc}");
             if let Some(r) = plan.refusal() {
                 check_schema("error:1", &json(&r.to_json()));
                 assert_eq!(doc["refusal"], json(&r.to_json()));
@@ -1556,9 +1563,8 @@ fn a_refusal_states_its_arithmetic() {
 }
 
 /// Both forms of a plan, whole: the step table of `explain` and the plan document. They
-/// predict no time (P-19) and name no storage kind; the parts of the document that the
-/// code already writes in their approved form (`machine`, `budget`, `phases`,
-/// `estimate`, `scratch`, `output`, `refusal`) are valid against the closed plan schema.
+/// predict no time (P-19), name no storage kind, and are valid against the closed plan
+/// schema.
 #[test]
 fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
     let s = small();
@@ -1624,7 +1630,17 @@ Plan for components() on test.eg
                 "threads":1,"threads_from":"default"},
             "regime":{"name":"in_memory","reason":"the graph fits the memory budget",
                 "working_bytes":20,"ratio":1.862645149230957e-8,"read_mode":"mapped",
-                "read_mode_reason":"in place, through the graph file's memory map"},
+                "read_mode_reason":"in place, through the graph file's memory map",
+                "resident_share":0},
+            "holders":[
+                {"name":"graph indexes","bytes":80,"kind":"exact","reclaimable":false},
+                {"name":"strengths","bytes":56,"kind":"exact","reclaimable":false},
+                {"name":"ranks","bytes":168,"kind":"exact","reclaimable":false},
+                {"name":"node sets","bytes":16,"kind":"exact","reclaimable":false},
+                {"name":"partial values","bytes":8,"kind":"upper","reclaimable":false},
+                {"name":"read buffers","bytes":12424,"kind":"upper","reclaimable":false},
+                {"name":"memory outside the ledger","bytes":18874393,"kind":"upper",
+                    "reclaimable":false}],
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
@@ -1644,19 +1660,7 @@ Plan for components() on test.eg
     );
     for plan in [&fits, &refused] {
         let doc = json(&plan.to_json());
-        for (part, at) in [
-            ("machine", "#/$defs/machine"),
-            ("budget", "#/$defs/budget"),
-            ("estimate", "#/properties/estimate"),
-            ("scratch", "#/properties/scratch"),
-            ("output", "#/properties/output"),
-            ("graph", "#/$defs/graph"),
-        ] {
-            check_schema(&format!("plan:1{at}"), &doc[part]);
-        }
-        for phase in doc["phases"].as_array().unwrap() {
-            check_schema("plan:1#/$defs/phase", phase);
-        }
+        check_schema("plan:1", &doc);
         if let Some(r) = plan.refusal() {
             check_schema("error:1", &doc["refusal"]);
             assert_eq!(doc["refusal"], json(&r.to_json()));
@@ -2182,6 +2186,28 @@ fn bounds_plan_as_their_kind_says() {
     let peak = &doc["estimate"]["peak_memory_bytes"];
     assert_eq!(peak["value"], spilling.peak_bytes());
     assert_eq!(peak["high"], spilling.peak_bytes() + 36 * n);
+    // Each holder is listed with the kind of its bound: the entry's, then the planner's.
+    use planner::Kind;
+    let kinds =
+        |p: &Plan| -> Vec<(&str, Kind)> { p.holders().iter().map(|h| (h.name, h.kind)).collect() };
+    let toy_kinds = kinds(&toy);
+    assert!(
+        toy_kinds.contains(&("column", Kind::Exact)),
+        "{toy_kinds:?}"
+    );
+    assert!(toy_kinds.contains(&("sums", Kind::Upper)), "{toy_kinds:?}");
+    assert!(kinds(&spilling).contains(&("runs", Kind::Spillable(40 * n))));
+    assert_eq!(
+        toy.holders().last().map(|h| (h.name, h.bytes)),
+        Some(("memory outside the ledger", toy.reserve()))
+    );
+    let runs = &doc["holders"].as_array().unwrap()[1];
+    assert_eq!(runs["name"], "runs");
+    assert_eq!(
+        (&runs["kind"], &runs["reclaimable"]),
+        (&json("\"spillable\""), &json("true"))
+    );
+    assert_eq!(runs["bytes"], 40 * n);
     // In a budget of its least, it fits, and takes no more than the budget.
     let tight = plan(&toy::SPILLING, spilling.peak_bytes());
     let doc = json(&tight.to_json());
@@ -2190,6 +2216,25 @@ fn bounds_plan_as_their_kind_says() {
         doc["estimate"]["peak_memory_bytes"]["high"],
         tight.peak_bytes()
     );
+    // Without a bound, a holder takes the rest of the budget at the high end.
+    let d = directed(40, 160, 3).graph();
+    let p = planner::plan(
+        &strong(),
+        &d,
+        &machine(),
+        &request(1 << 30, Force::default()),
+    )
+    .unwrap();
+    assert!(!p.bounded() && p.fits());
+    let doc = json(&p.to_json());
+    let pairs: Vec<&Value> = doc["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["kind"] == "unbounded")
+        .collect();
+    assert_eq!(pairs.len(), 1, "{doc}");
+    assert_eq!(doc["estimate"]["peak_memory_bytes"]["high"], 1_u64 << 30);
 }
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters

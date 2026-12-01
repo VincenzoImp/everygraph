@@ -13,6 +13,9 @@
 //! keeps the old buffer and the new one). The readers' buffers are the edge-map
 //! framework's decode batches, one per worker. The bound is checked against
 //! `Budget::peak` on the oracle corpus for every entry (`tests/planner.rs`).
+//!
+//! The memory is a list of holders ([`Holder`]), each with its bytes and the kind of
+//! its bound: the peak is their sum ([`Cost::at_peak`]).
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -24,7 +27,7 @@ use everygraph_kernels::edge_map::{
 };
 use everygraph_kernels::operation::{Access, Bound, Call, Counts, Needs, Rep, Shape, Times};
 
-use super::{Graph, InLists, Regime, Supply, Tier};
+use super::{Graph, Holder, InLists, Kind, Regime, Supply, Tier};
 use crate::represent::{self, Built};
 
 /// The default budget where free memory is not known (placeholder, as the CLI's).
@@ -46,21 +49,22 @@ pub(super) struct Cost {
     pub access: Access,
     /// Nodes.
     pub nodes: u64,
-    /// The kernel's holders, and the drivers' partial values.
-    pub kernel: u64,
+    /// The kernel's holders, as its entry declares them, and the drivers' partial
+    /// values.
+    pub kernel: Vec<Holder>,
     /// The readers' buffers (P-14's fixed buffers), and the buffers of a build inside the
     /// kernel's phase.
     pub buffers: u64,
     /// The readers at once that `buffers` holds.
     pub readers: u64,
     /// The raw copy of the adjacency, decoded into the budget.
-    pub raw: u64,
+    pub raw: Holder,
     /// In-lists built from the out-lists, held beside the kernel's state.
-    pub inn: u64,
+    pub inn: Holder,
     /// The undirected projection merged in memory, held beside the kernel's state.
-    pub projection: u64,
+    pub projection: Holder,
     /// The most the builds hold before the kernel starts.
-    pub building: u64,
+    pub building: Holder,
     /// Bytes of the result kept in the graph file.
     pub output: u64,
     /// The most the page backend adds to the arrays above by rounding their blocks to
@@ -73,8 +77,6 @@ pub(super) struct Cost {
     /// The first holder without a bound, and the purposes its reservations are made
     /// under; `None` when [`peak`](Self::peak) bounds what the run reserves.
     pub unknown: Option<(&'static str, &'static [&'static str])>,
-    /// What the spillable holders take beyond their least when the budget has room.
-    pub more: u64,
     /// The most the spillable holders write to scratch.
     pub scratch: u64,
     /// The representations the run may build first, with their counted work: the raw
@@ -110,8 +112,8 @@ impl Cost {
             .unwrap_or_else(|| represent::in_lists_bound(graph));
         let built = |rep: Rep| (represent::built(rep).work)(graph, t, in_counts);
         let inn_held = match supplies.inn {
-            Some(Supply::Build | Supply::Held) => built(Rep::InLists).held,
-            _ => 0,
+            Some(Supply::Build | Supply::Held) => Holder::held(Rep::InLists, &built(Rep::InLists)),
+            _ => Holder::none(Rep::InLists),
         };
         let mut builds = Vec::new();
         if supplies.inn == Some(Supply::Build) {
@@ -127,13 +129,13 @@ impl Cost {
             let merge = built(Rep::Projection);
             let mut merging = 0;
             if supply == Supply::Build {
-                merging = inn_held + merge.peak;
+                merging = inn_held.bytes + merge.peak;
                 builds.push((Rep::Projection, merge));
             }
             Self {
                 inn: inn_held,
-                projection: merge.held,
-                building: transposing.max(merging),
+                projection: Holder::held(Rep::Projection, &merge),
+                building: Holder::building(transposing.max(merging), &builds),
                 data: graph.data_bytes + file_inn.map_or(0, |i| i.data_bytes),
                 ..kernel
             }
@@ -143,7 +145,7 @@ impl Cost {
             let mut cost = Self::lists(call, needs, graph, threads, tier, inn, pages);
             if read {
                 cost.inn = inn_held;
-                cost.building = transposing;
+                cost.building = Holder::building(transposing, &builds);
                 cost.data += file_inn.map_or(0, |i| i.data_bytes);
                 if needs.reads(Rep::Degrees) {
                     cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
@@ -218,9 +220,12 @@ impl Cost {
                 (represent::built(Rep::Raw).work)(graph, threads.get(), none),
             ));
         }
-        let raw = builds.first().map_or(0, |(_, b)| b.held);
+        let raw = builds.first().map_or_else(
+            || Holder::none(Rep::Raw),
+            |(_, b)| Holder::held(Rep::Raw, b),
+        );
         // The raw copy's offsets and parts (`Raw::decode`).
-        let raw_blocks = if raw > 0 {
+        let raw_blocks = if raw.bytes > 0 {
             1 + graph.entries.div_ceil(Raw::PART_ENTRIES)
         } else {
             0
@@ -248,23 +253,23 @@ impl Cost {
             directed: graph.directed,
             in_lists: inn.is_some(),
         });
-        let (mut more, mut scratch) = (0_u64, 0_u64);
-        for h in &work.holders {
-            let least = h.bytes(&counts);
-            more = more.saturating_add(h.most(&counts).map_or(0, |m| m - least));
-            scratch = scratch.saturating_add(h.scratch(&counts));
-        }
+        let mut kernel: Vec<Holder> = work
+            .holders
+            .iter()
+            .map(|h| Holder::of(h, &counts))
+            .collect();
+        kernel.push(Holder::new("partial values", partials, Kind::Upper));
         Self {
             phase: call.name(),
             access,
             nodes: n,
-            kernel: work.state(&counts) + partials,
+            kernel,
             buffers: work.readers * workers * reader,
             readers: work.readers * workers * (1 + u64::from(inn.is_some())),
             raw,
-            inn: 0,
-            projection: 0,
-            building: 0,
+            inn: Holder::none(Rep::InLists),
+            projection: Holder::none(Rep::Projection),
+            building: Holder::building(0, &[]),
             // A kept column, and the validity of a nullable one, is read into an array.
             output: output.bytes(graph.nodes) + pages.most(2 * output.columns.len() as u64),
             pages: pages.most(work.blocks(&counts, pages.from) + raw_blocks),
@@ -275,8 +280,11 @@ impl Cost {
                 .iter()
                 .find(|h| h.bound == Bound::Unknown)
                 .map(|h| (h.name, h.purposes)),
-            more,
-            scratch,
+            scratch: work
+                .holders
+                .iter()
+                .map(|h| h.scratch(&counts))
+                .fold(0, u64::saturating_add),
             builds,
             step: work.step,
         }
@@ -287,15 +295,59 @@ impl Cost {
         self.unknown.is_none()
     }
 
+    /// The kernel's holders, their least bytes.
+    pub fn kernel_bytes(&self) -> u64 {
+        self.kernel.iter().map(|h| h.bytes).sum()
+    }
+
+    /// What the spillable holders take beyond their least when the budget has room.
+    pub fn more(&self) -> u64 {
+        self.kernel
+            .iter()
+            .map(|h| match h.kind {
+                Kind::Spillable(most) => most - h.bytes,
+                _ => 0,
+            })
+            .sum()
+    }
+
     /// The state: the kernel's, the raw copy and the representations built, with the
     /// pages their arrays are rounded to.
     pub fn state(&self) -> u64 {
-        self.kernel + self.raw + self.inn + self.projection + self.pages
+        self.kernel_bytes() + self.raw.bytes + self.inn.bytes + self.projection.bytes + self.pages
     }
 
     /// The most the run reserves: the smallest budget that fits (P-14).
     pub fn peak(&self) -> u64 {
-        (self.state() + self.buffers).max(self.building)
+        self.at_peak().iter().map(|h| h.bytes).sum()
+    }
+
+    /// What the run holds at its peak: the builds before the kernel starts, when they
+    /// hold more than the kernel's phase; else the kernel's holders, the readers'
+    /// buffers, the representations it reads, and the pages their arrays are rounded to.
+    /// A holder without a bound is always in it.
+    pub fn at_peak(&self) -> Vec<Holder> {
+        if self.building.bytes > self.state() + self.buffers {
+            // A kernel's holder without a bound holds nothing yet, and may hold anything
+            // later.
+            let unbounded = self.kernel.iter().filter(|h| h.kind == Kind::Unbounded);
+            return std::iter::once(self.building)
+                .chain(unbounded.map(|h| Holder { bytes: 0, ..*h }))
+                .collect();
+        }
+        let mut holders = self.kernel.clone();
+        holders.extend(
+            [
+                Holder::new("read buffers", self.buffers, Kind::Upper),
+                self.raw,
+                self.inn,
+                self.projection,
+                Holder::new("page rounding", self.pages, Kind::Upper),
+            ]
+            .into_iter()
+            .filter(|h| h.bytes > 0),
+        );
+        holders
     }
 }
 

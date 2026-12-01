@@ -80,10 +80,6 @@ def validate(schemas):
     found, registry = schemas
 
     def check(document, schema_id):
-        # The plan and event schemas in docs/ux-contract.md run ahead of the code: they
-        # are checked again when f1-07-planner-v2 lands.
-        if schema_id in ("urn:everygraph:schema:plan:1", "urn:everygraph:schema:event:1"):
-            return
         jsonschema.Draft202012Validator(found[schema_id], registry=registry).validate(document)
 
     return check

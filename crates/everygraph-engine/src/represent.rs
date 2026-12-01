@@ -53,6 +53,8 @@ pub struct Builder {
     pub phase: &'static str,
     /// What it does, as `explain` writes it.
     pub step: &'static str,
+    /// What it holds once built, as a holder of a plan names it.
+    pub holds: &'static str,
     /// Its counted work on a graph, on `threads` threads, with the in-lists `inn`.
     pub work: fn(&Graph, usize, InLists) -> Built,
 }
@@ -63,18 +65,21 @@ const BUILDERS: [Builder; 3] = [
         rep: Rep::Raw,
         phase: "decoding",
         step: "decode the edges into memory",
+        holds: "raw copy of the edges",
         work: raw_work,
     },
     Builder {
         rep: Rep::InLists,
         phase: "transposing",
         step: "transpose the edges into memory",
+        holds: "edges turned around",
         work: in_lists_work,
     },
     Builder {
         rep: Rep::Projection,
         phase: "merging",
         step: "merge both directions into memory",
+        holds: "edges of both directions merged",
         work: projection_work,
     },
 ];
