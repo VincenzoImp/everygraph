@@ -6,8 +6,8 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 **Goal.** Every operation runs on graphs of more than 2^27 nodes. The per-node array type of {{#f0-02-one-node-array}} (`NodeArray`: one segment on 64-bit targets, a `usize` index, first-touch `Placement`) carries the state of every operation past that size. The default `pagerank()` on a large multigraph runs instead of failing after a plan that said "fits".
 
 **Context**
-- Every operation is refused above 134,217,728 nodes: `run.rs` l. 356–388 (`ONE_SEGMENT`), with the same limit noted at `edge_map/view.rs` l. 149, `edge_map/node.rs` l. 404 and 529, `edge_map/mod.rs` l. 245 and 254, `kcore.rs` l. 109 (audit C1). The refusal says "#169 lifts this limit", but #169 only measured (D-03).
-- D-01: default Python `pagerank()` (`weight=True`) on a multigraph with more than 2^27 entries fails at run time after a "fits" plan, blaming node state; `unsupported` checks nodes only (`run.rs` l. 372–388, 715, 797, 897–901; run on 8.4 M nodes, 134.4 M entries, `docs/research/review-2026-12/audit/cliffs.md` C2).
+- Every operation is refused above 134,217,728 nodes: `ONE_SEGMENT` and `unsupported` in `crates/everygraph-engine/src/run.rs`, with the same limit in `edge_map::one_segment` and `one_segment_mut` and their callers (`View`, the kernels) and in `everygraph-query`'s views (audit C1). The refusal says "#169 lifts this limit", but #169 only measured (D-03).
+- D-01: default Python `pagerank()` (`weight=True`) on a multigraph with more than 2^27 entries fails at run time after a "fits" plan, blaming node state; `unsupported` in `crates/everygraph-engine/src/run.rs` checks nodes only (run on 8.4 M nodes, 134.4 M entries, `docs/research/review-2026-12/audit/cliffs.md` C2).
 - The same 1 GiB segment caps weights (C2), the sibling graph (C21), the raw copy (C22) and the raw tier (REPORT § 3.2).
 - r8 E1 (exploratory, `docs/research/review-2026-12/r8-scale/experiments/e1.md`): with one segment as large as needed on 64-bit native targets, 2^29-node path WCC and PageRank run in memory, peaks within 0.3% of the plan, and D-01's case runs. ADR 0002 holds the segment rule as amended with the review.
 - REPORT § 6.5: placement and index width are hard to add later. Interleaved and replicated placement cannot be tested on this one-socket host, and huge pages have no measured gain here; both are {{#m9-13-server-cartography}}'s, on machines where they can be measured (ADR 0034). This issue leaves the setting's place in the type.
@@ -22,6 +22,8 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Eager commit on Windows (REPORT § 6.5, open): Windows commits memory when it is reserved, not when it is touched, so a large array counts against the commit limit at once. The page backend reserves and commits by segment there, and the ledger counts committed bytes. Decide it here, with a test on the Windows runner.
 
 **Acceptance criteria**
+- [ ] `NodeCells` (edge_map/node.rs; used by scc, components, proof and community) is resolved as ADR 0034 says: one per-node container type, with the branded unchecked view kept only as a view over `NodeArray`, or the ADR states why it stays.
+- [ ] Every user-facing refusal that cites the closed #169 (`engine/src/run.rs`, `kernels/edge_map/{mod,view}.rs`, `query/src/views.rs`) is removed with the limit it names.
 - [ ] A build on a file sink that is not memory-mapped writes an index part or an `.events` section above 1 GiB (today it fails with `TooLarge` after the lists are written, about 1.7·10^9 nodes at average degree 2; found by the review of PR #516), and `Layout::new` checks such limits before any work.
 - [ ] `rg 'ONE_SEGMENT|#169|issues/169' crates` finds nothing; `unsupported` has no node-count rule
 - [ ] `rg 'SegVec::try_with_len' crates` finds no product use: a `SegVec` is only a vector that grows

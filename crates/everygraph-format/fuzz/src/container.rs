@@ -8,11 +8,12 @@
 //!   decodes encodes and decodes again to the same entries;
 //! - 1: a provenance record; one that decodes encodes and decodes again to itself;
 //! - 2: a whole file: opened, verified (`verify_all` and a deep `verify`, which must
-//!   agree), its records read, its graph identity, column digests and results (with the
+//!   agree), its records read, its graph identity, column digests, the statistics of
+//!   its adjacencies (one that reads writes the same bytes again) and results (with the
 //!   inputs that make them stale) read, and compacted into a copy that verifies;
 //! - 3: a decision seed: the first half of the input is a list of writer operations that
-//!   build a valid file (a graph with its identity and column digests, results that read
-//!   a column among them), the second half damages it. `verify --deep` agrees with the
+//!   build a valid file (a graph with its statistics, identity and column digests,
+//!   results that read a column among them), the second half damages it. `verify --deep` agrees with the
 //!   identity and digests the writer recorded; a deep `verify` that calls the damaged
 //!   file intact must read every section as it was written; and the damaged file goes
 //!   through mode 2, which reaches `verify_all` and `compact` on real files.
@@ -20,7 +21,9 @@
 use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSource, Memory, MemorySource};
-use everygraph_format::adjacency::encode;
+use everygraph_format::adjacency::{
+    AdjacencyIndex, AdjacencyStats, DegreeProfile, ListCounts, encode,
+};
 use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
 use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer, compact, fuzzing,
@@ -107,9 +110,13 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
             "verify finds nothing that verify_all finds: {shallow:?}"
         );
     }
+    let read = contents(&file, seen);
     for e in file.entries() {
         if e.kind == Kind::PROVENANCE {
             seen.see(&file.read_provenance(&e.name));
+        }
+        if e.kind == Kind::ADJACENCY_STATS {
+            stats(&file, &read, &e.name, seen);
         }
         if e.kind == Kind::COLUMN {
             seen.see(&file.column_digest(&e.name));
@@ -136,6 +143,35 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
                 "compaction keeps the identity"
             );
         }
+    }
+}
+
+/// The `.stats` section `name`, read against the index beside it and the binding of
+/// its sections: what reads writes the same bytes.
+fn stats<S: ByteSource>(
+    file: &Container<S>,
+    read: &BTreeMap<String, Vec<u8>>,
+    name: &str,
+    seen: &mut Outcome,
+) {
+    let base = name.strip_suffix(".stats").unwrap_or(name);
+    let index_name = format!("{base}.index");
+    let (Some(index), Some(bytes)) = (read.get(&index_name), read.get(name)) else {
+        return;
+    };
+    let Ok(index) = AdjacencyIndex::parse(index) else {
+        return;
+    };
+    let hash = |name: &str| file.get(name).map_or([0; 32], |e| e.hash);
+    let binding = AdjacencyStats::binding(&hash(&index_name), &hash(&format!("{base}.data")));
+    let parsed = AdjacencyStats::parse(bytes, &index, &binding);
+    seen.see(&parsed);
+    if let Ok(Some(stats)) = parsed {
+        assert_eq!(
+            &stats.to_bytes(&binding),
+            bytes,
+            "a .stats section reads back to itself"
+        );
     }
 }
 
@@ -216,8 +252,18 @@ fn graph(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
         offsets.push(offsets.last().unwrap() + l.len() as u64);
     }
     let e = encode(&offsets, &lists.concat()).unwrap();
+    let mut counts = ListCounts::default();
+    for (v, list) in (0..).zip(&lists) {
+        counts.add_list(v, list.iter().copied());
+    }
+    let index = AdjacencyIndex::parse(&e.index).unwrap();
     w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)?;
     w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)?;
+    let hash = |name| w.get(name).map_or([0; 32], |e| e.hash);
+    let binding =
+        AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
+    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes(&binding);
+    w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)?;
     let values: Vec<u32> = (0..n).map(|v| v * u32::from(op[3])).collect();
     let spec = ColumnSpec::new("c", ColumnType::UInt32, u64::from(n));
     write_column(w, "nodes", &spec, &values[..], None).expect("a column in memory");
