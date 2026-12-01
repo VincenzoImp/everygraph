@@ -328,3 +328,38 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     assert_eq!(rows, 64);
     assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
+
+/// The statistics of an adjacency (`docs/spec/eg-adjacency.md` § 3.3), counted as the
+/// build counts them in the pass that writes the index: the heap they add stays within
+/// what the build reserves for them, `STATS_HEAP_BYTES`, whatever the node count.
+#[test]
+fn the_statistics_add_at_most_their_reservation() {
+    use everygraph_core::Memory;
+    use everygraph_format::adjacency::{
+        AdjacencyStats, IndexBuilder, ListCounts, STATS_HEAP_BYTES,
+    };
+
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    for nodes in [1_000_u32, 70_000, 3_000_000] {
+        let _measuring = MEASURING.lock().unwrap();
+        let mut index = IndexBuilder::new(&Memory::unlimited(), nodes).unwrap();
+        let mut lists = ListCounts::default();
+        for v in 0..nodes {
+            let d = v % 7;
+            index.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
+            lists.add_list(v, 0..d);
+        }
+        let start = counting::reset_peak();
+        let bytes = AdjacencyStats::new(index.profile(), lists).to_bytes();
+        let heap = counting::peak() - start;
+        assert_eq!(bytes.len(), AdjacencyStats::section_bytes(nodes));
+        #[expect(clippy::print_stderr, reason = "the peak is the test's report")]
+        {
+            eprintln!("statistics of {nodes} nodes: heap peak {heap} B");
+        }
+        assert!(
+            heap <= STATS_HEAP_BYTES,
+            "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
+        );
+    }
+}

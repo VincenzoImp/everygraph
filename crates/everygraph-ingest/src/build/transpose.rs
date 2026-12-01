@@ -36,8 +36,9 @@ use super::columns::{Copied, Item, Out, outputs_of};
 use super::lists::{Context, Names, fill_lists, write_lists};
 use super::rows::{BlockCounts, Items};
 use super::{
-    BuildError, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, OUT_DATA, OUT_EVENTS,
-    OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning, read_section, widen,
+    BuildError, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS, OUT_DATA,
+    OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning, read_section,
+    widen,
 };
 use crate::ids::Scratch;
 
@@ -47,6 +48,7 @@ pub(super) const IN: Names = Names {
     data: IN_DATA,
     index: IN_INDEX,
     events: IN_EVENTS,
+    stats: IN_STATS,
 };
 
 /// What the transposition wrote.

@@ -11,7 +11,10 @@
 use std::collections::BTreeSet;
 
 use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
-use everygraph_format::adjacency::{IndexBuilder, append_record, encode, encode_events};
+use everygraph_format::adjacency::{
+    AdjacencyIndex, AdjacencyStats, DegreeProfile, IndexBuilder, ListCounts, append_record, encode,
+    encode_events,
+};
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use proptest::prelude::*;
@@ -673,6 +676,8 @@ fn adjacency_sections_must_come_in_pairs_with_the_right_names() {
         .unwrap();
     w.add_section("lonely.events", Kind::ADJACENCY_EVENTS, &[], None)
         .unwrap();
+    w.add_section("nowhere.stats", Kind::ADJACENCY_STATS, &[], None)
+        .unwrap();
     w.commit().unwrap();
     let found: Vec<String> = problems(&w.into_sink().into_inner())
         .into_iter()
@@ -684,6 +689,7 @@ fn adjacency_sections_must_come_in_pairs_with_the_right_names() {
             "a.data.x: an adjacency section whose name does not end in .data",
             "b.events: it is named like an events section but is not one",
             "lonely.index: the adjacency has no lonely.data section",
+            "nowhere.stats: the adjacency has no nowhere.index section",
         ]
     );
 }
@@ -912,5 +918,69 @@ fn the_adjacency_of_a_result_is_checked_but_is_not_the_graph() {
         report.problems[0]
             .what
             .contains("below the number of nodes")
+    );
+}
+
+/// The triangle with a pendant node and a loop, and its `.stats` section as `damage`
+/// leaves the section's bytes; the section's hash is that of the damaged bytes.
+fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let mut lists = triangle();
+    lists[3].push(3);
+    let (mut offsets, mut targets) = (vec![0u64], Vec::new());
+    let mut counts = ListCounts::default();
+    for (v, list) in (0..).zip(&lists) {
+        counts.add_list(v, list.iter().copied());
+        targets.extend_from_slice(list);
+        offsets.push(targets.len() as u64);
+    }
+    let e = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&e.index).unwrap();
+    let mut stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes();
+    damage(&mut stats);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    add_adjacency(&mut w, "adjacency.out", &lists, None);
+    w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)
+        .unwrap();
+    seal(
+        &mut w,
+        "provenance/ingest",
+        built_with(&[("directed", "false"), ("self_loops", "keep")]),
+    );
+    w.commit().unwrap();
+    w.into_sink().into_inner()
+}
+
+/// `verify --deep` counts every field of a `.stats` section again: a section written
+/// with its counts is intact, and one with any count changed, behind a valid hash, is a
+/// problem of that section, whether the change breaks a rule of the record or only
+/// disagrees with the lists.
+#[test]
+fn every_count_of_a_stats_section_is_counted_again() {
+    let sound = with_stats(|_| {});
+    assert!(check(&sound, Depth::Deep).is_intact());
+    let len = AdjacencyStats::section_bytes(4);
+    for at in (16..len).step_by(8).filter(|&at| at != 72) {
+        for change in [1u64, u64::MAX] {
+            let file = with_stats(|b| {
+                let word = u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+                b[at..at + 8].copy_from_slice(&word.wrapping_add(change).to_le_bytes());
+            });
+            let found = problems(&file);
+            assert!(
+                found
+                    .iter()
+                    .any(|p| p.section.as_deref() == Some("adjacency.out.stats")),
+                "word at {at} changed by {change}: {found:?}"
+            );
+        }
+    }
+    // Only the counts the lists alone give: the problem names them.
+    let file = with_stats(|b| b[40] += 1);
+    assert_eq!(problems(&file)[0].what, "its loops differ from the lists");
+    let file = with_stats(|b| b.push(0));
+    assert!(
+        problems(&file)[0].what.contains("bytes"),
+        "{:?}",
+        problems(&file)
     );
 }

@@ -351,6 +351,14 @@ fn compare_with_oracle(g: &Graph, run: &Run<'_>) {
     .unwrap();
     assert!(deep.is_intact(), "{}: {:?}", g.name, deep.problems);
     assert_eq!(deep.adjacencies.len(), 1 + usize::from(g.directed));
+    // Each adjacency has its statistics, which the deep check counted again.
+    assert!(section_of(&bytes, OUT_STATS).is_some(), "{}", g.name);
+    assert_eq!(
+        section_of(&bytes, IN_STATS).is_some(),
+        g.directed,
+        "{}",
+        g.name
+    );
 
     // A .events section exactly when a stored pair has more than one event, and then
     // its multiplicities add up to the events of the adjacency.
@@ -1107,7 +1115,7 @@ fn the_in_adjacency_added_later_is_the_one_the_build_writes() {
                     .unwrap();
             assert!(added);
             let bytes = sink.into_inner();
-            for name in [IN_DATA, IN_INDEX, IN_EVENTS] {
+            for name in [IN_DATA, IN_INDEX, IN_EVENTS, IN_STATS] {
                 assert!(
                     section_of(&bytes, name) == section_of(&reference, name),
                     "{name}"

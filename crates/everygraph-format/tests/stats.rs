@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The `.stats` section of an adjacency (`docs/spec/eg-adjacency.md` § 3.3) against a
+//! naive count of the lists, on the oracle corpus and on generated CSRs: the counts of
+//! the index ([`DegreeProfile::of`]) and of the streaming encoder
+//! ([`IndexBuilder::profile`]) agree with it, the section reads back to what was
+//! written, and bytes that break a rule are refused.
+
+#![forbid(unsafe_code)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test graphs have fewer than 2^31 nodes and entries"
+)]
+
+mod support;
+
+use std::collections::BTreeSet;
+
+use everygraph_core::Memory;
+use everygraph_format::adjacency::{
+    AdjacencyIndex, AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, FormatError, IndexBuilder,
+    LINE_SHIFT, ListCounts, MAX_RANGES, MAX_SECTION_BYTES, append_record, encode,
+};
+use everygraph_oracle::corpus::{Tier, specs};
+use everygraph_oracle::generators::generate;
+use everygraph_oracle::projection::Projection;
+use proptest::prelude::*;
+use support::{MIRI, config};
+
+/// The counts of § 3.3, from the lists, written without the crate's code.
+#[derive(Debug, PartialEq, Eq)]
+struct Naive {
+    max_degree: u32,
+    lists: Vec<u64>,
+    bucket_entries: Vec<u64>,
+    hubs: u64,
+    hub_lines: u64,
+    range_nodes: u64,
+    ranges: Vec<u64>,
+    loops: u64,
+    gap_bits: u64,
+}
+
+fn naive(lists: &[Vec<u32>]) -> Naive {
+    let n = lists.len() as u64;
+    let entries: u64 = lists.iter().map(|l| l.len() as u64).sum();
+    let mut out = Naive {
+        max_degree: 0,
+        lists: vec![0; 33],
+        bucket_entries: vec![0; 33],
+        hubs: 0,
+        hub_lines: 0,
+        range_nodes: 1,
+        ranges: Vec::new(),
+        loops: 0,
+        gap_bits: 0,
+    };
+    while n.div_ceil(out.range_nodes) > 1024 {
+        out.range_nodes *= 2;
+    }
+    out.ranges = vec![0; n.div_ceil(out.range_nodes) as usize];
+    let mut lines = BTreeSet::new();
+    for (v, list) in lists.iter().enumerate() {
+        let d = list.len() as u64;
+        // The bucket: the k with 2^(k−1) ≤ d < 2^k, by search.
+        let k = (0..33).find(|&k| d < 1 << k).unwrap();
+        out.lists[k] += 1;
+        out.bucket_entries[k] += d;
+        out.max_degree = out.max_degree.max(d as u32);
+        if (d as f64) > entries as f64 / n as f64 {
+            out.hubs += 1;
+            lines.insert(v / 16);
+        }
+        out.ranges[(v as u64 / out.range_nodes) as usize] += d;
+        let mut previous = v as i64;
+        for (j, &t) in list.iter().enumerate() {
+            let gap = if j == 0 {
+                (i64::from(t) - previous).abs()
+            } else {
+                i64::from(t) - previous
+            };
+            // Binary digits of the gap.
+            out.gap_bits += format!("{gap:b}").trim_start_matches('0').len() as u64;
+            out.loops += u64::from(t as usize == v);
+            previous = i64::from(t);
+        }
+    }
+    out.hub_lines = lines.len() as u64;
+    out
+}
+
+fn csr(lists: &[Vec<u32>]) -> (Vec<u64>, Vec<u32>) {
+    let mut offsets = vec![0u64];
+    for l in lists {
+        offsets.push(offsets.last().unwrap() + l.len() as u64);
+    }
+    (offsets, lists.concat())
+}
+
+/// The statistics as a writer computes them: the profile of the streaming encoder, the
+/// list counts list by list.
+fn written(lists: &[Vec<u32>]) -> AdjacencyStats {
+    let mut builder = IndexBuilder::new(&Memory::unlimited(), lists.len() as u32).unwrap();
+    let mut counts = ListCounts::default();
+    let mut record = Vec::new();
+    for (v, list) in lists.iter().enumerate() {
+        record.clear();
+        let d = append_record(v as u32, list.iter().copied(), &mut record).unwrap();
+        builder.push(d, record.len() as u64).unwrap();
+        counts.add_list(v as u32, list.iter().copied());
+    }
+    AdjacencyStats::new(builder.profile(), counts)
+}
+
+/// Every count against the naive one, the index's profile against the encoder's, and
+/// the section's bytes read back.
+fn check(lists: &[Vec<u32>]) {
+    let (offsets, targets) = csr(lists);
+    let encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let stats = written(lists);
+    let d = stats.degrees();
+    assert_eq!(&DegreeProfile::of(&index), d, "the index and the encoder");
+    let got = Naive {
+        max_degree: d.max_degree(),
+        lists: d.bucket_lists().to_vec(),
+        bucket_entries: d.bucket_entries().to_vec(),
+        hubs: d.hubs(),
+        hub_lines: d.hub_lines(),
+        range_nodes: d.range_nodes(),
+        ranges: d.range_entries().to_vec(),
+        loops: stats.lists().loops,
+        gap_bits: stats.lists().gap_bits,
+    };
+    assert_eq!(got, naive(lists));
+    assert_eq!((d.nodes(), d.entries()), (index.nodes(), index.entries()));
+    for power in 0..32 {
+        let (lists_above, entries_above) = lists
+            .iter()
+            .filter(|l| l.len() as u64 >= 1 << power)
+            .fold((0, 0), |(c, e), l| (c + 1, e + l.len() as u64));
+        assert_eq!(d.at_least(power), (lists_above, entries_above));
+    }
+    let bytes = stats.to_bytes();
+    assert_eq!(bytes.len(), AdjacencyStats::section_bytes(index.nodes()));
+    assert!(bytes.len() <= MAX_SECTION_BYTES);
+    assert_eq!(AdjacencyStats::parse(&bytes, &index).unwrap(), stats);
+}
+
+#[test]
+fn the_oracle_corpus_counts_as_the_naive_count() {
+    let step = if MIRI { 40 } else { 1 };
+    let mut checked = 0;
+    for spec in specs(Tier::Ci).iter().step_by(step) {
+        let g = generate(spec);
+        if MIRI && g.n > 300 {
+            continue;
+        }
+        let p = Projection::new(&g);
+        for adj in [&p.out, &p.inn] {
+            let mut lists: Vec<Vec<u32>> = (0..adj.n()).map(|v| adj.list(v).to_vec()).collect();
+            for (v, l) in lists.iter_mut().enumerate() {
+                if p.kept_loops(v) > 0 {
+                    let at = l.partition_point(|&u| (u as usize) < v);
+                    l.insert(at, v as u32);
+                }
+            }
+            check(&lists);
+        }
+        checked += 1;
+    }
+    assert!(checked >= if MIRI { 3 } else { 140 }, "{checked} graphs");
+}
+
+/// Lists of random lengths, a few of them hubs, over up to `n` nodes, loops included.
+fn lists_strategy() -> impl Strategy<Value = Vec<Vec<u32>>> {
+    (0usize..3000).prop_flat_map(|n| {
+        let list = prop_oneof![
+            8 => prop::collection::btree_set(0..n.max(1) as u32, 0..4),
+            1 => prop::collection::btree_set(0..n.max(1) as u32, 0..300),
+        ];
+        prop::collection::vec(list.prop_map(|s| s.into_iter().collect()), n)
+    })
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    #[test]
+    fn generated_lists_count_as_the_naive_count(lists in lists_strategy()) {
+        check(&lists);
+    }
+}
+
+/// Ranges: a range count up to 1,024, one past it doubling the range, and lines around
+/// their boundaries. Only the index is built, from degrees.
+#[test]
+fn ranges_and_lines_on_their_boundaries() {
+    for n in [0_u32, 1, 15, 16, 17, 1024, 1025, 2048, 2049, 70_000] {
+        let lists: Vec<Vec<u32>> = (0..n)
+            .map(|v| {
+                if v % 37 == 0 {
+                    (0..40).collect()
+                } else {
+                    vec![v]
+                }
+            })
+            .collect();
+        check(&lists);
+        let index_ranges = written(&lists).degrees().range_entries().len() as u32;
+        assert!(index_ranges <= MAX_RANGES);
+        assert_eq!(
+            index_ranges,
+            n.div_ceil(written(&lists).degrees().range_nodes() as u32)
+        );
+    }
+    assert_eq!(1 << LINE_SHIFT, 16);
+    assert_eq!(DEGREE_BUCKETS, 33);
+}
+
+/// Bytes that break a rule of § 5 are refused: each header field, the length, and
+/// counts that do not add up.
+#[test]
+fn bytes_that_break_a_rule_are_refused() {
+    let lists: Vec<Vec<u32>> = (0..40u32)
+        .map(|v| (0..(v % 9)).map(|j| (v + j) % 40).collect::<BTreeSet<_>>())
+        .map(|s| s.into_iter().collect())
+        .collect();
+    let (offsets, targets) = csr(&lists);
+    let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
+    let good = written(&lists).to_bytes();
+    let parse = |b: &[u8]| AdjacencyStats::parse(b, &index);
+    let set = |at: usize, value: u64, width: usize| {
+        let mut b = good.clone();
+        b[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
+        b
+    };
+    assert_eq!(parse(&good[..79]), Err(FormatError::Truncated));
+    assert_eq!(parse(&set(0, 0, 1)), Err(FormatError::BadMagic));
+    assert_eq!(
+        parse(&set(8, 2, 4)),
+        Err(FormatError::UnsupportedVersion(2))
+    );
+    assert_eq!(parse(&set(12, 1, 4)), Err(FormatError::UnsupportedFlags(1)));
+    let mut longer = good.clone();
+    longer.push(0);
+    assert!(matches!(parse(&longer), Err(FormatError::Length { .. })));
+    assert!(matches!(
+        parse(&good[..good.len() - 8]),
+        Err(FormatError::Length { .. })
+    ));
+    // A count tied to others by a sum, one larger: the nodes, the entries, each bucket
+    // and each range.
+    let word = |at: usize| u64::from_le_bytes(good[at..at + 8].try_into().unwrap());
+    for at in [16, 24].into_iter().chain((80..good.len()).step_by(8)) {
+        let damaged = parse(&set(at, word(at) + 1, 8));
+        assert!(
+            matches!(damaged, Err(FormatError::Invalid(_))),
+            "word at {at}: {damaged:?}"
+        );
+    }
+    // The counts checked by their shape: a longest list in another bucket, more loops
+    // or gap bits than the entries allow, more hubs than nodes, hub lines too few.
+    let entries = word(24);
+    for (at, value) in [
+        (32, 1 << 31),
+        (32, 1 << 32),
+        (40, entries + 1),
+        (48, 32 * entries + 1),
+        (56, 41),
+        (64, 0),
+    ] {
+        let damaged = parse(&set(at, value, 8));
+        assert!(
+            matches!(damaged, Err(FormatError::Invalid(_))),
+            "{value} at {at}: {damaged:?}"
+        );
+    }
+    // Loops and gap bits within those bounds: only the lists tell (`verify`).
+    assert!(parse(&set(40, word(40) + 1, 8)).is_ok());
+    assert!(parse(&set(48, word(48) + 1, 8)).is_ok());
+    assert!(matches!(
+        parse(&set(72, 1, 4)),
+        Err(FormatError::Invalid(_))
+    ));
+    assert!(matches!(
+        parse(&set(76, 1, 4)),
+        Err(FormatError::Invalid(_))
+    ));
+}

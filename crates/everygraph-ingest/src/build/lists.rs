@@ -8,7 +8,9 @@
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{ByteSink, MAX_ALLOCATION_BYTES, Memory, MemoryKind};
-use everygraph_format::adjacency::{IndexBuilder, encode_events, events_section_bytes};
+use everygraph_format::adjacency::{
+    AdjacencyStats, IndexBuilder, ListCounts, STATS_HEAP_BYTES, encode_events, events_section_bytes,
+};
 use everygraph_format::container::{Kind, Writer};
 
 use super::columns::{self, Item, Out, Stored};
@@ -26,6 +28,7 @@ pub(super) struct Names {
     pub(super) data: &'static str,
     pub(super) index: &'static str,
     pub(super) events: &'static str,
+    pub(super) stats: &'static str,
 }
 
 /// What the build of one adjacency needs besides its items.
@@ -142,8 +145,8 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
 }
 
 /// Pass 4: the buckets finished in node order, their records written to the data
-/// section, then the index, when some pair repeats the `.events` section, and the
-/// columns of `columns` under the scopes of `names`.
+/// section, then the statistics, the index, when some pair repeats the `.events`
+/// section, and the columns of `columns` under the scopes of `names`.
 pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     filled: Filled<T, Sc::Source>,
     writer: &mut Writer<K>,
@@ -166,6 +169,7 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         multiplicities: Multiplicities::new(memory),
         columns: Stored::new(columns, scratch, memory)?,
         counts: PairCounts::default(),
+        lists: ListCounts::default(),
     };
     let how = Finish {
         graph: cx.graph,
@@ -196,9 +200,18 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         multiplicities: stored,
         columns: values,
         counts: pairs,
+        lists,
     } = output;
     data.finish()?;
     let stored = stored.finish(scratch)?;
+    let held = memory.reserve(
+        "adjacency statistics",
+        MemoryKind::Anonymous,
+        widen(STATS_HEAP_BYTES),
+    )?;
+    let stats = AdjacencyStats::new(index.profile(), lists).to_bytes();
+    writer.add_section(names.stats, Kind::ADJACENCY_STATS, &stats, None)?;
+    drop((stats, held));
     let (index, held) = index.finish(stored.is_some())?;
     writer.add_section(names.index, Kind::ADJACENCY_INDEX, &index, None)?;
     drop((index, held));

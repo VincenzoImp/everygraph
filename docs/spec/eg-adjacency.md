@@ -1,6 +1,7 @@
 # Compressed adjacency: byte layout, version 1
 
-Status: specification for 0.1, written by #30 (`plan/issues/m2-03-adjacency-codec.md`).
+Status: specification for 0.1, written by #30 (`plan/issues/m2-03-adjacency-codec.md`);
+the `.stats` section (§ 3.3) by #422 (`plan/issues/f1-05-graph-stats.md`).
 **Revision 2, 2026-11-25 (ADR 0028):** an adjacency stores pairs, and the events of a pair
 are found through a third byte string, the `.events` section (§ 3.1), announced by index
 flag bit 1 (§ 3); flag bit 0 is reserved (§ 3); the block rule no longer fixes the order of
@@ -19,8 +20,8 @@ keeps each as a section; nothing in them refers to the container, and each can b
 from any positional byte source. All integers are little-endian.
 
 Contents: 1 Records (the data) · 2 Elias–Fano sequences · 3 The index (3.1 Pairs and
-events, 3.2 The in-adjacency) · 4 Blocks · 5 What a reader checks · 6 Versions · 7 Sizes measured · 8 Decided
-here.
+events, 3.2 The in-adjacency, 3.3 Statistics) · 4 Blocks · 5 What a reader checks ·
+6 Versions · 7 Sizes measured · 8 Decided here.
 
 ---
 
@@ -184,6 +185,70 @@ the bytes are the same either way. It does not enter the graph identity
 (`docs/spec/eg-container.md` § 6): adding it keeps the identity and the results stored
 before. An undirected graph has no in-adjacency.
 
+### 3.3 Statistics
+
+Each adjacency of a graph may have a **`.stats` section**: `<name>.stats` (container kind
+14, `eg-container.md` § 5), beside `<name>.index`. It holds counts of the lists that a
+planner, `explain` and the graph profile read without a pass over the lists. The build
+writes one for each adjacency it writes (out, and in on a directed graph), counted in
+the pass that writes the index; it is a function of the index and the data alone. The
+section is optional: a reader that finds none takes the counts that the index gives from
+one pass over the index (every field but `loops` and `gap_bits`), and goes without the
+other two. It does not enter the graph identity (`eg-container.md` § 6), and `compact`
+copies it as any section.
+
+```
+offset  size     field
+0       8        magic          "EGADJSTA"
+8       4        version        1
+12      4        flags          0 (no flag is defined in version 1)
+16      8        nodes          the index's nodes
+24      8        entries        the index's entries
+32      8        max_degree     the longest list
+40      8        loops          entries of a node in its own list
+48      8        gap_bits       the log-gap bits (below)
+56      8        hubs           lists with d · nodes > entries: longer than the mean
+64      8        hub_lines      lines (below) that hold at least one hub
+72      4        range_shift    s: a range holds 2^s nodes (below)
+76      4        reserved       0
+80      33 × 8   lists          lists per degree bucket k, k = 0 … 32
+344     33 × 8   bucket_entries entries of those lists, per bucket
+608     r × 8    range_entries  entries of the lists of each range, in node order
+```
+
+- **Degree buckets.** Bucket 0 holds the empty lists; bucket `k ≥ 1` the lists of
+  `2^(k−1)` to `2^k − 1` entries. The lists and entries of at least `2^j` entries are
+  the sums over the buckets above `j`.
+- **Ranges.** `s` is the smallest integer with `⌈nodes / 2^s⌉ ≤ 1024`. Range `i` holds the
+  nodes `i·2^s … min((i + 1)·2^s, nodes) − 1`; there are `r = ⌈nodes / 2^s⌉` ranges, none
+  for a graph of no node. The sums over ranges of a larger power of two follow.
+- **Log-gap bits.** For each entry, its gap `g`: `|x_0 − v|` for the first neighbour of
+  `v`, `x_j − x_{j−1}` for each later one; then `⌊log2 g⌋ + 1` bits, and 0 bits for
+  `g = 0`. `gap_bits` is their sum over all entries.
+- **Lines.** Line `i` holds the nodes `16·i … 16·i + 15`: a 64-byte cache line of 4-byte
+  values. The packing factor of Balaji and Lucia (IISWC 2018, Algorithm 2) is
+  `hub_lines / ⌈hubs / 16⌉`.
+
+The section's length is `608 + 8r` bytes, at most 8,800, and must be exactly that.
+
+Each field names its reader (a field without one is not written):
+
+| Field | Reader |
+|---|---|
+| `nodes`, `entries` | they bind the record to its index; their ratio, the entries per node, chooses a flat index (`m7-08-query-performance`) |
+| `max_degree` | the registry's memory formulas: a reader's longest batch, a merge task, the long lists of a wave (`f1-01-engine-registry`, `f1-07-planner-v2`) |
+| `lists`, `bucket_entries` | the graph profile's degree histogram (`m6-09-api-gaps`); the registry's formulas over the lists and entries above a degree (`f2-11-pass-counts`, `f3-01-leiden-registry`); hub residency |
+| `loops` | the graph profile; `verify` against the provenance `self_loops` |
+| `gap_bits`, `hubs`, `hub_lines` | the choice to offer a reorder, and its line in `explain` (`m2-24-bp-ordering`) |
+| `range_entries` | partition-centric layouts (`m1-08-memory-bandwidth`) |
+
+Not stored, because the file already holds them: the bytes of each section (the table of
+contents), the bytes of each block (the byte offsets at the block starts, § 3), the
+events and the largest number of events of an entry (§ 3.1, and the provenance parameter
+`multiplicity.max`, `eg-container.md` § 6). Counts that depend on results (the largest
+component, the levels of a BFS or a k-core) are not counts of the build: they come from
+stored results (`f2-16-result-hints`).
+
 ## 4. Blocks
 
 Blocks are node-aligned runs of lists: block `i` holds the lists of nodes
@@ -270,6 +335,17 @@ zero, and a sequence that starts at 0, ends at `events` and **strictly increases
 entry has at least one event). These read the whole section, `O(entries)` bits; a kernel
 that takes multiplicities from a per-pair column never pays them.
 
+The statistics, when the adjacency has a `.stats` section. On opening: the magic, version
+and flags; `nodes` and `entries` equal to the index's; `range_shift` equal to the rule of
+§ 3.3 and the reserved field zero; the exact length; `max_degree` below 2^32; the lists of
+the buckets add up to `nodes`, their entries and the range entries to `entries`; the
+entries of each bucket fit its degrees (`lists[k]·2^(k−1) ≤ bucket_entries[k] ≤
+lists[k]·(2^k − 1)`, and 0 for bucket 0); `max_degree` lies in the last bucket that holds
+a list (bucket 0 when there is no entry); `loops ≤ entries` and `gap_bits ≤ 32·entries`;
+`hubs ≤ nodes` and `⌈hubs / 16⌉ ≤ hub_lines ≤ min(hubs, ⌈nodes / 16⌉)`. These make one
+stored form for the counts' shape; whether the counts are those of the lists only a pass
+over the lists tells: `everygraph verify --deep` counts every field again and compares.
+
 Across sections (the graph layer, when it opens a graph): a section named `<adj>.events`
 has container kind 5, and a section of kind 5 is named `<adj>.events` for an adjacency
 `<adj>` of the file. The adjacency of a result part (a quotient graph of a community
@@ -277,7 +353,8 @@ hierarchy) has the same three sections with kinds 11, 12 and 13 instead of 2, 3 
 and the same rules between them (`eg-container.md` § 6, "Parts of a result"); on a directed graph, the out- and in-adjacency both have a `.events`
 section or neither has, and their `events` are equal (each event lies once in each);
 every per-event column has `events` rows, or `entries` rows when there is no `.events`
-section.
+section. A section named `<adj>.stats` has container kind 14, beside an `<adj>.index` of
+kind 2; the adjacency of a result has none.
 
 Decoding: every read stays inside the data, and a record whose words do not end exactly
 where the next byte offset says is an error. A reader is not required to detect a list
@@ -300,7 +377,7 @@ refuses what it does not know (unknown version, any flag this revision does not 
 bit 1 is defined, bit 0 is reserved and refused — any non-zero codec byte), it never
 guesses. Node ids wider than 32 bits (DESIGN D3, a later build) are a new version:
 words are 32-bit here. The `.events` section has its own version field, under the same
-rule.
+rule, and so has the `.stats` section: a count added to it is a new version.
 
 **Revision 2 keeps version 1** for the index and the data. Revision 1's own text already
 required every list to be strictly increasing (§ 1: `x_0 < x_1 < …`,
@@ -355,5 +432,11 @@ is the structure alone: the per-pair columns a graph with repeated pairs also st
 - **Pairs in the adjacency, events beside it** (ADR 0028), not equal neighbours in the
   lists: every kernel reads pairs at the bits per entry of § 7 and never deduplicates
   events, and an append can add events to an old pair without touching the base's lists.
+- **Statistics per adjacency, in a section of their own** (§ 3.3), not one `graph.stats`
+  section for the file: the in-adjacency added later (§ 3.2) brings its own, and the
+  record stays a function of one adjacency's sections. Counts that the file already holds
+  are not repeated. Bit lengths of gaps, not the real logarithm, keep `gap_bits` a count
+  (CLAUDE.md § 3): its mean is within one bit of the log-gap cost of
+  `lab/m1-09-hierarchy-order` (`⌊log2 g⌋ + 1` against `log2 g`).
 - Targets need not be below `n`: the codec stores any sorted `u32` sets; that they are
   node ids of the same graph is the graph's invariant (oracle `targets_in_range`).

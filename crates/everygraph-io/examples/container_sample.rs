@@ -10,10 +10,10 @@
 //!
 //! The listing is JSON on standard output: generation, version, whether the reader
 //! fell back to an older commit, the graph identity and the column digests the graph's
-//! record gives, and every section.
+//! record gives, the counts of each adjacency's `.stats` section, and every section.
 //!
 //! The sample has two commits: a small graph (the two sections of a compressed
-//! adjacency, a property column with its layout and statistics, a provenance record
+//! adjacency and its statistics, a property column with its layout and statistics, a provenance record
 //! that holds their digests, an empty
 //! section, one of a kind no specification defines, and sections of 0 to 70,000 bytes,
 //! so that BLAKE3's tree has one and several chunks), then a result appended with its own record and one section removed — so
@@ -33,8 +33,10 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
-use everygraph_core::Memory;
-use everygraph_format::adjacency;
+use everygraph_core::{ByteSource, Memory};
+use everygraph_format::adjacency::{
+    self, AdjacencyIndex, AdjacencyStats, DegreeProfile, ListCounts,
+};
 use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
 use everygraph_format::container::{Container, Input, Kind, Provenance, ResultKey, Writer};
 use everygraph_format::identity;
@@ -67,15 +69,19 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let n = 1000u32;
     let mut offsets = vec![0u64];
     let mut targets = Vec::new();
+    let mut counts = ListCounts::default();
     for v in 0..n {
         let mut list = vec![(v + 1) % n, (v + n - 1) % n, (v * 7 + 3) % n];
         list.sort_unstable();
         list.dedup();
         list.retain(|&t| t != v);
+        counts.add_list(v, list.iter().copied());
         targets.extend_from_slice(&list);
         offsets.push(targets.len() as u64);
     }
     let encoded = adjacency::encode(&offsets, &targets)?;
+    let index = AdjacencyIndex::parse(&encoded.index)?;
+    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes();
     let private = Kind::new(0x8000_0001).ok_or("kind")?;
 
     let partial = path.with_extension("eg.partial");
@@ -92,6 +98,7 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         &encoded.data,
         None,
     )?;
+    w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)?;
     w.add_section("ids.header", Kind::ID_DICTIONARY, &bytes(1, 64), None)?;
     // A property column, with its layout and statistics: its digest is in the record.
     let degrees: Vec<u64> = (0..n).map(|v| u64::from(v % 3 + 2)).collect();
@@ -150,13 +157,20 @@ fn list(path: &Path) -> String {
             digests.push(format!("\"{}\": \"{d}\"", e.name));
         }
     }
+    let mut stats = Vec::new();
+    for e in file.entries() {
+        if let (Kind::ADJACENCY_STATS, Some(base)) = (e.kind, e.name.strip_suffix(".stats")) {
+            stats.push(format!("\"{base}\": {}", stats_json(&file, base)));
+        }
+    }
     let mut out = format!(
-        "{{\"generation\": {}, \"version\": [{}, {}], \"recovered\": {}, \"identity\": {identity}, \"columns\": {{{}}}, \"sections\": [",
+        "{{\"generation\": {}, \"version\": [{}, {}], \"recovered\": {}, \"identity\": {identity}, \"columns\": {{{}}}, \"stats\": {{{}}}, \"sections\": [",
         file.generation(),
         file.version().0,
         file.version().1,
         file.recovered_from().is_some(),
         digests.join(", "),
+        stats.join(", "),
     );
     for (i, e) in file.entries().iter().enumerate() {
         let hash: String = e.hash.iter().map(|b| format!("{b:02x}")).collect();
@@ -176,6 +190,44 @@ fn list(path: &Path) -> String {
     }
     out.push_str("]}\n");
     out
+}
+
+/// The counts of the `.stats` section of adjacency `base`, as JSON; `null` unless the
+/// section and its index match their hashes and the counts keep the rules.
+fn stats_json(file: &Container<FileSource>, base: &str) -> String {
+    let read = |name: String| -> Option<Vec<u8>> {
+        file.verify(&name).ok()?;
+        let section = file.section(&name).ok()?;
+        let mut bytes = vec![0; usize::try_from(section.len()).ok()?];
+        section.read_at(0, &mut bytes).ok()?;
+        Some(bytes)
+    };
+    let parsed = read(format!("{base}.index"))
+        .and_then(|bytes| AdjacencyIndex::parse(&bytes).ok())
+        .zip(read(format!("{base}.stats")))
+        .and_then(|(index, bytes)| AdjacencyStats::parse(&bytes, &index).ok());
+    let Some(stats) = parsed else {
+        return "null".to_owned();
+    };
+    let (d, l) = (stats.degrees(), stats.lists());
+    let list = |xs: &[u64]| {
+        let xs: Vec<String> = xs.iter().map(u64::to_string).collect();
+        format!("[{}]", xs.join(", "))
+    };
+    format!(
+        "{{\"nodes\": {}, \"entries\": {}, \"max_degree\": {}, \"loops\": {}, \"gap_bits\": {}, \"hubs\": {}, \"hub_lines\": {}, \"range_nodes\": {}, \"lists\": {}, \"bucket_entries\": {}, \"range_entries\": {}}}",
+        d.nodes(),
+        d.entries(),
+        d.max_degree(),
+        l.loops,
+        l.gap_bits,
+        d.hubs(),
+        d.hub_lines(),
+        d.range_nodes(),
+        list(d.bucket_lists()),
+        list(d.bucket_entries()),
+        list(d.range_entries()),
+    )
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

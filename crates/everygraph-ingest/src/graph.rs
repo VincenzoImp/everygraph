@@ -6,19 +6,26 @@
 //!
 //! Opening reads the header, the table of contents, the small sections (each checked
 //! against its hash: `everygraph_format::verify`, [`Depth::Fast`]) and the index of each
-//! adjacency, which is held in memory under the budget. The data part and the
+//! adjacency, which is held in memory under the budget, with its statistics
+//! (`docs/spec/eg-adjacency.md` § 3.3): from its `.stats` section, or for a file
+//! without one, its degree counts from one pass over the index. The data part and the
 //! dictionary's large arrays are read on demand from the source.
 
 use std::fmt;
 
-use everygraph_core::{ByteSource, InsufficientBudget, Memory, MemoryKind, ReadError, Reservation};
-use everygraph_format::adjacency::{AdjacencyEvents, AdjacencyIndex, FormatError};
+use everygraph_core::{
+    ByteSource, InsufficientBudget, Memory, MemoryKind, ReadError, Reservation, widen,
+};
+use everygraph_format::adjacency::{
+    AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError, ListCounts,
+    MAX_SECTION_BYTES, STATS_HEAP_BYTES,
+};
 use everygraph_format::container::{Container, ContainerError, Section};
 use everygraph_format::verify::{Depth, verify};
 
 use crate::build::{
-    BuildError, IN_DATA, IN_EVENTS, IN_INDEX, OUT_DATA, OUT_EVENTS, OUT_INDEX, PROVENANCE,
-    read_section,
+    BuildError, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS, OUT_DATA, OUT_EVENTS, OUT_INDEX, OUT_STATS,
+    PROVENANCE, read_section,
 };
 use crate::ids::{Dictionary, DictionaryError};
 
@@ -78,9 +85,12 @@ impl From<ContainerError> for OpenError {
     }
 }
 
-/// One adjacency of a graph file: its index, held in memory, and its section names.
+/// One adjacency of a graph file: its index, held in memory, its statistics, and its
+/// section names.
 struct Lists {
     index: AdjacencyIndex,
+    degrees: DegreeProfile,
+    counts: Option<ListCounts>,
     _held: Reservation,
     data: &'static str,
     events: &'static str,
@@ -89,7 +99,7 @@ struct Lists {
 impl Lists {
     fn open<S: ByteSource>(
         file: &Container<S>,
-        [index_name, data, events]: [&'static str; 3],
+        [index_name, data, events, stats]: [&'static str; 4],
         memory: &Memory,
     ) -> Result<Self, OpenError> {
         let mut held = Reservation::empty(memory, "adjacency index", MemoryKind::Anonymous);
@@ -107,8 +117,37 @@ impl Lists {
         if file.get(data).map(|e| e.len) != Some(index.data_bytes()) {
             return Err(corrupt(data, "its length is not the one its index gives"));
         }
+        let (degrees, counts) = match file.get(stats) {
+            Some(entry) if entry.len > widen(MAX_SECTION_BYTES) => {
+                return Err(corrupt(stats, "it is longer than a .stats section can be"));
+            }
+            Some(entry) => {
+                // At most MAX_SECTION_BYTES: read on the stack, so that what the budget
+                // holds is the entries per range the profile keeps.
+                let mut buf = [0; MAX_SECTION_BYTES];
+                let bytes = &mut buf[..usize::try_from(entry.len).unwrap_or(0)];
+                file.source()
+                    .read_at(entry.offset, bytes)
+                    .map_err(OpenError::Read)?;
+                held.try_grow(widen(AdjacencyStats::section_bytes(index.nodes())))
+                    .map_err(OpenError::Budget)?;
+                let (degrees, counts) = AdjacencyStats::parse(bytes, &index)
+                    .map_err(|e| corrupt(stats, e))?
+                    .into_parts();
+                (degrees, Some(counts))
+            }
+            None => {
+                held.try_grow(widen(STATS_HEAP_BYTES))
+                    .map_err(OpenError::Budget)?;
+                (DegreeProfile::of(&index), None)
+            }
+        };
+        held.try_resize(heap + widen(degrees.heap_bytes()))
+            .map_err(OpenError::Budget)?;
         Ok(Self {
             index,
+            degrees,
+            counts,
             _held: held,
             data,
             events,
@@ -168,9 +207,13 @@ impl<S: ByteSource + Sync> Graph<S> {
         let edges = parameter("counts.edges")?
             .parse()
             .map_err(|_| corrupt(PROVENANCE, "counts.edges is not a count"))?;
-        let out = Lists::open(&file, [OUT_INDEX, OUT_DATA, OUT_EVENTS], memory)?;
+        let out = Lists::open(&file, [OUT_INDEX, OUT_DATA, OUT_EVENTS, OUT_STATS], memory)?;
         let inn = match file.get(IN_INDEX) {
-            Some(_) => Some(Lists::open(&file, [IN_INDEX, IN_DATA, IN_EVENTS], memory)?),
+            Some(_) => Some(Lists::open(
+                &file,
+                [IN_INDEX, IN_DATA, IN_EVENTS, IN_STATS],
+                memory,
+            )?),
             None => None,
         };
         let agree = |i: &AdjacencyIndex, o: &AdjacencyIndex| {
@@ -222,6 +265,21 @@ impl<S: ByteSource + Sync> Graph<S> {
         &self.out.index
     }
 
+    /// The degree counts of the out-adjacency (`docs/spec/eg-adjacency.md` § 3.3): from
+    /// its `.stats` section, or, for a file without one, counted from its index at open.
+    /// The same either way.
+    #[must_use]
+    pub fn degrees(&self) -> &DegreeProfile {
+        &self.out.degrees
+    }
+
+    /// The loops and log-gap bits of the out-adjacency, from its `.stats` section;
+    /// `None` for a file without one.
+    #[must_use]
+    pub fn list_counts(&self) -> Option<ListCounts> {
+        self.out.counts
+    }
+
     /// The data part of the out-adjacency.
     ///
     /// # Errors
@@ -254,6 +312,13 @@ impl<S: ByteSource + Sync> Graph<S> {
     #[must_use]
     pub fn in_index(&self) -> Option<&AdjacencyIndex> {
         self.inn.as_ref().map(|l| &l.index)
+    }
+
+    /// The degree counts of the in-adjacency, as [`degrees`](Self::degrees) gives the
+    /// out-adjacency's; `None` when the file does not hold one.
+    #[must_use]
+    pub fn in_degrees(&self) -> Option<&DegreeProfile> {
+        self.inn.as_ref().map(|l| &l.degrees)
     }
 
     /// The data part of the in-adjacency.
@@ -430,6 +495,69 @@ mod tests {
             matches!(&damaged, Err(OpenError::Corrupt { section: Some(s), .. }) if s == OUT_INDEX),
             "{damaged:?}"
         );
+    }
+
+    /// A file without `.stats` sections opens with the degree counts that the sections
+    /// hold, counted from the index, and without the list counts; the sections are the
+    /// only bytes the statistics add to the file.
+    #[test]
+    fn a_file_without_statistics_opens_with_the_same_degree_counts() {
+        use everygraph_format::container::{Writer, compact};
+
+        // A hub, a ring and a loop, directed.
+        let mut text: String = (1..300).map(|i| format!("0 {i}\n")).collect();
+        text.extend((1..300).map(|i| format!("{i} {}\n", i % 299 + 1)));
+        text.push_str("7 7\n");
+        let bytes = built(&text, true);
+        let memory = Memory::unlimited();
+        let with = Graph::open(MemorySource::new(&bytes[..]), &memory).expect("a graph");
+        let counts = with.list_counts().expect("a .stats section");
+        assert_eq!(counts.loops, 0, "loops dropped by default");
+        assert_eq!(with.degrees().max_degree(), 299);
+        assert_eq!(with.degrees(), &DegreeProfile::of(with.index()));
+
+        let file = Container::open(MemorySource::new(&bytes[..])).expect("a container");
+        let stats: u64 = [OUT_STATS, IN_STATS]
+            .map(|name| {
+                let e = file.get(name).expect("a .stats section");
+                assert!(e.len <= MAX_SECTION_BYTES as u64);
+                // Its bytes and at least 16 zero bytes, to a multiple of 4096
+                // (`docs/spec/eg-container.md` § 1).
+                (e.len + 16).div_ceil(4096) * 4096
+            })
+            .iter()
+            .sum();
+        let mut writer = Writer::update(MemorySource::new(bytes.clone())).expect("a writer");
+        writer.remove(OUT_STATS).expect("removed");
+        writer.remove(IN_STATS).expect("removed");
+        writer.commit().expect("a commit");
+        let removed = Container::open(writer.into_sink()).expect("a container");
+        let without = compact(&removed, MemorySource::new(Vec::new()))
+            .expect("compacted")
+            .into_inner();
+        let same = compact(&file, MemorySource::new(Vec::new())).expect("compacted");
+        let same = Container::open(same).expect("a container");
+        let hash = same.get(OUT_STATS).map(|e| e.hash);
+        assert_eq!(
+            hash,
+            file.get(OUT_STATS).map(|e| e.hash),
+            "compact keeps it"
+        );
+        assert_eq!(
+            same.source().len(),
+            bytes.len() as u64,
+            "the build left no slack"
+        );
+        let added = (bytes.len() - without.len()) as u64;
+        assert!(
+            (stats..=stats + 4096).contains(&added),
+            "{added} bytes for {stats} of sections"
+        );
+
+        let g = Graph::open(MemorySource::new(&without[..]), &memory).expect("a graph");
+        assert_eq!(g.degrees(), with.degrees());
+        assert_eq!(g.in_degrees(), with.in_degrees());
+        assert!(g.in_degrees().is_some() && g.list_counts().is_none());
     }
 
     #[test]
