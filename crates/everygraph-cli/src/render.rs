@@ -253,18 +253,6 @@ pub(crate) fn duration(seconds: f64) -> String {
     }
 }
 
-/// An estimated duration, rounded as § 2.6 says, with "about".
-pub(crate) fn about(seconds: f64) -> String {
-    let step = match seconds {
-        s if s < 60.0 => 5.0,
-        s if s < 600.0 => 10.0,
-        s if s < 3600.0 => 60.0,
-        _ => 300.0,
-    };
-    let rounded = (seconds / step).round().max(1.0) * step;
-    format!("about {}", duration(rounded))
-}
-
 /// An age, in its largest unit only: `6 min ago`, `3 days ago` (§ 2.6).
 pub(crate) fn age(seconds: u64) -> String {
     let (n, one, many) = match seconds {
@@ -438,8 +426,6 @@ mod tests {
         assert_eq!(duration(38.0), "38 s");
         assert_eq!(duration(101.0), "1 min 41 s");
         assert_eq!(duration(7500.0), "2 h 5 min");
-        assert_eq!(about(220.0), "about 3 min 40 s");
-        assert_eq!(about(2.0), "about 5 s");
         assert_eq!(age(6 * 60 + 5), "6 min ago");
         assert_eq!(age(3 * 86_400 + 7), "3 days ago");
         assert_eq!(age(86_400), "1 day ago");
