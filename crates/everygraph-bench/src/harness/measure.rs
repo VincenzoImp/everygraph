@@ -93,6 +93,9 @@ pub struct Measurement {
     pub file_peak_bytes: u64,
     /// How many samples were taken.
     pub memory_samples: u64,
+    /// `memory.current` integrated over the samples, GiB × seconds: the memory the run
+    /// held and for how long.
+    pub gib_seconds: f64,
     /// Page-fault and refault counters of `memory.stat` at the end: the evidence that a
     /// run under a limit below its data's size read from storage (out of core). `None`
     /// when `memory.stat` could not be read.
@@ -145,16 +148,29 @@ struct Peaks {
     anon: u64,
     file: u64,
     samples: u64,
+    /// The last `memory.current` and when it was read.
+    last: Option<(Instant, u64)>,
+    byte_seconds: f64,
 }
 
 fn sample(cg: &Cgroup, peaks: &Mutex<Peaks>) {
+    let mut p = peaks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Ok(stat) = cg.memory_stat() {
-        let mut p = peaks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         p.anon = p.anon.max(stat.get("anon").copied().unwrap_or(0));
         p.file = p.file.max(stat.get("file").copied().unwrap_or(0));
         p.samples += 1;
+    }
+    if let Ok(current) = cg.memory_current() {
+        let now = Instant::now();
+        // A step function: each reading holds until the next one.
+        if let Some((at, bytes)) = p.last {
+            #[allow(clippy::cast_precision_loss, reason = "bytes far below 2^53")]
+            let held = bytes as f64 * (now - at).as_secs_f64();
+            p.byte_seconds += held;
+        }
+        p.last = Some((now, current));
     }
 }
 
@@ -435,6 +451,7 @@ pub fn measure(host: &Host, opts: &MeasureOptions) -> Result<Measurement, String
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     (m.anon_peak_bytes, m.file_peak_bytes, m.memory_samples) = (p.anon, p.file, p.samples);
+    m.gib_seconds = p.byte_seconds / f64::from(1u32 << 30);
     m.memory_peak_bytes = cg.memory_peak()?;
     m.faults = cg.memory_stat().ok().map(|stat| Faults {
         major_faults: usec(&stat, "pgmajfault"),

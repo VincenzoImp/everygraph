@@ -7,11 +7,11 @@
 # `crates/everygraph-ingest/examples/text_parse.rs` (a positional-read file adapter in
 # place of everygraph-io, #29), handing out batches of integer (source, target) ids
 # that are dropped at once. Layout detection (`TextReader::open`, 64 KiB) is outside
-# the clock. Each process parses the file 3 times and prints the best and the median;
-# `seconds` is the best.
+# the clock. Each process parses the file 3 times and prints the time and rate of each
+# pass; `seconds` is their median, `seconds_min` the fastest.
 #
 # Acceptance of #32: >= 5 GB/s at 16 threads on plain text from the page cache, that
-# is `input_gb_per_s` of the `plain` cases at 16 threads. The compressed cases are
+# is `gb_per_s` of the `plain` cases at 16 threads. The compressed cases are
 # reported only: gzip is inflated on one core, single-frame zstd is decoded on one core
 # by ruzstd, and pzstd's frames are decoded in parallel.
 #
@@ -67,11 +67,11 @@ dataset_path = "raw/com-{graph}.ungraph.txt.gz"
 matrix = { graph = ["lj", "orkut"] }
 command = ["{parse}", "{inputs}/{graph}.txt", "--repeat", "3"]
 env = { RAYON_NUM_THREADS = "{threads}" }
-conditions = { graph = "{graph}", input = "plain text, page cache warm", ids = "integer", level = "in-process, best of 3 passes", output = "batches dropped" }
+conditions = { graph = "{graph}", input = "plain text, page cache warm", ids = "integer", level = "in-process, 3 passes", output = "batches dropped" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
-  { name = "seconds_median", json = "/seconds_median", unit = "s" },
-  { name = "gb_per_s", json = "/input_gb_per_s", unit = "GB/s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
+  { name = "gb_per_s", json = "/input_gb_per_s_all", reduce = "median", unit = "GB/s" },
 ]
 primary = "seconds"
 
@@ -90,10 +90,10 @@ case {format} in
 esac
 """
 env = { RAYON_NUM_THREADS = "{threads}" }
-conditions = { graph = "lj", input = "{format}, page cache warm", ids = "integer", level = "in-process, best of 3 passes", output = "batches dropped" }
+conditions = { graph = "lj", input = "{format}, page cache warm", ids = "integer", level = "in-process, 3 passes", output = "batches dropped" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
-  { name = "seconds_median", json = "/seconds_median", unit = "s" },
-  { name = "compressed_gb_per_s", json = "/input_gb_per_s", unit = "GB/s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
+  { name = "compressed_gb_per_s", json = "/input_gb_per_s_all", reduce = "median", unit = "GB/s" },
 ]
 primary = "seconds"

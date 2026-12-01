@@ -650,7 +650,8 @@ fn no_community_spans_two_parts_of_a_union() {
 
 /// Nodes without edges, added after the others, change nothing for the others: they
 /// draw no sub-round or tie of another node, and the stopping test leaves them out (#19:
-/// counting them stopped aggregation one level early).
+/// counting them stopped aggregation one level early). On a planted partition and on
+/// the oracle's CI corpus.
 #[test]
 fn isolated_nodes_change_nothing_else() {
     let (n, pairs) = planted(20, 100, 80, 8, 3);
@@ -658,6 +659,13 @@ fn isolated_nodes_change_nothing_else() {
         let base = communities_with(n, &pairs, &o);
         let padded = communities_with(n + 9000, &pairs, &o);
         assert_eq!(&padded[..n as usize], &base[..]);
+    }
+    let step = if cfg!(debug_assertions) { 9 } else { 2 };
+    for (name, _, s) in corpus().iter().step_by(step) {
+        let (n, pairs) = (s.lists.nodes(), s.lists.pairs());
+        let base = communities_of(n, &pairs);
+        let padded = communities_of(n + 100, &pairs);
+        assert_eq!(&padded[..n as usize], &base[..], "{name}");
     }
 }
 

@@ -75,7 +75,8 @@ pub fn arb_decorations(directed: bool) -> impl Strategy<Value = Decorations> {
         prop_oneof![
             Just(Weights::None),
             Just(Weights::Dyadic),
-            Just(Weights::Real)
+            Just(Weights::Real),
+            Just(Weights::DyadicWithZeros { permille: 300 })
         ],
         any::<bool>(),
         any::<bool>(),

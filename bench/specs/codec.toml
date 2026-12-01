@@ -9,7 +9,7 @@
 #   included, and encode time from a CSR in memory (input mmapped, output in the heap, no
 #   write to disk). Deterministic in bytes; the time is reported, not an acceptance number.
 # - scan: warm sequential decode of every list in batches of 8,192 entries, each entry
-#   summed, store in the heap; best of 7 passes after one untimed pass, inside the process.
+#   summed, store in the heap; 7 passes after one untimed pass, inside the process.
 # - random: warm decode of 10^6 uniformly random lists, one thread, mean per list from one
 #   timer around the batch (the "timer-free batch mean" of FINDINGS § M1-13).
 #
@@ -93,13 +93,14 @@ dataset_path = "csr/twitter-sym"
 warm_ok = "reads the compressed store into the heap, not the CSR"
 threads = [1, 16]
 command = ["{m203}", "scan", "--store", "{stores}/m203-twitter-sym", "--threads", "{threads}", "--batch", "8192", "--reps", "7"]
-conditions = { graph = "twitter-sym", storage = "compressed (default), store in the heap", level = "in-process decode loop, best of 7" }
+conditions = { graph = "twitter-sym", storage = "compressed (default), store in the heap", level = "in-process decode loop, 7 passes" }
 record_json = { decoder = "/decoder" }
 metric = [
-  { name = "g_entries_per_s", json = "/g_entries_per_s_best", unit = "G entries/s" },
-  { name = "seconds", json = "/best_s", unit = "s" },
+  { name = "seconds", json = "/seconds", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds", reduce = "min", unit = "s" },
+  { name = "g_entries_per_s_median", json = "/g_entries_per_s_median", unit = "G entries/s" },
 ]
-primary = "g_entries_per_s"
+primary = "g_entries_per_s_median"
 
 [[benchmark]]
 name = "scan-orkut"
@@ -108,13 +109,14 @@ description = "warm sequential decode of every list of orkut, batches of 8,192 e
 dataset_path = "csr/orkut"
 threads = [1, 16]
 command = ["{m203}", "scan", "--store", "{stores}/m203-orkut", "--threads", "{threads}", "--batch", "8192", "--reps", "7"]
-conditions = { graph = "orkut", storage = "compressed (default), store in the heap", level = "in-process decode loop, best of 7" }
+conditions = { graph = "orkut", storage = "compressed (default), store in the heap", level = "in-process decode loop, 7 passes" }
 record_json = { decoder = "/decoder" }
 metric = [
-  { name = "g_entries_per_s", json = "/g_entries_per_s_best", unit = "G entries/s" },
-  { name = "seconds", json = "/best_s", unit = "s" },
+  { name = "seconds", json = "/seconds", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds", reduce = "min", unit = "s" },
+  { name = "g_entries_per_s_median", json = "/g_entries_per_s_median", unit = "G entries/s" },
 ]
-primary = "g_entries_per_s"
+primary = "g_entries_per_s_median"
 
 [[benchmark]]
 name = "random"
@@ -122,8 +124,9 @@ group = "random"
 description = "warm decode of 10^6 uniformly random lists"
 dataset_path = "csr/orkut"
 command = ["{m203}", "random", "--store", "{stores}/m203-orkut", "--queries", "1000000", "--reps", "5"]
-conditions = { graph = "orkut", storage = "compressed (default), store in the heap", level = "in-process, mean over the batch, best of 5" }
+conditions = { graph = "orkut", storage = "compressed (default), store in the heap", level = "in-process, mean over the batch, 5 batches" }
 record_json = { decoder = "/decoder" }
 metric = [
-  { name = "ns_per_list", json = "/ns_per_list_best", unit = "ns" },
+  { name = "ns_per_list", json = "/ns_per_list", reduce = "median", unit = "ns" },
+  { name = "ns_per_list_min", json = "/ns_per_list", reduce = "min", unit = "ns" },
 ]

@@ -18,7 +18,7 @@
 //!
 //! One JSON line: the time to evaluate the predicate and make the view (`build_seconds`),
 //! to materialize it (`materialize_seconds`, 0 for a mask), every repetition of the
-//! kernel and the best, the view's nodes, entries and bytes, the peak resident memory,
+//! kernel, the view's nodes, entries and bytes, the peak resident memory,
 //! and a hash of the result, which is the same for a mask and the view materialized.
 
 #![forbid(unsafe_code)]
@@ -194,11 +194,10 @@ fn report(
     (n, m, bytes): (u32, u64, u64),
 ) -> String {
     let seconds: Vec<String> = runs.iter().map(|r| r.0.to_string()).collect();
-    let best = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
     let hash = runs.last().map_or(0, |r| r.1);
     format!(
         "\"build_seconds\": {build}, \"materialize_seconds\": {materialize}, \
-         \"seconds_all\": [{}], \"seconds\": {best}, \"nodes\": {n}, \"entries\": {m}, \
+         \"seconds_all\": [{}], \"nodes\": {n}, \"entries\": {m}, \
          \"view_bytes\": {bytes}, \"hash\": \"{hash:016x}\"",
         seconds.join(", ")
     )

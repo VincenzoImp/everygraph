@@ -143,7 +143,12 @@ pub fn pagerank(p: &Projection, damping: f64, weighted: bool, personalize: &[u32
                     .range(v)
                     .map(|e| {
                         let u = ix(p.inn.targets[e]);
-                        x[u] * w(&p.inn, e) / out_w[u]
+                        // A node whose out-weights are all 0 is dangling (§ 4.4).
+                        if out_w[u] == 0.0 {
+                            0.0
+                        } else {
+                            x[u] * w(&p.inn, e) / out_w[u]
+                        }
                     })
                     .sum();
                 let stay = if diag(v) > 0.0 {
