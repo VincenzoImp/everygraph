@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::report::{CaseRows, RunRows, Stats, format_value, group};
-use super::row::{Row, Status};
+use super::row::{Level, Row, Status};
 use super::stats::{self, CONFIDENCE};
 
 /// What [`compare`] compares, and against which thresholds.
@@ -207,7 +207,11 @@ pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
             p.against.clone(),
             p.other.conditions(),
             f.threads.to_string(),
-            metric.clone(),
+            format!(
+                "{metric} ({})",
+                f.level(metric)
+                    .map_or_else(|| "level not recorded".into(), Level::label)
+            ),
             show(a.as_ref()),
             show(b.as_ref()),
         ];

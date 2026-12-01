@@ -18,7 +18,7 @@ use super::gate::Disturbance;
 use super::machine::{Fingerprint, GitInfo};
 use super::measure::StopRecord;
 use super::procfs::LoadAvg;
-use super::spec::{CacheMode, PLAN_QUANTITIES};
+use super::spec::{CacheMode, PLAN_QUANTITIES, Reduce};
 
 /// The row format version.
 pub const ROW_SCHEMA: u32 = 1;
@@ -161,6 +161,10 @@ pub struct MemoryRecord {
     pub refaults_anon: Option<u64>,
     /// Sampling interval.
     pub sample_interval_ms: f64,
+    /// `memory.current` integrated over the run from the samples, in GiB × seconds.
+    /// Absent in rows written before it existed.
+    #[serde(default)]
+    pub gib_seconds: Option<f64>,
 }
 
 /// Memory-limit events of the run's cgroup (`memory.events`).
@@ -272,6 +276,30 @@ pub struct ReferenceRecord {
     pub source: String,
 }
 
+/// What one value of a metric covers (Kalibera and Jones, ISMM'13). Every row is one
+/// process; the report summarizes the rows of a case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// One value per process: measured by the harness over the command's cgroup, or
+    /// printed once by the command.
+    Process,
+    /// The command's in-process iterations, printed as an array and reduced to one value
+    /// per process.
+    Iterations(Reduce),
+}
+
+impl Level {
+    /// For people: `per process`, `median of iterations`.
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::Process => "per process".into(),
+            Self::Iterations(r) => format!("{} of iterations", r.name()),
+        }
+    }
+}
+
 /// One repetition of one case.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -377,6 +405,10 @@ pub struct Row {
     pub metrics: BTreeMap<String, f64>,
     /// Units of the metrics, where the spec gives one.
     pub units: BTreeMap<String, String>,
+    /// The level of each metric read from the output. `None` in rows written before
+    /// levels were recorded.
+    #[serde(default)]
+    pub levels: Option<BTreeMap<String, Level>>,
     /// The metric the report leads with.
     pub primary: String,
     /// Published values to compare with.
@@ -403,6 +435,8 @@ impl Row {
             "wall_seconds" => self.time.map(|t| t.wall_seconds),
             "user_seconds" => self.time.map(|t| t.user_seconds),
             "system_seconds" => self.time.map(|t| t.system_seconds),
+            "cpu_seconds" => self.time.map(|t| t.user_seconds + t.system_seconds),
+            "gib_seconds" => self.memory.as_ref().and_then(|m| m.gib_seconds),
             "memory_peak_bytes" => self.memory.as_ref().map(|m| b(m.peak_bytes)),
             "anon_peak_bytes" => self.memory.as_ref().map(|m| b(m.anon_peak_bytes)),
             "file_peak_bytes" => self.memory.as_ref().map(|m| b(m.file_peak_bytes)),
@@ -417,6 +451,16 @@ impl Row {
             "stop_seconds" => self.stop.as_ref().and_then(|s| s.stop_seconds),
             other => self.metrics.get(other).copied(),
         }
+    }
+
+    /// The level of a metric; `None` for one read from the output of a row written
+    /// before levels were recorded.
+    #[must_use]
+    pub fn level(&self, name: &str) -> Option<Level> {
+        if super::spec::BUILTIN_METRICS.iter().any(|(n, _)| *n == name) {
+            return Some(Level::Process);
+        }
+        self.levels.as_ref()?.get(name).copied()
     }
 
     /// The storage traffic, when the run's own is known.
@@ -664,6 +708,7 @@ pub(crate) mod tests {
                 major_faults: Some(3),
                 refaults_file: Some(2),
                 refaults_anon: Some(0),
+                gib_seconds: Some(0.5),
             }),
             oom: Some(OomRecord {
                 max_events: 0,
@@ -684,6 +729,11 @@ pub(crate) mod tests {
             units: [("seconds".to_string(), "s".to_string())]
                 .into_iter()
                 .collect(),
+            levels: Some(
+                [("seconds".to_string(), Level::Iterations(Reduce::Median))]
+                    .into_iter()
+                    .collect(),
+            ),
             primary: "seconds".into(),
             references: vec![],
             estimate: None,
@@ -708,22 +758,34 @@ pub(crate) mod tests {
         assert_eq!(read_rows(&path).expect("read"), rows);
     }
 
-    /// The fields added by #142 and #195 are additive: a row written before them reads
-    /// with "not a warm-up", "not interleaved" and "I/O known", and keeps its metrics.
+    /// The fields added by #142, #195 and #286 are additive: a row written before them
+    /// reads with "not a warm-up", "not interleaved", "I/O known", "levels and
+    /// GiB-seconds not recorded", and keeps its metrics.
     #[test]
-    fn rows_without_the_warmup_and_io_unknown_fields_still_read() {
+    fn rows_without_the_later_fields_still_read() {
         let mut v = serde_json::to_value(sample_row("pr32", 1, 0.38)).expect("serializes");
         let obj = v.as_object_mut().expect("object");
-        for k in ["warmup", "seed", "round", "position"] {
+        for k in ["warmup", "seed", "round", "position", "levels"] {
             obj.remove(k);
         }
         obj["io"].as_object_mut().expect("io").remove("unknown");
+        obj["memory"]
+            .as_object_mut()
+            .expect("memory")
+            .remove("gib_seconds");
         let dir = TempDir::new("old-rows");
         let path = dir.path().join("old.jsonl");
         std::fs::write(&path, format!("{v}\n")).expect("write");
         let rows = read_rows(&path).expect("an older row reads");
-        assert_eq!(rows[0], sample_row("pr32", 1, 0.38));
+        let mut expected = sample_row("pr32", 1, 0.38);
+        expected.levels = None;
+        expected.memory.as_mut().expect("memory").gib_seconds = None;
+        assert_eq!(rows[0], expected);
         assert_eq!(rows[0].metric("write_bytes"), Some(4096.0));
+        assert_eq!(rows[0].metric("cpu_seconds"), Some(11.0));
+        assert_eq!(rows[0].metric("gib_seconds"), None);
+        assert_eq!(rows[0].level("seconds"), None);
+        assert_eq!(rows[0].level("wall_seconds"), Some(Level::Process));
     }
 
     #[test]
@@ -767,9 +829,11 @@ pub(crate) mod tests {
             "/memory/peak_bytes",
             "/memory/anon_peak_bytes",
             "/memory/file_peak_bytes",
+            "/memory/gib_seconds",
             "/oom/oom_kills",
             "/exit/code",
             "/metrics/seconds",
+            "/levels/seconds",
             "/disturbance/disturbed",
             "/disturbance/settle_io_mb_s",
             "/gate/lock_path",

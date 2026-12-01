@@ -37,7 +37,7 @@ use super::machine::{Fingerprint, GitInfo};
 use super::measure::{HELPER_RESERVE, Measurement};
 use super::procfs::Host;
 use super::row::{
-    CacheRecord, DatasetRecord, ExitRecord, GateRecord, IoRecord, MemoryRecord, OomRecord,
+    CacheRecord, DatasetRecord, ExitRecord, GateRecord, IoRecord, Level, MemoryRecord, OomRecord,
     ROW_SCHEMA, ReferenceRecord, Row, RowWriter, Status, TimeRecord, estimate_errors,
     parse_estimate,
 };
@@ -671,6 +671,17 @@ impl Runner<'_> {
                 .iter()
                 .filter_map(|m| m.unit.clone().map(|u| (m.name.clone(), u)))
                 .collect(),
+            levels: Some(
+                case.metrics
+                    .iter()
+                    .map(|m| {
+                        (
+                            m.name.clone(),
+                            m.reduce.map_or(Level::Process, Level::Iterations),
+                        )
+                    })
+                    .collect(),
+            ),
             primary: case.primary.clone(),
             references: case
                 .references
@@ -893,6 +904,7 @@ impl Runner<'_> {
             major_faults: m.faults.map(|f| f.major_faults),
             refaults_file: m.faults.map(|f| f.refaults_file),
             refaults_anon: m.faults.map(|f| f.refaults_anon),
+            gib_seconds: Some(m.gib_seconds),
         });
         let event = |k: &str| m.memory_events.get(k).copied().unwrap_or(0);
         row.oom = Some(OomRecord {

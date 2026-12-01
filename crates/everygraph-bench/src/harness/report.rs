@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use super::extract::median;
-use super::row::{Row, Status};
+use super::row::{Level, Row, Status};
 use super::spec::{BUILTIN_METRICS, PLAN_QUANTITIES};
 use super::stats::{self, CONFIDENCE, Interval};
 use super::units::human_size;
@@ -255,7 +255,13 @@ fn metric_columns(cases: &[CaseRows<'_>]) -> Vec<String> {
             add(m);
         }
     }
-    for m in ["wall_seconds", "memory_peak_bytes", "anon_peak_bytes"] {
+    for m in [
+        "wall_seconds",
+        "cpu_seconds",
+        "memory_peak_bytes",
+        "anon_peak_bytes",
+        "gib_seconds",
+    ] {
         add(m);
     }
     if cases
@@ -277,6 +283,27 @@ fn unit_of(cases: &[CaseRows<'_>], metric: &str) -> Option<String> {
                 .iter()
                 .find_map(|c| c.first().units.get(metric).cloned())
         })
+}
+
+/// The level of a metric over the cases of a table, for people.
+fn level_of(cases: &[CaseRows<'_>], metric: &str) -> String {
+    let mut labels: Vec<String> = Vec::new();
+    for c in cases {
+        if !c.rows.iter().any(|r| r.metric(metric).is_some()) {
+            continue;
+        }
+        let label = c
+            .first()
+            .level(metric)
+            .map_or_else(|| "level not recorded".into(), Level::label);
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    if labels.is_empty() {
+        return "–".into();
+    }
+    labels.join(" or ")
 }
 
 /// The outcome of one reference check.
@@ -472,7 +499,7 @@ fn run_header(out: &mut String, run: &RunRows<'_>, target: f64) {
     }
     let _ = writeln!(
         out,
-        "- {rows} rows; {disturbed} disturbed (excluded). Cells: median [low, high] over the counted repetitions, an exact rank interval of the median (Le Boudec 2010, Th. 2.1; Hoefler and Belli, SC'15) whose confidence is the `confidence` column; it is 95% or more from 6 counted repetitions. `n for ±{:.0}%`: estimated repetitions for a 95% interval within ±{:.0}% of the median of the primary metric (normal approximation, spread from the median absolute deviation).\n",
+        "- {rows} rows; {disturbed} disturbed (excluded). Cells: median [low, high] over the counted repetitions, an exact rank interval of the median (Le Boudec 2010, Th. 2.1; Hoefler and Belli, SC'15) whose confidence is the `confidence` column; it is 95% or more from 6 counted repetitions. Each repetition is one process; a column header names the level of its metric: `per process` (measured by the harness over the command's cgroup, or one number the command prints) or `<statistic> of iterations` (the command's in-process iterations, reduced to one value per process). `cpu_seconds`: user and system time of the cgroup; `gib_seconds`: its memory (`memory.current`) integrated over the run. `n for ±{:.0}%`: estimated repetitions for a 95% interval within ±{:.0}% of the median of the primary metric (normal approximation, spread from the median absolute deviation).\n",
         target * 100.0,
         target * 100.0
     );
@@ -521,8 +548,11 @@ pub fn markdown(rows: &[Row], target: f64) -> String {
             .map(String::from)
             .collect::<Vec<_>>();
             header.push(format!("n for ±{:.0}%", target * 100.0));
-            // Cells carry their units.
-            header.extend(cols.iter().cloned());
+            // Cells carry their units; headers name the level of each metric.
+            header.extend(
+                cols.iter()
+                    .map(|m| format!("{m} ({})", level_of(&measured, m))),
+            );
             if has_refs {
                 header.push("reference".into());
             }
@@ -722,6 +752,7 @@ pub fn chart_json(rows: &[Row], target: f64) -> Value {
                         "official": f.official,
                         "metric": m,
                         "unit": unit_of(cases, m),
+                        "level": f.level(m),
                         "primary": *m == f.primary,
                         "n": s.values.len(),
                         "rows": c.rows.len(),
