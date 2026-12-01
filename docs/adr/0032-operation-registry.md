@@ -133,9 +133,8 @@ once per call, not per entry).
 
 ## Closed by
 
-#54 (the determinism grid driven by the registry); #541 (`f1-18-registry-shape`: the
-declaration's shape for the whole catalog, with one entry per algorithm and a toy
-operation with an edge property that needs only its entry and its kernel); the CLI and
-Python derived from the registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
+#54 (the determinism grid driven by the registry); #419 (`f1-02-result-model`: scalar,
+wide, edge-shaped and table results declared by the entry); the CLI and Python derived
+from the registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
 Reading an edge property from a graph file is `f2-07-expose-kernels`'s, with the
 first operation that needs one.
