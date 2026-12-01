@@ -1154,7 +1154,7 @@ impl<F: Store> Job<F> {
             invalid_rows: count("invalid_rows"),
             most_rows: count("most_rows"),
         };
-        Keys::from_parts(dictionary, &blocks, counts).map_err(WriteError::Build)
+        Keys::from_parts(dictionary, &blocks, counts, memory).map_err(WriteError::Build)
     }
 
     /// Keeps the committed graph at `partial` and its `report`, what `building` made:

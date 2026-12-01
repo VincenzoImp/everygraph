@@ -62,7 +62,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
-use everygraph_core::{ExactSum, Memory, MemoryKind, NodeArray, SegVec, usize_of};
+use everygraph_core::{ExactSum, Memory, MemoryKind, NodeArray, usize_of};
 
 use crate::degrees::{Loop, scaled_strengths};
 use crate::edge_map::{
@@ -408,8 +408,9 @@ pub fn eigenvector<S: Source>(
 ///
 /// # Errors
 ///
-/// [`Error::Memory`] if `min(k, n)` results do not fit in the budget.
-pub fn top<F: Real>(values: &[F], k: usize, memory: &Memory) -> Result<SegVec<(u32, F)>, Error> {
+/// [`Error::Memory`] if `min(k, n)` results do not fit in the budget;
+/// [`Error::Invalid`] for more results than one segment holds (#169).
+pub fn top<F: Real>(values: &[F], k: usize, memory: &Memory) -> Result<NodeArray<(u32, F)>, Error> {
     let k = k.min(values.len());
     let bytes = (k as u64 + 1) * std::mem::size_of::<(u32, F)>() as u64;
     let _heap = memory.reserve("top-k heap", MemoryKind::Anonymous, bytes)?;
@@ -421,11 +422,11 @@ pub fn top<F: Real>(values: &[F], k: usize, memory: &Memory) -> Result<SegVec<(u
             heap.pop();
         }
     }
-    let mut out = SegVec::try_with_len(memory, "top-k", k, (0, F::ZERO))?;
-    let mut at = k;
-    while let Some(Reverse(Key(_, Reverse(id)))) = heap.pop() {
-        at -= 1;
-        if let Some(slot) = out.get_mut(at) {
+    let mut out = NodeArray::try_from_fn(memory, "top-k", k, |_| (0, F::ZERO))?;
+    let slots = one_segment_mut(&mut out)?;
+    // The worst comes out first and goes last.
+    for slot in slots.iter_mut().rev() {
+        if let Some(Reverse(Key(_, Reverse(id)))) = heap.pop() {
             *slot = (id, values[usize_of(id)]);
         }
     }

@@ -50,38 +50,52 @@ fn bit(bits: &[u64], i: u64) -> bool {
 #[derive(Debug)]
 struct Nodes {
     /// Bit `p`: parent node `p` is kept.
-    bits: SegVec<u64>,
+    bits: NodeArray<u64>,
     /// The kept nodes before each word of `bits`: the rank directory.
-    before: SegVec<u32>,
+    before: NodeArray<u32>,
     /// The parent id of each node of the view, increasing.
-    parents: SegVec<u32>,
+    parents: NodeArray<u32>,
 }
 
 impl Nodes {
-    fn bits(&self) -> &[u64] {
-        self.bits.as_slice().unwrap_or_default()
-    }
-
     fn parents(&self) -> &[u32] {
         self.parents.as_slice().unwrap_or_default()
     }
 
-    /// Whether parent node `p` is kept.
+    /// The bits and the rank directory, as slices taken once for a list's entries.
     #[inline]
-    fn has(&self, p: u32) -> bool {
-        bit(self.bits(), p.into())
-    }
-
-    /// The view id of kept parent node `p`: the kept nodes before it.
-    #[inline]
-    fn rank(&self, p: u32) -> u32 {
-        let w = ix((p >> 6).into());
-        let below = self.bits()[w] & ((1 << (p & 63)) - 1);
-        self.before.as_slice().unwrap_or_default()[w] + below.count_ones()
+    fn ranks(&self) -> Ranks<'_> {
+        Ranks {
+            bits: self.bits.as_slice().unwrap_or_default(),
+            before: self.before.as_slice().unwrap_or_default(),
+        }
     }
 
     fn bytes(&self) -> u64 {
         self.bits.reserved_bytes() + self.before.reserved_bytes() + self.parents.reserved_bytes()
+    }
+}
+
+/// The kept nodes of [`Nodes`], with their rank directory.
+#[derive(Clone, Copy)]
+struct Ranks<'a> {
+    bits: &'a [u64],
+    before: &'a [u32],
+}
+
+impl Ranks<'_> {
+    /// Whether parent node `p` is kept.
+    #[inline]
+    fn has(self, p: u32) -> bool {
+        bit(self.bits, p.into())
+    }
+
+    /// The view id of kept parent node `p`: the kept nodes before it.
+    #[inline]
+    fn rank(self, p: u32) -> u32 {
+        let w = ix((p >> 6).into());
+        let below = self.bits[w] & ((1 << (p & 63)) - 1);
+        self.before[w] + below.count_ones()
     }
 }
 
@@ -95,7 +109,7 @@ pub struct View<'s, S: Source> {
     /// Bit `e`: the parent's entry `e` may be kept. `None`: every entry may.
     entries: Option<SegVec<u64>>,
     /// `n + 1` entry offsets of the view.
-    offsets: SegVec<u64>,
+    offsets: NodeArray<u64>,
     n: u32,
     /// The longest parent list of a kept node: what a mask reads to hand out one list.
     longest: u64,
@@ -111,22 +125,6 @@ impl<S: Source> fmt::Debug for View<'_, S> {
             .field("materialized", &self.raw.is_some())
             .finish_non_exhaustive()
     }
-}
-
-/// A bitset of `bits` bits, all clear, reserved against `memory`.
-///
-/// # Errors
-///
-/// [`Error::Memory`] if it does not fit; [`Error::Invalid`] beyond one segment.
-pub(super) fn empty_bits(
-    memory: &Memory,
-    purpose: &'static str,
-    bits: u64,
-) -> Result<SegVec<u64>, Error> {
-    let words = ix(bits.div_ceil(64));
-    let set = SegVec::try_with_len(memory, purpose, words, 0)?;
-    set.as_slice().map(|_| ()).ok_or(SEGMENT)?;
-    Ok(set)
 }
 
 /// The words of `set`, if any, as one slice.
@@ -145,8 +143,8 @@ impl<'s, S: Source> View<'s, S> {
     /// [`Error::Argument`] for a bitset with fewer bits than nodes or entries;
     /// [`Error::Memory`] if the view's state does not fit (the arrays that grow with the
     /// nodes are refused before the parent is read);
-    /// [`Error::Invalid`] for a parent of more than about 2^29 nodes or a view of more
-    /// than about 2^28, whose node arrays would take more than one segment (#169);
+    /// [`Error::Invalid`] for a bitset or a node array longer than one segment, which
+    /// only a 32-bit target meets (#169);
     /// the parent's errors.
     pub fn new(
         parent: &'s S,
@@ -174,12 +172,13 @@ impl<'s, S: Source> View<'s, S> {
         // its largest for those whose size the pass decides, so that a budget too small
         // refuses before the parent is read. The exact arrays, no larger, take the place
         // of `largest` after the pass.
-        let mut keep = empty_bits(memory, "view nodes", n.into())?;
+        let mut keep =
+            NodeArray::try_from_fn(memory, "view nodes", ix(u64::from(n).div_ceil(64)), |_| 0)?;
         let largest = 4 * keep.len() as u64 + 12 * u64::from(n) + 8;
         let largest = memory.reserve("view node state", MemoryKind::Anonymous, largest)?;
 
         // One pass: each allowed node's kept entries, and which nodes have one.
-        let mut degrees = SegVec::try_with_len(memory, "view degrees", ix(n.into()), 0_u32)?;
+        let mut degrees = NodeArray::try_from_fn(memory, "view degrees", ix(n.into()), |_| 0_u32)?;
         let touched = match allow_entries {
             Some(_) => Some(Touched::new(memory, n)?),
             None => None,
@@ -238,7 +237,8 @@ impl<'s, S: Source> View<'s, S> {
         };
 
         let degrees = degrees.as_slice().ok_or(SEGMENT)?;
-        let mut offsets = SegVec::try_with_len(memory, "view offsets", ix(view_n.into()) + 1, 0)?;
+        let mut offsets =
+            NodeArray::try_from_fn(memory, "view offsets", ix(view_n.into()) + 1, |_| 0)?;
         let at = one_segment_mut(&mut offsets)?;
         let (mut sum, mut longest) = (0, 0);
         for v in 0..view_n {
@@ -287,7 +287,10 @@ impl<'s, S: Source> View<'s, S> {
         match &self.nodes {
             _ if p >= self.parent.nodes() => None,
             None => Some(p),
-            Some(s) => s.has(p).then(|| s.rank(p)),
+            Some(s) => {
+                let r = s.ranks();
+                r.has(p).then(|| r.rank(p))
+            }
         }
     }
 
@@ -410,7 +413,7 @@ impl<'s, S: Source> View<'s, S> {
         let entries = (first..).zip(list);
         match (
             self.entries.as_ref().and_then(SegVec::as_slice),
-            &self.nodes,
+            self.nodes.as_ref().map(Nodes::ranks),
         ) {
             (None, None) => entries.for_each(|(e, &t)| f(e, t)),
             (Some(b), None) => entries
@@ -460,10 +463,12 @@ impl<'s, S: Source> View<'s, S> {
 
 impl Nodes {
     /// The kept nodes `bits`, `count` of them: their rank directory and parent ids.
-    fn new(memory: &Memory, bits: SegVec<u64>, count: u32) -> Result<Self, Error> {
+    fn new(memory: &Memory, bits: NodeArray<u64>, count: u32) -> Result<Self, Error> {
         let words = bits.as_slice().ok_or(SEGMENT)?;
-        let mut before = SegVec::try_with_len(memory, "view rank directory", words.len(), 0_u32)?;
-        let mut parents = SegVec::try_with_len(memory, "view parent ids", ix(count.into()), 0_u32)?;
+        let mut before =
+            NodeArray::try_from_fn(memory, "view rank directory", words.len(), |_| 0_u32)?;
+        let mut parents =
+            NodeArray::try_from_fn(memory, "view parent ids", ix(count.into()), |_| 0_u32)?;
         let (b, p) = (
             one_segment_mut(&mut before)?,
             one_segment_mut(&mut parents)?,
@@ -670,7 +675,7 @@ unsafe impl<S: Source> Source for View<'_, S> {
                     let run = start..v;
                     let parents = &s.parents()[ix(start.into())..ix(v.into())];
                     self.parent.lists(inner, parents, |p, first, l| {
-                        let w = s.rank(p);
+                        let w = s.ranks().rank(p);
                         match self.filter(w, first, l, list) {
                             Ok(kept) if run.contains(&w) => f(w, self.at()[ix(w.into())], kept),
                             Ok(_) => {
@@ -720,7 +725,7 @@ unsafe impl<S: Source> Source for View<'_, S> {
                     *p = self.parent_id(v);
                 }
                 self.parent.lists(inner, parents, |p, first, l| {
-                    let w = s.rank(p);
+                    let w = s.ranks().rank(p);
                     match self.filter(w, first, l, list) {
                         Ok(kept) if nodes.binary_search(&w).is_ok() => {
                             f(w, self.at()[ix(w.into())], kept);

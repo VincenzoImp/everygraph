@@ -185,7 +185,7 @@ fn filtered(
     let n = u32::try_from(offsets.len() - 1).unwrap();
     let memory = Memory::unlimited();
     let bits = |len: u64, f: &dyn Fn(u64) -> bool| {
-        let mut b = view::empty_bits(&memory, "test", len).unwrap();
+        let mut b = SegVec::try_with_len(&memory, "test", ix(len.div_ceil(64)), 0).unwrap();
         for i in (0..len).filter(|&i| f(i)) {
             b.as_mut_slice().unwrap()[ix(i / 64)] |= 1 << (i % 64);
         }

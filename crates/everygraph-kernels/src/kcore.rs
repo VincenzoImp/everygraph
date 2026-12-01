@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 
 use crate::edge_map::{
     Buckets, Error, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Plan, Source, all, ix,
@@ -440,39 +440,35 @@ fn peel<'g, S: Source>(
 ///
 /// # Errors
 ///
-/// [`Error::Memory`] if the counts do not fit in the budget.
-///
-/// # Panics
-///
-/// Never: the counts go up to the largest core number.
-pub fn shells(core: &NodeArray<AtomicU32>, memory: &Memory) -> Result<SegVec<u64>, Error> {
+/// [`Error::Memory`] if the counts do not fit in the budget; [`Error::Invalid`] for
+/// core numbers in more than one segment (#169).
+pub fn shells(core: &NodeArray<AtomicU32>, memory: &Memory) -> Result<NodeArray<u64>, Error> {
     const SHELL_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 16).expect("non-zero");
-    let n = core.len();
+    let core = one_segment(core)?;
     let value = |v: usize| ix(core[v].load(Relaxed).into());
-    let Some(max) = par::map_ranges(n, GRAIN, |r| r.map(value).max())
+    let len = par::map_ranges(core.len(), GRAIN, |r| r.map(value).max())
         .into_iter()
         .flatten()
         .max()
-    else {
-        return Ok(SegVec::new(memory, "shells"));
-    };
-    let parts = n.div_ceil(SHELL_GRAIN.get()) as u64;
+        .map_or(0, |max| max + 1);
+    let parts = core.len().div_ceil(SHELL_GRAIN.get()) as u64;
     let _counts = memory.reserve(
         "shell counts",
         MemoryKind::Anonymous,
-        parts * (max as u64 + 1) * 4,
+        parts * len as u64 * 4,
     )?;
-    let counts = par::map_ranges(n, SHELL_GRAIN, |r| {
-        let mut c: Vec<u32> = (0..=max).map(|_| 0).collect();
+    let counts = par::map_ranges(core.len(), SHELL_GRAIN, |r| {
+        let mut c: Vec<u32> = (0..len).map(|_| 0).collect();
         for v in r {
             c[value(v)] += 1;
         }
         c
     });
-    let mut out = SegVec::try_with_len(memory, "shells", max + 1, 0_u64)?;
+    let mut out = NodeArray::try_from_fn(memory, "shells", len, |_| 0_u64)?;
+    let shells = one_segment_mut(&mut out)?;
     for c in &counts {
-        for (s, &x) in c.iter().enumerate() {
-            *out.get_mut(s).expect("a core number up to the largest") += u64::from(x);
+        for (s, &x) in shells.iter_mut().zip(c) {
+            *s += u64::from(x);
         }
     }
     Ok(out)

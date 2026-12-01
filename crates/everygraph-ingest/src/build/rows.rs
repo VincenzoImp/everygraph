@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use everygraph_core::{
-    ByteSource, Memory, MemoryError, MemoryKind, ReadError, Reservation, par, widen,
+    ByteSource, Memory, MemoryError, MemoryKind, NodeArray, ReadError, Reservation, par, widen,
 };
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -152,11 +152,14 @@ fn truncated(e: &TextError) -> bool {
 /// A digest of each block's identifiers, taken the first time the block is read and
 /// compared every later time: a block that changed between passes would send other
 /// items, and a key that is not in the dictionary maps to some other node's id.
-pub(super) struct Fingerprints(Vec<AtomicU64>);
+pub(super) struct Fingerprints(NodeArray<AtomicU64>);
+
+/// What [`Fingerprints`] reserve.
+const DIGESTS: &str = "block digests";
 
 impl Fingerprints {
-    pub(super) fn new(blocks: usize) -> Self {
-        Self((0..blocks).map(|_| AtomicU64::new(0)).collect())
+    pub(super) fn new(memory: &Memory, blocks: usize) -> Result<Self, MemoryError> {
+        NodeArray::try_from_fn(memory, DIGESTS, blocks, |_| AtomicU64::new(0)).map(Self)
     }
 
     pub(super) fn blocks(&self) -> usize {
@@ -171,13 +174,22 @@ impl Fingerprints {
             .collect()
     }
 
-    /// The digests that [`to_le_bytes`](Self::to_le_bytes) wrote; `None` unless `bytes`
-    /// holds a whole number of them, none of them 0 (a block never read).
-    pub(super) fn from_le_bytes(bytes: &[u8]) -> Option<Self> {
+    /// The digests that [`to_le_bytes`](Self::to_le_bytes) wrote, in `memory`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::InputChanged`] unless `bytes` holds a whole number of digests, none
+    /// of them 0 (a block never read); [`BuildError::Budget`] if they do not fit.
+    pub(super) fn from_le_bytes(memory: &Memory, bytes: &[u8]) -> Result<Self, BuildError> {
         let (digests, rest) = bytes.as_chunks::<8>();
-        let digests: Vec<u64> = digests.iter().map(|d| u64::from_le_bytes(*d)).collect();
-        (rest.is_empty() && !digests.contains(&0))
-            .then(|| Self(digests.into_iter().map(AtomicU64::new).collect()))
+        let digest = |d: &[u8; 8]| u64::from_le_bytes(*d);
+        if !rest.is_empty() || digests.iter().any(|d| digest(d) == 0) {
+            return Err(BuildError::InputChanged);
+        }
+        let array = NodeArray::try_from_fn(memory, DIGESTS, digests.len(), |i| {
+            AtomicU64::new(digest(&digests[i]))
+        })?;
+        Ok(Self(array))
     }
 
     /// Records the digest of `batch`, the rows of block `block`, or compares it with
@@ -424,61 +436,32 @@ pub(super) fn each_block(
 /// The number of items of each node, its list's length before pairs are merged, and
 /// on a directed graph whether it is the target of an item.
 pub(super) struct ItemCounts {
-    segments: Vec<Vec<AtomicU32>>,
-    targets: Vec<AtomicU64>,
+    counts: NodeArray<AtomicU32>,
+    targets: NodeArray<AtomicU64>,
     overflow: AtomicBool,
-    _reservation: Reservation,
 }
-
-/// Counts per segment of [`ItemCounts`]: 1 GiB of `u32`.
-const COUNT_SEGMENT: usize = 1 << 28;
 
 impl ItemCounts {
     pub(super) fn new(memory: &Memory, nodes: u32, directed: bool) -> Result<Self, MemoryError> {
         let n = usize::try_from(nodes).expect("usize has at least 32 bits");
         let words = if directed { n.div_ceil(64) } else { 0 };
-        let bytes = u64::from(nodes) * 4 + u64::try_from(words).unwrap_or(u64::MAX) * 8;
-        let reservation = memory.reserve("item counts", MemoryKind::Anonymous, bytes)?;
-        let failed = || MemoryError::AllocationFailed {
-            purpose: "item counts",
-            bytes,
-        };
-        let mut segments = Vec::new();
-        segments
-            .try_reserve_exact(n.div_ceil(COUNT_SEGMENT))
-            .map_err(|_| failed())?;
-        for start in (0..n).step_by(COUNT_SEGMENT) {
-            let len = COUNT_SEGMENT.min(n - start);
-            let mut segment = Vec::new();
-            segment.try_reserve_exact(len).map_err(|_| failed())?;
-            segment.resize_with(len, || AtomicU32::new(0));
-            segments.push(segment);
-        }
-        let mut targets = Vec::new();
-        targets.try_reserve_exact(words).map_err(|_| failed())?;
-        targets.resize_with(words, || AtomicU64::new(0));
         Ok(Self {
-            segments,
-            targets,
+            counts: NodeArray::try_from_fn(memory, "item counts", n, |_| AtomicU32::new(0))?,
+            targets: NodeArray::try_from_fn(memory, "item targets", words, |_| AtomicU64::new(0))?,
             overflow: AtomicBool::new(false),
-            _reservation: reservation,
         })
     }
 
-    fn cell(&self, v: u32) -> &AtomicU32 {
-        let v = usize::try_from(v).expect("usize has at least 32 bits");
-        &self.segments[v / COUNT_SEGMENT][v % COUNT_SEGMENT]
-    }
-
     pub(super) fn add(&self, v: u32) {
-        if self.cell(v).fetch_add(1, Ordering::Relaxed) == u32::MAX {
+        let v = usize::try_from(v).expect("usize has at least 32 bits");
+        if self.counts[v].fetch_add(1, Ordering::Relaxed) == u32::MAX {
             self.overflow.store(true, Ordering::Relaxed);
         }
     }
 
     /// Bytes held.
     pub(super) fn bytes(&self) -> u64 {
-        self._reservation.bytes()
+        self.counts.reserved_bytes() + self.targets.reserved_bytes()
     }
 
     /// Marks `v` as the target of an item (directed graphs only).
@@ -490,7 +473,7 @@ impl ItemCounts {
     /// Nodes that no item starts or, on a directed graph, ends at.
     pub(super) fn isolates(&self) -> u64 {
         let mut isolates = 0;
-        for (v, c) in self.segments.iter().flatten().enumerate() {
+        for (v, c) in self.counts.iter().enumerate() {
             let target = self
                 .targets
                 .get(v / 64)
@@ -502,11 +485,7 @@ impl ItemCounts {
 
     /// The counts in node order; `None` if a node has 2^32 items or more.
     pub(super) fn values(&self) -> Option<impl Iterator<Item = u32> + '_> {
-        (!self.overflow.load(Ordering::Relaxed)).then(|| {
-            self.segments
-                .iter()
-                .flatten()
-                .map(|c| c.load(Ordering::Relaxed))
-        })
+        (!self.overflow.load(Ordering::Relaxed))
+            .then(|| self.counts.iter().map(|c| c.load(Ordering::Relaxed)))
     }
 }

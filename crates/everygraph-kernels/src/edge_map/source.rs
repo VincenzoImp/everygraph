@@ -20,7 +20,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{MAX_ALLOCATION_BYTES, Memory, NodeId, SegVec, par};
+use everygraph_core::{MAX_ALLOCATION_BYTES, Memory, NodeArray, NodeId, par};
 use everygraph_format::adjacency::Adjacency;
 
 use super::{Error, ix};
@@ -251,12 +251,12 @@ fn check_offsets(offsets: &[u64], entries: u64) -> Result<u32, Error> {
 
 /// An array of a [`Raw`]: borrowed, or owned in one segment of the budget's pages.
 #[derive(Debug)]
-enum Array<'a, T: Copy> {
+enum Array<'a, T> {
     Borrowed(&'a [T]),
-    Owned(SegVec<T>),
+    Owned(NodeArray<T>),
 }
 
-impl<T: Copy> Array<'_, T> {
+impl<T> Array<'_, T> {
     #[inline]
     fn get(&self) -> &[T] {
         match self {
@@ -542,17 +542,14 @@ impl<'s> Part<'s> {
 fn owned_offsets(
     memory: &Memory,
     n: u32,
-    offset: impl Fn(u32) -> u64 + Sync,
-) -> Result<SegVec<u64>, Error> {
-    let mut offsets = SegVec::try_with_len(memory, "raw copy offsets", ix(n.into()) + 1, 0)?;
-    let all = offsets
-        .as_mut_slice()
+    offset: impl Fn(u32) -> u64 + Send + Sync,
+) -> Result<NodeArray<u64>, Error> {
+    let offsets = NodeArray::try_from_fn(memory, "raw copy offsets", ix(n.into()) + 1, |v| {
+        offset(u32::try_from(v).expect("a node or the end"))
+    })?;
+    offsets
+        .as_slice()
         .ok_or(Error::Invalid("raw copy: offsets longer than one segment"))?;
-    par::for_each_chunk_mut(all, CHECK_GRAIN, |first, chunk| {
-        for (v, o) in (first..).zip(chunk) {
-            *o = offset(u32::try_from(v).expect("a node or the end"));
-        }
-    });
     Ok(offsets)
 }
 
@@ -562,17 +559,17 @@ fn owned_part(
     memory: &Memory,
     at: &[u64],
     nodes: &Range<u32>,
-) -> Result<(u64, SegVec<u32>), Error> {
+) -> Result<(u64, NodeArray<u32>), Error> {
     let base = at[ix(nodes.start.into())];
     let len = ix(at[ix(nodes.end.into())] - base);
     Ok((
         base,
-        SegVec::try_with_len(memory, "raw copy of the edges", len, 0)?,
+        NodeArray::try_from_fn(memory, "raw copy of the edges", len, |_| 0)?,
     ))
 }
 
 /// The targets of a part, as one segment.
-fn one_part(targets: &mut SegVec<u32>) -> Result<&mut [u32], Error> {
+fn one_part(targets: &mut NodeArray<u32>) -> Result<&mut [u32], Error> {
     targets
         .as_mut_slice()
         .ok_or(Error::Invalid("raw copy: a part longer than one segment"))
