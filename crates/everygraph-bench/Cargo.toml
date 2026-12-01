@@ -43,6 +43,7 @@ regex-lite = "0.1"
 # The cells of the validation matrix run the product's planner and kernels on graph
 # files, as the Python package runs them.
 everygraph-core = { path = "../everygraph-core" }
+everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }

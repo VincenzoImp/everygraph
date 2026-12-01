@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! One cell of the matrix: an operation on a graph file at one budget, planned by
-//! `everygraph_kernels::planner::plan` and carried out by `run::execute`, as the Python
+//! `everygraph_engine::planner::plan` and carried out by `run::execute`, as the Python
 //! package runs it (`crates/everygraph-py/src/kernels.rs`). A choice can be forced, so
 //! that the chosen plan can be timed against the others in the same run (its regret).
 //!
@@ -18,13 +18,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe};
+use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
+use everygraph_engine::run::{self, Column, Lists, Operation, Output, Precision, Session, Weight};
 use everygraph_format::container::Container;
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::Graph;
 use everygraph_io::{FileSource, MmapSource, ProcMemoryProbe};
 use everygraph_kernels::pagerank::PageRank;
-use everygraph_kernels::planner::{self, Force, Machine, Origin, Regime, Request};
-use everygraph_kernels::run::{self, Column, Lists, Operation, Output, Precision, Session, Weight};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

@@ -33,11 +33,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
 use everygraph_core::{Memory, par};
+use everygraph_engine::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
-use everygraph_kernels::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
@@ -418,7 +418,7 @@ fn column_hash(c: &Column) -> String {
 }
 
 /// The hash of each output column of every whole-graph operation of `everygraph run`
-/// (`everygraph_kernels::run`), then of weighted `PageRank`, eigenvector centrality and
+/// (`everygraph_engine::run`), then of weighted `PageRank`, eigenvector centrality and
 /// SSSP from node 0 with the per-entry `weights`. `PageRank` and eigenvector run 30
 /// iterations, never stopping early, so that a difference has room to grow.
 #[must_use]

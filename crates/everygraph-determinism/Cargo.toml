@@ -16,6 +16,7 @@ publish = false
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 everygraph-community = { path = "../everygraph-community" }
 everygraph-core = { path = "../everygraph-core" }
+everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }

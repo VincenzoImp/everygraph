@@ -15,9 +15,9 @@
 use std::sync::{Arc, Mutex};
 
 use everygraph_core::{Budget, ByteSource, Memory, ReadError};
+use everygraph_engine::planner::{self, ViewForm};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, all, ids};
-use everygraph_kernels::planner::{self, ViewForm};
 use everygraph_query::{Column, Predicate, Scalar, Test, Values, ViewSpec};
 use proptest::prelude::*;
 
@@ -610,7 +610,7 @@ fn a_view_holds_what_it_reserves() {
 /// Every whole-graph kernel runs on an empty view and on a view of one node.
 #[test]
 fn kernels_run_on_empty_and_tiny_views() {
-    use everygraph_kernels::run::{self, Lanes, Operation};
+    use everygraph_engine::run::{self, Lanes, Operation};
     let g = square();
     let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();

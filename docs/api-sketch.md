@@ -2175,8 +2175,8 @@ pub fn bfs(g: &impl GraphRef, source: NodeId, direction: Direction,
 pub fn top(g: &impl GraphRef, by: Measure, n: usize, run: &Run)
     -> Planned<Table>;
 
-/// `g.explain(...)` and `dry_run=True`. The planner's crate is #45's choice;
-/// it is shown here because the kernels declare their costs to it.
+/// `g.explain(...)` and `dry_run=True`. The planner lives in `everygraph-engine`
+/// (ADR 0032); it is shown here because the kernels declare their costs to it.
 pub enum Operation<'a> {
     PageRank(PageRank<'a>), Components { strong: bool }, KCore, Triangles,
     Bfs { source: NodeId, direction: Direction, max_hops: Option<u32> },

@@ -19,13 +19,13 @@ use arrow_array::builder::{
 use arrow_schema::DataType;
 use everygraph_core::ByteSource;
 use everygraph_core::{Budget, Memory, MemorySource, NodeId};
+use everygraph_engine::planner;
+use everygraph_engine::run::{Direction, Operation, Precision, Session, Weight};
 use everygraph_format::container::Container;
 use everygraph_ingest::graph::Graph as GraphFile;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::pagerank::PageRank;
-use everygraph_kernels::planner;
-use everygraph_kernels::run::{Direction, Operation, Precision, Session, Weight};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 

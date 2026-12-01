@@ -49,6 +49,7 @@ cargo build -p everygraph-wasm --target wasm32-unknown-unknown
 cargo clippy -p everygraph-format --target i686-unknown-linux-gnu --all-targets -- -D warnings
 cargo clippy -p everygraph-format --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p everygraph-kernels --target wasm32-unknown-unknown -- -D warnings
+cargo clippy -p everygraph-engine --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p everygraph-community --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p everygraph-map --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p everygraph-query --target wasm32-unknown-unknown -- -D warnings
@@ -201,8 +202,8 @@ kernel bugs that the oracle and its metamorphic relations exist to catch.
 What is mutated:
 
 - **On a pull request** (`mutants.yml`), the lines it changed in the product code of
-  `tools/mutants.sh` (`everygraph-kernels`, `-format`, `-ingest`, `-community`, and the
-  core's `memory` module). Diff-only mutants keep a change to a handful of mutants and
+  `tools/mutants.sh` (`everygraph-kernels`, `-engine`, `-format`, `-ingest`, `-community`,
+  `-query`, and the core's `memory` module). Diff-only mutants keep a change to a handful of mutants and
   most of them useful (Petrović et al., TSE'21).
 - **At each milestone cleanup**, every mutant of each product crate (CLAUDE.md § 6), on
   the lab machine or with `gh workflow run mutants.yml -f package=CRATE -f shards=16`.
@@ -249,7 +250,7 @@ rules:
 
 | Workflow | When | Jobs (each step is a command from "Checks") |
 |---|---|---|
-| `ci.yml` | every pull request and every push to `main`, unless only documentation or results changed (`*.md`, `docs/`, `plan/`, `design/`, `lab/`, `bench/results/`); nightly at 03:41 UTC; by hand (`gh workflow run ci.yml --ref <branch>`, optionally `-f platform=macos\|windows\|linux-arm -f packages="-p <crate>"` for the platforms job) | **lint** (always): which jobs the run needs (below), fmt, the clippy runs (the codec's on i686 included), `check_core_portability.py`, `numerics_lint.py --check`, `cargo deny check`, docs. **build** (always): `cargo nextest archive` of the workspace (the oracle crate's tests only when the oracle job runs or a manifest changed), doc tests, the core without default features. **test 1/4 … 4/4**: the archive, `--partition hash:k/4`. **wasm** (always): the three wasm32 builds (core, ingest, everygraph-wasm), the wasm32 clippy runs (the codec with and without `simd128`, kernels, community, map, query), the wasm toy (with the edge-map kernels), the wasm codec check (`simd128` in Node against scalar). **readers** (always): the container, columns and map-file checks against the Rust writers, the Python package. **canary** (always): the portability canary. **i686**: the core's and the codec's tests natively on i686. **release** (full runs only): the release build. **platforms**: clippy, nextest and doc tests, and the wasm32 build of the core, on macOS arm64, Windows x86_64 and Linux aarch64; of `everygraph-core`, `-io`, `-format` and `-ingest` on a pull request, of the workspace otherwise (without `everygraph-memtest`). **fuzz-replay** (always): `tools/fuzz.sh replay`. **fuzz-release** (always), one job per fuzz package: `tools/fuzz.sh compare`, and for `everygraph-format` `tools/check_fuzz_readers.py`. **fuzz-campaign** (advisory, not in ci-ok), on a pull request that changes a fuzz target's crate (`ci_changes.py`'s `fuzz_*` flags): 5 minutes per target of that crate. **ci-ok**: passes when every other job passed or was not needed. **oracle**: `oracle/run-ci.sh` (the correctness oracle: Python references through `uv`, toy kernel, the edge-map kernels against the Python references, seeded bugs, golden files; `oracle/README.md`). **msrv**: the tests on 1.100, skipped while 1.100 is the current stable (the test job ran them on the same compiler, the oracle crate's included). **sanitizers**, two parallel parts: the Miri commands of the modules outside the core through `cargo miri nextest run`, the kernels' doc tests on nightly, then `check_tsan.py`. **miri-core** (full runs only), two parallel parts: the core's three Miri commands. **no-oom** (nightly and by hand only): `cargo test --release -p everygraph-memtest -- --ignored`, the no-OOM suite at the nightly sizes, the long search and the cgroup matrix, its records kept as an artifact. All but platforms on Linux x86_64 |
+| `ci.yml` | every pull request and every push to `main`, unless only documentation or results changed (`*.md`, `docs/`, `plan/`, `design/`, `lab/`, `bench/results/`); nightly at 03:41 UTC; by hand (`gh workflow run ci.yml --ref <branch>`, optionally `-f platform=macos\|windows\|linux-arm -f packages="-p <crate>"` for the platforms job) | **lint** (always): which jobs the run needs (below), fmt, the clippy runs (the codec's on i686 included), `check_core_portability.py`, `numerics_lint.py --check`, `cargo deny check`, docs. **build** (always): `cargo nextest archive` of the workspace (the oracle crate's tests only when the oracle job runs or a manifest changed), doc tests, the core without default features. **test 1/4 … 4/4**: the archive, `--partition hash:k/4`. **wasm** (always): the three wasm32 builds (core, ingest, everygraph-wasm), the wasm32 clippy runs (the codec with and without `simd128`, kernels, engine, community, map, query), the wasm toy (with the edge-map kernels), the wasm codec check (`simd128` in Node against scalar). **readers** (always): the container, columns and map-file checks against the Rust writers, the Python package. **canary** (always): the portability canary. **i686**: the core's and the codec's tests natively on i686. **release** (full runs only): the release build. **platforms**: clippy, nextest and doc tests, and the wasm32 build of the core, on macOS arm64, Windows x86_64 and Linux aarch64; of `everygraph-core`, `-io`, `-format` and `-ingest` on a pull request, of the workspace otherwise (without `everygraph-memtest`). **fuzz-replay** (always): `tools/fuzz.sh replay`. **fuzz-release** (always), one job per fuzz package: `tools/fuzz.sh compare`, and for `everygraph-format` `tools/check_fuzz_readers.py`. **fuzz-campaign** (advisory, not in ci-ok), on a pull request that changes a fuzz target's crate (`ci_changes.py`'s `fuzz_*` flags): 5 minutes per target of that crate. **ci-ok**: passes when every other job passed or was not needed. **oracle**: `oracle/run-ci.sh` (the correctness oracle: Python references through `uv`, toy kernel, the edge-map kernels against the Python references, seeded bugs, golden files; `oracle/README.md`). **msrv**: the tests on 1.100, skipped while 1.100 is the current stable (the test job ran them on the same compiler, the oracle crate's included). **sanitizers**, two parallel parts: the Miri commands of the modules outside the core through `cargo miri nextest run`, the kernels' doc tests on nightly, then `check_tsan.py`. **miri-core** (full runs only), two parallel parts: the core's three Miri commands. **no-oom** (nightly and by hand only): `cargo test --release -p everygraph-memtest -- --ignored`, the no-OOM suite at the nightly sizes, the long search and the cgroup matrix, its records kept as an artifact. All but platforms on Linux x86_64 |
 | `fuzz.yml` | nightly at 02:17 UTC; by hand | **nightly**: 1 hour per target, then `cmin`; the corpus is uploaded as an artifact. **corpus** (on `main`): the new entries, committed on a branch `fuzz-corpus-RUN` by the workflow, with a pull request when the repository lets workflows open one; otherwise the summary names the branch. **canary**: `tools/fuzz.sh canary 3600`, its time to detect in the summary. **miri**: `tools/fuzz.sh miri adjacency`, scalar and SSSE3 ("Fuzzing" above) |
 | `mutants.yml` | pull requests that change the product code of `tools/mutants.sh` (or the mutation tooling); by hand for one crate | **plan**: `tools/mutants.sh diff HEAD^1`, and one shard per three mutants, at most four. **shard** (advisory): `tools/mutants.sh pr k/n` in a 10-minute box; missed mutants become annotations on the changed lines and a list in the run's summary; `mutants.out` is uploaded. Red only when cargo-mutants itself fails (bad diff, bad option, internal error). By hand: `tools/mutants.sh crate CRATE k/n` over the shards asked for ("Mutation testing" above) |
 | `docs.yml` | every pull request and every push to `main` | the document checks: `docs/tools/check_adrs.py`, `check_api_sketch.py`, `check_graph_semantics.py`, `check_transcripts.py docs/ux-contract.md`, `check_schemas.py docs/ux-contract.md docs/api-sketch.md` (with `jsonschema`, through `uv`), `plan/publish.py VincenzoImp/everygraph --dry-run`, and the design system: `design/system/tools/build.py --check`, `measure.mjs` (Node), `lint_colours.py`. Standard library only, except the schema check |
@@ -266,7 +267,7 @@ locally with `--base main` to see what your branch would run):
 | platforms (on the four crates) | `crates/everygraph-core/`, `-io/`, `-format/`, `-ingest/` |
 | fuzz-campaign | `everygraph-format` and the crates it builds on (`-core`, `-kernels`, `-community`, `-map`), `everygraph-ingest`, `tools/fuzz.sh`, `tools/fuzz-harness/` |
 | sanitizers (Miri, ThreadSanitizer), i686 | `crates/everygraph-core/`, a module of the `unsafe` table below, `tools/nightly-toolchain`, `tools/check_tsan.py`, `tools/canary/tsan/` |
-| oracle, and the oracle crate's tests in build | `crates/everygraph-oracle/`, `oracle/`, the kernel crates (`everygraph-kernels`, `-community`, `-map`), `datasets/`, `crates/everygraph-bench/src/datasets/` |
+| oracle, and the oracle crate's tests in build | `crates/everygraph-oracle/`, `oracle/`, the kernel crates (`everygraph-kernels`, `-community`, `-map`), `everygraph-engine`, `datasets/`, `crates/everygraph-bench/src/datasets/` |
 | msrv | any `Cargo.toml` (`rust-version`, dependencies, profiles), `Cargo.lock`, a `rust-toolchain` file |
 | everything, miri-core and release included | anything under `.github/`, or the pull request has the label **`full-ci`** |
 
@@ -408,7 +409,8 @@ target, and no criterion is written as "within N×" or "under N seconds".
 | `everygraph-io` | native `ByteSource` backends (file, mmap, direct I/O) and sinks (`FileSink` is the native `ByteSink`); the Linux `MemoryProbe` (`/proc/meminfo` and cgroup limits), physical cores and the storage of a directory; the read-ahead pool of the block cache (`ReadPool`); with the feature `faults`, the fault-injecting wrapper of tests | no — the one crate for OS I/O |
 | `everygraph-format` | the `.eg` container, the adjacency codec, property columns, and `verify` | yes, enforced (with and without `simd128`) |
 | `everygraph-ingest` | text and Parquet readers, id dictionary, build pipeline | yes, built in CI (browser ingest, D22) |
-| `everygraph-kernels` | the edge-map framework, the kernels, their operations by name (`run`) and the planner that chooses how each runs within its budget | yes, built and linted in CI |
+| `everygraph-kernels` | the edge-map framework and the kernels | yes, built and linted in CI |
+| `everygraph-engine` | the operations by name (`run`) and the planner that chooses how each runs within its budget; the command line and Python reach every operation through it | yes, built and linted in CI |
 | `everygraph-community` | Leiden, the community table and modularity; the map hierarchy | yes, built and linted in CI |
 | `everygraph-map` | layout, the `.egmap` file format, tile builder | yes, built and linted in CI |
 | `everygraph-query` | point queries, shortest paths, views | yes, built and linted in CI |
@@ -433,14 +435,14 @@ they link. `parallel` is a default feature of the core, so that someone who depe
 `everygraph-core` alone gets threads without asking.
 
 **Adding an algorithm** should be one declaration and its kernel. Today an operation is
-named in several files of `everygraph-kernels`, the command line and the Python
-bindings; the issues `f0-04-engine-crate` and `f1-01-engine-registry` replace that with
-one operation registry in an engine crate above the kernels, from which every surface is
-derived (ADR 0032). Until then, follow an existing kernel through `run.rs`.
+named in several files of `everygraph-engine`, the command line and the Python
+bindings; the issue `f1-01-engine-registry` replaces that with one operation registry in
+`everygraph-engine`, from which every surface is derived (ADR 0032). Until then, follow
+an existing kernel through `everygraph-engine`'s `run.rs`.
 
 "Must build for wasm32": CI builds the core, `everygraph-ingest` and the empty
 `everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
-`everygraph-community`, `everygraph-map` and `everygraph-query` for it.
+`everygraph-engine`, `everygraph-community`, `everygraph-map` and `everygraph-query` for it.
 
 ## The portability rule
 
@@ -500,11 +502,11 @@ sized by the caller, so it is the last resort. A refusal is a typed error
 abort. A plan adds up the sizes first (`SegVec::<T>::bytes_for`, in `u64`) so that a
 kernel is refused before it allocates anything.
 
-In the kernel crates (`everygraph-kernels`, `everygraph-community`, `everygraph-map`,
-`everygraph-query`) a `clippy.toml` disallows the ways of sizing a buffer directly —
+In the kernel crates (`everygraph-kernels`, `everygraph-engine`, `everygraph-community`,
+`everygraph-map`, `everygraph-query`) a `clippy.toml` disallows the ways of sizing a buffer directly —
 `Vec::with_capacity`, `reserve`, `resize`, `vec![x; n]`, `HashMap::with_capacity` and
 the like — and each crate root forbids the lint, so it cannot be allowed locally. The
-four lists are identical; `tools/check_portability_canary.py` checks that each still
+five lists are identical; `tools/check_portability_canary.py` checks that each still
 catches every entry. What no lint sees: growth through `push`, `extend`, `collect` and
 `clone`. Small vectors use those; a large one is a review finding, and what catches it
 is a counting global allocator in the kernel tests that asserts heap bytes ≤

@@ -21,6 +21,7 @@ on:
       - "crates/everygraph-core/src/memory/**"
       - "crates/everygraph-format/src/**"
       - "crates/everygraph-kernels/src/**"
+      - "crates/everygraph-engine/src/**"
       - "crates/everygraph-ingest/src/**"
       - "crates/everygraph-community/src/**"
       - ".cargo/mutants.toml"
@@ -37,6 +38,7 @@ on:
           - everygraph-format
           - everygraph-io
           - everygraph-kernels
+          - everygraph-engine
           - everygraph-ingest
           - everygraph-community
           - everygraph-map
