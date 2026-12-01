@@ -18,7 +18,6 @@ use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
 use super::layout::{Costs, Layout, Work};
 use super::rows::{BlockCounts, ItemCounts, Items, each_block};
-use super::transpose::Reads;
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, SLACK_SHIFT, Tuning, widen};
 use crate::ids::Scratch;
 
@@ -104,7 +103,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     items: &I,
     nodes: u32,
     ends: bool,
-    (columns, transposition): (usize, Option<Reads>),
+    (columns, transposition): (usize, Option<u64>),
     cx: &Context<'_, Sc>,
 ) -> Result<Filled<T, Sc::Source>, BuildError> {
     let (graph, memory) = (cx.graph, cx.memory);

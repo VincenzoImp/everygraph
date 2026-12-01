@@ -13,8 +13,8 @@ use super::{EncodeError, svb};
 /// A block of the index closes before a list that would take it past this many
 /// entries: a block holds at most this many, or one longer list alone...
 pub const BLOCK_ENTRIES: u64 = 1 << 16;
-/// ...or when it holds this many nodes (runs of isolated nodes).
-pub(crate) const BLOCK_NODES: usize = 1 << 16;
+/// ...or when it holds this many nodes (runs of isolated nodes): at most this many.
+pub const BLOCK_NODES: usize = 1 << 16;
 /// Nodes per encoding task.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 14).expect("non-zero");
 

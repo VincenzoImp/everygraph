@@ -83,7 +83,7 @@ pub use file_range::FileRange;
 pub use machine::{physical_cores, storage};
 pub use memory_probe::{ProcMemoryProbe, memory_backed};
 pub use mmap::MmapSource;
-pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES, pin_heap};
+pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
 pub use sink::{AppendSink, BlockWriter, FileSink, SpillLogs, persist};
 
 /// The error for a read of `len` bytes at `offset` outside a source of `source_len`.

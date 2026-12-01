@@ -80,7 +80,6 @@ use columns::{FromRow, Out, Tagged};
 pub use estimate::{Estimate, Sample, estimate};
 use lists::{Context, Names, Written, fill_lists, write_lists};
 use rows::{InFlight, Rows, TextKeys};
-use transpose::Reads;
 pub use transpose::add_in_adjacency;
 
 pub(crate) const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -1069,10 +1068,7 @@ where
     )?;
     let nodes = input.dictionary.len();
     let directed = cx.graph.directed;
-    let transposition = (directed && in_adjacency).then(|| Reads {
-        block_entries: cx.tuning.transpose_block,
-        columns: transpose::columns_of(columns),
-    });
+    let transposition = (directed && in_adjacency).then_some(widen(columns.len()));
     let filled = fill_lists(&rows, nodes, directed, (columns.len(), transposition), cx)?;
     drop(rows);
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);

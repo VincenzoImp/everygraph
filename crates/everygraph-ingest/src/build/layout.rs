@@ -9,13 +9,13 @@ use std::collections::BinaryHeap;
 
 use everygraph_core::{InsufficientBudget, MemoryError, Rounding, widen};
 use everygraph_format::adjacency::{
-    BLOCK_ENTRIES, events_section_bytes, index_bytes_bound, record_bound,
+    BLOCK_ENTRIES, BLOCK_NODES, events_section_bytes, index_bytes_bound, record_bound,
 };
 use everygraph_format::identity;
 
 use super::columns::Item;
 use super::fill::record;
-use super::transpose::{Reads, block_bytes};
+use super::transpose::block_bytes;
 use super::{BuildError, Regime, Tuning};
 
 /// Bytes per item, which depend on what an item carries.
@@ -63,8 +63,8 @@ pub(super) struct Work {
     /// spill files, the index, the `.events` section, the graph identity, and the
     /// transposition that follows the out-adjacency.
     pub(super) after: u64,
-    /// The transposition's reads, when the in-adjacency follows.
-    pub(super) transposition: Option<Reads>,
+    /// The columns the transposition reads, when the in-adjacency follows.
+    pub(super) transposition: Option<u64>,
     /// How the budget's pages round a buffer.
     pub(super) rounding: Rounding,
 }
@@ -199,17 +199,17 @@ impl Layout {
             ));
         }
         // The transposition parses the index and the `.events` section whole (three times
-        // each, `read_section`) and reads one block of out-lists at least: its entries are
-        // at least `block_entries` and at most one more block of the index, whose
-        // entries are at most `BLOCK_ENTRIES` or one list; its events and lists at most the
-        // graph's, its records at most a byte per list beyond their bound, and its buffers
-        // from the pages (at most six, with four columns) in whole pages.
-        let transposition = transposition.map_or(0, |reads| {
+        // each, `read_section`) and holds one block of out-lists in flight at least. That
+        // is one block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at
+        // most `BLOCK_NODES` lists, whose records take at most a byte per list beyond
+        // their bound.
+        let transposition = transposition.map_or(0, |columns| {
             let list = longest.iter().max().map_or(0, |&l| l.min(u64::from(nodes)));
-            let entries = items.min(reads.block_entries + BLOCK_ENTRIES.max(list));
-            let read = record_bound(entries) + u64::from(nodes);
-            let (block, _) = block_bytes(entries, items, u64::from(nodes), read, reads.columns);
-            block + rounding.most(6) + 3 * index + events_section / 2 * 3
+            let entries = items.min(BLOCK_ENTRIES.max(list));
+            let lists = u64::from(nodes).min(widen(BLOCK_NODES));
+            let read = record_bound(entries) + lists;
+            let (block, _) = block_bytes(entries, lists, read, columns, rounding);
+            block + 3 * index + events_section / 2 * 3
         });
         // The largest bucket must be finished on its own, loaded from a spill: after the
         // reads, with nothing resident.

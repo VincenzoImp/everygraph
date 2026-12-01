@@ -31,8 +31,8 @@ faults = []
 tables = ["dep:arrow-array", "dep:arrow-ipc", "dep:arrow-schema", "dep:parquet"]
 
 [target.'cfg(unix)'.dependencies]
-# `O_DIRECT`, `fallocate`, `posix_fadvise`, `F_NOCACHE`, anonymous maps and glibc's
-# `mallopt`: what std does not expose. Used in `src/sys.rs` and `src/pages.rs`.
+# `O_DIRECT`, `fallocate`, `posix_fadvise`, `F_NOCACHE`: what std does not expose.
+# Used in `src/sys.rs` only.
 libc = "0.2"
 
 # What Windows can commit: the commit charge, a job object's limits and the process's

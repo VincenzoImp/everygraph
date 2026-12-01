@@ -99,6 +99,16 @@ fn build_into<K: ByteSink + Sync>(
     text: &[u8],
     sink: K,
 ) -> Result<(K, Report), BuildError> {
+    build_chunked(case, text, sink, 96)
+}
+
+/// [`build_into`] with text blocks of `chunk` bytes.
+fn build_chunked<K: ByteSink + Sync>(
+    case: &Case<'_>,
+    text: &[u8],
+    sink: K,
+    chunk: usize,
+) -> Result<(K, Report), BuildError> {
     let options = TextOptions {
         delimiter: Delimiter::Byte(b'\t'),
         header: Header::Absent,
@@ -106,7 +116,7 @@ fn build_into<K: ByteSink + Sync>(
         time: case.time.then(|| 3.into()),
         ..TextOptions::default()
     };
-    let reader = TextReader::open_with_chunk(MemorySource::new(text), &options, 96).unwrap();
+    let reader = TextReader::open_with_chunk(MemorySource::new(text), &options, chunk).unwrap();
     let memory = Memory::from(Arc::new(Budget::new(case.budget)));
     let mut options = BuildOptions::new(case.graph, NonZeroUsize::new(4).unwrap());
     options.in_adjacency = case.in_adjacency;
@@ -465,6 +475,48 @@ fn columns_do_not_depend_on_threads_or_budget() {
             );
         }
     }
+}
+
+/// A directed graph whose pairs repeat, with two values per event, builds at a budget
+/// below the bytes of one of its columns: the transposition reads the out-adjacency one
+/// block of its index at a time and its columns a piece at a time, so what it holds does
+/// not grow with the graph's events. The bytes are those of a build with room.
+#[test]
+fn the_transposition_fits_a_budget_below_one_column() {
+    const EVENTS: u32 = 1_000_000;
+    // 2,000 nodes with 20 targets each, every pair 25 times.
+    let rows: Vec<Row> = (0..EVENTS)
+        .map(|i| {
+            let u = i % 2_000;
+            Row {
+                u,
+                v: (u * 31 + i / 2_000 % 20 * 97) % 2_000,
+                w: f64::from(i % 64) / 16.0,
+                t: i64::from(i % 6),
+            }
+        })
+        .collect();
+    let text = text(&rows);
+    let budget = u64::from(EVENTS) * 8 * 3 / 4;
+    let case = |budget, tuning| Case {
+        graph: GraphOptions {
+            directed: true,
+            ..GraphOptions::default()
+        },
+        weight: true,
+        time: true,
+        budget,
+        tuning,
+        in_adjacency: true,
+    };
+    let build = |case: &Case<'_>| {
+        build_chunked(case, &text, MemorySource::new(Vec::new()), 1 << 10)
+            .map(|(sink, report)| (sink.into_inner(), report))
+    };
+    let (reference, _) = build(&case(1 << 30, &TUNING)).unwrap();
+    let (bytes, report) = build(&case(budget, &SPILLING)).unwrap();
+    assert_eq!(report.regime, Regime::OnDisk);
+    assert!(bytes == reference, "the budget changed the bytes");
 }
 
 /// A write that fails at any point of the output, the columns of both adjacencies

@@ -2,10 +2,11 @@
 
 //! Reading: the decoders, single lists, batches of consecutive lists, the whole graph.
 
+use std::alloc::Allocator;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{NodeId, Reservation, par, widen};
+use everygraph_core::{NodeId, Pages, Reservation, par, widen};
 
 use super::ef::EliasFano;
 use super::index::AdjacencyIndex;
@@ -46,14 +47,31 @@ pub(super) struct Done {
 /// Where each list of a run ends: in the output (`entries`, relative to the run's first
 /// entry) and in the data (`bytes`, from the start of the job's data); and, when not every
 /// list is decoded whole, the degree of each (`degrees`). Reused from run to run.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(super) struct Ends {
-    pub(super) entries: Vec<usize>,
-    pub(super) bytes: Vec<usize>,
-    pub(super) degrees: Vec<usize>,
+    pub(super) entries: Vec<usize, Blocks>,
+    pub(super) bytes: Vec<usize, Blocks>,
+    pub(super) degrees: Vec<usize, Blocks>,
+}
+
+/// Where the buffers of a [`Batch`] come from.
+type Blocks = &'static (dyn Allocator + Sync);
+
+impl Default for Ends {
+    fn default() -> Self {
+        Self::new_in(Pages::HEAP.allocator())
+    }
 }
 
 impl Ends {
+    fn new_in(blocks: Blocks) -> Self {
+        Self {
+            entries: Vec::new_in(blocks),
+            bytes: Vec::new_in(blocks),
+            degrees: Vec::new_in(blocks),
+        }
+    }
+
     fn clear(&mut self) {
         self.entries.clear();
         self.bytes.clear();
@@ -182,7 +200,7 @@ fn to_usize(x: u64) -> usize {
 
 /// Grows `buf` to at least `len` elements; never shrinks it, so a reused buffer is not
 /// written twice.
-fn grow(buf: &mut Vec<u32>, len: usize) {
+fn grow(buf: &mut Vec<u32, Blocks>, len: usize) {
     if buf.len() < len {
         buf.resize(len, 0);
     }
@@ -222,16 +240,42 @@ const SLACK: usize = 3;
 /// A batch grows as it decodes. A caller that counts its memory sizes it first:
 /// [`Adjacency::batch_entries`] says how many entries a call may need, [`reserve`](Self::reserve)
 /// makes room for them, and the call then does not allocate.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Batch {
     first: u32,
     entries: usize,
     /// At least `entries + SLACK`.
-    targets: Vec<u32>,
+    targets: Vec<u32, Blocks>,
     ends: Ends,
 }
 
+impl Default for Batch {
+    fn default() -> Self {
+        Self::new_in(Pages::HEAP)
+    }
+}
+
 impl Batch {
+    /// An empty batch whose buffers come from `pages`: a caller that counts its memory
+    /// in a budget gives the budget's pages, so that a large buffer goes back to the
+    /// system when the batch is dropped.
+    #[must_use]
+    pub fn new_in(pages: Pages) -> Self {
+        Self {
+            first: 0,
+            entries: 0,
+            targets: Vec::new_in(pages.allocator()),
+            ends: Ends::new_in(pages.allocator()),
+        }
+    }
+
+    /// The most [`Adjacency::batch_entries`] gives for lists of `entries` entries in all:
+    /// what a caller that has no adjacency yet counts for them.
+    #[must_use]
+    pub const fn entries_for(entries: usize) -> usize {
+        entries.saturating_add(SLACK)
+    }
+
     /// Heap bytes a batch holds after [`reserve`](Self::reserve) of `entries` and
     /// `lists` from empty.
     #[must_use]

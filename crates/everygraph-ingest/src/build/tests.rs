@@ -1216,7 +1216,7 @@ fn a_transposition_over_many_blocks_is_the_transpose() {
     assert_eq!(report.regime, Regime::OnDisk);
     let out = AdjacencyIndex::parse(&section_of(&bytes, OUT_INDEX).unwrap()).unwrap();
     assert!(out.blocks() >= 5, "{} blocks", out.blocks());
-    let blocks = transpose::block_starts(&out, tuning.transpose_block).len() - 1;
+    let blocks = transpose::block_runs(&out, tuning.transpose_block).len() - 1;
     assert_eq!(blocks, out.blocks());
     let stored = read_back(&bytes);
     assert!(stored.events_section);
