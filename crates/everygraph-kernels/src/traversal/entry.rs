@@ -9,7 +9,7 @@ use crate::edge_map::{Error, Source};
 use crate::operation::{
     Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
     FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Rep, Returns, Schema,
-    Sheet, Times, Use, Work, kind, settled,
+    Sheet, Times, Unsupported, Use, Work, kind, settled,
 };
 use crate::result::Validity;
 
@@ -37,11 +37,17 @@ pub(crate) static ENTRY: Entry = Entry::new(
     // One table per source (`docs/api-sketch.md` § 2.8).
     Returns::Fixed(
         Schema::nodes(&[
-            ColumnSpec::new("distance", ColumnType::U32, "hops from the source").nullable(),
+            ColumnSpec::new(
+                "distance",
+                ColumnType::U32,
+                "hops from the source; null where unreachable",
+            )
+            .nullable(),
             ColumnSpec::new(
                 "parent",
                 ColumnType::Node,
-                "the node before it on a shortest path from the source",
+                "the earliest node in graph order one hop closer to the source; null at the source \
+                 and where unreachable",
             )
             .nullable(),
         ])
@@ -65,7 +71,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// A search along the out-lists steps bottom-up along the in-lists when the file holds
 /// them; one along the in-lists needs them; one in both directions follows the
 /// projection. A search of the whole graph reads a raw copy the session holds.
-fn needs(args: &Args, _: bool) -> Result<Needs, &'static str> {
+fn needs(args: &Args, _: bool) -> Result<Needs, Unsupported> {
     let needs = match args.get(DIRECTION) {
         "in" => Needs::OUT.with(Rep::InLists, Use::Needs),
         "both" => Needs::OUT.with(Rep::Projection, Use::Needs),

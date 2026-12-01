@@ -10,10 +10,12 @@ use everygraph_kernels::edge_map::{Error, Source, one_segment};
 use everygraph_kernels::operation::{
     Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, DETERMINISTIC, Entry, Fact,
     FactSpec, FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Range, Rep,
-    Returns, Schema, Times, Use, Work, kind,
+    Returns, Schema, Times, Unsupported, Use, Work, kind,
 };
 
-use crate::leiden::{Coarsening, Iterations, Mode, Objective, Options, leiden_weighted};
+use crate::leiden::{
+    Coarsening, Iterations, MAX_RESOLUTION, Mode, Objective, Options, leiden_weighted,
+};
 use crate::level::MAX_SWEEPS;
 use crate::table;
 use crate::weights::{EdgeWeights, power_of_two};
@@ -27,7 +29,7 @@ static PARAMS: [Param; 7] = [
     )
     .key_unless(Literal::Choice("leiden")),
     Param::real("resolution", 1.0, "larger gives more, smaller communities")
-        .range(Range::Real(0.0, f64::INFINITY)),
+        .range(Range::Real(0.0, MAX_RESOLUTION)),
     Param::choice(
         "objective",
         &["modularity", "cpm"],
@@ -119,10 +121,11 @@ pub(crate) static ENTRY: Entry = Entry::new(
     match (edges(args), directed) {
         (false, _) => Ok(needs),
         (true, false) => Ok(needs.with(Rep::Events, Use::Needs)),
-        (true, true) => Err(
-            "the projection of a directed graph does not count the edges of a pair yet: \
-             each pair weighs 1",
-        ),
+        (true, true) => Err(Unsupported {
+            reason: "the projection of a directed graph does not count the edges of a pair yet",
+            instead: &[("weight", Literal::Choice("pairs"))],
+            gives: "each pair weighs 1",
+        }),
     }
 });
 

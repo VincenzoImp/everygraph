@@ -18,7 +18,8 @@ use crate::operation::{
 pub(crate) static ENTRY: Entry = Entry::new(
     "degrees",
     Category::Structure,
-    "the edges at each node, a kept loop counted twice; on a directed graph, the edges out of it",
+    "the edges at each node, a kept loop counted twice; on a directed graph, the edges out \
+     of it, and when the file holds the in-lists also into it and its neighbours either way",
     Returns::Of(result),
     work,
     &Degrees,

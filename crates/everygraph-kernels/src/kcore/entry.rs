@@ -16,7 +16,7 @@ use crate::operation::{
 pub(crate) static ENTRY: Entry = Entry::new(
     "kcore",
     Category::Structure,
-    "the core number of each node",
+    "the core number of each node, direction ignored",
     Returns::Fixed(
         Schema::nodes(&[ColumnSpec::new(
             "core",
@@ -28,7 +28,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
             FactType::Count,
             "the largest core number",
         )
-        .phrase("largest core number {}", "largest core number {}")
+        .phrase("largest core {}", "largest core {}")
         .summary()]),
     ),
     work,
