@@ -524,7 +524,8 @@ impl Kernel {
             Self::Wcc => ("components", None),
             Self::KCore => ("kcore", None),
             Self::Degrees => ("degrees", None),
-            Self::Hops | Self::Sssp | Self::Leiden => return None,
+            Self::Leiden => ("communities", None),
+            Self::Hops | Self::Sssp => return None,
         };
         everygraph_engine::call(name, given).ok()
     }

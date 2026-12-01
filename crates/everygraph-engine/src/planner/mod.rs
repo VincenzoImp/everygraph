@@ -49,10 +49,9 @@
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
 //!
-//! A call whose entry has a holder of no bound (strong components' pairs, Leiden's
-//! levels) needs more than its plan counts when the graph's structure asks for it: its
-//! plan says it is not a bound ([`Plan::bounded`]), and its refusal names no smallest
-//! budget. A stable entry has no such holder: its plan is refused. A spillable holder
+//! A call whose entry has a holder of no bound (strong components' pairs) needs more
+//! than its plan counts when the graph's structure asks for it: its plan says it is not
+//! a bound ([`Plan::bounded`]), and its refusal names no smallest budget. A stable entry has no such holder: its plan is refused. A spillable holder
 //! plans with the least it needs; it takes more only when the budget has room, and
 //! writes the rest to scratch ([`Plan::scratch_bytes`]).
 //!

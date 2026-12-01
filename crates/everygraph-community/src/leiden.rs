@@ -60,6 +60,11 @@ impl Coarsening {
         levels: 60,
         keep: (99, 100),
     };
+
+    /// The most levels of an iteration.
+    pub(crate) const fn levels(self) -> u32 {
+        self.levels
+    }
 }
 
 /// Whether the result must not depend on the schedule.
