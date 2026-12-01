@@ -759,7 +759,7 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
             for (threads, pull) in [(1, false), (1, true), (4, true)] {
                 let step = (0..n).map(|_| AtomicU32::new(u32::MAX)).collect::<Vec<_>>();
                 par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-                    let before = pi.work().lists;
+                    let before = (po.work().lists, pi.work().lists);
                     let mut walk = Traversal::new(&po, pull.then_some(&pi), &memory).unwrap();
                     let s = po.node(start).unwrap();
                     step[s.index()].store(0, Relaxed);
@@ -778,8 +778,10 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
                         let claimed = step.iter().filter(|c| c.load(Relaxed) == k).count();
                         assert_eq!(walk.len(), claimed as u64);
                     }
+                    // Steps go both ways: the switch is taken, not only one direction.
                     if pull && !sparse {
-                        assert!(pi.work().lists > before, "seed {seed}: no step pulled");
+                        assert!(po.work().lists > before.0, "seed {seed}: no step pushed");
+                        assert!(pi.work().lists > before.1, "seed {seed}: no step pulled");
                     }
                 })
                 .unwrap();
