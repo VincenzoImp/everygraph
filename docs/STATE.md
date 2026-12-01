@@ -37,7 +37,6 @@ Development runs F0 and F1 with one agent per issue on separate parts of the cod
 - #541 `f1-18-registry-shape` (owns `operation.rs`, every `entry.rs`, the engine crate);
 - #167 `m2-19-allocator-policy` (owns core memory, the page backend, the CLI's scope);
 - #410 `f0-05-frontier-primitive` (owns the frontier driver and the kernel bodies);
-- #532 `f3-05-refinement-out-of-core` (lab arms; runs in the background).
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
