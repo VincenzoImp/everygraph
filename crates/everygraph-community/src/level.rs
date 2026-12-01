@@ -41,9 +41,10 @@
 //!
 //! Neighbours in one block decide together, and pairs of their moves can undo each
 //! other: one node goes from `C` to `D` while another goes from `D` to `C`. Swap
-//! prevention (Krause et al. 2025, § 6) cancels, in such a sub-round, every move from
-//! `C` to `D` with `D` the larger label: the node stays, stays active, and its gain does
-//! not count. Two singletons never swap either: one only joins the other if the other's
+//! prevention (after Krause et al. 2025, § 6) keeps, in such a sub-round, only the
+//! direction whose moves gain more in total (on a tie, the moves to the smaller label)
+//! and cancels the others: such a node stays, stays active, and its gain does not
+//! count. Two singletons never swap either: one only joins the other if the other's
 //! label is smaller.
 //!
 //! Here `m` is the number of nodes with an entry of positive weight, and every draw is
@@ -860,11 +861,31 @@ impl Reduce for Moves {
 /// Commits `moves`, sorted by pair, with swap prevention (module documentation), and
 /// returns the gain and the number of the moves made. A cancelled node stays active.
 fn commit<'g, S: Source>(g: Graph<'_, '_, 'g, S>, st: &Moving<'g>, moves: &[Move]) -> (Gain, u64) {
+    // The gain of each pair's moves; at most one entry per move, within the moves'
+    // reservation.
+    let mut sums: Vec<(u64, Gain)> = Vec::new();
+    for m in moves {
+        match sums.last_mut() {
+            Some(last) if last.0 == m.pair => last.1 = last.1.add(m.gain),
+            _ => sums.push((m.pair, m.gain)),
+        }
+    }
+    let sum = |p: u64| {
+        sums.binary_search_by_key(&p, |x| x.0)
+            .ok()
+            .map(|i| sums[i].1.0)
+    };
+    let cancelled = |c: u32, d: u32| {
+        sum(pair(d, c)).is_some_and(|back| {
+            let own = sum(pair(c, d)).unwrap_or(0);
+            back > own || (back == own && d > c)
+        })
+    };
     let apply = |r: std::ops::Range<usize>| {
         let mut done = (Gain::ZERO, 0);
         for m in &moves[r] {
             let (c, d) = unpair(m.pair);
-            if d > c && moves.binary_search_by_key(&pair(d, c), |x| x.pair).is_ok() {
+            if cancelled(c, d) {
                 st.active[m.node as usize].store(true, Relaxed);
             } else {
                 relocate(g, st, node(g.plan, m.node), node(g.plan, d), true);

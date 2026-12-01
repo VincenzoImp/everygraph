@@ -231,7 +231,8 @@ fn greedy_refinement_follows_its_sequential_reference() {
 /// Deterministic local moving from singletons, against a sequential reference written
 /// from the module documentation: blocks of `2^b` entries cut from the prefix sums of
 /// the degrees, a sub-round drawn per block, every active node of a sub-round deciding
-/// against the state at its start, the singleton rule, swap prevention (a cancelled
+/// against the state at its start, the singleton rule, swap prevention (of two opposite
+/// directions between two communities, the one of larger total gain stays; a cancelled
 /// node stays active), the neighbours of a deciding node woken, and sweeps until one
 /// gains at most `tol`. Returns the moves made and the moves cancelled.
 fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64) -> (u64, u64) {
@@ -332,10 +333,14 @@ fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64
                         }
                     }
                 }
-                let pairs: std::collections::BTreeSet<(u32, u32)> =
-                    moves.iter().map(|&(c, d, _, _)| (c, d)).collect();
+                let mut sums = std::collections::BTreeMap::new();
+                for &(c, d, _, g) in &moves {
+                    *sums.entry((c, d)).or_insert(0_u64) += g;
+                }
                 for (c, d, u, g) in moves {
-                    if d > c && pairs.contains(&(d, c)) {
+                    let own = sums[&(c, d)];
+                    let back = sums.get(&(d, c));
+                    if back.is_some_and(|&b| b > own || (b == own && d > c)) {
                         cancelled += 1;
                         active[u as usize] = true;
                         continue;
