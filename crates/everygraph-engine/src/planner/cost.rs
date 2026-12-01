@@ -11,8 +11,7 @@
 //! bounded by the nodes it can hold, with the moment its buffer moves (`SegVec`'s growth
 //! keeps the old buffer and the new one). The readers' buffers are the edge-map
 //! framework's decode batches, one per worker. The bound is checked against
-//! `Budget::peak` on the oracle corpus for every entry (`tests/planner.rs`,
-//! `tests/registry.rs`).
+//! `Budget::peak` on the oracle corpus for every entry (`tests/planner.rs`).
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -67,9 +66,14 @@ pub(super) struct Cost {
     pub data: u64,
     /// Whole passes over the lists: the fewest and the most; `None` for a search.
     pub passes: Option<(u64, u64)>,
-    /// The first holder whose bound is only the least it needs; `None` when
-    /// [`peak`](Self::peak) bounds what the run reserves.
-    pub spills: Option<&'static str>,
+    /// The first holder whose bound is only the least it needs, and the purposes its
+    /// reservations are made under; `None` when [`peak`](Self::peak) bounds what the run
+    /// reserves.
+    pub spills: Option<(&'static str, &'static [&'static str])>,
+    /// The representations the run may build first, with their counted work: the raw
+    /// copy of the raw tier (built unless the session holds it), in-lists, the
+    /// projection.
+    pub builds: Vec<(Rep, Built)>,
 }
 
 /// Where a plan takes the in-lists and the projection from.
@@ -97,46 +101,60 @@ impl Cost {
             .inn
             .unwrap_or_else(|| represent::in_lists_bound(graph));
         let built = |rep: Rep| (represent::builder(rep).work)(graph, t, in_counts);
-        let none = Built {
-            held: 0,
-            peak: 0,
-            bound: Bound::Exact,
-            bytes_read: 0,
+        let inn_held = match supplies.inn {
+            Some(Supply::Build | Supply::Held) => built(Rep::InLists).held,
+            _ => 0,
         };
-        let (transposing, inn_held) = match supplies.inn {
-            Some(Supply::Build) => (built(Rep::InLists), built(Rep::InLists).held),
-            Some(Supply::Held) => (none, built(Rep::InLists).held),
-            _ => (none, 0),
-        };
+        let mut builds = Vec::new();
+        if supplies.inn == Some(Supply::Build) {
+            builds.push((Rep::InLists, built(Rep::InLists)));
+        }
+        let transposing = builds.first().map_or(0, |(_, b)| b.peak);
         let file_inn = graph.inn.filter(|_| supplies.inn == Some(Supply::File));
-        if let Some(supply) = supplies.projection {
+        let mut cost = if let Some(supply) = supplies.projection {
             let both = represent::projection_graph(graph, in_counts);
             let kernel = Self::lists(call, needs, &both, threads, Tier::Compressed, None);
             let merge = built(Rep::Projection);
-            let merging = if supply == Supply::Build {
-                inn_held + merge.peak
-            } else {
-                0
-            };
-            return Self {
+            let mut merging = 0;
+            if supply == Supply::Build {
+                merging = inn_held + merge.peak;
+                builds.push((Rep::Projection, merge));
+            }
+            Self {
                 inn: inn_held,
                 projection: merge.held,
-                building: transposing.peak.max(merging),
+                building: transposing.max(merging),
                 data: graph.data_bytes + file_inn.map_or(0, |i| i.data_bytes),
                 ..kernel
-            };
-        }
-        let read = tier == Tier::Compressed && supplies.inn.is_some();
-        let inn = read.then(|| file_inn.unwrap_or(in_counts));
-        let mut cost = Self::lists(call, needs, graph, threads, tier, inn);
-        if read {
-            cost.inn = inn_held;
-            cost.building = transposing.peak;
-            cost.data += file_inn.map_or(0, |i| i.data_bytes);
-            if needs.projection_degrees.is_some() {
-                cost.buffers += built(Rep::ProjectionDegrees).peak;
             }
-        }
+        } else {
+            let read = tier == Tier::Compressed && supplies.inn.is_some();
+            let inn = read.then(|| file_inn.unwrap_or(in_counts));
+            let mut cost = Self::lists(call, needs, graph, threads, tier, inn);
+            if read {
+                cost.inn = inn_held;
+                cost.building = transposing;
+                cost.data += file_inn.map_or(0, |i| i.data_bytes);
+                if needs.projection_degrees.is_some() {
+                    cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
+                }
+            }
+            cost
+        };
+        cost.builds.extend(builds);
+        // A build without a bound leaves the plan without one; an entry exempt from the
+        // memory check has state its holders do not count.
+        let build = cost
+            .builds
+            .iter()
+            .find(|(_, b)| b.bound == Bound::Spillable)
+            .map(|(rep, _)| (represent::builder(*rep).step, &[][..]));
+        let exempt = call
+            .entry()
+            .sheet
+            .exempt
+            .then_some(("state it does not count yet", &[][..]));
+        cost.spills = cost.spills.or(build).or(exempt);
         cost
     }
 
@@ -184,16 +202,18 @@ impl Cost {
             }
             Tier::Raw => 0,
         };
-        let raw = match tier {
-            Tier::Compressed => 0,
-            Tier::Raw => {
-                let none = InLists {
-                    data_bytes: 0,
-                    max_degree: 0,
-                };
-                (represent::builder(Rep::Raw).work)(graph, threads.get(), none).held
-            }
-        };
+        let mut builds = Vec::new();
+        if tier == Tier::Raw {
+            let none = InLists {
+                data_bytes: 0,
+                max_degree: 0,
+            };
+            builds.push((
+                Rep::Raw,
+                (represent::builder(Rep::Raw).work)(graph, threads.get(), none),
+            ));
+        }
+        let raw = builds.first().map_or(0, |(_, b)| b.held);
         // Each driver call holds one partial value per reduction block, a count at most.
         // `PageRank` keeps its exact sums per worker (`Plan::scan_keep`).
         let mut partials = n.div_ceil(u64::from(block_nodes(graph.nodes))) * 8;
@@ -231,7 +251,8 @@ impl Cost {
                 .holders
                 .iter()
                 .find(|h| h.bound == Bound::Spillable)
-                .map(|h| h.name),
+                .map(|h| (h.name, h.purposes)),
+            builds,
             step: work.step,
         }
     }

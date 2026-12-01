@@ -93,7 +93,7 @@ fn work(args: &Args, c: &Counts) -> Work {
                     per_entry: 0,
                     fixed: 0,
                     bound: Bound::Spillable,
-                    purposes: &[],
+                    purposes: &["strong components: pairs"],
                 },
             ],
             access: Access::Mixed,

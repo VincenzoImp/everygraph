@@ -427,6 +427,7 @@ pub enum Bound {
     /// The run stays under them.
     Upper,
     /// The least the run needs; it takes more when the graph's structure asks for it.
+    /// No kernel spills the rest to scratch yet (`f1-18-registry-shape`).
     Spillable,
 }
 
@@ -445,7 +446,8 @@ pub struct Holder {
     /// The kind of the bound.
     pub bound: Bound,
     /// The purposes its reservations are made under: an exact holder's bytes are their
-    /// peaks (`Budget::report`).
+    /// peaks (`Budget::report`), and a spillable holder's are left out when the other
+    /// holders are checked.
     pub purposes: &'static [&'static str],
 }
 

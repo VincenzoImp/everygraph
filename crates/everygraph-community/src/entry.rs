@@ -75,27 +75,18 @@ fn needs(_: &Args, _: bool) -> Result<Needs, &'static str> {
     })
 }
 
-/// The membership column, and the rest of its state, which is not counted yet.
+/// The membership column. The rest of its state is not counted yet: the entry is exempt
+/// from the memory check, so its plan has no bound.
 fn work(_: &Args, c: &Counts) -> Work {
     Work {
-        holders: vec![
-            Holder {
-                name: "membership",
-                per_node: 4,
-                per_entry: 0,
-                fixed: 0,
-                bound: Bound::Exact,
-                purposes: &["membership"],
-            },
-            Holder {
-                name: "levels and quotients",
-                per_node: 0,
-                per_entry: 0,
-                fixed: 0,
-                bound: Bound::Spillable,
-                purposes: &[],
-            },
-        ],
+        holders: vec![Holder {
+            name: "membership",
+            per_node: 4,
+            per_entry: 0,
+            fixed: 0,
+            bound: Bound::Exact,
+            purposes: &["membership"],
+        }],
         access: Access::Scan,
         readers: 1,
         output: 4 * u64::from(c.nodes),

@@ -533,12 +533,43 @@ fn planned(
     force: Force,
     session: &mut Session,
 ) -> (Plan, Result<Vec<u64>, RunError>, u64) {
+    let (plan, out, accountant) = planned_budget(s, op, budget, force, session);
+    (plan, out, accountant.peak())
+}
+
+/// As [`planned`], with the run's own budget.
+fn planned_budget(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+) -> (Plan, Result<Vec<u64>, RunError>, Arc<Budget>) {
     // As Python does, the run's own budget leaves out what the plan counts of the open
     // graph (`held`), which the graph holds in its own.
     let accountant = Arc::new(Budget::new(budget.saturating_sub(s.graph().held)));
     let memory = Memory::from(Arc::clone(&accountant));
     let (plan, out) = planned_in(s, op, budget, force, session, &memory);
-    (plan, out, accountant.peak())
+    (plan, out, accountant)
+}
+
+/// What a run reserved, without the reservations of the holder its plan has no bound
+/// for: what the plan's peak bounds. `None` for an entry exempt from the memory check.
+fn bounded_peak(plan: &Plan, budget: &Budget) -> Option<u64> {
+    let Some((_, purposes)) = plan.unbounded() else {
+        return Some(budget.peak());
+    };
+    if plan.call().entry().sheet.exempt {
+        return None;
+    }
+    let spilled: u64 = budget
+        .report()
+        .purposes
+        .iter()
+        .filter(|u| purposes.contains(&u.purpose))
+        .map(|u| u.peak)
+        .sum();
+    Some(budget.peak().saturating_sub(spilled))
 }
 
 const PLENTY: u64 = 1 << 40;
@@ -547,9 +578,22 @@ const PLENTY: u64 = 1 << 40;
 /// the smallest budget. A raw copy holds the out-lists only, so an operation that reads
 /// the in-lists is refused on it; strong components have no bound to check.
 fn check(name: &str, s: &Stored) -> usize {
+    check_against(name, s, s)
+}
+
+/// As [`check`], with the bits of the same graph held as `full`, a file with its in-lists
+/// where `s` lacks them; a call that gives more with in-lists is checked against `s`.
+fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
     let mut checked = 0;
     for op in operations(s.nodes()) {
-        let reference = s.in_memory(&op);
+        let gives_more = op
+            .needs(s.directed)
+            .is_ok_and(|n| n.in_lists == InLists::Reads);
+        let reference = if gives_more {
+            s.in_memory(&op)
+        } else {
+            full.in_memory(&op)
+        };
         if let Err(RunError::Unsupported(_)) = reference {
             let plan = planner::plan(
                 &op,
@@ -567,8 +611,12 @@ fn check(name: &str, s: &Stored) -> usize {
         }
         let reference = bits(&reference.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name())));
         let needs = op.needs(s.directed).unwrap();
-        let no_raw = s.inn.is_some() && needs.reads_in();
-        let no_stream = s.inn.is_some() && (needs.projection || needs.in_lists != InLists::Never);
+        // In-lists the file lacks are built, in memory: neither a raw copy nor a stream
+        // can read them.
+        let builds = s.directed && s.inn.is_none() && needs.requires_in();
+        let no_raw = (s.inn.is_some() && needs.reads_in()) || builds;
+        let no_stream =
+            (s.inn.is_some() && (needs.projection || needs.in_lists != InLists::Never)) || builds;
         for tier in [Tier::Compressed, Tier::Raw] {
             for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
                 for t in [1, 3] {
@@ -578,7 +626,9 @@ fn check(name: &str, s: &Stored) -> usize {
                         threads: Some(threads(t)),
                         advice: None,
                     };
-                    let (plan, got, peak) = planned(s, &op, PLENTY, force, &mut Session::new());
+                    let (plan, got, budget) =
+                        planned_budget(s, &op, PLENTY, force, &mut Session::new());
+                    let peak = budget.peak();
                     let refused = (tier, regime) == (Tier::Raw, Regime::Streamed)
                         || (tier == Tier::Raw && no_raw)
                         || (regime == Regime::Streamed && no_stream);
@@ -594,9 +644,13 @@ fn check(name: &str, s: &Stored) -> usize {
                         "{name} {} {tier:?} {regime:?} {t}",
                         op.name()
                     );
+                    // A holder without a bound (strong components' pairs) is left out;
+                    // the rest must stay within the plan.
+                    let bounded = bounded_peak(&plan, &budget);
                     assert!(
-                        peak + s.graph().held <= plan.peak_bytes() || !plan.bounded(),
-                        "{name} {} {tier:?} {t} threads: reserved {peak}, planned {}",
+                        bounded.is_none_or(|b| b + s.graph().held <= plan.peak_bytes()),
+                        "{name} {} {tier:?} {t} threads: reserved {peak} ({bounded:?} bounded), \
+                         planned {}",
                         op.name(),
                         plan.peak_bytes()
                     );
@@ -670,6 +724,39 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_directed_graphs() {
     for (n, m, seed) in [(40, 120, 1), (300, 900, 2), (1, 0, 3)] {
         let s = directed(n.max(2), m, seed);
         assert!(check(&format!("directed {n}"), &s) > 0);
+        // The same file without its in-adjacency: what a call needs is built, and gives
+        // the bits of the file that holds it within the plan's peak.
+        let mut bare = directed(n.max(2), m, seed);
+        bare.inn = None;
+        assert!(check_against(&format!("directed {n}, no in-lists"), &bare, &s) > 0);
+    }
+}
+
+/// A session that kept the raw copy of a directed file without in-lists does not read it
+/// for a search that needs the in-lists or the projection: those are built on the
+/// compressed lists, and the search runs.
+#[test]
+fn a_kept_raw_copy_is_not_chosen_for_a_search_that_builds_in_lists() {
+    let full = directed(300, 900, 6);
+    let mut s = directed(300, 900, 6);
+    s.inn = None;
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let mut session = Session::new();
+    let (plan, got, _) = planned(&s, &search(7, None, "out"), PLENTY, raw, &mut session);
+    assert!(got.is_ok() && plan.builds_raw(), "{plan}");
+    for direction in ["in", "both"] {
+        let op = search(7, None, direction);
+        let (plan, got, _) = planned(&s, &op, PLENTY, Force::default(), &mut session);
+        assert_eq!(plan.tier(), Tier::Compressed, "{plan}");
+        assert_eq!(
+            got.unwrap(),
+            bits(&full.in_memory(&op).unwrap()),
+            "{direction}"
+        );
     }
 }
 
@@ -1856,6 +1943,9 @@ fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
 #[test]
 fn every_entry_declares_what_the_engine_reads() {
     use everygraph_kernels::operation::Stability;
+    for rep in [Rep::Raw, Rep::InLists, Rep::Projection] {
+        assert_eq!(everygraph_engine::represent::builder(rep).rep, rep);
+    }
     let entries = everygraph_engine::operations();
     let mut names: Vec<&str> = entries.iter().map(|e| e.name).collect();
     names.sort_unstable();

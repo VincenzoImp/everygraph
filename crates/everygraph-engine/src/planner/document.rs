@@ -212,7 +212,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             smallest,
             &format!(
                 "the least it needs; the {} need more, by the graph",
-                cost.spills.unwrap_or("rest")
+                cost.spills.map_or("rest", |(name, _)| name)
             ),
         ));
     } else if possible {
@@ -418,7 +418,9 @@ impl Plan {
             what: "keep per-node state",
             place: "memory",
             memory: Some(cost.state() - cost.raw - cost.projection - cost.inn),
-            work: cost.spills.map(|name| format!("and the {name}: no bound")),
+            work: cost
+                .spills
+                .map(|(name, _)| format!("and the {name}: no bound")),
         }];
         let kept = |supply| match supply {
             Some(Supply::Build) => Some("once, kept for later calls"),

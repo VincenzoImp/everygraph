@@ -12,8 +12,10 @@
 //!   transposed from its out-lists and encoded in memory as a graph file stores them.
 //! - [`Rep::Projection`]: the undirected projection of a directed graph, merged from its
 //!   out- and in-lists (`adjacency::merge`).
-//! - [`Rep::ProjectionDegrees`]: each node's degree in that projection, counted from both
-//!   lists without building it (`adjacency::union_degrees`).
+//!
+//! A call may also ask for each node's degree in the projection, which
+//! [`projection_degrees`] counts from both lists without building the projection
+//! (`adjacency::union_degrees`); it is a column of the call, not a kept representation.
 
 use everygraph_core::{
     MAX_ALLOCATION_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation, SegVec,
@@ -36,8 +38,6 @@ pub enum Rep {
     InLists,
     /// The undirected projection of a directed graph.
     Projection,
-    /// The degrees of that projection.
-    ProjectionDegrees,
 }
 
 /// The counted work of a build on a graph.
@@ -58,52 +58,47 @@ pub struct Built {
 pub struct Builder {
     /// What it builds.
     pub rep: Rep,
-    /// Its phase, as progress shows it; `None` for a build inside the kernel's phase.
-    pub phase: Option<&'static str>,
+    /// Its phase, as progress shows it.
+    pub phase: &'static str,
     /// What it does, as `explain` writes it.
     pub step: &'static str,
     /// Its counted work on a graph, on `threads` threads, with the in-lists `inn`.
     pub work: fn(&Graph, usize, InLists) -> Built,
 }
 
-/// Every builder.
-pub const BUILDERS: [Builder; 4] = [
+/// Every builder, one per representation.
+const BUILDERS: [Builder; 3] = [
     Builder {
         rep: Rep::Raw,
-        phase: Some("decoding"),
+        phase: "decoding",
         step: "decode the edges into memory",
         work: raw_work,
     },
     Builder {
         rep: Rep::InLists,
-        phase: Some("transposing"),
+        phase: "transposing",
         step: "transpose the edges into memory",
         work: in_lists_work,
     },
     Builder {
         rep: Rep::Projection,
-        phase: Some("merging"),
+        phase: "merging",
         step: "merge both directions into memory",
         work: projection_work,
-    },
-    Builder {
-        rep: Rep::ProjectionDegrees,
-        phase: None,
-        step: "count degrees of both directions",
-        work: projection_degrees_work,
     },
 ];
 
 /// The builder of `rep`.
+///
+/// # Panics
+///
+/// If `rep` has no builder: [`BUILDERS`] lists every representation.
 #[must_use]
 pub fn builder(rep: Rep) -> &'static Builder {
-    let i = match rep {
-        Rep::Raw => 0,
-        Rep::InLists => 1,
-        Rep::Projection => 2,
-        Rep::ProjectionDegrees => 3,
-    };
-    &BUILDERS[i]
+    BUILDERS
+        .iter()
+        .find(|b| b.rep == rep)
+        .expect("a builder for every representation")
 }
 
 /// Nodes per task of a merge and of the union degrees (`adjacency/merge.rs`, `GRAIN`).
@@ -192,14 +187,11 @@ fn projection_work(g: &Graph, threads: usize, inn: InLists) -> Built {
     }
 }
 
-/// A task's lists on each thread; the column is the call's.
-fn projection_degrees_work(g: &Graph, threads: usize, inn: InLists) -> Built {
-    Built {
-        held: 0,
-        peak: union_buffers(g, threads, inn),
-        bound: Bound::Upper,
-        bytes_read: 0,
-    }
+/// The buffers [`projection_degrees`] holds: a task's lists on each thread. The
+/// column is the call's.
+#[must_use]
+pub fn projection_degrees_buffers(g: &Graph, threads: usize, inn: InLists) -> u64 {
+    union_buffers(g, threads, inn)
 }
 
 /// The most the tasks of a merge hold at once: per thread, both lists of a node and their

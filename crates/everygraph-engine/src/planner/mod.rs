@@ -535,9 +535,12 @@ fn choose(
     let tier = match request.force.tier {
         Some(t) => t,
         None => {
+            // The raw copy holds the out-lists only: a run that reads the in-lists or
+            // the projection, or builds them, reads the compressed lists.
             if usable(Rep::Raw)
                 && needs.raw
-                && !graph.has_in()
+                && supplies.inn.is_none()
+                && supplies.projection.is_none()
                 && cost::raw_fits(graph)
                 && cost::fits_with_margin(graph.held + raw.peak(), budget)
             {
@@ -557,7 +560,6 @@ fn choose(
                 Rep::Raw => tier == Tier::Raw && !build_raw,
                 Rep::InLists => supplies.inn == Some(Supply::Held),
                 Rep::Projection => supplies.projection == Some(Supply::Held),
-                Rep::ProjectionDegrees => false,
             }
     };
     // A kept result is read into the budget instead of computed; the open file holds its
@@ -624,31 +626,21 @@ fn choose(
     });
 
     let mut phases = Vec::new();
-    if build_raw {
-        phases.push(Phase {
-            name: "decoding",
-            kept: false,
-            bytes_read: Some(Estimate::exact(graph.data_bytes)),
-            advice: AccessHint::Sequential,
-        });
-    }
-    let built = |supply: Option<Supply>| !graph.kept && supply == Some(Supply::Build);
-    for (rep, supply) in [
-        (Rep::InLists, supplies.inn),
-        (Rep::Projection, supplies.projection),
-    ] {
-        let name = represent::builder(rep).phase;
-        if let (true, Some(name)) = (built(supply) && tier == Tier::Compressed, name) {
-            // A build decodes its lists twice: it counts, then it fills.
-            let read = match rep {
-                Rep::Projection => cost.data,
-                _ => graph.data_bytes,
-            };
+    for (rep, built) in &cost.builds {
+        let runs = match rep {
+            Rep::Raw => build_raw,
+            Rep::InLists | Rep::Projection => !graph.kept && tier == Tier::Compressed,
+        };
+        if runs {
             phases.push(Phase {
-                name,
+                name: represent::builder(*rep).phase,
                 kept: false,
-                bytes_read: Some(Estimate::exact(read.saturating_mul(2))),
-                advice,
+                bytes_read: Some(Estimate::exact(built.bytes_read)),
+                advice: if *rep == Rep::Raw {
+                    AccessHint::Sequential
+                } else {
+                    advice
+                },
             });
         }
     }
@@ -856,10 +848,18 @@ impl Plan {
     }
 
     /// Whether the peak bounds what the run reserves: not for a call whose entry has a
-    /// spillable holder, which grows with the graph's structure.
+    /// spillable holder, which grows with the graph's structure, nor for an entry exempt
+    /// from the memory check.
     #[must_use]
     pub fn bounded(&self) -> bool {
         self.cost.bounded()
+    }
+
+    /// The holder without a bound, when the plan is not [`bounded`](Self::bounded): its
+    /// name and the purposes its reservations are made under (none for an exempt entry).
+    #[must_use]
+    pub fn unbounded(&self) -> Option<(&'static str, &'static [&'static str])> {
+        self.cost.spills
     }
 
     /// Whether the run reads a directed graph's in-lists, or the projection made with
