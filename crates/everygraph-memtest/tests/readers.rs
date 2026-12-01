@@ -17,12 +17,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use everygraph_core::{Budget, Memory, Pages, SegVec};
+use everygraph_core::{Budget, Memory, MemorySource, Pages, SegVec};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Node, Plan, Raw, Settings, Source, View, all};
 use everygraph_memtest::counting::{self, Counting};
 use everygraph_memtest::ledger::Ledger;
-use everygraph_memtest::ops::Unmapped;
 use everygraph_memtest::probe::alone;
 
 #[global_allocator]
@@ -136,7 +136,7 @@ fn readers_hold_no_more_heap_than_they_reserve() {
         let encoded = encode(&offsets, &targets).unwrap();
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
         let compressed = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-        let data = Unmapped(&encoded.data);
+        let data = Faulty::new(MemorySource::new(&encoded.data[..]), faults::Plan::NONE);
         let streamed = Compressed::streamed(&index, &data, 0).unwrap();
         let csr = Raw::new(&offsets, &targets).unwrap();
         let (csr_view, compressed_view) = (view(&csr), view(&compressed));

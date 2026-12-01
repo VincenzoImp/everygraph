@@ -5,23 +5,15 @@
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSource, MemorySource, ReadError};
+use everygraph_core::{Budget, ByteSource, MemorySource};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_io::faults::{self, Faulty};
 
 use super::*;
 
-/// Bytes in memory that a stream must read as it reads a file: no `as_slice`, so the
-/// stream reads them in windows.
-struct Unmapped(MemorySource<Vec<u8>>);
-
-impl ByteSource for Unmapped {
-    fn len(&self) -> u64 {
-        self.0.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.0.read_at(offset, buf)
-    }
+/// Bytes in memory that a stream reads as it reads a file: `Faulty` lends no slice.
+fn unmapped(bytes: &[u8]) -> Faulty<MemorySource<&[u8]>> {
+    Faulty::new(MemorySource::new(bytes), faults::Plan::NONE)
 }
 
 #[test]
@@ -163,7 +155,7 @@ fn drivers_over_every_source_in_memory() {
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let data = MemorySource::new(encoded.data.clone());
-    let unmapped = Unmapped(MemorySource::new(encoded.data.clone()));
+    let unmapped = unmapped(&encoded.data);
     let csr = drive(&Raw::new(&offsets, &targets).unwrap(), &offsets).unwrap();
     let heap = Adjacency::new(&index, &encoded.data).unwrap();
     assert_eq!(drive(&Compressed::new(heap), &offsets).unwrap(), csr);
@@ -326,7 +318,7 @@ fn a_corrupt_list_is_refused_and_the_reader_stays_usable() {
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let data = Unmapped(MemorySource::new(encoded.data.clone()));
+    let data = unmapped(&encoded.data);
     let streamed = Compressed::streamed(&index, &data, 0).unwrap();
     check_corrupt(&heap, bad);
     check_corrupt(&streamed, bad);

@@ -10,11 +10,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::{Budget, Memory};
+use everygraph_core::{Budget, Memory, MemorySource};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Plan, Settings, Source};
 use everygraph_memtest::counting::{self, Counting};
-use everygraph_memtest::ops::Unmapped;
 use everygraph_memtest::probe::alone;
 
 #[global_allocator]
@@ -107,7 +107,7 @@ fn kernels_on_a_stream_hold_no_more_heap_than_they_reserve() {
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let data = Unmapped(&encoded.data);
+    let data = Faulty::new(MemorySource::new(&encoded.data[..]), faults::Plan::NONE);
     let streamed = Compressed::streamed(&index, &data, 0).unwrap();
     let limit = encoded.data.len() as u64 / 2;
     let budget = Arc::new(Budget::new(limit));

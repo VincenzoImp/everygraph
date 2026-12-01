@@ -21,5 +21,9 @@ everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }
 
+[dev-dependencies]
+# Bytes in memory read as a file is read (`faults::Faulty` lends no slice).
+everygraph-io = { path = "../everygraph-io", features = ["faults"] }
+
 [lints]
 workspace = true

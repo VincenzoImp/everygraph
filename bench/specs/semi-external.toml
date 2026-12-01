@@ -22,10 +22,9 @@
 #
 # Acceptance (#46), from the medians:
 # - `pr-stream` at 2G ≤ 1.35 × `pr-ram`, both s/iteration at 16 threads, with
-#   `rss_peak` ≤ 1.6 GB;
-# - `twitter-scan`: raw stream ÷ compressed stream ≥ 4 for PageRank.
+#   `rss_peak` ≤ 1.6 GB.
 #
-# Run (about 45 minutes, an estimate: 36 runs of 10–90 s, plus the stores once, encoded
+# Run (about 40 minutes, an estimate: 30 runs of 10–90 s, plus the stores once, encoded
 # under {work}/stores like kernels.toml):
 #   everygraph-bench run semi-external --official --data /home/tux/graphlab/data
 

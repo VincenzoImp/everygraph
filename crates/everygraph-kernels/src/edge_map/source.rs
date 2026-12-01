@@ -282,7 +282,8 @@ impl<T: Copy> Array<'_, T> {
 /// each part one allocation of at most `MAX_ALLOCATION_BYTES` (DESIGN D2).
 #[derive(Debug)]
 pub struct Raw<'a> {
-    /// `n + 1` entry offsets.
+    /// `n + 1` entry offsets, never decreasing, from 0 to the number of entries: checked
+    /// by every constructor.
     offsets: Array<'a, u64>,
     /// The first node of each part, and the part's targets: the lists of its nodes up to
     /// the first node of the next part. Checked when made: every target is below `n`.
@@ -345,6 +346,7 @@ impl Raw<'static> {
         let n = index.nodes();
         let offsets = owned_offsets(memory, n, |v| index.entry_offset(NodeId::new(v)).get())?;
         let at = offsets.as_slice().ok_or(Error::Invalid("one segment"))?;
+        check_offsets(at, index.entries())?;
         let mut parts = Vec::new();
         for nodes in cut(at, part_entries)? {
             let (base, mut targets) = owned_part(memory, at, &nodes)?;
@@ -454,28 +456,84 @@ impl Raw<'_> {
     /// If `v` is not a node.
     #[inline]
     pub(super) fn get(&self, v: u32) -> (u64, &[u32]) {
-        self.get_in(self.part_of(v), v)
+        assert!(v < self.n, "node {v} outside the graph");
+        self.part(self.part_of(v)).list(v)
     }
 
-    /// The part that holds the list of `v`.
+    /// The index of the part that holds the list of node `v`.
     #[inline]
     fn part_of(&self, v: u32) -> usize {
-        self.parts.partition_point(|(first, _)| *first <= v) - 1
+        if self.parts.len() == 1 {
+            0
+        } else {
+            self.parts
+                .partition_point(|(first, _)| *first <= v)
+                .saturating_sub(1)
+        }
     }
 
-    /// The first entry and the list of `v`, from the part `part`, which holds it.
+    /// Part `i` of the targets.
+    #[inline]
+    fn part(&self, i: usize) -> Part<'_> {
+        let at = self.offsets.get();
+        let (first, targets) = &self.parts[i];
+        Part {
+            at,
+            nodes: *first..self.parts.get(i + 1).map_or(self.n, |(next, _)| *next),
+            base: at[ix((*first).into())],
+            targets: targets.get(),
+        }
+    }
+}
+
+/// One part of a [`Raw`]: the lists of `nodes`, which are `targets`, the entries from
+/// `base` on.
+struct Part<'s> {
+    /// The offsets of the whole graph.
+    at: &'s [u64],
+    nodes: Range<u32>,
+    base: u64,
+    targets: &'s [u32],
+}
+
+impl<'s> Part<'s> {
+    /// The first entry and the list of `v`.
     ///
     /// # Panics
     ///
-    /// If `v` is not a node.
+    /// If `v` is not a node of the part.
     #[inline]
-    fn get_in(&self, part: usize, v: u32) -> (u64, &[u32]) {
-        assert!(v < self.n, "node {v} outside the graph");
-        let at = self.offsets.get();
-        let (first, targets) = &self.parts[part];
-        let base = at[ix((*first).into())];
-        let (a, b) = (at[ix(v.into())], at[ix(v.into()) + 1]);
-        (a, &targets.get()[ix(a - base)..ix(b - base)])
+    fn list(&self, v: u32) -> (u64, &'s [u32]) {
+        assert!(self.nodes.contains(&v), "node {v} outside the graph");
+        // SAFETY: `v` is a node of the part, checked above.
+        unsafe { self.list_unchecked(v) }
+    }
+
+    /// As [`list`](Self::list), without the check.
+    ///
+    /// # Safety
+    ///
+    /// `v` is a node of the part.
+    #[inline]
+    unsafe fn list_unchecked(&self, v: u32) -> (u64, &'s [u32]) {
+        let v = ix(v.into());
+        // The offsets have `n + 1` elements and never decrease (`check_offsets` in every
+        // constructor), and the part's targets are the entries
+        // `at[nodes.start]..at[nodes.end]` (`Raw::new`, `owned_part`), with
+        // `nodes.end <= n`. An owned array is one segment, checked when made, so
+        // `Array::get` gives it whole. So, with `nodes.start <= v < nodes.end` (the
+        // caller's promise), `v + 1 <= n` and
+        // `base <= at[v] <= at[v + 1] <= base + targets.len()`.
+        // SAFETY: `v < n`, as above.
+        let a = *unsafe { self.at.get_unchecked(v) };
+        // SAFETY: `v + 1 <= n`, as above.
+        let b = *unsafe { self.at.get_unchecked(v + 1) };
+        // SAFETY: `base <= a <= b <= base + targets.len()`, as above.
+        let list = unsafe {
+            self.targets
+                .get_unchecked(ix(a - self.base)..ix(b - self.base))
+        };
+        (a, list)
     }
 }
 
@@ -545,7 +603,7 @@ fn cut(offsets: &[u64], part_entries: u64) -> Result<Vec<Range<u32>>, Error> {
 // borrowed arrays are shared borrows (over a memory map, with the invariant of
 // `everygraph-io` that no writer changes a mapped file), and owned ones are private and
 // never lent mutably. `scan` and `lists` call back only with nodes they were given;
-// `get_in` panics for a node above `n`.
+// `Part::list` panics for a node outside its part, and so above `n`.
 unsafe impl Source for Raw<'_> {
     type Reader = ();
 
@@ -580,17 +638,19 @@ unsafe impl Source for Raw<'_> {
         if nodes.is_empty() {
             return Ok(());
         }
-        let mut part = self.part_of(nodes.start);
-        for v in nodes.filter(|&v| filter(v)) {
-            while self
-                .parts
-                .get(part + 1)
-                .is_some_and(|(first, _)| *first <= v)
-            {
-                part += 1;
+        // The lists of each part are read without a check per node: the nodes of a run
+        // are checked once to lie in its part.
+        let (mut i, mut v) = (self.part_of(nodes.start), nodes.start);
+        while v < nodes.end {
+            let part = self.part(i);
+            let end = nodes.end.min(part.nodes.end);
+            assert!(part.nodes.start <= v, "node {v} outside the graph");
+            for u in (v..end).filter(|&u| filter(u)) {
+                // SAFETY: `part.nodes.start <= v <= u < end <= part.nodes.end`.
+                let (first, list) = unsafe { part.list_unchecked(u) };
+                f(u, first, list);
             }
-            let (first, list) = self.get_in(part, v);
-            f(v, first, list);
+            (i, v) = (i + 1, end);
         }
         Ok(())
     }
@@ -601,8 +661,15 @@ unsafe impl Source for Raw<'_> {
         nodes: &[u32],
         mut f: impl FnMut(u32, u64, &[u32]),
     ) -> Result<(), Error> {
+        let Some(&start) = nodes.first() else {
+            return Ok(());
+        };
+        let mut part = self.part(self.part_of(start));
         for &v in nodes {
-            let (first, list) = self.get(v);
+            if !part.nodes.contains(&v) {
+                part = self.part(self.part_of(v));
+            }
+            let (first, list) = part.list(v);
             f(v, first, list);
         }
         Ok(())

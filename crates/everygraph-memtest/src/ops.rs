@@ -8,9 +8,7 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{
-    BlockCache, ByteSource, CacheSettings, Memory, MemoryError, MemorySource, ReadError,
-};
+use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError};
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
@@ -103,21 +101,6 @@ impl Input {
     #[must_use]
     pub fn heap_bytes(&self) -> u64 {
         ((self.costs.len() + self.lines.len()) * 8) as u64
-    }
-}
-
-/// Bytes in memory read as a file is read: they are not lent as one slice, so a
-/// compressed stream over them reads windows (`Compressed::streamed`).
-#[derive(Debug)]
-pub struct Unmapped<'a>(pub &'a [u8]);
-
-impl ByteSource for Unmapped<'_> {
-    fn len(&self) -> u64 {
-        self.0.len() as u64
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        MemorySource::new(self.0).read_at(offset, buf)
     }
 }
 

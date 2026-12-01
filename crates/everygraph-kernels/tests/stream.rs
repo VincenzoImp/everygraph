@@ -12,16 +12,58 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::edge_map::{Compressed, FRONTIER_GRAIN, Node, Plan, Settings, Source};
 
-use support::Counted;
+/// A data part in memory that counts the bytes read from it. It is read as a file is:
+/// a stream reads it in windows, unless it is made [`in_memory`](Self::in_memory).
+struct Counted {
+    bytes: MemorySource<Vec<u8>>,
+    read: AtomicU64,
+    in_memory: bool,
+}
 
-mod support;
+impl Counted {
+    fn new(data: &[u8]) -> Self {
+        Self {
+            bytes: MemorySource::new(data.to_vec()),
+            read: AtomicU64::new(0),
+            in_memory: false,
+        }
+    }
+
+    /// As [`new`](Self::new), and it lends its bytes as one slice.
+    fn in_memory(data: &[u8]) -> Self {
+        Self {
+            in_memory: true,
+            ..Self::new(data)
+        }
+    }
+
+    /// Bytes read since the last call.
+    fn take(&self) -> u64 {
+        self.read.swap(0, Relaxed)
+    }
+}
+
+impl ByteSource for Counted {
+    fn len(&self) -> u64 {
+        self.bytes.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.read.fetch_add(buf.len() as u64, Relaxed);
+        self.bytes.read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.in_memory.then(|| self.bytes.as_slice()).flatten()
+    }
+}
 
 fn splitmix(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -192,7 +234,9 @@ fn a_stream_of_bytes_in_memory_reads_nothing() {
     let data = Counted::in_memory(&encoded.data);
     let stream = Compressed::streamed(&index, &data, 0).unwrap();
     let expected = components(&heap, Settings::default());
-    assert_eq!(components(&stream, stream.settings()), expected);
+    // The settings of a streamed plan.
+    let settings = Compressed::settings_for(index.entries(), index.data_bytes(), 0);
+    assert_eq!(components(&stream, settings), expected);
     assert_eq!(data.take(), 0);
 }
 

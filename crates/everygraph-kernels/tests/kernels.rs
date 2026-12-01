@@ -23,18 +23,15 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
-use everygraph_core::{Budget, Memory, par};
+use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{
     self, Eigenvector, Graph, PageRank, Real, eigenvector, strength, top,
 };
 use everygraph_kernels::sssp::{self, Sssp, sssp};
 use everygraph_kernels::traversal::{BATCH, Bfs, UNREACHED, bfs, multi_bfs};
-
-use support::Counted;
-
-mod support;
 
 fn splitmix(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -266,7 +263,10 @@ fn results_do_not_depend_on_threads_chunks_sources_or_budget() {
         let heap: Vec<Compressed<'_>> = (0..2)
             .map(|k| Compressed::new(Adjacency::new(&index[k], &encoded[k].data).unwrap()))
             .collect();
-        let data: Vec<Counted> = encoded.iter().map(|e| Counted::new(&e.data)).collect();
+        let data: Vec<Faulty<MemorySource>> = encoded
+            .iter()
+            .map(|e| Faulty::new(MemorySource::new(e.data.clone()), faults::Plan::NONE))
+            .collect();
         let streamed: Vec<Compressed<'_>> = (0..2)
             .map(|k| Compressed::streamed(&index[k], &data[k], 0).unwrap())
             .collect();

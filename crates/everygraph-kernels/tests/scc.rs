@@ -21,16 +21,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
 use everygraph_core::rng::{Purpose, below, draw};
-use everygraph_core::{Budget, Memory, par};
+use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, Work};
 use everygraph_kernels::scc::scc;
 use everygraph_oracle::projection::Adjacency as Analytic;
 use everygraph_oracle::reference;
 use proptest::prelude::*;
-use support::Counted;
-
-mod support;
 
 /// A directed graph as its arcs; repeats and loops allowed.
 #[derive(Clone, Debug)]
@@ -149,7 +147,8 @@ fn everywhere(g: &Digraph) -> Vec<u32> {
         AdjacencyIndex::parse(&eo.index).unwrap(),
         AdjacencyIndex::parse(&ei.index).unwrap(),
     );
-    let (bo, bi) = (Counted::new(&eo.data), Counted::new(&ei.data));
+    let unmapped = |d: &[u8]| Faulty::new(MemorySource::new(d.to_vec()), faults::Plan::NONE);
+    let (bo, bi) = (unmapped(&eo.data), unmapped(&ei.data));
     let want = labels(
         &Raw::new(&oo, &ot).unwrap(),
         &Raw::new(&io, &it).unwrap(),
