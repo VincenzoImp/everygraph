@@ -19,6 +19,7 @@ step() {
 }
 step fmt cargo fmt --all --check
 step clippy cargo clippy --workspace --all-targets -- -D warnings
+step clippy-windows cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --exclude everygraph-bench -- -D warnings
 step clippy-core-nodefault cargo clippy -p everygraph-core --no-default-features --all-targets -- -D warnings
 step clippy-core-i686 cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --all-targets -- -D warnings
 step clippy-core-i686-nodefault cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --all-targets -- -D warnings

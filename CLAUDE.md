@@ -193,8 +193,11 @@ that were underspecified. The coordinator itself runs on the session's model.
   matrix): they open the pull request and the coordinator checks the results.
 - **Cache Rust builds.** A new worktree must not start from a cold build: use a compiler
   cache shared by all worktrees (`sccache` as `RUSTC_WRAPPER`), and keep the CI caches
-  working (CONTRIBUTING.md, "CI"). Locally an agent runs the checks of the crates it
-  touched; CI runs the whole matrix. The pull-request CI stays under 15 minutes.
+  working (CONTRIBUTING.md, "CI"). Before every push, an agent runs `tools/ci_local.sh`
+  (the same checks as CI, about 7 minutes here with the cache) and pushes only when it
+  passes: a red CI that the local script would have caught is a defect of the pull
+  request. The coordinator does the same after it merges `main` into a branch. The
+  pull-request CI stays under 15 minutes.
 - **The brief** gives the issue file path, the acceptance criteria, the model and effort,
   the memory limit (§ 7) and the rules of this file that apply.
 - Every agent works in its own git worktree, also when it only reads or writes
