@@ -3,7 +3,7 @@
 //! k-core and SSSP on a graph of hubs, against the oracle's references: the paths that
 //! only lists of more than 1,024 entries reach. The frontier driver cuts such a list
 //! into parts that run in parallel (`Plan::push_with`), and k-core sends a node of more
-//! than 16,384 entries to the next subround rather than to a local queue. On `Csr` and
+//! than 16,384 entries to the next subround rather than to a local queue. On `Raw` and
 //! on the compressed source, at 1, 3 and 8 threads.
 
 #![forbid(unsafe_code)]
@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::{Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Csr, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::projection::Adjacency as Analytic;
@@ -95,7 +95,7 @@ fn run<S: Source + Sync>(
     let memory = Memory::unlimited();
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
         Plan::with(source, &memory, Settings::default(), |plan| {
-            let (core, _) = kcore(&plan, &memory).unwrap();
+            let core = kcore(&plan, &memory).unwrap();
             let core = core.iter().map(|c| u64::from(c.load(Relaxed))).collect();
             let d = sssp(&plan, costs, from, &Sssp::default(), &memory).unwrap();
             let dist = (0..plan.nodes()).map(|v| d.get(v)).collect();
@@ -132,7 +132,7 @@ fn kcore_and_sssp_on_hubs_match_the_references() {
     );
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     for threads in [1, 3, 8] {
         for (name, got) in [

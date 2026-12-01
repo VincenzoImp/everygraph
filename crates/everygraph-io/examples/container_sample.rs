@@ -9,10 +9,12 @@
 //!   (the check script uses it on files it has patched), or `{"error": "…"}`.
 //!
 //! The listing is JSON on standard output: generation, version, whether the reader
-//! fell back to an older commit, the graph identity, and every section.
+//! fell back to an older commit, the graph identity and the column digests the graph's
+//! record gives, and every section.
 //!
-//! The sample has two commits: a small graph (a provenance record, the two sections of
-//! a compressed adjacency, a property column with its layout and statistics, an empty
+//! The sample has two commits: a small graph (the two sections of a compressed
+//! adjacency, a property column with its layout and statistics, a provenance record
+//! that holds their digests, an empty
 //! section, one of a kind no specification defines, and sections of 0 to 70,000 bytes,
 //! so that BLAKE3's tree has one and several chunks), then a result appended with its own record and one section removed — so
 //! it also holds a replaced table of contents and bytes no commit refers to.
@@ -31,9 +33,11 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
+use everygraph_core::Memory;
 use everygraph_format::adjacency;
 use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
 use everygraph_format::container::{Container, Input, Kind, Provenance, ResultKey, Writer};
+use everygraph_format::identity;
 use everygraph_io::{FileSink, FileSource, persist};
 use support::bytes;
 
@@ -50,7 +54,7 @@ fn record(operation: &str) -> Provenance {
             algorithm: "blake3".into(),
             digest: vec![0xAB; 32],
         }],
-        parameters: [("directed", "false"), ("seed", "42")]
+        parameters: [("directed", "true"), ("seed", "42")]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect(),
@@ -76,26 +80,31 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
     let partial = path.with_extension("eg.partial");
     let mut w = Writer::create(FileSink::create(&partial)?)?;
-    w.add_provenance("provenance/ingest", &record("ingest"))?;
-    let ingest = Some("provenance/ingest");
     w.add_section(
         "adjacency.out.index",
         Kind::ADJACENCY_INDEX,
         &encoded.index,
-        ingest,
+        None,
     )?;
     w.add_section(
         "adjacency.out.data",
         Kind::ADJACENCY_DATA,
         &encoded.data,
-        ingest,
+        None,
     )?;
-    w.add_section("ids.header", Kind::ID_DICTIONARY, &bytes(1, 64), ingest)?;
-    // A property column: kind 7 enters the graph identity, its layout (kind 8) and
-    // statistics (kind 9) do not.
+    w.add_section("ids.header", Kind::ID_DICTIONARY, &bytes(1, 64), None)?;
+    // A property column, with its layout and statistics: its digest is in the record.
     let degrees: Vec<u64> = (0..n).map(|v| u64::from(v % 3 + 2)).collect();
     let spec = ColumnSpec::new("degree", ColumnType::UInt64, u64::from(n));
-    write_column(&mut w, "nodes", &spec, &degrees[..], ingest)?;
+    write_column(&mut w, "nodes", &spec, &degrees[..], None)?;
+    let graph: Vec<String> = w.entries().map(|e| e.name.to_string()).collect();
+    let mut ingest = record("ingest");
+    let digests = identity::compute(w.sink(), w.entries(), true, &Memory::unlimited())?;
+    ingest.parameters.extend(digests.parameters());
+    w.add_provenance("provenance/ingest", &ingest)?;
+    for name in &graph {
+        w.set_provenance(name, Some("provenance/ingest"))?;
+    }
     w.add_section("empty", private, &[], None)?;
     w.add_section("x.chunk-boundary", private, &bytes(2, 1024), None)?;
     w.add_section("x.many-chunks", private, &bytes(3, 70_000), None)?;
@@ -106,7 +115,7 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     w.commit()?;
-    let key = ResultKey::new(w.graph_identity(), "pagerank", 1, true)?.with("damping", "0.85")?;
+    let key = ResultKey::new(w.graph_identity()?, "pagerank", 1, true)?.with("damping", "0.85")?;
     let ranks: Vec<f64> = (0..n).map(|v| f64::from(v + 1) / 500_500.0).collect();
     let about = Provenance {
         operation: String::new(),
@@ -131,13 +140,23 @@ fn list(path: &Path) -> String {
         // Debug quoting is valid JSON for the ASCII messages of the reader.
         Err(e) => return format!("{{\"error\": {e:?}}}\n"),
     };
+    let identity = match file.graph_identity() {
+        Ok(id) => format!("\"{id}\""),
+        Err(_) => "null".to_owned(),
+    };
+    let mut digests = Vec::new();
+    for e in file.entries() {
+        if let Ok(Some(d)) = file.column_digest(&e.name) {
+            digests.push(format!("\"{}\": \"{d}\"", e.name));
+        }
+    }
     let mut out = format!(
-        "{{\"generation\": {}, \"version\": [{}, {}], \"recovered\": {}, \"identity\": \"{}\", \"sections\": [",
+        "{{\"generation\": {}, \"version\": [{}, {}], \"recovered\": {}, \"identity\": {identity}, \"columns\": {{{}}}, \"sections\": [",
         file.generation(),
         file.version().0,
         file.version().1,
         file.recovered_from().is_some(),
-        file.graph_identity(),
+        digests.join(", "),
     );
     for (i, e) in file.entries().iter().enumerate() {
         let hash: String = e.hash.iter().map(|b| format!("{b:02x}")).collect();

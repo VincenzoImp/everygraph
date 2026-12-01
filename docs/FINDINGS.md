@@ -37,6 +37,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § M1-12 | The lab viewer without a discrete GPU (#26) | shared; exploratory |
 | § M1-14 | Seeded relabelling at ingest (#146) | shared; sizes and Q load-independent |
 | § M1-15 | mmap hints and a budgeted block cache (#172) | shared; bytes load-independent |
+| § M1-17 | Chunked hub records before the `.eg` freeze (#174): no-go | shared; counts load-independent, times interleaved A/B |
 | § Official product runs against their targets | The streamed regime (#46) and parity with GAP, missed | idle |
 | § Review 2026-12 | Which numbers above the review refuted, corrected or narrowed, and its own experiments | exploratory; one official file cited |
 
@@ -1881,3 +1882,136 @@ Generality: almost every ratio above, old and new, comes from four symmetric soc
 graphs and this host. The validation matrix (REPORT § 8) is where they are checked on
 other graph families, sizes, budgets and machines.
 
+---
+
+## M1-17 — chunked hub records before the `.eg` freeze (#174; 2026-12-01, shared machine)
+
+**Counts are load-independent; times are interleaved A/B ratios** (load average 4–74).
+Write-up, commands and tables: `lab/m1-17-chunked-hub-records/README.md`; raw rows in its
+`results/`. Decision: `docs/spec/eg-adjacency.md` § 4. Product kernels at `main` b84efff3
+on the compressed adjacency, 16 threads unless said, `MemoryMax=16G`.
+
+**The decode surplus on `main`, by cause** (prefix decode merged). Compressed BFS decodes
+1.47× (orkut), 1.86× (twitter-sym) and 1.87× (Friendster) the entries it examines, from
+the node of largest degree (1.74–2.04× from another node); #266 measured 8.47×, 16.25×
+and 20.60× before prefix decode. Components: 1.76×, 1.69× and 1.67×.
+
+- Whole-block decode: none left (decoded = handed on every run of eight graphs).
+- List tails: all of the rest. They are the overshoot of prefix decode's pieces (16
+  entries, then 4× the last). On the Kronecker graphs BFS decodes 3.5–4.9× what it
+  examines: in the main bottom-up step on rmat-20-a570 a list is examined for 1.3
+  entries on average and decoded for 6.8. Road graphs: 1.00×.
+- Long lists decoded by one task: 1.00–1.08× of span in BFS and components on every
+  graph but the small rmat-20-a570 (1.24×), in a span model in entries (an estimate).
+  k-core on twitter-sym and sk-2005 is the exception in the model (2.75× and 1.38×): its
+  exact counts decode each sampled hub in one task. The timed A/B below does not confirm it: decode is a small part of k-core's
+  time.
+
+**Timed A/B** (`ch ab`: product kernels over three arms of one source, interleaved, 5
+rounds at 16 threads and 3 at 1 thread; chunks of 256, 1,024 and 4,096 entries, each
+decodable alone; hub lists above 1,024 or 4,096 entries held raw; result hashes equal
+across arms). Time of the arm over base in the same round, median:
+
+| Case | chunks of 1,024 | raw lists above 1,024 |
+|---|---|---|
+| BFS, 3-hop, k-core, `PageRank`, forward lists of triangle counting; twitter-sym, sk-2005, Friendster; 16 threads | 0.81–1.09, no range wholly below 1 but one (sk-2005 BFS from the hub, 0.97) | 0.80–1.08; wholly below 1 on sk-2005 only: BFS from the hub 0.92, k-core 0.84 |
+| the same at 1 thread (BFS, 3-hop, forward lists) | 0.91–1.12 | 0.87–1.14 |
+| one hub's whole list, the 64 largest, 16 threads (twitter-sym, sk-2005) | 0.42, 0.54 | 0.29, 0.28 |
+| common neighbours of 32 hubs and 256 nodes, 16 threads (twitter-sym, sk-2005) | 0.003, 0.001 | 0.005, 0.001 |
+
+- Chunks of 256 are slower on twitter-sym: `PageRank` 1.41×, forward lists 1.35×.
+- Times are from a loaded machine (load average up to 74): single-thread rounds of one
+  cell range from 0.33 to 1.32. Both lab arms also skip the product's per-list target
+  check, which favours them; this alone gives BFS 0.87–0.98× at one thread, so the
+  sk-2005 BFS-from-hub cell (0.97) is not a gain of chunks. The no-gain result holds
+  despite the bias.
+- Restart offsets cost 0.011 bits per entry at 1,024 entries per chunk on twitter-sym
+  and sk-2005 (0.055–0.069 at 256), against 16.09 and 11.09 bits per entry for the store.
+
+**Decision: no-go for version 1** (`docs/spec/eg-adjacency.md` § 4): chunks gained only
+on queries that read one hub. Hub lists held raw beside the store need no format change
+and gain more on a hub's whole list (0.29× against 0.42×) and about as much on common
+neighbours (0.0047× against 0.0035× on twitter-sym, ranges overlapping), at a memory
+cost: raw lists above 1,024 entries hold 4.0 GB on twitter-sym and 5.5 GB on sk-2005,
+against 1.6 and 1.7 GB of compressed hub records. An intersection against a hub that is
+not held raw (out of core, or a small budget) is the case left; a later block codec value
+can add a chunk directory, and one such block makes the adjacency unreadable to
+version-1 readers.
+
+**Not done.** No out-of-core or browser-tier run, so the case left is not measured. No
+official run. Friendster ran close to its 16 GB limit (noisy) and without chunks of
+256. SSSP, Leiden, and k-core and `PageRank` at one thread were not run. The chunked arm
+is a lab construction (each hub's chunks a small adjacency of its own, decoded by nested
+parallel tasks); a driver that hands each chunk to its own task was not built.
+
+
+---
+
+## F3-02 — the schedule of deterministic Leiden (#454; 2026-12-01, shared machine)
+
+**Every time and time ratio here is exploratory** (load 6–63; other agents ran builds).
+Modularity, hashes, sweep counts and bytes read do not depend on load. Production Leiden
+through `leiden_bench` (in-process Leiden time), raw CSR source unless stated, 16
+threads, greedy refinement, γ = 1, one run per seed, the arms of a seed run in one round
+in rotated order, each under `systemd-run --user --scope -p MemoryMax=8G -p
+MemorySwapMax=0` (twitter-sym 32G; Friendster 8G and 16G). "Before" is `main` at
+7c785f19; "after" is the schedule of ADR 0015's amendment. Rows:
+`bench/results/leiden-schedule/exploratory/20261201-*.jsonl`.
+
+**Before against after against the fast mode** (7 seeds; twitter-sym 3; median [min,
+max] of modularity; "against the spread" places the median of after in before's range):
+
+| Graph | Iter. | Before: Q | After: Q | After against before's spread | Time, after ÷ before | Levels at the sweep cap, before → after | Fast mode: Q | After ÷ fast mode, time |
+|---|---|---|---|---|---|---|---|---|
+| web-google | 1 | 0.97755 [0.97745, 0.97761] | 0.97757 [0.97746, 0.97760] | in | 0.96 [0.88, 1.05] | 5 → 0 | 0.97748 [0.97742, 0.97751] | 1.42 |
+| web-google | 3 | 0.97811 [0.97810, 0.97812] | 0.97812 [0.97809, 0.97812] | in | 1.00 [0.96, 1.15] | 5 → 0 | – | – |
+| roadnet-ca | 1 | 0.99193 [0.99189, 0.99200] | 0.99213 [0.99209, 0.99215] | above | 1.02 [0.87, 1.12] | 10 → 9 | 0.99231 [0.99229, 0.99232] | 3.01 |
+| roadnet-ca | 3 | 0.99315 [0.99311, 0.99318] | 0.99316 [0.99312, 0.99318] | in | 0.95 [0.75, 1.07] | 15 → 10 | – | – |
+| lj | 1 | 0.75344 [0.74838, 0.75621] | 0.75250 [0.74644, 0.75630] | in | 0.90 [0.85, 1.01] | 6 → 0 | 0.75305 [0.74743, 0.75841] | 1.39 |
+| lj | 3 | 0.76916 [0.76507, 0.77092] | 0.77015 [0.76573, 0.77103] | in | 0.99 [0.89, 1.05] | 8 → 1 | – | – |
+| orkut | 1 | 0.67023 [0.66432, 0.68339] | 0.67359 [0.66424, 0.67962] | in | 0.99 [0.93, 1.36] | 3 → 0 | 0.67819 [0.67641, 0.68188] | 1.19 |
+| orkut | 3 | 0.69135 [0.68852, 0.69739] | 0.68790 [0.68270, 0.69390] | **below** | 0.96 [0.51, 1.28] | 3 → 0 | – | – |
+| twitter-sym | 1 | 0.46645 [0.46520, 0.47653] | 0.47704 [0.47675, 0.47829] | above | 1.04 [1.01, 1.50] | 2 → 0 | 0.47593 [0.47176, 0.48081] | 1.15 |
+| europe-osm | 1 | 0.99838 [0.99837, 0.99839] | 0.99838 [0.99837, 0.99839] | in | 1.17 [0.97, 1.58] | 7 → 9 | 0.99887 [0.99887, 0.99887] | 2.96 |
+| europe-osm | 3 | 0.99892 [0.99891, 0.99892] | 0.99893 [0.99892, 0.99893] | above | 0.96 [0.88, 2.80] | 17 → 18 | – | – |
+| graph500-22 | 1 | 0.07038 [0.06981, 0.07054] | 0.06961 [0.06922, 0.06993] | **below** | 1.01 [0.74, 1.14] | 0 → 0 | 0.06999 [0.06926, 0.07026] | 1.07 |
+| graph500-22 | 3 | 0.07515 [0.07473, 0.07531] | 0.07497 [0.07446, 0.07505] | in | 0.89 [0.79, 1.06] | 0 → 0 | – | – |
+
+- **Same bits everywhere:** one hash per graph at 1, 4 and 16 threads (seed 1, seven
+  graphs); on web-google, roadNet-CA, lj and orkut also over the streamed, memory-mapped,
+  compressed and block-cached sources and under a budget near the peak (four threads
+  through the cache too). Friendster's level 0 gives one hash at 8 GiB through the cache
+  and at 16 GiB through a memory map.
+- **Orkut, three iterations,** is below before's range by its median over seeds 1–7
+  (0.68790 against 0.68852–0.69739). Over seeds 1–14 it is inside (median 0.68727 in
+  0.68156–0.69739), with a mean 0.0022 lower (0.68710 against 0.68927).
+- **graph500-22** (Kronecker, Q about 0.07) loses about 1% at one iteration, on every
+  seed. Swap prevention costs it, not the blocks: with blocks of one node and E1's
+  cancellation rule, Q is 0.06737–0.06793 over 5 seeds, the same as with blocks.
+- **The block size is not a constant** (E forced at every level, E1's cancellation rule,
+  7 seeds, one iteration):
+
+  | Graph | E from counts | E = 2^10 | E = 2^12 | E = 2^14 | level-0 sweeps at 2^10, 2^12, 2^14 |
+  |---|---|---|---|---|---|
+  | web-google | 0.97757 [0.97752, 0.97761] | 0.97755 [0.97753, 0.97760] | 0.97756 [0.97755, 0.97760] | 0.97756 [0.97738, 0.97760] | 4, 4, 4 |
+  | roadnet-ca | 0.99213 [0.99209, 0.99220] | 0.99212 [0.99205, 0.99216] | 0.99213 [0.99207, 0.99219] | 0.99209 [0.99204, 0.99217] | 7, 9, 12 |
+  | lj | 0.75109 [0.74607, 0.75637] | 0.75291 [0.74661, 0.75679] | 0.75134 [0.74693, 0.75572] | 0.75108 [0.74591, 0.75640] | 5, 6, 6 |
+  | orkut | 0.67073 [0.65764, 0.68058] | 0.67089 [0.66347, 0.67974] | 0.67385 [0.00294, 0.67973] | 0.67074 [0.65765, 0.68057] | 6, 6, 6 |
+  | europe-osm | 0.99838 [0.99837, 0.99839] | 0.99839 [0.99838, 0.99840] | 0.99839 [0.99837, 0.99840] | 0.99838 [0.99838, 0.99839] | 4, 4, 4 |
+  | graph500-22 | 0.06801 [0.06744, 0.06835] | 0.06783 [0.06707, 0.06830] | 0.06776 [0.06743, 0.06815] | 0.06801 [0.06744, 0.06822] | 3, 3, 3 |
+
+  Forced to 2^12, orkut seed 1 collapsed to Q 0.0029 (3 communities): a coarse level of
+  38 nodes was one block, so every node decided at once. Hence E from counts (ADR 0015,
+  "Amendment").
+- **Swap prevention, two forms** (5 seeds, one iteration, the rule's blocks): cancelling
+  the moves to the larger label gives graph500-22 0.06787 [0.06744, 0.06835] and orkut
+  0.66473 [0.65764, 0.67762]; keeping the direction of larger total gain gives 0.06961
+  [0.06922, 0.06981] and 0.67124 [0.66424, 0.67962]; none gives 0.07028 and 0.67086 but
+  roadNet-CA 0.72220 and 5–7 levels at the sweep cap. On roadNet-CA, lj and web-google
+  the two forms are within 0.0003.
+- **Friendster out of core** (level 0 only, `--source cached`, 2.5 GiB of 4 KiB frames,
+  direct reads, K = 64, `MemoryMax=8G`; the store's data part 10.3 GB): before 330.7 GB
+  (both runs), after 288.0 and 287.5 GB. Local moving alone (refinement off): before
+  106.5 GB, after 63.2 GB; less the 20.3 GB that whole scans read, that is 2.09 and
+  1.04 stores per sweep (4 sweeps). Refinement still reads 224–225 GB, about 21.8 stores. Times: after ÷
+  before 0.81 and 0.77, local moving alone 0.81.

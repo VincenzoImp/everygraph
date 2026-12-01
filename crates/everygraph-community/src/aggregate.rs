@@ -21,7 +21,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use everygraph_core::{Memory, par};
-use everygraph_kernels::edge_map::{Csr, Error, Node, Plan, Row, Source, Split, Worker};
+use everygraph_kernels::edge_map::{Error, Node, Plan, Raw, Row, Source, Split, Worker};
 
 use crate::column::{Column, GRAIN, offsets};
 use crate::level::{Strengths, Weights};
@@ -161,8 +161,8 @@ impl Quotient {
     }
 
     /// The graph as a source of the edge-map framework; the arrays are checked again.
-    pub(crate) fn csr(&self) -> Result<Csr<'_>, Error> {
-        Csr::new(&self.offsets, &self.targets)
+    pub(crate) fn csr(&self) -> Result<Raw<'_>, Error> {
+        Raw::new(&self.offsets, &self.targets)
     }
 }
 
@@ -239,8 +239,10 @@ fn combine<'t, 'g, S: Source>(
 }
 
 /// Writes the row of each community at its smallest node `v`, into `rows` at
-/// `offsets[v]`, and its sum into `strength`. Returns the number of communities whose
-/// row gives no weight to another community.
+/// `offsets[v]`, its sum into `strength` and its entries of positive weight into
+/// `positive`. Returns the number of communities whose row gives no weight to another
+/// community.
+#[expect(clippy::too_many_arguments, reason = "the outputs of one scan")]
 fn write<S: Source>(
     plan: &Plan<'_, '_, S>,
     w: Weights<'_>,
@@ -249,6 +251,7 @@ fn write<S: Source>(
     tables: &Tables,
     rows: Rows<'_>,
     strength: &[AtomicU64],
+    positive: &[AtomicU32],
 ) -> Result<u32, Error> {
     let first = |v: Node<'_>| members.of(d.map[v.index()])[0] == v.get();
     let alone = plan.scan_with(
@@ -259,12 +262,14 @@ fn write<S: Source>(
             let c = d.map[row.node.index()];
             if let Some(table) = combine(plan, &row, worker, w, d, members, tables) {
                 let (t, x) = rows.row(i);
-                let mut s = 0;
+                let (mut s, mut p) = (0, 0);
                 for ((t, x), (key, sum)) in t.iter_mut().zip(x).zip(table.entries()) {
                     (*t, *x) = (key, sum);
                     s += sum;
+                    p += u32::from(sum > 0);
                 }
                 strength[c as usize].store(s, Relaxed);
+                positive[c as usize].store(p, Relaxed);
                 *alone += u32::from(table.entries().all(|(key, sum)| key == c || sum == 0));
             }
         },
@@ -286,6 +291,7 @@ pub(crate) fn quotient<S: Source>(
     let n = plan.nodes() as usize;
     let count = d.count as usize;
     let strength = Column::new(memory, "strengths", count, |_| AtomicU64::new(0))?;
+    let positive = Column::new(memory, "positive entries", count, |_| AtomicU32::new(0))?;
     let first_member = |c: usize| members.ids[ix(members.starts[c])] as usize;
     let first = |v: Node<'_>| first_member(d.map[v.index()] as usize) == v.index();
     let mut degree = Column::new(memory, "quotient degrees", n, |_| 0_u32)?;
@@ -309,7 +315,7 @@ pub(crate) fn quotient<S: Source>(
         targets: &mut targets[..],
         weights: &mut weights[..],
     };
-    let alone = write(plan, w, d, members, tables, rows, &strength)?;
+    let alone = write(plan, w, d, members, tables, rows, &strength, &positive)?;
     let offsets = Column::new(memory, "quotient offsets", count + 1, |c| {
         rows_at[if c < count { first_member(c) } else { n }]
     })?;
@@ -327,6 +333,7 @@ pub(crate) fn quotient<S: Source>(
             alone,
             mass: None,
             skew: None,
+            entries: Some(positive.map(AtomicU32::into_inner)),
         },
     ))
 }

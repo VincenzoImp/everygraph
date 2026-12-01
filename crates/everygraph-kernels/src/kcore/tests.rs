@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::edge_map::{Csr, Settings};
+use crate::edge_map::{Raw, Settings};
 use everygraph_core::rng::below;
 
 /// Core numbers by removing a node of least degree, one at a time.
@@ -127,7 +127,7 @@ fn run(
     sampler: Option<Sampler>,
     restart: bool,
 ) -> Option<Vec<u32>> {
-    let csr = Csr::new(offsets, targets).unwrap();
+    let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
     par::with_threads(NonZeroUsize::new(3).unwrap(), || {
         Plan::with(
@@ -143,7 +143,7 @@ fn run(
                 } else {
                     peel(&plan, &memory, sampler).unwrap()
                 };
-                core.map(|(c, _)| c.into_iter().map(AtomicU32::into_inner).collect())
+                core.map(|c| c.iter().map(|a| a.load(Relaxed)).collect())
             },
         )
     })

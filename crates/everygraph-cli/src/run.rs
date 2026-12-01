@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{ByteSource, Memory, MemoryError, par};
-use everygraph_format::container::{GraphIdentity, Provenance, Writer};
+use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::Key;
 use everygraph_io::{FileSink, MmapSource};
@@ -257,7 +257,11 @@ fn execute(mut op: Operation<'_>, on: &On, node: Option<&str>) -> Result<u8, Fai
     }
     let directed = graph.directed();
     // The graph this run computes on: a file replaced meanwhile holds another one.
-    let identity = graph.container().graph_identity();
+    let identity = match graph.container().graph_identity() {
+        Ok(identity) => Some(identity),
+        Err(ContainerError::NoIdentity) => None,
+        Err(e) => return Err(failure::corrupt(&on.graph, &e)),
+    };
     let fail = |e| kernel_failure(e, &op, &on.graph, budget, machine.total());
     let lines = Lines::new(Style::stderr().progress(common.plain()));
     let name = op.name();
@@ -388,10 +392,11 @@ fn compute(
 fn store(
     path: &Path,
     op: &Operation<'_>,
-    identity: GraphIdentity,
+    identity: Option<GraphIdentity>,
     about: &Provenance,
     output: &Output,
 ) -> Result<(), String> {
+    let identity = identity.ok_or_else(|| ContainerError::NoIdentity.to_string())?;
     let mut wait = FIRST_WAIT;
     let mut attempt = 1;
     let sink = loop {
@@ -405,7 +410,7 @@ fn store(
         }
     };
     let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
-    if writer.graph_identity() != identity {
+    if writer.graph_identity().ok() != Some(identity) {
         return Err(format!(
             "{} was replaced by another graph while the result was computed.",
             path.display()

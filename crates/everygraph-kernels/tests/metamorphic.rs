@@ -16,12 +16,12 @@
 #![allow(clippy::disallowed_methods, clippy::cast_possible_truncation)]
 
 use std::num::NonZeroUsize;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::components::{WccOptions, number, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
-use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+use everygraph_kernels::edge_map::{Plan, Raw, Settings};
 use everygraph_kernels::kcore::{kcore, shells};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::strategies::arb_undirected_graph;
@@ -116,23 +116,23 @@ struct Results {
 }
 
 fn results(g: &Lists, threads: usize) -> Results {
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();
     let settings = Settings {
         chunk_entries: 16,
         ..Settings::default()
     };
-    let plain = |a: Vec<AtomicU32>| a.into_iter().map(AtomicU32::into_inner).collect();
+    let plain = |a: NodeArray<AtomicU32>| a.iter().map(|a| a.load(Relaxed)).collect();
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
         Plan::with(&csr, &memory, settings, |plan| {
-            let (labels, _l) = wcc(&plan, &memory, WccOptions::default()).unwrap();
+            let labels = wcc(&plan, &memory, WccOptions::default()).unwrap();
             let one_pass = WccOptions {
                 sample: false,
                 ..WccOptions::default()
             };
-            let (single, _s) = wcc(&plan, &memory, one_pass).unwrap();
+            let single = wcc(&plan, &memory, one_pass).unwrap();
             let numbered = number(&labels, &memory).unwrap();
-            let (core, _c) = kcore(&plan, &memory).unwrap();
+            let core = kcore(&plan, &memory).unwrap();
             let shells = shells(&core, &memory).unwrap();
             let degree = degrees(&plan, &memory, Loop::Twice).unwrap();
             Results {

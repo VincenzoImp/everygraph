@@ -34,11 +34,11 @@
 //!
 //! ```
 //! use everygraph_core::{ExactSum, Memory};
-//! use everygraph_kernels::edge_map::{Csr, Plan, Settings, all};
+//! use everygraph_kernels::edge_map::{Plan, Raw, Settings, all};
 //!
 //! // Node 0 lists 1 and 2; node 1 lists 0; node 2 lists 0.
 //! let (offsets, targets) = ([0, 2, 3, 4], [1, 2, 0, 0]);
-//! let csr = Csr::new(&offsets, &targets).unwrap();
+//! let csr = Raw::new(&offsets, &targets).unwrap();
 //! let weight = [1.0_f64, 10.0, 100.0];
 //!
 //! let mut heaviest = [0_u32; 3];
@@ -56,9 +56,8 @@
 //! assert_eq!((heaviest, total.value()), ([2, 0, 0], 112.0));
 //! ```
 //!
-//! The same closure runs over a [`Compressed`](edge_map::Compressed), a
-//! [`Stream`](edge_map::Stream) or a [`CompressedStream`](edge_map::CompressedStream)
-//! source with the same result. The crate builds for
+//! The same closure runs over a [`Compressed`](edge_map::Compressed) source, in memory
+//! or streamed, or a [`View`](edge_map::View), with the same result. The crate builds for
 //! wasm32: it reads through `ByteSource`, splits work through `everygraph_core::par`, and
 //! is under the portability lists of the core and the allocation rule (`clippy.toml`).
 
@@ -70,10 +69,6 @@
     clippy::disallowed_types,
     clippy::disallowed_macros
 )]
-
-use std::sync::atomic::AtomicU32;
-
-use everygraph_core::Reservation;
 
 pub mod components;
 pub mod degrees;
@@ -87,7 +82,3 @@ pub mod scc;
 pub mod sssp;
 pub mod traversal;
 mod weights;
-
-/// Per-node values in atomics, as a kernel computed them, and the reservation that
-/// holds them.
-pub type Atomics = (Vec<AtomicU32>, Reservation);

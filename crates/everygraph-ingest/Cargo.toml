@@ -42,6 +42,8 @@ everygraph-oracle = { path = "../everygraph-oracle" }
 # of the error-path sweep (tests/faults.rs).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
+# The hash of the graph identity, which the tests compute again from the oracle's lists.
+blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 
 # The dictionary benchmark evicts its scratch files from the page cache for cold look-ups.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

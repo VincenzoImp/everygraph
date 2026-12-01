@@ -30,5 +30,6 @@ labels: type:feature, area:ingest, P1, risk:high, size:L
 - [ ] Scratch written per edge and its ratio to the output, on Friendster and on the 10^11-edge build, recorded; a ratio above about 2 has its cause and an issue.
 - [ ] The file is byte-identical for every thread count and budget (test on graphs of the matrix).
 - [ ] A like-for-like comparison of build time, peak and bytes written against webgraph-rs's build of the same graph into its own compressed form (same input, same threads) is recorded.
+- [ ] The graph identity (`docs/spec/eg-container.md` § 6) is hashed while each bucket's records are in memory, not by reading `adjacency.out.data` back at commit; or the re-read is measured and kept. The re-read is an estimated 1.2–1.5 bytes per entry, so about 10^2 GB at 10^10–10^11 entries (estimate from the review of #432, PR #516). On com-livejournal the whole pass added 6% to `everygraph ingest` (exploratory, the same review). A group may span buckets and its entry offsets are known only once the buckets before it are finished, so this needs a running hasher carried across buckets in node order.
 
 **Depends on** {{#f2-06-ingest-product}}, {{#m2-13-preflight-resume}}, {{#f1-03-node-array}}, {{#m8-08-release}}

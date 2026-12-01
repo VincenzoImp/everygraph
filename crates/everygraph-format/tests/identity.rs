@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The logical digests of a graph (`docs/spec/eg-container.md` § 6, "Graph identity"
+//! and "Column digests"). An oracle computes them again from the text of the spec, on
+//! the lists and the values alone, and they must equal what `identity::compute` reads
+//! from encoded sections; and they must not move when only the encoding does.
+//!
+//! Not run under Miri: safe code, and hashing makes it take minutes there.
+
+#![forbid(unsafe_code)]
+#![cfg(not(miri))]
+
+mod support;
+
+use everygraph_core::{Memory, MemorySource};
+use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
+use everygraph_format::columns::{
+    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
+};
+use everygraph_format::container::{
+    ColumnDigest, Container, GraphIdentity, Kind, Provenance, Writer, compact,
+};
+use everygraph_format::identity::{Digests, GROUP, compute, seal};
+use everygraph_oracle::rng::SplitMix64;
+use proptest::prelude::*;
+
+type Mem = MemorySource<Vec<u8>>;
+
+/// A graph as lists of (neighbour, events), each list strictly increasing.
+type Lists = Vec<Vec<(u32, u64)>>;
+
+/// Spec § 6, "Graph identity", from its text (the oracle's).
+fn oracle(directed: bool, lists: &Lists) -> [u8; 32] {
+    everygraph_oracle::identity::graph_identity(directed, lists, |b| *blake3::hash(b).as_bytes())
+}
+
+/// Adds adjacency `name` holding `lists`, with a `.events` section when some pair has
+/// more than one event.
+fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &Lists) {
+    let memory = Memory::unlimited();
+    let mut index = IndexBuilder::new(&memory, u32::try_from(lists.len()).unwrap()).unwrap();
+    let mut data = Vec::new();
+    for (v, list) in lists.iter().enumerate() {
+        let before = data.len();
+        let targets = list.iter().map(|&(t, _)| t);
+        let degree = append_record(u32::try_from(v).unwrap(), targets, &mut data).unwrap();
+        index.push(degree, (data.len() - before) as u64).unwrap();
+    }
+    let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
+    let repeated = ms.iter().any(|&m| m > 1);
+    let (index, _held) = index.finish(repeated).unwrap();
+    w.add_section(
+        &format!("{name}.index"),
+        Kind::ADJACENCY_INDEX,
+        &index,
+        None,
+    )
+    .unwrap();
+    w.add_section(&format!("{name}.data"), Kind::ADJACENCY_DATA, &data, None)
+        .unwrap();
+    if repeated {
+        let events = encode_events(ms.len() as u64, ms.iter().sum(), ms).unwrap();
+        w.add_section(
+            &format!("{name}.events"),
+            Kind::ADJACENCY_EVENTS,
+            &events,
+            None,
+        )
+        .unwrap();
+    }
+}
+
+/// The lists of the transpose of `lists`.
+fn transpose(lists: &Lists) -> Lists {
+    let mut out = vec![Vec::new(); lists.len()];
+    for (v, list) in lists.iter().enumerate() {
+        for &(t, m) in list {
+            out[t as usize].push((u32::try_from(v).unwrap(), m));
+        }
+    }
+    out
+}
+
+fn digests(w: &Writer<Mem>, directed: bool) -> Digests {
+    compute(w.sink(), w.entries(), directed, &Memory::unlimited()).unwrap()
+}
+
+/// A file holding `lists` as its out-adjacency, and nothing else.
+fn graph(lists: &Lists) -> Writer<Mem> {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    add_adjacency(&mut w, "adjacency.out", lists);
+    w
+}
+
+fn identity(lists: &Lists, directed: bool) -> GraphIdentity {
+    digests(&graph(lists), directed).graph
+}
+
+/// `n` nodes, each with about `degree` random neighbours, each pair with 1 to
+/// `events` events.
+fn random(seed: u64, n: u32, degree: u32, events: u64) -> Lists {
+    let mut rng = SplitMix64::new(seed);
+    (0..n)
+        .map(|_| {
+            let mut list: Vec<u32> = (0..rng.next_u64() % u64::from(2 * degree + 1))
+                .map(|_| u32::try_from(rng.next_u64() % u64::from(n)).unwrap())
+                .collect();
+            list.sort_unstable();
+            list.dedup();
+            list.into_iter()
+                .map(|t| (t, 1 + rng.next_u64() % events))
+                .collect()
+        })
+        .collect()
+}
+
+/// Graph families with the cases the groups must handle: no node, isolated nodes past
+/// several multiples of the group, a hub whose list spans several runs of entries, a
+/// multigraph, and a plain sparse graph.
+fn families() -> Vec<(&'static str, Lists)> {
+    let star = |n: u32| -> Lists {
+        let mut lists = vec![(1..n).map(|t| (t, 1)).collect::<Vec<_>>()];
+        lists.extend((1..n).map(|_| vec![(0, 1)]));
+        lists
+    };
+    vec![
+        ("no node", Vec::new()),
+        ("isolated", vec![Vec::new(); 3 * GROUP as usize + 5]),
+        ("star", star(3 * GROUP + 7)),
+        ("multigraph", random(1, 3000, 4, 5)),
+        ("sparse", random(2, 2 * GROUP + 100, 3, 1)),
+    ]
+}
+
+#[test]
+fn the_identity_is_the_spec_digest_of_the_lists() {
+    for (family, lists) in families() {
+        for directed in [false, true] {
+            assert_eq!(
+                identity(&lists, directed).as_bytes(),
+                &oracle(directed, &lists),
+                "{family}"
+            );
+        }
+    }
+    assert_eq!(identity(&Vec::new(), false), GraphIdentity::of_no_graph());
+}
+
+proptest! {
+    #![proptest_config(support::config())]
+
+    #[test]
+    fn small_graphs_match_the_oracle(
+        n in 0_u32..60,
+        degree in 0_u32..6,
+        events in 1_u64..4,
+        seed in any::<u64>(),
+    ) {
+        let lists = random(seed, n, degree, events);
+        prop_assert_eq!(*identity(&lists, true).as_bytes(), oracle(true, &lists));
+    }
+}
+
+#[test]
+fn the_identity_changes_with_the_graph_and_with_nothing_else() {
+    let lists = random(3, 2000, 4, 3);
+    let id = identity(&lists, true);
+
+    // What the identity leaves out: the in-adjacency, the dictionary, columns,
+    // results, and the encoding of the file (a compaction rewrites every offset).
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_section("x.private", Kind::PRIVATE, b"first", None)
+        .unwrap();
+    add_adjacency(&mut w, "adjacency.out", &lists);
+    add_adjacency(&mut w, "adjacency.in", &transpose(&lists));
+    w.add_section(
+        "ids.keys",
+        Kind::ID_DICTIONARY,
+        &support::bytes(1, 99),
+        None,
+    )
+    .unwrap();
+    let spec = ColumnSpec::new("age", ColumnType::UInt32, 2000);
+    write_column(&mut w, "nodes", &spec, &vec![7_u32; 2000][..], None).unwrap();
+    assert_eq!(digests(&w, true).graph, id);
+    w.commit().unwrap();
+    w.remove("x.private").unwrap();
+    w.commit().unwrap();
+    let file = Container::open(w.into_sink()).unwrap();
+    let copy = Container::open(compact(&file, Mem::default()).unwrap()).unwrap();
+    assert_ne!(copy.entries()[0].offset, file.entries()[0].offset);
+    let again = compute(copy.source(), copy.entries(), true, &Memory::unlimited()).unwrap();
+    assert_eq!(again.graph, id);
+
+    // What it holds: directedness, a neighbour, an event, one more node.
+    let mut changes = vec![(identity(&lists, false), "undirected")];
+    let mut other = lists.clone();
+    let v = other.iter().position(|l| !l.is_empty()).unwrap();
+    let (t, m) = other[v].pop().unwrap();
+    changes.push((identity(&other, true), "a pair less"));
+    other[v].push((t, m + 1));
+    changes.push((identity(&other, true), "an event more"));
+    let mut other = lists.clone();
+    other.push(Vec::new());
+    changes.push((identity(&other, true), "an isolated node more"));
+    for (changed, what) in changes {
+        assert_ne!(changed, id, "{what}");
+    }
+}
+
+/// The digest of `values` written as column `x` of `ty` in batches of `batch_rows`;
+/// with null rows `nulls` (a validity bitmap) when some, in one batch.
+fn column(
+    ty: ColumnType,
+    values: Values<'_>,
+    rows: u64,
+    batch_rows: u64,
+    nulls: &[u8],
+) -> ColumnDigest {
+    let mut w = graph(&Vec::new());
+    let spec = ColumnSpec {
+        nullable: !nulls.is_empty(),
+        batch_rows,
+        ..ColumnSpec::new("x", ty, rows)
+    };
+    if nulls.is_empty() {
+        write_column(&mut w, "nodes", &spec, values, None).unwrap();
+    } else {
+        let mut c = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+        let validity = Bits {
+            bytes: nulls,
+            offset: 0,
+            len: rows,
+        };
+        c.write_batch(&[values], &[validity]).unwrap();
+        c.finish().unwrap();
+    }
+    digests(&w, false).columns["nodes/arrow/x"].0
+}
+
+#[test]
+fn a_column_digest_is_of_its_values_not_of_their_encoding() {
+    let values: Vec<i64> = (0..1000).map(|i| i * i - 300).collect();
+    let rows = values.len() as u64;
+    let whole = column(ColumnType::Int64, Values::I64(&values), rows, 1024, &[]);
+    // Batches of another size: another Arrow file, the same values.
+    for batch_rows in [8, 64, 256] {
+        let d = column(
+            ColumnType::Int64,
+            Values::I64(&values),
+            rows,
+            batch_rows,
+            &[],
+        );
+        assert_eq!(d, whole, "{batch_rows}");
+    }
+
+    // A value changed, a type changed, a row null: another digest.
+    let mut changed = values.clone();
+    changed[999] += 1;
+    let mut seen = vec![whole];
+    let unsigned: Vec<u64> = values.iter().map(|&v| v.cast_unsigned()).collect();
+    let mut nulls = vec![0xFF_u8; 125];
+    nulls[0] = 0xFE;
+    let mut zero_first = values.clone();
+    zero_first[0] = 0;
+    for d in [
+        column(ColumnType::Int64, Values::I64(&changed), rows, 1024, &[]),
+        column(ColumnType::UInt64, Values::U64(&unsigned), rows, 1024, &[]),
+        column(ColumnType::Int64, Values::I64(&zero_first), rows, 1024, &[]),
+        column(ColumnType::Int64, Values::I64(&values), rows, 1024, &nulls),
+    ] {
+        assert!(!seen.contains(&d));
+        seen.push(d);
+    }
+
+    // Text: the same strings by row, from dictionaries in another order and with
+    // wider codes, is the same column.
+    let text = |strings: &[&str], width: CodeWidth, codes: Values<'_>| {
+        let (offsets, bytes) = Dictionary::parts(strings);
+        let mut w = graph(&Vec::new());
+        let spec = ColumnSpec {
+            dictionary: Some(Dictionary {
+                offsets: &offsets,
+                bytes: &bytes,
+            }),
+            ..ColumnSpec::new("kind", ColumnType::Dictionary(width), 4)
+        };
+        write_column(&mut w, "edges", &spec, codes, None).unwrap();
+        digests(&w, false).columns["edges/arrow/kind"].0
+    };
+    let swap_mint = text(&["swap", "mint"], CodeWidth::U8, Values::U8(&[1, 0, 0, 1]));
+    assert_eq!(
+        text(
+            &["mint", "swap", "burn"],
+            CodeWidth::U16,
+            Values::U16(&[0, 1, 1, 0])
+        ),
+        swap_mint
+    );
+    assert_ne!(
+        text(&["swap", "mint"], CodeWidth::U8, Values::U8(&[1, 0, 1, 1])),
+        swap_mint
+    );
+    // The spec's digest, computed here from the values: int64 with nulls at rows 0 and
+    // 700, written in batches of 256; booleans, one bit per row.
+    let mut nulls = vec![0xFF_u8; 125];
+    nulls[0] &= !1;
+    nulls[700 / 8] &= !(1 << (700 % 8));
+    let batched = {
+        let mut w = graph(&Vec::new());
+        let spec = ColumnSpec {
+            nullable: true,
+            batch_rows: 256,
+            ..ColumnSpec::new("x", ColumnType::Int64, rows)
+        };
+        let mut c = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+        for start in (0..1000).step_by(256) {
+            let end = (start + 256).min(1000);
+            let validity = Bits {
+                bytes: &nulls,
+                offset: start as u64,
+                len: (end - start) as u64,
+            };
+            c.write_batch(&[Values::I64(&values[start..end])], &[validity])
+                .unwrap();
+        }
+        c.finish().unwrap();
+        digests(&w, false).columns["nodes/arrow/x"].0
+    };
+    let with_nulls: Vec<u8> = (0..1000)
+        .flat_map(|i| if i == 0 || i == 700 { 0 } else { values[i] }.to_le_bytes())
+        .collect();
+    assert_eq!(
+        *batched.as_bytes(),
+        column_oracle((1, 64, 1), 1000, &with_nulls, &[0, 700])
+    );
+    assert_eq!(
+        column(ColumnType::Int64, Values::I64(&values), rows, 1024, &nulls),
+        batched
+    );
+
+    // Booleans, one bit per row: the same with another batch size, not when one flips.
+    let flags: Vec<bool> = (0..100).map(|i| i % 3 == 0).collect();
+    let mut flipped = flags.clone();
+    flipped[50] ^= true;
+    let b = |v: &[bool], batch| column(ColumnType::Bool, Values::Bool(v), 100, batch, &[]);
+    assert_eq!(b(&flags, 8), b(&flags, 128));
+    assert_ne!(b(&flags, 128), b(&flipped, 128));
+    let bytes: Vec<u8> = flags.iter().map(|&f| u8::from(f)).collect();
+    assert_eq!(
+        *b(&flags, 8).as_bytes(),
+        column_oracle((3, 0, 0), 100, &bytes, &[])
+    );
+    // Booleans with a null row in a later batch: a null row is a 0.
+    let mut w = graph(&Vec::new());
+    let spec = ColumnSpec {
+        nullable: true,
+        batch_rows: 8,
+        ..ColumnSpec::new("x", ColumnType::Bool, 100)
+    };
+    let mut c = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+    let mut valid = vec![0xFF_u8; 13];
+    valid[50 / 8] &= !(1 << (50 % 8));
+    for start in (0..100).step_by(8) {
+        let end = (start + 8).min(100);
+        let validity = Bits {
+            bytes: &valid,
+            offset: start as u64,
+            len: (end - start) as u64,
+        };
+        c.write_batch(&[Values::Bool(&flags[start..end])], &[validity])
+            .unwrap();
+    }
+    c.finish().unwrap();
+    let mut bytes = bytes;
+    bytes[50] = 0;
+    assert_eq!(
+        *digests(&w, false).columns["nodes/arrow/x"].0.as_bytes(),
+        column_oracle((3, 0, 0), 100, &bytes, &[50])
+    );
+}
+
+/// Spec § 6, "Column digests", from its text: the type's layout code and parameters,
+/// the rows, the hash of the values' bytes and the hash of the null rows.
+fn column_oracle(
+    (code, p1, p2): (u8, u32, u32),
+    rows: u64,
+    values: &[u8],
+    nulls: &[u64],
+) -> [u8; 32] {
+    let mut top = b"EGCOLUMN".to_vec();
+    top.push(code);
+    top.extend_from_slice(&p1.to_le_bytes());
+    top.extend_from_slice(&p2.to_le_bytes());
+    top.extend_from_slice(&rows.to_le_bytes());
+    top.extend_from_slice(blake3::hash(values).as_bytes());
+    let nulls: Vec<u8> = nulls.iter().flat_map(|r| r.to_le_bytes()).collect();
+    top.extend_from_slice(blake3::hash(&nulls).as_bytes());
+    *blake3::hash(&top).as_bytes()
+}
+
+#[test]
+fn columns_of_the_in_adjacency_and_of_results_have_no_digest() {
+    let lists = random(4, 50, 3, 1);
+    let mut w = graph(&lists);
+    let rows: u64 = lists.iter().map(|l| l.len() as u64).sum();
+    let ones = vec![1.0_f64; usize::try_from(rows).unwrap()];
+    let spec = ColumnSpec::new("w", ColumnType::Float64, rows);
+    for scope in ["adjacency.out.pair", "adjacency.in.pair"] {
+        write_column(&mut w, scope, &spec, &ones[..], None).unwrap();
+    }
+    let found = digests(&w, true);
+    let names: Vec<&String> = found.columns.keys().collect();
+    assert_eq!(names, ["adjacency.out.pair/arrow/w"]);
+}
+
+/// `seal` records what a build records: the identity and the digests in a new record,
+/// which becomes the record of the sections that had none; a section with a record of
+/// its own keeps it.
+#[test]
+fn sealing_records_the_digests_for_the_sections_without_a_record() {
+    let lists = random(5, 40, 3, 2);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_provenance("provenance/other", &Provenance::default())
+        .unwrap();
+    w.add_section("x.private", Kind::PRIVATE, b"x", Some("provenance/other"))
+        .unwrap();
+    add_adjacency(&mut w, "adjacency.out", &lists);
+    let spec = ColumnSpec::new("age", ColumnType::UInt32, 40);
+    write_column(&mut w, "nodes", &spec, &vec![3_u32; 40][..], None).unwrap();
+    seal(
+        &mut w,
+        "provenance/ingest",
+        Provenance::default(),
+        true,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    let record = |name: &str| {
+        w.get(name)
+            .unwrap()
+            .provenance
+            .as_deref()
+            .map(str::to_owned)
+    };
+    assert_eq!(record("x.private").as_deref(), Some("provenance/other"));
+    for name in [
+        "adjacency.out.index",
+        "adjacency.out.data",
+        "nodes/arrow/age",
+        "nodes/layout/age",
+    ] {
+        assert_eq!(record(name).as_deref(), Some("provenance/ingest"), "{name}");
+    }
+    assert_eq!(record("provenance/other"), None);
+    assert_eq!(
+        w.graph_identity().unwrap().as_bytes(),
+        &oracle(true, &lists)
+    );
+    let age = w.column_digest("nodes/arrow/age").unwrap();
+    assert_eq!(age, Some(digests(&w, true).columns["nodes/arrow/age"].0));
+}

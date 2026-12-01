@@ -4,8 +4,8 @@
 //!
 //! - Every graph of the oracle's CI corpus (undirected projection, kept loops in the
 //!   lists): the deterministic result is identical at 1, 3 and 8 threads, with chunks of
-//!   64 and 65,536 entries, over raw arrays, the compressed format in the heap and
-//!   memory-mapped, and raw targets streamed from a file. Each result is checked: its
+//!   64 and 65,536 entries, over raw arrays, and the compressed format in the heap,
+//!   memory-mapped and streamed from a file. Each result is checked: its
 //!   modularity against the oracle's independent formula, every community connected,
 //!   communities numbered by their smallest node, and on every level the modularity of
 //!   the partition equal, bit for bit, to that of its quotient graph under singletons
@@ -42,7 +42,7 @@ use everygraph_community::{
 use everygraph_core::{BlockCache, Budget, CacheSettings, CacheStats, Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource, PoolSettings, ReadPool};
-use everygraph_kernels::edge_map::{Compressed, CompressedStream, Csr, Error, Settings, Stream};
+use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
@@ -121,15 +121,12 @@ struct Stored {
     map: MmapSource,
     /// The data part, read by positional reads.
     file: FileSource,
-    stream: FileSource,
-    files: [PathBuf; 2],
+    path: PathBuf,
 }
 
 impl Drop for Stored {
     fn drop(&mut self) {
-        for f in &self.files {
-            let _ = std::fs::remove_file(f);
-        }
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -138,22 +135,16 @@ fn store(lists: &Lists) -> Stored {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leiden");
     std::fs::create_dir_all(&dir).unwrap();
     let k = NEXT.fetch_add(1, Ordering::Relaxed);
-    let files = [
-        dir.join(format!("{}-{k}.data", std::process::id())),
-        dir.join(format!("{}-{k}.targets", std::process::id())),
-    ];
+    let path = dir.join(format!("{}-{k}.data", std::process::id()));
     let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-    std::fs::write(&files[0], &encoded.data).unwrap();
-    let bytes: Vec<u8> = lists.targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-    std::fs::write(&files[1], bytes).unwrap();
+    std::fs::write(&path, &encoded.data).unwrap();
     Stored {
         lists: lists.clone(),
         index: AdjacencyIndex::parse(&encoded.index).unwrap(),
         data: encoded.data,
-        map: MmapSource::open(&files[0]).unwrap(),
-        file: FileSource::open(&files[0]).unwrap(),
-        stream: FileSource::open(&files[1]).unwrap(),
-        files,
+        map: MmapSource::open(&path).unwrap(),
+        file: FileSource::open(&path).unwrap(),
+        path,
     }
 }
 
@@ -201,7 +192,7 @@ fn here(s: &Stored, kind: Kind, chunk: u64, o: &Options) -> Communities {
     let st = settings(chunk);
     let c = match kind {
         Kind::Raw => {
-            let csr = Csr::new(&s.lists.offsets, &s.lists.targets).unwrap();
+            let csr = Raw::new(&s.lists.offsets, &s.lists.targets).unwrap();
             leiden(&csr, &memory, st, o)
         }
         Kind::Heap => {
@@ -215,7 +206,7 @@ fn here(s: &Stored, kind: Kind, chunk: u64, o: &Options) -> Communities {
             o,
         ),
         Kind::Streamed => {
-            let stream = Stream::new(&s.lists.offsets, &s.stream).unwrap();
+            let stream = Compressed::streamed(&s.index, &s.file, 0).unwrap();
             leiden(&stream, &memory, st, o)
         }
         Kind::Cached => {
@@ -245,7 +236,7 @@ fn cached(
     ReadPool::run(&s.file, memory, pool, |ahead| {
         let bytes = (s.data.len() as u64 / share).max(1);
         let cache = BlockCache::with_read_ahead(ahead, memory, CacheSettings::new(bytes, 16))?;
-        let lists = CompressedStream::new(&s.index, &cache, 0)?;
+        let lists = Compressed::streamed(&s.index, &cache, 0)?;
         let c = leiden(&lists, memory, st, o)?;
         Ok((c, cache.stats()))
     })?
@@ -300,7 +291,7 @@ fn check(name: &str, lists: &Lists, p: Option<&Projection>, c: &Communities, o: 
     if o.refinement != Refinement::Louvain {
         assert_eq!(disconnected(lists, m), 0, "{name}: disconnected");
     }
-    let csr = Csr::new(&lists.offsets, &lists.targets).unwrap();
+    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     let memory = Memory::unlimited();
     let q = modularity(&csr, &memory, Settings::default(), m, gamma).unwrap();
     assert_eq!(
@@ -489,7 +480,7 @@ fn reference_graphs() -> Vec<(&'static str, Pairs)> {
 /// (two thirds of each node's edges leave its block): there the lab's stopping rule
 /// (local moving stops when a sweep gains at most 0.01 on level 0) stops local moving
 /// after too few sweeps (`plan/issues/m4-13-relative-tolerance.md`). The deterministic
-/// modes are pinned with a small margin: default 0.2714, quality 0.2914, against 0.2909.
+/// modes are pinned with a small margin: default 0.2588, quality 0.2792, against 0.2909.
 /// The fast mode is not deterministic (ADR 0014) and on this graph moves with the
 /// schedule: 0.2422-0.2849 in local runs, down to 0.216 on loaded and arm64 CI runners
 /// (PR #299). Its gate there asks only for two thirds of the best: the structure is
@@ -515,7 +506,7 @@ fn modularity_is_within_the_gates_of_networkx_and_igraph() {
             .fold(f64::MIN, f64::max);
         let s = store(&Lists::from_pairs(n, &pairs));
         let gates = if name == "planted-20x100-80-8" {
-            [0.265, 0.285, 0.19].map(|q| Some(1.0 - q / best))
+            [0.255, 0.275, 0.19].map(|q| Some(1.0 - q / best))
         } else {
             [Some(0.03), Some(0.01), Some(0.03)]
         };
@@ -799,7 +790,7 @@ fn edge_cases() {
     ];
     for ((n, pairs), count) in cases {
         let lists = Lists::from_pairs(n, &pairs);
-        let csr = Csr::new(&lists.offsets, &lists.targets).unwrap();
+        let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
         let c = leiden(&csr, &memory, Settings::default(), &Options::default()).unwrap();
         assert_eq!(c.count, count, "{pairs:?}");
         check(&format!("{pairs:?}"), &lists, None, &c, &Options::default());
@@ -810,7 +801,7 @@ fn edge_cases() {
 fn a_budget_too_small_is_refused_not_exceeded() {
     let (n, pairs) = planted(8, 100, 120, 4, 1);
     let lists = Lists::from_pairs(n, &pairs);
-    let csr = Csr::new(&lists.offsets, &lists.targets).unwrap();
+    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     for limit in [1_000, 20_000, 60_000] {
         let memory = Memory::new(Arc::new(Budget::new(limit)));
         let e = leiden(&csr, &memory, Settings::default(), &Options::default()).unwrap_err();
@@ -824,7 +815,7 @@ fn a_budget_too_small_is_refused_not_exceeded() {
 fn results_do_not_depend_on_the_budget() {
     let (n, pairs) = planted(20, 100, 80, 8, 3);
     let lists = Lists::from_pairs(n, &pairs);
-    let csr = Csr::new(&lists.offsets, &lists.targets).unwrap();
+    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     let o = Options::quality();
     let under = |limit: u64| {
         let budget = Arc::new(Budget::new(limit));
@@ -854,7 +845,7 @@ fn results_do_not_depend_on_the_budget() {
 #[test]
 fn bad_options_are_refused() {
     let lists = Lists::from_pairs(3, &[(0, 1), (1, 2)]);
-    let csr = Csr::new(&lists.offsets, &lists.targets).unwrap();
+    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     let memory = Memory::unlimited();
     for o in [
         Options {

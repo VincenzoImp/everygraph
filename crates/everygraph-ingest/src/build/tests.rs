@@ -12,7 +12,9 @@ use everygraph_core::{
     Budget, ByteSink, ByteSource, Memory, MemorySource, NodeId, ReadError, WriteError,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
-use everygraph_format::container::{Container, Provenance, ResultKey, Writer};
+use everygraph_format::container::{
+    Container, GraphIdentity, Provenance, ResultKey, Writer, compact,
+};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -258,6 +260,8 @@ fn compare_with_oracle(g: &Graph, run: &Run<'_>) {
     assert_eq!(stored.keys, graph_order(&g, run.ids), "{}", g.name);
 
     let events = graph.duplicates == Duplicates::Events;
+    let id_of: BTreeMap<&str, u32> = (0..).zip(&stored.keys).map(|(i, k)| (&**k, i)).collect();
+    let mut oracle_lists = Vec::with_capacity(stored.keys.len());
     for (id, key) in stored.keys.iter().enumerate() {
         let v: usize = key.parse().unwrap();
         let mut expected: Vec<(String, u64)> = projection
@@ -285,7 +289,22 @@ fn compare_with_oracle(g: &Graph, run: &Run<'_>) {
         assert!(stored.lists[id].windows(2).all(|w| w[0].0 < w[1].0));
         got.sort_unstable();
         assert_eq!(got, expected, "{}: node {key}", g.name);
+        let mut list: Vec<(u32, u64)> = expected.iter().map(|(k, m)| (id_of[&**k], *m)).collect();
+        list.sort_unstable();
+        oracle_lists.push(list);
     }
+    // The graph identity is the oracle's: spec § 6 over the projection's lists, in the
+    // order of the ids the build gave.
+    let identity =
+        everygraph_oracle::identity::graph_identity(graph.directed, &oracle_lists, |b| {
+            *blake3::hash(b).as_bytes()
+        });
+    assert_eq!(
+        stored.parameters["graph"],
+        GraphIdentity::from_bytes(identity).to_string(),
+        "{}",
+        g.name
+    );
 
     // The report: the oracle's, but for nodes that appear in no row.
     let absent = u64::from(projection.n) - u64::try_from(stored.keys.len()).unwrap();
@@ -987,6 +1006,53 @@ fn section_of(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
     Some(section.as_slice().unwrap().to_vec())
 }
 
+/// The graph identity (`docs/spec/eg-container.md` § 6) is a digest of the graph, not
+/// of its sections: the same graph built in memory and with spills, at one thread and
+/// many, with and without its in-adjacency, and copied to new offsets by `compact`, has
+/// one identity, which `verify --deep` computes again.
+#[test]
+fn one_graph_has_one_identity_however_it_is_stored() {
+    let graph = GraphOptions {
+        directed: true,
+        self_loops: SelfLoops::Keep,
+        duplicates: Duplicates::Events,
+    };
+    let text = mixed_text(5_000, 0);
+    let large = Run::new(graph);
+    let budget = spilling_budget(&large, &text);
+    let runs = [
+        large,
+        Run {
+            in_adjacency: false,
+            ..large
+        },
+        Run {
+            budget,
+            tuning: &SMALL,
+            threads: 1,
+            ..large
+        },
+    ];
+    let mut identities = Vec::new();
+    for run in runs {
+        let (bytes, _) = run.bytes(&text).unwrap();
+        let file = Container::open(MemorySource::new(&bytes[..])).unwrap();
+        let copy = compact(&file, MemorySource::new(Vec::new())).unwrap();
+        for file in [
+            file,
+            Container::open(MemorySource::new(&copy.into_inner()[..])).unwrap(),
+        ] {
+            let deep = verify(file.source(), Depth::Deep, &Memory::unlimited()).unwrap();
+            assert!(deep.problems.is_empty(), "{:?}", deep.problems);
+            identities.push(file.graph_identity().unwrap());
+        }
+    }
+    assert!(
+        identities.windows(2).all(|w| w[0] == w[1]),
+        "{identities:?}"
+    );
+}
+
 /// A directed graph with repeated pairs and loops, with and without the in-adjacency.
 fn with_and_without(duplicates: Duplicates) -> (Vec<u8>, Vec<u8>) {
     let graph = GraphOptions {
@@ -1020,6 +1086,7 @@ fn the_in_adjacency_added_later_is_the_one_the_build_writes() {
             Container::open(MemorySource::new(bytes))
                 .unwrap()
                 .graph_identity()
+                .unwrap()
         };
         // One identity with or without the in-adjacency, and a result stored before it
         // is added is served after.

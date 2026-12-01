@@ -564,6 +564,12 @@ jobs:
         env:
           MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks
         run: cargo "+$NIGHTLY" miri nextest run -p everygraph-ingest --test heap_peak --locked
+      # The core's one `unsafe` block, the parallel fill of a `NodeArray`, on rayon.
+      - name: Miri, the parallel fill of NodeArray (everygraph-core/src/node_array/fill.rs), Tree Borrows
+        if: matrix.part == 'kernels'
+        env:
+          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
+        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-core --test node_array --locked
       # The edge-map framework's node brand and unchecked indexing (#44), on rayon. The
       # kernels built on it reach no `unsafe` code of their own.
       - name: Miri, edge-map framework, Tree Borrows
@@ -586,10 +592,10 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'kernels' }}
         run: python3 tools/check_tsan.py
 
-  # The core under Miri. The core forbids `unsafe`, so a change to it alone adds none:
-  # these runs check the standard library and rayon under the core's tests, and the
-  # 32-bit `usize`. On a push to main, nightly and in a full run; the native i686 tests
-  # (job `i686`) run on pull requests. Tests named `*full_size` are skipped: the numerics
+  # The core under Miri. The core's only `unsafe` is in `node_array/fill.rs`, which the
+  # sanitizers job runs on pull requests; these runs check it, the standard library and
+  # rayon under all of the core's tests, and the 32-bit `usize`. On a push to main,
+  # nightly and in a full run; the native i686 tests (job `i686`) run on pull requests. Tests named `*full_size` are skipped: the numerics
   # golden vectors and the exact sum over chunks of 65,536 take minutes under Miri, and
   # run natively on every target. nextest does not run doc tests, hence the `--doc` runs.
   miri-core:

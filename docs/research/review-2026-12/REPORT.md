@@ -341,7 +341,10 @@ G1 (`r11-architecture/experiments/g1-generality.md`): the sk-2005 web graph (sym
 | G1 Q4 | One-pass components without a giant and on directed web lists? | directed sk-2005: one pass 0.51× of sampled (direct), 0.62× in RAM; symmetric forest without a giant: 0.50–0.57×; symmetric sk-2005 with a giant: 0.94×, a near tie (C17's twitter-sym: sampled 2.1× faster) | one pass by default; sampled only on symmetric lists with a known giant component (f2-11) | M (bytes); S (speed) |
 | G1 Q5 | Does the flat index help on web and road graphs? | sk-2005 (71 entries per node): neighbour p50 1.39× of raw with Elias–Fano, 1.14× flat, +16% memory; europe-osm (2.1 per node): 2.41× and 1.64×, the flat index 4× the store | flat-index tier only for graphs with many entries per node whose index exceeds the cache (ADR 0004, m7-08) | M (memory per node); S (ratios) |
 
-> **Placeholder, still running:** r3 E1 (Leiden: E-entry blocks, options A and B, the phase profile, swap prevention) and r6 E-r6-1 (Icebug against ours). §§ 6.11, 9 and 11 name the decisions they gate.
+| # | Question | Result | Decision | Generality |
+|---|---|---|---|---|
+| r3 E1 | Do block-granular sub-rounds keep deterministic Leiden's quality in RAM? | Option A in both phases breaks refinement on graphs with locality (roadNet-CA Q 0.40 against 0.99). A in local moving only, plus swap prevention, is within or above today's seed spread on all 5 graphs at 1 and 3 iterations, 0.95–1.08× of today's time; swap prevention alone takes roadNet-CA to 0.78×. Same hashes at 1, 4 and 16 threads. Option B was not built | blocks in local moving with swap prevention, per-node draws in refinement (`f3-02-leiden-schedule`, PR #526); refinement out of core is measured in `f3-05-refinement-out-of-core` | S (lj, orkut, roadNet-CA, web-google, twitter-sym; this host) |
+| r6 E-r6-1 | Is our lead over NetworKit true against Icebug 13.6? | PageRank f64, 20 iterations, Icebug ÷ ours: orkut 4.86× (16 t) and 2.66× (1 t); sk-2005 1.97× and 2.90×. k-core: orkut 1.02×, sk-2005 2.43×. Icebug's peak about 2.9× ours (43.6 against 15.4 GiB on sk-2005). Components and Leiden use different algorithms, so no like-for-like ratio | the claim holds for PageRank and k-core on these two graphs; no public number until an official run | S (orkut, sk-2005; this host) |
 
 ---
 

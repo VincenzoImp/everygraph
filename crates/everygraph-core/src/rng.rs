@@ -99,8 +99,9 @@ impl Purpose {
     /// nodes. Counter: `[block, level, iteration, stage]`.
     pub const LEIDEN_ORDER: Self = Self(*b"LORD");
 
-    /// The sub-round of a group of nodes in the local moving of Leiden's deterministic
-    /// mode. Counter: `[group, level, iteration, stage]`.
+    /// The sub-round of a block of nodes (a run that holds about the same number of
+    /// entries) in the local moving of Leiden's deterministic mode. Counter: `[block,
+    /// level, iteration, stage]`.
     pub const LEIDEN_ROUND: Self = Self(*b"LRND");
 
     /// The sub-round of a node in the refinement of Leiden's deterministic mode.

@@ -39,7 +39,7 @@ use everygraph_community::{
 use everygraph_core::{Budget, ExactSum, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_format::container::{Provenance, Writer};
-use everygraph_kernels::edge_map::{Compressed, Csr, Error, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings, Source};
 use serde_json::Value;
 
 mod support;
@@ -106,7 +106,7 @@ fn weights_of(l: &Lists) -> EdgeWeights<'_> {
 }
 
 fn run(l: &Lists, o: &Options) -> Communities {
-    let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+    let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     on(4, || {
         leiden_weighted(
             &csr,
@@ -134,7 +134,7 @@ fn close(a: f64, b: f64, what: &str) {
 /// like, by the relative shortfall; and each run's own values are those of its table.
 /// Returns the shortfall.
 fn shortfall(l: &Lists, o: &Options, reference: f64, what: &str) -> f64 {
-    let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+    let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     let memory = Memory::unlimited();
     let mut sum = 0.0;
     for seed in 0..10 {
@@ -273,7 +273,7 @@ fn objective_values_equal_the_oracle_on_graphs_with_loops() {
     for (name, g) in weighted_graphs() {
         let r = &refs["weighted"][name];
         let l = Lists::new(&g, false);
-        let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+        let csr = Raw::new(&l.offsets, &l.targets).unwrap();
         let block = r["block"].as_u64().unwrap() as u32;
         for (key, m) in fixed(l.nodes(), block) {
             let t = weighted_table(&csr, weights_of(&l), &memory, s, &m).unwrap();
@@ -297,7 +297,7 @@ fn objective_values_equal_the_oracle_on_graphs_with_loops() {
     }
     let r = &refs["directed"];
     let l = Lists::new(&directed_graph(), true);
-    let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+    let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     for (key, m) in fixed(l.nodes(), 60) {
         let t = weighted_table(&csr, weights_of(&l), &memory, s, &m).unwrap();
         let v = &r["values"][key];
@@ -366,7 +366,7 @@ fn scaled_weights_give_the_same_bits() {
     ];
     for (name, g) in &graphs {
         let real = Lists::new(g, false);
-        let csr = Csr::new(&real.offsets, &real.targets).unwrap();
+        let csr = Raw::new(&real.offsets, &real.targets).unwrap();
         let ones = vec![1.0; real.out.len()];
         let times: Vec<f64> = real.out.iter().map(|w| w * 1024.0).collect();
         let integers: Vec<f64> = real.out.iter().map(|w| (w * 4.0).round()).collect();
@@ -477,7 +477,7 @@ fn weighted_results_do_not_depend_on_threads_chunks_sources_or_budgets() {
         ),
     ];
     for (name, l, o) in &cases {
-        let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+        let csr = Raw::new(&l.offsets, &l.targets).unwrap();
         let encoded = encode(&l.offsets, &l.targets).unwrap();
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
         let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
@@ -555,7 +555,7 @@ fn budgeted<S: Source + Sync>(
 fn bad_weights_and_options_are_refused() {
     let g = weighted(ring(4, 3), 1);
     let l = Lists::new(&g, false);
-    let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+    let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     let memory = Memory::unlimited();
     let s = Settings::default();
     let o = Options::default();
@@ -637,7 +637,7 @@ fn bad_weights_and_options_are_refused() {
     // A weighted hierarchy is not stored: its volumes are in the units of its scale.
     let c = leiden_weighted(&csr, EdgeWeights::Pairs(&l.out), &memory, s, &o).unwrap();
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let key = hierarchy::key(w.graph_identity(), &o).unwrap();
+    let key = hierarchy::key(w.graph_identity().unwrap(), &o).unwrap();
     let e = hierarchy::store(&mut w, &key, &Provenance::default(), &csr, &memory, s, &c);
     assert!(matches!(e, Err(HierarchyError::Argument(_))), "{e:?}");
     // Zero weights are allowed: a graph whose total is 0 leaves every node alone.
@@ -724,7 +724,7 @@ fn integer_weights_are_exact() {
     let memory = Memory::unlimited();
     for directed in [false, true] {
         let l = Lists::new(&(n, edges.clone(), counts.clone()), directed);
-        let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+        let csr = Raw::new(&l.offsets, &l.targets).unwrap();
         let t = weighted_table(
             &csr,
             weights_of(&l),
@@ -751,7 +751,7 @@ fn integer_weights_are_exact() {
 fn a_weight_below_the_scale_counts_as_zero() {
     let g = weighted(ring(6, 4), 2);
     let l = Lists::new(&g, false);
-    let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+    let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     let memory = Memory::unlimited();
     let s = Settings::default();
     let (mut tiny, mut zero) = (l.out.clone(), l.out.clone());
@@ -804,7 +804,7 @@ fn flow(
 /// The largest gain in Leicht–Newman modularity of moving one node of `membership` to
 /// a community of one of its neighbours.
 fn best_single_move(l: &Lists, membership: &[u32]) -> f64 {
-    let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+    let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     let memory = Memory::unlimited();
     let q = |m: &[u32]| {
         weighted_table(&csr, weights_of(l), &memory, Settings::default(), m)
@@ -843,7 +843,7 @@ fn leiden_optimizes_the_directed_modularity() {
     let memory = Memory::unlimited();
     for seed in 100..104 {
         let l = Lists::new(&flow(4, 50, 200, 100, 8.0, 0.1, seed), true);
-        let csr = Csr::new(&l.offsets, &l.targets).unwrap();
+        let csr = Raw::new(&l.offsets, &l.targets).unwrap();
         let converge = |use_direction| Options {
             iterations: Iterations::Converge {
                 max: NonZeroU32::new(50).unwrap(),

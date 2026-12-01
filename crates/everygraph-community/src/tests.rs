@@ -6,7 +6,7 @@
 //! graph under singletons, without weights and with real ones.
 
 use everygraph_core::Memory;
-use everygraph_kernels::edge_map::{Csr, Settings};
+use everygraph_kernels::edge_map::{Raw, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 
@@ -54,7 +54,7 @@ fn every_level_has_the_modularity_of_its_quotient() {
     let step = if cfg!(debug_assertions) { 5 } else { 1 };
     for e in entries(Tier::Ci).into_iter().step_by(step) {
         let (offsets, targets) = lists(&Projection::new(&e.graph));
-        let csr = Csr::new(&offsets, &targets).unwrap();
+        let csr = Raw::new(&offsets, &targets).unwrap();
         let real = wide(&offsets, &targets);
         for w in [EdgeWeights::Unit, EdgeWeights::Pairs(&real)] {
             let c = leiden_weighted(&csr, w, &memory, s, &Options::default()).unwrap();
@@ -86,7 +86,7 @@ fn csr_nodes(offsets: &[u64]) -> u32 {
 }
 
 /// The hierarchy of `c` on `csr` in a new container, encoded `window` entries at a time.
-fn stored(csr: &Csr<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
+fn stored(csr: &Raw<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
     use everygraph_core::MemorySource;
     use everygraph_format::container::{Provenance, Writer};
 
@@ -94,7 +94,7 @@ fn stored(csr: &Csr<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
 
     let memory = Memory::unlimited();
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let k = key(w.graph_identity(), &Options::default()).unwrap();
+    let k = key(w.graph_identity().unwrap(), &Options::default()).unwrap();
     let run = write::Run {
         source: csr,
         memory: &memory,
@@ -115,7 +115,7 @@ fn the_encoding_window_does_not_change_the_bytes() {
     let memory = Memory::unlimited();
     for e in entries(Tier::Ci) {
         let (offsets, targets) = lists(&Projection::new(&e.graph));
-        let csr = Csr::new(&offsets, &targets).unwrap();
+        let csr = Raw::new(&offsets, &targets).unwrap();
         let c = leiden(&csr, &memory, Settings::default(), &Options::default()).unwrap();
         if c.levels.is_empty() {
             continue;

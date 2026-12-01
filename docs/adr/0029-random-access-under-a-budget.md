@@ -203,7 +203,7 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
   before each window of 16,384 visits, the lists of the next window and of `K - 1`
   blocks of 256 nodes past it. The windows change no deterministic result (test
   `read_ahead_changes_no_deterministic_result`).
-- **Kernels** read the cache through `CompressedStream` with a 4 KiB window, so a
+- **Kernels** read the cache through `Compressed::streamed` with a 4 KiB window, so a
   frontier reads the records it needs and no more.
 
 **Measured** (exploratory). Friendster, production Leiden with one level (`max_levels`
@@ -247,7 +247,7 @@ The in-RAM run took 115.2 s at load 16 (hash `753f4fff229657f6`, Q 0.57281).
 - **The deterministic mode reads 3–5 times the fast mode's bytes, and refinement most of
   them** (rows before the review, 8G, 2.5 GiB of frames, K = 64): without refinement,
   local moving read 85.7 GB in 4 sweeps (2.1× the data part a sweep); with it, 302 GB.
-  Local moving's sub-rounds visit groups of 16 nodes, and refinement's single nodes, so
+  Local moving's sub-rounds then visited groups of 16 nodes, and refinement's single nodes, so
   a 4 KiB frame (the records of about 26 nodes) is read again in many sub-rounds of one
   pass. A cache does not fix that; an order that keeps a frame's nodes in one sub-round
   would.

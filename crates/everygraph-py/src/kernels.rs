@@ -17,7 +17,7 @@ use std::path::Path;
 
 use arrow_array::ArrayRef;
 use arrow_array::types::{Float32Type, Float64Type};
-use everygraph_core::{ByteSource, Memory, MemoryError, MemoryProbe, Reservation, SegVec};
+use everygraph_core::{ByteSource, Memory, MemoryError, MemoryProbe, NodeArray, Reservation};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
@@ -113,7 +113,12 @@ impl<'a> Parts<'a> {
             .path()
             .and_then(|p| everygraph_io::FileSource::open(p).ok())
             .and_then(|s| Container::open(Bytes::Read(s)).ok())
-            .filter(|c| c.graph_identity() == file.container().graph_identity());
+            .filter(|c| {
+                matches!(
+                    (c.graph_identity(), file.container().graph_identity()),
+                    (Ok(a), Ok(b)) if a == b
+                )
+            });
         Ok(Self {
             results,
             out: file.data().map_err(|e| corrupt("adjacency.out", &e))?,
@@ -265,8 +270,12 @@ fn keep(
 ) -> Result<(), String> {
     let sink = everygraph_io::FileSink::open(path).map_err(|e| e.to_string())?;
     let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
-    let graph = g.file().container().graph_identity();
-    if writer.graph_identity() != graph {
+    let graph = g
+        .file()
+        .container()
+        .graph_identity()
+        .map_err(|e| e.to_string())?;
+    if writer.graph_identity().ok() != Some(graph) {
         return Err(format!("{} holds another graph now", path.display()));
     }
     let about = Provenance {
@@ -309,7 +318,7 @@ fn failure(op: &Operation<'_>, e: RunError, budget: u64) -> Failure {
 }
 
 /// The largest value of `values` that is not `null`.
-fn largest(values: &SegVec<u32>, null: Option<u32>) -> Option<u32> {
+fn largest(values: &NodeArray<u32>, null: Option<u32>) -> Option<u32> {
     values
         .segments()
         .flatten()

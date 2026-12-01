@@ -9,8 +9,9 @@ use everygraph_community::hierarchy;
 use everygraph_core::{Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_format::verify::{Depth, Report, verify};
-use everygraph_kernels::edge_map::Csr;
+use everygraph_kernels::edge_map::Raw;
 
 /// A graph as its node count and its pairs.
 pub type Pairs = (u32, Vec<(u32, u32)>);
@@ -270,8 +271,8 @@ impl Plain {
         &self.targets[self.offsets[v as usize] as usize..self.offsets[v as usize + 1] as usize]
     }
 
-    pub fn csr(&self) -> Csr<'_> {
-        Csr::new(&self.offsets, &self.targets).unwrap()
+    pub fn csr(&self) -> Raw<'_> {
+        Raw::new(&self.offsets, &self.targets).unwrap()
     }
 
     /// The subgraph induced by `nodes` (increasing), renumbered in their order.
@@ -304,14 +305,20 @@ pub fn graph_file(lists: &Plain) -> Writer<Mem> {
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record).unwrap();
     for (name, kind, bytes) in [
         ("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index),
         ("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data),
     ] {
-        w.add_section(name, kind, bytes, Some("provenance/ingest"))
-            .unwrap();
+        w.add_section(name, kind, bytes, None).unwrap();
     }
+    identity::seal(
+        &mut w,
+        "provenance/ingest",
+        record,
+        false,
+        &Memory::unlimited(),
+    )
+    .unwrap();
     w.commit().unwrap();
     w
 }

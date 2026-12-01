@@ -5,13 +5,13 @@
 // Small generated graphs and draws: casts cannot truncate, and counts are exact floats.
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
-use everygraph_kernels::edge_map::{Csr, Settings};
+use everygraph_kernels::edge_map::{Raw, Settings};
 
 use super::*;
 
 /// The heavy nodes of a star with `leaves` leaves, and of a cycle of `n` nodes.
 fn heavy_ids(offsets: &[u64], targets: &[u32]) -> Vec<u32> {
-    let csr = Csr::new(offsets, targets).unwrap();
+    let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let k = strengths(&plan, &memory, Weights::Unit, &Options::default()).unwrap();
@@ -130,7 +130,7 @@ fn random_lists(n: u32, seed: u64) -> (Vec<u64>, Vec<u32>) {
 /// nodes that stayed alone with a neighbour.
 fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize, usize) {
     let (offsets, targets) = random_lists(n, seed);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options {
         resolution,
@@ -151,7 +151,7 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
         let ranks = Ranks::new(&k.of);
         let one: Vec<u32> = (0..n).map(|_| 0).collect();
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(&one), &ctx).unwrap();
-        let schedule = Schedule::new(&ranks, &memory, &ctx, true).unwrap();
+        let schedule = Schedule::refining(&ranks, &memory, &ctx).unwrap();
         let g = Graph::new(&plan, Weights::Unit, &k);
         let tables = Tables::new(&memory);
         let r = refine(g, &memory, &ranks, &st, &schedule, &tables, &ctx).unwrap();
@@ -228,6 +228,159 @@ fn greedy_refinement_follows_its_sequential_reference() {
     }
 }
 
+/// Deterministic local moving from singletons, against a sequential reference written
+/// from the module documentation: blocks of `2^b` entries cut from the prefix sums of
+/// the degrees, a sub-round drawn per block, every active node of a sub-round deciding
+/// against the state at its start, the singleton rule, swap prevention (of two opposite
+/// directions between two communities, the one of larger total gain stays; a cancelled
+/// node stays active), the neighbours of a deciding node woken, and sweeps until one
+/// gains at most `tol`. Returns the moves made and the moves cancelled.
+fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64) -> (u64, u64) {
+    let (offsets, targets) = random_lists(n, seed);
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let options = Options {
+        resolution,
+        seed,
+        ..Options::default()
+    };
+    Plan::with(&csr, &memory, Settings::default(), |plan| {
+        let k = strengths(&plan, &memory, Weights::Unit, &options).unwrap();
+        let ctx = Ctx {
+            options: &options,
+            total: k.total,
+            coefficient: 1.0 / k.total as f64,
+            weight_scale: None,
+            level: 0,
+            iteration: 0,
+            stage: 0,
+            coarsening: crate::leiden::Coarsening::USUAL,
+        };
+        let ranks = Ranks::new(&k.of);
+        let st = Moving::new(&plan, &memory, &k, &ranks, None, &ctx).unwrap();
+        let g = Graph::new(&plan, Weights::Unit, &k);
+        let schedule = Schedule::moving(g, &ranks, &memory, &ctx).unwrap();
+        let tables = Tables::new(&memory);
+        let moved = local_move(g, &st, &schedule, &tables, &ctx, tol).unwrap();
+        let got: Vec<u32> = plan
+            .all_nodes()
+            .map(|v| st.comm.load(v, Relaxed).get())
+            .collect();
+
+        let degree = |u: u32| offsets[u as usize + 1] - offsets[u as usize];
+        let with_entry: Vec<u32> = (0..n).filter(|&u| degree(u) > 0).collect();
+        let rounds = (with_entry.len() as u32 / 65_536)
+            .next_power_of_two()
+            .clamp(4, 1024);
+        let b = (offsets[n as usize] / (u64::from(rounds) * 32))
+            .ilog2()
+            .min(14);
+        let mut round: Vec<Vec<u32>> = (0..rounds).map(|_| Vec::new()).collect();
+        let mut at = 0;
+        for &u in &with_entry {
+            let block = u32::try_from(at >> b).unwrap();
+            let r = draw(seed, Purpose::LEIDEN_ROUND, [block, 0, 0, 0]) >> (64 - rounds.ilog2());
+            round[r as usize].push(u);
+            at += degree(u);
+        }
+        let list =
+            |u: u32| &targets[offsets[u as usize] as usize..offsets[u as usize + 1] as usize];
+        let mut comm: Vec<u32> = (0..n).collect();
+        let mut sigma: Vec<u64> = k.of.iter().copied().collect();
+        let mut size: Vec<u32> = (0..n).map(|_| 1).collect();
+        let mut active: Vec<bool> = (0..n).map(|_| true).collect();
+        let (mut made, mut cancelled, mut sweeps) = (0, 0, 0);
+        while sweeps < MAX_SWEEPS {
+            sweeps += 1;
+            let (mut gain, mut processed) = (0_u64, 0);
+            for nodes in &round {
+                let frontier: Vec<u32> = nodes
+                    .iter()
+                    .copied()
+                    .filter(|&u| std::mem::replace(&mut active[u as usize], false))
+                    .collect();
+                processed += frontier.len();
+                let mut moves = Vec::new();
+                for u in frontier {
+                    let (c, ku) = (comm[u as usize], k.of[u as usize]);
+                    let mut sums = std::collections::BTreeMap::new();
+                    for &v in list(u) {
+                        *sums.entry(comm[v as usize]).or_insert(0_u64) += 1;
+                    }
+                    let f = resolution * ku as f64 * ctx.coefficient;
+                    let value = |kud: u64, d: u32| {
+                        let s = sigma[d as usize] - if d == c { ku } else { 0 };
+                        kud as f64 - f * s as f64
+                    };
+                    let mut best = None::<(f64, u32)>;
+                    for (&d, &kud) in &sums {
+                        let x = value(kud, d);
+                        let better = best.is_none_or(|(y, bd)| {
+                            x > y || (x == y && before(&st.salt, st.salt[u as usize], d, bd))
+                        });
+                        if d != c && better {
+                            best = Some((x, d));
+                        }
+                    }
+                    let Some((x, d)) = best else { continue };
+                    let stay = value(sums.get(&c).copied().unwrap_or(0), c);
+                    let singletons = size[c as usize] == 1 && size[d as usize] == 1;
+                    if x > stay && !(d > c && singletons) {
+                        let g = Gain::of(2.0 * (x - stay) * ctx.inv_total()).0;
+                        moves.push((c, d, u, g));
+                        for &v in list(u) {
+                            active[v as usize] = true;
+                        }
+                    }
+                }
+                let mut sums = std::collections::BTreeMap::new();
+                for &(c, d, _, g) in &moves {
+                    *sums.entry((c, d)).or_insert(0_u64) += g;
+                }
+                for (c, d, u, g) in moves {
+                    let own = sums[&(c, d)];
+                    let back = sums.get(&(d, c));
+                    if back.is_some_and(|&b| b > own || (b == own && d > c)) {
+                        cancelled += 1;
+                        active[u as usize] = true;
+                        continue;
+                    }
+                    made += 1;
+                    gain += g;
+                    comm[u as usize] = d;
+                    sigma[c as usize] -= k.of[u as usize];
+                    sigma[d as usize] += k.of[u as usize];
+                    size[c as usize] -= 1;
+                    size[d as usize] += 1;
+                }
+            }
+            if processed == 0 || gain as f64 <= tol * GAIN_SCALE {
+                break;
+            }
+        }
+        assert_eq!(
+            moved.sweeps, sweeps,
+            "{n} nodes, seed {seed}, resolution {resolution}"
+        );
+        assert_eq!(got, comm, "{n} nodes, seed {seed}, resolution {resolution}");
+        assert_eq!(moved.moves, made);
+        (made, cancelled)
+    })
+}
+
+#[test]
+fn local_moving_follows_its_sequential_reference() {
+    for (n, seed, resolution) in [(2000, 1, 1.0), (2000, 2, 4.0), (20_000, 3, 1.0)] {
+        for tol in [f64::INFINITY, 1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 0.0] {
+            let (made, cancelled) = local_moving_against_a_reference(n, seed, resolution, tol);
+            assert!(
+                made > 0 && cancelled > 0,
+                "{n}, {seed}, {tol}: {made} moves, {cancelled} cancelled"
+            );
+        }
+    }
+}
+
 /// Lists and per-entry weights in the units of `A` from weighted pairs `u < v`.
 fn weighted_lists(n: u32, pairs: &[(u32, u32, u64)]) -> (Vec<u64>, Vec<u32>, Vec<u64>) {
     let mut lists: Vec<Vec<(u32, u64)>> = (0..n).map(|_| Vec::new()).collect();
@@ -245,6 +398,167 @@ fn weighted_lists(n: u32, pairs: &[(u32, u32, u64)]) -> (Vec<u64>, Vec<u32>, Vec
     (offsets, targets, weights)
 }
 
+/// `commit` on a hand-made list of moves `(from, to, node, gain)` over a cycle of ten
+/// nodes whose communities are `bound`, every node inactive first: the communities,
+/// the active nodes and what `commit` returns.
+fn commit_case(bound: &[u32], moves: &[(u32, u32, u32, u64)]) -> (Vec<u32>, Vec<bool>, (u64, u64)) {
+    let n = 10_u32;
+    let offsets: Vec<u64> = (0..=u64::from(n)).map(|i| 2 * i).collect();
+    let targets: Vec<u32> = (0..n)
+        .flat_map(|v| {
+            let mut l = [(v + n - 1) % n, (v + 1) % n];
+            l.sort_unstable();
+            l
+        })
+        .collect();
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let options = Options::default();
+    Plan::with(&csr, &memory, Settings::default(), |plan| {
+        let k = strengths(&plan, &memory, Weights::Unit, &options).unwrap();
+        let ctx = Ctx {
+            options: &options,
+            total: k.total,
+            coefficient: 1.0 / k.total as f64,
+            weight_scale: None,
+            level: 0,
+            iteration: 0,
+            stage: 0,
+            coarsening: crate::leiden::Coarsening::USUAL,
+        };
+        let ranks = Ranks::new(&k.of);
+        let st = Moving::new(&plan, &memory, &k, &ranks, Some(bound), &ctx).unwrap();
+        for a in st.active.iter() {
+            a.store(false, Relaxed);
+        }
+        let mut list: Vec<Move> = moves
+            .iter()
+            .map(|&(c, d, node, gain)| Move {
+                pair: pair(c, d),
+                node,
+                gain: Gain(gain),
+            })
+            .collect();
+        list.sort_unstable_by_key(|m| (m.pair, m.node));
+        let (gain, made) = commit(Graph::new(&plan, Weights::Unit, &k), &st, &list);
+        let comm = plan
+            .all_nodes()
+            .map(|v| st.comm.load(v, Relaxed).get())
+            .collect();
+        let active = st.active.iter().map(|a| a.load(Relaxed)).collect();
+        (comm, active, (gain.0, made))
+    })
+}
+
+/// Swap prevention keeps the direction of larger total gain, and on a tie the moves to
+/// the smaller label; a cancelled node stays put and active, and neither its gain nor
+/// its move counts. Totals saturate.
+#[test]
+fn commit_keeps_the_stronger_direction() {
+    let alone: Vec<u32> = (0..10).collect();
+    // 0 -> 2 (5) against 2 -> 0 (3): 2 stays. 1 -> 3 (4) against 3 -> 1 (4): a tie, the
+    // move to the larger label, 3, is cancelled. 6 -> 7 (2) has no move back.
+    let (comm, active, done) = commit_case(
+        &alone,
+        &[
+            (0, 2, 0, 5),
+            (2, 0, 2, 3),
+            (1, 3, 1, 4),
+            (3, 1, 3, 4),
+            (6, 7, 6, 2),
+        ],
+    );
+    assert_eq!(comm, [2, 1, 2, 1, 4, 5, 7, 7, 8, 9]);
+    let cancelled: Vec<usize> = (0..10).filter(|&v| active[v]).collect();
+    assert_eq!(cancelled, [1, 2]);
+    assert_eq!(done, (5 + 4 + 2, 3));
+    // Nodes 4 and 6 in community 4, node 5 in 5: 4 -> 5 twice, each 2^63, saturates and
+    // beats 5 -> 4 at 2^64 - 2, which a wrapped sum would lose to.
+    let mut bound = alone.clone();
+    bound[6] = 4;
+    let (comm, active, done) = commit_case(
+        &bound,
+        &[
+            (4, 5, 4, 1 << 63),
+            (4, 5, 6, 1 << 63),
+            (5, 4, 5, u64::MAX - 1),
+        ],
+    );
+    assert_eq!((comm[4], comm[5], comm[6]), (5, 5, 5));
+    assert_eq!((active[4], active[5], active[6]), (false, true, false));
+    assert_eq!(done, (u64::MAX, 2));
+}
+
+/// The sub-rounds of local moving in the deterministic mode, as `(sub-round, node)`.
+fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usize, u32)> {
+    let csr = Raw::new(offsets, targets).unwrap();
+    let memory = Memory::unlimited();
+    let options = Options::default();
+    Plan::with(&csr, &memory, Settings::default(), |plan| {
+        let w = Weights::Entries(weights);
+        let k = strengths(&plan, &memory, w, &options).unwrap();
+        let ctx = Ctx {
+            options: &options,
+            total: k.total,
+            coefficient: 1.0 / k.total as f64,
+            weight_scale: None,
+            level: 0,
+            iteration: 0,
+            stage: 0,
+            coarsening: crate::leiden::Coarsening::USUAL,
+        };
+        let ranks = Ranks::new(&k.of);
+        let g = Graph::new(&plan, w, &k);
+        let Schedule::Rounds { ids, starts } = Schedule::moving(g, &ranks, &memory, &ctx).unwrap()
+        else {
+            unreachable!("the deterministic mode")
+        };
+        starts
+            .windows(2)
+            .enumerate()
+            .flat_map(|(r, w)| ids[w[0]..w[1]].iter().map(move |&v| (r, v)))
+            .collect()
+    })
+}
+
+/// Entries of weight 0 are no edges: added between random pairs of a graph, and on
+/// nodes that have no other entry, they leave every block and sub-round of local moving
+/// as they were.
+#[test]
+fn zero_weights_change_no_block() {
+    for (n, seed) in [(3000_u32, 1), (40_000, 2)] {
+        let (offsets, targets) = random_lists(n, seed);
+        let mut x = seed;
+        let mut pairs = Vec::new();
+        for u in 0..n {
+            for &v in &targets[offsets[u as usize] as usize..offsets[u as usize + 1] as usize] {
+                if u < v {
+                    pairs.push((u, v, 1 + step(&mut x) % 3));
+                }
+            }
+        }
+        let base = weighted_lists(n + 100, &pairs);
+        for _ in 0..n {
+            let (u, v) = (
+                step(&mut x) as u32 % (n + 100),
+                step(&mut x) as u32 % (n + 100),
+            );
+            if u != v {
+                pairs.push((u.min(v), u.max(v), 0));
+            }
+        }
+        let padded = weighted_lists(n + 100, &pairs);
+        let a = moving_rounds(&base.0, &base.1, &base.2);
+        assert_eq!(
+            a,
+            moving_rounds(&padded.0, &padded.1, &padded.2),
+            "{n} nodes"
+        );
+        let rounds: std::collections::BTreeSet<usize> = a.iter().map(|p| p.0).collect();
+        assert!(rounds.len() > 1, "{n} nodes: one sub-round");
+    }
+}
+
 /// Two triangles joined by a pair of weight 0, in one community: the split follows
 /// only entries of positive weight, so it gives the two triangles.
 #[test]
@@ -259,7 +573,7 @@ fn the_split_does_not_follow_zero_weights() {
         (4, 5, 1),
     ];
     let (offsets, targets, weights) = weighted_lists(6, &pairs);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let one = plan.node_cells(&memory).unwrap();
@@ -288,7 +602,7 @@ fn local_moving_skips_a_candidate_with_no_weight() {
         }
     }
     let (offsets, targets, weights) = weighted_lists(7, &pairs);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options {
         resolution: 2.0,
@@ -311,9 +625,10 @@ fn local_moving_skips_a_candidate_with_no_weight() {
         let ranks = Ranks::new(&k.of);
         let bound = [0, 0, 0, 0, 0, 0, 6];
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(&bound), &ctx).unwrap();
-        let schedule = Schedule::new(&ranks, &memory, &ctx, false).unwrap();
+        let g = Graph::new(&plan, w, &k);
+        let schedule = Schedule::moving(g, &ranks, &memory, &ctx).unwrap();
         let tables = Tables::new(&memory);
-        local_move(Graph::new(&plan, w, &k), &st, &schedule, &tables, &ctx, 0.0).unwrap();
+        local_move(g, &st, &schedule, &tables, &ctx, 0.0).unwrap();
         let zero = plan.node(0).unwrap();
         assert_ne!(st.comm.load(zero, Relaxed).get(), 6);
     });

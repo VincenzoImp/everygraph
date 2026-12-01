@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Results kept in the graph file (`docs/spec/eg-container.md` § 6, "Results"): the
-//! graph identity, the key a result is found by, and result sections of typed values.
+//! graph identity and the column digests as the graph's records give them, the key a
+//! result is found by, the inputs that make it stale, and result sections of typed
+//! values.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use everygraph_core::{ByteSink, ByteSource};
 
-use super::read::{Container, Section};
+use super::read::{Container, Section, read_record};
 use super::write::Writer;
-use super::{ContainerError, Entry, Kind, Provenance};
+use super::{ContainerError, Entry, GRAPH_ADJACENCY, Input, Kind, Provenance};
+use crate::identity::sections_hash;
 
 const MAGIC: [u8; 8] = *b"EGRES\0\0\0";
 /// Magic, value type, reserved: the values start 16 bytes into the section.
@@ -23,48 +26,223 @@ const RESERVED: [&str; 3] = ["deterministic", "graph", "version"];
 /// (`docs/api-sketch.md` § 2.8).
 const NOT_IN_KEY: [&str; 4] = ["memory", "progress", "temp_dir", "threads"];
 
-/// What a result was computed on: BLAKE3 over the sections that define the graph
-/// (spec § 6). Two files whose graph sections differ in kind, name or content never
-/// share one; results, provenance, the in-adjacency (derived from the out-adjacency,
-/// [`IN_ADJACENCY`](super::IN_ADJACENCY)) and anything else do not enter it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GraphIdentity([u8; 32]);
+/// The parameter of a provenance record that holds a graph identity: in the graph's
+/// record, the identity of the graph the file holds; in a result's, the identity of
+/// the graph it was computed on (spec § 6).
+const GRAPH: &str = "graph";
+/// The section whose provenance record holds the graph identity.
+const GRAPH_INDEX: &str = "adjacency.out.index";
+/// The parameter of the graph's record that names the sections the identity was
+/// computed from ([`sections_hash`]).
+const GRAPH_SECTIONS: &str = "graph.sections";
+/// The algorithm a result's record gives an input that is a property column it read:
+/// the input's digest is then the column's [`ColumnDigest`] (spec § 6).
+pub const COLUMN_INPUT: &str = "eg-column";
+/// The algorithm a result's record gives an input that is a section of the file (a
+/// result it read), by its section hash.
+pub const SECTION_INPUT: &str = "eg-section";
+
+macro_rules! digest {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        pub struct $name([u8; 32]);
+
+        impl $name {
+            /// The digest whose bytes are `bytes`.
+            #[must_use]
+            pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+                Self(bytes)
+            }
+
+            /// The 32 bytes.
+            #[must_use]
+            pub const fn as_bytes(&self) -> &[u8; 32] {
+                &self.0
+            }
+
+            /// The digest written as 64 lowercase hexadecimal digits, as a provenance
+            /// record holds it; `None` for any other text.
+            #[must_use]
+            pub fn parse(text: &str) -> Option<Self> {
+                let digit = |c: u8| match c {
+                    b'0'..=b'9' => Some(c - b'0'),
+                    b'a'..=b'f' => Some(c - b'a' + 10),
+                    _ => None,
+                };
+                let text = text.as_bytes();
+                if text.len() != 64 {
+                    return None;
+                }
+                let mut out = [0u8; 32];
+                for (b, pair) in out.iter_mut().zip(text.chunks_exact(2)) {
+                    *b = digit(pair[0])? << 4 | digit(pair[1])?;
+                }
+                Some(Self(out))
+            }
+        }
+
+        /// 64 lowercase hexadecimal digits, as a provenance record writes it.
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}({self})", stringify!($name))
+            }
+        }
+    };
+}
+
+digest!(
+    /// What a result was computed on: a digest of the logical graph, over its node
+    /// count, whether it is directed, and the lists of its out-adjacency with their
+    /// events (spec § 6). The build computes it
+    /// ([`identity::compute`](crate::identity::compute)) and writes it into the graph's
+    /// provenance record, where readers find it. A re-encoding of the same graph keeps
+    /// it; the dictionary, the property columns and the in-adjacency do not enter it.
+    GraphIdentity
+);
+
+digest!(
+    /// A digest of the values of one property column, independent of how they are
+    /// encoded (spec § 6, "Column digests"). A result names the digest of each column it
+    /// read, so that it is served only while that column holds the same values.
+    ColumnDigest
+);
 
 impl GraphIdentity {
-    /// The identity of the graph whose sections are among `entries`, which are in
-    /// increasing byte order of name.
-    fn of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
-        let mut hasher = blake3::Hasher::new();
-        let graph = |e: &&Entry| e.kind.defines_graph() && !e.name.starts_with(super::IN_ADJACENCY);
-        for entry in entries.into_iter().filter(graph) {
-            // Names are at most 1024 bytes (spec § 4).
-            let name_len = u32::try_from(entry.name.len()).unwrap_or(u32::MAX);
-            hasher.update(&entry.kind.code().to_le_bytes());
-            hasher.update(&name_len.to_le_bytes());
-            hasher.update(entry.name.as_bytes());
-            hasher.update(&entry.hash);
-        }
-        Self(*hasher.finalize().as_bytes())
-    }
-
-    /// The 32 bytes.
+    /// The identity of a file that holds no graph: that of the graph of no node,
+    /// undirected.
     #[must_use]
-    pub const fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
+    pub fn of_no_graph() -> Self {
+        crate::identity::graph_identity(0, false, 0, 0, &[])
     }
 }
 
-/// 64 lowercase hexadecimal digits, as a provenance record writes it.
-impl fmt::Display for GraphIdentity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+impl ColumnDigest {
+    /// The input a result's record names for column section `column`
+    /// (`<scope>/arrow/<name>`) with this digest.
+    #[must_use]
+    pub fn input(self, column: &str) -> Input {
+        Input {
+            name: column.to_owned(),
+            bytes: 0,
+            modified: None,
+            algorithm: COLUMN_INPUT.to_owned(),
+            digest: self.0.to_vec(),
+        }
+    }
+
+    /// The parameter of a provenance record that holds the digest of column section
+    /// `column`: `digest.` and the section's name. Its value is the digest, a space and
+    /// the hash of the section it was computed from (spec § 6).
+    #[must_use]
+    pub fn parameter(column: &str) -> String {
+        format!("digest.{column}")
     }
 }
 
-impl fmt::Debug for GraphIdentity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "GraphIdentity({self})")
+/// The identity of the graph whose out-adjacency `get` finds, as its record gives it,
+/// while the record was made for the sections the file holds (spec § 6); `read`
+/// decodes a record.
+fn recorded_identity<'e>(
+    get: impl Fn(&str) -> Option<&'e Entry>,
+    read: impl FnOnce(&str) -> Result<Provenance, ContainerError>,
+) -> Result<GraphIdentity, ContainerError> {
+    let Some(index) = get(GRAPH_INDEX) else {
+        return Ok(GraphIdentity::of_no_graph());
+    };
+    let data = get(&format!("{GRAPH_ADJACENCY}.data")).ok_or(ContainerError::NoIdentity)?;
+    let events = get(&format!("{GRAPH_ADJACENCY}.events"));
+    let record = index
+        .provenance
+        .as_deref()
+        .ok_or(ContainerError::NoIdentity)?;
+    let parameters = read(record)?.parameters;
+    let made_for = parameters.get(GRAPH_SECTIONS).and_then(|v| parse_hex(v));
+    if made_for != Some(sections_hash(index, data, events)) {
+        return Err(ContainerError::NoIdentity);
     }
+    parameters
+        .get(GRAPH)
+        .and_then(|v| GraphIdentity::parse(v))
+        .ok_or(ContainerError::NoIdentity)
+}
+
+/// The digest of column section `column`, whose entry is `entry`, as its record gives
+/// it; `None` when there is no such column, its record gives no digest, or the digest
+/// was computed from other bytes than the section holds (spec § 6).
+fn recorded_digest(
+    entry: Option<&Entry>,
+    column: &str,
+    read: impl FnOnce(&str) -> Result<Provenance, ContainerError>,
+) -> Result<Option<ColumnDigest>, ContainerError> {
+    let Some((entry, record)) = entry
+        .filter(|e| e.kind == Kind::COLUMN)
+        .and_then(|e| Some((e, e.provenance.as_deref()?)))
+    else {
+        return Ok(None);
+    };
+    let parameters = read(record)?.parameters;
+    let Some((digest, made_for)) = parameters
+        .get(&ColumnDigest::parameter(column))
+        .and_then(|v| v.split_once(' '))
+    else {
+        return Ok(None);
+    };
+    if parse_hex(made_for) != Some(entry.hash) {
+        return Ok(None);
+    }
+    Ok(ColumnDigest::parse(digest))
+}
+
+/// 64 lowercase hexadecimal digits as 32 bytes.
+fn parse_hex(text: &str) -> Option<[u8; 32]> {
+    ColumnDigest::parse(text).map(|d| d.0)
+}
+
+/// The inputs of `record`, and of every result it read, recursively, that the file no
+/// longer holds as they were (spec § 6, "Lineage"): a column whose digest changed or
+/// that is gone, a section of the file whose bytes changed or that is gone. An input
+/// that names a file outside (`blake3`) is not checked. Each record is read once.
+fn changed_inputs<'e>(
+    record: &Provenance,
+    get: impl Fn(&str) -> Option<&'e Entry>,
+    read: impl Fn(&str) -> Result<Provenance, ContainerError>,
+) -> Result<Vec<String>, ContainerError> {
+    let mut changed = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut below: Vec<Provenance> = Vec::new();
+    let mut next = Some(record.clone());
+    while let Some(record) = next.take().or_else(|| below.pop()) {
+        for input in &record.inputs {
+            let same = match input.algorithm.as_str() {
+                COLUMN_INPUT => recorded_digest(get(&input.name), &input.name, &read)?
+                    .is_some_and(|d| d.0[..] == input.digest[..]),
+                SECTION_INPUT => match get(&input.name) {
+                    Some(e) => {
+                        // A result it read: its inputs are checked too.
+                        if let Some(r) = e.provenance.as_deref().filter(|_| e.kind == Kind::RESULT)
+                            && seen.insert(r.to_owned())
+                        {
+                            below.push(read(r)?);
+                        }
+                        e.hash[..] == input.digest[..]
+                    }
+                    None => false,
+                },
+                _ => continue,
+            };
+            if !same && !changed.contains(&input.name) {
+                changed.push(input.name.clone());
+            }
+        }
+    }
+    Ok(changed)
 }
 
 /// What a stored result is found by: the graph it was computed on, the operation and
@@ -350,15 +528,44 @@ impl<S: ByteSource> StoredResult<'_, S> {
 }
 
 impl<S: ByteSource> Container<S> {
-    /// The identity of the graph this file holds (spec § 6).
-    #[must_use]
-    pub fn graph_identity(&self) -> GraphIdentity {
-        GraphIdentity::of(self.entries())
+    /// The identity of the graph this file holds, as the provenance record of its
+    /// out-adjacency gives it (spec § 6); [`GraphIdentity::of_no_graph`] for a file
+    /// without one. Read once, on first use.
+    ///
+    /// # Errors
+    ///
+    /// [`ContainerError::NoIdentity`] when the record gives none; the errors of
+    /// [`read_provenance`](Self::read_provenance).
+    pub fn graph_identity(&self) -> Result<GraphIdentity, ContainerError> {
+        if let Some(id) = self.identity.get() {
+            return Ok(*id);
+        }
+        let id = recorded_identity(|n| self.get(n), |r| self.read_provenance(r))?;
+        Ok(*self.identity.get_or_init(|| id))
     }
 
-    /// The result stored under `key`; `None` when there is none, or when `key` is of
+    /// The digest of the property column whose column section is `column`
+    /// (`<scope>/arrow/<name>`), as its provenance record gives it (spec § 6); `None`
+    /// when there is no such column or it has no digest (a column of the in-adjacency).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`read_provenance`](Self::read_provenance).
+    pub fn column_digest(&self, column: &str) -> Result<Option<ColumnDigest>, ContainerError> {
+        recorded_digest(self.get(column), column, |r| self.read_provenance(r))
+    }
+
+    /// The inputs of `record` that this file no longer holds as they were: see
+    /// [`ListedResult::changed`].
+    fn changed_inputs(&self, record: &Provenance) -> Result<Vec<String>, ContainerError> {
+        changed_inputs(record, |n| self.get(n), |r| self.read_provenance(r))
+    }
+
+    /// The result stored under `key`; `None` when there is none, when `key` is of
     /// another graph than this file's (a result is served only for the graph it was
-    /// computed on). Reads the provenance record (checked against its hash) and the
+    /// computed on), or when an input it names has changed since: a property column it
+    /// read, or a result it was computed from (spec § 6). Reads the provenance record
+    /// (checked against its hash), the records of the columns it read, and the
     /// section's first 16 bytes, not the values: like every section, a result is checked
     /// against its hash by [`verify_result`](Self::verify_result) or
     /// [`verify`](Self::verify), not by reading it (spec § 12).
@@ -366,12 +573,13 @@ impl<S: ByteSource> Container<S> {
     /// # Errors
     ///
     /// [`ContainerError::InvalidResult`] for a result section that breaks its layout;
-    /// [`ContainerError::Read`] and the errors of [`provenance`](Self::provenance).
+    /// [`ContainerError::Read`] and the errors of [`provenance`](Self::provenance) and
+    /// [`graph_identity`](Self::graph_identity).
     pub fn find_result(
         &self,
         key: &ResultKey,
     ) -> Result<Option<StoredResult<'_, S>>, ContainerError> {
-        if key.graph != self.graph_identity() {
+        if key.graph != self.graph_identity()? {
             return Ok(None);
         }
         let name = key.section_name()?;
@@ -381,7 +589,7 @@ impl<S: ByteSource> Container<S> {
         let Some(provenance) = self.provenance(&name)? else {
             return Ok(None);
         };
-        if !key.matches(&provenance) {
+        if !key.matches(&provenance) || !self.changed_inputs(&provenance)?.is_empty() {
             return Ok(None);
         }
         self.typed(name, provenance).map(Some)
@@ -467,19 +675,28 @@ pub struct ListedResult {
     /// Whether it was computed on the graph this file holds now (its `graph` parameter
     /// is this file's identity). A result of another graph is never served.
     pub of_this_graph: bool,
+    /// The inputs it names that the file no longer holds as they were: a property
+    /// column whose values changed or that is gone, a result it was computed from that
+    /// was replaced or removed. A result with one is stale and is never served.
+    pub changed: Vec<String>,
 }
 
 impl<S: ByteSource> Container<S> {
     /// Every result with its record, in name order, for listing (`everygraph info`);
-    /// its parts are counted in its bytes, not listed. Reads each record, not the
-    /// values.
+    /// its parts are counted in its bytes, not listed. Reads each record and those of
+    /// the columns it read, not the values. In a file that records no graph identity,
+    /// no result is of this graph.
     ///
     /// # Errors
     ///
     /// [`ContainerError::InvalidResult`] for a result without a record; the errors of
     /// [`provenance`](Self::provenance) for one whose record is damaged.
     pub fn results(&self) -> Result<Vec<ListedResult>, ContainerError> {
-        let identity = self.graph_identity().to_string();
+        let identity = match self.graph_identity() {
+            Ok(id) => Some(id.to_string()),
+            Err(ContainerError::NoIdentity) => None,
+            Err(e) => return Err(e),
+        };
         self.entries()
             .iter()
             .filter(|e| e.kind == Kind::RESULT && !is_part(&e.name))
@@ -500,7 +717,9 @@ impl<S: ByteSource> Container<S> {
                 Ok(ListedResult {
                     name: e.name.to_string(),
                     bytes: e.len + bytes,
-                    of_this_graph: provenance.parameters.get("graph") == Some(&identity),
+                    of_this_graph: identity.is_some()
+                        && provenance.parameters.get(GRAPH) == identity.as_ref(),
+                    changed: self.changed_inputs(&provenance)?,
                     provenance,
                 })
             })
@@ -534,10 +753,32 @@ impl<S: ByteSource> Container<S> {
 }
 
 impl<S: ByteSink> Writer<S> {
-    /// The identity of the graph the next commit holds (spec § 6).
-    #[must_use]
-    pub fn graph_identity(&self) -> GraphIdentity {
-        GraphIdentity::of(self.entries())
+    /// The identity of the graph the next commit holds (spec § 6): see
+    /// [`Container::graph_identity`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Container::graph_identity`].
+    pub fn graph_identity(&self) -> Result<GraphIdentity, ContainerError> {
+        recorded_identity(|n| self.get(n), |r| self.record(r))
+    }
+
+    /// The digest of column section `column` in the next commit: see
+    /// [`Container::column_digest`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Container::column_digest`].
+    pub fn column_digest(&self, column: &str) -> Result<Option<ColumnDigest>, ContainerError> {
+        recorded_digest(self.get(column), column, |r| self.record(r))
+    }
+
+    /// Decodes the provenance record `name` of the next commit.
+    fn record(&self, name: &str) -> Result<Provenance, ContainerError> {
+        let entry = self
+            .get(name)
+            .ok_or_else(|| ContainerError::NoSuchSection(name.to_owned()))?;
+        read_record(self.sink(), entry)
     }
 
     /// Appends `values` as the result of `key`, with a provenance record of its own; a
@@ -548,8 +789,11 @@ impl<S: ByteSink> Writer<S> {
     /// # Errors
     ///
     /// [`ContainerError::InvalidResult`] when `key` is of another graph than the one
-    /// the next commit holds, or when `about` names an operation or parameters; the
-    /// errors of [`add_provenance`](Self::add_provenance) and
+    /// the next commit holds, when an input of `about` (a column it read, a result it
+    /// was computed from) is not the one the next commit holds, or when `about` names
+    /// an operation or parameters; the errors of
+    /// [`graph_identity`](Self::graph_identity),
+    /// [`add_provenance`](Self::add_provenance) and
     /// [`SectionWriter::write`](super::SectionWriter::write).
     pub fn add_result<T: Value>(
         &mut self,
@@ -557,9 +801,14 @@ impl<S: ByteSink> Writer<S> {
         about: &Provenance,
         values: &[T],
     ) -> Result<Entry, ContainerError> {
-        if key.graph != self.graph_identity() {
+        if key.graph != self.graph_identity()? {
             return Err(ContainerError::InvalidResult(
                 "the key is of another graph than this file's",
+            ));
+        }
+        if !changed_inputs(about, |n| self.get(n), |r| self.record(r))?.is_empty() {
+            return Err(ContainerError::InvalidResult(
+                "an input of the result is not the one this file holds",
             ));
         }
         if !about.operation.is_empty() || !about.parameters.is_empty() {
@@ -690,8 +939,19 @@ mod tests {
     }
 
     #[test]
-    fn the_identity_is_written_as_64_lowercase_digits() {
+    fn digests_are_written_as_64_lowercase_digits_and_read_back() {
         let id = GraphIdentity([0xAB; 32]);
         assert_eq!(id.to_string(), "ab".repeat(32));
+        let bytes: [u8; 32] = std::array::from_fn(|i| u8::try_from(i * 7).unwrap());
+        let d = ColumnDigest(bytes);
+        assert_eq!(ColumnDigest::parse(&d.to_string()), Some(d));
+        for bad in [
+            "AB".repeat(32),
+            "ab".repeat(31),
+            "ag".repeat(32),
+            "ab".repeat(33),
+        ] {
+            assert_eq!(ColumnDigest::parse(&bad), None, "{bad}");
+        }
     }
 }

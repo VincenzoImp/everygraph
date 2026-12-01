@@ -10,7 +10,7 @@ labels: type:feature, area:algorithms, P1, risk:medium, size:M, lab-evidence
 - Experiment r2 P8 (proposed, not run): pass counts of SemiCore* on orkut and twitter-sym, Jacobi against fixed blocks, core numbers identical to peeling.
 - Streamed k-core today reads the data part once per peeling round: 12.5 parts on sk-2005, 62–64 on europe-osm, 195 on roadNet-CA (r11 G1, `docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` § 3, exploratory). The count follows the rounds, which are many on road graphs.
 - The answer is the unique fixpoint of a monotone update, so the order of work and the skipping of inactive lists cannot change it.
-- The in-memory kernel: `crates/everygraph-kernels/src/kcore.rs`. On-demand reads of active lists exist in `CompressedStream` (PR #254).
+- The in-memory kernel: `crates/everygraph-kernels/src/kcore.rs`. On-demand reads of active lists exist in the compressed stream (`Compressed::streamed`, PR #254).
 
 **Design.** Follow the paper's algorithm on the streamed source. First count, then build:
 1. A lab arm counts passes and bytes read on orkut, twitter-sym and one graph of another family from the matrix ({{#m1-10-graph-families}}): full scans against on-demand reads of active lists; Jacobi against in-place updates within fixed node blocks (in-place is allowed: the fixpoint is unique). Load-independent counts only.

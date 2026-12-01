@@ -307,10 +307,10 @@ fn level<S: Source>(
     };
     let tables = Tables::new(memory);
     let ranks = Ranks::new(&k.of);
-    let schedule = Schedule::new(&ranks, memory, ctx, false)?;
+    let g = Graph::new(plan, w, k);
+    let schedule = Schedule::moving(g, &ranks, memory, ctx)?;
     let mut st = Moving::new(plan, memory, k, &ranks, bound, ctx)?;
     let tol = TOLERANCE[(ctx.iteration + ctx.level).min(11) as usize];
-    let g = Graph::new(plan, w, k);
     let moved = local_move(g, &st, &schedule, &tables, ctx, tol)?;
     (stats.sweeps, stats.moves) = (moved.sweeps, moved.moves);
     (stats.parallel_rounds, stats.serial_rounds) = (moved.parallel_rounds, moved.serial_rounds);
@@ -326,7 +326,7 @@ fn level<S: Source>(
         let schedule = match schedule {
             Schedule::Rounds { .. } => {
                 drop(schedule);
-                Schedule::new(&ranks, memory, ctx, true)?
+                Schedule::refining(&ranks, memory, ctx)?
             }
             order @ Schedule::Order { .. } => order,
         };
@@ -414,10 +414,11 @@ fn polish<S: Source>(
     let n = plan.nodes();
     let tables = Tables::new(memory);
     let ranks = Ranks::new(&k.of);
-    let schedule = Schedule::new(&ranks, memory, ctx, false)?;
+    let g = Graph::new(plan, w, k);
+    let schedule = Schedule::moving(g, &ranks, memory, ctx)?;
     let st = Moving::new(plan, memory, k, &ranks, Some(start), ctx)?;
     let tol = TOLERANCE[(ctx.iteration + ctx.level).min(11) as usize];
-    let moved = local_move(Graph::new(plan, w, k), &st, &schedule, &tables, ctx, tol)?;
+    let moved = local_move(g, &st, &schedule, &tables, ctx, tol)?;
     let parts = if ctx.level == 0 {
         split(plan, memory, w, &st.comm)?
     } else {

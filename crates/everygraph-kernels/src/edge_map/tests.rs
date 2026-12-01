@@ -5,10 +5,16 @@
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, MemorySource};
+use everygraph_core::{Budget, ByteSource, MemorySource};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_io::faults::{self, Faulty};
 
 use super::*;
+
+/// Bytes in memory that a stream reads as it reads a file: `Faulty` lends no slice.
+fn unmapped(bytes: &[u8]) -> Faulty<MemorySource<&[u8]>> {
+    Faulty::new(MemorySource::new(bytes), faults::Plan::NONE)
+}
 
 #[test]
 fn blocks_follow_the_node_count_only() {
@@ -33,7 +39,7 @@ fn tasks_are_whole_blocks_covering_the_graph() {
     let targets: Vec<u32> = (0..offsets[ix(n.into())])
         .map(|e| u32::try_from(e % 1000).unwrap())
         .collect();
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     for chunk in [1, 64, 1000, 1 << 16, u64::MAX] {
         let settings = Settings {
             chunk_entries: chunk,
@@ -148,23 +154,22 @@ fn drivers_over_every_source_in_memory() {
     let (offsets, targets) = with_hub(n);
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-    let bytes: Vec<u8> = targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-    let stream_bytes = MemorySource::new(bytes);
     let data = MemorySource::new(encoded.data.clone());
-    let csr = drive(&Csr::new(&offsets, &targets).unwrap(), &offsets).unwrap();
+    let unmapped = unmapped(&encoded.data);
+    let csr = drive(&Raw::new(&offsets, &targets).unwrap(), &offsets).unwrap();
     let heap = Adjacency::new(&index, &encoded.data).unwrap();
     assert_eq!(drive(&Compressed::new(heap), &offsets).unwrap(), csr);
     let mapped = Compressed::mapped(&index, &data).unwrap();
     assert_eq!(drive(&mapped, &offsets).unwrap(), csr);
-    let stream = Stream::new(&offsets, &stream_bytes).unwrap();
-    assert_eq!(drive(&stream, &offsets).unwrap(), csr);
     // In one part, and in parts a little longer than the hub's list: lists are never cut.
     for part in [u64::MAX >> 8, u64::from(n) + 100] {
-        let raw = RawCopy::decode_in_parts(&heap, &Memory::unlimited(), part).unwrap();
+        let raw = Raw::decode_in_parts(&heap, &Memory::unlimited(), part).unwrap();
         assert_eq!(drive(&raw, &offsets).unwrap(), csr, "parts of {part}");
     }
-    let streamed = CompressedStream::new(&index, &data, 0).unwrap();
-    assert_eq!(drive(&streamed, &offsets).unwrap(), csr);
+    for data in [&data as &(dyn ByteSource + Sync), &unmapped] {
+        let streamed = Compressed::streamed(&index, data, 0).unwrap();
+        assert_eq!(drive(&streamed, &offsets).unwrap(), csr);
+    }
 }
 
 /// The view of `offsets`/`targets` that keeps the nodes `node` allows and the
@@ -230,7 +235,7 @@ fn views_hand_out_the_lists_they_define() {
     let (offsets, targets) = lists(n, None);
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     let some = |v: u32| v % 7 != 3;
     let odd = |e: u64| e % 3 != 1;
@@ -244,7 +249,7 @@ fn views_hand_out_the_lists_they_define() {
     let memory = Memory::unlimited();
     for (k, (node, entry)) in cases.into_iter().enumerate() {
         let ((o, t), nodes, entries) = filtered(&offsets, &targets, node, entry);
-        let expected = drive(&Csr::new(&o, &t).unwrap(), &o).unwrap();
+        let expected = drive(&Raw::new(&o, &t).unwrap(), &o).unwrap();
         let copy = |e: &Option<SegVec<u64>>| e.as_ref().map(|b| b.try_clone().unwrap());
         let settings = Settings::default();
         let first = Some(nodes.try_clone().unwrap());
@@ -312,14 +317,10 @@ fn a_corrupt_list_is_refused_and_the_reader_stays_usable() {
     let (offsets, targets) = lists(n, Some(bad));
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-    let bytes: Vec<u8> = targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-    let stream_bytes = MemorySource::new(bytes);
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let stream = Stream::new(&offsets, &stream_bytes).unwrap();
-    let data = MemorySource::new(encoded.data.clone());
-    let streamed = CompressedStream::new(&index, &data, 0).unwrap();
+    let data = unmapped(&encoded.data);
+    let streamed = Compressed::streamed(&index, &data, 0).unwrap();
     check_corrupt(&heap, bad);
-    check_corrupt(&stream, bad);
     check_corrupt(&streamed, bad);
 }
 
@@ -455,7 +456,7 @@ fn frontier_adds_runs_in_order() {
         let v = ix(v.into());
         sum.add(Seq::of(value(offsets[v], list(v))))
     });
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     for threads in [1, 3, 8] {
         assert_eq!(
@@ -497,7 +498,7 @@ fn push_with_adds_parts_in_order() {
             want = want.add(Seq::of(value(offsets[v], &[])));
         }
     }
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     for threads in [1, 3, 8] {
         assert_eq!(

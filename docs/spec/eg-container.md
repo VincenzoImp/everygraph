@@ -1,9 +1,10 @@
 # The `.eg` container: byte layout, version 1.0
 
 Status: specification for 0.1, written by #28 (`plan/issues/m2-01-container-spec.md`;
-"v0" of the specification, format version 1.0). Implemented by
-`crates/everygraph-format/src/container/`; an independent reader written from this text
-alone is `tools/eg_container.py`. The decision it implements is DESIGN D7 with ADR 0007,
+"v0" of the specification, format version 1.0); the graph identity, the column digests
+and the stored form of results by #432 (`plan/issues/f1-15-eg-identity-and-results.md`).
+Implemented by `crates/everygraph-format/src/container/` and `src/identity.rs`; an
+independent reader written from this text alone is `tools/eg_container.py`. The decision it implements is DESIGN D7 with ADR 0007,
 and ADR 0027 for single file against directory bundle.
 
 A graph file holds named, content-hashed **sections**: the parts of the graph
@@ -191,11 +192,11 @@ its sections of all three kinds, and one that uses no column may leave them unre
 | 4 | one section of an identifier dictionary (the name, `ids.*`, says which) | `everygraph_ingest::ids` (#34) |
 | 5 | event offsets of an adjacency (`<name>.events`): where each pair's events start, for graphs that keep repeated pairs as events | `eg-adjacency.md` |
 | 6 | segment manifest (`segments`, one per file); reserved, not written by 1.0 | § 13 |
-| 7 | a property column: a complete Arrow IPC file (`<scope>/arrow/<column>`) | `eg-columns.md` § 3 |
+| 7 | a property column, or a column of a result: a complete Arrow IPC file (`<scope>/arrow/<column>`, `<result>/arrow/<column>`) | `eg-columns.md` § 3, § 6 here |
 | 8 | the layout of a property column (`<scope>/layout/<column>`) | `eg-columns.md` § 4 |
 | 9 | the statistics of a numeric property column (`<scope>/stats/<column>`) | `eg-columns.md` § 5 |
-| 10 | a result: typed values, one per node or per item, with its own provenance record (#39); also a part of a result that holds typed values | § 6 |
-| 11, 12, 13 | an adjacency that is part of a result: its index, data and events, laid out as kinds 2, 3 and 5; it does not define the graph | § 6, `eg-adjacency.md` |
+| 10 | the values of a result in the form written before the stored form of § 6 (EGRES); also a part of a result that holds typed values | § 6 |
+| 11, 12, 13 | an adjacency that is part of a result: its index, data and events, laid out as kinds 2, 3 and 5; it is not the graph's | § 6, `eg-adjacency.md` |
 | 14 … 0x7FFFFFFF | assigned by later specifications (layout, indexes) | — |
 | 0x80000000 … 0xFFFFFFFF | private and experimental use; never assigned | — |
 
@@ -238,48 +239,131 @@ The record ends exactly at the section's end. A reader refuses a record longer t
 `docs/api-sketch.md` § 2.8 lists what a result's record must hold to serve as its cache
 key.
 
-**Graph identity.** A result's provenance record holds the parameter `graph`: the
-**graph identity**, as 64 lowercase hexadecimal digits — BLAKE3 of the concatenation, in
-name order, over every section that defines the graph, of `kind` (`u32`), the name's
-length in bytes (`u32`), the name, and the section's 32-byte hash. So two files whose
-graph sections differ in kind, name or content never share an identity. The kinds that
-define the graph are those 1.0 defines as such — 2 to 5 (adjacency index and data,
-`.events`, dictionary) and 7 (property columns, `eg-columns.md` § 8; their layouts
-and statistics, kinds 8 and 9, follow from kind 7 and are left out). Two more
-exclusions: sections whose names begin with `adjacency.in.` are left out by their name,
-since they hold the in-adjacency of a directed graph, a function of `adjacency.out`
-(`eg-adjacency.md` § 3.2), so a file has the same identity with or without it and
-results stored before it was added are still served after; and the adjacencies that
-results hold (kinds 11 to 13, "Parts of a result" below) are left out by their kind, so
-a result never changes the identity it is keyed by. A kind added
-later that defines the graph is announced with a required feature bit (§ 10), so that a
-reader that does not know it refuses the file instead of computing an identity without
-it.
+**Graph identity.** The **graph identity** names the logical graph a file holds: its
+node count, whether it is directed, and the lists of its out-adjacency (`adjacency.out`)
+with the events of each pair. It does not depend on how the lists are encoded: a codec
+change, a re-encoding of long lists and `compact` keep it. The in-adjacency (a function of
+the out-adjacency, `eg-adjacency.md` § 3.2), the identifier dictionary, the property
+columns (each has a digest of its own, below), results and every other section do not
+enter it. So adding the in-adjacency or a column keeps every stored result.
+
+The build computes it after the id mapping and writes it into the provenance record of
+`adjacency.out.index` as the parameter `graph`, 64 lowercase hexadecimal digits, with the
+parameter `graph.sections`: BLAKE3 of the 32-byte hashes of `adjacency.out.index`,
+`adjacency.out.data` and, when the file holds it, `adjacency.out.events`, in this order,
+as 64 lowercase hexadecimal digits. A reader takes the identity from the record, and only
+while `graph.sections` matches the hashes of those sections in the table of contents: a
+record does not vouch for bytes written after it. It never computes the identity;
+`everygraph verify --deep` computes it from the lists and compares. A file whose
+`adjacency.out.index` refers to no record, or to one without a well-formed `graph`, or
+whose `graph.sections` does not match, records no identity: no result is served from it
+or stored in it, and it must be built again. A file without `adjacency.out.index` holds
+no graph; its identity is that of the graph of no node, undirected.
+
+With `n` nodes, `P` pairs (the entries of the out-adjacency), `E` events (`P` without a
+`.events` section), `e(v)` the number of entries before the list of `v`
+(`eg-adjacency.md` § 3), and `directed` the parameter `directed` (`true` or `false`) of
+the same record, which `verify` also reads:
+
+```
+groups    the nodes, cut into runs of consecutive nodes: node v starts a group when v is
+          a multiple of 65,536 (0 included), or when ⌊e(v) / 65,536⌋ ≠ ⌊e(v − 1) / 65,536⌋
+leaf(g)   BLAKE3, over the nodes v of group g in order, of
+            the number of entries of v's list  u64
+            then, for each neighbour t of v in increasing order:
+              t                              u32
+              the events of the pair (v, t)  u64, only when E > P
+identity  BLAKE3 of
+            "EGGRAPH\0"                       8 bytes
+            n                                u64
+            directed                         u8: 1 directed, 0 undirected
+            P, then E                        u64 each
+            leaf(0), …, leaf(G − 1)          32 bytes each, for the G groups in order
+```
+
+A graph of no node has no group. Neighbours are `u32` while `n` ≤ 2^32, and `u64` from
+there on, so that the 64-bit ids of ADR 0003 need no new rule; a graph of this version
+has fewer than 2^32 nodes. A group
+holds at most 65,536 nodes, and at most about 65,536 entries but for one long list. Its
+bounds are a function of the degrees alone: the build and `verify` hash groups in
+parallel, and no choice of the encoding (blocks, records cut into chunks) moves them.
+
+**Column digests.** Each property column (`eg-columns.md`) has a **digest** of its values.
+The build computes it with the graph identity and writes it into the record of the
+column's section of kind 7, as the parameter `digest.<section name>` (for example
+`digest.adjacency.out.pair/arrow/weight`): the digest, then a space, then the 32-byte hash
+of the column section it was computed from, each as 64 lowercase hexadecimal digits. A
+reader takes the digest only while that hash is the section's hash in the table of
+contents; a column written again has no digest until a new record gives one. The columns of
+the in-adjacency (`adjacency.in.*`, the values of the out-adjacency's columns in another
+order) and the columns of results have none. For a column of `r` rows whose type has the
+layout code `c` and parameters `p1` and `p2` (`eg-columns.md` § 2, § 4; `p1` written as 0
+for a dictionary-encoded column, whose code width is a choice of the encoding):
+
+```
+values    BLAKE3, over the rows in order, of each row's value:
+            a type of fixed width   its stored bytes, little-endian (zeros for a null row)
+            bool                    one byte, 0 or 1 (0 for a null row)
+            text                    its length in bytes as u32, then its UTF-8 bytes
+                                    (length 0 for a null row)
+nulls     BLAKE3 of the row number of each null row, u64, in increasing order
+digest    BLAKE3 of "EGCOLUMN" ‖ c (u8) ‖ p1 (u32) ‖ p2 (u32) ‖ r (u64) ‖ values ‖ nulls
+```
+
+So batches of another size, or the strings of a dictionary in another order, give the
+same digest; a changed value, a null, another type or one more row give another.
+`everygraph verify --deep` computes every digest from the values and compares.
+
+**Lineage.** A result's record lists in its `inputs` what it read besides the graph's
+lists (rule R8 of `docs/research/review-2026-12/r9-dynamic/synthesis.md` § 3):
+
+- a property column: `name` its column section (`<scope>/arrow/<column>`; for a column of
+  the in-adjacency, the same column of the out-adjacency), `bytes` 0, `modified` not
+  known, `algorithm` `"eg-column"`, `digest` the column's 32-byte digest;
+- a section of the file, a stored result above all, in the order the operation read them
+  (a layout reads a hierarchy, a hierarchy a community partition): `name` the section it
+  read, `bytes` its length, `modified` not known, `algorithm` `"eg-section"`, `digest`
+  its 32-byte section hash.
+
+A result is **stale** when the file no longer holds one of its inputs as it was: a column
+whose digest changed, is gone, or no longer has a digest of its bytes; a section whose
+hash changed or that is gone. **The check is recursive:** a reader also checks the inputs
+of every result section it names, and of theirs, each record read once. A record need
+not list what the results it read read, and one written by another program cannot hide a
+change below it: a result computed from a result that read a column is stale as soon as
+that column changes. An input of another `algorithm` (a file a build read, `"blake3"`
+over that file) is the record's fingerprint of what lies outside the file and is not
+checked here. A stale result is never served, and a listing names the inputs that
+changed. A writer refuses to store a result whose inputs are not those the file holds.
+So a changed column leaves every result that did not read it served, and a reader
+checks a result without computing anything again.
 
 **The identity of a segmented file is a chain over its batches** (§ 13; ADR 0028, S6).
-`id_0` is the identity of the base run, computed as above over the base's sections, and
-recorded in the manifest when the first segment is appended. After the append of batch
-`k`, the identity is `id_k = BLAKE3(id_{k−1} ‖ digest_k)`, the two values as 32 bytes
-each, where `digest_k` is the **batch digest**: BLAKE3, by the rule above, over the graph
-sections of batch `k`'s run as the append first wrote them. The manifest records each
-batch digest at the append; it is never recomputed. A merge or a compaction writes new
-runs but keeps the manifest's batch digests, so it never changes the identity: a file
-whose runs were all merged keeps its manifest, required bit 0 and `id_k`. `verify` checks
-a merged run byte for byte against the runs it replaced (ADR 0028, A3); that check, not
-the identity, protects stored results against a faulty merge. A result keyed by `id_j`,
-with `j < k`, is a result about a prefix of the current graph.
+`id_0` is the identity of the base run's graph, computed as above, and recorded in the
+manifest when the first segment is appended. After the append of batch `k`, the identity
+is `id_k = BLAKE3(id_{k−1} ‖ digest_k)`, the two values as 32 bytes each, where `digest_k`
+is the **batch digest**: the identity, by the rule above, of the lists that batch `k`'s
+run holds, as the append first wrote them, with `n` the node count `n_k` after the batch
+and the directedness of the file. The manifest records each batch digest at the
+append; it is never recomputed. A merge or a compaction writes new runs but keeps the
+manifest's batch digests, so it never changes the identity: a file whose runs were all
+merged keeps its manifest, required bit 0 and `id_k`. `verify` checks a merged run byte
+for byte against the runs it replaced (ADR 0028, A3); that check, not the identity,
+protects stored results against a faulty merge. A result keyed by `id_j`, with `j < k`,
+is a result about a prefix of the current graph.
 
-A reader serves a stored result only for a graph with the identity in its key: after an
-append the graph has a new identity, and results stored before it remain what they are,
-results as of the earlier graph, never served as results of the new one.
+A reader serves a stored result only for a graph with the identity in its key, and only
+while its inputs are unchanged: after an append the graph has a new identity, and results
+stored before it remain what they are, results as of the earlier graph, never served as
+results of the new one.
 
 **Ids are never reused** (ADR 0003). A node or edge id names the same node or edge for
 the life of the file, through appends, merges and compaction; a node whose events were
 all retracted keeps its id. Every stored result is indexed by these ids.
 
-**Results.** A result on the whole graph (`docs/api-sketch.md` § 2.8) is a section of
-kind 10 named `results/<operation>/<key>`, with a provenance record of its own named
-`results/<operation>/<key>.provenance`. The record's operation is the operation (such as
+**Results.** A result on the whole graph (`docs/api-sketch.md` § 2.8) is found by its own
+provenance record, named `<result>.provenance`, where `<result>` is
+`results/<operation>/<key>`. The record's operation is the operation (such as
 `pagerank`), and its parameters are the result's **cache key**: `graph` (the identity
 above), `version` (the version of the operation's algorithm, in decimal; not the engine's
 version, which is the record's `engine`), `deterministic` (`true` or `false`), and every
@@ -288,12 +372,41 @@ the memory budget, the thread count or the scratch directory). `<key>` is 32 low
 hexadecimal digits: the first 16 bytes of BLAKE3 of the record encoded as above with only
 its operation and parameters set (engine empty, times unknown, no inputs). A reader looks
 a result up by that name and serves it only when the record's operation and parameters
-are exactly the key it asks for and the file's identity is the key's `graph`; the name
-alone is never trusted. A look-up reads the record (checked against its hash) and the
-section's first 16 bytes, not the values: like any section, a result is checked against
-its hash when it is verified (§ 7, § 12), not on every read. Storing a result under a key
-already stored removes the old section and record in the same commit. An operation name
-is not empty and holds no `/`. The section holds:
+are exactly the key it asks for, the file's identity is the key's `graph`, and the result
+is not stale; the name alone is never trusted. A look-up reads the record (checked against
+its hash), the records of the columns it read, and the first bytes of the result's
+sections, not the values: like any section, a result is checked against its hash when it
+is verified (§ 7, § 12), not on every read. Storing a result under a key already stored
+removes its old sections and record in the same commit. An operation name is not empty
+and holds no `/`.
+
+**The stored form of a result.** A result is a set of named, typed columns over a domain
+(ADR 0033). Each column is stored as a property column (`eg-columns.md` § 3 to § 5), in the
+sections `<result>/arrow/<column>`, `<result>/layout/<column>` and
+`<result>/stats/<column>` (kinds 7, 8 and 9), each referring to the result's record. Their
+bytes, types, nulls, statistics and checks are those of `eg-columns.md`: one reader serves
+property columns and results, and pyarrow and Polars read a result as they read a column.
+
+- **The column descriptor** is the Arrow field of each column (name, type, nullable) and,
+  in the record's parameters, `schema.domain` — `nodes`, `pairs`, `levels`, `rows` (the
+  node-keyed rows and groups of ADR 0033) or `one` — and for each column
+  `schema.column.<name>`: `node` (a node id of the graph), `group` (the group key of a
+  row) or `value`. They are part of the key: the schema is a function of the operation
+  and its parameters (ADR 0032), so they add nothing that the call does not fix.
+- **Node ids** are `uint32` while the graph has fewer than 2^32 nodes and `uint64`
+  otherwise; every reader of version 1 accepts both for a column of node ids, and returns
+  them to the user as u64-capable ids (ADR 0003, ADR 0033).
+- **The null rule.** A row of a dense domain (`nodes`, `pairs`, `levels`, `one`) holds a
+  value in every column, unless the column's field is nullable: a null then means that
+  the row has no value (a node that a traversal did not reach), never a sentinel. A row
+  of `rows` holds its `node` and `group` columns, never null, and a null in a `value`
+  column for which it has no value. A node absent from a `rows` result has no row.
+- Floating-point values follow § 1: canonical NaN, no −0.0.
+
+**Values written before the stored form (kind 10).** The engine writes each result as one
+section of kind 10 named `<result>`, until `f1-02-result-model` moves every result to the
+stored form above; the 1.0 freeze (`m2-36-format-freeze`) removes kind 10. Such a section
+holds:
 
 ```
 offset  size  field
@@ -304,32 +417,19 @@ offset  size  field
 ```
 
 The values start 16 bytes into a section that starts at a multiple of 4096, so a memory
-map serves them aligned for their type. **Node ids in a result** are `u32` (value type 1)
-while the graph has fewer than 2^32 nodes, and `u64` (value type 2) otherwise; every
-reader of version 1 accepts both for a column of node ids, and returns them to the user
-as u64-capable ids (ADR 0003, ADR 0033). Floating-point values follow § 1: canonical NaN,
-no −0.0.
-
-**Results derived from results.** A result computed from other stored results (a layout
-from a hierarchy, a hierarchy from a community partition) lists them in its record's
-`inputs`, in the order the operation read them: `name` is the input result's section
-name, `bytes` its length, `modified` not known, `algorithm` `"blake3"`, and `digest` the
-input section's 32-byte hash. So a reader can walk the chain of a result, and a result
-whose inputs were replaced is found stale without recomputing it (rule R8 of
-`docs/research/review-2026-12/r9-dynamic/synthesis.md` § 3).
+map serves them aligned for their type.
 
 **Parts of a result.** A result that needs more than one array (the levels of a
 community hierarchy, `eg-communities.md`) keeps the others as **parts**: sections named
-`<result>/<part>`, where `<result>` is the result's section name and `<part>` is not
-empty, each referring to the result's own record. A part holds typed values (kind 10,
-with the layout above) or an adjacency (kinds 11, 12 and 13, named `<part>.index`,
-`<part>.data` and `<part>.events`, with the layouts of kinds 2, 3 and 5; the events give
-each entry's weight). A reader finds a part only through its result, and serves it only
-when it refers to the result's record. Storing a result under a key already stored
-removes the old parts too, in the same commit. A part is not itself a result: a listing
-of results counts its bytes with its result's. The adjacency of a part does not define
-the graph, so it does not enter the graph identity; `verify --deep` checks its structure
-as for kinds 2, 3 and 5, and that its lists are symmetric, loops allowed.
+`<result>/<part>`, where `<part>` is not empty, each referring to the result's own record.
+A part holds typed values (kind 10, with the layout above) or an adjacency (kinds 11, 12
+and 13, named `<part>.index`, `<part>.data` and `<part>.events`, with the layouts of kinds
+2, 3 and 5; the events give each entry's weight). A reader finds a part only through its
+result, and serves it only when it refers to the result's record. Storing a result under
+a key already stored removes the old parts too, in the same commit. A part is not itself
+a result: a listing of results counts its bytes with its result's. The adjacency of a
+part is not the graph's: `verify --deep` checks its structure as for kinds 2, 3 and 5, and
+that its lists are symmetric, loops allowed.
 
 **Other parameters.** No field beyond the key/value parameters is needed for what the
 measurement review asks a build to record (`docs/research/sota-measurement.md`, § 4,
@@ -566,22 +666,9 @@ from the TOC alone (`Container::reclaimable_bytes`).
   None are defined in 1.0.
 - **Unknown kinds** are listed and skipped — only kinds the reader does not know; the
   kinds 1.0 defines, 2–5 above all, are read by every reader that reads the graph (§ 5).
-  A kind added after 1.0 that defines the graph (and so enters its identity, § 6) is
-  announced with a required feature bit.
+  A kind added after 1.0 that defines the graph (and so changes what its identity is
+  computed over, § 6) is announced with a required feature bit.
   **Unknown codecs** make a section unreadable but not unverifiable (§ 5).
-
-**Open before the 1.0 freeze.** Two choices of this version are expensive to change once
-files are frozen, and are taken first (`plan/issues/f1-15-eg-identity-and-results.md`):
-
-- **The graph identity** of § 6 is a hash of encoded sections, so a codec change, a
-  re-encode of long lists or one added property column changes it, and every stored
-  result and every map's `source.graph` (`egmap.md` § 2.2) with it. The alternative is a
-  digest of the logical graph computed at build, with one digest per property column
-  named by the results that read it.
-- **The results' encoding** of § 6 (EGRES: four value types, no column descriptor, no
-  null rule) sits beside the Arrow-compatible columns of kinds 7–9 (`eg-columns.md`).
-  The alternative is to store results as such columns, with a descriptor and a null
-  rule.
 
 ## 11. Memory maps and concurrent use
 
@@ -660,7 +747,25 @@ so a crash leaves no stale lock.
 - **A result of many arrays is one result with parts**, not many results: one key, one
   record and one look-up find all of it, and replacing it cannot leave a stale array.
   The adjacencies of parts have kinds of their own (11–13) rather than kinds 2, 3 and
-  5, so that a result never changes the graph identity it is keyed by.
+  5, so that no reader takes one for the graph's.
+- **The graph identity is a digest of the logical graph, computed at build** (§ 6), not
+  a hash of the encoded sections. A codec change, a re-encoding of long lists, `compact`
+  or an added column then keeps every stored result and every map's `source.graph`
+  (`egmap.md` § 2.2). Iceberg and Delta key snapshots by their logical content and mark
+  a compaction as not changing data. Readers take the digest from the record, so opening
+  a file and looking up a result read no list; the build pays one more pass over its
+  out-adjacency, and `verify --deep` hashes the lists it decodes anyway.
+- **Columns are outside the identity, each with a digest that results name as inputs**
+  (§ 6, "Lineage"), so a changed column makes stale only the results that read it.
+- **Results are stored as Arrow columns** with a descriptor and a null rule (§ 6), the
+  form of the property columns, rather than EGRES values with a descriptor added. One
+  column encoding has one reader, one fuzz target and one checker, and Arrow tools read
+  results without Everygraph. Exploratory A/B in PR #516 (an in-memory file, f64
+  values, one thread, interleaved, median of 7 to 101 runs, on a loaded machine): reading every value costs
+  the same or less in the Arrow form (0.78× to 0.93× of EGRES from 2^20 to 2^27
+  values; 1.28× at 1,000 values, 3 µs either way); a look-up costs 1.6 to 3 µs more,
+  for the layout section and the check of the Arrow framing. No cost decides against
+  the simpler format.
 - **The cache key holds the algorithm's version, not the engine's.** An upgrade that
   does not change an algorithm keeps its stored results; one that does changes the
   version and so the key (`docs/api-sketch.md` § 2.10).
@@ -675,7 +780,7 @@ so a crash leaves no stale lock.
   the same choice: a compaction is marked as not changing data, and data sequence
   numbers survive rewrites.
 - **Segments are reserved now, built later** (§ 13): required bit 0, the `seg/` names,
-  kind 6 and the graph identity cost nothing in an unsegmented file, and let
+  kind 6 and the identity chain cost nothing in an unsegmented file, and let
   appends (m9-04) arrive without a new major version
   (`docs/research/sota-dynamic.md` § 0.2). One commit may add a segment and drop the
   runs a merge replaced; a reader of an earlier commit keeps reading those runs (§ 11).

@@ -40,8 +40,9 @@ use everygraph_format::adjacency::{
     merge,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_io::MmapSource;
-use everygraph_kernels::edge_map::{Csr, Plan as Lanes, RawCopy, Settings};
+use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
 use everygraph_kernels::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -75,14 +76,29 @@ fn machine() -> Machine {
 
 type File = Container<MemorySource<Vec<u8>>>;
 
-/// A graph file in memory whose graph is the adjacency index `index`, keeping the
-/// result `kept` of an operation.
-fn graph_file(index: &[u8], kept: Option<(&Operation<'_>, &Output)>) -> File {
+/// A graph file in memory whose graph is the adjacency `side`, with the identity the
+/// build records, keeping the result `kept` of an operation.
+fn graph_file(side: &Side, kept: Option<(&Operation<'_>, &Output)>) -> File {
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, index, None)
+    let data = side.data.as_slice().unwrap();
+    w.add_section(
+        "adjacency.out.index",
+        Kind::ADJACENCY_INDEX,
+        &side.index_bytes,
+        None,
+    )
+    .unwrap();
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, data, None)
         .unwrap();
+    // The identity, by which a session and a kept result know their graph. The events
+    // of a multigraph are kept beside the file, so its file records none.
+    if !side.index.has_events() {
+        let record = Provenance::default();
+        let memory = Memory::unlimited();
+        identity::seal(&mut w, "provenance/ingest", record, true, &memory).unwrap();
+    }
     if let Some((op, out)) = kept {
-        let graph = w.graph_identity();
+        let graph = w.graph_identity().unwrap();
         run::store(&mut w, op, graph, &Provenance::default(), out).unwrap();
     }
     w.commit().unwrap();
@@ -148,8 +164,8 @@ impl Side {
         if mapped { &self.map } else { &self.data }
     }
 
-    fn csr(&self) -> Csr<'_> {
-        Csr::new(&self.offsets, &self.targets).unwrap()
+    fn csr(&self) -> Raw<'_> {
+        Raw::new(&self.offsets, &self.targets).unwrap()
     }
 }
 
@@ -217,7 +233,7 @@ impl Stored {
     fn new(offsets: Vec<u64>, targets: Vec<u32>, directed: bool) -> Self {
         let out = Side::new(offsets, targets);
         Self {
-            file: graph_file(&out.index_bytes, None),
+            file: graph_file(&out, None),
             inn: directed.then(|| Side::inn(&out)),
             events: [None, None],
             out,
@@ -263,7 +279,7 @@ impl Stored {
             (None, None)
         };
         Self {
-            file: graph_file(&out.index_bytes, None),
+            file: graph_file(&out, None),
             inn,
             events: [Some(out_events), in_events],
             out,
@@ -956,7 +972,7 @@ fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
         ..Force::default()
     };
     assert!(!run::kept(&s.file, &op, false, s.nodes()).unwrap());
-    s.file = graph_file(&s.out.index_bytes, Some((&op, &reference)));
+    s.file = graph_file(&s.out, Some((&op, &reference)));
     assert!(run::kept(&s.file, &op, false, s.nodes()).unwrap());
     assert!(!run::kept(&s.file, &Operation::KCore, false, s.nodes()).unwrap());
     let mut graph = s.graph();
@@ -1512,7 +1528,7 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         .collect();
     let cap = everygraph_core::MAX_ALLOCATION_BYTES;
     assert!(8 * offsets.len() as u64 <= cap);
-    let parts = RawCopy::parts(&offsets).unwrap();
+    let parts = Raw::parts(&offsets).unwrap();
     for r in &parts {
         let entries = offsets[r.end as usize] - offsets[r.start as usize];
         assert!(4 * entries <= cap, "{r:?}: {entries} entries");

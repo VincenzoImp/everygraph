@@ -117,7 +117,15 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         .values()
         .ok_or(BuildError::TooLarge("a node with 2^32 items or more"))?;
     let costs = Costs::of::<T>(events, columns);
-    let layout = Layout::new(values, nodes, items.blocks(), work, (events, costs), tuning)?;
+    let layout = Layout::new(
+        values,
+        nodes,
+        items.blocks(),
+        work,
+        (events, costs),
+        tuning,
+        cx.threads,
+    )?;
     drop(counts);
 
     let (resident, spills, spilled_bytes) =

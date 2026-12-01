@@ -3,8 +3,8 @@
 //! Strong components (#223) on generated directed graphs, against the oracle's Tarjan:
 //!
 //! - **Same answer everywhere.** Labels and work counts are identical at 1, 3 and 8
-//!   threads, with chunks of 16 and 65,536 entries, over raw arrays, the compressed
-//!   format in the heap and raw targets streamed. `tests/oracle.rs` adds the memory map,
+//!   threads, with chunks of 16 and 65,536 entries, over raw arrays and the compressed
+//!   format in the heap and streamed. `tests/oracle.rs` adds the memory map,
 //!   the in-lists that `everygraph-ingest` derives, and the Python references.
 //! - **Relabel.** Under a permutation of the nodes, two nodes share a component exactly
 //!   when their images do.
@@ -18,12 +18,13 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Csr, Error, Plan, Settings, Source, Stream, Work};
+use everygraph_io::faults::{self, Faulty};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, Work};
 use everygraph_kernels::scc::scc;
 use everygraph_oracle::projection::Adjacency as Analytic;
 use everygraph_oracle::reference;
@@ -114,8 +115,8 @@ fn labels<S: Source>(out: &S, inn: &S, threads: usize, chunk: u64) -> (Vec<u32>,
         settings: Settings,
     ) -> (Vec<u32>, Work, Work) {
         Plan::with_pair(out, inn, memory, settings, |po, pi| {
-            let (l, _held) = scc(&po, &pi, memory).unwrap();
-            let l = l.into_iter().map(AtomicU32::into_inner).collect();
+            let l = scc(&po, &pi, memory).unwrap();
+            let l = l.iter().map(|a| a.load(Relaxed)).collect();
             (l, po.work(), pi.work())
         })
         .unwrap()
@@ -128,8 +129,8 @@ fn strong(g: &Digraph) -> Vec<u32> {
     let (oo, ot) = g.lists(false);
     let (io, it) = g.lists(true);
     let got = labels(
-        &Csr::new(&oo, &ot).unwrap(),
-        &Csr::new(&io, &it).unwrap(),
+        &Raw::new(&oo, &ot).unwrap(),
+        &Raw::new(&io, &it).unwrap(),
         1,
         1 << 16,
     );
@@ -146,12 +147,11 @@ fn everywhere(g: &Digraph) -> Vec<u32> {
         AdjacencyIndex::parse(&eo.index).unwrap(),
         AdjacencyIndex::parse(&ei.index).unwrap(),
     );
-    let bytes =
-        |t: &[u32]| MemorySource::new(t.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>());
-    let (bo, bi) = (bytes(&ot), bytes(&it));
+    let unmapped = |d: &[u8]| Faulty::new(MemorySource::new(d.to_vec()), faults::Plan::NONE);
+    let (bo, bi) = (unmapped(&eo.data), unmapped(&ei.data));
     let want = labels(
-        &Csr::new(&oo, &ot).unwrap(),
-        &Csr::new(&io, &it).unwrap(),
+        &Raw::new(&oo, &ot).unwrap(),
+        &Raw::new(&io, &it).unwrap(),
         1,
         1 << 16,
     );
@@ -159,8 +159,8 @@ fn everywhere(g: &Digraph) -> Vec<u32> {
     for threads in [1, 3, 8] {
         for chunk in [16, 1 << 16] {
             let csr = labels(
-                &Csr::new(&oo, &ot).unwrap(),
-                &Csr::new(&io, &it).unwrap(),
+                &Raw::new(&oo, &ot).unwrap(),
+                &Raw::new(&io, &it).unwrap(),
                 threads,
                 chunk,
             );
@@ -171,8 +171,8 @@ fn everywhere(g: &Digraph) -> Vec<u32> {
                 chunk,
             );
             let stream = labels(
-                &Stream::new(&oo, &bo).unwrap(),
-                &Stream::new(&io, &bi).unwrap(),
+                &Compressed::streamed(&xo, &bo, 0).unwrap(),
+                &Compressed::streamed(&xi, &bi, 0).unwrap(),
                 threads,
                 chunk,
             );
@@ -282,9 +282,9 @@ fn many_batches_parts_and_a_high_diameter() {
 fn refusals() {
     let g = layered(500);
     let ((oo, ot), (io, it)) = (g.lists(false), g.lists(true));
-    let (out, inn) = (Csr::new(&oo, &ot).unwrap(), Csr::new(&io, &it).unwrap());
+    let (out, inn) = (Raw::new(&oo, &ot).unwrap(), Raw::new(&io, &it).unwrap());
     let no_offsets = vec![0_u64; oo.len()];
-    let none = Csr::new(&no_offsets, &[]).unwrap();
+    let none = Raw::new(&no_offsets, &[]).unwrap();
     let tight = Memory::from(Arc::new(Budget::new(4096)));
     let memory = Memory::unlimited();
     Plan::with_pair(&out, &inn, &tight, Settings::default(), |po, pi| {
@@ -326,12 +326,12 @@ fn a_hub_reached_by_many_sources_reserves_only_the_pairs_it_finds() {
     arcs.extend(b.iter().map(|&y| (h, y)));
     let g = Digraph { n, arcs };
     let ((oo, ot), (io, it)) = (g.lists(false), g.lists(true));
-    let (out, inn) = (Csr::new(&oo, &ot).unwrap(), Csr::new(&io, &it).unwrap());
+    let (out, inn) = (Raw::new(&oo, &ot).unwrap(), Raw::new(&io, &it).unwrap());
     let budget = Arc::new(Budget::new(u64::MAX));
     let memory = Memory::from(budget.clone());
     let labels = Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
-        let (l, _held) = scc(&po, &pi, &memory).unwrap();
-        l.into_iter().map(AtomicU32::into_inner).collect::<Vec<_>>()
+        let l = scc(&po, &pi, &memory).unwrap();
+        l.iter().map(|a| a.load(Relaxed)).collect::<Vec<_>>()
     })
     .unwrap();
     assert_eq!(

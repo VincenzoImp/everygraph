@@ -26,11 +26,22 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 Not in this issue: removing the 2^27-node refusals and caps (`run.rs` l. 356–388 and the `#169` notes in `edge_map/`, `kcore.rs`, `view.rs`). They stay until {{#f1-03-node-array}}, which lifts them with tests above 2^27 nodes. No result changes here.
 
 **Acceptance criteria**
-- [ ] One per-node array type in `everygraph-core`; `rg 'NodeCells|struct Pieces|community::Column|Vec<Atomic'` finds no product use outside it
+- [ ] One per-node array type in `everygraph-core`; `rg 'struct Pieces|struct Column<T>|Vec<Atomic|SegVec::try_with_len' crates` finds no product use outside it (a `SegVec` stays only where a vector grows), and `NodeCells` holds no storage of its own (it stays as the branded view that loads a `Node` without a check, over a `NodeArray`)
 - [ ] The determinism grid and the oracle corpus give the same hashes as before
 - [ ] The plan's memory bound still holds against `Budget::peak` on the oracle corpus (`crates/everygraph-kernels/tests/planner.rs`)
 - [ ] An interleaved A/B on union–find components and PageRank, orkut, 16 threads, before and after: the ratio and its interval in the pull request (exploratory). A slowdown is a finding with its cause, not a silent change
 - [ ] A wasm32 test crosses a segment boundary with a small segment size
 - [ ] Tier-2 review (unchecked indexing, atomics, memory accounting)
+
+**Slice 1** (`Part of #407`): `everygraph_core::NodeArray` (plain and atomic, the segment rule, first-touch `Placement`, a `usize` index, a parallel fill in the core's one `unsafe` module) and every per-node array of `everygraph-kernels` (the `Atomics` alias, SSSP's `bits`, BFS's `distance`, `parent` and seen bits, components' sizes and numbers, `NodeCells`' storage, `NodeSet`, SCC's `Pieces`, k-core, PageRank, degrees, a view's touched bits), the result columns of `run::Column` and their readers in `everygraph-py` and `everygraph-cli`, and the per-node bits of `everygraph-query`.
+
+**What is left**
+- Community: `Column` (`crates/everygraph-community/src/column.rs`) and its call sites, after {{#f3-02-leiden-schedule}} merges.
+- Per-entry arrays: the pair weights of `run.rs` (`edge_weights`, `Lanes::weights`), `View::gather` and the view selections of `everygraph-query` (`select`, `Events::kept`). They meet the 1 GiB cap of `SegVec` (C2), which {{#f1-03-node-array}} lifts with tests above 2^27 entries; moving them here would lift it untested.
+- Per-node and per-entry arrays of the sources, left while the `Source` rework (#510) settles: `edge_map/view.rs` l. 127 (node and entry bits of a view), 182 (`view degrees`), 241 (`view offsets`), 364 (`View::gather`), 465–466 (`view rank directory`, `view parent ids`); `edge_map/source.rs` l. 547 and 570 (the raw copy's offsets and edges, which also meet the C22 cap of f1-03).
+- `everygraph-map`'s verifier (`egmap/verify.rs` l. 51, 118–120: per-region arrays) and the query's hash tables (`seen.rs` l. 128, 162), which are fixed-length per table.
+- Fixed-length arrays that are not per node: component sizes and roots (`components::number`), shells, top-k, the frontier runs of `edge_map/mod.rs`, the block cache's maps. They stay `SegVec` until a second slice decides whether "per entry" covers them.
+- The allocation rule's advice in the four identical `clippy.toml` files (kernels, community, map, query) still names `SegVec::try_with_len` for a buffer of fixed length; it changes with community's slice.
+- Outside this crate set: `everygraph-ingest`'s `Fingerprints` and edge atomics (`build/rows.rs`), when ingest is free.
 
 **Depends on** {{#f0-01-sources}}

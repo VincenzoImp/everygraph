@@ -36,11 +36,11 @@ use everygraph_format::container::{Container, Provenance, Writer, compact};
 use everygraph_ingest::build::{BuildOptions, Duplicates, GraphOptions, SelfLoops, Silent};
 use everygraph_ingest::native::{self, Job, Output, Spec, Written};
 use everygraph_ingest::text::{TextOptions, TextReader};
-use everygraph_kernels::edge_map::{Compressed, Csr, Settings};
+use everygraph_kernels::edge_map::{Compressed, Raw, Settings};
 
 /// Leiden's result on `lists` at 3 threads.
 fn run(lists: &Lists, o: &Options) -> Communities {
-    let csr = Csr::new(&lists.offsets, &lists.targets).unwrap();
+    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     on(3, || communities(&csr, Settings::default(), o))
 }
 
@@ -274,7 +274,7 @@ fn compact_keeps_the_communities() {
     let mut bytes = original.clone();
     for _ in 0..2 {
         let mut w = Writer::update(MemorySource::new(bytes)).unwrap();
-        let key = hierarchy::key(w.graph_identity(), &o).unwrap();
+        let key = hierarchy::key(w.graph_identity().unwrap(), &o).unwrap();
         in_file(&original, |s| {
             hierarchy::store(
                 &mut w,

@@ -330,7 +330,7 @@ listed in `measured.changes`.
   (an operation that used no scratch), the relative error is `0` if `value` is 0 too,
   and otherwise undefined: it is recorded as `null`, next to the absolute error
   `value − actual` in the quantity's unit. The validation matrix
-  (`f1-09-validation-matrix`) records these errors in every cell; no test depends on a
+  (`everygraph-bench matrix report`) records these errors in every cell; no test depends on a
   wall time measured under load.
 - **P-19** No time is predicted. A plan, a dry run and `explain` before a run show
   no duration, and no field of the plan holds seconds. Time appears only as measured:

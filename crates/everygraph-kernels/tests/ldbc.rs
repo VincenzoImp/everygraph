@@ -5,8 +5,8 @@
 //! in-lists of a directed graph, from the in-adjacency `everygraph-ingest` derives), `PageRank` (f64, the data set's fixed iteration count:
 //! `tol = 0`, directed and undirected), SSSP on weighted data sets, and WCC (#48),
 //! sampled and in one pass, on the merged lists of a directed graph. Each runs on raw
-//! arrays and on targets streamed from a file, at 1 and 8 threads; the results must be
-//! identical bit for bit as well.
+//! arrays and on the compressed format streamed from a file, at 1 and 8 threads; the
+//! results must be identical bit for bit as well.
 //!
 //! Opt-in: `EVERYGRAPH_LDBC_GRAPHS` names a directory with one unpacked data set per
 //! subdirectory (`oracle/ldbc-unpack.sh`; `oracle/run-ci.sh` sets it). Data sets with more
@@ -20,12 +20,13 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, NodeArray, par};
+use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_io::FileSource;
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{Csr, Plan, Settings, Source, Stream};
+use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{Graph, PageRank, pagerank, strength};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
@@ -49,11 +50,11 @@ fn run_on<S: Source>(
     let memory = Memory::unlimited();
     let settings = Settings::default();
     let e = |e: everygraph_kernels::edge_map::Error| e.to_string();
-    let ids = |labels: Vec<AtomicU32>| {
+    let ids = |labels: NodeArray<AtomicU32>| {
         Values::Ints(
             labels
-                .into_iter()
-                .map(|l| g.ids.ids[usize::try_from(l.into_inner()).expect("u32 fits")])
+                .iter()
+                .map(|l| g.ids.ids[usize::try_from(l.load(Relaxed)).expect("u32 fits")])
                 .collect(),
         )
     };
@@ -71,8 +72,8 @@ fn run_on<S: Source>(
                 let hops = bfs(&po, Some(&pi), source()?, &Bfs::default(), &memory).map_err(e)?;
                 Ok(Values::Ints(
                     hops.distance
-                        .into_iter()
-                        .map(|d| match d.into_inner() {
+                        .iter()
+                        .map(|d| match d.load(Relaxed) {
                             UNREACHED => UNREACHABLE,
                             d => d.into(),
                         })
@@ -84,7 +85,7 @@ fn run_on<S: Source>(
                     symmetric: true,
                     sample,
                 };
-                wcc(&po, &memory, options).map(|(l, _)| ids(l)).map_err(e)
+                wcc(&po, &memory, options).map(ids).map_err(e)
             }
             Algorithm::Pr => {
                 let s = strength(&po, None, directed, &memory).map_err(e)?;
@@ -118,14 +119,17 @@ fn run_on<S: Source>(
     result.map_err(|e| e.to_string())?
 }
 
-fn csr(l: Lists<'_>) -> Csr<'_> {
-    Csr::new(l.offsets, l.targets).expect("csr")
+fn csr(l: Lists<'_>) -> Raw<'_> {
+    Raw::new(l.offsets, l.targets).expect("csr")
 }
 
-fn stream_file(lists: Lists<'_>, path: &Path) -> FileSource {
-    let bytes: Vec<u8> = lists.targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-    std::fs::write(path, bytes).expect("write targets");
-    FileSource::open(path).expect("open targets")
+/// The index of `lists` encoded, and its data part written to `path` and opened for
+/// positional reads.
+fn stream_file(lists: Lists<'_>, path: &Path) -> (AdjacencyIndex, FileSource) {
+    let encoded = encode(lists.offsets, lists.targets).expect("encode");
+    std::fs::write(path, &encoded.data).expect("write the data part");
+    let index = AdjacencyIndex::parse(&encoded.index).expect("an index");
+    (index, FileSource::open(path).expect("open the data part"))
 }
 
 fn check_dataset(dir: &Path, tmp: &Path) -> Vec<Row> {
@@ -166,8 +170,8 @@ fn check_dataset(dir: &Path, tmp: &Path) -> Vec<Row> {
         let (fo, fi) = (stream_file(out, &files[0]), stream_file(inn, &files[1]));
         let raw = (csr(out), csr(inn));
         let streamed = (
-            Stream::new(out.offsets, &fo).expect("stream"),
-            Stream::new(inn.offsets, &fi).expect("stream"),
+            Compressed::streamed(&fo.0, &fo.1, 0).expect("stream"),
+            Compressed::streamed(&fi.0, &fi.1, 0).expect("stream"),
         );
         let mut first: Option<Values> = None;
         let samples: &[bool] = if a == Algorithm::Wcc {

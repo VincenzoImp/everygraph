@@ -5,17 +5,14 @@
 //! list, the graph file) and the arrays a streamed run reads from.
 
 use std::fmt::Debug;
-use std::fs::File;
-use std::io::{BufWriter, Write as _};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError, NodeId};
-use everygraph_format::adjacency::Adjacency;
+use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError};
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
-    BuildError, BuildOptions, GraphOptions, OUT_INDEX, Sample, Silent, estimate,
+    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Sample, Silent, estimate,
 };
 use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
@@ -24,9 +21,7 @@ use everygraph_ingest::text::{Delimiter, Header, TextOptions, TextReader};
 use everygraph_io::{FileSink, FileSource, MmapSource, PoolSettings, ReadPool};
 use everygraph_kernels::components::{self, WccOptions};
 use everygraph_kernels::degrees::{self, Loop};
-use everygraph_kernels::edge_map::{
-    Compressed, CompressedStream, Error, Plan, Settings, Source, Stream,
-};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source};
 use everygraph_kernels::kcore;
 use everygraph_kernels::pagerank::{self, PageRank};
 use everygraph_kernels::planner;
@@ -44,10 +39,8 @@ const KEY_CHUNK: usize = 1 << 12;
 
 const EDGES: &str = "edges.txt";
 const GRAPH: &str = "graph.eg";
-const TARGETS: &str = "targets.u32";
 
-/// What an operation reads: files in a directory, opened, and the arrays of a streamed
-/// run. Made outside the measurement.
+/// What an operation reads: files in a directory, opened. Made outside the measurement.
 #[derive(Debug)]
 pub struct Input {
     /// The directory of the files.
@@ -56,8 +49,9 @@ pub struct Input {
     pub nodes: u32,
     text: MmapSource,
     graph: MmapSource,
-    targets: FileSource,
-    offsets: Vec<u64>,
+    /// The graph file opened for positional reads, as Python opens it for a streamed
+    /// run.
+    file: Container<FileSource>,
     costs: Vec<f64>,
     lines: Vec<usize>,
 }
@@ -76,18 +70,6 @@ impl Input {
         std::fs::create_dir_all(&scratch).expect("the scratch directory");
         ingest_into(&text, &Memory::unlimited(), &scratch, &dir.join(GRAPH)).expect("the build");
         std::fs::remove_dir(&scratch).expect("an empty scratch directory");
-        let graph = MmapSource::open(dir.join(GRAPH)).expect("the graph file");
-        let g = Graph::open(&graph, &Memory::unlimited()).expect("the graph");
-        let data = g.data().expect("the data part");
-        let lists = Adjacency::new(g.index(), data.as_slice().expect("mapped")).expect("lists");
-        let mut out = BufWriter::new(File::create(dir.join(TARGETS)).expect("the targets"));
-        let mut list = Vec::new();
-        for v in 0..g.nodes() {
-            for t in lists.neighbors(NodeId::new(v), &mut list).expect("a list") {
-                out.write_all(&t.to_le_bytes()).expect("the targets");
-            }
-        }
-        out.flush().expect("the targets");
         Self::reopen(dir)
     }
 
@@ -99,22 +81,18 @@ impl Input {
     pub fn reopen(dir: &Path) -> Self {
         let text = MmapSource::open(dir.join(EDGES)).expect("the edge list");
         let graph = MmapSource::open(dir.join(GRAPH)).expect("the graph file");
-        let index = Graph::open(&graph, &Memory::unlimited()).expect("the graph");
-        let mut offsets = vec![0];
-        offsets.extend(index.index().degrees(0..index.nodes()).scan(0, |end, d| {
-            *end += u64::from(d);
-            Some(*end)
-        }));
-        drop(index);
-        let entries = offsets.last().copied().unwrap_or(0);
+        let g = Graph::open(&graph, &Memory::unlimited()).expect("the graph");
+        let (nodes, entries) = (g.nodes(), g.index().entries());
+        drop(g);
         Self {
             dir: dir.to_path_buf(),
-            nodes: u32::try_from(offsets.len() - 1).expect("u32 nodes"),
+            nodes,
             lines: line_starts(text.as_slice().unwrap_or_default()),
             text,
             graph,
-            targets: FileSource::open(dir.join(TARGETS)).expect("the stream's targets"),
-            offsets,
+            file: FileSource::open(dir.join(GRAPH))
+                .and_then(|f| Container::open(f).map_err(std::io::Error::other))
+                .expect("the graph file"),
             costs: (0..entries).map(|e| 1.0 + (e % 7) as f64).collect(),
         }
     }
@@ -122,7 +100,7 @@ impl Input {
     /// Heap bytes the input holds: what a child process holds before the operation.
     #[must_use]
     pub fn heap_bytes(&self) -> u64 {
-        ((self.offsets.len() + self.costs.len() + self.lines.len()) * 8) as u64
+        ((self.costs.len() + self.lines.len()) * 8) as u64
     }
 }
 
@@ -267,7 +245,8 @@ impl KeySource for Keys<'_> {
 pub enum Regime {
     /// The compressed lists of the graph file, mapped (the in-memory mode, D11).
     Mapped,
-    /// Raw lists read from a file in batches (the semi-external mode).
+    /// The compressed lists of the graph file, read by positional reads in windows of
+    /// the smallest size (the semi-external mode).
     Streamed,
     /// The compressed lists of the graph file, read through a block cache of a quarter
     /// of them, read ahead by a pool of threads (random access out of core, ADR 0029).
@@ -475,7 +454,12 @@ impl Op {
                 kernel.run(&lists, input, memory, false)
             }
             Self::Kernel(kernel, Regime::Streamed) => {
-                let lists = Stream::new(&input.offsets, &input.targets).map_err(other)?;
+                // As `run::execute` streams: the index of the mapped file, the data part
+                // by positional reads of the file.
+                let g = Graph::open(&input.graph, memory)
+                    .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
+                let data = input.file.section(OUT_DATA).map_err(other)?;
+                let lists = Compressed::streamed(g.index(), &data, 0).map_err(other)?;
                 kernel.run(&lists, input, memory, false)
             }
             Self::Kernel(kernel, Regime::Cached) => {
@@ -493,7 +477,7 @@ impl Op {
                     let quarter = CacheSettings::new(data.len() / 4, THREADS.get());
                     let cache =
                         BlockCache::with_read_ahead(ahead, memory, quarter).map_err(refused)?;
-                    let lists = CompressedStream::new(g.index(), &cache, 0).map_err(other)?;
+                    let lists = Compressed::streamed(g.index(), &cache, 0).map_err(other)?;
                     kernel.run(&lists, input, memory, true)
                 })
                 .map_err(refused)?
@@ -634,9 +618,9 @@ impl Kernel {
                     symmetric: true,
                     sample: true,
                 };
-                let (labels, held) = components::wcc(&plan, memory, options)?;
+                let labels = components::wcc(&plan, memory, options)?;
                 let numbered = components::number(&labels, memory)?;
-                drop((labels, held, numbered));
+                drop((labels, numbered));
                 Ok(())
             }
             Self::KCore => kcore::kcore(&plan, memory).map(drop),

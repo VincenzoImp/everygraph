@@ -28,7 +28,7 @@ use std::fmt;
 use std::sync::atomic::AtomicU32;
 
 use everygraph_core::par::{self, ThreadsError};
-use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, SegVec};
+use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, SegVec};
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyEvents, AdjacencyIndex, EncodeError, merge, union_degrees,
 };
@@ -39,9 +39,7 @@ use everygraph_format::container::{
 
 use crate::components::{self, WccOptions};
 use crate::degrees::{self, Loop};
-use crate::edge_map::{
-    Compressed, CompressedStream, Error, Plan, RawCopy, Source, one_segment_mut,
-};
+use crate::edge_map::{Compressed, Error, Plan, Raw, Source, one_segment_mut};
 use crate::kcore;
 use crate::pagerank::{self, PageRank};
 use crate::planner::{self, Request, Tier};
@@ -283,16 +281,16 @@ pub enum Column {
     /// reached).
     U32 {
         /// The values.
-        values: SegVec<u32>,
+        values: NodeArray<u32>,
         /// The value that means null, if any.
         null: Option<u32>,
         /// Whether the values are nodes, by their number (`bfs`'s `parent`).
         nodes: bool,
     },
     /// f64 values.
-    F64(SegVec<f64>),
+    F64(NodeArray<f64>),
     /// f32 values.
-    F32(SegVec<f32>),
+    F32(NodeArray<f32>),
 }
 
 /// What an operation computed.
@@ -417,7 +415,7 @@ pub struct Lists<'a, S: ByteSource> {
 #[derive(Debug, Default)]
 pub struct Session {
     graph: Option<GraphIdentity>,
-    raw: Option<RawCopy>,
+    raw: Option<Raw<'static>>,
 }
 
 impl Session {
@@ -431,7 +429,7 @@ impl Session {
     /// `lists`: the bytes the session holds, of a raw copy of this graph or of another.
     #[must_use]
     pub fn request<S: ByteSource>(&self, lists: &Lists<'_, S>, request: Request) -> Request {
-        let same = self.graph == Some(lists.file.graph_identity());
+        let same = self.graph.is_some() && self.graph == lists.file.graph_identity().ok();
         Request {
             held: self.raw.as_ref().map(|r| planner::Held {
                 bytes: r.held(),
@@ -444,14 +442,15 @@ impl Session {
     /// Bytes the raw copy holds, if the session has one.
     #[must_use]
     pub fn raw_bytes(&self) -> Option<u64> {
-        self.raw.as_ref().map(RawCopy::held)
+        self.raw.as_ref().map(Raw::held)
     }
 
-    /// The session, emptied when it belongs to another graph than `graph`.
-    fn on(&mut self, graph: GraphIdentity) -> &mut Self {
-        if self.graph != Some(graph) {
+    /// The session, emptied when it belongs to another graph than `graph`, or when the
+    /// graph has no identity to tell.
+    fn on(&mut self, graph: Option<GraphIdentity>) -> &mut Self {
+        if graph.is_none() || self.graph != graph {
             *self = Self {
-                graph: Some(graph),
+                graph,
                 ..Self::default()
             };
         }
@@ -484,7 +483,7 @@ pub fn execute<S: ByteSource + Sync>(
     if let Some(refusal) = plan.refusal() {
         return Err(RunError::Refused(Box::new(refusal.clone())));
     }
-    let session = session.on(lists.file.graph_identity());
+    let session = session.on(lists.file.graph_identity().ok());
     if plan.drops_raw() {
         session.raw = None;
     }
@@ -506,7 +505,7 @@ fn compute<S: ByteSource + Sync>(
     plan: &planner::Plan<'_>,
     lists: &Lists<'_, S>,
     memory: &Memory,
-    raw: &mut Option<RawCopy>,
+    raw: &mut Option<Raw<'static>>,
     begin: &(dyn Fn(&planner::Phase) + Sync),
 ) -> Result<Output, RunError> {
     let (op, directed) = (plan.operation(), lists.directed);
@@ -537,7 +536,7 @@ fn compute<S: ByteSource + Sync>(
                 next(true);
             }
             *raw = None;
-            let built = RawCopy::decode(&adjacency(lists.index, lists.data)?, memory);
+            let built = Raw::decode(&adjacency(lists.index, lists.data)?, memory);
             advise(AccessHint::Normal);
             *raw = Some(built?);
         }
@@ -553,7 +552,7 @@ fn compute<S: ByteSource + Sync>(
     if plan.regime() == planner::Regime::Streamed {
         // The stream advises its own reads, by phase.
         next(false);
-        let source = CompressedStream::new(lists.index, lists.data, plan.window())?;
+        let source = Compressed::streamed(lists.index, lists.data, plan.window())?;
         let weights = edge_weights(op, lists.events[0], memory)?;
         return Plan::with(&source, memory, plan.settings(), |p| {
             let lanes = Lanes::out(&p, directed).weighted([weights.as_ref(), None]);
@@ -665,7 +664,7 @@ fn union<S: ByteSource>(
     memory: &Memory,
 ) -> Result<Column, Error> {
     let n = everygraph_core::usize_of(lists.index.nodes());
-    let mut values = SegVec::try_with_len(memory, "degrees", n, 0_u32)?;
+    let mut values = NodeArray::try_from_fn(memory, "degrees", n, |_| 0_u32)?;
     union_degrees(
         &adjacency(lists.index, lists.data)?,
         &adjacency(index, data)?,
@@ -811,7 +810,7 @@ pub fn run<S: Source>(
             })
         }
         Operation::Components { strong } => {
-            let (found, _held) = match inn {
+            let found = match inn {
                 Some(inn) if strong => scc::scc(out, inn, memory)?,
                 _ => {
                     let options = WccOptions {
@@ -826,7 +825,7 @@ pub fn run<S: Source>(
         }
         Operation::KCore if directed => Err(RunError::Unsupported(NEEDS_PROJECTION)),
         Operation::KCore => {
-            let (core, _held) = kcore::kcore(out, memory)?;
+            let core = kcore::kcore(out, memory)?;
             Ok(plain("core", labels(to_column(&core, memory)?)))
         }
         Operation::Degrees => {
@@ -960,7 +959,13 @@ fn find<'f, S: ByteSource>(
     if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
         return Err(RunError::Unsupported(ONE_SEGMENT));
     }
-    let found = file.find_result(&op.key(file.graph_identity())?)?;
+    // A file that records no graph identity keeps no result (`eg-container.md` § 6).
+    let graph = match file.graph_identity() {
+        Ok(graph) => graph,
+        Err(ContainerError::NoIdentity) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let found = file.find_result(&op.key(graph)?)?;
     Ok(found.filter(|f| {
         f.len() == u64::from(nodes)
             && matches!(
@@ -970,12 +975,12 @@ fn find<'f, S: ByteSource>(
     }))
 }
 
-fn read<S: ByteSource, T: Value + Default>(
+fn read<S: ByteSource, T: Value + Default + Send>(
     found: &StoredResult<'_, S>,
     len: usize,
     memory: &Memory,
-) -> Result<SegVec<T>, RunError> {
-    let mut values = SegVec::try_with_len(memory, "stored result", len, T::default())?;
+) -> Result<NodeArray<T>, RunError> {
+    let mut values = NodeArray::try_from_fn(memory, "stored result", len, |_| T::default())?;
     let mut first = 0;
     for segment in values.segments_mut() {
         found.read(first, segment)?;
@@ -1019,10 +1024,11 @@ pub fn store<K: ByteSink>(
 }
 
 /// The values of `atomics`, in a column of the budget.
-fn to_column(atomics: &[AtomicU32], memory: &Memory) -> Result<SegVec<u32>, RunError> {
-    let mut out = SegVec::try_with_len(memory, "result column", atomics.len(), 0_u32)?;
-    for (slot, a) in out.segments_mut().flatten().zip(atomics) {
-        *slot = a.load(std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(out)
+fn to_column(atomics: &NodeArray<AtomicU32>, memory: &Memory) -> Result<NodeArray<u32>, RunError> {
+    Ok(NodeArray::try_from_fn(
+        memory,
+        "result column",
+        atomics.len(),
+        |i| atomics[i].load(std::sync::atomic::Ordering::Relaxed),
+    )?)
 }

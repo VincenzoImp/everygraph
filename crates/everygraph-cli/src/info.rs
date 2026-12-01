@@ -87,6 +87,9 @@ fn stale(result: &ListedResult) -> Option<&'static str> {
     if !result.of_this_graph {
         return Some("graph");
     }
+    if !result.changed.is_empty() {
+        return Some("input");
+    }
     let version = result.provenance.parameters.get("version");
     let current = NAMES
         .contains(&result.provenance.operation.as_str())
@@ -221,6 +224,9 @@ impl Info<'_> {
             }
             match stale(r) {
                 Some("graph") => facts.push("stale: of an earlier graph".into()),
+                Some("input") => {
+                    facts.push(format!("stale: {} changed since", r.changed.join(", ")));
+                }
                 Some(_) => facts.push("stale: of another version".into()),
                 None => {}
             }
@@ -347,4 +353,30 @@ fn kind_name(kind: Kind) -> String {
         other => return format!("kind {}", other.code()),
     };
     name.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_format::container::{ListedResult, Provenance};
+
+    use super::stale;
+
+    #[test]
+    fn a_result_is_stale_for_its_graph_then_its_inputs_then_its_version() {
+        let mut r = ListedResult {
+            name: "results/pagerank/0".into(),
+            bytes: 1,
+            provenance: Provenance {
+                operation: "unknown".into(),
+                ..Provenance::default()
+            },
+            of_this_graph: false,
+            changed: vec!["nodes/arrow/age".into()],
+        };
+        assert_eq!(stale(&r), Some("graph"));
+        r.of_this_graph = true;
+        assert_eq!(stale(&r), Some("input"));
+        r.changed.clear();
+        assert_eq!(stale(&r), None);
+    }
 }

@@ -7,7 +7,7 @@
 //! ```text
 //! leiden_bench encode --graph DIR --out STORE
 //! leiden_bench run --graph DIR [--store STORE]
-//!     [--source raw|compressed|mmap|stream|eg|cached]
+//!     [--source raw|compressed|mmap|streamed|eg|cached]
 //!     [--threads T] [--reps R] [--mode det|fast] [--iterations K|converge]
 //!     [--seed S] [--refine greedy|random|louvain] [--theta X] [--prolong 1]
 //!     [--split last|every] [--levels L] [--gamma X] [--objective modularity|cpm]
@@ -16,6 +16,8 @@
 //!     [--cache-mib M] [--read-ahead K] [--pool-threads P] [--direct 1] [--prefetch 1]
 //! ```
 //!
+//! `--source streamed` reads the store's data part by positional reads in windows of
+//! 4 KiB, from the file opened for direct reads with `--direct 1`.
 //! `--source cached` reads the store's data part through a block cache of `--cache-mib`
 //! MiB (1024 by default), read ahead by a pool of `--pool-threads` threads (64), `K`
 //! ahead (`Options::read_ahead`, 0 by default), from the file opened for direct reads
@@ -70,7 +72,7 @@ use everygraph_core::{
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_format::container::{Container, Provenance, Writer};
 use everygraph_io::{FileSink, FileSource, MmapSource, PoolSettings, ReadPool};
-use everygraph_kernels::edge_map::{Compressed, CompressedStream, Csr, Settings, Source, Stream};
+use everygraph_kernels::edge_map::{Compressed, Raw, Settings, Source};
 
 type Args = HashMap<String, String>;
 
@@ -207,7 +209,8 @@ fn hierarchy<S: Source>(
     } else {
         Writer::create(FileSink::create(path).expect("the hierarchy file")).expect("a container")
     };
-    let key = everygraph_community::hierarchy::key(w.graph_identity(), o).expect("a key");
+    let key = everygraph_community::hierarchy::key(w.graph_identity().expect("an identity"), o)
+        .expect("a key");
     let about = Provenance {
         engine: "leiden_bench".into(),
         ..Provenance::default()
@@ -462,7 +465,7 @@ fn cached(a: &Args, threads: NonZeroUsize, settings: Settings, t: Instant) -> (f
         let layout = CacheSettings::new(mib << 20, threads.get());
         let cache = BlockCache::with_read_ahead(ahead, &memory, layout).expect("a cache");
         let phases = Phases(&cache);
-        let lists = CompressedStream::new(&index, &phases, 0).expect("the data part");
+        let lists = Compressed::streamed(&index, &phases, 0).expect("the data part");
         let load = t.elapsed().as_secs_f64();
         let out = time_in(&lists, a, settings, &budget);
         let c = cache.stats();
@@ -506,13 +509,11 @@ fn run(a: &Args) {
         ..Settings::default()
     };
     let t = Instant::now();
-    // Only the raw sources need the offsets: the others must not hold them in the heap.
-    let offsets = || read_words(&graph.join("offsets.u64"), u64::from_le_bytes);
     let (load, result) = par::with_threads(threads, || match source {
         "raw" => {
-            let offsets = offsets();
+            let offsets = read_words(&graph.join("offsets.u64"), u64::from_le_bytes);
             let targets = read_words(&graph.join("targets.u32"), u32::from_le_bytes);
-            let csr = Csr::new(&offsets, &targets).expect("a CSR");
+            let csr = Raw::new(&offsets, &targets).expect("a CSR");
             (t.elapsed().as_secs_f64(), time(&csr, a, settings))
         }
         "compressed" | "mmap" => {
@@ -554,10 +555,18 @@ fn run(a: &Args) {
             );
             (t.elapsed().as_secs_f64(), time(&adj, a, settings))
         }
-        "stream" => {
-            let offsets = offsets();
-            let file = FileSource::open(graph.join("targets.u32")).expect("targets");
-            let stream = Stream::new(&offsets, &file).expect("a CSR");
+        "streamed" => {
+            let (index, data) = store_paths(Path::new(&a["store"]));
+            let index = std::fs::read(&index)
+                .unwrap_or_else(|e| panic!("{}: {e} (run `encode` first)", index.display()));
+            let index = AdjacencyIndex::parse(&index).expect("an index");
+            let file = if a.get("direct").is_some_and(|d| d == "1") {
+                FileSource::open_direct(&data)
+            } else {
+                FileSource::open(&data)
+            }
+            .expect("data");
+            let stream = Compressed::streamed(&index, &file, 0).expect("data part");
             (t.elapsed().as_secs_f64(), time(&stream, a, settings))
         }
         "cached" => cached(a, threads, settings, t),

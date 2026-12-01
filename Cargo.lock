@@ -457,6 +457,11 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "everygraph-bench",
+ "everygraph-core",
+ "everygraph-format",
+ "everygraph-ingest",
+ "everygraph-io",
+ "everygraph-kernels",
  "md-5",
  "regex-lite",
  "rustix",
@@ -544,6 +549,7 @@ dependencies = [
 name = "everygraph-ingest"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "everygraph-core",
  "everygraph-format",
  "everygraph-io",

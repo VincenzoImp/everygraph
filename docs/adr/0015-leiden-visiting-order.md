@@ -3,6 +3,8 @@
 - **Status:** accepted, partly validated
 - **Decision:** D15 in [DESIGN.md](../DESIGN.md#4-decisions)
 - **Date:** 2026-11-25
+- **Amended:** 2026-12-01, by #454 (`f3-02-leiden-schedule`): the schedule of the
+  deterministic mode, chosen from r3 E1 ("Amendment" below).
 
 ## Context
 
@@ -59,13 +61,107 @@ All idle, 16 threads, async mode unless noted (FINDINGS § B2 and "Idle-machine 
 
 ## What would change our mind
 
-- On the graph families of the validation matrix (#426), block-permuted order does not beat id order in modularity by
+- On the graph families of the validation matrix (#429), block-permuted order does not beat id order in modularity by
   more than the spread from seed to seed, or its time costs more than its quality gains
   against the best references (#61).
 - Three iterations fall below the best reference on a family by more than the spread
   from seed to seed (#61 records the comparison). The schedule chosen by r3 E1
-  (`f3-02-leiden-schedule`) may amend this ADR.
+  (`f3-02-leiden-schedule`) may amend this ADR: done, "Amendment" below.
+
+## Amendment (2026-12-01, #454): the schedule of the deterministic mode
+
+**Context.** The deterministic mode visits a sweep in sub-rounds; in a sub-round every
+node decides against the state at its start. Until this amendment local moving drew a
+sub-round for each group of 16 consecutive nodes at level 0 and for each node above it,
+and refinement drew one for each node. Out of core a 4 KiB frame holds the lists of about
+26 nodes on Friendster, so a pass read each frame in many sub-rounds: 305–331 GB at
+8 GiB for level 0 (ADR 0029), about 70% of it in refinement (r3 T1). r3 E1
+(`docs/research/review-2026-12/r3-communities/experiments/e1.md`) measured draws per
+block of entries (option A) and swap prevention (Krause et al. 2025, § 6).
+
+**The rule of the issue, applied.**
+
+1. *Option B* (block-sequential with a per-block overlay) was not built in E1, so it has
+   no measurement and is not adopted.
+2. *Option A in both phases* fails: on roadNet-CA refinement cancels almost every join
+   when neighbours share a sub-round (Q 0.40 against 0.99), and lj falls below today's
+   seed spread (E1 § 3). *Option A in local moving with swap prevention* is in or above
+   today's spread on all five E1 graphs, at 0.95–1.08× of today's time (E1 § 4): it is
+   adopted for local moving (in the form below, measured again in this issue). For
+   refinement, option D was not measured (r3 E4, owned by
+   `rs-01-io-aware-leiden`), so refinement keeps its draw per node.
+3. *Swap prevention* lowers the sweeps: it removes the 20-sweep cap on four of five E1
+   graphs (E1 § 3), and blocks need it (without it, blocks in local moving give Q
+   0.69–0.72 on roadNet-CA, E1 § 4). It stays. E1's form cancels every move to the
+   larger of two labels that also see moves the other way; in this issue's runs it cost
+   modularity on graph500-22 and orkut. The form adopted keeps, per pair of communities,
+   the direction whose moves gain more in total: over 5 seeds, graph500-22 0.06961
+   against 0.06787 with E1's form, orkut 0.67124 against 0.66473, roadNet-CA, lj and
+   web-google within 0.0003 (FINDINGS § F3-02).
+4. *E is not a constant.* With E forced to 2^12 at every level, orkut seed 1 collapsed to
+   Q 0.003: a coarse level of 38 nodes fell into one block, so every node decided at once.
+   On roadNet-CA the level-0 sweeps grow with E (7, 9 and 12 for 2^10, 2^12 and 2^14).
+   Elsewhere Q is flat over 2^10–2^14 (FINDINGS § F3-02). So E comes from counts: a
+   block holds at most 1/32 of an average sub-round's entries, and at most 2^14 entries, the largest
+   size measured. With `R` sub-rounds and `M` entries of positive weight on a level,
+   `E = 2^min(14, floor(log2(M / 32R)))`, at least 1. The 32 is a choice, not a
+   measurement; `m4-12-performance-pass` measures 8, 32 and 128. Large levels read runs of 2^14
+   entries (64 KiB raw); small levels decide almost node by node.
+
+**Decision.** In the deterministic mode, local moving draws a sub-round for each block:
+a run of consecutive nodes cut at the multiples of `E` of the prefix sums of their entries
+of positive weight, at every level, the prolongation's included. A node starts a new
+block only at such a multiple, so a hub of more than `E` entries shares its block with
+the nodes before it and the blocks after it hold no node start. A sub-round's decisions
+are committed with swap prevention. Refinement draws a sub-round for each node. The count
+of sub-rounds is unchanged (`clamp(next_pow2(m / 65,536), 4, 1,024)`). The schedule is a
+function of the graph, the seed, the level, the iteration and the stage only, never of the budget, the thread
+count or the source, so D14 holds unnarrowed (ADR 0014's ladder is not used). Every
+deterministic hash changed once with this amendment; for example lj, seed 1, one
+iteration: `fce0a7fa87aa9316` before, `14732a6849aafc89` after.
+
+**Evidence** (exploratory; FINDINGS § F3-02 holds the table of Q, time and sweep caps
+per graph against the previous rule and the fast mode, with its result files
+`bench/results/leiden-schedule/exploratory/20261201-*.jsonl`; 16 threads, 7 seeds,
+twitter-sym 3 seeds and one iteration only).
+
+- The E1 criterion holds on the five E1 graphs at one iteration (in, or above on
+  roadNet-CA and twitter-sym), on europe-osm at one and three iterations, and on
+  graph500-22 at three iterations.
+- **Read literally, the issue's rule fails on one E1 cell:** orkut at three iterations,
+  7 seeds, the median of after (0.68790) is below before's range (0.68852–0.69739). The
+  decision overrides it: over seeds 1–14 the median is inside the range (mean 0.0022
+  lower), the miss is smaller than orkut's seed spread, and every other E1 cell is in
+  or above. The cause is not measured; `m4-12-performance-pass` runs orkut and
+  twitter-sym at three iterations with 14 seeds, swap prevention on and off.
+  twitter-sym has 3 seeds and no 3-iteration run.
+- graph500-22 at one iteration is about 1% below on every seed: swap prevention cancels
+  useful moves on a graph with little community structure. Its cost and an alternative
+  (the afterburner) go to `m4-12-performance-pass`.
+- One hash per graph at 1, 4 and 16 threads (seed 1); on four graphs also over the
+  streamed, mapped, compressed and cached sources and under a budget near the peak
+  (FINDINGS § F3-02).
+- E1's phase profile judges ADR 0014's trigger: not fired (ADR 0014, "What would change
+  our mind").
+
+**Consequences.**
+
+- Out of core (Friendster, level 0, 16 threads, block cache of 2.5 GiB, K = 64, under
+  `MemoryMax=8G`; the store's data part is 10.3 GB): level 0 read 288.0 and 287.5 GB
+  against 330.7 GB before (two runs each). Local moving alone (refinement off) read
+  63.2 GB against 106.5 GB: less the 20.3 GB that whole scans read, 1.04 stores per
+  sweep against 2.09 (4 sweeps), where the model of r3 § 1.1 gives 1.07. Refinement still reads about
+  21.8 stores per pass (224.8 GB). The hash at 8 GiB through the cache equals the hash at
+  16 GiB through a memory map, which read the store once (`d6e3ae5f3626bed9`). Times,
+  loaded machine (load 35–48): 0.77–0.81× of before, paired by round. Option B or D
+  for refinement (r3 E4, `rs-01-io-aware-leiden`), or option E, is what
+  `m4-04-ooc-leiden` still needs.
+- The deterministic schedule has no other form in the code: the group-of-16 rule and
+  the per-node draws of local moving are gone.
+- A node woken by a move that swap prevention then cancels stays woken. This is
+  intended (the cancelled node stays active too); its cost in sweeps and bytes is
+  measured in `m4-12-performance-pass`.
 
 ## Closed by
 
-#426 (graph families beyond social networks), #259 (default number of iterations, measured on production Leiden).
+#429 (graph families beyond social networks), #259 (default number of iterations, measured on production Leiden).

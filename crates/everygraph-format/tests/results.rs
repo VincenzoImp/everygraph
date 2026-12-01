@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Results kept in the graph file (`docs/spec/eg-container.md` § 6, "Results"): the
-//! graph identity, and a result served only under its own key and graph. The crash
+//! graph identity as the graph's record gives it, and a result served only under its
+//! own key and graph, and while the columns and results it read are unchanged. The crash
 //! guarantees of storing one are tested with the container's (`tests/container.rs`).
 //!
 //! Not run under Miri, like `tests/container.rs`: safe code, and hashing makes it take
@@ -10,9 +11,10 @@
 #![forbid(unsafe_code)]
 #![cfg(not(miri))]
 
-use everygraph_core::{ByteSource, MemorySource};
+use everygraph_core::MemorySource;
 use everygraph_format::container::{
-    Container, ContainerError, GraphIdentity, Kind, Provenance, ResultKey, Value, ValueType, Writer,
+    ColumnDigest, Container, ContainerError, GraphIdentity, Input, Kind, Provenance, ResultKey,
+    SECTION_INPUT, Value, ValueType, Writer,
 };
 use everygraph_oracle::rng::SplitMix64;
 
@@ -32,35 +34,88 @@ fn about() -> Provenance {
     }
 }
 
-/// A graph of two adjacency sections and a dictionary section, and a section of a
-/// private kind.
+/// The graph identity the graph record of [`graph`] gives.
+const ID: [u8; 32] = [0x5A; 32];
+/// Two property columns of [`graph`].
+const AGE: &str = "nodes/arrow/age";
+const NAME: &str = "nodes/arrow/name";
+/// The sections of [`graph`], its record included.
+const GRAPH_SECTIONS: usize = 7;
+
+/// The sections of [`graph`] but its record: name, kind, and the seed and length of
+/// their bytes.
+const PARTS: [(&str, Kind, u64, usize); 5] = [
+    ("adjacency.out.index", Kind::ADJACENCY_INDEX, 0, 300),
+    ("adjacency.out.data", Kind::ADJACENCY_DATA, 1, 5000),
+    ("ids.keys", Kind::ID_DICTIONARY, 2, 40),
+    (AGE, Kind::COLUMN, 3, 100),
+    (NAME, Kind::COLUMN, 4, 100),
+];
+
+/// The hash of section `name` of [`graph`], as 64 hexadecimal digits.
+fn hash_of(name: &str) -> String {
+    let (_, _, seed, len) = PARTS.iter().find(|p| p.0 == name).unwrap();
+    blake3::hash(&bytes(*seed, *len)).to_hex().to_string()
+}
+
+/// A graph record made for the sections of [`graph`] (spec § 6): it gives `graph` as the
+/// identity, and digests of `AGE` and `NAME` whose bytes are all `age` and all `name`.
+fn ingest(graph: [u8; 32], age: u8, name: u8) -> Provenance {
+    let digest =
+        |b: u8, column: &str| format!("{} {}", ColumnDigest::from_bytes([b; 32]), hash_of(column));
+    let mut sections = blake3::Hasher::new();
+    for name in ["adjacency.out.index", "adjacency.out.data"] {
+        sections.update(
+            blake3::hash(&bytes(
+                PARTS.iter().find(|p| p.0 == name).unwrap().2,
+                PARTS.iter().find(|p| p.0 == name).unwrap().3,
+            ))
+            .as_bytes(),
+        );
+    }
+    Provenance {
+        operation: "ingest".into(),
+        parameters: [
+            (
+                "graph".to_owned(),
+                GraphIdentity::from_bytes(graph).to_string(),
+            ),
+            (
+                "graph.sections".to_owned(),
+                sections.finalize().to_hex().to_string(),
+            ),
+            (ColumnDigest::parameter(AGE), digest(age, AGE)),
+            (ColumnDigest::parameter(NAME), digest(name, NAME)),
+        ]
+        .into_iter()
+        .collect(),
+        ..about()
+    }
+}
+
+/// A graph: the two sections of an adjacency, a dictionary section and two columns,
+/// with a record that gives identity `ID`; and a section of a private kind. The
+/// container does not read the sections: what it serves follows from the record.
 fn graph() -> Writer<Mem> {
     let mut w = Writer::create(Mem::default()).unwrap();
-    w.add_section(
-        "adjacency.out.index",
-        Kind::ADJACENCY_INDEX,
-        &bytes(1, 300),
-        None,
-    )
-    .unwrap();
-    w.add_section(
-        "adjacency.out.data",
-        Kind::ADJACENCY_DATA,
-        &bytes(2, 5000),
-        None,
-    )
-    .unwrap();
-    w.add_section("ids.keys", Kind::ID_DICTIONARY, &bytes(3, 40), None)
+    w.add_provenance("provenance/ingest", &ingest(ID, 1, 2))
         .unwrap();
-    w.add_section("x.private", Kind::PRIVATE, &bytes(4, 10), None)
+    for (name, kind, seed, len) in PARTS {
+        w.add_section(name, kind, &bytes(seed, len), Some("provenance/ingest"))
+            .unwrap();
+    }
+    w.add_section("x.private", Kind::PRIVATE, &bytes(9, 10), None)
         .unwrap();
     w.commit().unwrap();
     w
 }
 
-/// The identity of a graph with no sections: another graph than `graph()`'s.
+/// The identity of another graph than `graph()`'s.
 fn empty_graph() -> GraphIdentity {
-    Writer::create(Mem::default()).unwrap().graph_identity()
+    Writer::create(Mem::default())
+        .unwrap()
+        .graph_identity()
+        .unwrap()
 }
 
 fn reopen(w: Writer<Mem>) -> Container<Mem> {
@@ -84,44 +139,25 @@ fn pagerank(graph: GraphIdentity, version: u32, deterministic: bool) -> ResultKe
         .unwrap()
 }
 
-/// Spec § 6, computed here from the TOC as the spec states it, independently of the
-/// crate's code: BLAKE3 over (kind, name length, name, hash) of kinds 2–5 and 7, in name
-/// order.
-fn identity_by_hand<S: ByteSource>(file: &Container<S>) -> [u8; 32] {
-    let mut input = Vec::new();
-    for e in file
-        .entries()
-        .iter()
-        .filter(|e| [2, 3, 4, 5, 7].contains(&e.kind.code()))
-    {
-        input.extend_from_slice(&e.kind.code().to_le_bytes());
-        input.extend_from_slice(&u32::try_from(e.name.len()).unwrap().to_le_bytes());
-        input.extend_from_slice(e.name.as_bytes());
-        input.extend_from_slice(&e.hash);
-    }
-    *blake3::hash(&input).as_bytes()
-}
-
 #[test]
-fn the_identity_covers_the_graph_sections_and_nothing_else() {
+fn the_identity_is_the_one_the_graph_record_gives() {
     let mut w = graph();
-    let id = w.graph_identity();
-    // Results, provenance, private sections and a column's layout and statistics
-    // (kinds 8 and 9, which follow from the column) do not change it.
+    let id = w.graph_identity().unwrap();
+    assert_eq!(id, GraphIdentity::from_bytes(ID));
+    // Nothing but the record of the out-adjacency changes it: not other records,
+    // private sections, columns, dictionary sections or results.
     w.add_provenance("p", &about()).unwrap();
     w.add_section("x.more", Kind::PRIVATE, b"x", Some("p"))
         .unwrap();
-    w.add_section("nodes/layout/age", Kind::COLUMN_LAYOUT, b"layout", None)
+    w.add_section("nodes/arrow/more", Kind::COLUMN, b"column", Some("p"))
         .unwrap();
-    w.add_section("nodes/stats/age", Kind::COLUMN_STATS, b"stats", None)
-        .unwrap();
+    w.remove("ids.keys").unwrap();
     let key = pagerank(id, 1, true);
     w.add_result(&key, &about(), &[1.0_f64]).unwrap();
-    assert_eq!(w.graph_identity(), id);
+    assert_eq!(w.graph_identity().unwrap(), id);
     w.commit().unwrap();
     let file = reopen(w);
-    assert_eq!(file.graph_identity(), id);
-    assert_eq!(*id.as_bytes(), identity_by_hand(&file));
+    assert_eq!(file.graph_identity().unwrap(), id);
     assert_eq!(
         file.find_result(&key)
             .unwrap()
@@ -131,54 +167,50 @@ fn the_identity_covers_the_graph_sections_and_nothing_else() {
         id.to_string()
     );
 
-    // Each change to a graph section — content, name, kind, one added (a dictionary
-    // section or a property column, kind 7), one removed —
-    // gives a new identity.
-    let changes: [fn(&mut Writer<Mem>); 6] = [
-        |w| {
-            w.remove("ids.keys").unwrap();
-            w.add_section("ids.keys", Kind::ID_DICTIONARY, &bytes(3, 41), None)
-                .unwrap();
-        },
-        |w| {
-            w.remove("ids.keys").unwrap();
-            w.add_section("ids.keyz", Kind::ID_DICTIONARY, &bytes(3, 40), None)
-                .unwrap();
-        },
-        |w| {
-            w.remove("ids.keys").unwrap();
-            w.add_section("ids.keys", Kind::ADJACENCY_EVENTS, &bytes(3, 40), None)
-                .unwrap();
-        },
-        |w| {
-            w.add_section("ids.more", Kind::ID_DICTIONARY, &[], None)
-                .unwrap();
-        },
-        |w| {
-            w.remove("ids.keys").unwrap();
-        },
-        |w| {
-            w.add_section("nodes/arrow/age", Kind::COLUMN, b"column", None)
-                .unwrap();
-        },
+    // A file without a graph holds the graph of no node, undirected: spec § 6
+    // computed here from its text.
+    let mut no_graph = b"EGGRAPH\0".to_vec();
+    no_graph.extend_from_slice(&[0; 25]);
+    assert_eq!(empty_graph().as_bytes(), blake3::hash(&no_graph).as_bytes());
+
+    // An out-adjacency without a record, or whose record gives no identity or one not
+    // written as 64 lowercase hexadecimal digits: the file has none, and no result is
+    // found or stored in it.
+    let bad = [
+        "".to_owned(),
+        "5A".repeat(32),
+        "5a".repeat(31),
+        "5a".repeat(33),
     ];
-    let mut seen = vec![id];
-    for change in changes {
-        let mut w = graph();
-        change(&mut w);
+    for graph in std::iter::once(None).chain(bad.iter().map(Some)) {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        let mut record = ingest(ID, 1, 2);
+        record.parameters.remove("graph");
+        if let Some(g) = graph {
+            record.parameters.insert("graph".into(), g.clone());
+        }
+        w.add_provenance("provenance/ingest", &record).unwrap();
+        let refer = graph.map(|_| "provenance/ingest");
+        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, b"i", refer)
+            .unwrap();
+        let no_identity =
+            |r: Result<_, ContainerError>| matches!(r, Err(ContainerError::NoIdentity));
+        assert!(no_identity(w.graph_identity().map(drop)), "{graph:?}");
+        assert!(no_identity(
+            w.add_result(&key, &about(), &[1_u32]).map(drop)
+        ));
         w.commit().unwrap();
         let file = reopen(w);
-        let changed = file.graph_identity();
-        assert_eq!(*changed.as_bytes(), identity_by_hand(&file));
-        assert!(!seen.contains(&changed));
-        seen.push(changed);
+        assert!(no_identity(file.graph_identity().map(drop)));
+        assert!(no_identity(file.find_result(&key).map(drop)));
+        assert!(file.results().unwrap().is_empty());
     }
 }
 
 #[test]
 fn a_result_is_served_only_under_its_own_key_and_graph() {
     let mut w = graph();
-    let id = w.graph_identity();
+    let id = w.graph_identity().unwrap();
     let ranks = [0.25_f64, 0.5, 0.125, 0.125];
     let fast = [0.3_f64, 0.4, 0.2, 0.1];
     w.add_result(&pagerank(id, 1, true), &about(), &ranks)
@@ -238,11 +270,13 @@ fn a_result_is_served_only_under_its_own_key_and_graph() {
     // After the graph changes, the stored result is not served for the new graph,
     // and the old key no longer matches the file.
     let mut w = Writer::update(file.into_source()).unwrap();
-    w.add_section("ids.more", Kind::ID_DICTIONARY, b"z", None)
+    w.add_provenance("provenance/rebuilt", &ingest([0xA5; 32], 1, 2))
+        .unwrap();
+    w.set_provenance("adjacency.out.index", Some("provenance/rebuilt"))
         .unwrap();
     w.commit().unwrap();
     let file = reopen(w);
-    let new_id = file.graph_identity();
+    let new_id = file.graph_identity().unwrap();
     assert_ne!(new_id, id);
     assert!(file.find_result(&pagerank(id, 1, true)).unwrap().is_none());
     assert!(
@@ -262,10 +296,240 @@ fn a_result_is_served_only_under_its_own_key_and_graph() {
     assert!(listed.len() == 2 && listed.iter().all(|r| !r.of_this_graph));
 }
 
+/// The input that names section `e` of the file.
+fn section_input(e: &everygraph_format::container::Entry) -> Input {
+    Input {
+        name: e.name.to_string(),
+        bytes: e.len,
+        modified: None,
+        algorithm: SECTION_INPUT.into(),
+        digest: e.hash.to_vec(),
+    }
+}
+
+/// A result written through the container's public calls, by another writer, need not
+/// list the inputs of the results it read: the reader finds a change below anyway; and
+/// a section of the file it read that is gone makes it stale.
+#[test]
+fn the_reader_checks_the_inputs_of_the_results_a_result_read() {
+    let mut w = graph();
+    let id = w.graph_identity().unwrap();
+    let age = w.column_digest(AGE).unwrap().unwrap();
+    let a = ResultKey::new(id, "a", 1, true).unwrap();
+    let reads_age = Provenance {
+        inputs: vec![age.input(AGE)],
+        ..about()
+    };
+    w.add_result(&a, &reads_age, &[1_u32]).unwrap();
+    let from = |input: Input, op: &str| {
+        let b = ResultKey::new(id, op, 1, true).unwrap();
+        let record = Provenance {
+            inputs: vec![input],
+            ..record_of(&b)
+        };
+        (b, record)
+    };
+    // `b` names `a` alone; `c` names the dictionary section `ids.keys`.
+    let (b, b_record) = from(
+        section_input(w.get(&a.section_name().unwrap()).unwrap()),
+        "b",
+    );
+    let (c, c_record) = from(section_input(w.get("ids.keys").unwrap()), "c");
+    for (key, record) in [(&b, &b_record), (&c, &c_record)] {
+        let name = key.section_name().unwrap();
+        let record_name = format!("{name}.provenance");
+        w.add_provenance(&record_name, record).unwrap();
+        w.add_section(
+            &name,
+            Kind::RESULT,
+            &result_bytes(1, &7_u32.to_le_bytes()),
+            Some(&record_name),
+        )
+        .unwrap();
+    }
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert_eq!(find::<u32>(&file, &b), Some(vec![7]));
+    assert_eq!(find::<u32>(&file, &c), Some(vec![7]));
+    // `age` changes, and `ids.keys` is removed.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.add_provenance("provenance/age", &ingest(ID, 9, 2))
+        .unwrap();
+    w.set_provenance(AGE, Some("provenance/age")).unwrap();
+    w.remove("ids.keys").unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert!(file.find_result(&a).unwrap().is_none());
+    assert!(
+        file.find_result(&b).unwrap().is_none(),
+        "b read a, which read age"
+    );
+    assert!(
+        file.find_result(&c).unwrap().is_none(),
+        "c read a section now gone"
+    );
+}
+
+#[test]
+fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
+    let mut w = graph();
+    let id = w.graph_identity().unwrap();
+    let age = w.column_digest(AGE).unwrap().unwrap();
+    let name = w.column_digest(NAME).unwrap().unwrap();
+    assert_eq!(age, ColumnDigest::from_bytes([1; 32]));
+    let reads = |columns: &[(&str, ColumnDigest)]| Provenance {
+        inputs: columns.iter().map(|&(c, d)| d.input(c)).collect(),
+        ..about()
+    };
+    let key = |op: &str| ResultKey::new(id, op, 1, true).unwrap();
+    // An input that is not in the file (the file a build read) is not checked.
+    let read_a_file = Provenance {
+        inputs: vec![Input {
+            name: "edges.csv".into(),
+            bytes: 10,
+            modified: None,
+            algorithm: "blake3".into(),
+            digest: vec![7; 32],
+        }],
+        ..about()
+    };
+    w.add_result(&key("plain"), &read_a_file, &[1_u32]).unwrap();
+    w.add_result(&key("by-age"), &reads(&[(AGE, age)]), &[2_u32])
+        .unwrap();
+    w.add_result(&key("by-name"), &reads(&[(NAME, name)]), &[3_u32])
+        .unwrap();
+    // A result computed from another names it by its section hash.
+    let plain = w.get(&key("plain").section_name().unwrap()).unwrap();
+    let from_plain = Provenance {
+        inputs: vec![Input {
+            name: plain.name.to_string(),
+            bytes: plain.len,
+            modified: None,
+            algorithm: SECTION_INPUT.into(),
+            digest: plain.hash.to_vec(),
+        }],
+        ..about()
+    };
+    w.add_result(&key("from-plain"), &from_plain, &[4_u32])
+        .unwrap();
+    // A result computed from a result that read a column names only that result: the
+    // reader checks the inputs of the results it read too (spec § 6, "Lineage").
+    let by_age = w.get(&key("by-age").section_name().unwrap()).unwrap();
+    let from_age = Provenance {
+        inputs: vec![section_input(by_age)],
+        ..about()
+    };
+    w.add_result(&key("from-age"), &from_age, &[6_u32]).unwrap();
+    // A result whose inputs are not those the file holds is refused.
+    for wrong in [
+        reads(&[(AGE, name)]),
+        reads(&[("nodes/arrow/gone", age)]),
+        reads(&[("ids.keys", age)]),
+    ] {
+        assert!(matches!(
+            w.add_result(&key("wrong"), &wrong, &[0_u32]),
+            Err(ContainerError::InvalidResult(_))
+        ));
+    }
+    w.commit().unwrap();
+    let file = reopen(w);
+    let ops = ["plain", "by-age", "by-name", "from-plain", "from-age"];
+    let served = |file: &Container<Mem>| -> Vec<bool> {
+        ops.iter()
+            .map(|op| file.find_result(&key(op)).unwrap().is_some())
+            .collect()
+    };
+    assert_eq!(served(&file), [true; 5]);
+
+    // Column `age` changes: its record gives a new digest. The graph identity stays,
+    // and only the result that read it is stale.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.add_provenance("provenance/age", &ingest(ID, 9, 2))
+        .unwrap();
+    w.set_provenance(AGE, Some("provenance/age")).unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert_eq!(file.graph_identity().unwrap(), id);
+    assert_eq!(served(&file), [true, false, true, true, false]);
+    let changed = |file: &Container<Mem>, op: &str| -> Vec<String> {
+        let name = key(op).section_name().unwrap();
+        let listed = file.results().unwrap();
+        let r = listed.into_iter().find(|r| r.name == name).unwrap();
+        assert!(r.of_this_graph);
+        r.changed
+    };
+    assert_eq!(changed(&file, "by-age"), [AGE]);
+    assert!(changed(&file, "by-name").is_empty());
+
+    // `plain` stored again with other values: the result computed from it is stale.
+    // Column `name` removed: the result that read it is stale.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.add_result(&key("plain"), &about(), &[5_u32]).unwrap();
+    w.remove(NAME).unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert_eq!(served(&file), [true, false, false, false, false]);
+    assert_eq!(
+        changed(&file, "from-plain"),
+        [key("plain").section_name().unwrap()]
+    );
+    assert_eq!(changed(&file, "by-name"), [NAME]);
+}
+
+/// A digest or an identity holds only for the bytes it was computed from: a section
+/// written again, even with a reference to the old record, has none (spec § 6).
+#[test]
+fn a_section_written_again_does_not_keep_the_digest_of_its_old_bytes() {
+    let mut w = graph();
+    let id = w.graph_identity().unwrap();
+    let age = w.column_digest(AGE).unwrap().unwrap();
+    let key = ResultKey::new(id, "by-age", 1, true).unwrap();
+    let reads_age = Provenance {
+        inputs: vec![age.input(AGE)],
+        ..about()
+    };
+    w.add_result(&key, &reads_age, &[2_u32]).unwrap();
+    w.commit().unwrap();
+    let mut w = Writer::update(reopen(w).into_source()).unwrap();
+    w.remove(AGE).unwrap();
+    w.add_section(
+        AGE,
+        Kind::COLUMN,
+        b"other values",
+        Some("provenance/ingest"),
+    )
+    .unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert_eq!(file.column_digest(AGE).unwrap(), None);
+    assert!(file.find_result(&key).unwrap().is_none());
+    assert_eq!(
+        file.graph_identity().unwrap(),
+        id,
+        "the graph's sections are as they were"
+    );
+    // The same for the lists: the record names other sections, so no identity.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.remove("adjacency.out.data").unwrap();
+    w.add_section(
+        "adjacency.out.data",
+        Kind::ADJACENCY_DATA,
+        b"other lists",
+        Some("provenance/ingest"),
+    )
+    .unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert!(matches!(
+        file.graph_identity(),
+        Err(ContainerError::NoIdentity)
+    ));
+}
+
 #[test]
 fn values_of_every_type_round_trip_and_floats_are_canonical() {
     let mut w = graph();
-    let id = w.graph_identity();
+    let id = w.graph_identity().unwrap();
     let key = |op: &str| ResultKey::new(id, op, 1, true).unwrap();
     let n = 10_000_u32;
     let labels: Vec<u32> = (0..n).map(|i| i.wrapping_mul(2_654_435_761)).collect();
@@ -314,7 +578,7 @@ fn values_of_every_type_round_trip_and_floats_are_canonical() {
 #[test]
 fn storing_under_the_same_key_replaces_the_result() {
     let mut w = graph();
-    let key = ResultKey::new(w.graph_identity(), "degrees", 1, true).unwrap();
+    let key = ResultKey::new(w.graph_identity().unwrap(), "degrees", 1, true).unwrap();
     w.add_result(&key, &about(), &[1_u32, 2, 3]).unwrap();
     w.commit().unwrap();
     let mut w = Writer::update(reopen(w).into_source()).unwrap();
@@ -324,13 +588,13 @@ fn storing_under_the_same_key_replaces_the_result() {
     assert_eq!(find::<u64>(&file, &key), Some(vec![7]));
     let results = file.entries().iter().filter(|e| e.kind == Kind::RESULT);
     assert_eq!(results.count(), 1);
-    assert_eq!(file.entries().len(), 4 + 2);
+    assert_eq!(file.entries().len(), GRAPH_SECTIONS + 2);
 }
 
 #[test]
 fn what_cannot_be_a_result_key_or_record_is_refused() {
     let mut w = graph();
-    let id = w.graph_identity();
+    let id = w.graph_identity().unwrap();
     for reserved in [
         "graph",
         "version",
@@ -367,13 +631,13 @@ fn what_cannot_be_a_result_key_or_record_is_refused() {
         w.add_result(&elsewhere, &about(), &[1_u32]),
         Err(ContainerError::InvalidResult(_))
     ));
-    assert_eq!(w.entries().len(), 4, "nothing was added");
+    assert_eq!(w.entries().len(), GRAPH_SECTIONS, "nothing was added");
 }
 
 #[test]
 fn a_damaged_result_is_found_but_fails_its_check() {
     let mut w = graph();
-    let key = ResultKey::new(w.graph_identity(), "degrees", 1, true).unwrap();
+    let key = ResultKey::new(w.graph_identity().unwrap(), "degrees", 1, true).unwrap();
     w.add_result(&key, &about(), &[1_u32; 1000]).unwrap();
     w.commit().unwrap();
     let file = reopen(w);
@@ -436,7 +700,7 @@ fn result_bytes(code: u32, values: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_planted_section_is_served_only_when_its_record_holds_the_key() {
-    let id = graph().graph_identity();
+    let id = graph().graph_identity().unwrap();
     let wanted = pagerank(id, 1, true);
     let other = pagerank(id, 2, true);
     let values = result_bytes(4, &1.5_f64.to_le_bytes());
@@ -456,7 +720,7 @@ fn a_planted_section_is_served_only_when_its_record_holds_the_key() {
 
 #[test]
 fn a_result_section_that_breaks_its_layout_is_refused() {
-    let id = graph().graph_identity();
+    let id = graph().graph_identity().unwrap();
     let key = pagerank(id, 1, true);
     let mut no_magic = result_bytes(4, &[0; 8]);
     no_magic[0] = b'X';
@@ -490,7 +754,7 @@ fn a_result_section_that_breaks_its_layout_is_refused() {
 #[test]
 fn a_result_keeps_its_parts_and_is_replaced_with_them() {
     let mut w = graph();
-    let key = ResultKey::new(w.graph_identity(), "communities", 1, true).unwrap();
+    let key = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true).unwrap();
     assert!(matches!(
         w.add_result_part(&key, "1/nodes", [1_u32]),
         Err(ContainerError::InvalidResult(_))
@@ -527,8 +791,6 @@ fn a_result_keeps_its_parts_and_is_replaced_with_them() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].bytes, 16 + 16 + 16 + 4 * 5000 + 70);
     assert_eq!(file.listed_result(&listed[0]).unwrap().len(), 2);
-    // Parts are not part of the graph.
-    assert_eq!(file.graph_identity(), key.graph());
     // Storing again replaces the parts too.
     let mut w = Writer::update(file.into_source()).unwrap();
     w.add_result(&key, &about(), &[1_u64, 3]).unwrap();
@@ -536,13 +798,13 @@ fn a_result_keeps_its_parts_and_is_replaced_with_them() {
     let file = reopen(w);
     let root = file.find_result(&key).unwrap().unwrap();
     assert!(file.result_part_entry(&root, "1/nodes").is_none());
-    assert_eq!(file.entries().len(), 4 + 2);
+    assert_eq!(file.entries().len(), GRAPH_SECTIONS + 2);
 }
 
 #[test]
 fn a_part_of_another_record_is_not_served() {
     let mut w = graph();
-    let key = ResultKey::new(w.graph_identity(), "communities", 1, true).unwrap();
+    let key = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true).unwrap();
     w.add_result(&key, &about(), &[1_u64]).unwrap();
     let root = key.section_name().unwrap();
     w.add_provenance("other", &about()).unwrap();
