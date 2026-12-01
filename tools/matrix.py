@@ -275,7 +275,7 @@ class Runner:
             cap = min(int(threads), cap or int(threads))
         family = self.registry.get(name, {}).get("family")
         base = {"subset": subset["name"], "shape": shape["name"], "graph": name, "family": family, "op": op,
-                "threads": threads, "read": "slow" if shape.get("read_rate") else "buffered"}
+                "threads": threads, "read": "slow" if shape.get("read_rate") else "plan"}
         sweep_argv = [str(BENCH), "matrix", "sweep", str(path), "--op", op] + (["--threads", str(cap)] if cap else [])
         sweep = self.execute(sweep_argv, self.limit, shape)
         self.write({"kind": "sweep", "matrix": base, "machine": self.machine, "sweep": sweep.get("output"),

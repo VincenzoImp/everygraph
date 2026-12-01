@@ -102,6 +102,12 @@ pub static PAGES: Pages = Pages::new("anonymous maps", &Maps)
     .keeping(&SHELF)
     .with_rounding(rounding);
 
+/// The size of a page.
+#[cfg(target_os = "linux")]
+pub(crate) fn page_size() -> usize {
+    sys::page()
+}
+
 /// How [`PAGES`] rounds a block aligned to at most a page: a mapped block holds whole
 /// pages, and the transparent huge pages that may back a map lie inside it. On Windows
 /// the heap's own rounding is not counted (ADR 0034).

@@ -114,4 +114,9 @@ once the planner tests read `export/` (`f1-07`).
   mode or is announced to the open PRs first (#554's rules turned two open PRs red). Plan
   commits to `main` pass the local pre-commit hook (`.git/hooks/pre-commit`: publish
   dry-run, `check_adrs.py`, `check_drift.py`); an unknown label reached `main` once.
+- Escalation (CLAUDE.md § 6), 2026-12-01: PR #576 (`f1-20`) failed review twice on
+  correctness (directed ingest killed by glibc retention; then a cut that charges one
+  block with the whole graph's events, refusing at 700 MB what `main` runs). Its fix goes
+  to Fable at high effort; the design question is pages for every large buffer versus a
+  process-wide `mallopt` pin, which the CLI alone can apply.
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

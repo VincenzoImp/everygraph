@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use everygraph_format::container::{Container, Kind};
-use everygraph_io::FileSource;
+use everygraph_io::MmapSource;
 
 mod support;
 use support::schema;
@@ -56,7 +56,7 @@ fn edges(rows: u64) -> String {
 /// The sections that make the graph, by name, with their kind and hash: everything
 /// but the provenance, which holds times.
 fn graph_sections(path: &Path) -> Vec<(String, u32, [u8; 32])> {
-    let file = Container::open(FileSource::open(path).unwrap()).unwrap();
+    let file = Container::open(MmapSource::open(path).unwrap()).unwrap();
     file.verify_all().unwrap();
     file.entries()
         .iter()
@@ -575,7 +575,7 @@ fn a_graph_with_repeated_pairs_passes_the_deep_check() {
     std::fs::write(dir.join("edges.csv"), "u,v\n1,2\n2,3\n1,2\n").unwrap();
     let out = run(&dir, &["ingest", "edges.csv"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    let file = Container::open(FileSource::open(dir.join("edges.eg")).unwrap()).unwrap();
+    let file = Container::open(MmapSource::open(dir.join("edges.eg")).unwrap()).unwrap();
     assert!(file.get("adjacency.out.events").is_some());
     let out = run(&dir, &["verify", "--deep", "edges.eg"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -605,7 +605,7 @@ fn weight_and_time_columns_are_stored() {
         "{}",
         stderr(&out)
     );
-    let file = Container::open(FileSource::open(dir.join("edges.eg")).unwrap()).unwrap();
+    let file = Container::open(MmapSource::open(dir.join("edges.eg")).unwrap()).unwrap();
     for name in [
         "adjacency.out.event/arrow/amount",
         "adjacency.out.event/arrow/at",

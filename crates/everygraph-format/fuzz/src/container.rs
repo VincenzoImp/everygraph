@@ -233,7 +233,7 @@ fn stats<S: ByteSource>(
 /// Builds a file from `ops`, four bytes per operation.
 fn build(ops: &[u8]) -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
-    for op in ops.chunks_exact(4) {
+    for op in ops.as_chunks::<4>().0 {
         let name = format!("s{}", op[1] % 8);
         let body: Vec<u8> = (0..usize::from(op[3]) * 37)
             .map(|i| op[2] ^ i as u8)
@@ -352,10 +352,10 @@ fn result(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
         about
             .parameters
             .insert(format!("{FACTS}iterations"), op[2].to_string());
-        if op[2] % 2 == 1 {
-            if let Some(d) = w.column_digest("nodes/arrow/c")? {
-                about.inputs.push(d.input("nodes/arrow/c"));
-            }
+        if op[2] % 2 == 1
+            && let Some(d) = w.column_digest("nodes/arrow/c")?
+        {
+            about.inputs.push(d.input("nodes/arrow/c"));
         }
         w.begin_result(&key, &about)?;
         let mut column = |spec: ColumnSpec<'_>, values: Values<'_>, valid: &[Bits<'_>]| {
@@ -396,7 +396,7 @@ fn result(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
                 }
                 column(
                     ColumnSpec::new("f", ColumnType::Bool, 1),
-                    Values::Bool(&[op[3] % 2 == 0]),
+                    Values::Bool(&[op[3].is_multiple_of(2)]),
                     &[],
                 )?;
             }
@@ -411,7 +411,7 @@ fn built_then_damaged(bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let (ops, damage) = bytes.split_at(bytes.len() / 2);
     let clean = build(ops);
     let mut damaged = clean.clone();
-    for hit in damage.chunks_exact(3) {
+    for hit in damage.as_chunks::<3>().0 {
         let at = usize::from(u16::from_le_bytes([hit[0], hit[1]])) * 7 % damaged.len();
         damaged[at] ^= hit[2];
     }

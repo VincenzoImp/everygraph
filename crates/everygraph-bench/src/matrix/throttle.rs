@@ -15,7 +15,7 @@ use std::ops::Range;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use everygraph_core::{AccessHint, ByteSource, ReadError};
+use everygraph_core::{AccessHint, ByteSource, NoDirect, ReadError, ReadMode, ReadModes};
 
 /// What the reads through a [`Throttle`] came to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,5 +134,57 @@ impl<S: ByteSource> ByteSource for Throttle<S> {
 
     fn advise(&self, range: Range<u64>, hint: AccessHint) {
         self.inner.advise(range, hint);
+    }
+}
+
+/// The streams of a file range, each through its own [`Throttle`]: the engine opens the
+/// one its plan's read mode gives.
+#[expect(
+    missing_debug_implementations,
+    reason = "two borrowed byte sources, no `Debug`"
+)]
+pub struct Throttled<'a> {
+    part: &'a (dyn ReadModes + 'a),
+    buffered: Throttle<&'a (dyn ByteSource + Sync)>,
+    direct: Throttle<&'a (dyn ByteSource + Sync)>,
+}
+
+impl<'a> Throttled<'a> {
+    /// The streams of `part`, at most `rate` bytes per second when one is given.
+    #[must_use]
+    pub fn new(part: &'a (dyn ReadModes + 'a), rate: Option<u64>) -> Self {
+        Self {
+            part,
+            buffered: Throttle::new(part.stream(ReadMode::Buffered).0, rate),
+            direct: Throttle::new(part.stream(ReadMode::Direct).0, rate),
+        }
+    }
+
+    /// The reads so far, of the stream that was read.
+    #[must_use]
+    pub fn traffic(&self) -> Traffic {
+        let direct = self.direct.traffic();
+        if direct.reads > 0 {
+            direct
+        } else {
+            self.buffered.traffic()
+        }
+    }
+}
+
+impl ReadModes for Throttled<'_> {
+    fn cached_bytes(&self) -> Option<u64> {
+        self.part.cached_bytes()
+    }
+
+    fn direct(&self) -> Result<(), NoDirect> {
+        self.part.direct()
+    }
+
+    fn stream(&self, mode: ReadMode) -> (&(dyn ByteSource + Sync), ReadMode) {
+        match self.part.stream(mode).1 {
+            ReadMode::Direct => (&self.direct, ReadMode::Direct),
+            got => (&self.buffered, got),
+        }
     }
 }

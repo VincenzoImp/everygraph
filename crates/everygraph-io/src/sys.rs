@@ -4,10 +4,13 @@
 //! crate.
 //!
 //! Why safe code is not enough: std has no memory maps, no way to preallocate a file,
-//! no `posix_fadvise`, no `F_NOCACHE`, and no way to read what Windows can commit. Each
-//! `unsafe` block below is one call into the C library or the Windows API (or memmap2's
-//! `MmapOptions::map`, which is one `mmap`). The Unix calls pass no pointer: their
-//! arguments are a file descriptor this module borrows from a live `File`, and integers.
+//! no `posix_fadvise`, no `F_NOCACHE`, no way to ask what the page cache holds, and no
+//! way to read what Windows can commit. Each `unsafe` block below is one call into the C
+//! library or the Windows API (or memmap2's `MmapOptions::map`, which is one `mmap`).
+//! The Unix calls pass no pointer, but for two: their arguments are a file descriptor
+//! this module borrows from a live `File`, and integers. `cachestat` also passes
+//! pointers to two local structures of the layout it is told, and `mincore` the address
+//! of a live raw map, whose bytes nothing reads, and a local array of a byte per page.
 //! The Windows calls of [`windows_memory`] pass a pointer to a local structure of the
 //! size they are told. Miri cannot run foreign calls, so these blocks are reached by the
 //! crate's tests natively (`tests/conformance.rs`, `tests/commit_limit.rs`), not under
@@ -179,6 +182,182 @@ pub(crate) fn open_uncached(options: &OpenOptions, path: &Path) -> io::Result<(F
     {
         Ok((options.open(path)?, false))
     }
+}
+
+/// Opens the file of `file` again, for direct reads that bypass the page cache: Linux
+/// only, and not on a file system held in memory, where every byte is cached and a
+/// direct read is a copy from the cache (tmpfs takes `O_DIRECT` since Linux 6.6). The
+/// open goes through `/proc/self/fd`, so it is the same file even if its path now names
+/// another. One aligned block is read at once: a file system may take the open and refuse
+/// the reads (a device whose blocks are larger than 4 KiB), and a run must learn that
+/// before it starts, not in its first pass.
+pub(crate) fn reopen_direct(file: &File) -> Result<File, everygraph_core::NoDirect> {
+    #[cfg(target_os = "linux")]
+    {
+        use everygraph_core::{AlignedBuf, NoDirect, SEGMENT_ALIGN};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+        if crate::memory_probe::memory_backed_file(file) {
+            return Err(NoDirect::MemoryBacked);
+        }
+        let direct = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECT)
+            .open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+            .map_err(|e| match e.raw_os_error() {
+                Some(libc::EINVAL) => NoDirect::Refused,
+                _ => NoDirect::Unopened,
+            })?;
+        let mut block = AlignedBuf::try_zeroed(SEGMENT_ALIGN).map_err(|_| NoDirect::Refused)?;
+        read_up_to(&direct, block.as_mut_slice(), 0).map_err(|_| NoDirect::Refused)?;
+        Ok(direct)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        Err(everygraph_core::NoDirect::Platform)
+    }
+}
+
+/// Bytes of `range` of `file` that the page cache holds now: `cachestat` (Linux 6.5),
+/// else `mincore` over a map of the range. `None` where neither can say: on other
+/// platforms, and for a file this process neither owns nor may write, where Linux keeps
+/// the page cache to itself (`cachestat` fails with `EPERM`, and `mincore` calls every
+/// page resident).
+pub(crate) fn cached_bytes(file: &File, range: Range<u64>) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        match cachestat(file, range.clone()) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) => None,
+            Err(_) => may_see_cache(file)
+                .then(|| mincore(file, range).ok())
+                .flatten(),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (file, range);
+        None
+    }
+}
+
+/// Whether Linux tells this process which pages of `file` are cached: it does for a file
+/// the process owns or may write (`can_do_mincore`, `mm/mincore.c`).
+#[cfg(target_os = "linux")]
+fn may_see_cache(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    let owned =
+        rustix::fs::fstat(file).is_ok_and(|s| s.st_uid == rustix::process::geteuid().as_raw());
+    let writable = rustix::fs::accessat(
+        rustix::fs::CWD,
+        format!("/proc/self/fd/{}", file.as_raw_fd()),
+        rustix::fs::Access::WRITE_OK,
+        rustix::fs::AtFlags::EACCESS,
+    )
+    .is_ok();
+    owned || writable
+}
+
+/// The `cachestat` system call: 451 on every Linux architecture (the numbers from 424 on
+/// are shared); on MIPS, whose numbers start at 4000, it is no call and fails. The libc
+/// crate does not name it for most targets.
+#[cfg(target_os = "linux")]
+const SYS_CACHESTAT: libc::c_long = 451;
+
+/// `struct cachestat_range` of `linux/mman.h`.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct CachestatRange {
+    off: u64,
+    len: u64,
+}
+
+/// `struct cachestat` of `linux/mman.h`: counts of pages.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+#[derive(Default)]
+struct Cachestat {
+    nr_cache: u64,
+    nr_dirty: u64,
+    nr_writeback: u64,
+    nr_evicted: u64,
+    nr_recently_evicted: u64,
+}
+
+/// Bytes of `range` of `file` in the page cache, by `cachestat`. It fails with `ENOSYS`
+/// before Linux 6.5, and with `EPERM` under a seccomp filter that does not know it.
+#[cfg(target_os = "linux")]
+pub(crate) fn cachestat(file: &File, range: Range<u64>) -> io::Result<u64> {
+    use std::os::fd::AsRawFd;
+    // A length of 0 asks for everything to the end of the file.
+    if range.is_empty() {
+        return Ok(0);
+    }
+    let asked = CachestatRange {
+        off: range.start,
+        len: range.end - range.start,
+    };
+    let mut stat = Cachestat::default();
+    // SAFETY: `cachestat` takes the descriptor of `file`, open for the whole call, a
+    // pointer to a live `cachestat_range` that it reads, a pointer to a live `cachestat`
+    // that it writes, both of the layout of `linux/mman.h`, and flags that must be 0.
+    let status = unsafe {
+        libc::syscall(
+            SYS_CACHESTAT,
+            file.as_raw_fd(),
+            &raw const asked,
+            &raw mut stat,
+            0_u32,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let page = crate::pages::page_size() as u64;
+    Ok(stat.nr_cache.saturating_mul(page).min(asked.len))
+}
+
+/// Bytes of `range` of `file` in the page cache, by `mincore` over read-only maps of at
+/// most 16 MiB of the range, one at a time. Linux answers for the page cache only to a
+/// process that owns the file or may write it ([`may_see_cache`]); to others it calls
+/// every page resident.
+#[cfg(target_os = "linux")]
+pub(crate) fn mincore(file: &File, range: Range<u64>) -> io::Result<u64> {
+    const PIECE_PAGES: usize = 4096;
+    if range.is_empty() {
+        return Ok(0);
+    }
+    let page = crate::pages::page_size() as u64;
+    let mut resident = [0_u8; PIECE_PAGES];
+    let mut cached = 0;
+    let mut at = range.start / page * page;
+    while at < range.end {
+        let len = (range.end - at).min(PIECE_PAGES as u64 * page);
+        let pages = usize::try_from(len.div_ceil(page)).unwrap_or(PIECE_PAGES);
+        // A raw map hands out no reference to the bytes, and none is read below.
+        let map = memmap2::MmapOptions::new()
+            .offset(at)
+            .len(usize::try_from(len).map_err(|_| io::ErrorKind::InvalidInput)?)
+            .map_raw_read_only(file)?;
+        // SAFETY: `map` is a live map of `len` bytes from `at`, a multiple of the page
+        // size, so its address is the start of a page; `resident` has a byte for each
+        // of its `pages ≤ PIECE_PAGES` pages, which is all that `mincore` writes.
+        let status =
+            unsafe { libc::mincore(map.as_mut_ptr().cast(), map.len(), resident.as_mut_ptr()) };
+        if status != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for (i, r) in resident[..pages].iter().enumerate() {
+            if r & 1 == 1 {
+                let start = at + i as u64 * page;
+                let end = (start + page).min(range.end);
+                cached += end - start.max(range.start);
+            }
+        }
+        at += len;
+    }
+    Ok(cached)
 }
 
 /// Makes `file` `len` bytes long with its blocks allocated, so that writers filling it
@@ -485,6 +664,87 @@ pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After a buffered read of a file, both queries count all of it, and fewer bytes
+    /// after `POSIX_FADV_DONTNEED`. The file is beside the test binary, on a disk: a
+    /// file system held in memory keeps every page. `cachestat` is checked where the
+    /// kernel has it (Linux 6.5).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cached_bytes_follow_the_page_cache() {
+        use std::io::{Read, Write};
+        let exe = std::env::current_exe().unwrap();
+        let path = exe.with_file_name(format!("cached-bytes-{}", std::process::id()));
+        let len: u64 = (3 << 20) + 4095;
+        let bytes: Vec<u8> = (0..len).map(|i| (i % 251).to_le_bytes()[0]).collect();
+        File::create(&path).unwrap().write_all(&bytes).unwrap();
+        let file = File::open(&path).unwrap();
+        file.sync_all().unwrap();
+        let in_memory = crate::memory_probe::memory_backed_file(&file);
+        let have_cachestat = cachestat(&file, 0..1).is_ok();
+        let ranges = [0..len, 4096..len, 100..(2 << 20) + 7, 9..9];
+        for range in ranges.clone() {
+            let mut whole = Vec::new();
+            File::open(&path).unwrap().read_to_end(&mut whole).unwrap();
+            let all = range.end - range.start;
+            assert_eq!(
+                mincore(&file, range.clone()).unwrap(),
+                all,
+                "mincore {range:?}"
+            );
+            if have_cachestat {
+                assert_eq!(
+                    cachestat(&file, range.clone()).unwrap(),
+                    all,
+                    "cachestat {range:?}"
+                );
+            }
+            assert_eq!(cached_bytes(&file, range.clone()), Some(all));
+        }
+        if !in_memory {
+            fadvise_dontneed(&file);
+            for range in ranges.into_iter().filter(|r| !r.is_empty()) {
+                let all = range.end - range.start;
+                assert!(
+                    mincore(&file, range.clone()).unwrap() < all,
+                    "mincore {range:?}"
+                );
+                if have_cachestat {
+                    assert!(
+                        cachestat(&file, range.clone()).unwrap() < all,
+                        "cachestat {range:?}"
+                    );
+                }
+            }
+        }
+        // Before Linux 6.5 only mincore is checked.
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Linux keeps the page cache of a file this process neither owns nor may write to
+    /// itself: the query says it does not know, never that every page is cached.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_cache_of_a_file_of_another_user_is_unknown() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let file = File::open("/bin/sh").unwrap();
+        let len = file.metadata().unwrap().len();
+        assert!(!may_see_cache(&file));
+        assert_eq!(cached_bytes(&file, 0..len), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fadvise_dontneed(file: &File) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `posix_fadvise` takes the descriptor of `file`, open for the whole
+        // call, and integers.
+        let status =
+            unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        assert_eq!(status, 0);
+    }
 
     /// A direct-I/O file the way Windows serves one: a read at an unaligned offset is an
     /// error (os error 87 there), and a read reaching the end comes back short.

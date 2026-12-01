@@ -670,7 +670,7 @@ fn a_stored_result_without_one_value_per_node_is_not_served() {
         .unwrap();
     writer.commit().unwrap();
     drop(writer);
-    let file = Container::open(everygraph_io::FileSource::open(&path).unwrap()).unwrap();
+    let file = Container::open(everygraph_io::MmapSource::open(&path).unwrap()).unwrap();
     assert_eq!(file.results().unwrap().len(), 1);
     drop(file);
     let doc = document(&run(

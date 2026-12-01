@@ -250,6 +250,17 @@ pub(crate) fn magic(dir: &Path) -> Option<u32> {
     rustix::fs::statfs(dir).ok().map(|s| s.f_type as u32)
 }
 
+/// Whether the file system that holds `file` keeps its files in memory.
+#[cfg(target_os = "linux")]
+pub(crate) fn memory_backed_file(file: &std::fs::File) -> bool {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "statfs magic numbers are 32 bits"
+    )]
+    rustix::fs::fstatfs(file).is_ok_and(|s| MEMORY_FILE_SYSTEMS.contains(&(s.f_type as u32)))
+}
+
 /// Whether the file system that holds `dir` keeps its files in memory (tmpfs, ramfs):
 /// scratch there is memory (`docs/ux-contract.md` P-18). `false` where this cannot be
 /// told (other platforms, or a directory that cannot be queried).

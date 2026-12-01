@@ -17,18 +17,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, NodeArray};
+use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, NodeArray, ReadMode};
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
 use everygraph_format::container::Container;
-use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::Graph;
-use everygraph_io::{FileSource, MmapSource, ProcMemoryProbe};
+use everygraph_io::{FileRange, FileSource, MmapSource, ProcMemoryProbe};
 use everygraph_kernels::operation::Value as Arg;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::throttle::{Throttle, Traffic};
+use super::throttle::{Throttled, Traffic};
 
 /// The operations of the matrix, each with fixed work: `PageRank` runs 20 iterations
 /// whatever its change, as the runner probe ran it, so that every cell does the same work.
@@ -36,6 +35,8 @@ use super::throttle::{Throttle, Traffic};
 pub enum Op {
     /// `PageRank`, f64, damping 0.85, 20 iterations, every pair counts 1.
     Pagerank,
+    /// The same with f32 state, as the read-mode A/B of r1 P1 ran it.
+    Pagerank32,
     /// Weak components.
     Wcc,
     /// Core numbers.
@@ -50,6 +51,14 @@ impl Op {
             Self::Pagerank => (
                 "pagerank",
                 vec![("tol", Arg::Real(0.0)), ("max_iter", Arg::Count(20))],
+            ),
+            Self::Pagerank32 => (
+                "pagerank",
+                vec![
+                    ("tol", Arg::Real(0.0)),
+                    ("max_iter", Arg::Count(20)),
+                    ("precision", Arg::Choice("low")),
+                ],
             ),
             Self::Wcc => ("components", Vec::new()),
             Self::Kcore => ("kcore", Vec::new()),
@@ -81,16 +90,25 @@ impl Forced {
     }
 }
 
-/// How a streamed plan reads the data part.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+/// A read mode to force on a streamed plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Read {
-    /// Positional reads through the page cache, as the Python package reads.
-    #[default]
+    /// Positional reads through the page cache.
     Buffered,
     /// Positional reads that bypass the page cache, where the platform can.
     Direct,
     /// Reads from the memory map.
     Map,
+}
+
+impl Read {
+    fn mode(self) -> ReadMode {
+        match self {
+            Self::Buffered => ReadMode::Buffered,
+            Self::Direct => ReadMode::Direct,
+            Self::Map => ReadMode::Mapped,
+        }
+    }
 }
 
 /// One cell.
@@ -106,17 +124,19 @@ pub struct Cell {
     pub threads: Option<NonZeroUsize>,
     /// A regime forced instead of the planner's choice.
     pub regime: Option<Forced>,
-    /// How a streamed plan reads.
-    pub read: Read,
+    /// A read mode forced on a streamed plan instead of the planner's choice.
+    pub read: Option<Read>,
     /// The slow drive: bytes per second for a streamed plan's reads.
     pub read_rate: Option<u64>,
     /// Runs in the process, each timed and hashed.
     pub repetitions: u32,
 }
 
-/// The graph file, opened under the budget as the Python package opens it.
+/// The graph file, opened under the budget as the Python package opens it, with its
+/// data part as a file range for the streams.
 struct Opened {
     file: Graph<MmapSource>,
+    part: FileRange,
     facts: planner::Graph,
     machine: Machine,
 }
@@ -149,6 +169,12 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
     if let Some(inn) = file.in_index() {
         facts = facts.with_in(inn);
     }
+    let data = file.data().map_err(|e| fail("cannot read", path)(&e))?;
+    let start = data.offset();
+    let os = |e: std::io::Error| fail("cannot open", path)(&e);
+    let part =
+        FileRange::new(&File::open(path).map_err(os)?, start..start + data.len()).map_err(os)?;
+    facts.stored = Some(planner::Stored::of(&part));
     let machine = Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
@@ -158,17 +184,24 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
     };
     Ok(Opened {
         file,
+        part,
         facts,
         machine,
     })
 }
 
-fn request(memory: Option<u64>, threads: Option<NonZeroUsize>, regime: Option<Forced>) -> Request {
+fn request(
+    memory: Option<u64>,
+    threads: Option<NonZeroUsize>,
+    regime: Option<Forced>,
+    read: Option<Read>,
+) -> Request {
     Request {
         memory: memory.map(|m| (m, Origin::Argument)),
         threads: threads.map(|t| (t, Origin::Argument)),
         force: Force {
             regime: regime.map(Forced::regime),
+            read_mode: read.map(Read::mode),
             ..Force::default()
         },
         ..Request::default()
@@ -229,20 +262,6 @@ fn process() -> Value {
     })
 }
 
-/// The graph file as a streamed plan reads it: by positional reads, through the page
-/// cache or around it; `None` to read the memory map.
-fn streamed_source(cell: &Cell) -> Result<Option<Container<FileSource>>, String> {
-    let open = match cell.read {
-        Read::Map => return Ok(None),
-        Read::Buffered => FileSource::open(&cell.graph),
-        Read::Direct => FileSource::open_direct(&cell.graph),
-    };
-    let source = open.map_err(|e| fail("cannot open", &cell.graph)(&e))?;
-    Container::open(source)
-        .map(Some)
-        .map_err(|e| fail("cannot read", &cell.graph)(&e))
-}
-
 /// Runs `cell` and returns its record (`bench/README.md`, "The validation matrix").
 ///
 /// # Errors
@@ -265,7 +284,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             "memory_bytes": cell.memory,
             "threads": cell.threads,
             "regime": cell.regime.map(|r| regime_name(r.regime())),
-            "read": format!("{:?}", cell.read).to_lowercase(),
+            "read": cell.read.map(|r| format!("{r:?}").to_lowercase()),
             "read_rate": cell.read_rate,
         },
         "machine": {
@@ -277,7 +296,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         &op,
         &g.facts,
         &g.machine,
-        &request(cell.memory, cell.threads, cell.regime),
+        &request(cell.memory, cell.threads, cell.regime, cell.read),
     ) {
         Ok(p) => p,
         Err(r) => {
@@ -304,24 +323,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         .file
         .data()
         .map_err(|e| fail("cannot read", &cell.graph)(&e))?;
-    let streamed = plan.regime() == Regime::Streamed;
-    let container = if streamed {
-        streamed_source(cell)?
-    } else {
-        None
-    };
-    let section = match &container {
-        Some(c) => Some(
-            c.section(OUT_DATA)
-                .map_err(|e| fail("cannot read", &cell.graph)(&e))?,
-        ),
-        None => None,
-    };
-    let read_from: &(dyn ByteSource + Sync) = match &section {
-        Some(s) => s,
-        None => &data,
-    };
-    let throttle = Throttle::new(read_from, cell.read_rate);
+    let throttled = Throttled::new(&g.part, cell.read_rate);
     let inn = match g.file.in_index() {
         Some(_) => Some(
             g.file
@@ -333,7 +335,8 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     let lists = Lists {
         file: g.file.container(),
         index: g.file.index(),
-        data: if streamed { &throttle } else { &data },
+        data: &data,
+        stream: Some(&throttled),
         inn: g
             .file
             .in_index()
@@ -360,6 +363,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
                 return Ok(record);
             }
         };
+        record["read_mode"] = json!(output.run.read_mode.map(ReadMode::name));
         hashes.push(hash(&output));
         ledger = ledger.max(run_budget.peak() + g.facts.held);
         // The freed blocks the page backend keeps, inside the root's limit: most at the
@@ -371,7 +375,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             "the repetitions gave different results: {hashes:?}"
         ));
     }
-    let traffic: Traffic = throttle.traffic();
+    let traffic: Traffic = throttled.traffic();
     record["status"] = json!("ok");
     record["hash"] = json!(hashes[0]);
     record["seconds_all"] = json!(seconds);
@@ -409,7 +413,7 @@ fn point(op: &Call, g: &Opened, budget: u64, threads: Option<NonZeroUsize>) -> O
         op,
         &g.facts,
         &g.machine,
-        &request(Some(budget), threads, None),
+        &request(Some(budget), threads, None, None),
     )
     .ok()?;
     let read = p
@@ -443,8 +447,13 @@ pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Valu
     let ceiling = g.machine.memory.map_or(u64::MAX, |m| m.total());
     let at = |b: u64| point(&op, &g, b.min(ceiling), threads);
     let mut record = json!({ "graph": graph.display().to_string(), "op": op.name() });
-    let first = planner::plan(&op, &g.facts, &g.machine, &request(Some(1), threads, None))
-        .map_err(|r| r.message)?;
+    let first = planner::plan(
+        &op,
+        &g.facts,
+        &g.machine,
+        &request(Some(1), threads, None, None),
+    )
+    .map_err(|r| r.message)?;
     let Some(smallest) = first
         .refusal()
         .and_then(|r| r.shortfall?.smallest_budget_bytes)

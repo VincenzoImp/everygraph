@@ -173,9 +173,9 @@ struct CellArgs {
     /// Force this regime instead of the planner's choice.
     #[arg(long, value_enum)]
     regime: Option<cell::Forced>,
-    /// How a streamed plan reads the data part.
-    #[arg(long, value_enum, default_value_t)]
-    read: cell::Read,
+    /// Force this read mode on a streamed plan instead of the planner's choice.
+    #[arg(long, value_enum)]
+    read: Option<cell::Read>,
     /// The slow drive: a streamed plan reads at most this many bytes per second.
     #[arg(long, value_name = "BYTES")]
     read_rate: Option<u64>,

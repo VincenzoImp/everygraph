@@ -45,6 +45,12 @@
 //!   crossover measurement). Either gives the same bits.
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
+//! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
+//!   graph file's data part around the page cache (`direct`) only when the memory the
+//!   page cache could use for it beside the budget, the bytes it holds of it counted once,
+//!   is less than its bytes (`cache_room`); through the cache (`buffered`) otherwise, and
+//!   where the platform or the file system cannot read direct (`ReadModes::direct`). The
+//!   other regimes, and a graph in memory, read in place (`mapped`).
 //! - **Access advice per phase** (ADR 0029): `MADV_RANDOM` only for a random-access
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
@@ -69,7 +75,7 @@ mod document;
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::{AccessHint, Rounding, Storage, SystemMemory};
+use everygraph_core::{AccessHint, NoDirect, ReadMode, ReadModes, Rounding, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
@@ -160,6 +166,28 @@ pub struct Graph {
     /// What the file's kept results say of the graph ([`Hints::of`]); unknown when the
     /// caller does not read them.
     pub hints: Hints,
+    /// What the data part of the file offers a stream; `None` for a graph in memory.
+    pub stored: Option<Stored>,
+}
+
+/// What the data part of a graph file offers a stream ([`ReadModes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stored {
+    /// Bytes of it the page cache holds, where the platform says.
+    pub cached: Option<u64>,
+    /// Whether a stream can read it direct, or why not.
+    pub direct: Result<(), NoDirect>,
+}
+
+impl Stored {
+    /// What `part` offers now.
+    #[must_use]
+    pub fn of(part: &dyn ReadModes) -> Self {
+        Self {
+            cached: part.cached_bytes(),
+            direct: part.direct(),
+        }
+    }
 }
 
 /// What the index of a directed graph's in-adjacency says; it has the out-adjacency's
@@ -193,6 +221,7 @@ impl Graph {
             opened: 0,
             inn: None,
             hints: Hints::default(),
+            stored: None,
         }
     }
 
@@ -230,6 +259,9 @@ pub struct Force {
     pub advice: Option<AccessHint>,
     /// Exactly these threads, where `threads` is the most the planner may use.
     pub threads: Option<NonZeroUsize>,
+    /// The read mode of a streamed plan; a stream that cannot read direct reads
+    /// buffered, and the plan says why.
+    pub read_mode: Option<ReadMode>,
 }
 
 /// What was asked, besides the operation.
@@ -388,6 +420,8 @@ pub struct Plan {
     settings: Settings,
     /// The read window of the streamed regime; 0 in the others.
     window: usize,
+    read_mode: ReadMode,
+    read_why: ReadWhy,
     cost: cost::Cost,
     peak: u64,
     phases: Vec<Phase>,
@@ -674,6 +708,7 @@ fn choose(
             ..Settings::default()
         }
     };
+    let (read_mode, read_why) = read_mode(regime, graph, machine, whole, request.force.read_mode);
     let advice = request.force.advice.unwrap_or(match tier {
         Tier::Raw => AccessHint::Normal,
         Tier::Compressed => advice(false, regime, cost.data, room),
@@ -732,10 +767,87 @@ fn choose(
         drops,
         settings,
         window,
+        read_mode,
+        read_why,
         cost,
         peak: peak.saturating_add(everygraph_core::reserve(threads.get(), graph.bytes, peak)),
         phases,
         refusal: None,
+    }
+}
+
+/// Why a plan reads its edges in its read mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadWhy {
+    /// Not a stream of a graph file: through its memory map.
+    Map,
+    /// Not a stream of a graph file: from memory.
+    Memory,
+    /// The caller forced it.
+    Forced,
+    /// The page cache holds this many bytes of the edges, and can keep the rest only with
+    /// them.
+    Cached(u64),
+    /// The page cache can keep the edges: it could use this many bytes beside the budget.
+    Fits(u64),
+    /// It cannot: it could use this many bytes beside the budget, what it holds of the
+    /// edges included.
+    TooSmall(u64),
+    /// The memory free is not known.
+    Unknown,
+    /// Direct reads were chosen, and cannot be.
+    NoDirect(NoDirect),
+}
+
+/// The read mode of a plan in `regime` on `graph`, within a budget of `budget` bytes,
+/// and why (module documentation). Data the page cache holds, or can keep beside what it
+/// holds, is never read direct; a few pages it holds (the read-ahead of opening the
+/// file's index) do not decide, and no cached byte counts twice ([`cache_room`]).
+fn read_mode(
+    regime: Regime,
+    graph: &Graph,
+    machine: &Machine,
+    budget: u64,
+    forced: Option<ReadMode>,
+) -> (ReadMode, ReadWhy) {
+    let stored = match graph.stored {
+        Some(s) if regime == Regime::Streamed => s,
+        Some(_) => return (ReadMode::Mapped, ReadWhy::Map),
+        None => return (ReadMode::Mapped, ReadWhy::Memory),
+    };
+    let cached = stored.cached.unwrap_or(0).min(graph.data_bytes);
+    let chosen = match (forced, machine.memory) {
+        (Some(mode), _) => (mode, ReadWhy::Forced),
+        (None, None) if cached < graph.data_bytes => (ReadMode::Buffered, ReadWhy::Unknown),
+        (None, None) => (ReadMode::Buffered, ReadWhy::Cached(cached)),
+        (None, Some(m)) => {
+            let room = cache_room(&m, budget, cached);
+            if room < graph.data_bytes {
+                (ReadMode::Direct, ReadWhy::TooSmall(room))
+            } else if cached > 0 && room - cached < graph.data_bytes {
+                (ReadMode::Buffered, ReadWhy::Cached(cached))
+            } else {
+                (ReadMode::Buffered, ReadWhy::Fits(room))
+            }
+        }
+    };
+    match (chosen, stored.direct) {
+        ((ReadMode::Direct, _), Err(no)) => (ReadMode::Buffered, ReadWhy::NoDirect(no)),
+        _ => chosen,
+    }
+}
+
+/// The memory the page cache could use for the data part beside a budget of `budget`
+/// bytes, the `cached` bytes it holds of it counted once. The machine's available memory
+/// (Linux `MemAvailable`, Windows' available physical memory) counts reclaimable page
+/// cache, these bytes included. What a limit leaves counts none of them: a control group's
+/// usage (`memory.current`) holds the page cache charged to it, and a job object's commit
+/// charge holds no page cache; so they are added to it.
+fn cache_room(m: &SystemMemory, budget: u64, cached: u64) -> u64 {
+    let machine = m.machine_available.saturating_sub(budget);
+    match m.limit_available {
+        Some(left) => machine.min(left.saturating_add(cached).saturating_sub(budget)),
+        None => machine,
     }
 }
 
@@ -904,6 +1016,12 @@ impl Plan {
     #[must_use]
     pub fn window(&self) -> usize {
         self.window
+    }
+
+    /// How the run reads the edges: [`ReadMode::Mapped`] unless it streams a graph file.
+    #[must_use]
+    pub fn read_mode(&self) -> ReadMode {
+        self.read_mode
     }
 
     /// The phases in order.

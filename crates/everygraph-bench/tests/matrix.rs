@@ -130,7 +130,7 @@ fn run(
     memory: u64,
     threads: Option<usize>,
     regime: Option<Forced>,
-    read: Read,
+    read: Option<Read>,
 ) -> Value {
     cell::run(&Cell {
         graph: graph.to_path_buf(),
@@ -157,7 +157,7 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
             let need = sweep["in_memory_bytes"]
                 .as_u64()
                 .expect("an in-memory need");
-            let below = run(&graph, op, smallest - 1, None, None, Read::Buffered);
+            let below = run(&graph, op, smallest - 1, None, None, None);
             assert_eq!(below["status"], "refused", "{below}");
             assert_eq!(below["refusal"]["smallest_budget_bytes"], smallest);
             let mut hashes = BTreeSet::new();
@@ -170,7 +170,12 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
                     Some(Forced::Streamed),
                 ] {
                     for threads in [None, Some(1), Some(3)] {
-                        for read in [Read::Buffered, Read::Direct, Read::Map] {
+                        for read in [
+                            None,
+                            Some(Read::Buffered),
+                            Some(Read::Direct),
+                            Some(Read::Map),
+                        ] {
                             let r = run(&graph, op, budget, threads, regime, read);
                             if r["status"] != "ok" {
                                 assert!(
@@ -195,7 +200,7 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
                                     )
                                 );
                             }
-                            if ran == "streamed" && read != Read::Map {
+                            if ran == "streamed" && read != Some(Read::Map) {
                                 assert!(r["read"]["bytes"].as_u64() > Some(0), "{r}");
                             }
                             assert!(

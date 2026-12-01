@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use everygraph_core::{Budget, Memory, NodeArray};
+use everygraph_core::{Budget, Memory, NodeArray, ReadMode};
 use everygraph_kernels::result::{
     Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, RunFacts, Schema,
     Table, Validity,
@@ -129,7 +129,7 @@ fn the_facts_of_a_run_read_back_from_their_record() {
         passes: Some(3),
         bytes_read: Some(1 << 40),
         resident_share: Some(0.25),
-        read_mode: Some("mapped".into()),
+        read_mode: Some(ReadMode::Mapped),
         cpu_ns: Some(5),
         ..RunFacts::default()
     };

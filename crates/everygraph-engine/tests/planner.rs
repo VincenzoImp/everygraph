@@ -2,9 +2,9 @@
 
 //! The planner (#45) through `run::execute`, on the oracle's CI corpus:
 //!
-//! - every choice it can make — tier, regime, threads, advice — gives the bits of the
-//!   in-memory run on raw arrays (DESIGN D14), the mapped regime reading a memory map of
-//!   a file; a directed graph's operations read its in-lists as a graph file stores
+//! - every choice it can make — tier, regime, threads, read mode, advice — gives the
+//!   bits of the in-memory run on raw arrays (DESIGN D14), the mapped regime reading a
+//!   memory map of a file and the streamed regime the file in its plan's read mode; a directed graph's operations read its in-lists as a graph file stores
 //!   them, and its undirected projection, merged in memory;
 //! - a plan's peak bounds what the run reserves, and at a budget of exactly the
 //!   smallest budget it names the run fits, while one byte less is refused before any
@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, Pages, Rounding, Storage, SystemMemory, par,
+    MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -48,7 +48,7 @@ use everygraph_format::adjacency::{
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
-use everygraph_io::MmapSource;
+use everygraph_io::{FileRange, MmapSource};
 use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
 use everygraph_kernels::operation::{Fact, Rep, Shape, Use, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
@@ -128,6 +128,8 @@ struct Side {
     index: AdjacencyIndex,
     data: MemorySource<Vec<u8>>,
     map: MmapSource,
+    /// The data part as a file range, which a streamed plan reads in its read mode.
+    part: FileRange,
     path: PathBuf,
 }
 
@@ -168,6 +170,11 @@ impl Side {
             index_bytes: encoded.index,
             data: MemorySource::new(encoded.data),
             map: MmapSource::open(&path).unwrap(),
+            part: FileRange::new(
+                &std::fs::File::open(&path).unwrap(),
+                0..std::fs::metadata(&path).unwrap().len(),
+            )
+            .unwrap(),
             path,
             offsets,
             targets,
@@ -318,6 +325,7 @@ impl Stored {
             file: &self.file,
             index: &self.out.index,
             data: self.out.data(mapped),
+            stream: Some(&self.out.part),
             inn: self.inn.as_ref().map(|i| (&i.index, i.data(mapped))),
             events: [0, 1].map(|i| self.events[i].as_ref().map(|e| &e.parsed)),
             directed: self.directed,
@@ -339,6 +347,7 @@ impl Stored {
             Some(inn) => graph.with_in(&inn.index),
             None => graph,
         };
+        graph.stored = Some(planner::Stored::of(&self.out.part));
         // A caller opens the events in the graph's budget, twice their section.
         graph.held += self
             .events
@@ -549,7 +558,13 @@ fn planned_with(
     .unwrap();
     let lists = s.lists(plan.regime() == Regime::Mapped);
     let begin = |p: &planner::Phase| began.lock().unwrap().push(p.name);
-    let out = execute(&plan, &lists, memory, session, &begin).map(|o| bits(&o));
+    let out = execute(&plan, &lists, memory, session, &begin).map(|o| {
+        // A run reads in the read mode of its plan.
+        if !plan.kept() {
+            assert_eq!(o.run.read_mode, Some(plan.read_mode()), "{}", op.name());
+        }
+        bits(&o)
+    });
     (plan, out)
 }
 
@@ -697,12 +712,14 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
             || builds;
         for tier in [Tier::Compressed, Tier::Raw] {
             for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
-                for t in [1, 3] {
+                // A stream reads buffered on one thread and direct on three.
+                for (t, read_mode) in [(1, ReadMode::Buffered), (3, ReadMode::Direct)] {
                     let force = Force {
                         tier: Some(tier),
                         regime: Some(regime),
                         threads: Some(threads(t)),
-                        advice: None,
+                        read_mode: Some(read_mode),
+                        ..Force::default()
                     };
                     let (plan, got, budget) =
                         planned_budget(s, &op, PLENTY, force, &mut Session::new());
@@ -1570,6 +1587,7 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
 
   why      7 nodes × 35 bytes = 248 B of state
            the edges (20 B) fit the memory budget
+  reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: pagerank warmed ahead"
     );
     assert_eq!(
@@ -1584,6 +1602,7 @@ Plan for components() on test.eg
 
   why      7 nodes × 30 bytes = 212 B of state
            the edges (20 B) stay on disk and are read as needed
+  reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: components default read-ahead
 
   Ways forward:
@@ -1604,7 +1623,8 @@ Plan for components() on test.eg
             "budget":{"memory_bytes":1073741824,"memory_from":"argument","above_free":false,
                 "threads":1,"threads_from":"default"},
             "regime":{"name":"in_memory","reason":"the graph fits the memory budget",
-                "working_bytes":20,"ratio":1.862645149230957e-8},
+                "working_bytes":20,"ratio":1.862645149230957e-8,"read_mode":"mapped",
+                "read_mode_reason":"in place, through the graph file's memory map"},
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
@@ -1732,7 +1752,7 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
                     tier: Some(tier),
                     regime: Some(regime),
                     threads: Some(threads(t)),
-                    advice: None,
+                    ..Force::default()
                 };
                 let got = planned(&s, &op, PLENTY, other, &mut Session::new()).1;
                 assert!(
@@ -1799,6 +1819,7 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         opened: 0,
         inn: None,
         hints: everygraph_engine::hints::Hints::default(),
+        stored: None,
     };
     let bfs = search(0, None, "out");
     let budget = 16 << 30;
@@ -2302,7 +2323,7 @@ fn exact_holders_equal_what_runs_reserve() {
         tier: Some(Tier::Compressed),
         regime: Some(Regime::InMemory),
         threads: Some(threads(1)),
-        advice: None,
+        ..Force::default()
     };
     let mut checked = 0;
     for (name, s) in &graphs {
@@ -2771,4 +2792,335 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
         }
     }
     assert!(checked > 20, "{checked}");
+}
+
+/// The plan's read mode and its reason, as text and in the plan document.
+fn read_mode_of(plan: &Plan) -> (ReadMode, String) {
+    let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
+    let regime = &doc["regime"];
+    assert_eq!(regime["read_mode"], plan.read_mode().name());
+    let reason = regime["read_mode_reason"].as_str().unwrap().to_owned();
+    let line = format!("  reads    {} · {reason}\n", plan.read_mode());
+    assert!(plan.to_string().contains(&line), "{plan}");
+    (plan.read_mode(), reason)
+}
+
+/// A streamed plan reads direct only when what the page cache holds of the data part and
+/// the memory free beside the budget together are less than its bytes; it
+/// reads buffered otherwise, and where direct reads are not possible, saying why. A plan
+/// that does not stream a graph file reads in place.
+#[test]
+fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges() {
+    let s = small();
+    let op = pagerank("full");
+    let data = s.out.index.data_bytes();
+    let budget = 1 << 30;
+    let streamed = Force {
+        regime: Some(Regime::Streamed),
+        ..Force::default()
+    };
+    let read = |free: Option<u64>, stored: Option<planner::Stored>, force: Force| {
+        let machine = Machine {
+            memory: free.map(|f| SystemMemory::new(1 << 40, budget + f, None, None)),
+            ..machine()
+        };
+        let graph = Graph {
+            stored,
+            ..s.graph()
+        };
+        read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, force)).unwrap())
+    };
+    let disk = |cached| {
+        Some(planner::Stored {
+            cached,
+            direct: Ok(()),
+        })
+    };
+    // `small` has fewer than 1,000 bytes of edges, which the plan writes in bytes.
+    assert!(data < 1000);
+    assert_eq!(
+        read(Some(data - 1), disk(Some(0)), streamed),
+        (
+            ReadMode::Direct,
+            format!("the page cache cannot keep the edges: {} B free", data - 1)
+        )
+    );
+    assert_eq!(read(Some(0), disk(None), streamed).0, ReadMode::Direct);
+    assert_eq!(
+        read(Some(data), disk(Some(0)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache can keep the edges: {data} B free")
+        )
+    );
+    // Each cached byte counts once. `MemAvailable` counts the page cache, these bytes
+    // included: a 10 GB data part with 6 GB cached and 1 GB more available reads direct.
+    let (six, one) = (data * 6 / 10, data / 10);
+    assert_eq!(
+        read(Some(six + one), disk(Some(six)), streamed),
+        (
+            ReadMode::Direct,
+            format!("the page cache cannot keep the edges: {} B free", six + one)
+        )
+    );
+    assert_eq!(
+        read(Some(data), disk(Some(six)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {six} B of the edges")
+        )
+    );
+    // A few cached pages do not decide.
+    assert_eq!(
+        read(Some(data - 1), disk(Some(1)), streamed).0,
+        ReadMode::Direct
+    );
+    // What a control group's limit leaves counts none of the cached bytes (its usage,
+    // `memory.current`, holds the page cache charged to it): they are added to it.
+    let limited = |left: u64, cached| {
+        let memory = SystemMemory::new(
+            1 << 40,
+            budget + (1 << 30),
+            Some(1 << 35),
+            Some(budget + left),
+        );
+        let machine = Machine {
+            memory: Some(memory),
+            ..machine()
+        };
+        let graph = Graph {
+            stored: disk(Some(cached)),
+            ..s.graph()
+        };
+        read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, streamed)).unwrap())
+    };
+    assert_eq!(
+        limited(one, six),
+        (
+            ReadMode::Direct,
+            format!("the page cache cannot keep the edges: {} B free", six + one)
+        )
+    );
+    assert_eq!(
+        limited(data - six, six),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {six} B of the edges")
+        )
+    );
+    assert_eq!(
+        limited(data, 0),
+        (
+            ReadMode::Buffered,
+            format!("the page cache can keep the edges: {data} B free")
+        )
+    );
+    assert_eq!(
+        read(Some(data), disk(Some(data)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {data} B of the edges")
+        )
+    );
+    assert_eq!(
+        read(None, disk(Some(data - 1)), streamed),
+        (ReadMode::Buffered, "the free memory is not known".into())
+    );
+    assert_eq!(
+        read(None, disk(Some(data)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {data} B of the edges")
+        )
+    );
+    for (no, why) in [
+        (
+            NoDirect::Platform,
+            "this platform reads through the page cache",
+        ),
+        (
+            NoDirect::MemoryBacked,
+            "the graph file is on a file system held in memory",
+        ),
+        (NoDirect::Refused, "the file system refuses direct reads"),
+        (
+            NoDirect::Unopened,
+            "the graph file cannot be opened for direct reads",
+        ),
+    ] {
+        let refused = Some(planner::Stored {
+            cached: Some(0),
+            direct: Err(no),
+        });
+        assert_eq!(
+            read(Some(0), refused, streamed),
+            (ReadMode::Buffered, why.into())
+        );
+        let forced = Force {
+            read_mode: Some(ReadMode::Direct),
+            ..streamed
+        };
+        assert_eq!(
+            read(None, refused, forced),
+            (ReadMode::Buffered, why.into())
+        );
+    }
+    let forced = Force {
+        read_mode: Some(ReadMode::Buffered),
+        ..streamed
+    };
+    assert_eq!(
+        read(Some(0), disk(Some(0)), forced),
+        (ReadMode::Buffered, "forced".into())
+    );
+    let in_memory = Force {
+        regime: Some(Regime::InMemory),
+        read_mode: Some(ReadMode::Direct),
+        ..Force::default()
+    };
+    assert_eq!(
+        read(Some(0), disk(Some(0)), in_memory),
+        (
+            ReadMode::Mapped,
+            "in place, through the graph file's memory map".into()
+        )
+    );
+    assert_eq!(
+        read(Some(0), None, streamed),
+        (ReadMode::Mapped, "in place, from memory".into())
+    );
+}
+
+/// A streamed run opens the read mode its plan gives, through the graph's file range:
+/// direct on a Linux disk, and buffered from a file held in memory (tmpfs takes
+/// `O_DIRECT`, but every byte there is cached), which the plan says. The bits and the
+/// bytes read are the same in every read mode.
+#[test]
+fn a_stream_opens_the_read_mode_of_its_plan() {
+    let s = Stored::of(&Projection::new(&entries(Corpus::Ci)[3].graph));
+    let op = pagerank("full");
+    let reference = bits(&s.in_memory(&op).unwrap());
+    let shm = std::path::Path::new("/dev/shm").join(format!("planner-{}", std::process::id()));
+    let held = cfg!(target_os = "linux").then(|| {
+        std::fs::write(&shm, s.out.data.as_slice().unwrap()).unwrap();
+        let file = std::fs::File::open(&shm).unwrap();
+        FileRange::new(&file, 0..s.out.index.data_bytes()).unwrap()
+    });
+    let mut runs = vec![(
+        &s.out.part,
+        if cfg!(target_os = "linux") {
+            ReadMode::Direct
+        } else {
+            ReadMode::Buffered
+        },
+    )];
+    if let Some(part) = &held {
+        runs.push((part, ReadMode::Buffered));
+    }
+    let mut read = Vec::new();
+    for (part, expected) in runs {
+        let force = Force {
+            regime: Some(Regime::Streamed),
+            read_mode: Some(ReadMode::Direct),
+            threads: Some(threads(1)),
+            ..Force::default()
+        };
+        let graph = Graph {
+            stored: Some(planner::Stored::of(part)),
+            ..s.graph()
+        };
+        let plan = planner::plan(&op, &graph, &machine(), &request(PLENTY, force)).unwrap();
+        let (mode, why) = read_mode_of(&plan);
+        assert_eq!(mode, expected);
+        if mode == ReadMode::Buffered {
+            assert_ne!(why, "forced");
+        }
+        let lists = Lists {
+            stream: Some(part),
+            ..s.lists(false)
+        };
+        let memory = Memory::unlimited();
+        let table = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}).unwrap();
+        assert_eq!(bits(&table), reference);
+        assert_eq!(table.run.read_mode, Some(expected));
+        read.push(table.run.bytes_read.unwrap());
+    }
+    if held.is_some() {
+        std::fs::remove_file(&shm).unwrap();
+        assert_eq!(read[0], read[1], "bytes read direct and buffered");
+    }
+    assert!(read[0] >= s.out.index.data_bytes());
+}
+
+/// A graph file opened as Python and the bench open it, its data part evicted first:
+/// reading the index through the map leaves a few pages of the data part in the page
+/// cache (the kernel's read-around), and they do not decide. With less memory free beside
+/// the budget than the data part, the plan reads direct; with enough, buffered; once the
+/// whole data part is cached, buffered whatever is free.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
+    use everygraph_core::ReadModes as _;
+
+    let s = directed(50_000, 1_000_000, 7);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cold-open");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("g-{}.eg", std::process::id()));
+    std::fs::write(&path, s.file.source().as_slice().unwrap()).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    // Written pages are dropped only once they are on the disk.
+    file.sync_all().unwrap();
+    rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).unwrap();
+    // The product's open: a probe of the header, a map of the committed part, the index
+    // read through the map.
+    let probe = everygraph_io::FileSource::from_file(file.try_clone().unwrap()).unwrap();
+    let probe = Container::open(probe).unwrap();
+    let map = MmapSource::from_file_range(&file, probe.stable_range()).unwrap();
+    let container = probe.with_source(map).unwrap();
+    let index = container.section("adjacency.out.index").unwrap();
+    let index = AdjacencyIndex::parse(index.as_slice().unwrap()).unwrap();
+    let data = container.section("adjacency.out.data").unwrap();
+    let start = data.offset();
+    let part = FileRange::new(&file, start..start + data.len()).unwrap();
+    let bytes = index.data_bytes();
+    let cold = planner::Stored::of(&part);
+    // The read-around of the index brings in a few pages of the data part, never all
+    // of it; how many depends on the kernel and the drive. With none, the case this test
+    // is for (a rule that reads buffered once any byte is cached) does not arise.
+    let cached = cold.cached.unwrap();
+    assert!(cached < bytes / 4, "{cold:?} of {bytes} B");
+    if cached == 0 {
+        eprintln!("skipped: opening the graph read nothing of its data part ahead here");
+        std::fs::remove_file(&path).unwrap();
+        return;
+    }
+    let op = pagerank("full");
+    let budget = 1 << 30;
+    let plan = |stored, free| {
+        let machine = Machine {
+            memory: Some(SystemMemory::new(1 << 40, budget + free, None, None)),
+            ..machine()
+        };
+        let graph = Graph {
+            stored: Some(stored),
+            ..Graph::of(&index, Some(path.display().to_string()), 0, index.entries())
+        };
+        let force = Force {
+            regime: Some(Regime::Streamed),
+            ..Force::default()
+        };
+        read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, force)).unwrap()).0
+    };
+    assert_eq!(plan(cold, bytes / 2), ReadMode::Direct);
+    assert_eq!(plan(cold, bytes), ReadMode::Buffered);
+    let (stream, mode) = part.stream(ReadMode::Buffered);
+    assert_eq!(mode, ReadMode::Buffered);
+    let mut all = vec![0_u8; usize::try_from(bytes).unwrap()];
+    stream.read_at(0, &mut all).unwrap();
+    let warm = planner::Stored::of(&part);
+    assert_eq!(warm.cached, Some(bytes));
+    // Available memory counts the cached data part.
+    assert_eq!(plan(warm, bytes), ReadMode::Buffered);
+    drop((container, file));
+    std::fs::remove_file(&path).unwrap();
 }

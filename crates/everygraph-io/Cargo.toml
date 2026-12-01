@@ -47,9 +47,10 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 # The type of a file system (`statfs`), safely: is scratch held in memory, and what
-# device holds it? The affinity mask of the process, for its physical cores.
+# device holds it? The affinity mask of the process, for its physical cores. Whether
+# the process owns or may write a file, before it asks which pages are cached.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1.1", default-features = false, features = ["std", "fs", "thread"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process", "thread"] }
 
 [dev-dependencies]
 # The container's crash test with a real `kill -9` lives here, where processes and
