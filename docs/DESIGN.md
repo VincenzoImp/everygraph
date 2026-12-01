@@ -333,8 +333,10 @@ Traag et al.'s 0.7739 is the best of 10 replications × 10 iterations on their m
 **Where the criteria stand.**
 
 - *Out of core, PageRank on Friendster under 2 GiB:* the product's buffered stream 1.47×
-  of in RAM (official); direct reads 1.07–1.11× (exploratory, lab and patch). Read modes
-  in the product: `f1-04-source-seal` and `f1-07-planner-v2`.
+  of in RAM (official); direct reads 1.07–1.11× (exploratory, lab and patch). In the
+  product with its read modes (PageRank f32, 20 iterations, 16 threads, interleaved, six
+  rounds; exploratory, PR of #421): direct 1.10–1.22× of in RAM (one round at 1.51× ran
+  beside a build), buffered 1.39–1.63×. The choice per run is `f1-07-planner-v2`'s.
 - *Ingest:* the lab prototype is measured (promise 1, ADR 0026); the product build on
   Friendster is not (`f2-06-ingest-product`).
 - *Communities beyond RAM:* § 5 item 1.
