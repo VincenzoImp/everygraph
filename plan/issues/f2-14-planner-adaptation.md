@@ -21,6 +21,7 @@ labels: type:feature, area:engine, P0, risk:high, size:M
 - If the matrix shows that the f* rule does not beat always-fill in time, the rule is deleted and the policy is always-fill (ADR 0031, "What would change our mind").
 
 **Acceptance criteria**
+- [ ] Streamed plans with large regret in the matrix are explained or fixed: web-google WCC on one thread at 2.02× the mapped plan (PR #522, exploratory).
 - [ ] With forced rates, a test shows the share at the leftover budget when C·B/S ≤ 1, at 0 when it is above 1 by more than the spread, and f* between; no resident share with buffered reads
 - [ ] Adaptation never changes bits: the determinism grid forces every switch at every pass boundary and compares hashes
 - [ ] A run that adapted has the change in its stored run facts and in `explain` after the run (a test forces one)

@@ -1,0 +1,15 @@
+---
+title: Validation matrix: views against their parent, sweeps of fixed constants, a slow drive that also throttles mapped reads
+milestone: F2 · Engine on every machine
+labels: type:infra, area:bench, P2, risk:low, size:M
+---
+**Goal.** The matrix checks the three things the first harness could not.
+
+**Context.** Proposed by {{#f1-09-validation-matrix}} (PR #522): no planner path plans a view yet, so "a view never needs more than its parent" (ADR 0030) is untested; fixed constants (segment, block, window, grain) have no product override, so "a constant is accepted only where the result is flat across the matrix" cannot be checked; the slow-drive limiter throttles positional reads only, so a mapped plan reads a warm page cache and slow-drive ratios against it are not fair (roadnet-ca k-core streamed at 127–150× the mapped plan).
+
+**Acceptance criteria**
+- [ ] A matrix cell plans and runs a view and checks its memory against its parent's.
+- [ ] A sweep varies each fixed constant through a bench-only override and reports whether the result is flat across the validation subset.
+- [ ] The slow-drive shape throttles mapped reads too (or evicts the file before each mapped run), and the report says which.
+
+**Depends on** {{#f1-09-validation-matrix}}

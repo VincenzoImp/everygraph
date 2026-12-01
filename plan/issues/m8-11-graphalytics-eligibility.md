@@ -19,7 +19,7 @@ labels: type:feature, area:bench, P1, risk:medium, size:L
 - A platform driver (load, run, write output) outside the product crates; licence and location decided in the PR.
 - The run rules as recorded by {{#m1-20-ldbc-graphalytics}}: three runs per algorithm and graph; the specification's time limit per size class, a timeout reporting the limit as its time; per run T_l, T_p, T_m, SLA breach (timeout or failed validation), EVPS = (n + m) / T_p. "LDBC Benchmark Result" is never used.
 - Datasets and disk planned before the first large run: every official dataset in `datasets/datasets.toml` with its download size; for graph500-30, the `.eg` size and the build's scratch estimated first from bytes per edge (labelled estimates), and the build refused by the preflight if the drive cannot hold them.
-- The work under the driver is in the track's own issues: datasets and their ingest ({{#g-01-datasets-ingest}}), BFS and SSSP past RAM ({{#g-02-traversal-past-ram}}), LCC past RAM, the known weak case of random access to many lists ({{#g-03-lcc-past-ram}}; {{#m1-17-chunked-hub-records}} informs it). CDLP is built in F2 ({{#m4-09-label-propagation}}).
+- The work under the driver is in the track's own issues: datasets and their ingest ({{#g-01-datasets-ingest}}), BFS and SSSP past RAM ({{#g-02-traversal-past-ram}}), LCC past RAM, the known weak case of random access to many lists ({{#g-03-lcc-past-ram}}; {{#m1-17-chunked-hub-records}} measured where chunked hub records gain). CDLP is built in F2 ({{#m4-09-label-propagation}}).
 
 **Acceptance criteria**
 - [ ] A table "dataset × algorithm → completed, T_p, T_m, validated, SLA" for the full official set on this host, with result files under `bench/results/`. SLA failures are reported with their cause and an issue.
@@ -30,4 +30,4 @@ labels: type:feature, area:bench, P1, risk:medium, size:L
 
 **Depends on** {{#g-01-datasets-ingest}}, {{#g-02-traversal-past-ram}}, {{#g-03-lcc-past-ram}}, {{#f1-03-node-array}}, {{#m2-32-large-sections}}, {{#f2-02-directed-streams}}, {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#f1-08-cli-planner}}
 
-**Informs it, does not block it.** {{#m1-17-chunked-hub-records}} (LCC on hub lists).
+**Informs it, does not block it.** {{#m1-17-chunked-hub-records}} (no chunks in version 1; LCC on hub lists past RAM may need a later codec value).
