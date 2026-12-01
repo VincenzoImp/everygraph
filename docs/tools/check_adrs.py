@@ -11,7 +11,9 @@ Checks:
   3. Each decision row D1..D25 of the table in docs/DESIGN.md links to its ADR.
   4. The index in docs/adr/README.md links every ADR, with the status the ADR states.
   5. Every #N cited in docs/adr/ is an issue in plan/published.json.
-  6. Every lab/... path cited in docs/adr/ exists in the repository.
+  6. Every lab/... path cited in docs/adr/ exists in the repository. A path pinned to a
+     commit (`REV:lab/...`, git's revision syntax, for deleted lab code) is checked at that
+     commit when the clone has it.
   7. No closed issue (plan/closed.json, written by `plan/board.py sync`) is cited in an
      ADR's "Closed by" section, in the "Closed by" column of the index, or in the status
      cell of a DESIGN.md decision row: those name the work still to do.
@@ -27,6 +29,7 @@ import glob
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 N_DECISIONS = 25
@@ -37,7 +40,8 @@ NAME = re.compile(r"^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
 STATUS_LINE = re.compile(r"^- \*\*Status:\*\* (.+?)\s*$", re.M)
 ISSUE_REF = re.compile(r"(?<![\w/&#])#(\d+)\b")
 DECISION_LINE = re.compile(r"^- \*\*Decision:\*\* (?:D(\d+)\b|promise [1-3]\b|§ ?\d).*$", re.M)
-LAB_PATH = re.compile(r"(?<![\w/.-])lab/[A-Za-z0-9_.*/-]+")
+LAB_PATH = re.compile(r"(?<![\w/.:-])lab/[A-Za-z0-9_.*/-]+")
+PINNED_LAB_PATH = re.compile(r"(?<![\w/.:-])([0-9a-f]{7,40}):(lab/[A-Za-z0-9_./-]+)")
 
 
 def sections(text):
@@ -72,7 +76,7 @@ def check(root):
     extra = sorted(files.keys() - expected)
 
     statuses = {}
-    issue_refs, lab_paths, pending_refs = [], [], []
+    issue_refs, lab_paths, pending_refs, pinned = [], [], [], []
     for num, p in sorted(files.items()):
         text = p.read_text(encoding="utf-8")
         found = STATUS_LINE.findall(text)
@@ -105,6 +109,7 @@ def check(root):
         pending_refs += [(f"{p.name} (Closed by)", int(n))
                          for n in ISSUE_REF.findall(section_body(text, "Closed by"))]
         lab_paths += [(p.name, x) for x in LAB_PATH.findall(text)]
+        pinned += [(p.name, rev, x) for rev, x in PINNED_LAB_PATH.findall(text)]
 
     # 3. DESIGN.md decision table
     design = (root / "docs" / "DESIGN.md").read_text(encoding="utf-8")
@@ -140,6 +145,7 @@ def check(root):
             errors.append(f"README.md: index entry {num:04d} links to missing file {link}")
     issue_refs += [("README.md", int(n)) for n in ISSUE_REF.findall(readme)]
     lab_paths += [("README.md", x) for x in LAB_PATH.findall(readme)]
+    pinned += [("README.md", rev, x) for rev, x in PINNED_LAB_PATH.findall(readme)]
 
     # 5. issue references
     published = set(json.loads((root / "plan" / "published.json").read_text()).values())
@@ -173,6 +179,12 @@ def check(root):
         hits = glob.glob(str(root / path)) if "*" in path else [p for p in [root / path] if p.exists()]
         if not hits:
             errors.append(f"{name}: cited path {path} does not exist")
+    for name, rev, raw in pinned:
+        path = raw.rstrip(".,;:/")
+        def git(*args):
+            return subprocess.run(["git", "-C", str(root), *args], capture_output=True).returncode == 0
+        if git("cat-file", "-e", f"{rev}^{{commit}}") and not git("cat-file", "-e", f"{rev}:{path}"):
+            errors.append(f"{name}: cited path {path} does not exist at commit {rev}")
 
     linked = len(re.findall(r"^\| \[D\d+\]\(adr/", design, re.M))
     summary = (f"{len(files)} ADRs, {linked} decision rows linked from DESIGN.md, "

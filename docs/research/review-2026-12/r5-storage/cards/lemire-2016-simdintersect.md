@@ -52,7 +52,7 @@ on a degree-ordered forward adjacency are mostly short-vs-short (both lists boun
 
 **Takeaways for Everygraph.**
 - Triangle and common-neighbour kernels: the lab merge is a branchless scalar merge
-  (`lab/m1-13-compressed/src/kernels.rs:426`). Candidates: V1 with T = 8 for ratios < 50, and
+  (`79446ebc88b2:lab/m1-13-compressed/src/kernels.rs:426`). Candidates: V1 with T = 8 for ratios < 50, and
   galloping for ratios ≥ 1000 (hub against a small list). Pure Rust with `core::arch` SSE2,
   NEON and wasm simd128 `i32x4.eq`; counts are exact, so D14 holds. Cheapest test: interleaved
   A/B of merge vs merge+galloping-above-ratio vs V1 on orkut and twitter-sym forward lists, in

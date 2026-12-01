@@ -8,7 +8,7 @@
 # place of everygraph-io, #29), handing out batches of integer (source, target) ids
 # that are dropped at once. Layout detection (`TextReader::open`, 64 KiB) is outside
 # the clock. Each process parses the file 3 times and prints the best and the median;
-# `seconds` is the best, as `glab run` reports it in `headline`.
+# `seconds` is the best.
 #
 # Acceptance of #32: >= 5 GB/s at 16 threads on plain text from the page cache, that
 # is `input_gb_per_s` of the `plain` cases at 16 threads. The compressed cases are
@@ -40,7 +40,7 @@ name = "build-text-parse"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--locked", "-p", "everygraph-ingest", "--example", "text_parse"]
 
-# The same plain-text copies as `headline`, at the same paths.
+# The same plain-text copies as `build`, at the same paths.
 [[prepare]]
 name = "text-lj"
 shell = "mkdir -p {inputs} && pigz -dc {data}/raw/com-lj.ungraph.txt.gz > {inputs}/lj.txt.part && mv {inputs}/lj.txt.part {inputs}/lj.txt"

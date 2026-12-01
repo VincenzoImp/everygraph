@@ -24,6 +24,6 @@ labels: type:feature, area:query, P0, risk:low, size:M, lab-evidence
 
 **Where the speed targets went.** The targets missed by the first implementation, and the runs on twitter-2010 and Friendster, are in {{#m7-08-query-performance}}, with the measured values.
 
-**Pointers.** `lab/f1-query/src/bin/pq.rs`.
+**Pointers.** `79446ebc88b2:lab/f1-query/src/bin/pq.rs`.
 
 **Depends on** {{#m2-08-csr-build}}, {{#m2-10-property-columns}}, {{#m3-02-planner}}
