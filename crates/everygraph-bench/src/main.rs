@@ -287,7 +287,7 @@ struct RunArgs {
     /// not comparable. Needs --interleave.
     #[arg(long, value_name = "VAR=VALUE", value_parser = var_value, requires = "interleave")]
     compare_by: Option<(String, String)>,
-    /// δ of --compare-by: the smallest relative change a verdict reports.
+    /// δ of --compare-by: a verdict reports a relative change beyond it.
     #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare_by")]
     delta: f64,
     #[command(flatten)]
@@ -335,7 +335,7 @@ struct ReportArgs {
     /// Exit status 1 when one is slower or not comparable.
     #[arg(long, value_name = "VAR=VALUE", value_parser = var_value)]
     compare: Option<(String, String)>,
-    /// δ of --compare: the smallest relative change a verdict reports.
+    /// δ of --compare: a verdict reports a relative change beyond it.
     #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare")]
     delta: f64,
 }
