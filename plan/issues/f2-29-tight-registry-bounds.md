@@ -21,6 +21,7 @@ For the other entries, find which holder is far above its use (the counting allo
 **Left, for other issues**
 - The plan's own holders are now most of what is left above the true smallest budget: `partial values` (on com-livejournal, up to 17.8 MB beside 49 MB of BFS state) and `read buffers` (rmat-20-a570 at 16 threads, up to 9.7 MB), upper bounds with no least in `planner/cost.rs` ({{#f1-07-planner-v2}}'s).
 - Leiden's holders (up to 14× at 16 threads, exploratory) are {{#m4-19-leiden-thread-budget}}'s and {{#m4-04-ooc-leiden}}'s; their least stays 0.
+- `exact_holders_equal_what_runs_reserve` checks the exact holders at 1 thread and skips plans that build the undirected projection; at more threads and with the projection they are checked only as part of the plan's bound.
 - Witness graphs for the `upper` holders left (the planner review, § 4.2): k-core's `hubs to sample` reaches its bound only on a clique of 20,001 nodes (4 × 10^8 entries); k-core's `long lists`, SCC's per-node state and Leiden's five have none yet.
 
 **Depends on** {{#f1-01-engine-registry}}

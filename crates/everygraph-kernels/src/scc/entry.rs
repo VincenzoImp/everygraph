@@ -52,7 +52,9 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// other: the distances of both (8), and the frontier of one with its two node sets
 /// (`traversal::bfs`). Later rounds hold less: the sources of a batch and a frontier,
 /// with room for every node (8), and two node sets. Then the numbering
-/// ([`numbering`]). The set of pairs the searches find grows with the graph's structure.
+/// ([`numbering`]): the rounds' state is freed by then but the parent cells, which are
+/// its labels, so its 12 bytes a node fit in the rounds' 25 and only its fixed bytes are
+/// added. The set of pairs the searches find grows with the graph's structure.
 fn work(_: &Args, c: &Counts) -> Work {
     let rounds = Bytes::nodes(25).and(3 * c.node_set());
     let most = Bytes {

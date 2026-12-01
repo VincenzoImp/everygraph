@@ -53,7 +53,8 @@ pub(crate) static ENTRY: Entry = Entry::new(
 .sheet(Sheet::STABLE);
 
 /// At numbering, the labels, the sizes by node and the numbers (4 bytes each), and the
-/// roots' offsets, two words per range of 2^14 nodes and one more (`components::number`).
+/// roots' offsets, two words per range of 2^14 nodes and one more (`components::number`),
+/// counted at 8 bytes: a word of a 32-bit target has 4, so the bound stays above.
 pub(crate) fn numbering(c: &Counts) -> Bytes {
     let ranges = u64::from(c.nodes).div_ceil(1 << 14);
     Bytes::nodes(12).and((2 * ranges + 1) * 8)
