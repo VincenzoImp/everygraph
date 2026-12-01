@@ -116,7 +116,9 @@ jobs:
           set +e
           target/release/everygraph-bench matrix report rows/*.jsonl > report.md
           status=$?
-          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          # The summary holds 1 MiB: everything but the table of cells, which is in the
+          # uploaded report.
+          awk '/^## Cells/{skip=1} /^## Guarantees/{skip=0} !skip' report.md | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           exit $status
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
