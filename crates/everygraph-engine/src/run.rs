@@ -235,6 +235,12 @@ impl Session {
             .sum()
     }
 
+    /// Bytes it holds in all.
+    #[must_use]
+    pub fn held_bytes(&self) -> u64 {
+        self.held().map(|(_, bytes)| bytes).sum()
+    }
+
     /// Bytes the raw copy holds, if the session has one.
     #[must_use]
     pub fn raw_bytes(&self) -> Option<u64> {

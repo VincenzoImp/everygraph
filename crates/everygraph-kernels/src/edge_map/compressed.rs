@@ -297,7 +297,8 @@ impl Window {
         // `AlignedBuf` holds its length and less than `ALIGN` bytes of padding.
         let heap = want as u64 + ALIGN;
         self.held.try_grow(heap)?;
-        let Ok(buf) = AlignedBuf::try_zeroed(want) else {
+        let pages = self.held.memory().pages().allocator();
+        let Ok(buf) = AlignedBuf::try_zeroed_in(want, pages) else {
             self.held.shrink(heap);
             return Err(Error::Memory(MemoryError::AllocationFailed {
                 purpose: "edge-map stream window",

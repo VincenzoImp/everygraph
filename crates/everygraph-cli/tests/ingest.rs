@@ -127,8 +127,9 @@ fn the_graph_does_not_depend_on_threads_or_the_budget() {
     let text = edges(1_400_000);
     assert!(text.len() > 3 * (4 << 20));
     std::fs::write(dir.join("edges.txt"), text).unwrap();
-    // At this budget the plan, which spills less readily than the build, spills.
-    let small = "50MB";
+    // At this budget the plan, which spills less readily than the build, spills: 50 MB
+    // for the build beside the reserve of two threads (`docs/ux-contract.md` P-21).
+    let small = "71MB";
     let out = run(
         &dir,
         &[

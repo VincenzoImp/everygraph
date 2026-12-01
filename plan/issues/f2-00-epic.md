@@ -14,7 +14,7 @@ Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1
 - Frontier kernels out of core: {{#f2-04-bfs-parents}}, {{#f2-15-frontier-out-of-core}}, {{#f2-03-streamed-kcore}}
 - Kernels: {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#f2-05-kernel-gaps}}
 - Exposure: {{#f2-07-expose-kernels}}
-- Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}
+- Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-21-cgroup-monitor}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}
 - Identical results and correct results: {{#m3-11-determinism-ci}}, {{#m3-16-metamorphic-oracle}}, {{#f2-10-exactsum-cost}}
 - Measurement: {{#m3-12-perf-tracking}}, {{#m3-33-harness-iteration-level}}, {{#m7-08-query-performance}}
 - Ingest: {{#f2-06-ingest-product}} (P0: the `.eg` freeze waits for its measurement)

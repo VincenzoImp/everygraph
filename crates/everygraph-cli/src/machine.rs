@@ -20,16 +20,25 @@ const MEMORY_FILE_SYSTEMS: [u64; 2] = [0x0102_1994, 0x8584_58f6];
 /// The budget when the machine's free memory is not known.
 const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 
-/// The accountant of an operation under a budget of `bytes`.
-pub(crate) fn memory(bytes: u64) -> Memory {
-    budgeted(bytes).1
+/// The accountant of an operation under a budget of `bytes` on `threads` threads, with
+/// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
+/// P-21), so that the process stays within the budget, not only the ledger.
+pub(crate) fn memory(bytes: u64, threads: NonZeroUsize, mapped: u64) -> Memory {
+    budgeted(bytes, threads, mapped).1
 }
 
-/// The budget of `bytes` of an operation, for its report, and its accountant.
-pub(crate) fn budgeted(bytes: u64) -> (Arc<Budget>, Memory) {
-    let budget = Arc::new(Budget::new(bytes).with_pages(everygraph_io::PAGES));
+/// The ledger of an operation, as [`memory`] makes it, for its report, and its
+/// accountant.
+pub(crate) fn budgeted(bytes: u64, threads: NonZeroUsize, mapped: u64) -> (Arc<Budget>, Memory) {
+    let ledger = everygraph_core::ledger_within(bytes, threads.get(), mapped);
+    let budget = Arc::new(Budget::new(ledger).with_pages(everygraph_io::PAGES));
     let memory = Memory::from(Arc::clone(&budget));
     (budget, memory)
+}
+
+/// Bytes of the file at `path`, as a map of it would hold; 0 when it cannot be read.
+pub(crate) fn file_bytes(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
 /// What the machine has.
@@ -160,7 +169,7 @@ mod tests {
 
     #[test]
     fn the_accountant_of_the_command_allocates_from_its_own_pages() {
-        let pages = super::memory(1 << 20).pages();
+        let pages = super::memory(1 << 30, NonZeroUsize::MIN, 0).pages();
         assert_eq!(pages.name(), everygraph_io::PAGES.name());
         assert!(std::ptr::addr_eq(
             pages.allocator(),

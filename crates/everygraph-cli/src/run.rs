@@ -247,7 +247,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
             return Err(failure::output_exists(out, is_graph(out)));
         }
     }
-    let (accountant, memory) = machine::budgeted(budget);
+    let (accountant, memory) = machine::budgeted(budget, threads, machine::file_bytes(&on.graph));
     let graph = graph::open(&on.graph, &memory, budget)?;
     // `--weight` defaults to the declared column (`docs/api-sketch.md` § 2.4), which no
     // operation reads yet: the number of edges in its place would be another answer.

@@ -276,8 +276,10 @@ pub(crate) fn read<'py>(
 ) -> PyResult<(Graph, Bound<'py, PyDict>)> {
     let columns = [source, target, weight, time];
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
-    let budget = graph::budget(memory);
+    // The build's ledger leaves out the reserve, which no ledger counts (P-21).
+    let budget = graph::budget(everygraph_core::ledger_within(memory, threads.get(), 0));
     let run_on = Run {
+        memory,
         budget: Arc::clone(&budget),
         threads,
         temp_dir,
@@ -307,6 +309,8 @@ pub(crate) fn read<'py>(
 
 /// How the build runs: these never change the graph.
 struct Run {
+    /// The budget asked for; the build's ledger is `budget`, this less the reserve.
+    memory: u64,
     budget: Arc<Budget>,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
@@ -336,7 +340,7 @@ fn output_exists(out: &Path, held: Held) -> Fail {
 /// The graph of `ask`, and the build's report (`None` for the cache).
 fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>), Fail> {
     let input = &ask.path;
-    let limit = run.budget.limit();
+    let limit = run.memory;
     let opened = open_input(ask)?;
     if events.stopped() {
         return Err(stopped());
@@ -475,18 +479,21 @@ impl Build<'_> {
         target: Output<'_>,
     ) -> Result<(Written, Report), Fail> {
         let run = self.run;
-        let limit = run.budget.limit();
+        let (limit, ledger) = (run.memory, run.budget.limit());
         let mut options = *self.options;
         options.threads = run.threads;
-        let estimate = build::estimate(sample, &options, limit);
-        if limit < estimate.smallest_budget {
-            let refused =
-                InsufficientBudget::new("the blocks read at once", estimate.smallest_budget, limit);
+        let estimate = build::estimate(sample, &options, ledger);
+        if ledger < estimate.smallest_budget {
+            let ledger = estimate.smallest_budget;
+            let smallest = ledger + everygraph_core::reserve(run.threads.get(), 0, ledger);
+            let refused = InsufficientBudget::new("the blocks read at once", smallest, limit);
             let threads = u64::try_from(run.threads.get()).unwrap_or(u64::MAX);
             return Err(error::budget(&refused, limit)
                 .count("threads", threads)
                 .into());
         }
+        // The build fits its budget: a budget above the process's raises it (P-17).
+        graph::root().raise_to(limit);
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: SystemTime::now()
@@ -524,7 +531,7 @@ impl Build<'_> {
             e => {
                 // A full disk keeps the finished phases for the same call (C-8).
                 let _ = self.job.fail(native::disk_full(&e));
-                error::write(&self.ask.path, self.run.budget.limit(), e)
+                error::write(&self.ask.path, self.run.memory, e)
             }
         }
     }
