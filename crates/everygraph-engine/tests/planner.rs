@@ -2440,11 +2440,17 @@ fn planted(blocks: u32, size: u32, inside: u32, seed: u64) -> Stored {
 }
 
 /// Leiden's plan counts the quotient graph of every level beyond 0: on planted
-/// communities, where three levels or more each build one, a run in a budget of its
-/// plan's peak, at one thread and at four, builds them and is not refused.
+/// communities and on a dense random graph, whose quotient graphs hold most of its
+/// state, three levels or more each build one; a run in a budget of its plan's peak,
+/// at one thread and at four, builds them and is not refused.
 #[test]
 fn leiden_plans_the_quotient_graph_of_every_level() {
-    let s = planted(64, 40, 12, 3);
+    for s in [planted(64, 40, 12, 3), planted(1, 3000, 60, 5)] {
+        leiden_within_its_plan(&s);
+    }
+}
+
+fn leiden_within_its_plan(s: &Stored) {
     let side = Side::new(s.out.offsets.clone(), s.out.targets.clone());
     let csr = side.csr();
     let options = everygraph_community::Options::default();
