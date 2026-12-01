@@ -27,5 +27,6 @@ labels: type:spec, area:format, P0, risk:medium, size:M
 - [ ] The corpus is committed; CI opens every file with `verify --deep` on every reader build, including wasm32
 - [ ] No open issue proposes a change to the bytes that 0.1 writes (`rg` over `plan/issues` for the specifications' names, each hit answered in the pull request)
 - [ ] {{#m8-08-release}} depends on this issue
+- [ ] The result columns' edge cases have tests (left by the second review of PR #550): bit reads at start offsets 2 and 6 mod 8; an engine test that a type or nullability mismatch on a matched key is an error; a descriptor named `schema.column.` with no column name is reported as damage, not listed as unknown
 
 **Depends on** {{#m1-17-chunked-hub-records}}, {{#m2-33-signed-integer-ids}}, {{#f1-05-graph-stats}}, {{#f1-02-result-model}}, {{#f1-15-eg-identity-and-results}}, {{#f2-06-ingest-product}}, {{#f2-98-pre-release}}
