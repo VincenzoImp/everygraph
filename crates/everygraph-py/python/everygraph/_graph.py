@@ -518,12 +518,12 @@ class Graph(Operations):
             # NumPy's scalars are numbers too; a `bool` is not one here.
             typed = isinstance(value, numbers.Integral if whole else numbers.Real) \
                 and not isinstance(value, bool) and type(value).__name__ != "bool_"
-            value = (int(value) if whole else float(value)) if typed else value
-            if not (typed and (low is None or low <= value) and (high is None or value <= high)):
+            number = (int(value) if whole else float(value)) if typed else None
+            if number is None or not ((low is None or low <= number) and (high is None or number <= high)):
                 within = param["range_text"] or ("at least 0" if kind == "count" else None)
                 what = "a whole number" if whole else "a number"
                 raise ValueError(f"{name}={value!r}: {what}" + (f", {within}" if within else ""))
-            return value, value
+            return number, number
         if kind == "node":
             found = self._native.lookup([value])[0]
             if found is None:

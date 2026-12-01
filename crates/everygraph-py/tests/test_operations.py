@@ -92,6 +92,8 @@ def test_communities_runs_leiden_from_its_entry(tmp_path):
     # Its parameters are checked as the entry declares them.
     with pytest.raises(ValueError, match="iterations=0: a whole number, at least 1"):
         g.communities(iterations=0)
+    with pytest.raises(ValueError, match="resolution=9000: a number, between 0 and 8191"):
+        g.communities(resolution=9000)
 
 
 def test_a_value_outside_its_type_or_range_is_refused_before_any_work(small):
@@ -101,11 +103,12 @@ def test_a_value_outside_its_type_or_range_is_refused_before_any_work(small):
         method = getattr(g, op["name"])
         for p in op["params"]:
             if p["type"] in ("count", "int", "real"):
-                low = (p["range"] or (0, None))[0]
-                if low is None or low == float("-inf"):
-                    continue
-                with pytest.raises(ValueError, match=re.escape(f"{p['name']}=")):
-                    method(**required(g, op), **{p["name"]: low - 1}, progress=False)
+                low, high = p["range"] or (0, None)
+                outside = [v for v in (low - 1 if low not in (None, float("-inf")) else None,
+                                       high + 1 if high is not None and high < 2**62 else None) if v is not None]
+                for value in outside:
+                    with pytest.raises(ValueError, match=re.escape(f"{p['name']}=")):
+                        method(**required(g, op), **{p["name"]: value}, progress=False)
                 with pytest.raises(ValueError):
                     method(**required(g, op), **{p["name"]: "1"}, progress=False)
             if p["type"] == "choice" and not _operations.is_weight(p):
