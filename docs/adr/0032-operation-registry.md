@@ -116,6 +116,6 @@ once per call, not per entry).
 
 ## Closed by
 
-#54 (the determinism grid driven by the registry); `f1-01-engine-registry` (#418: the
-crate, and PageRank and Leiden run through their entries); the CLI and Python derived
-from the registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
+#54 (the determinism grid driven by the registry); #541 (`f1-18-registry-shape`: the
+declaration's shape for the whole catalog); the CLI and Python derived from the
+registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
