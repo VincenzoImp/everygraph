@@ -37,7 +37,7 @@ fn a_header_round_trips_and_any_flipped_bit_tears_it() {
     let b = encode_header(&h);
     assert!(matches!(decode_header(&b, 1), Block::Valid(d) if d == h));
     // Every bit natively; a sample under Miri, where each hash takes ~50 ms.
-    for bit in (16 * 8..HEADER_USED * 8).step_by(if cfg!(miri) { 61 } else { 1 }) {
+    for bit in (8 * 8..HEADER_USED * 8).step_by(if cfg!(miri) { 61 } else { 1 }) {
         let mut c = b;
         c[bit / 8] ^= 1 << (bit % 8);
         assert!(matches!(decode_header(&c, 1), Block::Torn), "bit {bit}");
@@ -45,23 +45,34 @@ fn a_header_round_trips_and_any_flipped_bit_tears_it() {
     let mut c = b;
     c[0] ^= 1;
     assert!(matches!(decode_header(&c, 1), Block::Absent));
+    // A later major version or the other byte order is foreign only with a matching
+    // hash: a commit torn after byte 12 or 16 leaves the new magic and byte order over
+    // whatever the block held, and must read as torn.
+    let rehash = |c: &mut [u8; HEADER_USED]| {
+        let own = *blake3::hash(&c[..HEADER_HASHED]).as_bytes();
+        c[HEADER_HASHED..].copy_from_slice(&own);
+    };
     let mut c = b;
     c[12] = 2;
+    assert!(matches!(decode_header(&c, 1), Block::Torn));
+    rehash(&mut c);
     assert!(matches!(
         decode_header(&c, 1),
         Block::Foreign(ContainerError::UnsupportedVersion { major: 2, .. })
     ));
     let mut c = b;
     c[8..12].copy_from_slice(&BYTE_ORDER.to_be_bytes());
+    assert!(matches!(decode_header(&c, 1), Block::Torn));
+    rehash(&mut c);
     assert!(matches!(
         decode_header(&c, 1),
         Block::Foreign(ContainerError::UnsupportedByteOrder)
     ));
-    // Anything else in bytes 8..16 is a torn block, not a foreign file: a first
-    // commit torn after 9 to 15 bytes leaves a partial byte order or version.
+    // Any other byte order, or major version 0, is not valid even with a matching hash.
     for (at, value) in [(8, 0u8), (9, 0), (10, 0), (11, 0), (12, 0)] {
         let mut c = b;
         c[at] = value;
+        rehash(&mut c);
         assert!(matches!(decode_header(&c, 1), Block::Torn), "byte {at}");
     }
     // Generation 0 and a block that is not where it says are not valid, even

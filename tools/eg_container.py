@@ -32,13 +32,13 @@ def pad_end(offset, length):  # § 1
 def header(block, index):  # § 2: (generation, index, required, toc offset, length, hash) or None
     if len(block) < 128 or block[:8] != MAGIC:
         return None  # absent
+    if blake3(block[:96]) != block[96:128]:
+        return None  # torn: the version of a block counts only when its hash matches
     order, major, minor = struct.unpack_from("<IHH", block, 8)
     if order == 0x0D0C0B0A or (order == 0x0A0B0C0D and major > 1):
         raise SystemExit(f"not readable here: byte order {order:#x}, version {major}.{minor}")
     generation, required, _optional, toc_offset, toc_len = struct.unpack_from("<5Q", block, 24)
-    if order != 0x0A0B0C0D or major != 1 or blake3(block[:96]) != block[96:128]:
-        return None  # torn
-    if generation == 0 or struct.unpack_from("<I", block, 16)[0] != index:
+    if order != 0x0A0B0C0D or major != 1 or generation == 0 or struct.unpack_from("<I", block, 16)[0] != index:
         return None  # not valid
     return generation, index, required, toc_offset, toc_len, block[64:96]
 

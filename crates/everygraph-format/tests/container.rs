@@ -1187,10 +1187,11 @@ fn a_crash_while_storing_or_replacing_a_result_leaves_one_whole_state() {
 #[test]
 fn crash_recover_commit_crash() {
     // A first update crashes at every step, as a process kill (its tail stays), a
-    // power cut that keeps nothing pending, or one that keeps one pending write, whole or
-    // torn half way (most crash bugs need one write of the window to reach the disk,
-    // LeBlanc et al., EuroSys'23); the file is then updated again, and that second update
-    // is crash-checked at every step from that image.
+    // power cut that keeps nothing pending, or one that keeps one pending write, whole,
+    // torn half way or, for a header write, turned to garbage (most crash bugs need one
+    // write of the window to reach the disk, LeBlanc et al., EuroSys'23); the file is
+    // then updated again, and that second update is crash-checked at every step from
+    // that image.
     let start = base_file();
     let mut sink = Recording::new(start.clone());
     add_a_result(&mut Writer::update(&mut sink).unwrap());
@@ -1204,7 +1205,10 @@ fn crash_recover_commit_crash() {
                 Op::Write(_, data) => data.len() / 2,
                 _ => 0,
             };
-            for fate in [Fate::Whole, Fate::Prefix(half)] {
+            // Garbage in a header block: the second update writes that block and its
+            // own tears leave the new magic over the garbage (#519).
+            let garbage = is_flip(op).then_some(Fate::Garbage(0x6A12_BA6E ^ k as u64));
+            for fate in [Fate::Whole, Fate::Prefix(half)].into_iter().chain(garbage) {
                 let mut one = vec![Fate::Lost; n];
                 one[i] = fate;
                 fates.push(one);

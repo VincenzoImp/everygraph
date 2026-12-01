@@ -76,17 +76,25 @@ offset  size  field
 96      32    block hash         BLAKE3 of bytes 0 … 95 of this block
 ```
 
-A block is **valid** when its magic is right, its byte order is `0x0A0B0C0D`, its major
-version is 1, its block hash matches, its generation is not 0 and its block field is
-its position (0 at offset 0, 1 at offset 4096; a block copied to the other place is not
-valid). Bytes 0 to 15 (magic, byte order, versions) keep their meaning in every
-version, so that a reader can tell a foreign file from a damaged one. A block is
-**foreign** — a file this reader does not read (§ 7) — only when it says so exactly:
-the magic followed by the byte order written big-endian (bytes `0A 0B 0C 0D`), or by
-the right byte order and a major version above 1. Any other content of bytes 8 to 15
-after the magic is a **torn** block: a first commit cut short inside those bytes leaves
-part of the byte order or a major version of 0, and must read as unfinished, not as a
-file of another version.
+A block **counts** only when its magic is right and its block hash matches; a reader
+reads the version only from a block that counts. A block with the magic whose hash does
+not match is **torn**, whatever bytes 8 to 95 hold. A commit cut short writes a prefix
+of the new block over whatever the block held before, and after a power cut that may be
+garbage: the new magic and byte order can then stand beside a major version that is
+garbage, and that block must read as unfinished, not as a file of another version.
+Bytes 0 to 15 (magic, byte order, versions) and the block hash (bytes 96 to 127, BLAKE3
+of bytes 0 to 95) keep their place and meaning in every version, so that a reader can
+always tell a foreign block from a torn one.
+
+A block that counts is:
+
+- **foreign** — a file this reader does not read (§ 7) — when its byte order is written
+  big-endian (bytes `0A 0B 0C 0D`), or when its byte order is `0x0A0B0C0D` and its major
+  version is above 1;
+- **valid** when its byte order is `0x0A0B0C0D`, its major version is 1, its generation
+  is not 0 and its block field is its position (0 at offset 0, 1 at offset 4096; a block
+  copied to the other place is not valid);
+- otherwise not valid, and treated as torn: no writer writes such a block.
 
 The magic's first byte is not ASCII (it catches transfers that drop the eighth bit) and
 its last is a line feed (it catches line-ending conversion), as in PNG.
@@ -461,8 +469,10 @@ Opening a file costs **two positional reads**, whatever its size:
    unreadable sector does not hide the other block; a block that still cannot be read
    is *unreadable*.
 2. If either block is foreign, refuse the file, even when the other block is valid: a
-   foreign block cannot come from a tear (§ 2), it may hold the newest commit, and a
-   reader that opened the other block would let a writer destroy it.
+   foreign block cannot come from a tear (its hash matches, § 2), it may hold the newest
+   commit, and a reader that opened the other block would let a writer destroy it. A
+   torn block never refuses the file, whatever version its bytes name: with one valid
+   block, the reader opens that block's commit.
 3. Take the valid block with the highest generation; on a tie, block 0. Refuse the file
    if *that block's* required features contain a bit the reader does not know (the
    other block's bits do not matter unless it is used). Read its TOC (TOC offset, TOC
@@ -606,11 +616,10 @@ writes issued first lost, later ones kept), each write alone, each write torn af
 bytes), each write replaced by garbage rather than zeros, each pair of writes alone,
 random subsets torn by 512-byte sector or turned to garbage. Two sequences are checked
 the same way: a crash (everything written, nothing, or one pending write whole or torn
-half way), then a second update from the crashed image, which crashes at every step;
-and a commit to a
-file opened at an older commit (a damaged newest table), which crashes at every step and
-must leave the older or the new commit. The writes of one
-unsynced window never overlap, so applying any subset of them in program order covers
+half way, or a header write turned to garbage), then a second update from the crashed
+image, which crashes at every step; and a commit to a file opened at an older commit (a
+damaged newest table), which crashes at every step and must leave the older or the new
+commit. The writes of one unsynced window never overlap, so applying any subset of them in program order covers
 every order in which they could reach the disk. That model is argued, not measured on
 hardware. A real `kill -9` of a writing process (`crates/everygraph-io/tests/container.rs`)
 tests process death only: the page cache survives it, so it produces the "everything
@@ -644,8 +653,8 @@ from the TOC alone (`Container::reclaimable_bytes`).
 ## 10. Versions
 
 - **Major version.** A reader refuses a major version it does not know, in either
-  header block (§ 7). A new major version is needed when a reader of the previous one
-  would misread the file.
+  header block whose hash matches (§ 2, § 7). A new major version is needed when a
+  reader of the previous one would misread the file.
 - **Minor version.** A reader reads every minor version of its major. A new minor
   version may only add what an older reader can ignore: kinds, codecs, optional feature
   bits, longer TOC entries, meanings for reserved fields. A writer does not update a
@@ -712,6 +721,14 @@ so a crash leaves no stale lock.
   the only pointer to the TOC. Each block is in its own 4 KiB page, so that even a
   drive that rewrites a whole 4 KiB sector to change 128 bytes cannot damage the other.
   The cost is 4 KiB per file and one more check on open.
+- **A header block counts only when its own hash matches**, and the version check
+  runs on such a block. Two crashes in a row can otherwise make a file unreadable while
+  an older commit is intact: a power cut leaves garbage in one block, and the next
+  commit to that block is torn after its byte order, beside a major version from the
+  garbage. Production copies of a header do the same: ZFS opens the uberblock of the
+  highest transaction group among those whose checksum verifies, and btrfs the
+  superblock copy of the highest generation among those whose checksum verifies. The
+  cost is that a later major version keeps the block hash where 1.0 has it.
 - **The TOC is the last committed item**, so the committed end follows from the header
   alone and a writer never needs to search for free space.
 - **Hashes are checked on use, not on open.** Opening a 15 GB file reads 4 KiB and the
