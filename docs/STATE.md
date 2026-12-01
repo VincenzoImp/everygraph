@@ -31,22 +31,26 @@ session, replace what is no longer true.
 
 ## In flight
 
-Development runs from F0 and F1, one agent per issue on separate parts of the code, with
+Development runs F0 and F1 with one agent per issue on separate parts of the code, and
 `sccache` as the shared compiler cache:
 
-- #406 `f0-01-sources`, PR #510 (owns the edge-map `Source` trait and the sources);
-- #432 `f1-15-eg-identity-and-results`, PR #516 (owns `eg-container.md` and the container
-  identity);
-- #426 `f1-09-validation-matrix`, PR #522 (owns `bench/matrix.toml` and `tools/matrix.py`).
+- #541 `f1-18-registry-shape` (owns `operation.rs`, every `entry.rs`, the engine crate);
+- #167 `m2-19-allocator-policy` (owns core memory, the page backend, the CLI's scope);
+- #410 `f0-05-frontier-primitive` (owns the frontier driver and the kernel bodies);
+- #532 `f3-05-refinement-out-of-core` (lab arms; runs in the background).
 
-Merged since the plan was published: the lab cleanup (#414), the planner without its time
-model (#408), the graphs of the validation matrix (#24), the M1 records (#428), the oracle
-(#192), flaky tests (#230), fuzzing in CI (#191), the harness records (#286), fault
-injection (#190) and the selection model (#460).
+Done since the plan was published (2026-12-01): the six sources became three (#406), one
+per-node array type (#407), the engine crate (#409) and the operation registry (#418),
+the planner without its time model (#408), the `.eg` logical identity and result lineage
+(#432), header blocks that survive two crashes (#519), the graph statistics (#422),
+resumable ingest (#40), the oracle's certificates and relations (#192), the validation
+matrix (#426) and its graphs (#24), the paired-round gate (#55), fault injection (#190),
+fuzzing in CI (#191), the supply-chain checks (#441), the Leiden schedule (#454), the
+selection model (#460), the chunked-hub no-go (#174), the lab cleanup (#414), the first
+defects (part of #427) and the M1 records (#428).
 
-`rs-06-review-batch-c` is done (PRs #397, #403, #404): its Leiden result decides
-`f3-02-leiden-schedule` (option A in local moving only, plus swap prevention, in RAM;
-refinement out of core still needs option B or D).
+Next once #541 merges: the result model (`f1-02`), the 2^27 lift (`f1-03`), planner v2
+(`f1-07`), the CLI and Python from the registry (`f1-08`, `f1-14`).
 
 ## Waiting on the owner's hands
 
@@ -60,6 +64,8 @@ refinement out of core still needs option B or D).
   first); branch protection; RAPL access; a second release-rights holder (D-20).
 
 ## Lessons that still change behaviour
+- A Windows-only lint broke `main` after a merge (#524 → #542): the PR's own CI had not run the Windows platform job on its last commit. Check that every platform job ran on the head commit before merging a PR that touches the platform crates.
+- Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
 - After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
 
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
