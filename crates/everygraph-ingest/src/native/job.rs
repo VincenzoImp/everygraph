@@ -145,10 +145,15 @@ impl Store for Disk {
 
     /// Private to the user on Unix (0700).
     fn create_dir(&self, path: &Path) -> io::Result<()> {
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(path)
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            std::fs::DirBuilder::new().mode(0o700).create(path)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::DirBuilder::new().create(path)
+        }
     }
 
     /// On Unix: a directory, not a link, of this user, that no one else can write. On
@@ -187,14 +192,8 @@ impl Store for Disk {
                 Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
                 Err(std::fs::TryLockError::Error(e)) => return Err(e),
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt as _;
-                let held = file.metadata()?;
-                let named = std::fs::symlink_metadata(path).ok();
-                if named.is_none_or(|n| (n.dev(), n.ino()) != (held.dev(), held.ino())) {
-                    continue;
-                }
+            if !still_named(&file, path)? {
+                continue;
             }
             file.set_len(0)?;
             file.write_all(mark.as_bytes())?;
@@ -1568,6 +1567,24 @@ pub fn others(root: &Path, ours: &Path) -> Vec<Other> {
     }
     found.sort_by(|a, b| a.dir.cmp(&b.dir));
     found
+}
+
+/// Whether the locked `file` is still the file at `path`. On Unix a run's `close`
+/// removes the lock file while holding it, so a lock taken on the removed file is
+/// worthless; elsewhere a locked file cannot be removed.
+fn still_named(file: &File, path: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let held = file.metadata()?;
+        let named = std::fs::symlink_metadata(path).ok();
+        Ok(named.is_some_and(|n| (n.dev(), n.ino()) == (held.dev(), held.ino())))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
