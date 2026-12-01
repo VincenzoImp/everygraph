@@ -649,7 +649,7 @@ impl Runner<'_> {
             threads: case.threads,
             memory_limit_bytes: case.memory_limit,
             cache: CacheRecord {
-                mode: case.cache,
+                mode: case.first_pass(),
                 copy: None,
                 resident_bytes: None,
             },

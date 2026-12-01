@@ -751,8 +751,14 @@ fn identifiers_that_need_quoting_round_trip_through_csv_and_json() {
     assert_eq!(from_json, seen);
 }
 
-/// A graph whose identifiers are signed integers: the dictionary of a signed column.
-fn signed_graph(dir: &Path) -> std::path::PathBuf {
+/// The graph `name` of `dir` with three nodes, keyed `keys` from a column of type
+/// `column`, and one edge between the first two.
+fn keyed_graph(
+    dir: &Path,
+    name: &str,
+    column: everygraph_ingest::ids::ColumnType,
+    keys: [everygraph_ingest::ids::Key<'static>; 3],
+) -> std::path::PathBuf {
     use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
     use everygraph_format::adjacency::encode;
     use everygraph_format::container::{Kind, Provenance, Writer};
@@ -760,10 +766,10 @@ fn signed_graph(dir: &Path) -> std::path::PathBuf {
     use everygraph_ingest::ids::{
         BuildOptions, ColumnType, DictionaryError, Key, KeySource, MemoryScratch, build_dictionary,
     };
-    struct Keys;
+    struct Keys(ColumnType, [Key<'static>; 3]);
     impl KeySource for Keys {
         fn column(&self) -> ColumnType {
-            ColumnType::Int { bits: 64 }
+            self.0
         }
         fn chunks(&self) -> usize {
             1
@@ -773,8 +779,8 @@ fn signed_graph(dir: &Path) -> std::path::PathBuf {
             _: usize,
             f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
         ) -> Result<(), DictionaryError> {
-            for (i, k) in [-5_i64, 3, -1].into_iter().enumerate() {
-                f(i as u64, Key::Int(k))?;
+            for (i, k) in self.1.iter().enumerate() {
+                f(i as u64, *k)?;
             }
             Ok(())
         }
@@ -808,7 +814,13 @@ fn signed_graph(dir: &Path) -> std::path::PathBuf {
         w.set_provenance(name, Some("provenance/ingest")).unwrap();
     }
     let budget = Budget::unlimited();
-    let built = build_dictionary(&Keys, &BuildOptions::default(), &budget, &MemoryScratch).unwrap();
+    let built = build_dictionary(
+        &Keys(column, keys),
+        &BuildOptions::default(),
+        &budget,
+        &MemoryScratch,
+    )
+    .unwrap();
     for (name, section) in built.dictionary.sections() {
         let mut bytes = vec![0; usize::try_from(section.len()).unwrap()];
         section.read_at(0, &mut bytes).unwrap();
@@ -816,9 +828,59 @@ fn signed_graph(dir: &Path) -> std::path::PathBuf {
             .unwrap();
     }
     w.commit().unwrap();
-    let path = dir.join("s.eg");
+    let path = dir.join(name);
     std::fs::write(&path, w.into_sink().into_inner()).unwrap();
     path
+}
+
+/// A graph whose identifiers are signed integers: the dictionary of a signed column.
+fn signed_graph(dir: &Path) -> std::path::PathBuf {
+    use everygraph_ingest::ids::{ColumnType, Key};
+    keyed_graph(
+        dir,
+        "s.eg",
+        ColumnType::Int { bits: 64 },
+        [Key::Int(-5), Key::Int(3), Key::Int(-1)],
+    )
+}
+
+#[test]
+fn piped_values_with_tabs_and_newlines_round_trip() {
+    use everygraph_ingest::ids::{ColumnType, Key};
+    let dir = dir("commands", "piped-escape");
+    let names = ["a\tb\nc", "d\\t\re", "plain"];
+    keyed_graph(&dir, "e.eg", ColumnType::Utf8, names.map(Key::from));
+    let out = run(&dir, &["run", "degrees", "e.eg"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    let unescape = |field: &str| {
+        let mut value = String::new();
+        let mut chars = field.chars();
+        while let Some(c) = chars.next() {
+            value.push(if c == '\\' {
+                match chars.next() {
+                    Some('t') => '\t',
+                    Some('n') => '\n',
+                    Some('r') => '\r',
+                    Some('\\') => '\\',
+                    other => panic!("{other:?} after a backslash in {field:?}"),
+                }
+            } else {
+                c
+            });
+        }
+        value
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let width = lines[0].split('\t').count();
+    assert_eq!(lines.len(), 1 + names.len(), "{text:?}");
+    let mut seen = BTreeSet::new();
+    for line in &lines[1..] {
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert_eq!(fields.len(), width, "{line:?}");
+        seen.insert(unescape(fields[0]));
+    }
+    assert_eq!(seen, names.iter().map(|n| (*n).to_owned()).collect());
 }
 
 #[test]

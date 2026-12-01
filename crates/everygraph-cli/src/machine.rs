@@ -65,11 +65,12 @@ impl Machine {
         }
     }
 
-    /// The threads of `common`: `--threads`, or every hardware thread.
+    /// The threads of `common`: `--threads`, or one per physical core (A5 of
+    /// `design/preview/choices.md`).
     pub(crate) fn threads(&self, common: &Common) -> NonZeroUsize {
         common
             .threads
-            .unwrap_or(NonZeroUsize::new(self.hardware_threads).unwrap_or(NonZeroUsize::MIN))
+            .unwrap_or(NonZeroUsize::new(self.cores).unwrap_or(NonZeroUsize::MIN))
     }
 }
 
@@ -132,6 +133,26 @@ fn too_much(bytes: u64, text: &str, memory: &SystemMemory) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
+    use super::Machine;
+    use crate::args::Common;
+
+    #[test]
+    fn the_default_threads_are_the_physical_cores() {
+        let machine = Machine {
+            cores: 4,
+            hardware_threads: 8,
+            memory: None,
+        };
+        assert_eq!(machine.threads(&Common::default()).get(), 4);
+        let given = Common {
+            threads: NonZeroUsize::new(3),
+            ..Common::default()
+        };
+        assert_eq!(machine.threads(&given).get(), 3);
+    }
+
     #[test]
     fn the_accountant_of_the_command_allocates_from_its_own_pages() {
         let pages = super::memory(1 << 20).pages();
