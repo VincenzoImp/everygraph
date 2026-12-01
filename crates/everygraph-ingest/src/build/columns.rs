@@ -20,7 +20,7 @@ use everygraph_format::container::Writer;
 
 use super::fill::Chunked;
 use super::{BuildError, Duplicates};
-use crate::ids::Scratch;
+use crate::ids::{Buf, Scratch};
 use crate::text::{Batch, Layout as TextLayout};
 
 /// What the lists of the build are made of.
@@ -36,7 +36,7 @@ pub(super) trait Item: Copy + Default + Send + Sync + 'static {
     fn read(bytes: &[u8]) -> Self;
     /// Appends what the events `group` of one pair store to `values`, one vector per
     /// column of `columns`.
-    fn pair(group: &[Self], columns: &[Out], values: &mut [Vec<u64>]);
+    fn pair(group: &[Self], columns: &[Out], values: &mut [Buf<u64>]);
 }
 
 /// An item made from an input row (module `rows`).
@@ -74,7 +74,7 @@ impl Item for u32 {
     fn read(bytes: &[u8]) -> Self {
         Self::from_le_bytes(bytes.try_into().expect("4 bytes"))
     }
-    fn pair(group: &[Self], columns: &[Out], values: &mut [Vec<u64>]) {
+    fn pair(group: &[Self], columns: &[Out], values: &mut [Buf<u64>]) {
         // Without a weight or a time, the one column is `edges` (`duplicates="sum"`).
         for (column, out) in columns.iter().zip(values) {
             debug_assert_eq!(column.what, What::Edges);
@@ -146,7 +146,7 @@ impl Item for Tagged {
             },
         }
     }
-    fn pair(group: &[Self], columns: &[Out], values: &mut [Vec<u64>]) {
+    fn pair(group: &[Self], columns: &[Out], values: &mut [Buf<u64>]) {
         let weights = || group.iter().map(|e| e.row.weight);
         let times = || group.iter().map(|e| e.row.time);
         for (column, out) in columns.iter().zip(values) {
@@ -216,7 +216,7 @@ impl<const N: usize> Item for Copied<N> {
             values: std::array::from_fn(|k| u64_at(12 + 8 * k)),
         }
     }
-    fn pair(group: &[Self], columns: &[Out], values: &mut [Vec<u64>]) {
+    fn pair(group: &[Self], columns: &[Out], values: &mut [Buf<u64>]) {
         for (k, (column, out)) in columns.iter().zip(values).enumerate() {
             if column.per_event() {
                 out.extend(group.iter().map(|e| e.values[k]));
@@ -378,7 +378,7 @@ impl<W: Write> Stored<W> {
     }
 
     /// Appends one bucket's values: one vector per column.
-    pub(super) fn push(&mut self, values: &[Vec<u64>]) -> io::Result<()> {
+    pub(super) fn push(&mut self, values: &[Buf<u64>]) -> io::Result<()> {
         for ((file, rows), column) in self.files.iter_mut().zip(values) {
             for &x in column {
                 file.write_all(&x.to_le_bytes())?;

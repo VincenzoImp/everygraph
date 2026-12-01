@@ -14,7 +14,7 @@
 
 use std::io::Write;
 
-use everygraph_core::MemorySource;
+use everygraph_core::{MemorySource, Pages};
 use everygraph_fuzz_harness::{Linear, Outcome, Target};
 use everygraph_ingest::text::{TextOptions, TextReader};
 
@@ -98,7 +98,7 @@ fn run(bytes: &[u8], seen: &mut Outcome) {
     assert_eq!(first.as_ref().ok(), second.as_ref().ok());
     // Plain text block by block, piece by piece, as a build reads it: the same counts.
     if let Ok(Some(blocks)) = reader.blocks() {
-        let mut buffers = reader.block_buffers();
+        let mut buffers = reader.block_buffers(Pages::HEAP);
         let tallies: Option<Vec<_>> = (0..blocks)
             .map(|b| {
                 reader

@@ -576,16 +576,35 @@ fn output_does_not_depend_on_threads_or_budget() {
     assert!(digests.windows(2).all(|w| w[0] == w[1]), "{digests:?}");
 }
 
+/// What the build reserves after the lists are cut (`Layout::new`), which checks first
+/// that the budget holds each of them.
+const AFTER_THE_CUT: [&str; 7] = [
+    "out-lists in flight",
+    "buckets being finished",
+    "spilled targets",
+    "spilled sources",
+    "spill reader",
+    "events section",
+    "graph digest",
+];
+
 /// Every budget either gives the same bytes or is refused with `Budget`, never a panic
-/// or another error; a refused build leaves no commit in its sink. Integer keys at
-/// budgets below their dictionary's bitmap are refused, never given the hashed form.
+/// or another error; a refused build leaves no commit in its sink. A refusal comes no
+/// later than the cut of the lists, at any number of threads. Integer keys at budgets
+/// below their dictionary's bitmap are refused, never given the hashed form.
 #[test]
 fn every_budget_gives_the_same_bytes_or_a_refusal() {
-    let text = mixed_text(3_000, 0);
-    for (ids, directed) in [
-        (IdType::Integer, false),
-        (IdType::String, false),
-        (IdType::Integer, true),
+    // And a hub, whose bucket is the largest step after the reads at some budgets; its
+    // items stay within a segment of `SMALL`.
+    let mut text = mixed_text(3_000, 0);
+    for v in 1..3_000 {
+        text.extend_from_slice(format!("10000\t{}\n", 10_000 + v * 3).as_bytes());
+    }
+    for (ids, directed, threads) in [
+        (IdType::Integer, false, 4),
+        (IdType::String, false, 1),
+        (IdType::String, false, 16),
+        (IdType::Integer, true, 16),
     ] {
         let graph = GraphOptions {
             directed,
@@ -594,7 +613,7 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
         let large = Run {
             ids,
             chunk: 1024,
-            threads: 4,
+            threads,
             ..Run::new(graph)
         };
         let (reference, _) = large.bytes(&text).unwrap();
@@ -615,6 +634,10 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
                 Err(BuildError::Budget(refusal)) => {
                     refused += 1;
                     assert!(Container::open(sink).is_err(), "budget {budget}");
+                    assert!(
+                        !AFTER_THE_CUT.contains(&refusal.purpose),
+                        "{ids:?}, {threads} threads, budget {budget}: {refusal:?}"
+                    );
                     // A refused bitmap names its whole bound, so that the budget it
                     // suggests is enough: at least its table, never one segment.
                     if refusal.purpose == "id dictionary dense bitmap" {
@@ -628,6 +651,75 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
         if ids == IdType::String {
             assert!(spilled > 0, "{ids:?}: nothing spilled");
         }
+    }
+}
+
+/// Records what the budget holds of the blocks read when the lists are built.
+struct AtTheLists {
+    budget: Arc<Budget>,
+    held: std::sync::Mutex<Option<(u64, u64)>>,
+}
+
+impl Progress for AtTheLists {
+    fn end(&self, phase: Phase, _: u64) {
+        if phase == Phase::Building {
+            let report = self.budget.report();
+            let now = |purpose: &str| {
+                let found = report.purposes.iter().find(|p| p.purpose == purpose);
+                found.map_or(0, |p| p.current)
+            };
+            let held = (now("text blocks in flight"), now(KEPT));
+            *self.held.lock().unwrap() = Some(held);
+        }
+    }
+}
+
+/// What the blocks in flight took from the heap stays counted after the reads, through
+/// the in-adjacency, until the commit: no later step plans with memory that the heap
+/// may still hold. It is the columns of a piece's rows, for each block read at once.
+#[test]
+fn the_heap_part_of_the_blocks_read_is_held_until_the_commit() {
+    let text = mixed_text(20_000, 0);
+    for (directed, threads) in [(false, 3), (true, 3), (true, 16)] {
+        let options = TextOptions {
+            delimiter: Delimiter::Byte(b'\t'),
+            header: Header::Absent,
+            ids: IdType::String,
+            ..TextOptions::default()
+        };
+        let reader =
+            TextReader::open_with_chunk(MemorySource::new(&text[..]), &options, 4096).unwrap();
+        let blocks = reader.blocks().unwrap().unwrap();
+        assert!(blocks > 16);
+        let budget = Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(Arc::clone(&budget));
+        let graph = GraphOptions {
+            directed,
+            ..GraphOptions::default()
+        };
+        let mut build = BuildOptions::new(graph, NonZeroUsize::new(threads).unwrap());
+        build.ids = build.ids.with_kind(KeyKind::Bytes);
+        let progress = AtTheLists {
+            budget: Arc::clone(&budget),
+            held: std::sync::Mutex::new(None),
+        };
+        let sink = MemorySource::new(Vec::new());
+        let unfinished = build_tuned(
+            &reader,
+            &build,
+            &memory,
+            &MemoryScratch,
+            sink,
+            &progress,
+            &TUNING,
+        )
+        .unwrap();
+        let heap = reader.block_memory() - widen(reader.text_bytes());
+        let held = progress.held.lock().unwrap().unwrap();
+        assert_eq!(held, (0, widen(threads) * heap), "{threads} threads");
+        assert!(heap > 0);
+        unfinished.commit(Provenance::default()).unwrap();
+        assert_eq!(budget.used(), 0);
     }
 }
 
@@ -1193,7 +1285,7 @@ fn a_transposition_over_many_blocks_is_the_transpose() {
     assert_eq!(report.regime, Regime::OnDisk);
     let out = AdjacencyIndex::parse(&section_of(&bytes, OUT_INDEX).unwrap()).unwrap();
     assert!(out.blocks() >= 5, "{} blocks", out.blocks());
-    let blocks = transpose::block_starts(&out, tuning.transpose_block).len() - 1;
+    let blocks = transpose::block_runs(&out, tuning.transpose_block).len() - 1;
     assert_eq!(blocks, out.blocks());
     let stored = read_back(&bytes);
     assert!(stored.events_section);

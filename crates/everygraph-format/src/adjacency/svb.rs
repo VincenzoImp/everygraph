@@ -13,6 +13,8 @@
 //! reference: every SIMD decoder in `simd` must return exactly what it returns, for any
 //! input, valid or not.
 
+use std::alloc::Allocator;
+
 /// Bytes the shortest code of `w` takes (1 to 4).
 #[inline]
 fn word_len(w: u32) -> usize {
@@ -85,10 +87,10 @@ pub(crate) fn write_record(v: u32, list: &[u32], out: &mut [u8]) {
 /// Appends the record of `list` to `out`, checking that it is strictly increasing as it
 /// goes. Returns `Err(j)` at the first entry `j` that is not above its predecessor; `out`
 /// is then as it was.
-pub(crate) fn append_record(
+pub(crate) fn append_record<A: Allocator>(
     v: u32,
     list: impl ExactSizeIterator<Item = u32>,
-    out: &mut Vec<u8>,
+    out: &mut Vec<u8, A>,
 ) -> Result<(), usize> {
     let start = out.len();
     out.resize(start + list.len().div_ceil(4), 0);

@@ -22,11 +22,13 @@ use everygraph_core::{
 use super::columns::Item;
 use super::layout::Layout;
 use super::rows::{BlockCounts, Items, each_block};
-use super::{BuildError, Tuning};
-use crate::ids::Scratch;
+use super::{BuildError, Tuning, buffer};
+use crate::ids::{Buf, Scratch};
 
 /// Write buffer in front of each spill file.
 pub(super) const SPILL_BUFFER: u64 = 64 << 10;
+/// What the spill files' buffers and each thread's batch of spilled items reserve.
+const SPILL_BUFFERS: &str = "spill buffers";
 /// Bytes of a chunk header.
 const CHUNK_HEADER: usize = 8;
 
@@ -57,7 +59,7 @@ impl<W: Write> Spills<W> {
     ) -> Result<Self, BuildError> {
         let per_thread = if rounds == 0 { 0 } else { batch_bytes };
         let bytes = widen(rounds) * SPILL_BUFFER + widen(threads) * per_thread;
-        let buffers = memory.reserve("spill buffers", MemoryKind::Anonymous, bytes)?;
+        let buffers = memory.reserve(SPILL_BUFFERS, MemoryKind::Anonymous, bytes)?;
         let files = (0..rounds)
             .map(|_| {
                 let file = scratch.create("bucket spill")?;
@@ -112,28 +114,19 @@ pub(super) fn fill<T: Item, I: Items<T>, Sc: Scratch>(
     let spill_bytes = Mutex::new(0_u64);
 
     // Items of spilled buckets, gathered per block and written in chunks.
-    let spill = |batch: &mut Vec<(u32, T)>| -> Result<(), BuildError> {
+    let spill = |batch: &mut Buf<(u32, T)>| -> Result<(), BuildError> {
         let bytes = write_spills(batch, layout, &spills)?;
         *spill_bytes.lock().unwrap_or_else(PoisonError::into_inner) += bytes;
         Ok(())
     };
-    let new_batch = || {
-        let mut batch = Vec::new();
-        batch
-            .try_reserve_exact(batch_len)
-            .map_err(|_| MemoryError::AllocationFailed {
-                purpose: "spill buffers",
-                bytes: batch_bytes,
-            })?;
-        Ok::<_, BuildError>(batch)
-    };
+    let new_batch = || buffer(memory, batch_len, SPILL_BUFFERS);
 
     if let Some(width) = NonZeroUsize::new(resident) {
         let blocks = rows.blocks();
         let group = layout.group;
         let emit = |scatter_block: usize, sink: &mut par::Sink<'_, (&mut [T], &mut [u16])>| {
             let mut batch = if sink.is_counting() || spilled_rounds == 0 {
-                Vec::new()
+                Vec::new_in(memory.pages().allocator())
             } else {
                 new_batch()?
             };
@@ -205,7 +198,7 @@ pub(super) fn fill<T: Item, I: Items<T>, Sc: Scratch>(
 /// Writes `batch` (`(source, item)` of spilled buckets) to the spill files as one chunk
 /// per bucket, and empties it. Returns the bytes written.
 fn write_spills<T: Item, W: Write>(
-    batch: &mut Vec<(u32, T)>,
+    batch: &mut Buf<(u32, T)>,
     layout: &Layout,
     spills: &Spills<W>,
 ) -> Result<u64, BuildError> {
@@ -309,21 +302,22 @@ pub(super) fn load_round<T: Item, R: ByteSource>(
 pub(super) struct Chunked<'s, R> {
     source: &'s R,
     at: u64,
-    buf: Vec<u8>,
+    buf: Buf<u8>,
     start: usize,
     _reservation: Reservation,
 }
 
-const READ_BUFFER: usize = 1 << 20;
+/// The buffer of a [`Chunked`] reader.
+pub(super) const READ_BUFFER: usize = 1 << 20;
 
 impl<'s, R: ByteSource> Chunked<'s, R> {
     pub(super) fn new(source: &'s R, memory: &Memory) -> Result<Self, BuildError> {
-        let reservation =
-            memory.reserve("spill reader", MemoryKind::Anonymous, widen(READ_BUFFER))?;
+        const PURPOSE: &str = "spill reader";
+        let reservation = memory.reserve(PURPOSE, MemoryKind::Anonymous, widen(READ_BUFFER))?;
         Ok(Self {
             source,
             at: 0,
-            buf: Vec::new(),
+            buf: buffer(memory, READ_BUFFER, PURPOSE)?,
             start: 0,
             _reservation: reservation,
         })
@@ -337,7 +331,9 @@ impl<'s, R: ByteSource> Chunked<'s, R> {
             if left == 0 && self.buf.len() == self.start {
                 return Ok(None);
             }
-            self.buf.drain(..self.start);
+            let kept = self.buf.len() - self.start;
+            self.buf.copy_within(self.start.., 0);
+            self.buf.truncate(kept);
             self.start = 0;
             let more =
                 usize::try_from(left.min(widen(READ_BUFFER - self.buf.len()))).expect("small");

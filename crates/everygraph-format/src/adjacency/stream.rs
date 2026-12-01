@@ -6,6 +6,7 @@
 //! ([`IndexBuilder`]); the `.events` section is made from each entry's number of events
 //! ([`encode_events`]).
 
+use std::alloc::Allocator;
 use std::cell::Cell;
 
 use everygraph_core::{Memory, MemoryError, MemoryKind, Reservation, SegVec, usize_of, widen};
@@ -40,8 +41,9 @@ pub fn record_bound(degree: u64) -> u64 {
 ///
 /// [`EncodeError::NotIncreasing`] if the list is not strictly increasing (`out` is then
 /// unchanged), and [`EncodeError::Offsets`] for a list of 2^32 entries or more.
-pub fn append_record<I>(v: u32, list: I, out: &mut Vec<u8>) -> Result<u32, EncodeError>
+pub fn append_record<I, A>(v: u32, list: I, out: &mut Vec<u8, A>) -> Result<u32, EncodeError>
 where
+    A: Allocator,
     I: IntoIterator<Item = u32>,
     I::IntoIter: ExactSizeIterator,
 {

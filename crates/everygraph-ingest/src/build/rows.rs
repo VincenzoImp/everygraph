@@ -13,8 +13,8 @@ use everygraph_core::{
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::columns::FromRow;
-use super::{BuildError, GraphOptions, ONE, Phase, Progress, SelfLoops};
-use crate::ids::{ColumnType, Dictionary, DictionaryError, Key, KeySource};
+use super::{BuildError, GraphOptions, ONE, Phase, Progress, SelfLoops, buffer};
+use crate::ids::{Buf, ColumnType, Dictionary, DictionaryError, Key, KeySource};
 use crate::text::{Batch, BlockBuffers, IdType, Ids, OnInvalid, Tally, TextError, TextReader};
 
 /// The input as the dictionary reads it: the source and target keys of every row, in
@@ -291,7 +291,7 @@ pub(super) struct Rows<'a, 'd, S, D, T: FromRow> {
 
 /// The rows of a block whose two keys are in the dictionary: `source << 32 | target`,
 /// and what the row's items carry.
-type Mapped<T> = Vec<(u64, <T as FromRow>::Payload)>;
+type Mapped<T> = Buf<(u64, <T as FromRow>::Payload)>;
 
 /// The mapped rows of a block, piece by piece.
 type MappedBlock<T> = Vec<Mapped<T>>;
@@ -332,6 +332,9 @@ pub(super) struct InFlight<'r, S> {
     sets: usize,
     /// Bytes reserved for each block.
     bytes: u64,
+    /// Of [`bytes`](Self::bytes), those from the budget's pages: the text and the rows a
+    /// piece maps to.
+    pages: u64,
     pool: Mutex<Pool>,
     returned: Condvar,
 }
@@ -361,11 +364,14 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
         piece_bytes: u64,
     ) -> Self {
         let sets = threads.min(blocks);
+        // Each buffer from the pages holds whole pages.
+        let rounding = memory.pages().rounding().most(2);
         Self {
             reader,
             memory: memory.clone(),
             sets,
-            bytes: reader.block_memory().saturating_add(piece_bytes),
+            bytes: reader.block_memory() + piece_bytes + rounding,
+            pages: widen(reader.text_bytes()) + piece_bytes + rounding,
             pool: Mutex::new(Pool {
                 idle: Vec::with_capacity(sets),
                 made: 0,
@@ -392,6 +398,17 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
         Ok(())
     }
 
+    /// Bytes of the sets made that come from the budget's pages. The rest, the columns
+    /// of a piece's rows, comes from the heap, which may keep it when it is freed.
+    fn held(&self) -> u64 {
+        widen(lock(&self.pool).made).saturating_mul(self.pages)
+    }
+
+    /// Bytes of the sets made that come from the heap: the columns of a piece's rows.
+    fn heap(&self) -> u64 {
+        widen(lock(&self.pool).made).saturating_mul(self.bytes - self.pages)
+    }
+
     /// Gives back the idle sets, between passes.
     pub(super) fn give_back(&self) {
         let mut pool = lock(&self.pool);
@@ -403,7 +420,7 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
         let reservation = self
             .memory
             .reserve(IN_FLIGHT, MemoryKind::Anonymous, self.bytes)?;
-        Ok((self.reader.block_buffers(), reservation))
+        Ok((self.reader.block_buffers(self.memory.pages()), reservation))
     }
 
     /// Buffers for one block, given back when dropped: idle ones, or the next ones
@@ -495,7 +512,12 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
         in_flight.fill()?;
         let cache = match cached_rows {
             Some(rows) => {
-                let bytes = rows.saturating_mul(cache_bytes_per_row::<T>());
+                // A map of its own per piece, in whole pages: a piece holds 32 Ki rows
+                // (512 KiB), and the cache at most an eighth of the budget, so the maps
+                // stay below `vm.max_map_count` up to a budget of about 256 GB.
+                let pieces = rows.div_ceil(widen(reader.piece_rows())) + widen(blocks);
+                let bytes = rows.saturating_mul(cache_bytes_per_row::<T>())
+                    + memory.pages().rounding().most(pieces);
                 let reservation = memory.reserve("mapped rows", MemoryKind::Anonymous, bytes)?;
                 Some(((0..blocks).map(|_| OnceLock::new()).collect(), reservation))
             }
@@ -510,6 +532,13 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
             in_flight,
             cache,
         })
+    }
+
+    /// Bytes of the blocks in flight that come from the heap. A general allocator may
+    /// keep them when they are freed, so the build counts them as held until it ends
+    /// (`out_lists`).
+    pub(super) fn heap(&self) -> u64 {
+        self.in_flight.heap()
     }
 
     fn send(&self, rows: &Mapped<T>, counts: &mut BlockCounts, mut f: impl FnMut(u32, T)) {
@@ -532,7 +561,8 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
     /// The rows of `batch`, whose first row is at position `at`, whose two keys are in
     /// the dictionary.
     fn map(&self, batch: &Batch, at: u64) -> Result<Mapped<T>, BuildError> {
-        let mut rows = Vec::with_capacity(batch.len());
+        // Reserved with the piece (`piece_bytes`), or as the mapped rows when kept.
+        let mut rows = buffer(&self.in_flight.memory, batch.len(), IN_FLIGHT)?;
         for row in 0..batch.len() {
             let source = self.dictionary.id_of_member(key(&batch.source, row))?;
             let target = self.dictionary.id_of_member(key(&batch.target, row))?;
@@ -553,11 +583,19 @@ pub(super) trait Items<T>: Sync {
 
     /// Calls `f(source, item)` for every item of block `block`, in order.
     fn items(&self, block: usize, f: impl FnMut(u32, T)) -> Result<BlockCounts, BuildError>;
+
+    /// Bytes reserved for the reads, given back when the source is dropped.
+    fn held(&self) -> u64;
 }
 
 impl<S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Items<T> for Rows<'_, '_, S, D, T> {
     fn blocks(&self) -> usize {
         self.fingerprints.blocks()
+    }
+
+    fn held(&self) -> u64 {
+        let cache = self.cache.as_ref().map_or(0, |(_, held)| held.bytes());
+        self.in_flight.held() + cache
     }
 
     /// One item per loop row kept, one per other row on a directed graph, and one in

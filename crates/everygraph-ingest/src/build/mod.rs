@@ -72,7 +72,7 @@ use everygraph_format::container::{Container, ContainerError, Entry, Kind, Prove
 use everygraph_format::identity::{self, DigestError};
 
 use crate::ids::{
-    self, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
+    self, Buf, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
 };
 use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
@@ -586,6 +586,8 @@ pub struct Unfinished<K: ByteSink> {
     directed: bool,
     /// The budget of the build, for the pass that computes the graph identity.
     memory: Memory,
+    /// What the heap may keep of the blocks read, counted until the commit.
+    kept: Reservation,
 }
 
 impl<K: ByteSink> Unfinished<K> {
@@ -615,6 +617,7 @@ impl<K: ByteSink> Unfinished<K> {
             parameters,
             directed,
             memory,
+            kept,
         } = self;
         provenance.operation = "ingest".into();
         provenance.parameters.extend(parameters);
@@ -622,6 +625,7 @@ impl<K: ByteSink> Unfinished<K> {
             provenance.parameters.insert(key.into(), value.to_string());
         }
         identity::seal(&mut writer, PROVENANCE, provenance, directed, &memory)?;
+        drop(kept);
         writer.commit()?;
         Ok((writer.into_sink(), report))
     }
@@ -880,10 +884,12 @@ where
         rows: keys.counts.rows,
     };
     let layout = reader.layout();
+    let in_adjacency = graph.directed && options.in_adjacency;
+    let out = (&columns[..], in_adjacency);
     let (mut writer, out) = if layout.weight.is_none() && layout.time.is_none() {
-        out_lists::<u32, _, _, _, _>(&input, &columns, &cx, sink)?
+        out_lists::<u32, _, _, _, _>(&input, out, &cx, sink)?
     } else {
-        out_lists::<Tagged, _, _, _, _>(&input, &columns, &cx, sink)?
+        out_lists::<Tagged, _, _, _, _>(&input, out, &cx, sink)?
     };
     let OutLists {
         pass,
@@ -895,9 +901,9 @@ where
         mut regime,
         buckets,
         mut spilled_bytes,
+        kept,
     } = out;
     let mut made = buckets;
-    let in_adjacency = graph.directed && options.in_adjacency;
     if in_adjacency {
         let transposed = transpose::transpose_into(&mut writer, &columns, &cx)?;
         spilled_bytes += transposed.spilled_bytes;
@@ -964,6 +970,7 @@ where
         parameters,
         directed: graph.directed,
         memory: memory.clone(),
+        kept,
     })
 }
 
@@ -987,6 +994,24 @@ impl<S: ByteSource> ByteSource for Stoppable<'_, S> {
     }
 }
 
+/// An empty buffer with room for `len` elements, from the pages of `memory`: a large one
+/// goes back to the system when it is dropped, so that no thread's heap keeps it
+/// (`design/DECISIONS.md`, "Large buffers get pages of their own"). The caller has
+/// reserved it as `purpose`.
+pub(crate) fn buffer<T>(
+    memory: &Memory,
+    len: usize,
+    purpose: &'static str,
+) -> Result<Buf<T>, BuildError> {
+    ids::buf(memory.pages(), len).map_err(|e| {
+        MemoryError::AllocationFailed {
+            purpose,
+            bytes: e.bytes,
+        }
+        .into()
+    })
+}
+
 /// [`BuildError::Stopped`] if `progress` asked to stop: checked at the start of each
 /// phase, once per block of input and once per round of lists (`docs/ux-contract.md`
 /// C-4).
@@ -1007,6 +1032,9 @@ struct Input<'a, 'd, S, D> {
     rows: u64,
 }
 
+/// What the blocks in flight took from the heap, counted until the build ends.
+const KEPT: &str = "text blocks the heap keeps";
+
 /// What [`out_lists`] found and wrote.
 struct OutLists {
     pass: rows::BlockCounts,
@@ -1015,13 +1043,15 @@ struct OutLists {
     regime: Regime,
     buckets: usize,
     spilled_bytes: u64,
+    /// What the heap may keep of the blocks read ([`KEPT`]).
+    kept: Reservation,
 }
 
 /// The out-adjacency of `input`, with items `T` and its `columns`, written into a new
 /// container in `sink`.
 fn out_lists<T, S, D, Sc, K>(
     input: &Input<'_, '_, S, D>,
-    columns: &[Out],
+    (columns, in_adjacency): (&[Out], bool),
     cx: &Context<'_, Sc>,
     sink: K,
 ) -> Result<(Writer<K>, OutLists), BuildError>
@@ -1048,8 +1078,19 @@ where
         cached_rows,
     )?;
     let nodes = input.dictionary.len();
-    let filled = fill_lists(&rows, nodes, cx.graph.directed, columns.len(), cx)?;
+    let directed = cx.graph.directed;
+    let transposition = (directed && in_adjacency).then_some(widen(columns.len()));
+    let filled = fill_lists(&rows, nodes, directed, (columns.len(), transposition), cx)?;
+    // The heap may keep the blocks in flight that came from it: glibc keeps what a
+    // thread frees in that thread's heap. They stay counted until the build ends, so
+    // that no later step plans with memory the process still holds. Without this a
+    // directed build on 16 threads was OOM-killed in 3 of 21 runs at budgets it fits:
+    // the in-adjacency planned with the 44 MiB these blocks had held (exploratory,
+    // PR #576). An allocator that gives freed blocks back ends the need
+    // (`f1-22-one-counted-allocator`).
+    let heap = rows.heap();
     drop(rows);
+    let kept = memory.reserve(KEPT, MemoryKind::Anonymous, heap)?;
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);
     let (regime, buckets) = (filled.layout().regime(), filled.layout().buckets());
     let mut writer = Writer::create(sink)?;
@@ -1063,6 +1104,7 @@ where
             regime,
             buckets,
             spilled_bytes,
+            kept,
         },
     ))
 }

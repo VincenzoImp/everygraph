@@ -4,12 +4,18 @@
 //! from the item counts of the first pass, grouped into rounds that are finished one at
 //! a time; the first rounds are filled in memory, the others spilled.
 
-use everygraph_core::{InsufficientBudget, MemoryError, widen};
-use everygraph_format::adjacency::{events_section_bytes, index_bytes_bound, record_bound};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use everygraph_core::{InsufficientBudget, MemoryError, Rounding, widen};
+use everygraph_format::adjacency::{
+    BLOCK_ENTRIES, BLOCK_NODES, events_section_bytes, index_bytes_bound, record_bound,
+};
 use everygraph_format::identity;
 
 use super::columns::Item;
 use super::fill::record;
+use super::transpose::block_bytes;
 use super::{BuildError, Regime, Tuning};
 
 /// Bytes per item, which depend on what an item carries.
@@ -48,6 +54,21 @@ pub(super) fn finish_bytes(items: u64, nodes: u64, costs: Costs) -> u64 {
     items * costs.finish + items.div_ceil(4) + nodes * (4 + 4 + 4 + 8 + 1) + 64
 }
 
+/// The memory of the cut, less what is kept free of every plan.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Work {
+    /// While the items are read and sent to their buckets.
+    pub(super) reading: u64,
+    /// After the reads, when the blocks they hold are given back: the rounds loaded from
+    /// spill files, the index, the `.events` section, the graph identity, and the
+    /// transposition that follows the out-adjacency.
+    pub(super) after: u64,
+    /// The columns the transposition reads, when the in-adjacency follows.
+    pub(super) transposition: Option<u64>,
+    /// How the budget's pages round a buffer.
+    pub(super) rounding: Rounding,
+}
+
 /// The cut of the items.
 #[derive(Debug)]
 pub(super) struct Layout {
@@ -61,6 +82,8 @@ pub(super) struct Layout {
     pub(super) resident_rounds: usize,
     /// Text blocks per block of the scatter.
     pub(super) group: usize,
+    /// The memory after the reads ([`Work::after`]).
+    pub(super) after: u64,
     /// The first bucket of each window of `2^WINDOW_BITS` nodes.
     windows: Vec<u32>,
     /// Bytes per item.
@@ -70,25 +93,31 @@ pub(super) struct Layout {
 const WINDOW_BITS: u32 = 16;
 
 impl Layout {
-    /// Cuts `nodes` nodes with these item counts for `blocks` text blocks, within
-    /// `work` bytes of memory. Every later step that could be refused for memory is
-    /// checked here, so that a refusal comes before any work.
+    /// Cuts `nodes` nodes with these item counts for `blocks` text blocks, within the
+    /// memory of `work` on `threads` threads. Every later step that could be refused
+    /// for memory is checked here, so that a refusal comes before any work.
     ///
     /// # Errors
     ///
-    /// [`BuildError::Budget`] when the bucket of the largest list, the index or the
-    /// `.events` section cannot be made within `work`; [`BuildError::Memory`] when a
-    /// node has more items than a segment of the bucket columns holds (its list could
-    /// not be lent as one slice).
+    /// [`BuildError::Budget`] when the bucket of the largest list, the index, the
+    /// `.events` section or the graph identity cannot be made within `work.after`;
+    /// [`BuildError::Memory`] when a node has more items than a segment of the bucket
+    /// columns holds (its list could not be lent as one slice).
     pub(super) fn new(
         counts: impl Iterator<Item = u32>,
         nodes: u32,
         blocks: usize,
-        work: u64,
+        work: Work,
         (events, costs): (bool, Costs),
         tuning: &Tuning,
         threads: usize,
     ) -> Result<Self, BuildError> {
+        let Work {
+            reading: work,
+            after,
+            transposition,
+            rounding,
+        } = work;
         let round_bytes = work / 4;
         let per_item = finish_bytes(1 << 20, 0, costs) >> 20;
         let round_items = (round_bytes / per_item.max(1)).max(MIN_BUCKET_ITEMS);
@@ -101,10 +130,16 @@ impl Layout {
 
         let (mut starts, mut offsets) = (vec![0_u32], vec![0_u64]);
         let (mut in_bucket, mut items, mut first) = (0_u64, 0_u64, 0_u32);
-        let mut longest = 0;
+        // The `threads` longest lists, at most, for the graph identity's pass.
+        let mut longest = BinaryHeap::with_capacity(threads + 1);
         for (v, d) in (0..nodes).zip(counts) {
             let d = u64::from(d);
-            longest = longest.max(d);
+            if longest.len() < threads || longest.peek().is_some_and(|&Reverse(l)| l < d) {
+                longest.push(Reverse(d));
+                if longest.len() > threads {
+                    longest.pop();
+                }
+            }
             let size = u64::from(v - first);
             if size == max_nodes || (size > 0 && in_bucket + d > bucket_items) {
                 starts.push(v);
@@ -147,13 +182,14 @@ impl Layout {
             0
         };
         // The graph identity, computed from the lists written (`identity::compute`).
+        let longest: Vec<u64> = longest.into_iter().map(|Reverse(l)| l).collect();
         let identity = identity::pass_bytes(
             u64::from(nodes),
             items,
             record_bound(items) + u64::from(nodes),
             events.then_some(items),
-            longest,
-            threads,
+            &longest,
+            rounding,
         );
         // The identity pass reads each part of the index and the whole `.events` section
         // into one buffer when the sink is not mapped: only wasm32 limits one.
@@ -162,19 +198,21 @@ impl Layout {
                 "an index or .events section larger than one buffer of this target",
             ));
         }
-        for (purpose, needed) in [
-            ("the adjacency index", index),
-            ("the .events section", events_section),
-            ("the graph identity", identity),
-        ] {
-            if needed > work {
-                return Err(BuildError::Budget(InsufficientBudget::new(
-                    purpose, needed, work,
-                )));
-            }
-        }
-
-        // The largest bucket must be finished on its own, loaded from a spill.
+        // The transposition parses the index and the `.events` section whole (three times
+        // each, `read_section`) and holds one block of out-lists in flight at least. That
+        // is one block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at
+        // most `BLOCK_NODES` lists, whose records take at most a byte per list beyond
+        // their bound.
+        let transposition = transposition.map_or(0, |columns| {
+            let list = longest.iter().max().map_or(0, |&l| l.min(u64::from(nodes)));
+            let entries = items.min(BLOCK_ENTRIES.max(list));
+            let lists = u64::from(nodes).min(widen(BLOCK_NODES));
+            let read = record_bound(entries) + lists;
+            let (block, _) = block_bytes(entries, lists, read, columns, rounding);
+            block + 3 * index + events_section / 2 * 3
+        });
+        // The largest bucket must be finished on its own, loaded from a spill: after the
+        // reads, with nothing resident.
         let largest = (0..buckets)
             .map(|b| {
                 let (items, nodes) = size(b);
@@ -182,12 +220,18 @@ impl Layout {
             })
             .max()
             .unwrap_or(0);
-        if largest > work {
-            return Err(BuildError::Budget(InsufficientBudget::new(
-                "the largest bucket of lists",
-                largest,
-                work,
-            )));
+        for (purpose, needed) in [
+            ("the largest bucket of lists", largest),
+            ("the adjacency index", index),
+            ("the .events section", events_section),
+            ("the graph identity", identity),
+            ("out-lists in flight", transposition),
+        ] {
+            if needed > after {
+                return Err(BuildError::Budget(InsufficientBudget::new(
+                    purpose, needed, after,
+                )));
+            }
         }
 
         // The longest prefix of buckets that fits in memory with its scatter table and
@@ -212,8 +256,9 @@ impl Layout {
             let spilled = b >= resident;
             let cost =
                 finish_bytes(items, nodes, costs) + if spilled { costs.item * items } else { 0 };
+            // A spilled round is loaded and finished after the reads, with nothing resident.
             let limit = if spilled {
-                work
+                after
             } else {
                 round_bytes.max(largest)
             };
@@ -240,6 +285,7 @@ impl Layout {
             .collect();
         Ok(Self {
             group: scatter_table(blocks, resident).0,
+            after,
             starts,
             offsets,
             rounds,

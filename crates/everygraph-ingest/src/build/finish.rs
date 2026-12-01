@@ -8,7 +8,7 @@ use std::io::{self, BufWriter, Write};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{
-    ByteSink, ByteSource, Memory, MemoryError, MemoryKind, Reservation, SegColumns, usize_of, widen,
+    ByteSink, ByteSource, Memory, MemoryKind, Reservation, SegColumns, usize_of, widen,
 };
 use everygraph_format::adjacency::{IndexBuilder, ListCounts, append_record};
 use everygraph_format::container::SectionWriter;
@@ -16,8 +16,8 @@ use everygraph_format::container::SectionWriter;
 use super::columns::{Item, Out, Stored};
 use super::fill::{Chunked, Resident};
 use super::layout::{Layout, finish_bytes};
-use super::{BuildError, Duplicates, GraphOptions, ONE};
-use crate::ids::Scratch;
+use super::{BuildError, Duplicates, GraphOptions, ONE, buffer};
+use crate::ids::{Buf, Scratch};
 
 /// What the pairs of some buckets add up to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,13 +53,13 @@ impl PairCounts {
 
 /// One finished bucket.
 pub(super) struct BucketOut {
-    records: Vec<u8>,
-    degrees: Vec<u32>,
-    record_lens: Vec<u64>,
+    records: Buf<u8>,
+    degrees: Buf<u32>,
+    record_lens: Buf<u64>,
     /// Stored events of each entry, under `"events"` when some entry has more than one.
-    multiplicities: Option<Vec<u32>>,
+    multiplicities: Option<Buf<u32>>,
     /// The values of each stored column, in entry or event order.
-    columns: Vec<Vec<u64>>,
+    columns: Vec<Buf<u64>>,
     counts: PairCounts,
     /// The counts of its lists for the `.stats` section.
     lists: ListCounts,
@@ -67,15 +67,8 @@ pub(super) struct BucketOut {
     _held: Reservation,
 }
 
-fn buffer<T>(len: usize) -> Result<Vec<T>, BuildError> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(len)
-        .map_err(|_| MemoryError::AllocationFailed {
-            purpose: "bucket being finished",
-            bytes: u64::try_from(len.saturating_mul(size_of::<T>())).unwrap_or(u64::MAX),
-        })?;
-    Ok(v)
-}
+/// What the buffers of a bucket being finished are allocated as.
+const PURPOSE: &str = "bucket being finished";
 
 /// How the lists of an adjacency are finished.
 #[derive(Clone, Copy, Debug)]
@@ -97,8 +90,9 @@ fn finish_bucket<T: Item>(
 ) -> Result<BucketOut, BuildError> {
     let graph = how.graph;
     let events = graph.duplicates == Duplicates::Events;
+    let memory = held.memory();
     // The items in node order (a counting sort by local source).
-    let mut starts: Vec<u32> = buffer(nodes + 1)?;
+    let mut starts: Buf<u32> = buffer(memory, nodes + 1, PURPOSE)?;
     starts.resize(nodes + 1, 0);
     for &l in locals {
         starts[usize::from(l) + 1] += 1;
@@ -106,7 +100,7 @@ fn finish_bucket<T: Item>(
     for v in 0..nodes {
         starts[v + 1] += starts[v];
     }
-    let mut ordered: Vec<T> = buffer(items.len())?;
+    let mut ordered: Buf<T> = buffer(memory, items.len(), PURPOSE)?;
     ordered.resize(items.len(), T::default());
     {
         let mut next = starts.clone();
@@ -120,13 +114,17 @@ fn finish_bucket<T: Item>(
     let n = items.len();
     let mut columns = Vec::with_capacity(how.columns.len());
     for _ in how.columns {
-        columns.push(buffer(n)?);
+        columns.push(buffer(memory, n, PURPOSE)?);
     }
     let mut out = BucketOut {
-        records: buffer(n * 4 + n.div_ceil(4) + nodes)?,
-        degrees: buffer(nodes)?,
-        record_lens: buffer(nodes)?,
-        multiplicities: if events { Some(buffer(n)?) } else { None },
+        records: buffer(memory, n * 4 + n.div_ceil(4) + nodes, PURPOSE)?,
+        degrees: buffer(memory, nodes, PURPOSE)?,
+        record_lens: buffer(memory, nodes, PURPOSE)?,
+        multiplicities: if events {
+            Some(buffer(memory, n, PURPOSE)?)
+        } else {
+            None
+        },
         columns,
         counts: PairCounts::default(),
         lists: ListCounts::default(),
@@ -179,12 +177,22 @@ fn finish_bucket<T: Item>(
     if !repeated {
         out.multiplicities = None;
     }
-    let kept = out.records.capacity()
-        + out.degrees.capacity() * 4
-        + out.record_lens.capacity() * 8
-        + out.multiplicities.as_ref().map_or(0, |m| m.capacity() * 4)
-        + out.columns.iter().map(|c| c.capacity() * 8).sum::<usize>();
-    let _ = held.try_resize(u64::try_from(kept).unwrap_or(u64::MAX));
+    // Each buffer from the pages holds whole pages.
+    let rounding = held.memory().pages().rounding();
+    let block = |bytes: usize| rounding.block(widen(bytes));
+    let kept = block(out.records.capacity())
+        + block(out.degrees.capacity() * 4)
+        + block(out.record_lens.capacity() * 8)
+        + out
+            .multiplicities
+            .as_ref()
+            .map_or(0, |m| block(m.capacity() * 4))
+        + out
+            .columns
+            .iter()
+            .map(|c| block(c.capacity() * 8))
+            .sum::<u64>();
+    let _ = held.try_resize(kept);
     out._held = held;
     Ok(out)
 }

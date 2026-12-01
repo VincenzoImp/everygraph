@@ -22,7 +22,7 @@ use everygraph_core::{Budget, Memory};
 
 use crate::ledger::Ledger;
 use crate::ops::{Failure, Input, Op};
-use crate::probe::alone;
+use crate::probe::alone_on;
 
 /// The variables that make a test binary the child, and say what it runs.
 const OP: &str = "EVERYGRAPH_MEMTEST_OP";
@@ -246,7 +246,7 @@ pub fn child() -> bool {
     // as a Python call does, inside the process's root, on a claim of its whole ledger,
     // so that its reservations take the claim's path (`Budget::within`); the command
     // line's path, the root alone, is the validation matrix's.
-    let ledger_limit = limit.map_or(u64::MAX, |b: u64| input.ledger_within(b));
+    let ledger_limit = limit.map_or(u64::MAX, |b: u64| input.ledger_within(b, op.threads()));
     let root = Arc::new(Budget::new(ledger_limit).with_pages(everygraph_io::PAGES));
     let claim = if limit.is_some() { ledger_limit } else { 0 };
     let call = Budget::within(&root, ledger_limit, claim).expect("the root holds the claim");
@@ -266,7 +266,7 @@ pub fn child() -> bool {
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
-        let result = alone(|| op.run(&input, &memory, &scratch));
+        let result = alone_on(op.threads(), || op.run(&input, &memory, &scratch));
         done.store(true, Relaxed);
         result
     });
