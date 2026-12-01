@@ -689,10 +689,15 @@ pub enum Regime {
 /// Every regime.
 pub const REGIMES: &[Regime] = &[Regime::InMemory, Regime::Mapped, Regime::Streamed];
 
+/// The flag parameter by which a call gives up the same bits for speed: a call that sets
+/// it to false is not deterministic ([`Call::deterministic`]).
+pub const DETERMINISTIC: &str = "deterministic";
+
 /// What an operation can do, whatever its parameters.
 #[derive(Clone, Copy, Debug)]
 pub struct Sheet {
-    /// The same bits at any thread count, chunking and source (DESIGN D14).
+    /// The same bits at any thread count, chunking and source (DESIGN D14), for every
+    /// call that does not set its flag [`DETERMINISTIC`] to false.
     pub deterministic: bool,
     /// The regimes it runs in.
     pub regimes: &'static [Regime],
@@ -1706,6 +1711,14 @@ impl Call {
     /// The reason.
     pub fn needs(&self, directed: bool) -> Result<Needs, &'static str> {
         (self.entry.needs)(&self.args, directed)
+    }
+
+    /// Whether it gives the same bits at any thread count, chunking and source: its
+    /// entry does, and it does not set [`DETERMINISTIC`] to false.
+    #[must_use]
+    pub fn deterministic(&self) -> bool {
+        self.entry.sheet.deterministic
+            && self.args.value(DETERMINISTIC) != Some(&Value::Bool(false))
     }
 
     /// Its counted work on a graph of `counts`.

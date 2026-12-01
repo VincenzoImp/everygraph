@@ -425,7 +425,7 @@ fn column_hash(c: &Column) -> String {
 
 /// Every call of every deterministic entry of the registry, the iterations of a convergence kernel
 /// fixed (`tol` 0, `max_iter` 30) so that a difference has room to grow, a search from
-/// node 0.
+/// node 0; none that gives up the same bits for speed (`Call::deterministic`).
 #[must_use]
 pub fn calls() -> Vec<Call> {
     let fixed = |call: Call| {
@@ -443,6 +443,7 @@ pub fn calls() -> Vec<Call> {
         .into_iter()
         .filter(|e| e.sheet.deterministic)
         .flat_map(|e| e.variants(0))
+        .filter(Call::deterministic)
         .map(fixed)
         .collect()
 }

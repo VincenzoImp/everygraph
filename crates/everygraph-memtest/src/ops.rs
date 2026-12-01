@@ -519,7 +519,9 @@ impl Kernel {
             Self::Wcc => ("components", None),
             Self::KCore => ("kcore", None),
             Self::Degrees => ("degrees", None),
-            Self::Hops | Self::Sssp | Self::Leiden | Self::LeidenFast => return None,
+            Self::Leiden => ("communities", None),
+            Self::LeidenFast => ("communities", Some(("deterministic", Value::Bool(false)))),
+            Self::Hops | Self::Sssp => return None,
         };
         everygraph_engine::call(name, given).ok()
     }

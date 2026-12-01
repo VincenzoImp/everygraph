@@ -148,6 +148,29 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     let weak = call("components", [("strong", Value::Bool(false))]).unwrap();
     assert_eq!(key(weak), key(call("components", []).unwrap()));
     assert_ne!(key(strong), key(call("components", []).unwrap()));
+    // A call that gives up the same bits for speed is keyed so, in the key's own field.
+    let mode = |deterministic| {
+        let c = call(
+            "communities",
+            [("deterministic", Value::Bool(deterministic))],
+        )
+        .unwrap();
+        assert_eq!(c.deterministic(), deterministic);
+        key(c)
+    };
+    let (repeatable, fast) = (mode(true), mode(false));
+    assert_ne!(repeatable, fast);
+    assert_eq!(
+        repeatable
+            .parameters()
+            .get("deterministic")
+            .map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(
+        fast.parameters().get("deterministic").map(String::as_str),
+        Some("false")
+    );
     // Two seed sets of one length have two keys; one set has one.
     let personal = |seeds: Vec<u32>| {
         let c = call("pagerank", [("personalize", Value::Nodes(seeds))]).unwrap();

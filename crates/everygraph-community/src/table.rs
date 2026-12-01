@@ -19,6 +19,19 @@ const EMPTY: u32 = u32::MAX;
 /// `used` and an entry in `sorted` (16 bytes).
 const SLOT_BYTES: u64 = 16 + 10;
 
+/// The slots of a table with room for `keys` distinct keys: at most 2^32, since their
+/// positions are `u32`.
+fn slots(keys: usize) -> usize {
+    let most = usize::try_from(1_u64 << 32).unwrap_or(1 << (usize::BITS - 1));
+    (keys.max(4) * 2).next_power_of_two().min(most)
+}
+
+/// The most a table reserves once it has made room for `keys` keys at most.
+pub(crate) fn bytes_for(keys: u64) -> u64 {
+    let keys = usize::try_from(keys).unwrap_or(usize::MAX / 4);
+    slots(keys) as u64 * SLOT_BYTES
+}
+
 /// Sums of `u64` weights by `u32` key.
 pub(crate) struct Table {
     /// A key and its sum, side by side: one cache miss per probe.
@@ -50,9 +63,7 @@ impl Table {
             self.slots[s as usize].0 = EMPTY;
         }
         self.used.clear();
-        // At most 2^32 slots: their positions are `u32`.
-        let most = usize::try_from(1_u64 << 32).unwrap_or(1 << (usize::BITS - 1));
-        let slots = (keys.max(4) * 2).next_power_of_two().min(most);
+        let slots = slots(keys);
         if slots > self.slots.len() {
             let more = (slots - self.slots.len()) as u64 * SLOT_BYTES;
             self.reservation.try_grow(more)?;

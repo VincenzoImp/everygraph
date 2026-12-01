@@ -34,7 +34,7 @@ use everygraph_format::container::{
 };
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw};
 pub use everygraph_kernels::operation::{Call, Lanes};
-use everygraph_kernels::operation::{Lists as Source, Rep, Shape};
+use everygraph_kernels::operation::{DETERMINISTIC, Lists as Source, Rep, Shape};
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
@@ -122,10 +122,17 @@ fn described(
     graph: GraphIdentity,
     schema: &Schema,
 ) -> Result<ResultKey, ContainerError> {
+    // The key's own field holds whether the result is deterministic.
     call.parameters()
         .into_iter()
+        .filter(|(name, _)| *name != DETERMINISTIC)
         .try_fold(
-            ResultKey::new(graph, call.name(), call.entry().version, true)?,
+            ResultKey::new(
+                graph,
+                call.name(),
+                call.entry().version,
+                call.deterministic(),
+            )?,
             |key, (name, value)| key.with(name, &value),
         )?
         .describe(
