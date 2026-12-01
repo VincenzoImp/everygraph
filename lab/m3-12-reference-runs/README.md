@@ -257,22 +257,22 @@ passed its validation are shown.
 
 ## Not done
 
-- The official runs of the other graphs (lj, roadnet-ca, web-google, twitter-sym,
-  Friendster). Only orkut has one.
-- A `-march=native` variant (`build.sh native` builds it, no case runs it) and an
-  unbound variant.
+- The official runs of every graph but orkut, of the `-march=native` cases, of the
+  capacity curve and of the order check: the commands are in the header of
+  `bench/specs/references.toml`, for the window of f2-99-close.
+- uk-2005's validation: it needs more than the 16 GiB this pass had (the validator's
+  arrays and a tool's graph at once); the spec gives it 40 GiB.
+- An unbound variant (#265).
 - Vertex orders other than the input order (protocol rule 1: degree, reverse degree).
-- Large road and web graphs (europe-osm or DIMACS USA, uk-2005): not in the registry;
-  roadnet-ca and web-google are small.
 - GBBS SSSP; scipy, DuckDB and the F2 query engines in this spec (they are in the
   `baselines` and `engines` specs); COST's Hilbert order; PageRank and SSSP on
-  Friendster; NetworKit and igraph on twitter-sym and Friendster.
-- The regression gate of #55.
+  Friendster; NetworKit and igraph on the big graphs.
 
 ## Files
 
 - `tables.py`: the tables above, from `results/validation-*.json` and harness rows
-  (`python3 tables.py results results/once.jsonl`; `--times` for official rows);
-  `test_tables.py`: the gate that drops unvalidated rows.
+  (`python3 tables.py results results/once.jsonl`; `--times` for official rows; `--best`
+  for the per-kernel table of `bench/results/README.md`; `--order` for the order check);
+  `test_tables.py`: the rule that drops unvalidated rows, and the per-kernel table.
 - `results/`: the validation files and rows, the one-run pass (`once.jsonl`), the two
   A/B files.
