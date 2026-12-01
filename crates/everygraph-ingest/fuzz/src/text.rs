@@ -95,5 +95,21 @@ fn run(bytes: &[u8], seen: &mut Outcome) {
         seen.work(usize::try_from(summary.lines).unwrap_or(usize::MAX));
     }
     seen.see(&first);
-    assert_eq!(first.ok(), second.ok());
+    assert_eq!(first.as_ref().ok(), second.as_ref().ok());
+    // Plain text block by block, piece by piece, as a build reads it: the same counts.
+    if let Ok(Some(blocks)) = reader.blocks() {
+        let mut buffers = reader.block_buffers();
+        let tallies: Option<Vec<_>> = (0..blocks)
+            .map(|b| {
+                reader
+                    .read_block_into(b, &mut buffers)
+                    .ok()
+                    .map(|p| p.tally())
+            })
+            .collect();
+        let by_blocks = tallies.map(|t| reader.summarize(t));
+        if let (Some(Ok(by_blocks)), Ok(first)) = (by_blocks, &first) {
+            assert_eq!(&by_blocks, first);
+        }
+    }
 }

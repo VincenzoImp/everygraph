@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use everygraph_core::widen;
+
 use super::{
     Batch, Delimiter, IdType, Layout, Problem, ProblemKind, TextOptions, TimeUnit, find, time,
 };
@@ -52,6 +54,24 @@ pub struct Strings {
 }
 
 impl Strings {
+    fn with_capacity(strings: usize, bytes: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(bytes),
+            ends: Vec::with_capacity(strings),
+        }
+    }
+
+    /// Bytes held, with the room reserved.
+    #[cfg(test)]
+    fn heap_bytes(&self) -> usize {
+        self.bytes.capacity() + self.ends.capacity() * size_of::<usize>()
+    }
+
+    /// Whether `bytes` more bytes fit without the buffer growing.
+    fn has_room(&self, bytes: usize) -> bool {
+        self.bytes.capacity() - self.bytes.len() >= bytes
+    }
+
     /// Number of strings.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -304,6 +324,8 @@ enum Expected {
 #[derive(Debug)]
 pub(super) struct Partial {
     pub(super) batch: Batch,
+    /// Rows the batch holds without growing.
+    room: usize,
     pub(super) lines: u64,
     pub(super) invalid: u64,
     /// Line numbers from 0, relative to the part.
@@ -311,6 +333,31 @@ pub(super) struct Partial {
 }
 
 impl Partial {
+    pub(super) fn new(batch: Batch, room: usize) -> Self {
+        Self {
+            batch,
+            room,
+            lines: 0,
+            invalid: 0,
+            problems: Vec::new(),
+        }
+    }
+
+    /// Whether the row of a line of `len` bytes fits the batch without a buffer growing:
+    /// a field of the line is at most as long as the line.
+    fn fits(&self, len: usize) -> bool {
+        let b = &self.batch;
+        let strings = [&b.source, &b.target]
+            .into_iter()
+            .filter_map(|ids| match ids {
+                Ids::String(s) => Some(s),
+                Ids::Integer(_) => None,
+            })
+            .chain(&b.kind)
+            .chain(&b.extra);
+        b.len() < self.room && strings.into_iter().all(|s| s.has_room(len))
+    }
+
     fn reject(
         &mut self,
         line: u64,
@@ -388,45 +435,66 @@ impl Plan {
         }
     }
 
-    fn empty_batch(&self, capacity: usize) -> Batch {
+    /// A batch with room for `rows` rows and, in each column of strings, `bytes` bytes.
+    pub(super) fn empty_batch(&self, rows: usize, bytes: usize) -> Batch {
         let ids = || match self.ids {
-            IdType::String => Ids::String(Strings::default()),
-            _ => Ids::Integer(Vec::with_capacity(capacity)),
+            IdType::String => Ids::String(Strings::with_capacity(rows, bytes)),
+            _ => Ids::Integer(Vec::with_capacity(rows)),
         };
+        let strings = || Strings::with_capacity(rows, bytes);
         Batch {
             source: ids(),
             target: ids(),
-            weight: self.weight.map(|_| Vec::with_capacity(capacity)),
-            time: self.time.map(|_| Vec::with_capacity(capacity)),
-            kind: self.kind.map(|_| Strings::default()),
-            extra: self.extra.iter().map(|_| Strings::default()).collect(),
+            weight: self.weight.map(|_| Vec::with_capacity(rows)),
+            time: self.time.map(|_| Vec::with_capacity(rows)),
+            kind: self.kind.map(|_| strings()),
+            extra: self.extra.iter().map(|_| strings()).collect(),
         }
+    }
+
+    /// The bytes [`empty_batch`](Self::empty_batch) allocates for `rows` and `bytes`.
+    pub(super) fn batch_bytes(&self, rows: usize, bytes: usize) -> u64 {
+        let strings = self.kind.iter().count() + self.extra.len();
+        let (ids, numbers) = match self.ids {
+            IdType::String => (2, 0),
+            _ => (0, 2),
+        };
+        let numbers = numbers + self.weight.iter().count() + self.time.iter().count();
+        let string = rows * size_of::<usize>() + bytes;
+        widen((ids + strings) * string + numbers * rows * 8)
     }
 
     /// Parses `text`, whole lines the last of which may lack its line end, then counts
     /// `overlong` as one more line, too long to have been read whole.
     pub(super) fn parse(&self, text: &[u8], overlong: Option<&[u8]>) -> Partial {
-        // Edge lines of SNAP files average about 14–15 bytes (an estimate); the room is
-        // reserved, and only touched when used.
-        let mut part = Partial {
-            batch: self.empty_batch(text.len() / 8),
-            lines: 0,
-            invalid: 0,
-            problems: Vec::new(),
-        };
+        // A row per line at most, and no column of strings longer than the text: room
+        // for all, so that no buffer grows.
+        let lines = text.iter().filter(|&&b| b == b'\n').count() + 1;
+        let mut part = Partial::new(self.empty_batch(lines, text.len()), lines);
+        let parsed = self.parse_lines(text, &mut part);
+        debug_assert_eq!(parsed, text.len(), "the batch has room for every line");
+        if let Some(text) = overlong {
+            self.overlong(&mut part, text);
+        }
+        part
+    }
+
+    /// Parses the whole lines of `text` into `part`, the last of which may lack its line
+    /// end, until the row of the next line might not fit the batch's room
+    /// ([`Partial::fits`]). Returns the bytes of `text` parsed.
+    pub(super) fn parse_lines(&self, text: &[u8], part: &mut Partial) -> usize {
         let mut fields = Vec::with_capacity(8);
-        let mut rest = text;
-        while !rest.is_empty() {
+        let mut at = 0;
+        while at < text.len() {
+            let rest = &text[at..];
             let (raw, next) = match find(b'\n', rest) {
-                Some(k) => (&rest[..k], &rest[k + 1..]),
-                None => (rest, &rest[rest.len()..]),
+                Some(k) => (&rest[..k], at + k + 1),
+                None => (rest, text.len()),
             };
-            rest = next;
             let line_no = part.lines;
-            part.lines += 1;
             if raw.len() > self.max_line {
                 self.reject(
-                    &mut part,
+                    part,
                     line_no,
                     (
                         ProblemKind::LineTooLong {
@@ -437,35 +505,41 @@ impl Plan {
                     ),
                     &raw[..self.max_line],
                 );
-                continue;
+            } else {
+                let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+                if !is_skippable(line, &self.comments) {
+                    if !part.fits(line.len()) {
+                        return at;
+                    }
+                    let rows = part.batch.len();
+                    if let Err(reject) = self.row(line, &mut fields, &mut part.batch) {
+                        truncate(&mut part.batch, rows);
+                        self.reject(part, line_no, reject, line);
+                    }
+                }
             }
-            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
-            if is_skippable(line, &self.comments) {
-                continue;
-            }
-            let rows = part.batch.len();
-            if let Err(reject) = self.row(line, &mut fields, &mut part.batch) {
-                truncate(&mut part.batch, rows);
-                self.reject(&mut part, line_no, reject, line);
-            }
-        }
-        if let Some(text) = overlong {
-            let line_no = part.lines;
             part.lines += 1;
-            self.reject(
-                &mut part,
-                line_no,
-                (
-                    ProblemKind::LineTooLong {
-                        limit: self.max_line,
-                    },
-                    None,
-                    None,
-                ),
-                &text[..text.len().min(self.max_line)],
-            );
+            at = next;
         }
-        part
+        at
+    }
+
+    /// Counts `text` as one more line of `part`, too long to have been read whole.
+    pub(super) fn overlong(&self, part: &mut Partial, text: &[u8]) {
+        let line_no = part.lines;
+        part.lines += 1;
+        self.reject(
+            part,
+            line_no,
+            (
+                ProblemKind::LineTooLong {
+                    limit: self.max_line,
+                },
+                None,
+                None,
+            ),
+            &text[..text.len().min(self.max_line)],
+        );
     }
 
     fn reject(&self, part: &mut Partial, line: u64, (kind, column, span): Reject, text: &[u8]) {
@@ -532,8 +606,26 @@ impl Plan {
     }
 }
 
+/// Bytes `batch` holds, with the room reserved.
+#[cfg(test)]
+pub(super) fn heap_bytes(batch: &Batch) -> u64 {
+    let ids = |ids: &Ids| match ids {
+        Ids::Integer(v) => v.capacity() * 8,
+        Ids::String(s) => s.heap_bytes(),
+    };
+    let numbers = batch.weight.as_ref().map_or(0, Vec::capacity)
+        + batch.time.as_ref().map_or(0, Vec::capacity);
+    let strings: usize = batch
+        .kind
+        .iter()
+        .chain(&batch.extra)
+        .map(Strings::heap_bytes)
+        .sum();
+    widen(ids(&batch.source) + ids(&batch.target) + numbers * 8 + strings)
+}
+
 /// Cuts every column of `batch` back to `rows` rows.
-fn truncate(batch: &mut Batch, rows: usize) {
+pub(super) fn truncate(batch: &mut Batch, rows: usize) {
     batch.source.truncate(rows);
     batch.target.truncate(rows);
     if let Some(column) = batch.weight.as_mut() {

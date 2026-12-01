@@ -3,12 +3,12 @@
 //! What a build will need, from a sample of its input, by the rules the build itself
 //! applies (`docs/ux-contract.md` § 3, the plan before any work).
 
-use everygraph_core::ByteSource;
+use everygraph_core::{ByteSource, widen};
 
 use super::columns::{FromRow, Tagged};
 use super::layout::Costs;
 use super::lists::fixed_bytes;
-use super::rows::{Flight, block_bytes_per_row};
+use super::rows::{cache_bytes_per_row, in_flight_bytes};
 use super::{BuildOptions, Regime, SLACK_SHIFT, TUNING};
 use crate::text::{TextError, TextReader};
 
@@ -25,36 +25,27 @@ const OUTPUT_BYTES_PER_ENTRY: u64 = 3;
 pub struct Sample {
     /// Rows of the input (an estimate unless the sample was the whole input).
     pub rows: u64,
-    /// Rows of the largest block seen.
-    pub rows_per_block: u64,
-    /// Bytes of text of a block.
-    pub block_bytes: u64,
     /// Blocks of the input.
     pub blocks: u64,
+    /// Bytes the buffers of a block being read hold (`TextReader::block_memory`).
+    pub block_memory: u64,
+    /// Most rows of a piece of a block (`TextReader::piece_rows`).
+    pub piece_rows: u64,
     /// Whether a weight or a time column is read, which makes every item larger.
     pub edge_columns: bool,
 }
 
 impl Sample {
-    /// A sample of `rows` rows in `blocks` blocks of `block_bytes`, the largest of
-    /// which holds `rows_per_block`.
+    /// A sample of `rows` rows in `blocks` blocks of the input `reader` reads.
     #[must_use]
-    pub fn new(rows: u64, rows_per_block: u64, block_bytes: u64, blocks: u64) -> Self {
+    pub fn new<S: ByteSource + Sync>(reader: &TextReader<S>, rows: u64, blocks: u64) -> Self {
+        let layout = reader.layout();
         Self {
             rows,
-            rows_per_block,
-            block_bytes,
             blocks,
-            edge_columns: false,
-        }
-    }
-
-    /// This sample, of an input read with a weight or a time column when `yes`.
-    #[must_use]
-    pub fn with_edge_columns(self, yes: bool) -> Self {
-        Self {
-            edge_columns: yes,
-            ..self
+            block_memory: reader.block_memory(),
+            piece_rows: widen(reader.piece_rows()),
+            edge_columns: layout.weight.is_some() || layout.time.is_some(),
         }
     }
 
@@ -69,18 +60,12 @@ impl Sample {
         let Some(blocks) = reader.blocks()? else {
             return Ok(None);
         };
-        let wide = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
-        let block_bytes = wide(reader.block_bytes());
         if blocks == 0 {
-            return Ok(Some(Self::new(0, 0, block_bytes, 0)));
+            return Ok(Some(Self::new(reader, 0, 0)));
         }
-        let rows = wide(reader.read_block(0)?.0.len());
-        let blocks = wide(blocks);
-        let layout = reader.layout();
-        let sample = Self::new(rows.saturating_mul(blocks), rows, block_bytes, blocks);
-        Ok(Some(sample.with_edge_columns(
-            layout.weight.is_some() || layout.time.is_some(),
-        )))
+        let rows = widen(reader.read_block(0)?.0.len());
+        let blocks = widen(blocks);
+        Ok(Some(Self::new(reader, rows.saturating_mul(blocks), blocks)))
     }
 }
 
@@ -128,16 +113,17 @@ fn estimate_for<T: FromRow>(
     columns: usize,
 ) -> Estimate {
     let (threads, directed) = (options.threads, options.graph.directed);
-    let flight = Flight {
-        threads: threads.get(),
-        blocks: usize::try_from(sample.blocks).unwrap_or(usize::MAX),
-        block_bytes: sample.block_bytes,
-        most_rows: sample.rows_per_block,
-        row_bytes: block_bytes_per_row::<T>(),
-    };
+    // The blocks being read, as the passes after the dictionary hold them: with the rows
+    // each piece maps to.
+    let in_flight = in_flight_bytes(
+        threads.get(),
+        usize::try_from(sample.blocks).unwrap_or(usize::MAX),
+        sample.block_memory,
+        sample.piece_rows.saturating_mul(cache_bytes_per_row::<T>()),
+    );
     // The blocks' digests (`rows::Fingerprints`) live through the whole build.
     let digests = sample.blocks.saturating_mul(8);
-    let held = flight.bytes() + fixed_bytes::<T>(threads.get(), &TUNING, columns) + digests;
+    let held = in_flight + fixed_bytes::<T>(threads.get(), &TUNING, columns) + digests;
     let smallest_budget = held + DICTIONARY_BYTES;
     let items = sample.rows.saturating_mul(if directed { 1 } else { 2 });
     let adjacencies = if directed && options.in_adjacency {

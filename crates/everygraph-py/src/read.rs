@@ -444,7 +444,7 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
             };
             let sample = Sample::of(&plain)
                 .map_err(|e| error::text(input, e))?
-                .unwrap_or(Sample::new(0, 0, 0, 0));
+                .unwrap_or_else(|| Sample::new(&plain, 0, 0));
             build.build(&plain, &sample, target)?
         }
     };
