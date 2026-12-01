@@ -8,10 +8,21 @@ mod fill;
 use std::alloc::Allocator;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::ops::{Index, IndexMut};
+use std::ops::{Index, IndexMut, Range};
 
 use crate::memory::{Memory, MemoryError, MemoryKind};
 use crate::{MAX_ALLOCATION_BYTES, Reservation, par, widen};
+
+/// The segment rule of ADR 0002: the most bytes in one segment of a [`NodeArray`] or a
+/// [`SegVec`](crate::SegVec). On 64-bit targets an array is one segment as large as the
+/// budget allows; the limit is the largest allocation Rust makes, `isize::MAX` bytes. On
+/// 32-bit targets (wasm32) it is [`MAX_ALLOCATION_BYTES`], because wasm32 refuses a
+/// single allocation above 2 GiB.
+pub const MAX_SEGMENT_BYTES: u64 = if cfg!(target_pointer_width = "64") {
+    widen(usize::MAX >> 1)
+} else {
+    MAX_ALLOCATION_BYTES
+};
 
 /// One allocation of a [`NodeArray`], from the accountant's [`Pages`](crate::Pages).
 type Segment<T> = Vec<T, &'static (dyn Allocator + Sync)>;
@@ -42,17 +53,23 @@ pub enum Placement {
 /// **Elements own no memory**: a type that needs drop (a `Vec`, a `String`) would
 /// allocate outside the budget. There is no `Clone`, which would be an untracked copy.
 ///
-/// **The segment rule** (ADR 0002) is chosen here and nowhere else, and
+/// **The segment rule** (ADR 0002) is [`MAX_SEGMENT_BYTES`], and
 /// [`try_from_fn`](Self::try_from_fn) applies it. On 64-bit targets the array is one
 /// segment, as large as it needs, limited only by the budget. On 32-bit targets
-/// (wasm32) its segments hold at most [`MAX_ALLOCATION_BYTES`], because wasm32 refuses
-/// a single allocation above 2 GiB. [`try_from_fn_segmented`](Self::try_from_fn_segmented)
-/// makes smaller segments on any target, for tests. Element `i` lives in segment
-/// `i >> k` at offset `i & (2^k − 1)`; every segment but the last holds `2^k` elements.
+/// (wasm32) its segments hold at most 1 GiB.
+/// [`try_from_fn_segmented`](Self::try_from_fn_segmented) makes smaller segments on any
+/// target, for tests. Element `i` lives in segment `i >> k` at offset `i & (2^k − 1)`;
+/// every segment but the last holds `2^k` elements.
+///
+/// **Pages.** The reservation is what the accountant's [`Pages`](crate::Pages) hold for
+/// the segments: each segment's bytes rounded up to the pages the backend maps for it
+/// ([`Pages::rounding`](crate::Pages::rounding)). An array is reserved whole before
+/// any page is allocated, so where the system commits memory when it is allocated
+/// (Windows), the ledger has counted every committed byte first.
 ///
 /// **Hot loops** take [`as_slice`](Self::as_slice) once and index the slice: for an
-/// array made by `try_from_fn` on a 64-bit target it is always the whole array. Indexing the array (`a[i]`) costs what a slice
-/// index costs within the first segment.
+/// array made by `try_from_fn` on a 64-bit target it is always the whole array.
+/// Indexing the array (`a[i]`) costs what a slice index costs within the first segment.
 ///
 /// **Indices** are `usize`, so node ids wider than the `u32` of today need no change
 /// here. Kernels index with their own checked node type, through the slice.
@@ -82,14 +99,10 @@ impl<T> NodeArray<T> {
             "a NodeArray holds elements that own no memory"
         );
         assert!(
-            size <= MAX_ALLOCATION_BYTES,
+            size <= MAX_SEGMENT_BYTES,
             "an element is larger than a segment"
         );
-        if cfg!(target_pointer_width = "64") {
-            usize::BITS - 1
-        } else {
-            (MAX_ALLOCATION_BYTES / size).ilog2()
-        }
+        (MAX_SEGMENT_BYTES / size).ilog2()
     };
 
     /// Bytes that `len` elements take, computed in `u64` so that a planner can ask
@@ -111,7 +124,7 @@ impl<T> NodeArray<T> {
         self.len == 0
     }
 
-    /// Bytes reserved: the elements' size.
+    /// Bytes reserved: the elements' size, rounded up to the pages that hold them.
     #[must_use]
     pub const fn reserved_bytes(&self) -> u64 {
         self.reservation.bytes()
@@ -237,6 +250,47 @@ impl<T: Send> NodeArray<T> {
     where
         F: Fn(usize) -> T + Send + Sync,
     {
+        Self::make(memory, purpose, len, bits, &|range: Range<usize>| {
+            range.map(&f)
+        })
+    }
+
+    /// An array of `len` elements written in parallel by chunks: the elements of each
+    /// chunk `range` are the items of `chunk(range)`, in order. For values that a decoder
+    /// gives faster in a run than one at a time.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_from_fn`](Self::try_from_fn).
+    ///
+    /// # Panics
+    ///
+    /// If an iterator gives fewer items than its range.
+    pub fn try_from_chunks<I, F>(
+        memory: &Memory,
+        purpose: &'static str,
+        len: usize,
+        chunk: F,
+    ) -> Result<Self, MemoryError>
+    where
+        I: Iterator<Item = T>,
+        F: Fn(Range<usize>) -> I + Send + Sync,
+    {
+        Self::make(memory, purpose, len, Self::SEGMENT_BITS, &chunk)
+    }
+
+    /// The array of `len` elements in segments of `2^bits`, made by chunks.
+    fn make<I, F>(
+        memory: &Memory,
+        purpose: &'static str,
+        len: usize,
+        bits: u32,
+        chunk: &F,
+    ) -> Result<Self, MemoryError>
+    where
+        I: Iterator<Item = T>,
+        F: Fn(Range<usize>) -> I + Sync,
+    {
         assert!(
             bits <= Self::SEGMENT_BITS,
             "segments of 2^{bits} elements of {} bytes are larger than this target allows",
@@ -246,13 +300,21 @@ impl<T: Send> NodeArray<T> {
             purpose,
             bytes: Self::bytes_for(widen(elements)).unwrap_or(u64::MAX),
         };
-        let bytes = Self::bytes_for(widen(len)).ok_or_else(|| failed(len))?;
-        let reservation = memory.reserve(purpose, MemoryKind::Anonymous, bytes)?;
-        let allocator = memory.pages().allocator();
+        let pages = memory.pages();
         let segment_len = 1_usize << bits;
+        let (full, last) = (len / segment_len, len % segment_len);
+        let rounding = pages.rounding();
+        let held = |elements: usize| Self::bytes_for(widen(elements)).map(|b| rounding.block(b));
+        let bytes = held(segment_len)
+            .and_then(|b| b.checked_mul(widen(full)))
+            .zip(held(last))
+            .and_then(|(a, b)| a.checked_add(b))
+            .ok_or_else(|| failed(len))?;
+        let reservation = memory.reserve(purpose, MemoryKind::Anonymous, bytes)?;
+        let allocator = pages.allocator();
         let segment = |start: usize| {
             let size = (len - start).min(segment_len);
-            fill::segment(allocator, start, size, &f).ok_or_else(|| failed(size))
+            fill::segment(allocator, start, size, chunk).ok_or_else(|| failed(size))
         };
         let first = segment(0)?;
         let mut rest = Vec::new();

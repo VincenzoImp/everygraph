@@ -25,7 +25,7 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use super::source::in_range;
-use super::{Error, Plan, Raw, Settings, Source, ix, one_segment_mut};
+use super::{Error, Plan, Raw, Settings, Source, ix, one_segment, one_segment_mut};
 
 /// Entries a task of [`View::gather`] and [`Raw::copy`] reads, about.
 pub(super) const CHUNK_ENTRIES: u64 = 1 << 16;
@@ -34,11 +34,6 @@ const BATCH: usize = 8192;
 /// Lists per reader call of those tasks, as a reader's first size.
 const LISTS: usize = 1024;
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 12).expect("non-zero");
-
-const SEGMENT: Error = Error::Invalid(
-    "view state longer than one segment, which this version does not run; \
-     https://github.com/VincenzoImp/everygraph/issues/169 lifts this limit",
-);
 
 /// Whether bit `i` of `bits` is set.
 #[inline]
@@ -107,7 +102,7 @@ pub struct View<'s, S: Source> {
     /// `None` when every parent node is kept: the view's ids are the parent's.
     nodes: Option<Nodes>,
     /// Bit `e`: the parent's entry `e` may be kept. `None`: every entry may.
-    entries: Option<SegVec<u64>>,
+    entries: Option<NodeArray<u64>>,
     /// `n + 1` entry offsets of the view.
     offsets: NodeArray<u64>,
     n: u32,
@@ -128,8 +123,8 @@ impl<S: Source> fmt::Debug for View<'_, S> {
 }
 
 /// The words of `set`, if any, as one slice.
-fn allowed(set: Option<&SegVec<u64>>) -> Result<Option<&[u64]>, Error> {
-    set.map(|s| s.as_slice().ok_or(SEGMENT)).transpose()
+fn allowed(set: Option<&NodeArray<u64>>) -> Result<Option<&[u64]>, Error> {
+    set.map(one_segment).transpose()
 }
 
 impl<'s, S: Source> View<'s, S> {
@@ -143,22 +138,20 @@ impl<'s, S: Source> View<'s, S> {
     /// [`Error::Argument`] for a bitset with fewer bits than nodes or entries;
     /// [`Error::Memory`] if the view's state does not fit (the arrays that grow with the
     /// nodes are refused before the parent is read);
-    /// [`Error::Invalid`] for a bitset or a node array longer than one segment (#169): on
-    /// 64-bit targets, an entry bitset of more than 2^33 entries, which is a
-    /// [`SegVec`] of 1 GiB segments; on 32-bit targets, any array above 1 GiB. A mask
-    /// also refuses, when it reads it, a list of more than 2^28 entries, which its
-    /// reader's list buffer (a [`SegVec`]) cannot hold in one segment;
-    /// the parent's errors.
+    /// [`Error::Invalid`] for a bitset or an array of the view in more than one
+    /// segment, which happens only on wasm32, above 1 GiB (ADR 0002); a mask also
+    /// refuses there, when it reads it, a list of more than 2^28 entries, which its
+    /// reader's list buffer cannot hold in one segment; the parent's errors.
     pub fn new(
         parent: &'s S,
         memory: &Memory,
         settings: Settings,
-        nodes: Option<SegVec<u64>>,
-        entries: Option<SegVec<u64>>,
+        nodes: Option<NodeArray<u64>>,
+        entries: Option<NodeArray<u64>>,
     ) -> Result<Self, Error> {
         let n = parent.nodes();
         let words = |bits: u64| bits.div_ceil(64);
-        let short = |set: &Option<SegVec<u64>>, bits| {
+        let short = |set: &Option<NodeArray<u64>>, bits| {
             set.as_ref().is_some_and(|s| (s.len() as u64) < words(bits))
         };
         if short(&nodes, n.into()) {
@@ -228,9 +221,12 @@ impl<'s, S: Source> View<'s, S> {
             }
         });
         drop((nodes, touched));
-        let kept_bits = keep.as_slice().ok_or(SEGMENT)?;
-        let count: u64 = kept_bits.iter().map(|w| u64::from(w.count_ones())).sum();
-        let view_n = u32::try_from(count).map_err(|_| SEGMENT)?;
+        let count: u64 = one_segment(&keep)?
+            .iter()
+            .map(|w| u64::from(w.count_ones()))
+            .sum();
+        let view_n =
+            u32::try_from(count).map_err(|_| Error::Invalid("more kept nodes than nodes"))?;
         drop(largest);
         let nodes = if view_n == n {
             drop(keep);
@@ -239,7 +235,7 @@ impl<'s, S: Source> View<'s, S> {
             Some(Nodes::new(memory, keep, view_n)?)
         };
 
-        let degrees = degrees.as_slice().ok_or(SEGMENT)?;
+        let degrees = one_segment(&degrees)?;
         let mut offsets =
             NodeArray::try_from_fn(memory, "view offsets", ix(view_n.into()) + 1, |_| 0)?;
         let at = one_segment_mut(&mut offsets)?;
@@ -314,7 +310,7 @@ impl<'s, S: Source> View<'s, S> {
     #[must_use]
     pub fn mask_bytes(&self) -> u64 {
         self.nodes.as_ref().map_or(0, Nodes::bytes)
-            + self.entries.as_ref().map_or(0, SegVec::reserved_bytes)
+            + self.entries.as_ref().map_or(0, NodeArray::reserved_bytes)
             + self.offsets.reserved_bytes()
     }
 
@@ -356,18 +352,19 @@ impl<'s, S: Source> View<'s, S> {
     ///
     /// # Errors
     ///
-    /// [`Error::Memory`] if the column does not fit; [`Error::Invalid`] beyond one segment;
-    /// the parent's errors.
+    /// [`Error::Memory`] if the column does not fit; [`Error::Invalid`] beyond one segment
+    /// (on wasm32, above 1 GiB); the parent's errors.
     pub fn gather<T>(
         &self,
         memory: &Memory,
         purpose: &'static str,
         value: impl Fn(u64) -> T + Sync,
-    ) -> Result<SegVec<T>, Error>
+    ) -> Result<NodeArray<T>, Error>
     where
-        T: Copy + Default + Send + 'static,
+        T: Copy + Default + Send,
     {
-        let mut out = SegVec::try_with_len(memory, purpose, ix(self.entries()), T::default())?;
+        let mut out =
+            NodeArray::try_from_fn(memory, purpose, ix(self.entries()), |_| T::default())?;
         let at = self.at();
         by_chunks(one_segment_mut(&mut out)?, at, 0..self.n, |nodes, slice| {
             let mut reader = self.parent.reader(memory, BATCH, LISTS)?;
@@ -415,7 +412,7 @@ impl<'s, S: Source> View<'s, S> {
     fn keep(&self, first: u64, list: &[u32], mut f: impl FnMut(u64, u32)) {
         let entries = (first..).zip(list);
         match (
-            self.entries.as_ref().and_then(SegVec::as_slice),
+            self.entries.as_ref().and_then(NodeArray::as_slice),
             self.nodes.as_ref().map(Nodes::ranks),
         ) {
             (None, None) => entries.for_each(|(e, &t)| f(e, t)),
@@ -445,7 +442,7 @@ impl<'s, S: Source> View<'s, S> {
         if buf.len() < list.len() {
             buf.try_resize(list.len(), 0)?;
         }
-        let out = buf.as_mut_slice().ok_or(SEGMENT)?;
+        let out = one_segment_mut(buf)?;
         let mut k = 0;
         self.keep(first, list, |_, t| {
             out[k] = t;
@@ -467,7 +464,7 @@ impl<'s, S: Source> View<'s, S> {
 impl Nodes {
     /// The kept nodes `bits`, `count` of them: their rank directory and parent ids.
     fn new(memory: &Memory, bits: NodeArray<u64>, count: u32) -> Result<Self, Error> {
-        let words = bits.as_slice().ok_or(SEGMENT)?;
+        let words = one_segment(&bits)?;
         let mut before =
             NodeArray::try_from_fn(memory, "view rank directory", words.len(), |_| 0_u32)?;
         let mut parents =
@@ -723,7 +720,7 @@ unsafe impl<S: Source> Source for View<'_, S> {
             })?,
             Some(s) => {
                 asked.try_resize(nodes.len(), 0)?;
-                let parents = asked.as_mut_slice().ok_or(SEGMENT)?;
+                let parents = one_segment_mut(asked)?;
                 for (p, &v) in parents.iter_mut().zip(nodes) {
                     *p = self.parent_id(v);
                 }

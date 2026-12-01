@@ -155,6 +155,13 @@ impl Layout {
             longest,
             threads,
         );
+        // The identity pass reads each part of the index and the whole `.events` section
+        // into one buffer when the sink is not mapped: only wasm32 limits one.
+        if index > identity::MAX_READ || events_section / 2 > identity::MAX_READ {
+            return Err(BuildError::TooLarge(
+                "an index or .events section larger than one buffer of this target",
+            ));
+        }
         for (purpose, needed) in [
             ("the adjacency index", index),
             ("the .events section", events_section),

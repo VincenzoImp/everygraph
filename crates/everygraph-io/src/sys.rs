@@ -4,11 +4,14 @@
 //! crate.
 //!
 //! Why safe code is not enough: std has no memory maps, no way to preallocate a file,
-//! no `posix_fadvise` and no `F_NOCACHE`. Each `unsafe` block below is one call into
-//! the C library (or memmap2's `MmapOptions::map`, which is one `mmap`). None of them
-//! passes a pointer: their arguments are a file descriptor this module borrows from a live
-//! `File`, and integers. Miri cannot run foreign calls, so these blocks are reached by
-//! the crate's tests natively (`tests/conformance.rs`), not under Miri.
+//! no `posix_fadvise`, no `F_NOCACHE`, and no way to read what Windows can commit. Each
+//! `unsafe` block below is one call into the C library or the Windows API (or memmap2's
+//! `MmapOptions::map`, which is one `mmap`). The Unix calls pass no pointer: their
+//! arguments are a file descriptor this module borrows from a live `File`, and integers.
+//! The Windows calls of [`windows_memory`] pass a pointer to a local structure of the
+//! size they are told. Miri cannot run foreign calls, so these blocks are reached by the
+//! crate's tests natively (`tests/conformance.rs`, `tests/commit_limit.rs`), not under
+//! Miri.
 //!
 //! Platforms: Linux and Android bypass the page cache with `O_DIRECT`, macOS and iOS
 //! with `F_NOCACHE` (no `O_DIRECT` there), Windows with `FILE_FLAG_NO_BUFFERING`.
@@ -399,6 +402,84 @@ pub(crate) fn create_temp(dir: &Path) -> io::Result<File> {
             Err(e) => return Err(e),
         }
     }
+}
+
+/// What a Windows machine can give: its physical memory, the commit charge it has
+/// left, and the memory limits of the job object the process runs in. Windows commits
+/// memory when it is allocated, so an allocation beyond the commit charge or a job's
+/// limit fails at once: the budget must stay below both.
+#[cfg(windows)]
+pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
+    use windows_sys::Win32::System::JobObjects::{
+        IsProcessInJob, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject,
+    };
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    fn size<T>() -> u32 {
+        u32::try_from(size_of::<T>()).expect("a small structure")
+    }
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size::<MEMORYSTATUSEX>(),
+        ..MEMORYSTATUSEX::default()
+    };
+    // SAFETY: `status` is a live MEMORYSTATUSEX whose `dwLength` is its size.
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: no argument; the pseudo handle of the calling process needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    let mut in_job = 0;
+    // SAFETY: a live process handle, a null job (any job), and a live `BOOL` to write.
+    if unsafe { IsProcessInJob(process, std::ptr::null_mut(), &mut in_job) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut limit = None;
+    if in_job != 0 {
+        let mut job = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: a null job handle asks for the job of the calling process; `job` is a
+        // live structure of the size passed, and no return length is asked for.
+        let read = unsafe {
+            QueryInformationJobObject(
+                std::ptr::null_mut(),
+                JobObjectExtendedLimitInformation,
+                (&raw mut job).cast(),
+                size::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let flags = job.BasicLimitInformation.LimitFlags;
+        let limits = [
+            (flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY != 0).then_some(job.ProcessMemoryLimit),
+            (flags & JOB_OBJECT_LIMIT_JOB_MEMORY != 0).then_some(job.JobMemoryLimit),
+        ];
+        limit = limits.into_iter().flatten().map(|l| l as u64).min();
+    }
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: size::<PROCESS_MEMORY_COUNTERS>(),
+        ..PROCESS_MEMORY_COUNTERS::default()
+    };
+    // SAFETY: `counters` is a live structure whose `cb` is its size, as passed.
+    if unsafe { K32GetProcessMemoryInfo(process, &mut counters, counters.cb) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // The process's own commit charge: other processes of a job with a job-wide limit are
+    // not counted, so what such a limit leaves is read high (ADR 0002).
+    let committed = counters.PagefileUsage as u64;
+    Ok(everygraph_core::SystemMemory::new(
+        status.ullTotalPhys,
+        status.ullAvailPhys.min(status.ullAvailPageFile),
+        limit,
+        limit.map(|l| l.saturating_sub(committed)),
+    ))
 }
 
 #[cfg(test)]

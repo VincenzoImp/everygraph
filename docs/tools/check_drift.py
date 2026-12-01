@@ -29,12 +29,7 @@ import subprocess
 import sys
 
 # (path, issue number or cited text) -> the open pull request that removes it.
-WAITING = {
-    ("crates/everygraph-engine/src/run.rs", "169"): 551,
-    ("crates/everygraph-kernels/src/edge_map/mod.rs", "169"): 551,
-    ("crates/everygraph-kernels/src/edge_map/view.rs", "169"): 551,
-    ("crates/everygraph-query/src/views.rs", "169"): 551,
-}
+WAITING = {}
 
 CODE_DIRS = ("crates", "tools", "bench")
 CODE_EXT = {".rs", ".py", ".pyi", ".sh", ".toml", ".yml", ".yaml", ".js", ".mjs", ".ts"}

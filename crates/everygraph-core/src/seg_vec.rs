@@ -9,12 +9,13 @@ use std::ops::{Index, IndexMut, Range};
 
 use crate::memory::{Memory, MemoryError, MemoryKind, Reservation};
 use crate::par::{self, Columns};
-use crate::widen;
+use crate::{MAX_SEGMENT_BYTES, widen};
 
-/// The largest single allocation the engine makes, in bytes: 1 GiB.
-///
-/// wasm32 refuses any single allocation above 2 GiB (DESIGN D2; the lab hit it at
-/// 275 M edges), and a 1 GiB ceiling leaves room for the allocator's own rounding.
+/// The largest buffer that code which cuts its work by bytes allocates at once, on
+/// every target: 1 GiB. It is the segment of wasm32 ([`MAX_SEGMENT_BYTES`]): wasm32
+/// refuses any single allocation above 2 GiB (DESIGN D2; the lab hit it at 275 M
+/// edges), and a 1 GiB ceiling leaves room for the allocator's own rounding. Arrays of
+/// per-node and per-entry state follow [`MAX_SEGMENT_BYTES`] instead.
 pub const MAX_ALLOCATION_BYTES: u64 = 1 << 30;
 
 /// Smallest capacity a growing vector allocates, in elements.
@@ -23,9 +24,9 @@ const MIN_GROWTH: usize = 4;
 /// One allocation of a [`SegVec`], from the accountant's [`Pages`](crate::Pages).
 type Segment<T> = Vec<T, &'static (dyn Allocator + Sync)>;
 
-/// A vector of `T` stored as segments of `2^k` elements, each one allocation of at most
-/// [`MAX_ALLOCATION_BYTES`], with every byte of capacity reserved against a [`Memory`]
-/// budget before it is allocated.
+/// A vector of `T` that grows, stored as segments of `2^k` elements, each one allocation
+/// of at most [`MAX_SEGMENT_BYTES`], with every byte of capacity reserved against a
+/// [`Memory`] budget before it is allocated.
 ///
 /// **Accounting.** The reservation always equals the capacity in bytes. Growth reserves
 /// before it allocates — including, when the last segment is reallocated, the moment
@@ -41,9 +42,10 @@ type Segment<T> = Vec<T, &'static (dyn Allocator + Sync)>;
 ///
 /// **Layout.** Element `i` lives in segment `i >> k` at offset `i & (2^k − 1)`. Every
 /// segment but the last holds exactly `2^k` elements. By default `k` is the largest
-/// that keeps a segment within [`MAX_ALLOCATION_BYTES`] (`2^28` elements of a 4-byte
-/// type), so arrays below 1 GiB are a single slice: [`as_slice`](Self::as_slice) gives
-/// it to code that wants one.
+/// that keeps a segment within [`MAX_SEGMENT_BYTES`], the segment rule of ADR 0002: on
+/// 64-bit targets the vector is one segment, which grows by doubling; on wasm32 it has
+/// segments of 1 GiB (`2^28` elements of a 4-byte type). [`as_slice`](Self::as_slice)
+/// gives one slice to code that wants one, whenever the vector is one segment.
 ///
 /// **Hot loops** iterate over slices: [`segments`](Self::segments),
 /// [`range_slices`](Self::range_slices) (the parts of an index range, usually one), and
@@ -53,8 +55,7 @@ type Segment<T> = Vec<T, &'static (dyn Allocator + Sync)>;
 /// the segment's address and two bounds checks. Random access spread over many
 /// segments is much slower than over one (1.71–1.84× in `PageRank` on lj and orkut with
 /// segments of 2^16 elements; ADR 0002,
-/// `bench/results/segvec/20261125T210132Z-14b90a211e8d.jsonl`): arrays of up to 1 GiB are
-/// one segment.
+/// `bench/results/segvec/20261125T210132Z-14b90a211e8d.jsonl`).
 ///
 /// A result must not depend on where segments end: their length depends on
 /// `size_of::<T>()`, and code that reduces per segment would change its answer with it
@@ -69,17 +70,17 @@ pub struct SegVec<T: Copy> {
 }
 
 impl<T: Copy> SegVec<T> {
-    /// `k` of the default layout: the largest segment within [`MAX_ALLOCATION_BYTES`].
+    /// `k` of the default layout: the largest segment within [`MAX_SEGMENT_BYTES`].
     /// Evaluating it rejects, at compile time, a zero-sized `T` and one larger than a
     /// segment.
     const MAX_BITS: u32 = {
         let size = size_of::<T>() as u64;
         assert!(size > 0, "SegVec does not hold zero-sized types");
         assert!(
-            size <= MAX_ALLOCATION_BYTES,
+            size <= MAX_SEGMENT_BYTES,
             "an element is larger than a segment"
         );
-        (MAX_ALLOCATION_BYTES / size).ilog2()
+        (MAX_SEGMENT_BYTES / size).ilog2()
     };
 
     /// An empty vector, allocating nothing, whose memory will be reserved for `purpose`.
@@ -93,11 +94,11 @@ impl<T: Copy> SegVec<T> {
     ///
     /// # Panics
     ///
-    /// If a segment of `2^bits` elements would exceed [`MAX_ALLOCATION_BYTES`].
+    /// If a segment of `2^bits` elements would exceed [`MAX_SEGMENT_BYTES`].
     pub fn with_segment_bits(memory: &Memory, purpose: &'static str, bits: u32) -> Self {
         assert!(
             bits <= Self::MAX_BITS,
-            "segments of 2^{bits} elements of {} bytes exceed MAX_ALLOCATION_BYTES",
+            "segments of 2^{bits} elements of {} bytes exceed MAX_SEGMENT_BYTES",
             size_of::<T>()
         );
         Self {
@@ -487,25 +488,6 @@ impl<T: Copy> SegVec<T> {
 }
 
 impl<T: Copy> SegVec<T> {
-    /// A vector of `len` copies of `value`. The whole size is reserved before the first
-    /// segment is allocated, so a refusal allocates nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`MemoryError::Budget`] if `len` elements do not fit in the budget (`needed` is
-    /// their size in bytes); [`MemoryError::AllocationFailed`] if the allocator
-    /// refused.
-    pub fn try_with_len(
-        memory: &Memory,
-        purpose: &'static str,
-        len: usize,
-        value: T,
-    ) -> Result<Self, MemoryError> {
-        let mut vec = Self::new(memory, purpose);
-        vec.try_resize(len, value)?;
-        Ok(vec)
-    }
-
     /// Makes the length `len`, appending copies of `value` or truncating.
     ///
     /// # Errors

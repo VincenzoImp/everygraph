@@ -280,22 +280,22 @@ Each item names the issue that owns it. The order of work is `docs/ROADMAP.md`.
    The process's peak memory on macOS and Windows has not been measured (ADR 0031).
 8. **Generality.** Nothing was measured on a web graph in crawl order, a road graph as a
    kernel input, a graph without a giant component, a bipartite, temporal or Kronecker
-   graph, a slow drive, a NUMA machine, or above 2^27 nodes in the product. Community
-   quality rests on two social graphs. The matrix datasets are #24.
-9. **Scale.** The product refuses every operation above 2^27 nodes until the per-node
-   array type lands (`f1-03-node-array`; r8 E1 ran 2^29 nodes with it). The path to
-   graphs of 10^11 edges on a workstation of 64–128 GB and 1–2 TB, in this order: the
-   segment lift; an ingest with an external sort whose scratch stays within about 1–2×
-   its output (compressed sorted runs, as webgraph-rs writes them); u32 ids to 4.29 G
-   nodes, u64 ids after that (#114); node state on disk when it exceeds the budget (open
-   between a spill and a 2-D layout; r8 E3 decides)
+   graph, a slow drive or a NUMA machine. Community quality rests on two social graphs.
+   The matrix datasets are #24.
+9. **Scale.** Per-node state is one array as large as the budget allows on 64-bit targets
+   (ADR 0034): WCC and PageRank run in memory at 2^29 nodes in the product (exploratory,
+   the matrix's `scale` subset). The path to graphs of 10^11 edges on a workstation of
+   64–128 GB and 1–2 TB, in this order: an ingest with an external sort whose scratch
+   stays within about 1–2× its output (compressed sorted runs, as webgraph-rs writes
+   them); u32 ids to 4.29 G nodes, u64 ids after that (#114); node state on disk when it
+   exceeds the budget (open between a spill and a 2-D layout; r8 E3 decides)
    (`docs/research/review-2026-12/REPORT.md` § 6.12). The path covers PageRank and WCC
-   first; frontier kernels, Leiden, triangles and the map have no route at 10^10 edges
-   and more yet. Disk binds before RAM: today's ingest writes 25–31 B of scratch per edge
+   first; frontier kernels, Leiden, triangles and the map have no route at 10^10 edges and
+   more yet. Disk binds before RAM: today's ingest writes 25–31 B of scratch per edge
    (about 2.5–3 TB at 10^11 edges, extrapolation), and in-lists double the store. By
    arithmetic, 10^11 edges take about 200 GB at our codec's 16 bits per arc on
-   twitter-2010, and Hyperlink 2012 (3.56 G nodes) needs about 43–57 GB of node state
-   for semi-external PageRank at 12–16 B per node, about 85 GB at 24 B per node with f64
+   twitter-2010, and Hyperlink 2012 (3.56 G nodes) needs about 43–57 GB of node state for
+   semi-external PageRank at 12–16 B per node, about 85 GB at 24 B per node with f64
    state: marginal on 64 GB, so external node state is needed before u64 ids matter.
 10. **Non-technical.** Two granted patents have elements near the tile pyramid
     (`docs/legal/patent-check.md`), and a US trademark application for the name is pending

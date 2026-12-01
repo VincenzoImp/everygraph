@@ -12,6 +12,18 @@ fn budget(limit: u64) -> (Arc<Budget>, Memory) {
     (budget, memory)
 }
 
+/// A vector of `len` copies of `value`.
+fn filled<T: Copy>(
+    memory: &Memory,
+    purpose: &'static str,
+    len: usize,
+    value: T,
+) -> Result<SegVec<T>, MemoryError> {
+    let mut vec = SegVec::new(memory, purpose);
+    vec.try_resize(len, value)?;
+    Ok(vec)
+}
+
 /// The invariants every operation must keep: the reservation is the capacity in
 /// bytes, segments but the last are full-sized, and the elements match `model`.
 fn check<T: Copy + PartialEq + fmt::Debug>(vec: &SegVec<T>, model: &[T]) {
@@ -107,14 +119,14 @@ fn state_beyond_the_budget_is_refused_before_allocating() {
     assert!(needed > memory.available());
 
     if let Ok(len) = usize::try_from(nodes) {
-        let refused = SegVec::try_with_len(&memory, "pagerank ranks", len, 0.0_f32).unwrap_err();
+        let refused = filled(&memory, "pagerank ranks", len, 0.0_f32).unwrap_err();
         assert_eq!(
             refused,
             MemoryError::Budget(InsufficientBudget::new("pagerank ranks", 1 << 40, 1 << 20))
         );
     }
     // Just over the budget: refused too, with the exact shortfall.
-    let refused = SegVec::try_with_len(&memory, "ranks", (1 << 18) + 1, 0_u32).unwrap_err();
+    let refused = filled(&memory, "ranks", (1 << 18) + 1, 0_u32).unwrap_err();
     assert_eq!(
         refused,
         MemoryError::Budget(InsufficientBudget::new("ranks", (1 << 20) + 4, 1 << 20))
@@ -122,7 +134,7 @@ fn state_beyond_the_budget_is_refused_before_allocating() {
     assert_eq!((budget.used(), budget.peak()), (0, 0));
 
     // Exactly the budget fits.
-    let ranks = SegVec::try_with_len(&memory, "ranks", 1 << 18, 0_u32).unwrap();
+    let ranks = filled(&memory, "ranks", 1 << 18, 0_u32).unwrap();
     assert_eq!(budget.used(), 1 << 20);
     drop(ranks);
 }
@@ -207,7 +219,7 @@ fn range_slices_split_at_segment_ends() {
 #[should_panic(expected = "out of bounds")]
 fn range_slices_check_the_end() {
     let memory = Memory::unlimited();
-    let vec = SegVec::try_with_len(&memory, "x", 3, 0_u8).unwrap();
+    let vec = filled(&memory, "x", 3, 0_u8).unwrap();
     let _ = vec.range_slices(0..4).count();
 }
 
@@ -215,7 +227,7 @@ fn range_slices_check_the_end() {
 #[test]
 fn parallel_chunks_cover_the_vector_in_flat_positions() {
     let memory = Memory::unlimited();
-    let mut vec = SegVec::try_with_len(&memory, "x", 37, 0_usize).unwrap();
+    let mut vec = filled(&memory, "x", 37, 0_usize).unwrap();
     let mut flat = vec![0_usize; 37];
     let mark = |start: usize, chunk: &mut [usize]| {
         for (offset, value) in chunk.iter_mut().enumerate() {
@@ -241,19 +253,30 @@ fn a_grain_that_straddles_segments_is_rejected_on_any_length() {
     vec.for_each_chunk_mut(NonZeroUsize::new(3).unwrap(), |_, _| {});
 }
 
+/// The segment rule (ADR 0002): one segment of up to `isize::MAX` bytes on 64-bit
+/// targets, of up to 1 GiB on 32-bit ones.
 #[test]
-fn default_segments_stay_within_the_allocation_limit() {
+fn default_segments_follow_the_segment_rule() {
     let memory = Memory::unlimited();
-    assert_eq!(SegVec::<u8>::new(&memory, "x").segment_len(), 1 << 30);
-    assert_eq!(SegVec::<f32>::new(&memory, "x").segment_len(), 1 << 28);
-    assert_eq!(SegVec::<[u8; 3]>::new(&memory, "x").segment_len(), 1 << 28);
+    let bits = if cfg!(target_pointer_width = "64") {
+        [62, 60, 61]
+    } else {
+        [30, 28, 28]
+    };
+    assert_eq!(SegVec::<u8>::new(&memory, "x").segment_len(), 1 << bits[0]);
+    assert_eq!(SegVec::<f32>::new(&memory, "x").segment_len(), 1 << bits[1]);
+    assert_eq!(
+        SegVec::<[u8; 3]>::new(&memory, "x").segment_len(),
+        1 << bits[2]
+    );
     assert_eq!(SegVec::<u64>::bytes_for(u64::MAX), None);
 }
 
 #[test]
-#[should_panic(expected = "exceed MAX_ALLOCATION_BYTES")]
+#[should_panic(expected = "exceed MAX_SEGMENT_BYTES")]
 fn segments_above_the_limit_are_rejected() {
-    let _ = SegVec::<u32>::with_segment_bits(&Memory::unlimited(), "x", 29);
+    let bits = (MAX_SEGMENT_BYTES / 4).ilog2() + 1;
+    let _ = SegVec::<u32>::with_segment_bits(&Memory::unlimited(), "x", bits);
 }
 
 #[test]

@@ -23,7 +23,7 @@
 use std::fmt;
 
 use everygraph_core::par::{self, ThreadsError};
-use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, SegVec};
+use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray};
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::columns::{
     Bits, Column as Stored, ColumnSpec as StoredSpec, ColumnType as StoredType, Fixed, Values,
@@ -32,7 +32,7 @@ use everygraph_format::container::{
     Container, ContainerError, FACTS, GraphIdentity, Provenance, ResultColumns, ResultKey, Section,
     Writer,
 };
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, one_segment_mut};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw};
 pub use everygraph_kernels::operation::{Call, Lanes};
 use everygraph_kernels::operation::{DETERMINISTIC, Lists as Source, Rep, Shape};
 pub use everygraph_kernels::result::{
@@ -90,10 +90,6 @@ impl From<MemoryError> for RunError {
     }
 }
 
-const ONE_SEGMENT: &str = "it needs per-node state of more than one segment (more than \
-     134,217,728 nodes), which this version does not run; \
-     https://github.com/VincenzoImp/everygraph/issues/169 lifts this limit";
-
 const NEEDS_IN_LISTS: &str =
     "on a directed graph it needs the in-adjacency, which these lists do not include";
 
@@ -102,15 +98,11 @@ const NEEDS_PROJECTION: &str =
 
 const NEEDS_PROPERTY: &str = "it reads an edge property, which these lists do not include";
 
-/// Why `call` cannot run on a graph of `nodes` nodes that is `directed` or not, whatever
-/// the lists it is given; `None` if it can.
+/// Why `call` cannot run on a graph that is `directed` or not, whatever the lists it is
+/// given; `None` if it can.
 #[must_use]
-pub fn unsupported(call: &Call, directed: bool, nodes: u32) -> Option<&'static str> {
-    if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
-        Some(ONE_SEGMENT)
-    } else {
-        call.needs(directed).err()
-    }
+pub fn unsupported(call: &Call, directed: bool) -> Option<&'static str> {
+    call.needs(directed).err()
 }
 
 /// The key the result of `call` on the graph `graph`, `directed` or not, is kept under:
@@ -485,26 +477,28 @@ fn adjacency<'a>(
 }
 
 /// The weight of each entry, its number of edges from `events`, when the call `counts`
-/// them and some pair repeats.
+/// them and some pair repeats: written in parallel, each task decoding its own entries.
 fn edge_weights(
     counts: bool,
     events: Option<&AdjacencyEvents<'_>>,
     memory: &Memory,
-) -> Result<Option<SegVec<f64>>, Error> {
+) -> Result<Option<NodeArray<f64>>, Error> {
     let Some(events) = events.filter(|_| counts) else {
         return Ok(None);
     };
     let entries = usize::try_from(events.entries())
         .map_err(|_| Error::Invalid("more entries than the address space"))?;
-    let mut w = SegVec::try_with_len(memory, "pair weights", entries, 0.0)?;
-    let counts = events.multiplicities().map_err(Error::Format)?;
+    events.check().map_err(Error::Format)?;
     #[expect(
         clippy::cast_precision_loss,
         reason = "a count of events, exact below 2^53"
     )]
-    for (slot, m) in one_segment_mut(&mut w)?.iter_mut().zip(counts) {
-        *slot = m as f64;
-    }
+    let w = NodeArray::try_from_chunks(memory, "pair weights", entries, |range| {
+        events
+            .multiplicities_from(range.start as u64)
+            .expect("checked above")
+            .map(|m| m as f64)
+    })?;
     Ok(Some(w))
 }
 
@@ -523,7 +517,7 @@ pub fn run<S: Source>(
     lanes: &Lanes<'_, '_, '_, S>,
     memory: &Memory,
 ) -> Result<Output, RunError> {
-    if let Some(why) = unsupported(call, lanes.directed, lanes.out.nodes()) {
+    if let Some(why) = unsupported(call, lanes.directed) {
         return Err(RunError::Unsupported(why));
     }
     let needs = call.needs(lanes.directed).map_err(RunError::Unsupported)?;
@@ -548,8 +542,7 @@ pub fn run<S: Source>(
 ///
 /// [`RunError::Stored`] for a result that is damaged, or whose columns are not of the
 /// types its key's schema gives (a result the key names is the operation's);
-/// [`RunError::Kernel`] with [`Error::Memory`] when its values do not fit the budget;
-/// [`RunError::Unsupported`] for a graph whose node state is longer than one segment.
+/// [`RunError::Kernel`] with [`Error::Memory`] when its values do not fit the budget.
 pub fn stored<S: ByteSource>(
     file: &Container<S>,
     call: &Call,
@@ -709,9 +702,6 @@ fn find<'f, S: ByteSource>(
 ) -> Result<Option<ResultColumns<'f, S>>, RunError> {
     if !kept_schema(call, directed).stored {
         return Ok(None);
-    }
-    if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
-        return Err(RunError::Unsupported(ONE_SEGMENT));
     }
     // A file that records no graph identity keeps no result (`eg-container.md` § 6).
     let graph = match file.graph_identity() {

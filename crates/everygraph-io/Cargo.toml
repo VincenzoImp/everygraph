@@ -35,6 +35,17 @@ tables = ["dep:arrow-array", "dep:arrow-ipc", "dep:arrow-schema", "dep:parquet"]
 # Used in `src/sys.rs` only.
 libc = "0.2"
 
+# What Windows can commit: the commit charge, a job object's limits and the process's
+# own commit (`src/sys.rs` only).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
 # The type of a file system (`statfs`), safely: is scratch held in memory, and what
 # device holds it? The affinity mask of the process, for its physical cores.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -46,6 +57,10 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs", "
 everygraph-format = { path = "../everygraph-format" }
 # Its fixed random generator, for deterministic section contents (tests/support).
 everygraph-oracle = { path = "../everygraph-oracle" }
+
+# A job object with a memory limit, made by `tests/commit_limit.rs`.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security"] }
 
 [lints]
 workspace = true

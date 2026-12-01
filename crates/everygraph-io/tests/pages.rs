@@ -10,7 +10,7 @@
 use std::alloc::Layout;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryKind, SegVec};
+use everygraph_core::{Budget, Memory, MemoryKind, NodeArray};
 use everygraph_io::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
 
 const MIB: usize = 1 << 20;
@@ -82,8 +82,8 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
         .unwrap();
     assert!(root.used() + PAGES.kept() <= limit);
     drop(held);
-    // The containers draw on the kept blocks: a vector as large as a kept block takes it.
-    let ranks = SegVec::try_with_len(&memory, "ranks", LARGE_BLOCK / 4, 0_u32).unwrap();
+    // The containers draw on the kept blocks: an array as large as a kept block takes it.
+    let ranks = NodeArray::try_from_fn(&memory, "ranks", LARGE_BLOCK / 4, |_| 0_u32).unwrap();
     assert!(ranks.as_slice().unwrap().iter().all(|&r| r == 0));
     drop(ranks);
     PAGES.give_back(u64::MAX);

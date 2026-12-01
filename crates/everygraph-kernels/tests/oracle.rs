@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{Memory, NodeArray, SegVec, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
@@ -484,9 +484,9 @@ fn pad(lists: &Lists, which: Which, p: &Projection, pairs: bool) -> Padded {
 }
 
 /// A bitset of the `true`s of `flags`.
-fn bits(flags: impl ExactSizeIterator<Item = bool>) -> SegVec<u64> {
+fn bits(flags: impl ExactSizeIterator<Item = bool>) -> NodeArray<u64> {
     let words = flags.len().div_ceil(64);
-    let mut b = SegVec::try_with_len(&Memory::unlimited(), "test", words, 0).unwrap();
+    let mut b = NodeArray::try_from_fn(&Memory::unlimited(), "test", words, |_| 0).unwrap();
     let words = b.as_mut_slice().unwrap();
     for (i, _) in flags.enumerate().filter(|(_, f)| *f) {
         words[i / 64] |= 1 << (i % 64);

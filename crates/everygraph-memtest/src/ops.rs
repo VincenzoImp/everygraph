@@ -557,6 +557,7 @@ impl Kernel {
             hardware_threads: THREADS,
             memory: None,
             storage: None,
+            pages: everygraph_io::PAGES.rounding(),
         };
         let request = planner::Request {
             memory: Some((budget, planner::Origin::Argument)),
