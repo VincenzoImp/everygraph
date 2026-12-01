@@ -9,8 +9,8 @@
 //!
 //! - The registry (ADR 0032): [`operations`] collects the entries each crate of
 //!   algorithms declares beside its kernels (`everygraph_kernels::operation::Entry`), and
-//!   [`call`] makes a call of one by name. The engine has no code per operation: it
-//!   dispatches, plans and keeps results through the entries.
+//!   [`call`] makes a call of one by name, checked against its parameters. The engine has
+//!   no code per operation: it dispatches, plans and keeps results through the entries.
 //! - [`run`]: a call's run on the lists of a graph file, and its result kept in the file.
 //! - [`represent`]: the representations a call needs that a file may not hold (the
 //!   in-lists, the undirected projection, the raw copy), each declared once with its
@@ -36,7 +36,7 @@
 
 use std::fmt;
 
-use everygraph_kernels::operation::{ArgError, Call, ColumnSpec, Entry, Shape, Value};
+use everygraph_kernels::operation::{ArgError, Call, ColumnSpec, Entry, Range, Shape, Type, Value};
 
 pub mod planner;
 pub mod represent;
@@ -50,17 +50,36 @@ pub fn operations() -> Vec<&'static Entry> {
     all
 }
 
-/// The operation named `name`.
+/// The operation named `name` that made a result whose key holds `parameters`: the
+/// entry whose flag is `true` among them, else the entry of that name without a flag.
 #[must_use]
-pub fn operation(name: &str) -> Option<&'static Entry> {
-    operations().into_iter().find(|e| e.name == name)
+pub fn operation<'p>(
+    name: &str,
+    parameters: impl IntoIterator<Item = (&'p str, &'p str)>,
+) -> Option<&'static Entry> {
+    let named: Vec<&'static Entry> = operations()
+        .into_iter()
+        .filter(|e| e.name == name)
+        .collect();
+    let set: Vec<&str> = parameters
+        .into_iter()
+        .filter(|(_, v)| *v == "true")
+        .map(|(k, _)| k)
+        .collect();
+    named
+        .iter()
+        .find(|e| e.flag.is_some_and(|f| set.contains(&f)))
+        .or_else(|| named.iter().find(|e| e.flag.is_none()))
+        .copied()
 }
 
 /// Why a call could not be made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CallError {
     /// No operation has this name.
     Operation(String),
+    /// Two flags that each select an entry are set.
+    Flags(&'static str, &'static str),
     /// Its parameters were not taken.
     Args(ArgError),
 }
@@ -69,6 +88,7 @@ impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Operation(name) => write!(f, "no operation {name}"),
+            Self::Flags(a, b) => write!(f, "{a} and {b} select two operations: set one"),
             Self::Args(e) => e.fmt(f),
         }
     }
@@ -77,64 +97,104 @@ impl fmt::Display for CallError {
 impl std::error::Error for CallError {}
 
 /// A call of the operation `name` with the parameters `given` by name, the others at
-/// their defaults.
+/// their defaults. A flag that selects an entry of this name (`Entry::flag`) reaches that
+/// entry when it is set, and the entry without a flag when it is not.
 ///
 /// # Errors
 ///
-/// [`CallError`] for a name no operation has, or parameters its entry does not take.
+/// [`CallError`] for a name no operation has, two flags set, or parameters its entry
+/// does not take.
 pub fn call<'n>(
     name: &str,
     given: impl IntoIterator<Item = (&'n str, Value)>,
 ) -> Result<Call, CallError> {
-    let entry = operation(name).ok_or_else(|| CallError::Operation(name.to_owned()))?;
+    let named: Vec<&'static Entry> = operations()
+        .into_iter()
+        .filter(|e| e.name == name)
+        .collect();
+    let mut given: Vec<(&str, Value)> = given.into_iter().collect();
+    let mut chosen: Option<&'static Entry> = None;
+    for e in &named {
+        let Some(flag) = e.flag else { continue };
+        if let Some(i) = given.iter().position(|(n, _)| *n == flag) {
+            match given.remove(i).1 {
+                Value::Bool(true) => match chosen.and_then(|c| c.flag) {
+                    Some(other) => return Err(CallError::Flags(other, flag)),
+                    None => chosen = Some(e),
+                },
+                Value::Bool(false) => {}
+                _ => return Err(CallError::Args(ArgError::Type(flag))),
+            }
+        }
+    }
+    let entry = chosen
+        .or_else(|| named.iter().find(|e| e.flag.is_none()).copied())
+        .ok_or_else(|| CallError::Operation(name.to_owned()))?;
     entry.call(given).map_err(CallError::Args)
 }
 
 /// One operation as the interfaces list it: its entry (name, version, doc line,
-/// parameters with their defaults and doc lines, capability sheet) and its result
-/// columns on an undirected graph and on a directed one with in-lists, for a call at its
-/// defaults.
+/// parameters with their defaults and doc lines, capability sheet), the flags that select
+/// the other entries of its name, and its result columns on an undirected graph and on a
+/// directed one with in-lists, for a call at its defaults.
 #[derive(Clone, Debug)]
 pub struct Listed {
-    /// The entry.
+    /// The entry a call without a flag reaches.
     pub entry: &'static Entry,
+    /// Each flag of its name, a flag parameter (`components(strong=True)`), with the
+    /// entry it selects, whose doc line is the flag's.
+    pub flags: Vec<(&'static str, &'static Entry)>,
     /// The columns of its result on an undirected graph.
-    pub undirected: Vec<ColumnSpec>,
+    pub undirected: &'static [ColumnSpec],
     /// The columns of its result on a directed graph whose file holds its in-lists.
-    pub directed: Vec<ColumnSpec>,
+    pub directed: &'static [ColumnSpec],
 }
 
-/// Every operation, as the command line and Python derive their forms from it.
+/// Every operation, by category, as the command line and Python derive their forms from
+/// it.
 #[must_use]
 pub fn listing() -> Vec<Listed> {
     list(operations())
 }
 
-/// `entries`, as [`listing`] lists them.
+/// `entries`, as [`listing`] lists them: one item per name.
+///
+/// # Panics
+///
+/// When an entry does not take a value of each type and range for a parameter without a
+/// default: a defect of the entry, which its tests find.
 #[must_use]
-pub fn list(entries: Vec<&'static Entry>) -> Vec<Listed> {
+pub fn list(mut entries: Vec<&'static Entry>) -> Vec<Listed> {
+    entries.sort_by_key(|e| e.category);
     entries
-        .into_iter()
-        .map(|entry| {
+        .iter()
+        .filter(|e| e.flag.is_none())
+        .map(|&entry| {
             // A parameter without a default takes any value of its type: the columns do
             // not depend on it.
             let given = entry
                 .params
                 .iter()
                 .filter(|p| p.default.is_none())
-                .map(|p| (p.name, placeholder(p.ty)));
-            let columns = |directed| match entry.call(given.clone()) {
-                Ok(call) => {
-                    call.result(Shape {
-                        directed,
-                        in_lists: directed,
-                    })
-                    .columns
-                }
-                Err(_) => Vec::new(),
+                .map(|p| (p.name, placeholder(p.ty, p.range)));
+            let call = entry
+                .call(given)
+                .unwrap_or_else(|e| panic!("{}: {e}", entry.name));
+            let columns = |directed| {
+                call.result(Shape {
+                    directed,
+                    in_lists: directed,
+                })
+                .columns
             };
+            let flags = entries
+                .iter()
+                .filter(|e| e.name == entry.name)
+                .filter_map(|e| Some((e.flag?, *e)))
+                .collect();
             Listed {
                 entry,
+                flags,
                 undirected: columns(false),
                 directed: columns(true),
             }
@@ -142,15 +202,23 @@ pub fn list(entries: Vec<&'static Entry>) -> Vec<Listed> {
         .collect()
 }
 
-/// A value of type `ty`.
-fn placeholder(ty: everygraph_kernels::operation::Type) -> Value {
-    use everygraph_kernels::operation::Type;
+/// A value of type `ty` in `range`.
+fn placeholder(ty: Type, range: Option<Range>) -> Value {
+    let least = match range {
+        Some(Range::Whole(a, _)) => a,
+        _ => 0,
+    };
     match ty {
         Type::Bool => Value::Bool(false),
-        Type::Count => Value::Count(0),
-        Type::Real => Value::Real(0.0),
+        Type::Count => Value::Count(u32::try_from(least.max(0)).unwrap_or(u32::MAX)),
+        Type::Int => Value::Int(least),
+        Type::Real => Value::Real(match range {
+            Some(Range::Real(a, _)) if a.is_finite() => a,
+            _ => 0.0,
+        }),
         Type::Node => Value::Node(0),
         Type::Nodes => Value::Nodes(Vec::new()),
         Type::Choice(choices) => Value::Choice(choices.first().copied().unwrap_or("")),
+        Type::Property => Value::Text(String::new()),
     }
 }

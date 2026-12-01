@@ -14,6 +14,8 @@ publish.workspace = true
 # A library does not decide whether threads exist (CONTRIBUTING.md, "Crates").
 everygraph-core = { path = "../everygraph-core", default-features = false }
 everygraph-format = { path = "../everygraph-format" }
+# The digest of a set of nodes in the key of a stored result.
+blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 
 [features]
 # Global work counters of the frontier driver and the decoder, for experiment #266

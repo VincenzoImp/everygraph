@@ -1,97 +1,59 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The `communities` operation (ADR 0032): Leiden, deterministic, with direction ignored.
-//! It is `experimental` and has no counted work yet: `f3-01-leiden-registry` gives it its
-//! holders, the rest of its parameters and its community tables.
+//! It is `experimental`, and its state beyond the membership is not counted yet:
+//! `f3-01-leiden-registry` gives it its holders, the rest of its parameters and its
+//! community tables.
 
 use std::num::NonZeroU32;
 
 use everygraph_core::Memory;
 use everygraph_kernels::edge_map::{Error, Source};
 use everygraph_kernels::operation::{
-    Access, Args, Bound, Class, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Key,
-    Lanes, Needs, Output, Param, REGIMES, Schema, Shape, Sheet, Stability, Type, Value, Work,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs,
+    Output, Param, Pass, Range, Rep, Returns, Schema, Times, Use, Work, kind,
 };
 
 use crate::leiden::{Iterations, Options, leiden};
 
 static PARAMS: [Param; 2] = [
-    Param {
-        name: "resolution",
-        ty: Type::Real,
-        default: Some(Value::Real(1.0)),
-        doc: "larger gives more, smaller communities",
-        key: Key::Always,
-        lighter: None,
-    },
-    Param {
-        name: "iterations",
-        ty: Type::Count,
-        default: Some(Value::Count(1)),
-        doc: "iterations of Leiden",
-        key: Key::Always,
-        lighter: None,
-    },
+    Param::real("resolution", 1.0, "larger gives more, smaller communities")
+        .range(Range::Real(0.0, f64::INFINITY)),
+    Param::count("iterations", 1, "iterations of Leiden").range(Range::at_least(1)),
 ];
 
-/// Communities, by Leiden.
-pub(crate) static ENTRY: Entry = Entry {
-    name: "communities",
-    version: 1,
-    doc: "the community of each node, by Leiden",
-    params: &PARAMS,
-    sheet: Sheet {
-        class: Class::OrderSensitive,
-        exact: true,
-        deterministic: true,
-        order_free: false,
-        regimes: REGIMES,
-        stability: Stability::Experimental,
-        exempt: true,
-    },
-    result,
-    needs,
+const RESOLUTION: Arg<kind::Real> = Arg::new(&PARAMS, "resolution");
+const ITERATIONS: Arg<kind::Count> = Arg::new(&PARAMS, "iterations");
+
+/// Communities, by Leiden. Direction is ignored: a directed graph's communities are
+/// those of its projection.
+pub(crate) static ENTRY: Entry = Entry::new(
+    "communities",
+    Category::Community,
+    "the community of each node, by Leiden",
+    // The communities of a graph file are kept as its hierarchy
+    // (`docs/spec/eg-communities.md`), not as a column.
+    Returns::Fixed(Schema::unstored(&[ColumnSpec::u32("community")])),
     work,
-    kernel: &Communities,
-};
+    &Communities,
+)
+.params(&PARAMS)
+.needs(|_, _| Ok(Needs::OUT.with(Rep::Projection, Use::Needs)));
 
-fn result(_: &Args, _: Shape) -> Schema {
-    Schema {
-        columns: vec![ColumnSpec {
-            name: "community",
-            ty: ColumnType::U32,
-        }],
-        // The communities of a graph file are kept as its hierarchy
-        // (`docs/spec/eg-communities.md`), not as a column.
-        stored: false,
-    }
-}
-
-/// Direction is ignored: a directed graph's communities are those of its projection.
-fn needs(_: &Args, _: bool) -> Result<Needs, &'static str> {
-    Ok(Needs {
-        projection: true,
-        ..Needs::OUT
-    })
-}
-
-/// The membership column. The rest of its state is not counted yet: the entry is exempt
-/// from the memory check, so its plan has no bound.
-fn work(_: &Args, c: &Counts) -> Work {
+/// The membership column, and the rest of its state, not counted yet: its run is not
+/// checked against a bound.
+fn work(_: &Args, _: &Counts) -> Work {
     Work {
-        holders: vec![Holder {
-            name: "membership",
-            per_node: 4,
-            per_entry: 0,
-            fixed: 0,
-            bound: Bound::Exact,
-            purposes: &["membership"],
-        }],
-        access: Access::Scan,
+        step: "find communities",
+        holders: vec![
+            Holder::exact("membership", Bytes::nodes(4), &["membership"]),
+            Holder::unknown("levels", &[]),
+        ],
         readers: 1,
-        output: 4 * u64::from(c.nodes),
-        passes: None,
-        step: ("find communities", "levels until none merges".to_owned()),
+        passes: vec![Pass::scan(
+            "levels",
+            Times::Open("levels until none merges"),
+        )],
     }
 }
 
@@ -104,10 +66,10 @@ impl Kernel for Communities {
         lanes: &Lanes<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
-        let iterations =
-            NonZeroU32::new(args.count("iterations")).ok_or(Error::Argument("iterations: 0"))?;
+        // The range of `iterations` starts at 1.
+        let iterations = NonZeroU32::new(args.get(ITERATIONS)).unwrap_or(NonZeroU32::MIN);
         let options = Options {
-            resolution: args.real("resolution"),
+            resolution: args.get(RESOLUTION),
             iterations: Iterations::Fixed(iterations),
             ..Options::default()
         };

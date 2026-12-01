@@ -312,7 +312,9 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert lines[0] == "Plan for pagerank() on the graph — damping 0.85, max_iter 100, precision full, tol 0.000001"
     assert lines[1].startswith("  fits     peak ") and lines[1].endswith(" of 1.0 GB budget")
     assert lines[2] == "" and lines[3].startswith("  1  keep per-node state") and "memory" in lines[3]
-    assert lines[4].startswith("  2  compute ranks") and lines[4].endswith("100 iterations at most")
+    # Work in passes over the edges (ux-contract P-8): the iterations bound them.
+    assert lines[4].startswith("  2  compute ranks") and lines[4].endswith("passes")
+    assert " at most 10" in lines[4]
     assert lines[5] == ""
     assert lines[6].startswith(f"  why      {g.num_nodes:,} nodes × ") and lines[6].endswith(" of state")
     assert lines[-1].startswith("  threads  ")

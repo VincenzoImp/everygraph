@@ -26,6 +26,7 @@ use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
+use everygraph_kernels::operation::Rep;
 
 use crate::error::{self, Failure};
 use crate::graph::{self, Shared};
@@ -92,7 +93,9 @@ impl<'a> Parts<'a> {
     /// The parts of `g` that `op` reads.
     pub(crate) fn of(g: &'a Shared, op: &Call) -> Result<Self, Failure> {
         let file = g.file();
-        let counted = op.needs(file.directed()).is_ok_and(|n| n.weights);
+        let counted = op
+            .needs(file.directed())
+            .is_ok_and(|n| n.reads(Rep::Events));
         let open = |events: Result<Option<Opened<'a>>, OpenError>| {
             events.map_err(|e| match e {
                 OpenError::Budget(refused) => error::budget(&refused, g.budget_bytes()),

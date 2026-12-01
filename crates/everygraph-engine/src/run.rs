@@ -31,10 +31,10 @@ use everygraph_format::container::{
 };
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, one_segment_mut};
 pub use everygraph_kernels::operation::{Call, Column, Lanes, Output};
-use everygraph_kernels::operation::{Lists as Source, Shape};
+use everygraph_kernels::operation::{Lists as Source, Rep, Shape};
 
 use crate::planner::{self, Request, Supply, Tier};
-use crate::represent::{self, Encoded, Rep};
+use crate::represent::{self, Encoded};
 
 /// Why an operation did not run.
 #[derive(Debug)]
@@ -92,6 +92,8 @@ const NEEDS_IN_LISTS: &str =
 
 const NEEDS_PROJECTION: &str =
     "on a directed graph it reads the undirected projection, which `execute` merges";
+
+const NEEDS_PROPERTY: &str = "it reads an edge property, which these lists do not include";
 
 /// Why `call` cannot run on a graph of `nodes` nodes that is `directed` or not, whatever
 /// the lists it is given; `None` if it can.
@@ -289,7 +291,7 @@ fn compute<S: ByteSource + Sync>(
     begin: &(dyn Fn(&planner::Phase) + Sync),
 ) -> Result<Output, RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
-    let counted = plan.needs().weights;
+    let counted = plan.needs().reads(Rep::Events);
     let file_inn = lists.inn.filter(|_| plan.in_lists() == Some(Supply::File));
     let advise = |hint| {
         lists.data.advise(0..lists.data.len(), hint);
@@ -403,9 +405,9 @@ fn compute<S: ByteSource + Sync>(
                 };
                 run(call, &lanes, memory)
             })??;
-            if let Some(name) = plan.needs().projection_degrees {
+            if plan.needs().reads(Rep::Degrees) {
                 let degrees = represent::projection_degrees(&out_lists, inn, memory)?;
-                output.columns.push((name, Column::labels(degrees)));
+                output.columns.push((Rep::DEGREE, Column::labels(degrees)));
             }
             output
         }
@@ -465,12 +467,13 @@ fn edge_weights(
 /// Runs `call` on `lanes` within `memory`, through its entry's kernel. On a directed
 /// graph, a call that reads the projection gets it from the caller (as [`execute`]
 /// merges it), as the lists of an undirected graph; a column of the projection's degrees
-/// is the caller's too.
+/// is the caller's too. A call that reads an edge property gets its values as the
+/// lanes' weights.
 ///
 /// # Errors
 ///
-/// [`RunError::Unsupported`] as [`unsupported`] says, or when the lanes lack the in-lists
-/// or the projection the call needs; the kernel's errors.
+/// [`RunError::Unsupported`] as [`unsupported`] says, or when the lanes lack the in-lists,
+/// the projection or the edge property the call needs; the kernel's errors.
 pub fn run<S: Source>(
     call: &Call,
     lanes: &Lanes<'_, '_, '_, S>,
@@ -483,8 +486,11 @@ pub fn run<S: Source>(
     if lanes.directed && needs.requires_in() && lanes.inn.is_none() {
         return Err(RunError::Unsupported(NEEDS_IN_LISTS));
     }
-    if lanes.directed && needs.projection {
+    if lanes.directed && needs.reads(Rep::Projection) {
         return Err(RunError::Unsupported(NEEDS_PROJECTION));
+    }
+    if needs.reads(Rep::Property) && lanes.weights[0].is_none() {
+        return Err(RunError::Unsupported(NEEDS_PROPERTY));
     }
     Ok(call.run(lanes, memory)?)
 }

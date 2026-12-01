@@ -7,7 +7,8 @@
 //!
 //! **Memory** is an upper bound of what the run reserves against its budget, and of what
 //! the open graph file holds beside it ([`Graph::held`](super::Graph::held)), when every
-//! holder of the entry has a bound (`Bound::Exact` or `Bound::Upper`). A frontier is
+//! holder of the entry has a bound (`Bound::Exact`, `Bound::Upper`, or the least of
+//! `Bound::Spillable`, which takes more only when the budget has room). A frontier is
 //! bounded by the nodes it can hold, with the moment its buffer moves (`SegVec`'s growth
 //! keeps the old buffer and the new one). The readers' buffers are the edge-map
 //! framework's decode batches, one per worker. The bound is checked against
@@ -21,10 +22,10 @@ use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
 };
-use everygraph_kernels::operation::{Access, Bound, Call, Counts, Needs};
+use everygraph_kernels::operation::{Access, Bound, Call, Counts, Needs, Rep, Shape, Times};
 
 use super::{Graph, InLists, Regime, Supply, Tier};
-use crate::represent::{self, Built, Rep};
+use crate::represent::{self, Built};
 
 /// The default budget where free memory is not known (placeholder, as the CLI's).
 const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
@@ -39,8 +40,8 @@ const RAW_SHARE: (u64, u64) = (9, 10);
 pub(super) struct Cost {
     /// The phase's name: the operation's.
     pub phase: &'static str,
-    /// What the kernel does and how often, for `explain`.
-    pub step: (&'static str, String),
+    /// What the kernel does, for `explain`.
+    pub step: &'static str,
     /// How it reads.
     pub access: Access,
     /// Nodes.
@@ -64,12 +65,15 @@ pub(super) struct Cost {
     pub output: u64,
     /// Bytes of the compressed data parts the run reads from the file.
     pub data: u64,
-    /// Whole passes over the lists: the fewest and the most; `None` for a search.
-    pub passes: Option<(u64, u64)>,
-    /// The first holder whose bound is only the least it needs, and the purposes its
-    /// reservations are made under; `None` when [`peak`](Self::peak) bounds what the run
-    /// reserves.
-    pub spills: Option<(&'static str, &'static [&'static str])>,
+    /// The kernel's passes over the lists.
+    pub passes: Times,
+    /// The first holder without a bound, and the purposes its reservations are made
+    /// under; `None` when [`peak`](Self::peak) bounds what the run reserves.
+    pub unknown: Option<(&'static str, &'static [&'static str])>,
+    /// What the spillable holders take beyond their least when the budget has room.
+    pub more: u64,
+    /// The most the spillable holders write to scratch.
+    pub scratch: u64,
     /// The representations the run may build first, with their counted work: the raw
     /// copy of the raw tier (built unless the session holds it), in-lists, the
     /// projection.
@@ -100,7 +104,7 @@ impl Cost {
         let in_counts = graph
             .inn
             .unwrap_or_else(|| represent::in_lists_bound(graph));
-        let built = |rep: Rep| (represent::builder(rep).work)(graph, t, in_counts);
+        let built = |rep: Rep| (represent::built(rep).work)(graph, t, in_counts);
         let inn_held = match supplies.inn {
             Some(Supply::Build | Supply::Held) => built(Rep::InLists).held,
             _ => 0,
@@ -135,26 +139,20 @@ impl Cost {
                 cost.inn = inn_held;
                 cost.building = transposing;
                 cost.data += file_inn.map_or(0, |i| i.data_bytes);
-                if needs.projection_degrees.is_some() {
+                if needs.reads(Rep::Degrees) {
                     cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
                 }
             }
             cost
         };
         cost.builds.extend(builds);
-        // A build without a bound leaves the plan without one; an entry exempt from the
-        // memory check has state its holders do not count.
+        // A build without a bound leaves the plan without one.
         let build = cost
             .builds
             .iter()
-            .find(|(_, b)| b.bound == Bound::Spillable)
-            .map(|(rep, _)| (represent::builder(*rep).step, &[][..]));
-        let exempt = call
-            .entry()
-            .sheet
-            .exempt
-            .then_some(("state it does not count yet", &[][..]));
-        cost.spills = cost.spills.or(build).or(exempt);
+            .find(|(_, b)| b.bound == Bound::Unknown)
+            .map(|(rep, _)| (represent::built(*rep).step, &[][..]));
+        cost.unknown = cost.unknown.or(build);
         cost
     }
 
@@ -175,7 +173,8 @@ impl Cost {
             max_degree: graph.max_degree,
             directed: graph.directed,
             in_lists: inn.is_some(),
-            repeats: graph.repeats && needs.weights,
+            repeats: graph.repeats && needs.reads(Rep::Events),
+            workers: threads.get() as u64,
         };
         let work = call.work(&counts);
         // A reader per task running at once: the tasks of a scan hold `chunk_entries`
@@ -188,11 +187,8 @@ impl Cost {
         let runs = 2 * (graph.entries + n) / RUN_ENTRIES as u64
             + 2 * graph.entries / PART_ENTRIES as u64
             + groups;
-        let pieces = if work.access == Access::Mixed {
-            runs
-        } else {
-            0
-        };
+        let access = work.access();
+        let pieces = if access == Access::Mixed { runs } else { 0 };
         let workers = (threads.get() as u64).min(tasks.max(pieces).max(1));
         // A plan of the out-lists and one of the in-lists each keep their readers.
         let reader = match tier {
@@ -210,7 +206,7 @@ impl Cost {
             };
             builds.push((
                 Rep::Raw,
-                (represent::builder(Rep::Raw).work)(graph, threads.get(), none),
+                (represent::built(Rep::Raw).work)(graph, threads.get(), none),
             ));
         }
         let raw = builds.first().map_or(0, |(_, b)| b.held);
@@ -226,16 +222,26 @@ impl Cost {
         // hold more than `RUN_ENTRIES` entries and nodes, so a frontier of `m` entries is
         // cut into at most `2 (m + n) / RUN_ENTRIES` runs, two more per long list and one
         // more per group (`runs` above).
-        if work.access == Access::Mixed {
+        if access == Access::Mixed {
             let result = size_of::<Option<(u64, Done)>>()
                 .max(size_of::<Option<Result<(u64, Done), Error>>>());
             let run = 2 * result + size_of::<Range<usize>>() + 4 + 8;
             let group = result + 3 * size_of::<usize>();
             partials += runs * run as u64 + groups * group as u64;
         }
+        let output = call.result(Shape {
+            directed: graph.directed,
+            in_lists: inn.is_some(),
+        });
+        let (mut more, mut scratch) = (0_u64, 0_u64);
+        for h in &work.holders {
+            let least = h.bytes(&counts);
+            more = more.saturating_add(h.most(&counts).map_or(0, |m| m - least));
+            scratch = scratch.saturating_add(h.scratch(&counts));
+        }
         Self {
             phase: call.name(),
-            access: work.access,
+            access,
             nodes: n,
             kernel: work.state(&counts) + partials,
             buffers: work.readers * workers * reader,
@@ -244,14 +250,16 @@ impl Cost {
             inn: 0,
             projection: 0,
             building: 0,
-            output: work.output,
+            output: output.bytes(graph.nodes),
             data: graph.data_bytes,
-            passes: work.passes,
-            spills: work
+            passes: work.times(),
+            unknown: work
                 .holders
                 .iter()
-                .find(|h| h.bound == Bound::Spillable)
+                .find(|h| h.bound == Bound::Unknown)
                 .map(|h| (h.name, h.purposes)),
+            more,
+            scratch,
             builds,
             step: work.step,
         }
@@ -259,7 +267,7 @@ impl Cost {
 
     /// Whether [`peak`](Self::peak) bounds what the run reserves.
     pub fn bounded(&self) -> bool {
-        self.spills.is_none()
+        self.unknown.is_none()
     }
 
     /// The state: the kernel's, the raw copy and the representations built.

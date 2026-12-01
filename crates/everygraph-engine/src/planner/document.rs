@@ -9,10 +9,10 @@ use std::fmt;
 use everygraph_core::{AccessHint, SystemMemory};
 use serde_json::{Value, json};
 
-use everygraph_kernels::operation::{Call, Type, Value as Arg};
+use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Value as Arg};
 
 use super::{Estimate, Origin, Plan, Refusal, Regime, Shortfall, Supply, Tier, Way};
-use crate::represent::{self, Rep};
+use crate::represent;
 
 /// For figures in text and in a document's floats.
 fn to_f64(x: u64) -> f64 {
@@ -111,17 +111,34 @@ fn advice_name(a: AccessHint) -> &'static str {
 }
 
 /// How the Python call of `call` starts, before its keywords: the parameters every call
-/// gives, by name, and the flags it sets.
+/// gives, by name, and the flags it sets, the entry's first.
 fn python(call: &Call) -> String {
     let mut text = format!("g.{}(", call.name());
-    for p in call.entry().params {
+    if let Some(flag) = call.entry().flag {
+        text.push_str(&format!("{flag}=True, "));
+    }
+    for (p, value) in call.args().iter() {
         if p.default.is_none() {
             text.push_str(&format!("{}, ", p.name));
-        } else if p.ty == Type::Bool && *call.args().get(p.name) == Arg::Bool(true) {
+        } else if p.ty == Type::Bool && *value == Arg::Bool(true) {
             text.push_str(&format!("{}=True, ", p.name));
         }
     }
     text
+}
+
+/// How often the passes `times` read the lists, as `explain` writes it (ux-contract
+/// P-8): the bound of an open-ended operation.
+fn how_often(times: Times) -> String {
+    match times {
+        Times::Between(_, 0) => "no pass".to_owned(),
+        Times::Between(low, high) => {
+            let unit = if high == 1 { "pass" } else { "passes" };
+            let bound = if low == high { "" } else { "at most " };
+            format!("{bound}{high} {unit}")
+        }
+        Times::Open(words) => words.to_owned(),
+    }
 }
 
 fn budget_way(call: &Call, bytes: u64, note: &str) -> Way {
@@ -212,7 +229,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             smallest,
             &format!(
                 "the least it needs; the {} need more, by the graph",
-                cost.spills.map_or("rest", |(name, _)| name)
+                cost.unknown.map_or("rest", |(name, _)| name)
             ),
         ));
     } else if possible {
@@ -240,10 +257,10 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         let Some((value, note)) = &p.lighter else {
             continue;
         };
-        let Ok(lighter) = call.with(p.name, value.clone()) else {
+        let Ok(lighter) = call.with(p.name, Arg::from(*value)) else {
             continue;
         };
-        if call.args().get(p.name) == value {
+        if call.args().value(p.name) == Some(&Arg::from(*value)) {
             continue;
         }
         let cost = super::cost::Cost::of(
@@ -257,7 +274,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         let needs = (plan.graph.held + cost.peak()).max(plan.graph.opened) + plan.reserve;
         if needs <= plan.budget {
             let shown = match value {
-                Arg::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
+                Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
                 other => {
                     let text = lighter
                         .parameters()
@@ -269,7 +286,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             };
             ways.push(Way {
                 command: format!("--{} {}", p.name.replace('_', "-"), shown.0),
-                python: format!("g.{}({}={})", call.name(), p.name, shown.1),
+                python: format!("{}{}={})", python(call), p.name, shown.1),
                 note: (*note).to_owned(),
                 needs_bytes: Some(needs),
             });
@@ -418,9 +435,15 @@ impl Plan {
             what: "keep per-node state",
             place: "memory",
             memory: Some(cost.state() - cost.raw - cost.projection - cost.inn),
-            work: cost
-                .spills
-                .map(|(name, _)| format!("and the {name}: no bound")),
+            work: match cost.unknown {
+                Some((name, _)) => Some(format!("and the {name}: no bound")),
+                None if cost.more > 0 => Some(format!(
+                    "up to {} more, then {} of scratch",
+                    size(cost.more),
+                    size(cost.scratch)
+                )),
+                None => None,
+            },
         }];
         let kept = |supply| match supply {
             Some(Supply::Build) => Some("once, kept for later calls"),
@@ -433,7 +456,7 @@ impl Plan {
         ] {
             if let (Some(work), true) = (kept(supply), bytes > 0) {
                 steps.push(Step {
-                    what: represent::builder(rep).step,
+                    what: represent::built(rep).step,
                     place: "memory",
                     memory: Some(bytes),
                     work: Some(work.to_owned()),
@@ -442,7 +465,7 @@ impl Plan {
         }
         if self.tier == Tier::Raw {
             steps.push(Step {
-                what: represent::builder(Rep::Raw).step,
+                what: represent::built(Rep::Raw).step,
                 place: "memory",
                 memory: Some(cost.raw),
                 work: Some(
@@ -461,10 +484,10 @@ impl Plan {
             "memory"
         };
         steps.push(Step {
-            what: cost.step.0,
+            what: cost.step,
             place,
             memory: Some(cost.buffers),
-            work: Some(cost.step.1.clone()),
+            work: Some(how_often(cost.passes)),
         });
         if self.stored && self.graph.path.is_some() {
             steps.push(Step {
@@ -490,11 +513,14 @@ impl Plan {
         }
     }
 
-    /// The peak as an estimate: exact as the model gives it, or, without a bound, from
-    /// what it surely holds up to the whole budget, which the run never passes.
+    /// The peak as an estimate: as the model gives it, up to what spillable holders take
+    /// when the budget has room; or, without a bound, from what it surely holds up to the
+    /// whole budget, which the run never passes.
     fn peak_estimate(&self) -> Value {
         let high = if self.cost.bounded() {
             self.peak
+                .saturating_add(self.cost.more)
+                .min(self.budget.max(self.peak))
         } else {
             self.peak.max(self.budget)
         };
@@ -552,8 +578,7 @@ impl Plan {
         } else {
             json!({"path": null, "kind": "none"})
         };
-        // Scratch would go beside the graph file (`docs/api-sketch.md` § 2.4); these
-        // operations write none.
+        // Scratch goes beside the graph file (`docs/api-sketch.md` § 2.4).
         let scratch_dir = g
             .path
             .as_deref()
@@ -596,7 +621,11 @@ impl Plan {
             "phases": phases,
             "estimate": {
                 "peak_memory_bytes": self.peak_estimate(),
-                "scratch_bytes": bytes(0, "exact"),
+                "scratch_bytes": if self.cost.scratch == 0 {
+                    bytes(0, "exact")
+                } else {
+                    json!({"value": self.cost.scratch, "low": 0, "high": self.cost.scratch, "basis": "model"})
+                },
                 "output_bytes": bytes(if output_path.is_some() { self.cost.output } else { 0 }, "model"),
             },
             "scratch": {
