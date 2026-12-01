@@ -67,8 +67,8 @@ const PURPOSE: &str = "graph digest";
 pub struct Digests {
     /// The graph identity.
     pub graph: GraphIdentity,
-    /// What the identity was computed from: [`sections_hash`] of the out-adjacency's
-    /// sections.
+    /// What the identity was computed from: BLAKE3 of the hashes of the out-adjacency's
+    /// sections (`graph.sections`, spec § 6).
     pub graph_sections: [u8; 32],
     /// The digest of each property column that has one, and the hash of the column
     /// section it was computed from, by the name of that section
