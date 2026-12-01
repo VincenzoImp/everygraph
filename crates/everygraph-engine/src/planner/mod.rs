@@ -46,11 +46,11 @@
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
-//!   graph file's data part around the page cache (`direct`) only when the cache can
-//!   neither keep it (the memory free beside the budget is less than its bytes) nor
-//!   holds any of it already; through the cache (`buffered`) otherwise, and where the
-//!   platform or the file system cannot read direct (`ReadModes::direct`). The other
-//!   regimes, and a graph in memory, read in place (`mapped`).
+//!   graph file's data part around the page cache (`direct`) only when the bytes the cache
+//!   holds of it and the memory free beside the budget together are less than its bytes;
+//!   through the cache (`buffered`) otherwise, and where the platform or the file system
+//!   cannot read direct (`ReadModes::direct`). The other regimes, and a graph in memory,
+//!   read in place (`mapped`).
 //! - **Access advice per phase** (ADR 0029): `MADV_RANDOM` only for a random-access
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
@@ -785,11 +785,12 @@ enum ReadWhy {
     Memory,
     /// The caller forced it.
     Forced,
-    /// The page cache holds this many bytes of the edges.
+    /// The page cache holds this many bytes of the edges, and can keep the rest.
     Cached(u64),
     /// The page cache can keep the edges: this many bytes are free beside the budget.
     Fits(u64),
-    /// It cannot, with this many bytes free beside the budget, and holds none of them.
+    /// It can neither keep them, with this many bytes free beside the budget, nor holds
+    /// enough of them that it could keep the rest.
     TooSmall(u64),
     /// The memory free is not known.
     Unknown,
@@ -798,7 +799,9 @@ enum ReadWhy {
 }
 
 /// The read mode of a plan in `regime` on `graph`, within a budget of `budget` bytes,
-/// and why (module documentation). Data already cached is never read direct.
+/// and why (module documentation). Data the page cache holds, or can keep beside what it
+/// holds, is never read direct; a few pages it holds (the read-ahead of opening the
+/// file's index) do not decide.
 fn read_mode(
     regime: Regime,
     graph: &Graph,
@@ -811,16 +814,19 @@ fn read_mode(
         Some(_) => return (ReadMode::Mapped, ReadWhy::Map),
         None => return (ReadMode::Mapped, ReadWhy::Memory),
     };
-    let chosen = match (forced, stored.cached.filter(|&c| c > 0), machine.memory) {
-        (Some(mode), _, _) => (mode, ReadWhy::Forced),
-        (None, Some(cached), _) => (ReadMode::Buffered, ReadWhy::Cached(cached)),
-        (None, None, None) => (ReadMode::Buffered, ReadWhy::Unknown),
-        (None, None, Some(m)) => {
+    let cached = stored.cached.unwrap_or(0).min(graph.data_bytes);
+    let chosen = match (forced, machine.memory) {
+        (Some(mode), _) => (mode, ReadWhy::Forced),
+        (None, None) if cached < graph.data_bytes => (ReadMode::Buffered, ReadWhy::Unknown),
+        (None, None) => (ReadMode::Buffered, ReadWhy::Cached(cached)),
+        (None, Some(m)) => {
             let free = m.available().saturating_sub(budget);
-            if free < graph.data_bytes {
-                (ReadMode::Direct, ReadWhy::TooSmall(free))
-            } else {
+            if free >= graph.data_bytes {
                 (ReadMode::Buffered, ReadWhy::Fits(free))
+            } else if cached.saturating_add(free) >= graph.data_bytes {
+                (ReadMode::Buffered, ReadWhy::Cached(cached))
+            } else {
+                (ReadMode::Direct, ReadWhy::TooSmall(free))
             }
         }
     };

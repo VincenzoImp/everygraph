@@ -188,20 +188,29 @@ pub(crate) fn open_uncached(options: &OpenOptions, path: &Path) -> io::Result<(F
 /// only, and not on a file system held in memory, where every byte is cached and a
 /// direct read is a copy from the cache (tmpfs takes `O_DIRECT` since Linux 6.6). The
 /// open goes through `/proc/self/fd`, so it is the same file even if its path now names
-/// another.
+/// another. One aligned block is read at once: a file system may take the open and refuse
+/// the reads (a device whose blocks are larger than 4 KiB), and a run must learn that
+/// before it starts, not in its first pass.
 pub(crate) fn reopen_direct(file: &File) -> Result<File, everygraph_core::NoDirect> {
     #[cfg(target_os = "linux")]
     {
+        use everygraph_core::{AlignedBuf, NoDirect, SEGMENT_ALIGN};
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::OpenOptionsExt;
         if crate::memory_probe::memory_backed_file(file) {
-            return Err(everygraph_core::NoDirect::MemoryBacked);
+            return Err(NoDirect::MemoryBacked);
         }
-        OpenOptions::new()
+        let direct = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECT)
             .open(format!("/proc/self/fd/{}", file.as_raw_fd()))
-            .map_err(|_| everygraph_core::NoDirect::Refused)
+            .map_err(|e| match e.raw_os_error() {
+                Some(libc::EINVAL) => NoDirect::Refused,
+                _ => NoDirect::Unopened,
+            })?;
+        let mut block = AlignedBuf::try_zeroed(SEGMENT_ALIGN).map_err(|_| NoDirect::Refused)?;
+        read_up_to(&direct, block.as_mut_slice(), 0).map_err(|_| NoDirect::Refused)?;
+        Ok(direct)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -211,20 +220,43 @@ pub(crate) fn reopen_direct(file: &File) -> Result<File, everygraph_core::NoDire
 }
 
 /// Bytes of `range` of `file` that the page cache holds now: `cachestat` (Linux 6.5),
-/// else `mincore` over a map of the range; `None` when neither answers, and on other
-/// platforms.
+/// else `mincore` over a map of the range. `None` where neither can say: on other
+/// platforms, and for a file this process neither owns nor may write, where Linux keeps
+/// the page cache to itself (`cachestat` fails with `EPERM`, and `mincore` calls every
+/// page resident).
 pub(crate) fn cached_bytes(file: &File, range: Range<u64>) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
-        cachestat(file, range.clone())
-            .or_else(|_| mincore(file, range))
-            .ok()
+        match cachestat(file, range.clone()) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) => None,
+            Err(_) => may_see_cache(file)
+                .then(|| mincore(file, range).ok())
+                .flatten(),
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (file, range);
         None
     }
+}
+
+/// Whether Linux tells this process which pages of `file` are cached: it does for a file
+/// the process owns or may write (`can_do_mincore`, `mm/mincore.c`).
+#[cfg(target_os = "linux")]
+fn may_see_cache(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    let owned = rustix::fs::fstat(file)
+        .is_ok_and(|s| s.st_uid == rustix::process::geteuid().as_raw());
+    let writable = rustix::fs::accessat(
+        rustix::fs::CWD,
+        format!("/proc/self/fd/{}", file.as_raw_fd()),
+        rustix::fs::Access::WRITE_OK,
+        rustix::fs::AtFlags::EACCESS,
+    )
+    .is_ok();
+    owned || writable
 }
 
 /// The `cachestat` system call: 451 on every Linux architecture (the numbers from 424 on
@@ -288,11 +320,14 @@ pub(crate) fn cachestat(file: &File, range: Range<u64>) -> io::Result<u64> {
 
 /// Bytes of `range` of `file` in the page cache, by `mincore` over read-only maps of at
 /// most 16 MiB of the range, one at a time. Linux answers for the page cache only to a
-/// process that owns the file or may write it; to others it counts the pages mapped in
-/// this process, so it says less.
+/// process that owns the file or may write it ([`may_see_cache`]); to others it calls
+/// every page resident.
 #[cfg(target_os = "linux")]
 pub(crate) fn mincore(file: &File, range: Range<u64>) -> io::Result<u64> {
     const PIECE_PAGES: usize = 4096;
+    if range.is_empty() {
+        return Ok(0);
+    }
     let page = crate::pages::page_size() as u64;
     let mut resident = [0_u8; PIECE_PAGES];
     let mut cached = 0;
@@ -685,6 +720,20 @@ mod tests {
         // Before Linux 6.5 only mincore is checked.
         drop(file);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Linux keeps the page cache of a file this process neither owns nor may write to
+    /// itself: the query says it does not know, never that every page is cached.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_cache_of_a_file_of_another_user_is_unknown() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let file = File::open("/bin/sh").unwrap();
+        let len = file.metadata().unwrap().len();
+        assert!(!may_see_cache(&file));
+        assert_eq!(cached_bytes(&file, 0..len), None);
     }
 
     #[cfg(target_os = "linux")]

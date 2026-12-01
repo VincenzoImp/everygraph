@@ -55,8 +55,11 @@ pub enum NoDirect {
     Platform,
     /// The file is on a file system held in memory (tmpfs, ramfs): every byte is cached.
     MemoryBacked,
-    /// The file system refused a direct open.
+    /// The file system refused a direct open, or a direct read of one aligned block.
     Refused,
+    /// The file could not be opened again for direct reads (on Linux through
+    /// `/proc/self/fd`, which a sandbox may not mount).
+    Unopened,
 }
 
 impl NoDirect {
@@ -67,6 +70,7 @@ impl NoDirect {
             Self::Platform => "this platform reads through the page cache",
             Self::MemoryBacked => "the graph file is on a file system held in memory",
             Self::Refused => "the file system refuses direct reads",
+            Self::Unopened => "the graph file cannot be opened for direct reads",
         }
     }
 }

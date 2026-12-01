@@ -107,6 +107,9 @@ pub(super) mod sealed {
 ///   `nodes`. [`lists`](Self::lists) calls `f` only with a `v` that
 ///   is an element of `nodes`. [`list`](Self::list) and [`list_part`](Self::list_part)
 ///   return only for `v < nodes()`.
+///
+/// The default methods meet these guarantees when the required ones do; a source that
+/// overrides one meets them in it too.
 pub unsafe trait Source: sealed::Sealed + Sync {
     /// Per-worker state: the buffers lists are decoded or read into.
     type Reader: Send;

@@ -33,5 +33,9 @@ everygraph-oracle = { path = "../everygraph-oracle" }
 # The planner's documents checked against the schemas of the docs.
 jsonschema = { version = "0.63", default-features = false }
 
+# A graph file evicted from the page cache before it is opened (`POSIX_FADV_DONTNEED`).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
 [lints]
 workspace = true

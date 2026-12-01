@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
+    MemorySource, NoDirect, Pages, ReadMode, ReadModes, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -2805,8 +2805,8 @@ fn read_mode_of(plan: &Plan) -> (ReadMode, String) {
     (plan.read_mode(), reason)
 }
 
-/// A streamed plan reads direct only when the page cache can neither keep the data part
-/// (the memory free beside the budget is less than its bytes) nor holds any of it; it
+/// A streamed plan reads direct only when what the page cache holds of the data part and
+/// the memory free beside the budget together are less than its bytes; it
 /// reads buffered otherwise, and where direct reads are not possible, saying why. A plan
 /// that does not stream a graph file reads in place.
 #[test]
@@ -2853,16 +2853,36 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
             format!("the page cache can keep the edges: {data} B free")
         )
     );
+    // A few cached pages do not decide: what the cache holds and what it can keep beside
+    // it do, together.
     assert_eq!(
-        read(Some(0), disk(Some(1)), streamed),
+        read(Some(data - 2), disk(Some(1)), streamed).0,
+        ReadMode::Direct
+    );
+    assert_eq!(
+        read(Some(data - 2), disk(Some(2)), streamed),
         (
             ReadMode::Buffered,
-            "the page cache holds 1 B of the edges".into()
+            "the page cache holds 2 B of the edges".into()
         )
     );
     assert_eq!(
-        read(None, disk(Some(0)), streamed),
+        read(Some(0), disk(Some(data)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {data} B of the edges")
+        )
+    );
+    assert_eq!(
+        read(None, disk(Some(data - 1)), streamed),
         (ReadMode::Buffered, "the free memory is not known".into())
+    );
+    assert_eq!(
+        read(None, disk(Some(data)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {data} B of the edges")
+        )
     );
     for (no, why) in [
         (
@@ -2874,6 +2894,10 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
             "the graph file is on a file system held in memory",
         ),
         (NoDirect::Refused, "the file system refuses direct reads"),
+        (
+            NoDirect::Unopened,
+            "the graph file cannot be opened for direct reads",
+        ),
     ] {
         let refused = Some(planner::Stored {
             cached: Some(0),
@@ -2977,4 +3001,70 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
         assert_eq!(read[0], read[1], "bytes read direct and buffered");
     }
     assert!(read[0] >= s.out.index.data_bytes());
+}
+
+/// A graph file opened as Python and the bench open it, its data part evicted first:
+/// reading the index through the map leaves a few pages of the data part in the page
+/// cache (the kernel's read-around), and they do not decide. With less memory free beside
+/// the budget than the data part, the plan reads direct; with enough, buffered; once the
+/// whole data part is cached, buffered whatever is free.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
+    let s = directed(50_000, 1_000_000, 7);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cold-open");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("g-{}.eg", std::process::id()));
+    std::fs::write(&path, s.file.source().as_slice().unwrap()).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    // Written pages are dropped only once they are on the disk.
+    file.sync_all().unwrap();
+    rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).unwrap();
+    // The product's open: a probe of the header, a map of the committed part, the index
+    // read through the map.
+    let probe = everygraph_io::FileSource::from_file(file.try_clone().unwrap()).unwrap();
+    let probe = Container::open(probe).unwrap();
+    let map = MmapSource::from_file_range(&file, probe.stable_range()).unwrap();
+    let container = probe.with_source(map).unwrap();
+    let index = container.section("adjacency.out.index").unwrap();
+    let index = AdjacencyIndex::parse(index.as_slice().unwrap()).unwrap();
+    let data = container.section("adjacency.out.data").unwrap();
+    let start = data.offset();
+    let part = FileRange::new(&file, start..start + data.len()).unwrap();
+    let bytes = index.data_bytes();
+    let cold = planner::Stored::of(&part);
+    // What the read-around of the index brings in depends on the kernel and the drive:
+    // a few pages, never the data part.
+    assert!(
+        cold.cached.unwrap() < bytes / 4,
+        "{cold:?} of {bytes} B: evicted, then read around the index only"
+    );
+    let op = pagerank("full");
+    let budget = 1 << 30;
+    let plan = |stored, free| {
+        let machine = Machine {
+            memory: Some(SystemMemory::new(1 << 40, budget + free, None, None)),
+            ..machine()
+        };
+        let graph = Graph {
+            stored: Some(stored),
+            ..Graph::of(&index, Some(path.display().to_string()), 0, index.entries())
+        };
+        let force = Force {
+            regime: Some(Regime::Streamed),
+            ..Force::default()
+        };
+        read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, force)).unwrap()).0
+    };
+    assert_eq!(plan(cold, bytes / 2), ReadMode::Direct);
+    assert_eq!(plan(cold, bytes), ReadMode::Buffered);
+    let (stream, mode) = part.stream(ReadMode::Buffered);
+    assert_eq!(mode, ReadMode::Buffered);
+    let mut all = vec![0_u8; usize::try_from(bytes).unwrap()];
+    stream.read_at(0, &mut all).unwrap();
+    let warm = planner::Stored::of(&part);
+    assert_eq!(warm.cached, Some(bytes));
+    assert_eq!(plan(warm, 0), ReadMode::Buffered);
+    drop((container, file));
+    std::fs::remove_file(&path).unwrap();
 }

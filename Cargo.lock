@@ -549,6 +549,7 @@ dependencies = [
  "everygraph-kernels",
  "everygraph-oracle",
  "jsonschema",
+ "rustix",
  "serde_json",
 ]
 

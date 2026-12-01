@@ -289,26 +289,30 @@ contract fixes the names and the words.
 place, through the graph file's memory map or from memory; every regime but `streamed`
 reads so, and so does a graph that was never written. A streamed operation reads the
 data part `direct` (around the page cache) only when the page cache can neither keep it
-nor holds any of it already: the memory the operating system could give the page cache
-beside the budget (the memory available to the process less the budget) is smaller than
-the edge bytes, and the page cache holds none of them (`cachestat` or `mincore` on
-Linux). It reads `buffered` otherwise, because the page cache then serves the repeated
+nor already holds it: the bytes of it the page cache holds (`cachestat` or `mincore` on
+Linux) and the memory the operating system could give the page cache beside the budget
+(the memory available to the process less the budget) are together less than the edge
+bytes. A few cached pages, such as the read-ahead of opening the file's index, do not
+decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
-ramfs) and a file system that refuses a direct open read buffered, and the reason says
-so. `regime.read_mode_reason` says why, in the words the `reads` line prints:
+ramfs), a file system that refuses a direct open or a direct read of one block, and a
+system where the file cannot be opened again for direct reads read buffered, and the
+reason says so. Where the page cache's figure is unknown (other platforms, a file of
+another user), it counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints:
 
 | Reason | When |
 |---|---|
 | `in place, through the graph file's memory map` | not streamed |
 | `in place, from memory` | a graph that was never written |
 | `the page cache can keep the edges: 12 GB free` | buffered: the memory free beside the budget is at least the edge bytes |
-| `the page cache holds 2.1 GB of the edges` | buffered: some of the edges are cached |
+| `the page cache holds 2.1 GB of the edges` | buffered: these and the memory free beside the budget are at least the edge bytes |
 | `the free memory is not known` | buffered: the platform reports no memory figure |
-| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory free beside the budget is less than the edge bytes, and none of them is cached |
+| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory free beside the budget and the cached bytes are together less than the edge bytes |
 | `this platform reads through the page cache` | buffered in place of direct: macOS, Windows |
 | `the graph file is on a file system held in memory` | buffered in place of direct: tmpfs, ramfs |
-| `the file system refuses direct reads` | buffered in place of direct: the direct open failed |
+| `the file system refuses direct reads` | buffered in place of direct: the direct open, or the direct read of one block, failed |
+| `the graph file cannot be opened for direct reads` | buffered in place of direct: the file could not be opened again (on Linux through `/proc/self/fd`) |
 | `forced` | an expert override (`f1-07-planner-v2`) |
 
 The facts of the run (`meta.run.read_mode`, `docs/api-sketch.md` § 5.3) say how it
