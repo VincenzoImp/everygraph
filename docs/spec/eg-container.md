@@ -729,9 +729,8 @@ so a crash leaves no stale lock.
 - **Results are stored as Arrow columns** with a descriptor and a null rule (§ 6), the
   form of the property columns, rather than EGRES values with a descriptor added. One
   column encoding has one reader, one fuzz target and one checker, and Arrow tools read
-  results without Everygraph. Exploratory A/B in the pull request of
-  `f1-15-eg-identity-and-results` (an in-memory file, f64 values, one thread,
-  interleaved, median of 7 to 101 runs, on a loaded machine): reading every value costs
+  results without Everygraph. Exploratory A/B in PR #516 (an in-memory file, f64
+  values, one thread, interleaved, median of 7 to 101 runs, on a loaded machine): reading every value costs
   the same or less in the Arrow form (0.78× to 0.93× of EGRES from 2^20 to 2^27
   values; 1.28× at 1,000 values, 3 µs either way); a look-up costs 1.6 to 3 µs more,
   for the layout section and the check of the Arrow framing. No cost decides against
