@@ -203,7 +203,7 @@ its sections of all three kinds, and one that uses no column may leave them unre
 | 7 | a property column, or a column of a result: a complete Arrow IPC file (`<scope>/arrow/<column>`, `<result>/arrow/<column>`) | `eg-columns.md` § 3, § 6 here |
 | 8 | the layout of a property column (`<scope>/layout/<column>`) | `eg-columns.md` § 4 |
 | 9 | the statistics of a numeric property column (`<scope>/stats/<column>`) | `eg-columns.md` § 5 |
-| 10 | the values of a result in the form written before the stored form of § 6 (EGRES); also a part of a result that holds typed values | § 6 |
+| 10 | typed values (EGRES): the section and the typed parts of a result with parts; without parts, a result in the form before its stored form, which a reader lists and never serves | § 6 |
 | 11, 12, 13 | an adjacency that is part of a result: its index, data and events, laid out as kinds 2, 3 and 5; it is not the graph's | § 6, `eg-adjacency.md` |
 | 14 | the statistics of an adjacency (`<name>.stats`): counts of its lists that a planner reads without a pass over them; optional | `eg-adjacency.md` § 3.3 |
 | 15 … 0x7FFFFFFF | assigned by later specifications (layout, indexes) | — |
@@ -335,9 +335,13 @@ lists (rule R8 of `docs/research/review-2026-12/r9-dynamic/synthesis.md` § 3):
   its 32-byte section hash.
 
 A result is **stale** when the file no longer holds one of its inputs as it was: a column
-whose digest changed, is gone, or no longer has a digest of its bytes; a section whose
-hash changed or that is gone. **The check is recursive:** a reader also checks the inputs
-of every result section it names, and of theirs, each record read once. A record need
+whose digest changed, is gone, or no longer has a digest of its bytes (its record cannot
+be read, or holds no digest of these bytes); a section whose hash changed or that is
+gone, or a result whose record cannot be read. A result in its stored form is read
+through its columns: a result computed from one names each column section it read. **The check is recursive:** a reader also checks the inputs
+of the result of every section it names (a section whose record is a result's record,
+`results/…/<key>.provenance`, whatever its kind: a column, its layout or statistics, a
+part), and of theirs, each record read once. A record need
 not list what the results it read read, and one written by another program cannot hide a
 change below it: a result computed from a result that read a column is stale as soon as
 that column changes. An input of another `algorithm` (a file a build read, `"blake3"`
@@ -373,16 +377,19 @@ all retracted keeps its id. Every stored result is indexed by these ids.
 **Results.** A result on the whole graph (`docs/api-sketch.md` § 2.8) is found by its own
 provenance record, named `<result>.provenance`, where `<result>` is
 `results/<operation>/<key>`. The record's operation is the operation (such as
-`pagerank`), and its parameters are the result's **cache key**: `graph` (the identity
-above), `version` (the version of the operation's algorithm, in decimal; not the engine's
-version, which is the record's `engine`), `deterministic` (`true` or `false`), and every
+`pagerank`), and its parameters are the result's **cache key** and the **facts of its
+run**. The key: `graph` (the identity above), `version` (the version of the operation's
+algorithm, in decimal, which each operation has in its registry entry; not the engine's
+version, which is the record's `engine`), `deterministic` (`true` or `false`), every
 parameter of the call that can change the result (`seed` and `precision` included; never
-the memory budget, the thread count or the scratch directory). `<key>` is 32 lowercase
-hexadecimal digits: the first 16 bytes of BLAKE3 of the record encoded as above with only
-its operation and parameters set (engine empty, times unknown, no inputs). A reader looks
-a result up by that name and serves it only when the record's operation and parameters
-are exactly the key it asks for, the file's identity is the key's `graph`, and the result
-is not stale; the name alone is never trusted. A look-up reads the record (checked against
+the memory budget, the thread count or the scratch directory), and the descriptor of its
+columns (below). The facts are the parameters whose names begin with `run.`, which no key
+parameter takes (below). `<key>` is 32 lowercase hexadecimal digits: the first 16 bytes of
+BLAKE3 of the record encoded as above with only its operation and key set (engine empty,
+times unknown, no inputs, no fact). A reader looks a result up by that name and serves it
+only when the record's operation and parameters, its facts aside, are exactly the key it
+asks for, the file's identity is the key's `graph`, and the result is not stale; the name
+alone is never trusted. A look-up reads the record (checked against
 its hash), the records of the columns it read, and the first bytes of the result's
 sections, not the values: like any section, a result is checked against its hash when it
 is verified (§ 7, § 12), not on every read. Storing a result under a key already stored
@@ -395,6 +402,19 @@ sections `<result>/arrow/<column>`, `<result>/layout/<column>` and
 `<result>/stats/<column>` (kinds 7, 8 and 9), each referring to the result's record. Their
 bytes, types, nulls, statistics and checks are those of `eg-columns.md`: one reader serves
 property columns and results, and pyarrow and Polars read a result as they read a column.
+No other section is named `<result>/…`, and no section is named `<result>`. Every column
+of a result has the same number of rows: one per node of the graph, in graph order, for
+the domain `nodes`; one for the domain `one`. A column of node ids holds no id at or past
+the graph's node count (its statistics say so). The order of the columns is the
+operation's (its registry entry): the key does not fix it.
+
+A reader knows the domains, the roles and the parameters under `schema.` below. A record
+whose descriptor holds another one is of a later version: a reader lists it and never
+serves it, and `verify` leaves it unchecked; it is not damage. A result whose key a
+reader asks for, and whose columns are not of the types the operation's schema gives (a
+column of node ids aside, `uint32` or `uint64`), is damaged. A result whose record cannot
+be read is listed as damaged, and the other results are listed still. `everygraph verify
+--deep` decodes every provenance record once.
 
 - **The column descriptor** is the Arrow field of each column (name, type, nullable) and,
   in the record's parameters, `schema.domain` — `nodes`, `pairs`, `levels`, `rows` (the
@@ -409,13 +429,35 @@ property columns and results, and pyarrow and Polars read a result as they read 
   value in every column, unless the column's field is nullable: a null then means that
   the row has no value (a node that a traversal did not reach), never a sentinel. A row
   of `rows` holds its `node` and `group` columns, never null, and a null in a `value`
-  column for which it has no value. A node absent from a `rows` result has no row.
+  column for which it has no value. A node absent from a `rows` result has no row. A
+  `rows` result has at least one column of node ids; every result has at least one
+  column.
 - Floating-point values follow § 1: canonical NaN, no −0.0.
+- **The facts of its run** are parameters of its record under `run.`, values written as
+  the other parameters are (counts in decimal, reals as Rust's `{}`, `true` or `false`).
+  They never enter the key, and a look-up ignores them: a record with facts is found by
+  the same key as one without. A writer refuses a key parameter under `run.` or
+  `schema.`. The facts its operation's entry declares are under their names
+  (`run.iterations`, `run.converged`, `run.components`); the executor's are under names
+  that no entry's fact takes: `run.regime` (`in_memory`, `mapped`, `streamed`),
+  `run.read_mode`, `run.resident_share`, `run.threads`, `run.reserved.<purpose>` (the
+  peak bytes of each purpose of its budget), `run.memory.estimate` and `run.memory.peak`
+  (the plan's estimate and the budget's peak, from which the relative error of
+  `docs/ux-contract.md` P-9 is computed), `run.passes.counted` and `run.passes.made`,
+  `run.bytes_read`, `run.rate.<name>` (per second), `run.adaptation.<n>.pass`, `.what`
+  and `.why` (the `n`-th change at a pass boundary, from 0), `run.wall_ns` and
+  `run.cpu_ns`. A fact that was not measured is absent, never 0; no fact holds a
+  predicted time. A reader that does not know a fact ignores it.
 
-**Values written before the stored form (kind 10).** The engine writes each result as one
-section of kind 10 named `<result>`, until `f1-02-result-model` moves every result to the
-stored form above; the 1.0 freeze (`m2-36-format-freeze`) removes kind 10. Such a section
-holds:
+**Typed values (kind 10).** A section of kind 10 holds the section of a result with parts
+and its typed parts (below), whose specification (`eg-communities.md`) keeps this form
+until the 1.0 freeze (`m2-36-format-freeze`) decides it. A section of kind 10 named
+`<result>`, with no part, is a result in the form written before the stored form: its key
+has no descriptor, so no key a reader of this version asks for names it. Such a result
+is listed (`everygraph info` shows it as of another version, stale) and never served;
+`verify` checks it as any section, and running its operation again stores the result in
+its stored form under another name. A writer of this version writes no such section.
+A section of kind 10 holds:
 
 ```
 offset  size  field

@@ -420,6 +420,19 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
         ..about()
     };
     w.add_result(&key("from-age"), &from_age, &[6_u32]).unwrap();
+    // One that names a part of it, of whatever kind, is checked through it too.
+    let mut part = w
+        .begin_result_part(&key("by-age"), "q.data", Kind::RESULT_ADJACENCY_DATA)
+        .unwrap();
+    part.write(&[1, 2, 3]).unwrap();
+    part.finish().unwrap();
+    let q = format!("{}/q.data", key("by-age").section_name().unwrap());
+    let from_part = Provenance {
+        inputs: vec![section_input(w.get(&q).unwrap())],
+        ..about()
+    };
+    w.add_result(&key("from-part"), &from_part, &[7_u32])
+        .unwrap();
     // A result whose inputs are not those the file holds is refused.
     for wrong in [
         reads(&[(AGE, name)]),
@@ -433,13 +446,20 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     }
     w.commit().unwrap();
     let file = reopen(w);
-    let ops = ["plain", "by-age", "by-name", "from-plain", "from-age"];
+    let ops = [
+        "plain",
+        "by-age",
+        "by-name",
+        "from-plain",
+        "from-age",
+        "from-part",
+    ];
     let served = |file: &Container<Mem>| -> Vec<bool> {
         ops.iter()
             .map(|op| file.find_result(&key(op)).unwrap().is_some())
             .collect()
     };
-    assert_eq!(served(&file), [true; 5]);
+    assert_eq!(served(&file), [true; 6]);
 
     // Column `age` changes: its record gives a new digest. The graph identity stays,
     // and only the result that read it is stale.
@@ -450,7 +470,7 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     w.commit().unwrap();
     let file = reopen(w);
     assert_eq!(file.graph_identity().unwrap(), id);
-    assert_eq!(served(&file), [true, false, true, true, false]);
+    assert_eq!(served(&file), [true, false, true, true, false, false]);
     let changed = |file: &Container<Mem>, op: &str| -> Vec<String> {
         let name = key(op).section_name().unwrap();
         let listed = file.results().unwrap();
@@ -468,7 +488,7 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     w.remove(NAME).unwrap();
     w.commit().unwrap();
     let file = reopen(w);
-    assert_eq!(served(&file), [true, false, false, false, false]);
+    assert_eq!(served(&file), [true, false, false, false, false, false]);
     assert_eq!(
         changed(&file, "from-plain"),
         [key("plain").section_name().unwrap()]
@@ -786,10 +806,16 @@ fn a_result_keeps_its_parts_and_is_replaced_with_them() {
     ));
     let data = file.result_part_entry(&root, "1/quotient.data").unwrap();
     assert_eq!(data.kind, Kind::RESULT_ADJACENCY_DATA);
-    // Listed once, with the bytes of its parts; the parts are not results of their own.
+    // Listed once, with the bytes of its parts and its record; the parts are not results
+    // of their own.
     let listed = file.results().unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].bytes, 16 + 16 + 16 + 4 * 5000 + 70);
+    let record = file
+        .get(&format!("{}.provenance", listed[0].name))
+        .unwrap()
+        .len;
+    assert_eq!(listed[0].bytes, 16 + 16 + 16 + 4 * 5000 + 70 + record);
+    assert_eq!(listed[0].form, everygraph_format::container::Form::Parts);
     assert_eq!(file.listed_result(&listed[0]).unwrap().len(), 2);
     // Storing again replaces the parts too.
     let mut w = Writer::update(file.into_source()).unwrap();

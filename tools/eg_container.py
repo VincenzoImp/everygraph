@@ -7,8 +7,8 @@ hashlib, so a plain implementation of it follows the reader (the `blake3` packag
 instead when installed).
 
     eg_container.py list FILE [--json]   the sections of the newest usable commit, with
-                                         the graph identity, the column digests and the
-                                         statistics of each adjacency
+                                         the graph identity, the column digests, the
+                                         statistics of each adjacency and the results
     eg_container.py verify FILE          check every hash, every padding, the length
 """
 import json
@@ -161,6 +161,54 @@ def column_digests(f, found):  # § 6: `digest.<column section>` in each column'
     return out
 
 
+DOMAINS, ROLES = ("nodes", "pairs", "levels", "rows", "one"), ("node", "group", "value")
+
+
+def known(params):  # § 6: a descriptor in this version's vocabulary
+    for k, v in params.items():
+        if k.startswith("schema.column."):
+            if k == "schema.column." or v not in ROLES:
+                return False
+        elif k.startswith("schema.") and not (k == "schema.domain" and v in DOMAINS):
+            return False
+    return True
+
+
+def results(f, found):  # § 6: each result, its form, descriptor and facts
+    by_name, out = {e[0]: e for e in found}, []
+    for e in found:
+        name = e[0][:-len(".provenance")] if e[0].endswith(".provenance") else e[0]
+        if not name.startswith("results/") or name.count("/") != 2:
+            continue
+        if e[1] == 10:  # typed values: with parts (eg-communities.md), or the form before
+            root = True
+        elif e[1] == 1 and name != e[0] and name not in by_name:
+            root = False
+        else:
+            continue
+        try:
+            need(not root or e[6] is not None, "a result with its record")
+            params = record(f, by_name[e[6]] if root else e)
+        except (Bad, struct.error, UnicodeDecodeError, KeyError):
+            out.append({"name": name, "form": "damaged", "domain": None, "columns": {}, "facts": {}})
+            continue
+        if root:
+            form = "parts" if any(n.startswith(name + "/") for n in by_name) else "values"
+        elif "schema.domain" not in params:
+            continue
+        else:
+            form = "columns" if known(params) else "unknown"
+        column = "schema.column."
+        out.append({
+            "name": name,
+            "form": form,
+            "domain": params.get("schema.domain"),
+            "columns": {k[len(column):]: v for k, v in params.items() if k.startswith(column)},
+            "facts": {k[len("run."):]: v for k, v in params.items() if k.startswith("run.")},
+        })
+    return sorted(out, key=lambda r: r["name"])
+
+
 STATS_FIELDS = ("nodes", "entries", "max_degree", "loops", "gap_bits", "hubs", "hub_lines")
 
 
@@ -299,10 +347,11 @@ def main(argv):
             print(f"{len(found)} sections, {len(bad)} damaged" + "".join(f"\nDAMAGED {n}" for n in bad))
             return 1 if bad else 0
         graph, columns, counts = identity(f, found), column_digests(f, found), adjacency_stats(f, found)
+        stored = results(f, found)
     keys = ("name", "kind", "codec", "offset", "length", "hash", "provenance")
     rows = [dict(zip(keys, e[:5] + [e[5].hex(), e[6]])) for e in found]
     if "--json" in argv:
-        print(json.dumps({"generation": generation, "recovered": recovered, "identity": graph, "columns": columns, "stats": counts, "sections": rows}))
+        print(json.dumps({"generation": generation, "recovered": recovered, "identity": graph, "columns": columns, "stats": counts, "results": stored, "sections": rows}))
     else:
         print(f"commit {generation}, {len(rows)} sections")
         for r in rows:
