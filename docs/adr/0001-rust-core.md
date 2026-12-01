@@ -19,7 +19,7 @@ only behind optional features outside the core (for example webgraph-rs, ADR 000
 
 - **Speed of a Rust prototype against the strongest C++ reference** (FINDINGS "What the
   comparison says"; idle; orkut; uncompressed arrays; each tool runs its own algorithm for
-  the task; `lab/b1-core/results/bench/kernels.jsonl`,
+  the task; `79446ebc88b2:lab/b1-core/results/bench/kernels.jsonl`,
   `lab/a-baselines/results/baselines.jsonl`):
   - PageRank, 20 iterations, f64: 0.43 s (lab, 16 threads) vs 2.79 s (NetworKit, 32
     threads) — 6.5×.

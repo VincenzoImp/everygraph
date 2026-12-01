@@ -83,10 +83,10 @@ Two smaller facts:
 
 ### 1.2 Why the lab reached 1.08×
 
-The lab's semi-external reader (`lab/b1-core/crates/glab-core/src/extmem.rs`) differs from
+The lab's semi-external reader (`79446ebc88b2:lab/b1-core/crates/glab-core/src/extmem.rs`) differs from
 the product's in four ways. Each one moves the ratio in the lab's favour:
 
-| | Lab (`lab/b1-core/results/bench/semiext.jsonl`) | Product (the run above) |
+| | Lab (`79446ebc88b2:lab/b1-core/results/bench/semiext.jsonl`) | Product (the run above) |
 |---|---|---|
 | Read mode | `O_DIRECT` (`io: direct` in every row) | buffered `pread`: the bench opens the file with `FileSource::open` unless `--direct 1`, and the spec does not pass it |
 | Format | raw `u32` targets, 14.46 GB per pass, no decode | compressed, 10.32 GB per pass, decoded |
@@ -103,7 +103,7 @@ the product's in four ways. Each one moves the ratio in the lab's favour:
 So 1.08× and 1.47× are not the same experiment, and the lab number does not prove that
 the product loses 0.39× to a defect. It does show the two levers: **direct reads** and
 **overlap**. The lab's own buffered row at 8 GB took 5.54–5.64 s/iteration against
-4.62–5.33 direct, at load 38–45 (`lab/b1-core/results/ooc_friendster.jsonl`): buffered was
+4.62–5.33 direct, at load 38–45 (`79446ebc88b2:lab/b1-core/results/ooc_friendster.jsonl`): buffered was
 slower there too, though that is a loaded-machine observation, not a measurement.
 
 ### 1.3 Causes, ranked, with the test that would falsify each

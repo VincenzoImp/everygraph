@@ -402,9 +402,9 @@ fn a_warm_case_below_its_datasets_size_fails_the_lint() {
         let out = check(extra);
         assert!(out.status.success(), "{extra}: {}", text(&out.stdout));
     }
-    // Absent from the data root: the size comes from the registry's counts (orkut's CSR,
+    // Absent from the data root: the size comes from the registry's counts (orkut's export,
     // about 1 GB, above a 512 MiB limit).
-    let absent = case("").replace("dataset_path = \"g\"", "dataset_path = \"csr/orkut\"");
+    let absent = case("").replace("dataset_path = \"g\"", "dataset_path = \"export/orkut\"");
     let p = write_spec(
         &dir,
         &absent.replace("memory_limit = \"4K\"", "memory_limit = \"512M\""),
@@ -422,7 +422,7 @@ fn a_warm_case_below_its_datasets_size_fails_the_lint() {
     );
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        text(&out.stdout).contains("LINT: memory limit 512 MiB is below the size of csr/orkut"),
+        text(&out.stdout).contains("LINT: memory limit 512 MiB is below the size of export/orkut"),
         "{}",
         text(&out.stdout)
     );

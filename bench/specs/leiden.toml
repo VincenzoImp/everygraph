@@ -57,6 +57,11 @@ b2 = "{repo}/lab/b2-leiden/target/release/b2"
 stores = "{work}/{spec}"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "lj", "orkut", "friendster"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-community", "--example", "leiden_bench"]
@@ -70,7 +75,7 @@ needed_by = ["b2"]
 
 [[prepare]]
 name = "stores"
-shell = "for g in lj orkut; do s={stores}/store-$g; [ -f $s/adjacency.data ] || {{ rm -rf $s.part && {bench} encode --graph {data}/csr/$g --out $s.part > /dev/null && mv $s.part $s; }}; done"
+shell = "for g in lj orkut; do s={stores}/store-$g; [ -f $s/adjacency.data ] || {{ rm -rf $s.part && {bench} encode --graph {data}/export/$g --out $s.part > /dev/null && mv $s.part $s; }}; done"
 creates = "{stores}/store-orkut/adjacency.data"
 needed_by = ["sources"]
 
@@ -78,7 +83,7 @@ needed_by = ["sources"]
 name = "b2"
 group = "vs-lab"
 description = "lab/b2-leiden, rule L64k (det) or async (fast)"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut"], mode = ["det", "fast"], iterations = [1, 3] }
 exclude = [{ iterations = 3, threads = 1 }, { iterations = 3, threads = 2 }, { iterations = 3, threads = 4 }, { iterations = 3, threads = 8 }]
 shell = "case {mode} in det) a='--det --sub-div 65536 --sub-min 4 --sub-max 1024';; fast) a='';; esac; exec {b2} run --algo leiden --graph {dataset} --threads {threads} --iterations {iterations} $a"
@@ -96,7 +101,7 @@ primary = "seconds"
 name = "prod"
 group = "vs-lab"
 description = "crates/everygraph-community, the same algorithm and rule"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut"], mode = ["det", "fast"], iterations = [1, 3] }
 exclude = [{ iterations = 3, threads = 1 }, { iterations = 3, threads = 2 }, { iterations = 3, threads = 4 }, { iterations = 3, threads = 8 }]
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--threads", "{threads}", "--mode", "{mode}", "--iterations", "{iterations}", "--check", "1"]
@@ -116,7 +121,7 @@ primary = "seconds"
 name = "sources"
 group = "sources"
 description = "prod det, 1 iteration, over the other sources: the hash equals the raw rows'"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 threads = [16]
 repetitions = 1
 matrix = { graph = ["lj", "orkut"], source = ["compressed", "mmap", "streamed"] }
@@ -134,7 +139,7 @@ primary = "seconds"
 name = "quality"
 group = "quality"
 description = "prod det, 16 threads: prolongation, randomized refinement, split every level, iterations until stable"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 threads = [16]
 repetitions = 1
 warmup = 0
@@ -154,7 +159,7 @@ primary = "modularity"
 name = "friendster"
 group = "friendster"
 description = "prod in RAM, 16 threads, under 48 GiB"
-dataset_path = "csr/friendster"
+dataset_path = "export/friendster"
 memory_limit = "48G"
 threads = [16]
 repetitions = 1
