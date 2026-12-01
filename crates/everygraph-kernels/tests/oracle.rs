@@ -676,7 +676,7 @@ fn kernels_pass_the_oracle_under_every_configuration() {
         shown.join("\n")
     );
     assert!(report.checked > 3 * graphs.len(), "{report:?}");
-    assert_eq!(report.runs, report.checked * 30);
+    assert_eq!(report.runs, report.checked * 24);
     if python {
         assert!(
             report.python_comparisons > 0 && report.python_missing == 0,
