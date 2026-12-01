@@ -55,6 +55,7 @@ mod column_tests;
 #[cfg(test)]
 mod tests;
 
+use std::alloc::Allocator;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -1232,17 +1233,19 @@ fn check_adjacency<S: ByteSource>(
 
 /// Section `name` of the container in `source` (`entry` its entry) read whole into
 /// memory, for which `held` grows by three times its length: the bytes and what a parser
-/// builds beside them (an index's sequences, the copy of an `.events` sequence).
+/// builds beside them (an index's sequences, the copy of an `.events` sequence). The
+/// bytes come from the pages of `held`'s accountant, so a large section is given back to
+/// the system, or kept for reuse inside the ledger, when it is dropped.
 pub(crate) fn read_section<R: ByteSource>(
     source: &R,
     entry: Option<&Entry>,
     name: &str,
     held: &mut Reservation,
-) -> Result<Vec<u8>, BuildError> {
+) -> Result<Vec<u8, &'static (dyn Allocator + Sync)>, BuildError> {
     let entry = entry.ok_or_else(|| ContainerError::NoSuchSection(name.into()))?;
     let len = usize::try_from(entry.len).map_err(|_| BuildError::TooLarge("a section"))?;
     held.try_grow(entry.len.saturating_mul(3))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::new_in(held.memory().pages().allocator());
     bytes
         .try_reserve_exact(len)
         .map_err(|_| MemoryError::AllocationFailed {

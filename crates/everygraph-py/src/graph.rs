@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A graph for Python (`docs/api-sketch.md` § 3.2): a `.eg` file mapped by its stable
-//! range, or the bytes of a graph built in memory, opened within a memory budget of its
-//! own. Its whole-graph algorithms are planned and run with the interpreter released,
-//! in one session per graph (`run::Session`), each within the budget of its plan; their
-//! results stay with that budget until Python lets go of them.
+//! range, or the bytes of a graph built in memory. Its whole-graph algorithms are
+//! planned and run with the interpreter released, in one session per graph
+//! (`run::Session`). Every graph and every call holds its memory in the one ledger of
+//! the process ([`root`]; ADR 0031, "Promise 2"): a graph within the budget it was
+//! opened with, a call within the budget of its plan, which it claims from the root
+//! before any work. Results stay in their call's budget until Python lets go of them.
 
 use std::fs::File;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use arrow_array::ArrayRef;
 use arrow_array::builder::{
@@ -18,7 +20,7 @@ use arrow_array::builder::{
 };
 use arrow_schema::DataType;
 use everygraph_core::ByteSource;
-use everygraph_core::{Budget, Memory, MemorySource, NodeId};
+use everygraph_core::{Budget, Memory, MemoryProbe, MemorySource, NodeId};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
 use everygraph_format::container::Container;
@@ -35,11 +37,35 @@ use crate::run::{Event, run};
 use crate::source::Bytes;
 use crate::table::{NULL, Table};
 
-/// The memory budget of every call of the module: `limit` bytes, its large buffers on
-/// pages of their own, given back when freed (`design/DECISIONS.md`, "Large buffers get
-/// pages of their own").
+/// The ledger of the process: its limit is the process budget, set when it is first
+/// used to `EVERYGRAPH_MEMORY` (which the package reads and passes) or the default
+/// budget (P-11), and raised to any larger budget given to a graph or a call. Its large
+/// buffers are on pages of their own (`design/DECISIONS.md`, "Large buffers get pages of
+/// their own").
+pub(crate) fn root(process: Option<u64>) -> &'static Arc<Budget> {
+    static ROOT: OnceLock<Arc<Budget>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let limit = process.unwrap_or_else(|| {
+            let memory = everygraph_io::ProcMemoryProbe::new().probe().ok();
+            planner::default_budget(memory)
+        });
+        Arc::new(Budget::new(limit).with_pages(everygraph_io::PAGES))
+    })
+}
+
+/// Sets the process budget, the first time only: `bytes`, or the default.
+#[pyfunction]
+pub(crate) fn process_budget(bytes: Option<u64>) -> u64 {
+    root(bytes).limit()
+}
+
+/// A budget of `limit` bytes inside the process's ledger, which is raised to it if it is
+/// lower: a graph's, or a build's.
 pub(crate) fn budget(limit: u64) -> Arc<Budget> {
-    Arc::new(Budget::new(limit).with_pages(everygraph_io::PAGES))
+    let root = root(None);
+    root.raise_to(limit);
+    // Nothing is claimed, so nothing can be refused.
+    Arc::new(Budget::within(root, limit, 0).unwrap_or_else(|_| Budget::new(0)))
 }
 
 /// What a graph and its results share.
@@ -99,6 +125,11 @@ impl Shared {
     /// what its tables derive (`sizes`).
     pub(crate) fn memory(&self) -> &Memory {
         &self.memory
+    }
+
+    /// Bytes that budget holds now: the graph's indexes, and the events a call counts.
+    pub(crate) fn held(&self) -> u64 {
+        self.budget.used()
     }
 
     /// The limit of that budget.
@@ -372,6 +403,7 @@ impl Shared {
         };
         let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
         let mut session = self.sessions.take(py);
+        let root = root(None);
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let document = plan.to_json();
         let info = PyDict::new(py);
@@ -381,11 +413,22 @@ impl Shared {
         if *dry_run {
             return Ok((None, info));
         }
+        let elsewhere = kernels::held_elsewhere(self, &session);
         if let Some(r) = plan.refusal() {
-            return Err(kernels::refused(r).into_err(py));
+            return Err(kernels::refused(r, elsewhere).into_err(py));
         }
-        let limit = kernels::budget_of(self, &plan, &parts, &session);
-        let budget = budget(limit);
+        let (limit, claim) = kernels::budget_of(self, &plan, &parts, &session);
+        if let Some((bytes, _)) = asked.memory {
+            root.raise_to(bytes);
+        }
+        let budget = match Budget::within(root, limit, claim) {
+            Ok(b) => Arc::new(b),
+            // Another call took the memory between the plan and now.
+            Err(_) => {
+                let elsewhere = kernels::held_elsewhere(self, &session);
+                return Err(kernels::claim_refused(&plan, claim, elsewhere).into_err(py));
+            }
+        };
         let last = plan.phases().last().map_or(op.name(), |p| p.name);
         let out = run(py, NonZeroUsize::MIN, &budget, on_event, |events| {
             let memory = Memory::from(Arc::clone(&budget));
@@ -398,6 +441,7 @@ impl Shared {
             }
             out
         });
+        budget.settle();
         drop(session);
         let (out, unkept) = out?.map_err(|e| e.into_err(py))?;
         if let Some(why) = unkept {
@@ -414,8 +458,9 @@ impl Shared {
             }
         }
         // What the plan counted outside the run's own budget: the graph's indexes and
-        // events, and the session's raw copy.
-        info.set_item("peak_memory_bytes", budget.peak() + (plan.budget() - limit))?;
+        // events, and the session's raw copy; the reserve is not a ledger's.
+        let beside = plan.budget().saturating_sub(plan.reserve() + limit);
+        info.set_item("peak_memory_bytes", budget.peak() + beside)?;
         info.set_item("cached", plan.kept())?;
         Ok((Some(table), info))
     }

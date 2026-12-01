@@ -554,3 +554,55 @@ def test_calls_from_two_threads_share_the_session_in_turn(small):
     for w in workers:
         w.join(timeout=60)
     assert not failed and len(got) == 40 and all(t.equals(want) for t in got)
+
+
+_ONE_LEDGER = """
+import sys
+import everygraph as eg
+
+g1, g2 = eg.open(sys.argv[1]), eg.open(sys.argv[2])
+refused = []
+
+def progress(event):
+    # The first phase of the first call has begun: its plan is claimed.
+    if event["event"] == "phase" and event["state"] == "running" and not refused:
+        try:
+            g2.pagerank(progress=False)
+        except eg.InsufficientBudget as e:
+            refused.append(e)
+        else:
+            refused.append(None)
+
+first = g1.pagerank(progress=progress)
+assert isinstance(refused[0], eg.InsufficientBudget), refused
+print(refused[0])
+# The first call gave back what its plan claimed beyond its result: the second runs now.
+second = g2.pagerank(progress=False)
+assert len(first) == len(second)
+"""
+
+
+def test_graphs_and_calls_of_a_process_share_one_ledger(tmp_path):
+    """Two graphs and two calls at once in one process reserve from the one ledger of the
+    process (ADR 0031, "Promise 2"). With a process budget that holds one call's plan and
+    not two, the second call is refused before any work, and its refusal says what the
+    others hold."""
+    import os
+    import subprocess
+
+    edges = [(i, (i * 7 + 1) % 500) for i in range(500)] + [(i, i + 1) for i in range(499)]
+    paths = []
+    for name in ("one", "two"):
+        g = eg.read(write_edges(tmp_path / f"{name}.csv", edges), out=tmp_path / f"{name}.eg", progress=False)
+        paths.append(str(g.file))
+    plan = eg.open(paths[0]).pagerank(dry_run=True, progress=False)
+    peak = plan.estimate["peak_memory_bytes"]["value"]
+    env = {**os.environ, "EVERYGRAPH_MEMORY": str(peak * 3 // 2)}
+    done = subprocess.run([sys.executable, "-c", _ONE_LEDGER, *paths], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    held = re.search(r"Other graphs and calls of this process hold\s+(\S+ \S+) of its budget", done.stdout)
+    assert held, done.stdout
+    # What the first call holds: its graph and its plan, shown rounded.
+    from everygraph import _text
+
+    assert _text.parse_size(held[1].replace(" ", "")) >= peak * 0.9, (held[1], peak)

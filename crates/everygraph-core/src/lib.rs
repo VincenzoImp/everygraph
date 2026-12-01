@@ -98,8 +98,8 @@ pub use byte_source::{AccessHint, ByteSource, MemorySource, ReadError};
 pub use exact_sum::ExactSum;
 pub use ids::{EdgeOffset, NodeId, NodeIdOverflow, OffsetOverflow};
 pub use memory::{
-    Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryError, MemoryKind, MemoryProbe,
-    MemoryReport, Pages, PurposeUsage, Reservation, SystemMemory,
+    Budget, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryError, MemoryKind,
+    MemoryProbe, MemoryReport, Pages, PurposeUsage, Reservation, SystemMemory, reserve,
 };
 pub use node_array::{NodeArray, Placement};
 pub use scratch::ScratchPool;

@@ -83,7 +83,7 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
     }
     let machine = Machine::probe();
     let budget = machine.budget(common)?;
-    let memory = machine::memory(budget);
+    let memory = machine::memory(budget, machine.threads(common), machine::file_bytes(path));
     let graph = graph::open(path, &memory, budget)?;
     let nodes = Nodes::new(
         graph

@@ -6,34 +6,49 @@
 //! that for every block below its mmap threshold, which starts at 128 KiB and rises
 //! after each free of a mapped block, up to 32 MiB (mallopt(3)). In the dictionary
 //! builds of PR #158 and PR #203 the process held 1.2–2.3× the budget while the ledger
-//! stayed within it (exploratory runs). A block mapped on its own is given back to the
-//! system when it is freed, so a freed large buffer is never kept. Smaller blocks go to
-//! the global allocator; glibc maps none of them, so the blocks that come through here
-//! never raise its threshold. Blocks that other code takes from the global allocator
-//! directly still can.
+//! stayed within it (exploratory runs). Here a large block is mapped on its own, so what
+//! the process keeps of freed blocks is a choice this module makes and a ledger can see.
+//! Smaller blocks go to the global allocator; glibc maps none of them, so the blocks that
+//! come through here never raise its threshold. Blocks that other code takes from the
+//! global allocator directly still can.
 //!
-//! Two costs come with it, which the planner's headroom carries:
+//! **Freed blocks are kept for reuse** (`Kept`), at most [`KEPT_BLOCKS`] of them. A
+//! kernel called again, or one that makes and drops its arrays at every level, then gets
+//! pages that are already faulted in. Unmapping every freed block made `wcc` called 9
+//! times on orkut 1.10× slower than with glibc's reuse, and Leiden on roadNet-CA 1.08×
+//! slower, with 116,155 minor page faults against 18,225 (exploratory A/B, PR #527 and
+//! the review of PR #536). A request takes the smallest kept block that holds it, and
+//! the tail it does not need is unmapped. A root [`Budget`](everygraph_core::Budget)
+//! counts the kept bytes as held and has blocks given back before the ledger and the kept
+//! blocks together would pass its limit, so keeping never takes the process above its
+//! budget.
+//!
+//! Two costs come with mapping, which the reserve of the budget carries
+//! (`everygraph_core::reserve`):
 //!
 //! - A mapped block holds its size rounded up to whole pages, and a ledger counts the
 //!   size: at most one page more per block, 3.1 % at the smallest mapped size.
-//! - Every live mapped block is one kernel mapping, unless it touches a neighbour. A
-//!   process may hold `vm.max_map_count` mappings (65,530 by default on Linux); past
-//!   that, `mmap` fails and so does the allocation. The containers that use these pages
-//!   allocate fallibly, so a build then ends with `AllocationFailed` instead of an
-//!   abort. Reaching the limit takes about 65,000 live blocks, 8 GiB or more of them.
+//! - Every live or kept mapped block is one kernel mapping, unless it touches a
+//!   neighbour. A process may hold `vm.max_map_count` mappings (65,530 by default on
+//!   Linux); past that, `mmap` fails and so does the allocation. The containers that use
+//!   these pages allocate fallibly, so a build then ends with `AllocationFailed` instead
+//!   of an abort. Reaching the limit takes about 65,000 live blocks, 8 GiB or more of
+//!   them.
 //!
 //! Why safe code is not enough: std has no anonymous maps, and an allocator is an
 //! `unsafe impl`. Each `unsafe` block is one call: `mmap`, `mremap` or `munmap` of a
-//! region this module mapped, `sysconf`, a copy between two live blocks, or the global
-//! allocator's `deallocate`, `grow` or `shrink` with the caller's pointer. Miri runs the tests below
-//! (CONTRIBUTING.md, "`unsafe`").
+//! region this module mapped, `sysconf`, a copy between two live blocks, zeroing a kept
+//! block, or the global allocator's `deallocate`, `grow` or `shrink` with the caller's
+//! pointer. Miri runs the tests below (CONTRIBUTING.md, "`unsafe`").
 
 #![allow(unsafe_code)]
 
 use std::alloc::{AllocError, Allocator, Global, Layout};
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use everygraph_core::Pages;
+use everygraph_core::{Kept, Pages};
 
 /// Blocks of this size or more are mapped on their own: 128 KiB, glibc's own mmap
 /// threshold before it rises. At 1 MiB the blocks between the two stayed in glibc's
@@ -41,16 +56,116 @@ use everygraph_core::Pages;
 /// at 128 KiB (exploratory A/B, PR #219).
 pub const LARGE_BLOCK: usize = 128 << 10;
 
+/// Freed blocks kept for reuse, at most. A kernel makes a few dozen per-node arrays and
+/// per-thread buffers at a time; the kept blocks stay far below `vm.max_map_count`.
+pub const KEPT_BLOCKS: usize = 256;
+
 /// The page backend of a native build: give it to
 /// [`Budget::with_pages`](everygraph_core::Budget::with_pages).
 ///
 /// On Unix, blocks of [`LARGE_BLOCK`] bytes or more are anonymous private maps, at a
-/// multiple of 2 MiB from 2 MiB on; freeing one unmaps it. Smaller blocks, and blocks
-/// aligned to more than a page, come from the global allocator. Elsewhere every block
-/// does.
-pub static PAGES: Pages = Pages::new("anonymous maps", &Maps);
+/// multiple of 2 MiB from 2 MiB on; a freed one is kept for reuse (module
+/// documentation) or unmapped. Smaller blocks, and blocks aligned to more than a page,
+/// come from the global allocator. Elsewhere every block does.
+pub static PAGES: Pages = Pages::new("anonymous maps", &Maps).keeping(&SHELF);
 
 struct Maps;
+
+/// The freed blocks kept for reuse, and their bytes.
+static SHELF: Shelf = Shelf {
+    blocks: Mutex::new(Vec::new()),
+    bytes: AtomicU64::new(0),
+};
+
+struct Shelf {
+    /// Each block's start and length, a whole number of pages as [`sys::map`] mapped.
+    blocks: Mutex<Vec<Block>>,
+    bytes: AtomicU64,
+}
+
+struct Block {
+    start: NonNull<u8>,
+    len: usize,
+}
+
+// SAFETY: a kept block is owned by the shelf alone: no reference to its pages exists
+// until `take` hands it out, so its pointer can move between threads.
+unsafe impl Send for Block {}
+
+impl Shelf {
+    fn lock(&self) -> MutexGuard<'_, Vec<Block>> {
+        self.blocks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The smallest kept block of at least `len` bytes (a whole number of pages), cut to
+    /// `len`; `None` if no block is that large.
+    fn take(&self, len: usize) -> Option<NonNull<u8>> {
+        let mut blocks = self.lock();
+        // Miri unmaps only whole regions, so there a block is reused at its own length.
+        // A block moved by `mremap` may not start on a huge page, which a map of that
+        // size does.
+        let fits = |b: &Block| {
+            (b.len == len || (b.len > len && !cfg!(miri)))
+                && (len < sys::HUGE_PAGE
+                    || cfg!(miri)
+                    || b.start.addr().get() % sys::HUGE_PAGE == 0)
+        };
+        let (at, _) = blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| fits(b))
+            .min_by_key(|(_, b)| b.len)?;
+        let block = blocks.swap_remove(at);
+        drop(blocks);
+        self.bytes
+            .fetch_sub(everygraph_core::widen(block.len), Ordering::Relaxed);
+        if block.len > len {
+            // SAFETY: `len` and `block.len` are whole pages, so the tail is the end of
+            // the block's map, page-aligned, and nothing refers to it.
+            unsafe { sys::unmap_tail(block.start, block.len, len) };
+        }
+        Some(block.start)
+    }
+
+    /// Keeps the freed block at `start` of `len` bytes, a whole number of pages; `false`
+    /// when [`KEPT_BLOCKS`] are kept already.
+    fn keep(&self, start: NonNull<u8>, len: usize) -> bool {
+        let mut blocks = self.lock();
+        if blocks.len() >= KEPT_BLOCKS {
+            return false;
+        }
+        blocks.push(Block { start, len });
+        self.bytes
+            .fetch_add(everygraph_core::widen(len), Ordering::Relaxed);
+        true
+    }
+}
+
+impl Kept for Shelf {
+    fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    fn give_back(&self, bytes: u64) {
+        let mut given = 0;
+        while given < bytes {
+            // The largest first: the fewest maps to undo.
+            let block = {
+                let mut blocks = self.lock();
+                let Some((at, _)) = blocks.iter().enumerate().max_by_key(|(_, b)| b.len) else {
+                    return;
+                };
+                blocks.swap_remove(at)
+            };
+            let len = everygraph_core::widen(block.len);
+            self.bytes.fetch_sub(len, Ordering::Relaxed);
+            // SAFETY: the shelf owned the block, a whole map of `block.len` bytes that
+            // `sys::map` made; nothing refers to it.
+            unsafe { sys::unmap_block(block.start, block.len) };
+            given += len;
+        }
+    }
+}
 
 /// Whether a block of `layout` is mapped on its own.
 fn mapped(layout: Layout) -> bool {
@@ -74,24 +189,33 @@ unsafe impl Allocator for Maps {
         if !mapped(layout) {
             return Global.allocate(layout);
         }
-        let start = sys::map(layout.size()).ok_or(AllocError)?;
+        let start = map_or_reuse(layout.size()).ok_or(AllocError)?.0;
         Ok(NonNull::slice_from_raw_parts(start, layout.size()))
     }
 
     fn allocate_zeroed(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        if mapped(layout) {
-            // Fresh anonymous pages are zero.
-            self.allocate(layout)
-        } else {
-            Global.allocate_zeroed(layout)
+        if !mapped(layout) {
+            return Global.allocate_zeroed(layout);
         }
+        let (start, reused) = map_or_reuse(layout.size()).ok_or(AllocError)?;
+        if reused {
+            // SAFETY: the block is `layout.size()` bytes or more, and the caller gets it
+            // only after this.
+            unsafe { start.as_ptr().write_bytes(0, layout.size()) };
+        }
+        // Fresh anonymous pages are zero.
+        Ok(NonNull::slice_from_raw_parts(start, layout.size()))
     }
 
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
         if mapped(layout) {
-            // SAFETY: the block is mapped, so `allocate` made it with `sys::map` of this
-            // size; the caller guarantees it is live and not used again.
-            unsafe { sys::unmap_block(ptr, layout.size()) };
+            let len = layout.size().next_multiple_of(sys::page());
+            if !SHELF.keep(ptr, len) {
+                // SAFETY: the block is mapped, so `allocate` made it with `sys::map` of
+                // this size or took a kept block cut to it; the caller guarantees it is
+                // live and not used again.
+                unsafe { sys::unmap_block(ptr, layout.size()) };
+            }
         } else {
             // SAFETY: the block is not mapped, so `allocate` took it from `Global` with
             // this layout; the caller guarantees it is live and not used again.
@@ -139,6 +263,16 @@ unsafe impl Allocator for Maps {
         }
         // SAFETY: the caller's guarantees for `shrink`, passed on unchanged.
         unsafe { default_resize(self, ptr, old, new) }
+    }
+}
+
+/// A block of `size` bytes, rounded up to whole pages: a kept one if one is large enough
+/// (`true`), else a fresh map.
+fn map_or_reuse(size: usize) -> Option<(NonNull<u8>, bool)> {
+    let len = size.checked_next_multiple_of(sys::page())?;
+    match SHELF.take(len) {
+        Some(start) => Some((start, true)),
+        None => sys::map(size).map(|start| (start, false)),
     }
 }
 
@@ -235,6 +369,17 @@ mod sys {
         unsafe { unmap(start.as_ptr(), rounded) };
     }
 
+    /// Unmaps the pages of a block of `len` bytes after its first `keep` bytes.
+    ///
+    /// # Safety
+    ///
+    /// `start` is a map of `len` bytes that this module made, `keep < len`, both whole
+    /// pages, and nothing refers to the pages after `keep`.
+    pub(super) unsafe fn unmap_tail(start: NonNull<u8>, len: usize, keep: usize) {
+        // SAFETY: the caller's guarantee.
+        unsafe { unmap(start.as_ptr().wrapping_add(keep), len - keep) };
+    }
+
     fn raw_map(len: usize) -> Option<NonNull<u8>> {
         // SAFETY: an anonymous private map at an address the kernel chooses overlaps
         // nothing the process holds; no file descriptor is involved (`-1`, offset 0).
@@ -304,6 +449,8 @@ mod sys {
 mod sys {
     use std::ptr::NonNull;
 
+    pub(super) const HUGE_PAGE: usize = 2 << 20;
+
     pub(super) fn page() -> usize {
         unreachable!("only Unix maps blocks")
     }
@@ -313,6 +460,10 @@ mod sys {
     }
 
     pub(super) unsafe fn unmap_block(_: NonNull<u8>, _: usize) {
+        unreachable!("only Unix maps blocks")
+    }
+
+    pub(super) unsafe fn unmap_tail(_: NonNull<u8>, _: usize, _: usize) {
         unreachable!("only Unix maps blocks")
     }
 

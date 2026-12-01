@@ -6,6 +6,7 @@
 //! lists every section.
 
 use std::fmt::Write as _;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -51,7 +52,7 @@ pub(crate) fn main(args: &Args) -> u8 {
 
 fn run(path: &Path, json: bool) -> Result<u8, Failure> {
     let budget = Machine::probe().budget(&Common::default())?;
-    let memory = machine::memory(budget);
+    let memory = machine::memory(budget, NonZeroUsize::MIN, machine::file_bytes(path));
     let graph = graph::open(path, &memory, budget)?;
     let record = graph
         .container()

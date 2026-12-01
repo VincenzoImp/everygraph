@@ -119,7 +119,11 @@ impl Plan {
             ..build::GraphOptions::default()
         };
         let options = build::BuildOptions::new(graph, threads);
-        let estimate = build::estimate(&sample.build, &options, budget);
+        // The build plans in the ledger: the budget less the reserve (P-20), which the
+        // smallest budget shown adds back.
+        let reserve = everygraph_core::reserve(threads.get(), 0);
+        let mut estimate = build::estimate(&sample.build, &options, budget.saturating_sub(reserve));
+        estimate.smallest_budget = estimate.smallest_budget.saturating_add(reserve);
         let text_bytes = match reader.layout().compression {
             Compression::None => reader.source().len(),
             _ => reader.source().len() * MODEL_COMPRESSION_RATIO,

@@ -54,8 +54,10 @@ use std::io;
 use std::sync::Arc;
 
 mod budget;
+mod reserve;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
+pub use reserve::reserve;
 
 /// The allocator that buffers held through an accountant come from, with a name for
 /// reports. Copying it is cheap: it is a reference to a static allocator.
@@ -63,6 +65,18 @@ pub use budget::{Budget, MemoryReport, PurposeUsage};
 pub struct Pages {
     name: &'static str,
     allocator: &'static (dyn Allocator + Sync),
+    kept: Option<&'static dyn Kept>,
+}
+
+/// The blocks an allocator keeps after they are freed, to give them out again without
+/// fresh page faults. A root [`Budget`] counts them as held: it gives some back before
+/// a reservation would take the ledger and the kept blocks together above its limit.
+pub trait Kept: Sync {
+    /// Bytes kept now.
+    fn bytes(&self) -> u64;
+
+    /// Gives back to the system at least `bytes` of what is kept, or all of it.
+    fn give_back(&self, bytes: u64);
 }
 
 impl Pages {
@@ -72,7 +86,33 @@ impl Pages {
     /// Buffers from `allocator`, reported as `name`.
     #[must_use]
     pub const fn new(name: &'static str, allocator: &'static (dyn Allocator + Sync)) -> Self {
-        Self { name, allocator }
+        Self {
+            name,
+            allocator,
+            kept: None,
+        }
+    }
+
+    /// The same pages, whose allocator keeps freed blocks as `kept` says.
+    #[must_use]
+    pub const fn keeping(self, kept: &'static dyn Kept) -> Self {
+        Self {
+            kept: Some(kept),
+            ..self
+        }
+    }
+
+    /// Bytes the allocator keeps of freed blocks.
+    #[must_use]
+    pub fn kept(&self) -> u64 {
+        self.kept.map_or(0, Kept::bytes)
+    }
+
+    /// Gives back at least `bytes` of the kept blocks, or all of them.
+    pub fn give_back(&self, bytes: u64) {
+        if let Some(kept) = self.kept {
+            kept.give_back(bytes);
+        }
     }
 
     /// The name given to [`new`](Self::new).

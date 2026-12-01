@@ -81,7 +81,7 @@ pub use file::FileSource;
 pub use machine::{physical_cores, storage};
 pub use memory_probe::{ProcMemoryProbe, memory_backed};
 pub use mmap::MmapSource;
-pub use pages::{LARGE_BLOCK, PAGES};
+pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
 pub use read_pool::{PoolSettings, ReadPool};
 pub use sink::{AppendSink, BlockWriter, FileSink, SpillLogs, persist};
 

@@ -73,7 +73,7 @@ pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{Call, InLists as Use, Needs, Shape};
 
 use cost::Supplies;
-pub use cost::advice;
+pub use cost::{advice, default_budget};
 pub use document::typed;
 
 use crate::represent::{self, Rep};
@@ -363,6 +363,8 @@ pub struct Plan {
     graph: Graph,
     machine: Machine,
     budget: u64,
+    /// The part of the budget the process holds outside the ledger.
+    reserve: u64,
     budget_from: Origin,
     threads: NonZeroUsize,
     threads_from: Origin,
@@ -527,6 +529,10 @@ fn choose(
     budget: u64,
     threads: NonZeroUsize,
 ) -> Plan {
+    // The process holds memory no ledger counts: the reserve comes out of the budget
+    // first, and every choice below is made in what is left (P-20).
+    let reserve = everygraph_core::reserve(threads.get(), graph.bytes);
+    let (whole, budget) = (budget, budget.saturating_sub(reserve));
     let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
     let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
     let supplies = supplies(&needs, graph, &usable);
@@ -666,7 +672,8 @@ fn choose(
         stored,
         graph: graph.clone(),
         machine: *machine,
-        budget,
+        budget: whole,
+        reserve,
         budget_from: Origin::Default,
         threads,
         threads_from: Origin::Default,
@@ -678,7 +685,7 @@ fn choose(
         settings,
         window,
         cost,
-        peak,
+        peak: peak.saturating_add(reserve),
         phases,
         refusal: None,
     }
@@ -771,6 +778,14 @@ impl Plan {
         self.budget
     }
 
+    /// The part of the budget that the process holds outside the ledger (P-20): its
+    /// threads, the page tables of the graph file, the process itself. A run's ledger
+    /// gets the budget less this.
+    #[must_use]
+    pub fn reserve(&self) -> u64 {
+        self.reserve
+    }
+
     /// The threads to run on.
     #[must_use]
     pub fn threads(&self) -> NonZeroUsize {
@@ -841,7 +856,8 @@ impl Plan {
     }
 
     /// The most memory the run holds: the estimate's peak, an upper bound of what the
-    /// kernel reserves when the plan is [`bounded`](Self::bounded).
+    /// kernel reserves when the plan is [`bounded`](Self::bounded), and the
+    /// [`reserve`](Self::reserve).
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
         self.peak

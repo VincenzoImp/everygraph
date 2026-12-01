@@ -1015,13 +1015,12 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
         tier: Some(Tier::Raw),
         ..one
     };
-    let with_raw = planned(&s, &bfs, PLENTY, raw, &mut Session::new())
-        .0
-        .peak_bytes();
-    let alone = planned(&s, &core, PLENTY, one, &mut Session::new())
-        .0
-        .peak_bytes();
-    let budget = (with_raw * 10 / 9 + 1).max(alone);
+    let ledger = |p: Plan| p.peak_bytes() - p.reserve();
+    let first = planned(&s, &bfs, PLENTY, raw, &mut Session::new()).0;
+    let reserve = first.reserve();
+    let with_raw = ledger(first);
+    let alone = ledger(planned(&s, &core, PLENTY, one, &mut Session::new()).0);
+    let budget = reserve + (with_raw * 10 / 9 + 1).max(alone);
     let accountant = Arc::new(Budget::new(budget));
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
@@ -1029,7 +1028,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     assert!(got.is_ok() && plan.builds_raw(), "{plan}");
     let held = session.raw_bytes().expect("the copy is built");
     assert!(
-        alone + held > budget,
+        reserve + alone + held > budget,
         "the test needs a copy that does not fit beside"
     );
     let (plan, got) = planned_in(&s, &core, budget, one, &mut session, &memory);
@@ -1472,7 +1471,7 @@ fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
         fits.to_string(),
         "\
 Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
-  fits     peak 12.8 kB of 1.1 GB budget
+  fits     peak 18.9 MB of 1.1 GB budget
 
   1  keep per-node state              memory              248 B
   2  compute ranks                    memory            12.4 kB   100 iterations at most
@@ -1486,7 +1485,7 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
         refused.to_string(),
         "\
 Plan for components() on test.eg
-  fits     no — needs 12.7 kB, the budget is 100 B
+  fits     no — needs 18.9 MB, the budget is 100 B
 
   1  keep per-node state              memory              212 B
   2  join components                  edges from disk   12.4 kB   2 passes
@@ -1497,7 +1496,7 @@ Plan for components() on test.eg
   threads  1 · reads: components default read-ahead
 
   Ways forward:
-    --memory 13kB            the smallest budget that works"
+    --memory 19MB            the smallest budget that works"
     );
     let doc = json(&fits.to_json());
     assert_eq!(
@@ -1522,7 +1521,7 @@ Plan for components() on test.eg
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":12752,"low":12752,"high":12752,"basis":"model"},
+                "peak_memory_bytes":{"value":18887121,"low":18887121,"high":18887121,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,

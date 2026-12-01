@@ -254,7 +254,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             plan.tier,
             plan.supplies,
         );
-        let needs = (plan.graph.held + cost.peak()).max(plan.graph.opened);
+        let needs = (plan.graph.held + cost.peak()).max(plan.graph.opened) + plan.reserve;
         if needs <= plan.budget {
             let shown = match value {
                 Arg::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
@@ -285,7 +285,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         "per-node state"
     };
     // The rest of what it needs: the readers' buffers, what the open graph and the
-    // session hold.
+    // session hold, and the reserve.
     let rest = smallest.saturating_sub(state);
     let mut why = format!(
         "{} needs {}: {} for {what} ({} nodes × {} bytes)",

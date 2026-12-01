@@ -336,8 +336,11 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         events: [None, None],
         directed: g.file.directed(),
     };
-    // What the plan counts outside the run's own budget: the open graph's indexes.
-    let limit = plan.budget().saturating_sub(g.facts.held);
+    // What the plan counts outside the run's own budget: the open graph's indexes, and
+    // the reserve for what no ledger counts (P-20).
+    let limit = plan
+        .budget()
+        .saturating_sub(g.facts.held.saturating_add(plan.reserve()));
     let (mut seconds, mut hashes, mut ledger) = (Vec::new(), Vec::new(), 0_u64);
     for _ in 0..cell.repetitions.max(1) {
         let run_budget = Arc::new(budget(limit));
@@ -354,7 +357,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             }
         };
         hashes.push(hash(&output));
-        ledger = ledger.max(run_budget.peak() + (plan.budget() - limit));
+        ledger = ledger.max(run_budget.peak() + g.facts.held);
     }
     if hashes.windows(2).any(|w| w[0] != w[1]) {
         return Err(format!(
