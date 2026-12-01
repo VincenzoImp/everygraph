@@ -510,10 +510,12 @@ fn under<S: Source>(source: &S, hub: u32, limit: u64) -> (Result<(), Error>, Res
 /// fit, and a reader gives the hub's buffer and its reservation back after the call.
 #[test]
 fn readers_are_reserved_against_the_budget() {
-    let (offsets, targets) = graph(4000, 3, false);
+    let (offsets, targets) = graph(200_000, 3, true);
     let s = store("budget", offsets, targets);
-    // Longer than a reader's first buffer of list ends.
-    let hub = 2000;
+    // Longer than a reader's first buffer of list ends, and a record longer than a
+    // stream's usual window, so that the stream reader grows past it and must give the
+    // buffer back.
+    let hub = 100_000;
     assert!(s.list(hub).len() > 2000);
     let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
     let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
@@ -526,11 +528,9 @@ fn readers_are_reserved_against_the_budget() {
             high > low && high >= hub_bytes,
             "{name}: {low} → {high}, hub {hub_bytes} B"
         );
-        // A reader's usual buffer may grow during the call (a stream's doubles up to its
-        // window), but the hub's buffer is given back.
         assert!(
-            after < low + hub_bytes,
-            "{name}: {after} B held after the hub, {low} before, hub {hub_bytes} B"
+            after <= low,
+            "{name}: {after} B held after the hub, {low} before"
         );
         let limit = (low + high) / 2;
         let (a, b) = match name {

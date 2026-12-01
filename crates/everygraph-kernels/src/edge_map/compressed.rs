@@ -25,9 +25,10 @@
 //!
 //! - **Scans read ahead.** When a task needs a record outside the window, one read fills
 //!   the window from that record, up to the window's size or the task's end. The bytes
-//!   the window already holds from there on are moved, not read again. So a scan reads
-//!   about the data part once: at most 1.05 times it at the smallest window, counted at
-//!   the source in `tests/stream.rs`.
+//!   the window already holds from there on are moved, not read again, unless the
+//!   window grows (it starts small and doubles). So a scan reads about the data part
+//!   once: at most 1.05 times it at the smallest window, counted at the source in
+//!   `tests/stream.rs`.
 //! - **Only active lists.** In a block where at most half the nodes pass the filter,
 //!   only the records of the nodes that pass are read, merged where they are less than
 //!   16 KiB apart. So a kernel whose active set shrinks (bottom-up BFS, the finish of
@@ -225,8 +226,8 @@ impl<'a> Compressed<'a> {
     /// The most memory one reader of a stream made with `window` reserves, over an
     /// adjacency of `nodes` nodes, `entries` entries, `data_bytes` bytes of records and
     /// a longest list of `longest` entries, with batches of about `batch` entries: its
-    /// buffer and its decode batch, each while it grows from its usual size to the
-    /// longest list's. A reader of data in memory reserves less: its decode batch only.
+    /// buffer, the usual window or the longest record, and its decode batch while it
+    /// grows from its usual size to the longest list's. A reader of data in memory reserves less: its decode batch only.
     #[must_use]
     pub fn reader_bytes(
         nodes: u32,
@@ -246,12 +247,8 @@ impl<'a> Compressed<'a> {
         let decode = 2 * ends + targets(batch) + targets(long);
         let usual = usual(rounded(window), data_bytes, ix(batch)) as u64 + ALIGN;
         let record = record_bound(u64::from(longest)).min(data_bytes) + 3 * ALIGN;
-        let buffer = if record > usual {
-            usual + record
-        } else {
-            usual
-        };
-        buffer + decode + (lists * size_of::<u32>()) as u64
+        // One buffer at a time (`Window::shift`).
+        usual.max(record) + decode + (lists * size_of::<u32>()) as u64
     }
 }
 
@@ -279,13 +276,14 @@ struct Window {
 }
 
 impl Window {
-    /// Moves `buf[keep]` to the start of a buffer of at least `len` bytes, and returns
-    /// the bytes kept. A larger buffer is reserved before it is made: twice the old one,
-    /// up to `usual`, or `len` if that is more. So a reader that reads a few short lists
-    /// holds about what it read, not a window: the number of readers alive at once
-    /// depends on the schedule, and their buffers must not make a run's peak depend on
-    /// it. A buffer that a long list grew is freed first and keeps nothing, so a reader
-    /// never holds two grown buffers at once.
+    /// Makes `buf` at least `len` bytes, and returns how many bytes at its start are
+    /// `buf[keep]`, moved there. A larger buffer is twice the old one, up to `usual`, or
+    /// `len` if that is more. So a reader that reads a few short lists holds about what
+    /// it read, not a window: the number of readers alive at once depends on the
+    /// schedule, and their buffers must not make a run's peak depend on it. The old
+    /// buffer is freed before the new one is reserved, and keeps nothing: a reader never
+    /// holds two buffers, so it holds at most `usual` or the longest record. The kept
+    /// bytes are read again, at most one window at each growth.
     fn shift(&mut self, len: usize, keep: Range<usize>) -> Result<usize, Error> {
         self.bytes = 0..0;
         if len <= self.buf.len() {
@@ -293,29 +291,21 @@ impl Window {
             self.buf.as_mut_slice().copy_within(keep, 0);
             return Ok(kept);
         }
-        let keep = if self.buf.len() > self.usual {
-            self.buf = AlignedBuf::default();
-            self.held.shrink(self.held.bytes());
-            0..0
-        } else {
-            keep
-        };
         let want = len.max(self.usual.min(2 * self.buf.len()));
+        self.buf = AlignedBuf::default();
+        self.held.shrink(self.held.bytes());
         // `AlignedBuf` holds its length and less than `ALIGN` bytes of padding.
         let heap = want as u64 + ALIGN;
         self.held.try_grow(heap)?;
-        let Ok(mut buf) = AlignedBuf::try_zeroed(want) else {
+        let Ok(buf) = AlignedBuf::try_zeroed(want) else {
             self.held.shrink(heap);
             return Err(Error::Memory(MemoryError::AllocationFailed {
                 purpose: "edge-map stream window",
                 bytes: heap,
             }));
         };
-        let kept = keep.len();
-        buf.as_mut_slice()[..kept].copy_from_slice(&self.buf.as_slice()[keep]);
         self.buf = buf;
-        self.held.shrink(self.held.bytes() - heap);
-        Ok(kept)
+        Ok(0)
     }
 
     /// The bytes of the data part `range`, if the window holds them.
@@ -366,18 +356,14 @@ impl Stream<'_> {
         Ok((window, active))
     }
 
-    /// The window, taken at the first read, and beside it a buffer for the whole record
-    /// when it is longer than the window (`Window::shift`), and the decode batch of a
-    /// part.
+    /// The window, or a buffer for the whole record when it is longer (one at a time,
+    /// `Window::shift`), and the decode batch of a part.
     fn list_bytes(&self, entries: u64, part: u64, batch: usize) -> u64 {
         let usual = usual(self.window, self.index.data_bytes(), batch) as u64 + ALIGN;
         let record = (record_bound(entries) + 1).min(self.index.data_bytes()) + 3 * ALIGN;
-        let buffer = if record > usual {
-            usual + record
-        } else {
-            usual
-        };
-        buffer.saturating_add(DecodeReader::batch_bytes(part))
+        usual
+            .max(record)
+            .saturating_add(DecodeReader::batch_bytes(part))
     }
 
     /// The end of the batch that starts at `at`, as [`Adjacency::decode_nodes`] cuts
@@ -415,7 +401,7 @@ impl Stream<'_> {
     /// Makes the window hold `need`. On a miss, the window becomes `need.start` (rounded
     /// down to 4 KiB) to at least `need.end` and at most one window, or to `limit(cap)`
     /// if that is less, where `cap` is the end of one window. The bytes it already holds
-    /// from there on are moved, not read again, so a scan reads each byte once.
+    /// from there on are moved, not read again, unless the window grows.
     fn fill(
         &self,
         w: &mut Window,

@@ -268,6 +268,50 @@ fn a_reader_of_one_short_list_reserves_about_its_record() {
     );
 }
 
+/// A scan task that ends partway into a window, then a task over several windows of
+/// records shorter than the window: the reader's buffer grows, and it never holds the old
+/// buffer beside the new one, so its reservations stay within
+/// [`Compressed::reader_bytes`].
+#[test]
+fn a_growing_window_stays_within_reader_bytes() {
+    let n = 20_000;
+    let (encoded, index) = encoded(n);
+    let data = Counted::new(&encoded.data);
+    let (window, batch) = (64 << 10, 64);
+    let stream = Compressed::streamed(&index, &data, window).unwrap();
+    let budget = Arc::new(Budget::unlimited());
+    let memory = Memory::from(budget.clone());
+    let lists = (n.div_ceil(4096).next_power_of_two().clamp(64, 4096) as usize).max(FRONTIER_GRAIN);
+    let mut reader = stream.reader(&memory, batch, lists).unwrap();
+    let ends = |from: u32, bytes: u64| {
+        (from..n)
+            .find(|&v| index.data_range(from..v).end - index.data_range(from..v).start >= bytes)
+            .unwrap()
+    };
+    let first = ends(0, window as u64 * 9 / 10);
+    let second = ends(first, 4 * window as u64);
+    for task in [0..first, first..second] {
+        stream.begin_task(&mut reader, task.clone());
+        stream
+            .scan(&mut reader, task, |_| true, |_, _, _| ())
+            .unwrap();
+    }
+    let longest = index.degrees(0..n).max().unwrap();
+    let bound = Compressed::reader_bytes(
+        n,
+        index.entries(),
+        index.data_bytes(),
+        longest,
+        window,
+        batch,
+    );
+    assert!(
+        budget.peak() <= bound,
+        "{} B reserved, {bound} B bound",
+        budget.peak()
+    );
+}
+
 /// One reader that reads three hubs, each longer than the last, without going back to
 /// the pool between them: it frees each grown buffer before it grows again, so its
 /// reservations never pass [`Compressed::reader_bytes`].
