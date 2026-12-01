@@ -572,15 +572,16 @@ impl<'g> Moving<'g> {
     /// Adds each node's mass, skew and size to its community's.
     fn count<S: Source>(&self, plan: &Plan<'_, 'g, S>, k: &Strengths) -> Result<(), Error> {
         let det = !self.size.is_empty();
+        let (sigma, delta, size) = (self.sigma.whole(), self.delta.whole(), self.size.whole());
         let mass = k.mass();
         plan.vertices((), |(): &mut (), (), _, v, _| {
             let c = self.comm.load(v, Relaxed).index();
-            self.sigma[c].fetch_add(mass[v.index()], Relaxed);
+            sigma[c].fetch_add(mass[v.index()], Relaxed);
             if let Some(d) = &k.skew {
-                self.delta[c].fetch_add(d[v.index()], Relaxed);
+                delta[c].fetch_add(d[v.index()], Relaxed);
             }
             if det {
-                self.size[c].fetch_add(1, Relaxed);
+                size[c].fetch_add(1, Relaxed);
             }
         })
     }
@@ -953,6 +954,12 @@ fn decide<'g, S: Source>(
     let u = row.node;
     let (w, m) = (g.w, g.mass[u.index()]);
     let c = st.comm.load(u, Relaxed).get();
+    let (sigma, delta, sizes, salts) = (
+        st.sigma.whole(),
+        st.delta.whole(),
+        st.size.whole(),
+        st.salt.whole(),
+    );
     w.each(row, |v, x| {
         if v != u {
             table.add(st.comm.load(v, Relaxed).get(), x);
@@ -967,17 +974,17 @@ fn decide<'g, S: Source>(
     // The value of `u` in `d` without itself: "Objectives".
     let value_in = |kud: u64, d: u32| {
         let own = d == c;
-        let sigma = st.sigma[d as usize].load(Relaxed);
+        let sigma = sigma[d as usize].load(Relaxed);
         let v = real(kud) - f * real(if own { sigma.saturating_sub(m) } else { sigma });
         match skew {
             None => v,
             Some((su, h)) => {
-                let delta = st.delta[d as usize].load(Relaxed);
+                let delta = delta[d as usize].load(Relaxed);
                 v + h * signed(if own { delta - su } else { delta })
             }
         }
     };
-    let salt = st.salt[u.index()];
+    let salt = salts[u.index()];
     let (mut stay, mut best) = (0, None::<(f64, u32)>);
     for (d, kud) in table.entries() {
         if d == c {
@@ -988,9 +995,8 @@ fn decide<'g, S: Source>(
             continue;
         }
         let value = value_in(kud, d);
-        let better = best.is_none_or(|(b, bd)| {
-            value > b || (value == b && before(st.salt.whole(), salt, d, bd))
-        });
+        let better =
+            best.is_none_or(|(b, bd)| value > b || (value == b && before(salts, salt, d, bd)));
         if better {
             best = Some((value, d));
         }
@@ -1001,7 +1007,7 @@ fn decide<'g, S: Source>(
         return None;
     }
     if ctx.det() && d > c {
-        let size = |x: u32| st.size[x as usize].load(Relaxed);
+        let size = |x: u32| sizes[x as usize].load(Relaxed);
         if size(c) == 1 && size(d) == 1 {
             return None;
         }
@@ -1019,15 +1025,16 @@ fn relocate<'g, S: Source>(
 ) {
     let c = st.comm.load(u, Relaxed);
     let m = g.mass[u.index()];
-    st.sigma[c.index()].fetch_sub(m, Relaxed);
-    st.sigma[d.index()].fetch_add(m, Relaxed);
+    let (sigma, delta, size) = (st.sigma.whole(), st.delta.whole(), st.size.whole());
+    sigma[c.index()].fetch_sub(m, Relaxed);
+    sigma[d.index()].fetch_add(m, Relaxed);
     if let Some(s) = g.skew {
-        st.delta[c.index()].fetch_sub(s[u.index()], Relaxed);
-        st.delta[d.index()].fetch_add(s[u.index()], Relaxed);
+        delta[c.index()].fetch_sub(s[u.index()], Relaxed);
+        delta[d.index()].fetch_add(s[u.index()], Relaxed);
     }
     if det {
-        st.size[c.index()].fetch_sub(1, Relaxed);
-        st.size[d.index()].fetch_add(1, Relaxed);
+        size[c.index()].fetch_sub(1, Relaxed);
+        size[d.index()].fetch_add(1, Relaxed);
     }
     st.comm.store(u, d, Relaxed);
 }
@@ -1061,7 +1068,7 @@ pub(crate) fn local_move<'g, S: Source>(
     ctx: &Ctx<'_>,
     tol: f64,
 ) -> Result<Moved, Error> {
-    let plan = g.plan;
+    let (plan, active) = (g.plan, st.active.whole());
     let heavy = match schedule {
         Schedule::Rounds { .. } => Vec::new(),
         Schedule::Order { .. } => heavy(g, ctx.total),
@@ -1080,13 +1087,13 @@ pub(crate) fn local_move<'g, S: Source>(
     let visit =
         |acc: &mut (Gain, u64), row: Row<'_, 'g>, worker: &mut Worker<'_, 'g, S, Lent<'_>>| {
             let u = row.node;
-            st.active[u.index()].store(false, Relaxed);
+            active[u.index()].store(false, Relaxed);
             let Some(table) = worker.scratch.begin(row.list.len()) else {
                 return;
             };
             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
                 relocate(g, st, u, d, false);
-                wake(st.active.whole(), row.list);
+                wake(active, row.list);
                 *acc = acc.add((Gain::of(gain), 1));
             }
         };
@@ -1101,7 +1108,7 @@ pub(crate) fn local_move<'g, S: Source>(
             Schedule::Rounds { ids, starts } => {
                 for r in starts.windows(2) {
                     let (frontier, _held) = take(plan, tables, &ids.whole()[r[0]..r[1]], |v| {
-                        st.active[v.index()].swap(false, Relaxed)
+                        active[v.index()].swap(false, Relaxed)
                     })?;
                     if frontier.is_empty() {
                         continue;
@@ -1133,7 +1140,7 @@ pub(crate) fn local_move<'g, S: Source>(
                                 return;
                             };
                             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
-                                wake(st.active.whole(), row.list);
+                                wake(active, row.list);
                                 let c = st.comm.load(u, Relaxed).get();
                                 acc.0.push(Move {
                                     pair: pair(c, d.get()),
@@ -1151,7 +1158,7 @@ pub(crate) fn local_move<'g, S: Source>(
             }
             Schedule::Order { ids } => {
                 let (frontier, _held) = take(plan, tables, ids.whole(), |v| {
-                    light(v) && st.active[v.index()].load(Relaxed)
+                    light(v) && active[v.index()].load(Relaxed)
                 })?;
                 processed = frontier.len();
                 let (sum, m) = drive_ahead(plan, &frontier, tables, ctx, visit)?;
@@ -1162,7 +1169,7 @@ pub(crate) fn local_move<'g, S: Source>(
         let alone: Vec<Node<'g>> = heavy_in_order
             .iter()
             .copied()
-            .filter(|v| st.active[v.index()].load(Relaxed))
+            .filter(|v| active[v.index()].load(Relaxed))
             .collect();
         for &u in &alone {
             let (sum, m) = drive(plan, &[u], tables, visit)?;
@@ -1241,6 +1248,8 @@ pub(crate) fn refine<'g, S: Source>(
             array(memory, "refinement draws", 0, |_| 0)?
         },
     };
+    let (rsigma, rdelta, proposal) = (r.rsigma.whole(), r.rdelta.whole(), r.proposal.whole());
+    let (cut, cut_change) = (r.cut.whole(), r.cut_change.whole());
     if theta.is_some() {
         plan.scan((), all, |(): &mut (), (), _, row, _| {
             let (u, b) = (row.node, st.comm.load(row.node, Relaxed));
@@ -1250,24 +1259,24 @@ pub(crate) fn refine<'g, S: Source>(
                     e += x;
                 }
             });
-            r.cut[u.index()].store(i64::try_from(e).expect("below 2^62"), Relaxed);
+            cut[u.index()].store(i64::try_from(e).expect("below 2^62"), Relaxed);
         })?;
     }
     let move_skew = |u: Node<'g>, d: Node<'g>| {
         if g.skew.is_some() {
             let su = skew(u.index());
-            r.rdelta[d.index()].fetch_add(su, Relaxed);
-            r.rdelta[u.index()].fetch_sub(su, Relaxed);
+            rdelta[d.index()].fetch_add(su, Relaxed);
+            rdelta[u.index()].fetch_sub(su, Relaxed);
         }
     };
     let join = |u: Node<'g>, d: Node<'g>, change: i64| {
         let mu = mass[u.index()];
         r.rcomm.store(u, d, Relaxed);
-        r.rsigma[d.index()].fetch_add(mu, Relaxed);
-        r.rsigma[u.index()].fetch_sub(mu, Relaxed);
+        rsigma[d.index()].fetch_add(mu, Relaxed);
+        rsigma[u.index()].fetch_sub(mu, Relaxed);
         move_skew(u, d);
         if theta.is_some() {
-            r.cut[d.index()].fetch_add(change, Relaxed);
+            cut[d.index()].fetch_add(change, Relaxed);
         }
     };
     let alive = |v: Node<'g>| k[v.index()] > 0;
@@ -1284,21 +1293,21 @@ pub(crate) fn refine<'g, S: Source>(
                         return;
                     };
                     if let Some((d, change)) = pick(g, &row, st, &r, table, ctx, theta) {
-                        r.proposal[u.index()].store(stamp << 32 | u64::from(d.get()), Relaxed);
+                        proposal[u.index()].store(stamp << 32 | u64::from(d.get()), Relaxed);
                         if theta.is_some() {
-                            r.cut_change[u.index()].store(change, Relaxed);
+                            cut_change[u.index()].store(change, Relaxed);
                         }
                     }
                 })?;
                 each(&frontier, |u| {
-                    let p = r.proposal[u.index()].load(Relaxed);
+                    let p = proposal[u.index()].load(Relaxed);
                     if p >> 32 != stamp {
                         return;
                     }
                     let d = node(plan, u32::try_from(p & u64::from(u32::MAX)).expect("an id"));
-                    if r.proposal[d.index()].load(Relaxed) >> 32 != stamp {
+                    if proposal[d.index()].load(Relaxed) >> 32 != stamp {
                         let change = if theta.is_some() {
-                            r.cut_change[u.index()].load(Relaxed)
+                            cut_change[u.index()].load(Relaxed)
                         } else {
                             0
                         };
@@ -1322,20 +1331,20 @@ pub(crate) fn refine<'g, S: Source>(
                 // takes no member, and a node with a member cannot be claimed, so every
                 // join follows an edge into a community that holds its seed.
                 let mu = mass[u.index()];
-                let claimed = r.rsigma[u.index()].compare_exchange(mu, 0, Relaxed, Relaxed);
+                let claimed = rsigma[u.index()].compare_exchange(mu, 0, Relaxed, Relaxed);
                 if claimed.is_err() {
                     return;
                 }
                 let joined =
-                    r.rsigma[d.index()].try_update(Relaxed, Relaxed, |s| (s != 0).then(|| s + mu));
+                    rsigma[d.index()].try_update(Relaxed, Relaxed, |s| (s != 0).then(|| s + mu));
                 if joined.is_ok() {
                     r.rcomm.store(u, d, Relaxed);
                     move_skew(u, d);
                     if theta.is_some() {
-                        r.cut[d.index()].fetch_add(change, Relaxed);
+                        cut[d.index()].fetch_add(change, Relaxed);
                     }
                 } else {
-                    r.rsigma[u.index()].store(mu, Relaxed);
+                    rsigma[u.index()].store(mu, Relaxed);
                 }
             })?;
         }
@@ -1356,8 +1365,9 @@ fn pick<'g, S: Source>(
     theta: Option<f64>,
 ) -> Option<(Node<'g>, i64)> {
     let (u, w) = (row.node, g.w);
+    let (rsigmas, rdeltas, cuts) = (r.rsigma.whole(), r.rdelta.whole(), r.cut.whole());
     let mu = g.mass[u.index()];
-    if r.rcomm.load(u, Relaxed) != u || r.rsigma[u.index()].load(Relaxed) != mu {
+    if r.rcomm.load(u, Relaxed) != u || rsigmas[u.index()].load(Relaxed) != mu {
         return None;
     }
     let b = st.comm.load(u, Relaxed);
@@ -1372,8 +1382,8 @@ fn pick<'g, S: Source>(
     let f = gamma * real(mu);
     let su = g.skew.map_or(0, |s| s[u.index()]);
     let h = gamma * signed(su);
-    let rsigma = |d: u32| real(r.rsigma[d as usize].load(Relaxed));
-    let rdelta = |d: u32| signed(r.rdelta[d as usize].load(Relaxed));
+    let rsigma = |d: u32| real(rsigmas[d as usize].load(Relaxed));
+    let rdelta = |d: u32| signed(rdeltas[d as usize].load(Relaxed));
     // The value of `u` in the refined community `d`: "Objectives".
     let value = |kud: u64, d: u32| {
         let v = real(kud) - f * rsigma(d);
@@ -1384,13 +1394,13 @@ fn pick<'g, S: Source>(
         }
     };
     let Some(theta) = theta else {
-        let salt = st.salt[u.index()];
+        let salts = st.salt.whole();
+        let salt = salts[u.index()];
         let mut best = None::<(f64, u32)>;
         for (d, kud) in table.entries() {
             let value = value(kud, d);
-            let better = best.is_none_or(|(b, bd)| {
-                value > b || (value == b && before(st.salt.whole(), salt, d, bd))
-            });
+            let better =
+                best.is_none_or(|(b, bd)| value > b || (value == b && before(salts, salt, d, bd)));
             if kud > 0 && value > 0.0 && d != u.get() && better {
                 best = Some((value, d));
             }
@@ -1418,7 +1428,7 @@ fn pick<'g, S: Source>(
     table.sort();
     let candidates = || {
         table.sorted.iter().filter_map(|&(d, kud)| {
-            let cut = signed(r.cut[d as usize].load(Relaxed));
+            let cut = signed(cuts[d as usize].load(Relaxed));
             let rd = if g.skew.is_some() { rdelta(d) } else { 0.0 };
             let value = value(kud, d);
             (kud > 0 && d != u.get() && value >= 0.0 && cut >= penalty(rsigma(d), rd))
