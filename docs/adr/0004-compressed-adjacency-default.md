@@ -11,7 +11,7 @@
   its conditions)
 - **Validated:** four social graphs in RAM (lj, orkut, twitter-sym, Friendster; idle
   machine); point queries at the query level on orkut and twitter-sym (exploratory, r5 E1).
-  Not validated: web graphs, weighted or directed kernels (#24, ADR 0030); the read modes
+  Not validated: web graphs, weighted or directed kernels (#426, ADR 0030); the read modes
   of the streamed source on the format (`f2-01-read-mode-residency`).
 
 ## Context
@@ -251,7 +251,7 @@ for point queries at the query level on orkut and twitter-sym.
 
 ## Closed by
 
-#24 (web, weighted and directed graphs, the datasets of the validation matrix); #337
+#426 (web, weighted and directed graphs of the validation matrix; the datasets are in `datasets/`); #337
 (point queries: the flat-index tier, a leaner single-list decode, the official run). The
 read modes of the streamed source are `f2-01-read-mode-residency`; the speed of ingest
 writing the format is `f2-06-ingest-product`.

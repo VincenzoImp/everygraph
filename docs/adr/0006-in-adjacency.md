@@ -29,7 +29,7 @@ and cached in the `.eg` file, its in-adjacency.
   15.94 bits per arc (the out-adjacency 16.54), encoded in 0.99 s at 16 threads from an
   in-memory raw transpose. The transpose itself was not re-measured.
 - Not measured: building a compressed in-adjacency directly; whether directed community
-  detection or SCC need it in practice (#24 decides the directed semantics).
+  detection or SCC need it in practice (`docs/spec/graph-semantics.md` settles the directed semantics).
 
 ## Consequences
 

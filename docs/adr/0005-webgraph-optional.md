@@ -45,7 +45,7 @@ From the codec bake-off (FINDINGS § C; shared machine; 32 threads unless noted;
 
 ## What would change our mind
 
-- Web graphs become the main workload and #24 shows the 5× size difference matters more
+- Web graphs become the main workload and the validation matrix (#426) shows the 5× size difference matters more
   to users than decode speed.
 - webgraph-rs gains a WebAssembly-capable pure-Rust build, a stable release line, and a
   codec whose decode speed on social graphs at 16 threads, compared like for like with
