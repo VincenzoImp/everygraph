@@ -32,6 +32,16 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 
 **Status after PR #575 ({{#f1-04-source-seal}}).** The read-mode rule exists in the planner (`planner::read_mode`: a stream reads direct only when the memory free beside the budget is less than the data part and nothing of it is cached; otherwise buffered, with the reason where direct is not possible), with `Force.read_mode` and `Plan::read_mode()`. This issue keeps its integration with feasibility and the regime choice.
 
+**Slices** (CLAUDE.md § 2: one mechanism per pull request, each `Part of #424`).
+1. *Holders* (PR, this slice): every plan lists what it holds at its peak — the registry entry's holders, the planner's own (the open graph's indexes, read buffers, representations built or kept, page rounding) and the reserve — each with its bytes and the kind of its bound; the peak is their sum. A refusal of a bounded plan always names its smallest budget, also above the machine's memory. The plan document carries `holders` and `regime.resident_share`, and the plan and event schemas are checked again for operations on a graph.
+2. *The obvious choice* (left): in memory when every holder fits and the mapped data part is within M or cached; streamed otherwise; the thread count kept across the in-memory switch; data in memory with the in-memory settings; frontier kernels bounded by the hints' levels; the fixed thresholds (`RAW_SHARE`, the regime by `cost.data <= room`) deleted; the raw tier from {{#f1-06-measured-rates}}' rates. Criteria: threads, data in memory, read mode and regime, the recorded comparison, monotone over 1 % steps.
+3. *The default budget and the memory query* (left): P-11 on Linux, macOS and Windows, the smallest budget that fits where no figure is reported, `ProcMemoryProbe` renamed, the CI job on three runners. Touches `everygraph-io`, `everygraph-core`, the CLI's and Python's start-up.
+4. *Graph statistics* (left): the planner's graph view and the in-lists bound from the `.stats` sections of {{#f1-05-graph-stats}}; the planner tests off `csr/`.
+5. *Advice* (left): `WillNeed` in read-ahead pieces or `MADV_POPULATE_READ`, by an A/B.
+6. *`explain`* (left, needs a preview first: holders and their kinds are new text): the text form with holders, kinds, derived representations, read mode and reason, counted passes; Leiden's holders; the snapshot test.
+7. *The plan of an ingest* (left, after #576): `holders` and `regime.resident_share` in the CLI's and Python's ingest plan, so `AHEAD_OF_CODE` is empty.
+- The command-line half of the first criterion needs `everygraph run` to plan ({{#f1-08-cli-planner}}): today it opens the graph and runs without a plan, so its refusals come during the run. Through the engine (Python), every registry call runs at the smallest budget its refusal names (slice 1's evidence).
+
 **Acceptance criteria**
 - [ ] A plan admitted by the command line is never refused during its run: today `everygraph run components` on usa-road-d-ny at `--memory 4MB` is accepted and then refused mid-run (found in the review of PR #551); a test runs every registry call at the smallest budget its plan names, through the CLI.
 - [ ] The planner tests that read `$EVERYGRAPH_DATA/csr/{lj,orkut,twitter-sym}` read the bench export (`$EVERYGRAPH_DATA/export/…`, PR #558) or the `.eg` files, so `csr/` can be deleted.

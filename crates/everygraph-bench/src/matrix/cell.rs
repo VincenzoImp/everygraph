@@ -454,9 +454,11 @@ pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Valu
         &request(Some(1), threads, None, None),
     )
     .map_err(|r| r.message)?;
+    // A smallest budget above this machine's memory names a larger machine (P-15).
     let Some(smallest) = first
         .refusal()
         .and_then(|r| r.shortfall?.smallest_budget_bytes)
+        .filter(|&s| s <= ceiling)
     else {
         record["refusal"] = first.refusal().map_or(Value::Null, refusal_json);
         return Ok(record);

@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Unsupported, Value as Arg};
 use everygraph_kernels::result::regime_name;
 
-use super::{Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Shortfall, Supply, Tier, Way};
+use super::{
+    Estimate, Holder, Kind, Origin, Plan, ReadWhy, Refusal, Regime, Shortfall, Supply, Tier, Way,
+};
 use crate::represent;
 
 /// For figures in text and in a document's floats.
@@ -262,23 +264,29 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
 }
 
 /// P-13: the plan's state and buffers do not fit its budget, even on one thread when
-/// the planner chose `first` threads.
-pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
+/// the planner chose `first` threads. `on` plans another call as `plan` was planned, on
+/// its threads: a lighter value of a parameter is offered when its plan fits.
+pub(super) fn refusal(
+    plan: &Plan,
+    first: std::num::NonZeroUsize,
+    on: &dyn Fn(&Call) -> Plan,
+) -> Refusal {
     let cost = &plan.cost;
     let machine = plan.machine.memory.map(|m| m.total());
-    let smallest = plan.peak;
+    let smallest = plan.peak_bytes();
     let possible = machine.is_none_or(|m| smallest <= m);
     // Without a bound, the peak is the least the run needs, not a budget that works.
-    let known = possible && cost.bounded();
+    // With one, it is the smallest budget that works, whether this machine has it or not.
+    let known = plan.bounded();
     let call = &plan.call;
     let state = if plan.graph.kept {
-        plan.peak
+        smallest
     } else {
         cost.state()
     };
     let bytes_each = state / cost.nodes.max(1);
     let mut ways = Vec::new();
-    if !cost.bounded() {
+    if !known {
         ways.push(budget_way(
             call,
             smallest,
@@ -318,17 +326,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         if call.args().value(p.name) == Some(&Arg::from(*value)) {
             continue;
         }
-        let cost = super::cost::Cost::of(
-            &lighter,
-            &plan.needs,
-            &plan.graph,
-            plan.threads,
-            plan.tier,
-            plan.supplies,
-            plan.machine.pages,
-        );
-        let ledger = (plan.graph.held + cost.peak()).max(plan.graph.opened);
-        let needs = ledger + everygraph_core::reserve(plan.threads.get(), plan.graph.bytes, ledger);
+        let needs = on(&lighter).peak_bytes();
         if needs <= plan.budget {
             let shown = match value {
                 Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
@@ -349,11 +347,11 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             });
         }
     }
-    let what = if cost.raw > 0 {
+    let what = if cost.raw.bytes > 0 {
         "per-node state and the raw copy of the edges"
-    } else if cost.projection > 0 {
+    } else if cost.projection.bytes > 0 {
         "per-node state and the edges of both directions merged"
-    } else if cost.inn > 0 {
+    } else if cost.inn.bytes > 0 {
         "per-node state and the edges turned around"
     } else {
         "per-node state"
@@ -376,7 +374,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         ));
     }
     why.push('.');
-    let on_disk = cost.raw == 0 && cost.projection == 0;
+    let on_disk = cost.raw.bytes == 0 && cost.projection.bytes == 0;
     match machine {
         Some(m) if !possible => why.push_str(&format!(
             " The budget is {}, and this machine has {} of memory in all, so no budget \
@@ -491,12 +489,12 @@ impl Plan {
         let mut steps = vec![Step {
             what: "keep per-node state",
             place: "memory",
-            memory: Some(cost.state() - cost.raw - cost.projection - cost.inn),
+            memory: Some(cost.state() - cost.raw.bytes - cost.projection.bytes - cost.inn.bytes),
             work: match cost.unknown {
                 Some((name, _)) => Some(format!("and the {name}: no bound")),
-                None if cost.more > 0 => Some(format!(
+                None if cost.more() > 0 => Some(format!(
                     "up to {} more, then {} of scratch",
-                    size(cost.more),
+                    size(cost.more()),
                     size(cost.scratch)
                 )),
                 None => None,
@@ -508,8 +506,12 @@ impl Plan {
             _ => None,
         };
         for (rep, bytes, supply) in [
-            (Rep::InLists, cost.inn, self.supplies.inn),
-            (Rep::Projection, cost.projection, self.supplies.projection),
+            (Rep::InLists, cost.inn.bytes, self.supplies.inn),
+            (
+                Rep::Projection,
+                cost.projection.bytes,
+                self.supplies.projection,
+            ),
         ] {
             if let (Some(work), true) = (kept(supply), bytes > 0) {
                 steps.push(Step {
@@ -524,7 +526,7 @@ impl Plan {
             steps.push(Step {
                 what: represent::built(Rep::Raw).step,
                 place: "memory",
-                memory: Some(cost.raw),
+                memory: Some(cost.raw.bytes),
                 work: Some(
                     if self.build_raw {
                         "once, kept for the next searches"
@@ -565,7 +567,7 @@ impl Plan {
             _ if ratio >= 1.0 => format!("the graph is {ratio:.1}× the memory budget"),
             _ => format!(
                 "the graph is {ratio:.1}× the memory budget, and the state leaves {} of it",
-                size(self.budget.saturating_sub(self.peak))
+                size(self.budget.saturating_sub(self.peak_bytes()))
             ),
         }
     }
@@ -588,18 +590,35 @@ impl Plan {
         }
     }
 
-    /// The peak as an estimate: as the model gives it, up to what spillable holders take
-    /// when the budget has room; or, without a bound, from what it surely holds up to the
-    /// whole budget, which the run never passes.
+    /// The holders at the high end of the peak's estimate, each with its bytes there:
+    /// while the budget has room, a spillable holder takes what it may beyond its least,
+    /// then a holder without a bound takes the rest, which the run never passes.
+    fn holders_high(&self) -> Vec<(Holder, u64)> {
+        let mut room = self.budget.saturating_sub(self.peak_bytes());
+        let mut high: Vec<(Holder, u64)> = self.holders.iter().map(|h| (*h, h.bytes)).collect();
+        for (h, bytes) in &mut high {
+            if let Kind::Spillable(most) = h.kind {
+                let more = most.saturating_sub(h.bytes).min(room);
+                *bytes += more;
+                room -= more;
+            }
+        }
+        if let Some((_, bytes)) = high.iter_mut().find(|(h, _)| h.kind == Kind::Unbounded) {
+            *bytes += room;
+        }
+        high
+    }
+
+    /// The peak as an estimate: as the model gives it, up to what its holders take at
+    /// the high end ([`holders_high`](Self::holders_high)).
     fn peak_estimate(&self) -> Value {
-        let high = if self.cost.bounded() {
-            self.peak
-                .saturating_add(self.cost.more)
-                .min(self.budget.max(self.peak))
-        } else {
-            self.peak.max(self.budget)
-        };
-        json!({"value": self.peak, "low": self.peak, "high": high, "basis": "model"})
+        let peak = self.peak_bytes();
+        let high = self
+            .holders_high()
+            .iter()
+            .map(|(_, b)| *b)
+            .fold(0, u64::saturating_add);
+        json!({"value": peak, "low": peak, "high": high, "basis": "model"})
     }
 
     fn ratio(&self) -> f64 {
@@ -631,6 +650,18 @@ impl Plan {
             .steps()
             .into_iter()
             .map(|s| json!({"step": s.what, "where": s.place, "memory_bytes": s.memory, "work": s.work}))
+            .collect();
+        let holders: Vec<Value> = self
+            .holders_high()
+            .into_iter()
+            .map(|(h, bytes)| {
+                json!({
+                    "name": h.name,
+                    "bytes": bytes,
+                    "kind": h.kind.name(),
+                    "reclaimable": h.reclaimable,
+                })
+            })
             .collect();
         let phases: Vec<Value> = self
             .phases
@@ -709,7 +740,10 @@ impl Plan {
                 "ratio": self.ratio(),
                 "read_mode": self.read_mode.name(),
                 "read_mode_reason": self.read_reason(),
+                // A resident share is chosen at a pass boundary (`f2-14-planner-adaptation`).
+                "resident_share": 0,
             },
+            "holders": holders,
             "steps": steps,
             "phases": phases,
             "estimate": {
@@ -758,16 +792,20 @@ impl fmt::Display for Plan {
         writeln!(f)?;
         let budget = size(self.budget);
         match &self.refusal {
-            None if !self.cost.bounded() => writeln!(
+            None if !self.bounded() => writeln!(
                 f,
                 "  fits     peak at least {} of {budget} budget: no bound",
-                size(self.peak)
+                size(self.peak_bytes())
             )?,
-            None => writeln!(f, "  fits     peak {} of {budget} budget", size(self.peak))?,
+            None => writeln!(
+                f,
+                "  fits     peak {} of {budget} budget",
+                size(self.peak_bytes())
+            )?,
             Some(r) if r.shortfall.is_some() => writeln!(
                 f,
                 "  fits     no — needs {}, the budget is {budget}",
-                size(self.peak)
+                size(self.peak_bytes())
             )?,
             Some(r) => writeln!(f, "  fits     no — {}", r.why)?,
         }

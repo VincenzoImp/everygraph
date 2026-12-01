@@ -79,7 +79,9 @@ use everygraph_core::{AccessHint, NoDirect, ReadMode, ReadModes, Rounding, Stora
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
-use everygraph_kernels::operation::{Call, Needs, Rep, Shape, Stability, Times, Unsupported};
+use everygraph_kernels::operation::{
+    Bound, Call, Counts, Needs, Rep, Shape, Stability, Times, Unsupported,
+};
 
 use cost::Supplies;
 pub use cost::{advice, default_budget};
@@ -337,8 +339,8 @@ pub struct Shortfall {
     pub on_disk: bool,
     /// The budget.
     pub budget_bytes: u64,
-    /// The exact smallest budget that fits, the state and the readers' buffers (P-14);
-    /// `None` when no budget on this machine would.
+    /// The exact smallest budget that fits, the state and the readers' buffers (P-14),
+    /// also when the machine has less; `None` when the plan has no bound.
     pub smallest_budget_bytes: Option<u64>,
     /// The nodes of the arithmetic.
     pub nodes: u64,
@@ -387,6 +389,132 @@ pub struct Phase {
     pub advice: AccessHint,
 }
 
+/// The kind of a holder's bound (ADR 0032), as `explain` and the plan document give it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Its bytes are known before the run.
+    Exact,
+    /// The run holds at most its bytes.
+    Upper,
+    /// Its bytes are the least it needs to make progress; it holds up to this many when
+    /// the budget has room, and writes the rest to scratch.
+    Spillable(u64),
+    /// Its bytes are the least it holds: it has no bound.
+    Unbounded,
+}
+
+impl Kind {
+    /// Its name in the plan document.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::Upper => "upper",
+            Self::Spillable(_) => "spillable",
+            Self::Unbounded => "unbounded",
+        }
+    }
+}
+
+/// A holder of a plan's memory at its peak (`holders` of `docs/ux-contract.md` § 3.6):
+/// the kernel's, as its registry entry declares them, and the planner's own (the open
+/// graph's indexes, the readers' buffers, the representations built or kept, the reserve).
+/// The plan's peak is their sum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Holder {
+    /// What it holds.
+    pub name: &'static str,
+    /// Its bytes: the least, for a spillable holder or one without a bound.
+    pub bytes: u64,
+    /// The kind of its bound.
+    pub kind: Kind,
+    /// Whether it gives its memory back to a plan that needs it: a spillable holder, or a
+    /// representation the session keeps beside the run, which a plan it does not fit
+    /// beside drops.
+    pub reclaimable: bool,
+}
+
+impl Holder {
+    fn new(name: &'static str, bytes: u64, kind: Kind) -> Self {
+        Self {
+            name,
+            bytes,
+            kind,
+            reclaimable: matches!(kind, Kind::Spillable(_)),
+        }
+    }
+
+    /// The holder of an entry, on a graph of `counts`.
+    fn of(h: &everygraph_kernels::operation::Holder, counts: &Counts) -> Self {
+        let kind = match h.bound {
+            Bound::Exact => Kind::Exact,
+            Bound::Upper => Kind::Upper,
+            Bound::Spillable { .. } => Kind::Spillable(h.most(counts).unwrap_or(0)),
+            Bound::Unknown => Kind::Unbounded,
+        };
+        Self::new(h.name, h.bytes(counts), kind)
+    }
+
+    /// A representation of a run: what the build of `built` holds once it is done.
+    fn held(rep: Rep, built: &represent::Built) -> Self {
+        let kind = match built.bound {
+            Bound::Exact => Kind::Exact,
+            Bound::Unknown => Kind::Unbounded,
+            _ => Kind::Upper,
+        };
+        Self::new(represent::built(rep).holds, built.held, kind)
+    }
+
+    /// A representation that a run does not hold.
+    fn none(rep: Rep) -> Self {
+        Self::new(represent::built(rep).holds, 0, Kind::Exact)
+    }
+
+    /// `by`, a moment of the run that holds more than the holders `rest` of another, with
+    /// those of `rest` that may still grow past it at the high end: each holder without a
+    /// bound, and each spillable holder, at 0 bytes, which may take up to what `rest` holds
+    /// at its high end beyond `by`.
+    fn dominated(by: Self, rest: &[Self]) -> Vec<Self> {
+        let high = rest
+            .iter()
+            .map(|h| match h.kind {
+                Kind::Spillable(most) => most,
+                _ => h.bytes,
+            })
+            .fold(0, u64::saturating_add);
+        let mut beyond = high.saturating_sub(by.bytes);
+        let mut holders = vec![by];
+        for h in rest {
+            match h.kind {
+                Kind::Unbounded => holders.push(Self { bytes: 0, ..*h }),
+                Kind::Spillable(most) => {
+                    let takes = most.min(beyond);
+                    beyond -= takes;
+                    holders.push(Self {
+                        bytes: 0,
+                        kind: Kind::Spillable(takes),
+                        ..*h
+                    });
+                }
+                Kind::Exact | Kind::Upper => {}
+            }
+        }
+        holders
+    }
+
+    /// The most the `builds` hold before the kernel starts, `bytes`; without a bound when
+    /// a build has none, so that the plan has none either ([`Plan::bounded`]).
+    fn building(bytes: u64, builds: &[(Rep, represent::Built)]) -> Self {
+        let unbounded = builds.iter().any(|(_, b)| b.bound == Bound::Unknown);
+        let kind = if unbounded {
+            Kind::Unbounded
+        } else {
+            Kind::Upper
+        };
+        Self::new("representations being built", bytes, kind)
+    }
+}
+
 /// Where a plan takes a representation from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Supply {
@@ -423,7 +551,7 @@ pub struct Plan {
     read_mode: ReadMode,
     read_why: ReadWhy,
     cost: cost::Cost,
-    peak: u64,
+    holders: Vec<Holder>,
     phases: Vec<Phase>,
     refusal: Option<Refusal>,
 }
@@ -516,7 +644,7 @@ pub fn plan(
     let mut plan = at(first);
     if request.force.threads.is_none() {
         let mut t = first.get();
-        while plan.peak > budget && t > 1 {
+        while plan.peak_bytes() > budget && t > 1 {
             t -= 1;
             plan = at(NonZeroUsize::new(t).unwrap_or(NonZeroUsize::MIN));
         }
@@ -560,8 +688,9 @@ pub fn plan(
     };
     if let Some(refused) = refusal {
         plan.refusal = Some(document::unsupported(call, refused));
-    } else if plan.peak > budget {
-        plan.refusal = Some(document::refusal(&plan, first));
+    } else if plan.peak_bytes() > budget {
+        let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
+        plan.refusal = Some(document::refusal(&plan, first, &on));
     }
     Ok(plan)
 }
@@ -652,25 +781,38 @@ fn choose(
     };
     // A kept result is read into the budget instead of computed; the open file holds its
     // indexes beside either.
-    let peak_of = |cost: &cost::Cost| {
-        let mut peak = graph.held + if graph.kept { cost.output } else { cost.peak() };
+    let holders_of = |cost: &cost::Cost| {
+        let mut holders = vec![Holder::new("graph indexes", graph.held, Kind::Exact)];
+        if graph.kept {
+            holders.push(Holder::new("kept result", cost.output, Kind::Upper));
+        } else {
+            holders.extend(cost.at_peak());
+        }
         let mut drops = Vec::new();
         for h in &request.held {
             if h.usable && uses(h.rep) {
                 continue;
             }
-            if h.usable && peak.saturating_add(h.bytes) <= budget {
-                peak += h.bytes;
+            if h.usable && sum(&holders).saturating_add(h.bytes) <= budget {
+                holders.push(Holder {
+                    reclaimable: true,
+                    ..Holder::new(represent::built(h.rep).holds, h.bytes, Kind::Exact)
+                });
             } else {
                 drops.push(h.rep);
             }
         }
-        (peak.max(graph.opened), drops)
+        if graph.opened > sum(&holders) {
+            let opening = Holder::new("opening the graph file", graph.opened, Kind::Exact);
+            holders = Holder::dominated(opening, &holders);
+        }
+        holders.retain(|h| h.bytes > 0 || matches!(h.kind, Kind::Spillable(_) | Kind::Unbounded));
+        (holders, drops)
     };
-    let (peak, drops) = peak_of(&cost);
+    let (holders, drops) = holders_of(&cost);
 
     // The raw copy is in memory, and the kernel does not read the map.
-    let room = budget.saturating_sub(peak);
+    let room = budget.saturating_sub(sum(&holders));
     let streams = supplies.inn.is_none()
         && supplies.projection.is_none()
         && call.entry().sheet.regimes.contains(&Regime::Streamed);
@@ -678,26 +820,26 @@ fn choose(
     // from the map, whose pages the budget does not count. The raw copy is in memory.
     let stream = (tier == Tier::Compressed && streams).then(|| {
         let (cost, window) = cost::streamed(cost.clone(), graph, budget);
-        let peak = peak_of(&cost);
-        (cost, window, peak)
+        let holders = holders_of(&cost);
+        (cost, window, holders)
     });
     let regime = request.force.regime.unwrap_or_else(|| {
         if tier == Tier::Raw || cost.data <= room {
             Regime::InMemory
         } else if stream
             .as_ref()
-            .is_some_and(|(_, _, (peak, _))| *peak <= budget)
+            .is_some_and(|(_, _, (holders, _))| sum(holders) <= budget)
         {
             Regime::Streamed
         } else {
             Regime::Mapped
         }
     });
-    let (cost, window, peak, drops) = match stream {
-        Some((cost, window, (peak, drops))) if regime == Regime::Streamed => {
-            (cost, window, peak, drops)
+    let (cost, window, mut holders, drops) = match stream {
+        Some((cost, window, (holders, drops))) if regime == Regime::Streamed => {
+            (cost, window, holders, drops)
         }
-        _ => (cost, 0, peak, drops),
+        _ => (cost, 0, holders, drops),
     };
     let settings = if window > 0 {
         Compressed::settings_for(graph.entries, graph.data_bytes, window)
@@ -743,6 +885,14 @@ fn choose(
         },
         advice,
     });
+    // The process holds memory no ledger counts (P-21): the reserve is a holder of its
+    // own, so that a plan's peak is what the process holds.
+    let reserve = everygraph_core::reserve(threads.get(), graph.bytes, sum(&holders));
+    holders.push(Holder::new(
+        "memory outside the ledger",
+        reserve,
+        Kind::Upper,
+    ));
     let stored = call
         .result(Shape {
             directed: graph.directed,
@@ -756,7 +906,7 @@ fn choose(
         graph: graph.clone(),
         machine: *machine,
         budget: whole,
-        reserve: everygraph_core::reserve(threads.get(), graph.bytes, peak),
+        reserve,
         budget_from: Origin::Default,
         threads,
         threads_from: Origin::Default,
@@ -770,10 +920,15 @@ fn choose(
         read_mode,
         read_why,
         cost,
-        peak: peak.saturating_add(everygraph_core::reserve(threads.get(), graph.bytes, peak)),
+        holders,
         phases,
         refusal: None,
     }
+}
+
+/// The bytes of `holders` together.
+fn sum(holders: &[Holder]) -> u64 {
+    holders.iter().map(|h| h.bytes).fold(0, u64::saturating_add)
 }
 
 /// Why a plan reads its edges in its read mode.
@@ -1032,17 +1187,23 @@ impl Plan {
 
     /// The most memory the run holds: the estimate's peak, an upper bound of what the
     /// kernel reserves when the plan is [`bounded`](Self::bounded), and the
-    /// [`reserve`](Self::reserve).
+    /// [`reserve`](Self::reserve). It is the sum of the [`holders`](Self::holders).
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
-        self.peak
+        sum(&self.holders)
+    }
+
+    /// What the run holds at its peak, the reserve last.
+    #[must_use]
+    pub fn holders(&self) -> &[Holder] {
+        &self.holders
     }
 
     /// Whether the peak bounds what the run reserves: not for a call whose entry has a
     /// holder of no bound, which grows with the graph's structure.
     #[must_use]
     pub fn bounded(&self) -> bool {
-        self.cost.bounded()
+        !self.holders.iter().any(|h| h.kind == Kind::Unbounded)
     }
 
     /// The holder without a bound, when the plan is not [`bounded`](Self::bounded): its
@@ -1050,7 +1211,7 @@ impl Plan {
     /// counted yet.
     #[must_use]
     pub fn unbounded(&self) -> Option<(&'static str, &'static [&'static str])> {
-        self.cost.unknown
+        self.cost.unknown.filter(|_| !self.bounded())
     }
 
     /// The most the run writes to scratch: what its spillable holders do not keep in
