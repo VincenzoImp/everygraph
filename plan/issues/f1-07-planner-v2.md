@@ -30,6 +30,8 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 7. **`explain`** before a run: holders and their bytes with the kind of each bound, derived representations to build, regime, read mode and its reason, counted passes. After a run, the measured rates of {{#f1-06-measured-rates}} when they exist. No seconds.
 - **Deleted:** the fixed thresholds that steps 1–2 replace.
 
+**Status after PR #575 ({{#f1-04-source-seal}}).** The read-mode rule exists in the planner (`planner::read_mode`: a stream reads direct only when the memory free beside the budget is less than the data part and nothing of it is cached; otherwise buffered, with the reason where direct is not possible), with `Force.read_mode` and `Plan::read_mode()`. This issue keeps its integration with feasibility and the regime choice.
+
 **Acceptance criteria**
 - [ ] A plan admitted by the command line is never refused during its run: today `everygraph run components` on usa-road-d-ny at `--memory 4MB` is accepted and then refused mid-run (found in the review of PR #551); a test runs every registry call at the smallest budget its plan names, through the CLI.
 - [ ] The planner tests that read `$EVERYGRAPH_DATA/csr/{lj,orkut,twitter-sym}` read the bench export (`$EVERYGRAPH_DATA/export/…`, PR #558) or the `.eg` files, so `csr/` can be deleted.

@@ -33,10 +33,13 @@ session, replace what is no longer true.
 
 Few agents, on the critical path to F1's exit (CLAUDE.md § 6, "Right the first time"):
 
-- #431 `f1-14-python-from-registry`, PR #568: reviewed, on CI after a merge of `main`;
-- #565 `f1-19-ingest-untracked-memory`, PR #570: review fixes in progress;
-- #421 `f1-04-source-seal`: in development (owns the `Source` trait and the read modes);
-- the sweep's PR #571 (CI health, nested crates in CI).
+- #421 `f1-04-source-seal`, PR #575: on CI, then its Tier 2 review (owns the `Source`
+  trait and the read modes);
+- #574 `f1-20-ingest-many-threads-in-budget`: in development (owns the ingest build).
+
+Next on the critical path: planner v2 (`f1-07`) after #575, then the CLI from the
+registry (`f1-08`) and F1's close (`f1-12`), then the architecture review against the
+owner's handoff (`f2-26`) before the formats freeze.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -48,13 +51,13 @@ ingest (#40), the oracle's certificates and relations (#192), the validation mat
 in CI (#191), the supply-chain checks (#441), the Leiden schedule (#454), the selection
 model (#460), the chunked-hub no-go (#174), the lab cleanup (#414), the M1 records
 (#428), the drift checks (#552), the block cache deleted (#411), bench inputs from the
-product (#507) and the first result hints (part of #449).
+product (#507), the first result hints (part of #449), the process-wide budget (#167),
+the audit defects (#427), the 2^27 lift (#420), Leiden in the registry (part of #453),
+SSSP's one-thread speed (#553), Python from the registry (#431) and ingest's untracked
+memory (#565).
 
-Next after #546 merges: Python from the registry (`f1-14`), the ledger reclaim (`f1-13`),
-ingest's untracked memory (`f1-19`, a nightly no-OOM failure); after #551: the source seal
-(`f1-04`), planner v2 (`f1-07`), scan tasks by entries (`f2-20`). Then delete
-`$EVERYGRAPH_DATA/csr/` except `uk-2005` once the planner tests read `export/` and no
-agent reads it.
+Also ready: the ledger reclaim (`f1-13`). Delete `$EVERYGRAPH_DATA/csr/` except `uk-2005`
+once the planner tests read `export/` (`f1-07`).
 
 ## Waiting on the owner's hands
 

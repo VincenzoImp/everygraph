@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # Dependency policy, checked with `cargo deny check`: licences, banned crates, sources,
-# and security advisories (default settings; the advisory database needs the network).
+# and security advisories (the advisory database needs the network).
 
 [graph]
 # Check what any feature combination on any target would pull in.
@@ -91,6 +91,9 @@ deny = [
 ]
 
 [advisories]
+# Unmaintained crates anywhere in the graph, not only direct dependencies (the default
+# since cargo-deny 0.22): a transitive crate ships in the product too.
+unmaintained = "all"
 ignore = [
     # "chrono is unmaintained": arrow-array depends on it for temporal arrays, which the
     # Python package does not make yet; revisit when its time columns come (#94) or when

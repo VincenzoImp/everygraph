@@ -62,11 +62,7 @@ fn read_words<const W: usize, T>(path: &Path, from: fn([u8; W]) -> T) -> Vec<T> 
                 k => got += k,
             }
         }
-        out.extend(
-            block[..got]
-                .chunks_exact(W)
-                .map(|c| from(c.try_into().expect("W bytes"))),
-        );
+        out.extend(block[..got].as_chunks::<W>().0.iter().map(|&c| from(c)));
         if got < block.len() {
             return out;
         }
