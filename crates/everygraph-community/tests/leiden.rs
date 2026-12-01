@@ -481,9 +481,6 @@ fn reference_graphs() -> Vec<(&'static str, Pairs)> {
 /// (local moving stops when a sweep gains at most 0.01 on level 0) stops local moving
 /// after too few sweeps (`plan/issues/m4-13-relative-tolerance.md`). The deterministic
 /// modes are pinned with a small margin: default 0.2588, quality 0.2792, against 0.2909.
-/// Seed 0 is low on this graph: over seeds 0-29 the default gives 0.2463-0.2770 (mean
-/// 0.2630; the schedule before ADR 0015's amendment, 0.2507-0.2807 and 0.2670) and the
-/// quality mode 0.2788-0.2916.
 /// The fast mode is not deterministic (ADR 0014) and on this graph moves with the
 /// schedule: 0.2422-0.2849 in local runs, down to 0.216 on loaded and arm64 CI runners
 /// (PR #299). Its gate there asks only for two thirds of the best: the structure is

@@ -104,46 +104,40 @@ block of entries (option A) and swap prevention (Krause et al. 2025, § 6).
    Elsewhere Q is flat over 2^10–2^14 (FINDINGS § F3-02). So E comes from counts: a
    block holds at most 1/32 of an average sub-round's entries, and at most 2^14 entries, the largest
    size measured. With `R` sub-rounds and `M` entries of positive weight on a level,
-   `E = 2^min(14, floor(log2(M / 32R)))`, at least 1. Large levels read runs of 2^14
+   `E = 2^min(14, floor(log2(M / 32R)))`, at least 1. The 32 is a choice, not a
+   measurement; `m4-12-performance-pass` measures 8, 32 and 128. Large levels read runs of 2^14
    entries (64 KiB raw); small levels decide almost node by node.
 
 **Decision.** In the deterministic mode, local moving draws a sub-round for each block:
 a run of consecutive nodes cut at the multiples of `E` of the prefix sums of their entries
-of positive weight, at every level, the prolongation's included. A sub-round's decisions
+of positive weight, at every level, the prolongation's included. A node starts a new
+block only at such a multiple, so a hub of more than `E` entries shares its block with
+the nodes before it and the blocks after it hold no node start. A sub-round's decisions
 are committed with swap prevention. Refinement draws a sub-round for each node. The count
 of sub-rounds is unchanged (`clamp(next_pow2(m / 65,536), 4, 1,024)`). The schedule is a
-function of the graph, the seed and the level only, never of the budget, the thread
+function of the graph, the seed, the level, the iteration and the stage only, never of the budget, the thread
 count or the source, so D14 holds unnarrowed (ADR 0014's ladder is not used). Every
 deterministic hash changed once with this amendment; for example lj, seed 1, one
 iteration: `fce0a7fa87aa9316` before, `14732a6849aafc89` after.
 
-**Evidence** (exploratory; this issue's pull request; result files
-`bench/results/leiden-schedule/exploratory/20261201-*.jsonl`). Modularity is
-deterministic; times are ratios paired by seed on a loaded machine (load 6–63). 16
-threads, raw source, greedy refinement, γ = 1, 7 seeds (twitter-sym 3).
-
-| Graph | Iter. | Before: Q | After: Q | After against before's spread | Time, after ÷ before | Levels at the sweep cap, before → after | Fast mode: Q | After ÷ fast mode, time |
-|---|---|---|---|---|---|---|---|---|
-| web-google | 1 | 0.97755 [0.97745, 0.97761] | 0.97757 [0.97746, 0.97760] | in | 0.96 [0.88, 1.05] | 5 → 0 | 0.97748 [0.97742, 0.97751] | 1.42 |
-| web-google | 3 | 0.97811 [0.97810, 0.97812] | 0.97812 [0.97809, 0.97812] | in | 1.00 [0.96, 1.15] | 5 → 0 | – | – |
-| roadnet-ca | 1 | 0.99193 [0.99189, 0.99200] | 0.99213 [0.99209, 0.99215] | above | 1.02 [0.87, 1.12] | 10 → 9 | 0.99231 [0.99229, 0.99232] | 3.01 |
-| roadnet-ca | 3 | 0.99315 [0.99311, 0.99318] | 0.99316 [0.99312, 0.99318] | in | 0.95 [0.75, 1.07] | 15 → 10 | – | – |
-| lj | 1 | 0.75344 [0.74838, 0.75621] | 0.75250 [0.74644, 0.75630] | in | 0.90 [0.85, 1.01] | 6 → 0 | 0.75305 [0.74743, 0.75841] | 1.39 |
-| lj | 3 | 0.76916 [0.76507, 0.77092] | 0.77015 [0.76573, 0.77103] | in | 0.99 [0.89, 1.05] | 8 → 1 | – | – |
-| orkut | 1 | 0.67023 [0.66432, 0.68339] | 0.67359 [0.66424, 0.67962] | in | 0.99 [0.93, 1.36] | 3 → 0 | 0.67819 [0.67641, 0.68188] | 1.19 |
-| orkut | 3 | 0.69135 [0.68852, 0.69739] | 0.68790 [0.68270, 0.69390] | **below** | 0.96 [0.51, 1.28] | 3 → 0 | – | – |
-| twitter-sym | 1 | 0.46645 [0.46520, 0.47653] | 0.47704 [0.47675, 0.47829] | above | 1.04 [1.01, 1.50] | 2 → 0 | 0.47593 [0.47176, 0.48081] | 1.15 |
-| europe-osm | 1 | 0.99838 [0.99837, 0.99839] | 0.99838 [0.99837, 0.99839] | in | 1.17 [0.97, 1.58] | 7 → 9 | 0.99887 [0.99887, 0.99887] | 2.96 |
-| europe-osm | 3 | 0.99892 [0.99891, 0.99892] | 0.99893 [0.99892, 0.99893] | above | 0.96 [0.88, 2.80] | 17 → 18 | – | – |
-| graph500-22 | 1 | 0.07038 [0.06981, 0.07054] | 0.06961 [0.06922, 0.06993] | **below** | 1.01 [0.74, 1.14] | 0 → 0 | 0.06999 [0.06926, 0.07026] | 1.07 |
-| graph500-22 | 3 | 0.07515 [0.07473, 0.07531] | 0.07497 [0.07446, 0.07505] | in | 0.89 [0.79, 1.06] | 0 → 0 | – | – |
+**Evidence** (exploratory; FINDINGS § F3-02 holds the table of Q, time and sweep caps
+per graph against the previous rule and the fast mode, with its result files
+`bench/results/leiden-schedule/exploratory/20261201-*.jsonl`; 16 threads, 7 seeds,
+twitter-sym 3 seeds and one iteration only).
 
 - The E1 criterion holds on the five E1 graphs at one iteration (in, or above on
-  roadNet-CA and twitter-sym), and on europe-osm. Two cells fall below the spread:
-  orkut at three iterations, by its median over seeds 1–7 only (over seeds 1–14 it is
-  inside, with a mean 0.0022 lower), and graph500-22 at one iteration, about 1% on every
-  seed: swap prevention cancels useful moves on a graph with little community structure.
-  Its cost and an alternative (the afterburner) go to `m4-12-performance-pass`.
+  roadNet-CA and twitter-sym), on europe-osm at one and three iterations, and on
+  graph500-22 at three iterations.
+- **Read literally, the issue's rule fails on one E1 cell:** orkut at three iterations,
+  7 seeds, the median of after (0.68790) is below before's range (0.68852–0.69739). The
+  decision overrides it: over seeds 1–14 the median is inside the range (mean 0.0022
+  lower), the miss is smaller than orkut's seed spread, and every other E1 cell is in
+  or above. The cause is not measured; `m4-12-performance-pass` runs orkut and
+  twitter-sym at three iterations with 14 seeds, swap prevention on and off.
+  twitter-sym has 3 seeds and no 3-iteration run.
+- graph500-22 at one iteration is about 1% below on every seed: swap prevention cancels
+  useful moves on a graph with little community structure. Its cost and an alternative
+  (the afterburner) go to `m4-12-performance-pass`.
 - One hash per graph at 1, 4 and 16 threads (seed 1); on four graphs also over the
   streamed, mapped, compressed and cached sources and under a budget near the peak
   (FINDINGS § F3-02).
@@ -164,6 +158,9 @@ threads, raw source, greedy refinement, γ = 1, 7 seeds (twitter-sym 3).
   `m4-04-ooc-leiden` still needs.
 - The deterministic schedule has no other form in the code: the group-of-16 rule and
   the per-node draws of local moving are gone.
+- A node woken by a move that swap prevention then cancels stays woken. This is
+  intended (the cancelled node stays active too); its cost in sweeps and bytes is
+  measured in `m4-12-performance-pass`.
 
 ## Closed by
 

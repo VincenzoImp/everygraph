@@ -47,6 +47,15 @@
 //! count. Two singletons never swap either: one only joins the other if the other's
 //! label is smaller.
 //!
+//! What this rests on and what it does not promise. The gains are fixed-point integers
+//! of at least 0 ([`Gain`]), added with saturation, so a pair's total does not depend on
+//! the order of its moves. A CPM gain has no bound: when both totals of a pair saturate,
+//! the tie falls to the label rule. Only cycles of two communities are prevented; longer
+//! cycles (`C` to `D` to `E` to `C`) are not. A node woken by a move that is then
+//! cancelled stays woken: the cancelled node stays active, so its neighbourhood is looked
+//! at again either way. Local moving ends by the tolerance or after [`MAX_SWEEPS`], and a
+//! sweep may end with cancelled nodes still active.
+//!
 //! Here `m` is the number of nodes with an entry of positive weight, and every draw is
 //! counted by a node's place among them ([`Ranks`]) or by its block, cut from the
 //! entries of positive weight alone: a node without one never moves and no node joins
@@ -98,7 +107,8 @@ const ORDER_BLOCK: u32 = 64;
 /// ([`block_shift`]).
 const MAX_BLOCK_SHIFT: u32 = 14;
 /// A block holds at most `1 / BLOCKS_PER_ROUND` of the entries of an average sub-round
-/// ([`block_shift`]).
+/// ([`block_shift`]). A choice, not a measurement: `m4-12-performance-pass` measures 8,
+/// 32 and 128.
 const BLOCKS_PER_ROUND: u64 = 32;
 /// Nodes per task when a sub-round's nodes are taken or its moves committed: a
 /// sub-round of 1,024 nodes or more is spread over every thread.
@@ -631,11 +641,17 @@ impl Schedule {
                 Some(start)
             })
             .collect();
-        let shift = block_shift(sums.iter().sum(), sub_rounds(ranks));
+        let total: u64 = sums.iter().sum();
+        if total >= 1 << 46 {
+            return Err(Error::Invalid("Leiden: a level of 2^46 entries or more"));
+        }
+        let shift = block_shift(total, sub_rounds(ranks));
         Self::drawn(ranks, memory, ctx, Purpose::LEIDEN_ROUND, |b| {
             let mut at = starts[b];
             move |v, _| {
-                let block = u32::try_from(at >> shift).expect("fewer than 2^46 entries");
+                // Below 2^32: below 64R when `shift` < 14 (`block_shift`), below
+                // 2^46 / 2^14 otherwise.
+                let block = u32::try_from(at >> shift).expect("below 2^32");
                 at += g.entries(v);
                 block
             }
@@ -853,6 +869,10 @@ struct Moves(Vec<Move>);
 impl Reduce for Moves {
     const ZERO: Self = Self(Vec::new());
     fn add(mut self, mut other: Self) -> Self {
+        // The longer list takes the shorter one, so an empty sum copies nothing.
+        if self.0.len() < other.0.len() {
+            std::mem::swap(&mut self, &mut other);
+        }
         self.0.append(&mut other.0);
         self
     }
@@ -1084,7 +1104,10 @@ pub(crate) fn local_move<'g, S: Source>(
                         done.parallel_rounds += 1;
                     }
                     // The moves grow by doubling in each reduction block and are then
-                    // appended (4× at most, as in `take`).
+                    // appended: at most 3× while two lists meet (24 B a move). Then
+                    // `commit` adds its pair sums, at most one of 16 B per move, grown by
+                    // doubling (at most 48 B a move while it grows), beside the 24 B
+                    // list: 72 B. Both stay within 4× the moves, 96 B.
                     let _moves_held = tables.memory().reserve(
                         "moves",
                         MemoryKind::Anonymous,

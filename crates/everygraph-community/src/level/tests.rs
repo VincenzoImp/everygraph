@@ -398,6 +398,97 @@ fn weighted_lists(n: u32, pairs: &[(u32, u32, u64)]) -> (Vec<u64>, Vec<u32>, Vec
     (offsets, targets, weights)
 }
 
+/// `commit` on a hand-made list of moves `(from, to, node, gain)` over a cycle of ten
+/// nodes whose communities are `bound`, every node inactive first: the communities,
+/// the active nodes and what `commit` returns.
+fn commit_case(bound: &[u32], moves: &[(u32, u32, u32, u64)]) -> (Vec<u32>, Vec<bool>, (u64, u64)) {
+    let n = 10_u32;
+    let offsets: Vec<u64> = (0..=u64::from(n)).map(|i| 2 * i).collect();
+    let targets: Vec<u32> = (0..n)
+        .flat_map(|v| {
+            let mut l = [(v + n - 1) % n, (v + 1) % n];
+            l.sort_unstable();
+            l
+        })
+        .collect();
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let options = Options::default();
+    Plan::with(&csr, &memory, Settings::default(), |plan| {
+        let k = strengths(&plan, &memory, Weights::Unit, &options).unwrap();
+        let ctx = Ctx {
+            options: &options,
+            total: k.total,
+            coefficient: 1.0 / k.total as f64,
+            weight_scale: None,
+            level: 0,
+            iteration: 0,
+            stage: 0,
+            coarsening: crate::leiden::Coarsening::USUAL,
+        };
+        let ranks = Ranks::new(&k.of);
+        let st = Moving::new(&plan, &memory, &k, &ranks, Some(bound), &ctx).unwrap();
+        for a in st.active.iter() {
+            a.store(false, Relaxed);
+        }
+        let mut list: Vec<Move> = moves
+            .iter()
+            .map(|&(c, d, node, gain)| Move {
+                pair: pair(c, d),
+                node,
+                gain: Gain(gain),
+            })
+            .collect();
+        list.sort_unstable_by_key(|m| (m.pair, m.node));
+        let (gain, made) = commit(Graph::new(&plan, Weights::Unit, &k), &st, &list);
+        let comm = plan
+            .all_nodes()
+            .map(|v| st.comm.load(v, Relaxed).get())
+            .collect();
+        let active = st.active.iter().map(|a| a.load(Relaxed)).collect();
+        (comm, active, (gain.0, made))
+    })
+}
+
+/// Swap prevention keeps the direction of larger total gain, and on a tie the moves to
+/// the smaller label; a cancelled node stays put and active, and neither its gain nor
+/// its move counts. Totals saturate.
+#[test]
+fn commit_keeps_the_stronger_direction() {
+    let alone: Vec<u32> = (0..10).collect();
+    // 0 -> 2 (5) against 2 -> 0 (3): 2 stays. 1 -> 3 (4) against 3 -> 1 (4): a tie, the
+    // move to the larger label, 3, is cancelled. 6 -> 7 (2) has no move back.
+    let (comm, active, done) = commit_case(
+        &alone,
+        &[
+            (0, 2, 0, 5),
+            (2, 0, 2, 3),
+            (1, 3, 1, 4),
+            (3, 1, 3, 4),
+            (6, 7, 6, 2),
+        ],
+    );
+    assert_eq!(comm, [2, 1, 2, 1, 4, 5, 7, 7, 8, 9]);
+    let cancelled: Vec<usize> = (0..10).filter(|&v| active[v]).collect();
+    assert_eq!(cancelled, [1, 2]);
+    assert_eq!(done, (5 + 4 + 2, 3));
+    // Nodes 4 and 6 in community 4, node 5 in 5: 4 -> 5 twice, each 2^63, saturates and
+    // beats 5 -> 4 at 2^64 - 2, which a wrapped sum would lose to.
+    let mut bound = alone.clone();
+    bound[6] = 4;
+    let (comm, active, done) = commit_case(
+        &bound,
+        &[
+            (4, 5, 4, 1 << 63),
+            (4, 5, 6, 1 << 63),
+            (5, 4, 5, u64::MAX - 1),
+        ],
+    );
+    assert_eq!((comm[4], comm[5], comm[6]), (5, 5, 5));
+    assert_eq!((active[4], active[5], active[6]), (false, true, false));
+    assert_eq!(done, (u64::MAX, 2));
+}
+
 /// The sub-rounds of local moving in the deterministic mode, as `(sub-round, node)`.
 fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usize, u32)> {
     let csr = Raw::new(offsets, targets).unwrap();
