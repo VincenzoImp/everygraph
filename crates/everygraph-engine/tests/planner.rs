@@ -33,12 +33,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use everygraph_core::{
-    AccessHint, Budget, ByteSource, Memory, MemorySource, Storage, SystemMemory, par,
+    AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
+    MemorySource, Pages, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
 };
-use everygraph_engine::represent::Rep;
 use everygraph_engine::run::{self, Call, Column, Lists, Output, RunError, Session, execute};
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, Encoded, IndexBuilder, append_record, encode, encode_events,
@@ -48,7 +48,7 @@ use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_io::MmapSource;
 use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
-use everygraph_kernels::operation::{InLists, Value as Arg};
+use everygraph_kernels::operation::{Rep, Use, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
 use serde_json::Value;
@@ -339,7 +339,7 @@ impl Stored {
 
     /// The weights of the entries of each adjacency, for `op` if it counts edges.
     fn weights(&self, op: &Call) -> [Option<&everygraph_core::SegVec<f64>>; 2] {
-        let counts = op.needs(self.directed).is_ok_and(|n| n.weights);
+        let counts = op.needs(self.directed).is_ok_and(|n| n.reads(Rep::Events));
         [0, 1].map(|i| {
             self.events[i]
                 .as_ref()
@@ -383,7 +383,7 @@ impl Stored {
                 return alone(&self.out, op, self.directed, weights[0]);
             };
             let needs = op.needs(true).map_err(RunError::Unsupported)?;
-            if needs.projection {
+            if needs.reads(Rep::Projection) {
                 return alone(&self.projection(inn), op, false, None);
             }
             let (out, back) = (self.out.csr(), inn.csr());
@@ -395,9 +395,9 @@ impl Stored {
                 run::run(op, &lanes, &memory)
             })
             .unwrap()?;
-            if let Some(name) = needs.projection_degrees {
+            if needs.reads(Rep::Degrees) {
                 let mut both = alone(&self.projection(inn), &degrees(), false, None)?;
-                output.columns.push((name, both.columns.remove(0).1));
+                output.columns.push((Rep::DEGREE, both.columns.remove(0).1));
             }
             Ok(output)
         })
@@ -537,7 +537,8 @@ fn planned(
     (plan, out, accountant.peak())
 }
 
-/// As [`planned`], with the run's own budget.
+/// As [`planned`], with the run's own budget. The reservations of a holder the plan has
+/// no bound for are kept apart from it ([`Apart`]): its peak is the one the plan bounds.
 fn planned_budget(
     s: &Stored,
     op: &Call,
@@ -545,31 +546,68 @@ fn planned_budget(
     force: Force,
     session: &mut Session,
 ) -> (Plan, Result<Vec<u64>, RunError>, Arc<Budget>) {
+    let unbounded = planner::plan(op, &s.graph(), &machine(), &request(budget, force))
+        .unwrap()
+        .unbounded();
     // As Python does, the run's own budget leaves out what the plan counts of the open
     // graph (`held`), which the graph holds in its own.
     let accountant = Arc::new(Budget::new(budget.saturating_sub(s.graph().held)));
-    let memory = Memory::from(Arc::clone(&accountant));
+    let memory = Memory::new(Arc::new(Apart {
+        budget: Arc::clone(&accountant),
+        aside: unbounded.map_or(&[][..], |(_, purposes)| purposes),
+        apart: Budget::unlimited(),
+    }));
     let (plan, out) = planned_in(s, op, budget, force, session, &memory);
     (plan, out, accountant)
 }
 
-/// What a run reserved, without the reservations of the holder its plan has no bound
-/// for: what the plan's peak bounds. `None` for an entry exempt from the memory check.
-fn bounded_peak(plan: &Plan, budget: &Budget) -> Option<u64> {
-    let Some((_, purposes)) = plan.unbounded() else {
-        return Some(budget.peak());
-    };
-    if plan.call().entry().sheet.exempt {
-        return None;
+/// An accountant that keeps the reservations made under the purposes `aside` apart from
+/// `budget`, so that the budget's peak is the peak of the others.
+#[derive(Debug)]
+struct Apart {
+    budget: Arc<Budget>,
+    aside: &'static [&'static str],
+    apart: Budget,
+}
+
+impl Apart {
+    fn of(&self, purpose: &str) -> &Budget {
+        if self.aside.contains(&purpose) {
+            &self.apart
+        } else {
+            &self.budget
+        }
     }
-    let spilled: u64 = budget
-        .report()
-        .purposes
-        .iter()
-        .filter(|u| purposes.contains(&u.purpose))
-        .map(|u| u.peak)
-        .sum();
-    Some(budget.peak().saturating_sub(spilled))
+}
+
+impl MemoryAccountant for Apart {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        self.of(purpose).try_reserve(purpose, kind, bytes)
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        self.of(purpose).release(purpose, kind, bytes);
+    }
+
+    fn available(&self) -> u64 {
+        self.budget.available()
+    }
+
+    fn pages(&self) -> Pages {
+        self.budget.pages()
+    }
+}
+
+/// Whether the plan's peak is checked against a run: not when a holder without a bound
+/// names no purpose, so that its state is not counted yet (Leiden's).
+fn state_counted(plan: &Plan) -> bool {
+    plan.unbounded()
+        .is_none_or(|(_, purposes)| !purposes.is_empty())
 }
 
 const PLENTY: u64 = 1 << 40;
@@ -588,7 +626,7 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
     for op in operations(s.nodes()) {
         let gives_more = op
             .needs(s.directed)
-            .is_ok_and(|n| n.in_lists == InLists::Reads);
+            .is_ok_and(|n| n.get(Rep::InLists) == Use::Reads);
         let reference = if gives_more {
             s.in_memory(&op)
         } else {
@@ -615,8 +653,9 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
         // can read them.
         let builds = s.directed && s.inn.is_none() && needs.requires_in();
         let no_raw = (s.inn.is_some() && needs.reads_in()) || builds;
-        let no_stream =
-            (s.inn.is_some() && (needs.projection || needs.in_lists != InLists::Never)) || builds;
+        let no_stream = (s.inn.is_some()
+            && (needs.reads(Rep::Projection) || needs.reads(Rep::InLists)))
+            || builds;
         for tier in [Tier::Compressed, Tier::Raw] {
             for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
                 for t in [1, 3] {
@@ -644,13 +683,11 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                         "{name} {} {tier:?} {regime:?} {t}",
                         op.name()
                     );
-                    // A holder without a bound (strong components' pairs) is left out;
+                    // A holder without a bound (strong components' pairs) is kept apart;
                     // the rest must stay within the plan.
-                    let bounded = bounded_peak(&plan, &budget);
                     assert!(
-                        bounded.is_none_or(|b| b + s.graph().held <= plan.peak_bytes()),
-                        "{name} {} {tier:?} {t} threads: reserved {peak} ({bounded:?} bounded), \
-                         planned {}",
+                        !state_counted(&plan) || peak + s.graph().held <= plan.peak_bytes(),
+                        "{name} {} {tier:?} {t} threads: reserved {peak}, planned {}",
                         op.name(),
                         plan.peak_bytes()
                     );
@@ -734,7 +771,8 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_directed_graphs() {
 
 /// A session that kept the raw copy of a directed file without in-lists does not read it
 /// for a search that needs the in-lists or the projection: those are built on the
-/// compressed lists, and the search runs.
+/// compressed lists, and the search runs. Nor for a search forced to stream: the copy is
+/// in memory.
 #[test]
 fn a_kept_raw_copy_is_not_chosen_for_a_search_that_builds_in_lists() {
     let full = directed(300, 900, 6);
@@ -758,6 +796,17 @@ fn a_kept_raw_copy_is_not_chosen_for_a_search_that_builds_in_lists() {
             "{direction}"
         );
     }
+    let op = search(7, None, "out");
+    let streamed = Force {
+        regime: Some(Regime::Streamed),
+        ..Force::default()
+    };
+    let (plan, got, _) = planned(&s, &op, PLENTY, streamed, &mut session);
+    assert_eq!(
+        (plan.tier(), plan.regime()),
+        (Tier::Compressed, Regime::Streamed)
+    );
+    assert_eq!(got.unwrap(), bits(&s.in_memory(&op).unwrap()));
 }
 
 /// A directed graph's core numbers merge the projection in a phase of its own, which
@@ -792,6 +841,8 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let strong = strong();
     let plan = planner::plan(&strong, &s.graph(), &machine(), &request(10, one)).unwrap();
     assert!(!plan.bounded());
+    let pairs = &[everygraph_kernels::scc::PAIRS][..];
+    assert_eq!(plan.unbounded(), Some(("pairs found", pairs)));
     let r = plan.refusal().unwrap();
     assert_eq!(r.shortfall.unwrap().smallest_budget_bytes, None);
     assert_eq!(r.ways_forward.len(), 1);
@@ -1475,7 +1526,7 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
   fits     peak 12.8 kB of 1.1 GB budget
 
   1  keep per-node state              memory              248 B
-  2  compute ranks                    memory            12.4 kB   100 iterations at most
+  2  compute ranks                    memory            12.4 kB   at most 101 passes
   3  write the result                 disk                    —
 
   why      7 nodes × 35 bytes = 248 B of state
@@ -1489,7 +1540,7 @@ Plan for components() on test.eg
   fits     no — needs 12.7 kB, the budget is 100 B
 
   1  keep per-node state              memory              212 B
-  2  join components                  edges from disk   12.4 kB   2 passes
+  2  join components                  edges from disk   12.4 kB   1 pass
   3  write the result                 disk                    —
 
   why      7 nodes × 30 bytes = 212 B of state
@@ -1517,7 +1568,7 @@ Plan for components() on test.eg
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
-                    "work":"100 iterations at most"},
+                    "work":"at most 101 passes"},
                 {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
@@ -1826,16 +1877,95 @@ fn the_projection_bound_holds_where_first_entries_become_gaps() {
 
 // ---- The registry -------------------------------------------------------------------
 
-/// A toy operation, declared as a crate of algorithms declares one: its kernel and its
-/// entry. Each node's degree plus `add`.
+/// Toy operations, declared as a crate of algorithms declares one: a kernel and an
+/// entry. Each node's weighted degree, by an edge property or 1 an entry, plus `add`.
 mod toy {
     use everygraph_core::{Memory, NodeArray};
-    use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
+    use everygraph_kernels::edge_map::{Error, Source, all, one_segment, one_segment_mut};
     use everygraph_kernels::operation::{
-        Access, Args, Bound, Class, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
-        Key, Lanes, Needs, Output, Param, REGIMES, Schema, Shape, Sheet, Stability, Type, Value,
-        Work,
+        Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes,
+        Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Sheet, Times, Use, Work, kind,
     };
+
+    /// Bytes the toy declares per worker.
+    pub(super) const PER_WORKER: u64 = 1 << 20;
+
+    static PARAMS: [Param; 2] = [
+        Param::property(
+            "weight",
+            "the edge property each entry weighs; 1 when unset",
+        ),
+        Param::int("add", 0, "what each node gains").range(Range::Whole(-10, 10)),
+    ];
+
+    const WEIGHT: Arg<kind::Property> = Arg::new(&PARAMS, "weight");
+    const ADD: Arg<kind::Int> = Arg::new(&PARAMS, "add");
+
+    pub(super) static TOY: Entry = Entry::new(
+        "toy",
+        Category::Structure,
+        "each node's weighted degree, plus a number",
+        Returns::Fixed(Schema::stored(&[ColumnSpec::f64("toy")])),
+        work,
+        &Toy,
+    )
+    .params(&PARAMS)
+    .needs(|args, _| {
+        Ok(match args.get(WEIGHT) {
+            Some(_) => Needs::OUT.with(Rep::Property, Use::Needs),
+            None => Needs::OUT,
+        })
+    });
+
+    /// The toy, stable, with state of no bound: refused.
+    pub(super) static UNBOUNDED: Entry = Entry::new(
+        "unbounded",
+        Category::Structure,
+        "the toy, with state of no bound",
+        Returns::Fixed(Schema::stored(&[ColumnSpec::f64("toy")])),
+        |_, _| Work {
+            holders: vec![Holder::unknown("anything", &["toy"])],
+            ..work_of(1)
+        },
+        &Toy,
+    )
+    .sheet(Sheet::STABLE);
+
+    /// The toy with a spillable holder: 4 bytes a node at least, 40 in memory at most,
+    /// 400 on scratch at most.
+    pub(super) static SPILLING: Entry = Entry::new(
+        "spilling",
+        Category::Structure,
+        "the toy, with a spillable holder",
+        Returns::Fixed(Schema::stored(&[ColumnSpec::f64("toy")])),
+        |_, _| Work {
+            holders: vec![Holder::spillable(
+                "runs",
+                Bytes::nodes(4),
+                Bytes::nodes(40),
+                Bytes::nodes(400),
+                &["toy"],
+            )],
+            ..work_of(1)
+        },
+        &Toy,
+    );
+
+    fn work(_: &Args, c: &Counts) -> Work {
+        work_of(c.workers)
+    }
+
+    fn work_of(_workers: u64) -> Work {
+        Work {
+            step: "count",
+            holders: vec![
+                Holder::exact("column", Bytes::nodes(8), &["toy"]),
+                Holder::upper("sums", Bytes::ZERO.and_workers(PER_WORKER)),
+            ],
+            readers: 1,
+            passes: vec![Pass::scan("degrees", Times::exactly(1))],
+        }
+    }
 
     struct Toy;
 
@@ -1847,111 +1977,194 @@ mod toy {
             memory: &Memory,
         ) -> Result<Output, Error> {
             let n = lanes.out.nodes() as usize;
-            let mut out = NodeArray::try_from_fn(memory, "toy", n, |_| 0_u32)?;
-            let add = args.count("add");
+            let mut out = NodeArray::try_from_fn(memory, "toy", n, |_| 0.0_f64)?;
+            let add = args.get(ADD) as f64;
+            let weights = lanes.weights[0].map(one_segment).transpose()?;
             lanes.out.scan(
                 one_segment_mut(&mut out)?,
                 all,
                 |(): &mut (), o, i, row, _| {
-                    o[i] = row.list.len() as u32 + add;
+                    let w =
+                        weights.map_or(row.list.len() as f64, |w| w[row.entries()].iter().sum());
+                    o[i] = w + add;
                 },
             )?;
-            Ok(Output::column("toy", Column::labels(out)))
+            Ok(Output::column("toy", Column::F64(out)))
         }
     }
-
-    static PARAMS: [Param; 1] = [Param {
-        name: "add",
-        ty: Type::Count,
-        default: Some(Value::Count(1)),
-        doc: "what each degree gains",
-        key: Key::Always,
-        lighter: None,
-    }];
-
-    pub(super) static TOY: Entry = Entry {
-        name: "toy",
-        version: 1,
-        doc: "each node's degree, plus a count",
-        params: &PARAMS,
-        sheet: Sheet {
-            class: Class::UniqueAnswer,
-            exact: true,
-            deterministic: true,
-            order_free: true,
-            regimes: REGIMES,
-            stability: Stability::Experimental,
-            exempt: false,
-        },
-        result: |_, _: Shape| Schema {
-            columns: vec![ColumnSpec {
-                name: "toy",
-                ty: ColumnType::U32,
-            }],
-            stored: true,
-        },
-        needs: |_, _| Ok(Needs::OUT),
-        work: |_, c: &Counts| Work {
-            holders: vec![Holder {
-                name: "column",
-                per_node: 4,
-                per_entry: 0,
-                fixed: 0,
-                bound: Bound::Exact,
-                purposes: &["toy"],
-            }],
-            access: Access::Scan,
-            readers: 1,
-            output: 4 * u64::from(c.nodes),
-            passes: Some((1, 1)),
-            step: ("count", "1 pass".to_owned()),
-        },
-        kernel: &Toy,
-    };
 }
 
 /// Adding an operation is its kernel, its entry and one line of a list: the listing
-/// shows it, the planner plans it and the engine runs it, with no code of its own.
+/// shows it, the registry checks its values, the planner plans it with its per-worker
+/// state and the engine runs it, with no code of its own. One that reads an edge
+/// property gets it as its lanes' weights.
 #[test]
 fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
     let mut all = everygraph_engine::operations();
     all.push(&toy::TOY);
     let listed = everygraph_engine::list(all);
     let toy = listed.iter().find(|l| l.entry.name == "toy").unwrap();
-    assert_eq!(toy.entry.params[0].name, "add");
+    assert_eq!(toy.entry.params[0].name, "weight");
     assert_eq!(toy.undirected[0].name, "toy");
+    let err = toy::TOY.call([("add", Arg::Int(11))]).unwrap_err();
+    assert_eq!(err.to_string(), "add must be between -10 and 10, not 11");
+
     let s = small();
-    let call = toy::TOY.call([("add", Arg::Count(2))]).unwrap();
-    let one = Force {
-        threads: Some(threads(1)),
+    let call = toy::TOY.call([("add", Arg::Int(-2))]).unwrap();
+    let at = |t| Force {
+        threads: Some(threads(t)),
         ..Force::default()
     };
-    let (plan, got, peak) = planned(&s, &call, PLENTY, one, &mut Session::new());
-    let expected: Vec<u64> = s.out.offsets.windows(2).map(|w| w[1] - w[0] + 2).collect();
+    let (plan, got, peak) = planned(&s, &call, PLENTY, at(1), &mut Session::new());
+    let degrees: Vec<f64> = s
+        .out
+        .offsets
+        .windows(2)
+        .map(|w| (w[1] - w[0]) as f64)
+        .collect();
+    let expected: Vec<u64> = degrees.iter().map(|d| (d - 2.0).to_bits()).collect();
     assert_eq!(got.unwrap()[2..], expected[..]);
     assert!(
         plan.to_string()
-            .contains("Plan for toy() on test.eg — add 2"),
+            .contains("Plan for toy() on test.eg — add -2"),
         "{plan}"
     );
     assert!(peak + s.graph().held <= plan.peak_bytes());
+    let three = planner::plan(&call, &s.graph(), &machine(), &request(PLENTY, at(3))).unwrap();
+    assert!(three.peak_bytes() >= plan.peak_bytes() + 2 * toy::PER_WORKER);
+
+    // An edge property: the lanes carry its values; a graph file has none to give.
+    let weighed = toy::TOY
+        .call([("weight", Arg::Text("w".to_owned())), ("add", Arg::Int(1))])
+        .unwrap();
+    let plan = planner::plan(&weighed, &s.graph(), &machine(), &request(PLENTY, at(1))).unwrap();
+    assert_eq!(plan.refusal().map(|r| r.error), Some("Unsupported"));
+    let memory = Memory::unlimited();
+    let csr = s.out.csr();
+    let entries = s.out.targets.len();
+    let mut w = everygraph_core::SegVec::try_with_len(&memory, "w", entries, 0.5).unwrap();
+    w.as_mut_slice().unwrap()[0] = 4.0;
+    let run_with = |weights| {
+        par::with_threads(threads(1), || {
+            Lanes::with(&csr, &memory, Settings::default(), |p| {
+                let lanes = run::Lanes::out(&p, false).weighted([weights, None]);
+                run::run(&weighed, &lanes, &memory).map(|o| bits(&o))
+            })
+        })
+        .unwrap()
+    };
+    assert!(matches!(run_with(None), Err(RunError::Unsupported(_))));
+    let sums: Vec<u64> = s
+        .out
+        .offsets
+        .windows(2)
+        .map(|r| {
+            let range = r[0] as usize..r[1] as usize;
+            let total: f64 = range.map(|e| if e == 0 { 4.0 } else { 0.5 }).sum();
+            (total + 1.0).to_bits()
+        })
+        .collect();
+    assert_eq!(run_with(Some(&w)).unwrap()[2..], sums[..]);
 }
 
-/// What every entry declares: a unique name that is a phase name, parameters that bind
-/// at their defaults, a bound kind for every holder, and the exemption from the memory
-/// check only on an `experimental` entry.
+/// A stable entry whose state has no bound is refused; an experimental one plans
+/// without a bound. A spillable holder plans with its least bytes, up to its most when
+/// the budget has room, and its scratch.
+#[test]
+fn bounds_plan_as_their_kind_says() {
+    let s = small();
+    let g = s.graph();
+    let n = u64::from(g.nodes);
+    let plan = |entry: &'static everygraph_kernels::operation::Entry, budget| {
+        let call = entry.call([]).unwrap();
+        planner::plan(&call, &g, &machine(), &request(budget, Force::default())).unwrap()
+    };
+    let refused = plan(&toy::UNBOUNDED, PLENTY);
+    let r = refused.refusal().unwrap();
+    assert_eq!(r.error, "Unsupported");
+    assert!(r.why.contains("stable operation"), "{}", r.why);
+    let toy = plan(&toy::TOY, PLENTY);
+    let spilling = plan(&toy::SPILLING, PLENTY);
+    assert!(spilling.fits() && spilling.bounded());
+    // 4 bytes a node in place of the toy's 8 and its workers' sums.
+    let toy_state = toy.peak_bytes() - toy::PER_WORKER * toy.threads().get() as u64;
+    assert_eq!(spilling.peak_bytes() + 4 * n, toy_state);
+    assert_eq!(spilling.scratch_bytes(), 400 * n);
+    let doc = json(&spilling.to_json());
+    assert_eq!(doc["estimate"]["scratch_bytes"]["high"], 400 * n);
+    let peak = &doc["estimate"]["peak_memory_bytes"];
+    assert_eq!(peak["value"], spilling.peak_bytes());
+    assert_eq!(peak["high"], spilling.peak_bytes() + 36 * n);
+    // In a budget of its least, it fits, and takes no more than the budget.
+    let tight = plan(&toy::SPILLING, spilling.peak_bytes());
+    let doc = json(&tight.to_json());
+    assert!(tight.fits());
+    assert_eq!(
+        doc["estimate"]["peak_memory_bytes"]["high"],
+        tight.peak_bytes()
+    );
+}
+
+/// What every entry declares: a unique name and flag, the name a phase name, parameters
+/// that bind at their defaults, at most one edge property, a bound kind for every
+/// holder, none without a bound in a stable entry, and a listing. The engine builds
+/// every representation it keeps, and no other.
 #[test]
 fn every_entry_declares_what_the_engine_reads() {
-    use everygraph_kernels::operation::Stability;
-    for rep in [Rep::Raw, Rep::InLists, Rep::Projection] {
-        assert_eq!(everygraph_engine::represent::builder(rep).rep, rep);
+    use everygraph_engine::represent::builder;
+    use everygraph_kernels::operation::{Bound, Counts, Stability, Type};
+    // A new representation fails to compile here until it is placed.
+    let place = |rep: Rep| match rep {
+        Rep::Raw => (0, true),
+        Rep::InLists => (1, true),
+        Rep::Projection => (2, true),
+        Rep::Degrees => (3, false),
+        Rep::Events => (4, false),
+        Rep::Property => (5, false),
+    };
+    assert_eq!(Rep::ALL.len(), 6);
+    for (i, rep) in Rep::ALL.into_iter().enumerate() {
+        let (at, kept) = place(rep);
+        assert_eq!(at, i);
+        assert_eq!(builder(rep).map(|b| b.rep), kept.then_some(rep));
     }
     let entries = everygraph_engine::operations();
-    let mut names: Vec<&str> = entries.iter().map(|e| e.name).collect();
+    let mut names: Vec<_> = entries.iter().map(|e| (e.name, e.flag)).collect();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), entries.len());
-    assert!(names.contains(&"pagerank") && names.contains(&"communities"));
+    assert!(names.contains(&("pagerank", None)) && names.contains(&("components", Some("strong"))));
+    // A flagged entry has a sibling without a flag, whose parameters do not take the
+    // flag's name; the listing shows the flag beside the sibling.
+    let listed = everygraph_engine::listing();
+    for e in entries.iter().filter(|e| e.flag.is_some()) {
+        let flag = e.flag.unwrap();
+        let sibling = entries
+            .iter()
+            .find(|s| s.name == e.name && s.flag.is_none());
+        let sibling = sibling.unwrap_or_else(|| panic!("{} has no entry without a flag", e.name));
+        assert!(
+            sibling.params.iter().all(|p| p.name != flag),
+            "{} {flag}",
+            e.name
+        );
+        assert!(e.params.iter().all(|p| p.name != flag), "{} {flag}", e.name);
+        let item = listed.iter().find(|l| l.entry.name == e.name).unwrap();
+        assert!(
+            item.flags
+                .iter()
+                .any(|(f, entry)| *f == flag && std::ptr::eq(*entry, *e))
+        );
+        // A result's key selects its entry again.
+        let found = everygraph_engine::operation(e.name, [(flag, "true")]).unwrap();
+        assert!(std::ptr::eq(found, *e));
+        let found = everygraph_engine::operation(e.name, [(flag, "false")]).unwrap();
+        assert!(std::ptr::eq(found, *sibling));
+    }
+    assert_eq!(
+        listed.len(),
+        entries.iter().filter(|e| e.flag.is_none()).count()
+    );
     for e in &entries {
         assert!(
             (1..=11).contains(&e.name.len()) && e.name.bytes().all(|b| b.is_ascii_lowercase()),
@@ -1959,39 +2172,48 @@ fn every_entry_declares_what_the_engine_reads() {
             e.name
         );
         assert!(e.version >= 1 && !e.doc.is_empty());
-        assert!(
-            !e.sheet.exempt || e.sheet.stability == Stability::Experimental,
-            "{} is stable and exempt from its memory check",
-            e.name
-        );
+        let properties = e.params.iter().filter(|p| p.ty == Type::Property).count();
+        assert!(properties <= 1, "{}", e.name);
         let variants = e.variants(0);
         assert!(!variants.is_empty(), "{}", e.name);
         for call in variants {
-            let counts = everygraph_kernels::operation::Counts {
-                nodes: 10,
-                entries: 30,
-                max_degree: 5,
-                directed: false,
-                in_lists: false,
-                repeats: false,
-            };
-            let work = call.work(&counts);
-            assert!(!work.holders.is_empty(), "{}", e.name);
-            for h in &work.holders {
-                // An exact holder names the reservations it is checked against.
+            for (directed, in_lists) in [(false, false), (true, false), (true, true)] {
+                let counts = Counts {
+                    nodes: 10,
+                    entries: 30,
+                    max_degree: 5,
+                    directed,
+                    in_lists,
+                    repeats: false,
+                    workers: 2,
+                };
+                let work = call.work(&counts);
                 assert!(
-                    h.bound != everygraph_kernels::operation::Bound::Exact
-                        || !h.purposes.is_empty(),
-                    "{} {}",
-                    e.name,
-                    h.name
+                    !work.holders.is_empty() && !work.step.is_empty(),
+                    "{}",
+                    e.name
                 );
+                for h in &work.holders {
+                    // An exact holder names the reservations it is checked against.
+                    assert!(
+                        h.bound != Bound::Exact || !h.purposes.is_empty(),
+                        "{} {}",
+                        e.name,
+                        h.name
+                    );
+                    assert!(
+                        h.bound != Bound::Unknown || e.sheet.stability == Stability::Experimental,
+                        "{} is stable, and {} has no bound",
+                        e.name,
+                        h.name
+                    );
+                }
             }
         }
     }
 }
 
-/// Every exact holder of every entry that is not exempt equals the peak of the
+/// Every exact holder of every entry whose state is counted equals the peak of the
 /// reservations it names, on the oracle's corpus and on directed graphs; the plan's peak
 /// bounds the run's (`check` does that for every choice).
 #[test]
@@ -2019,7 +2241,7 @@ fn exact_holders_equal_what_runs_reserve() {
     let mut checked = 0;
     for (name, s) in &graphs {
         for op in operations(s.nodes()) {
-            if op.entry().sheet.exempt || op.needs(s.directed).is_err() {
+            if op.needs(s.directed).is_err() {
                 continue;
             }
             let g = s.graph();
@@ -2027,7 +2249,7 @@ fn exact_holders_equal_what_runs_reserve() {
             let memory = Memory::from(Arc::clone(&budget));
             let (plan, got) = planned_in(s, &op, PLENTY, in_memory, &mut Session::new(), &memory);
             got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
-            if plan.projection().is_some() {
+            if plan.projection().is_some() || !state_counted(&plan) {
                 continue;
             }
             let counts = Counts {
@@ -2036,7 +2258,8 @@ fn exact_holders_equal_what_runs_reserve() {
                 max_degree: g.max_degree,
                 directed: g.directed,
                 in_lists: plan.in_lists().is_some(),
-                repeats: g.repeats && plan.needs().weights,
+                repeats: g.repeats && plan.needs().reads(Rep::Events),
+                workers: 1,
             };
             let report = budget.report();
             for h in op
@@ -2078,7 +2301,13 @@ fn the_estimate_is_monotone_in_the_budget() {
         ("directed", directed(300, 900, 8)),
     ] {
         for op in operations(s.nodes()) {
-            if op.entry().sheet.exempt || op.needs(s.directed).is_err() {
+            let at_plenty = planner::plan(
+                &op,
+                &s.graph(),
+                &machine(),
+                &request(PLENTY, Force::default()),
+            );
+            if op.needs(s.directed).is_err() || !state_counted(&at_plenty.unwrap()) {
                 continue;
             }
             let plan = |b| {

@@ -574,11 +574,15 @@ fn numbers_out_of_range_are_said_in_sentences() {
     for (args, said) in [
         (
             &["run", "pagerank", "g.eg", "--tol", "-1"][..],
-            "--tol -1 is not a number of at least 0.",
+            "--tol must be at least 0, not -1.",
+        ),
+        (
+            &["run", "pagerank", "g.eg", "--damping", "2"],
+            "--damping must be between 0 and 1, not 2.",
         ),
         (
             &["run", "pagerank", "g.eg", "--damping", "abc"],
-            "--damping abc is not a number between 0 and 1.",
+            "--damping abc is not a number.",
         ),
         (
             &["run", "pagerank", "g.eg", "--max-iter", "-3"],

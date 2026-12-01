@@ -7,48 +7,21 @@ use everygraph_core::Memory;
 use super::{Sampler, kcore};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Access, Args, Bound, Class, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
-    Lanes, Needs, Output, REGIMES, Schema, Shape, Sheet, Stability, Work, settled,
+    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs, Output,
+    Pass, Rep, Returns, Schema, Sheet, Times, Use, Work, settled,
 };
 
-/// Core numbers, direction ignored.
-pub(crate) static ENTRY: Entry = Entry {
-    name: "kcore",
-    version: 1,
-    doc: "the core number of each node",
-    params: &[],
-    sheet: Sheet {
-        class: Class::UniqueAnswer,
-        exact: true,
-        deterministic: true,
-        order_free: false,
-        regimes: REGIMES,
-        stability: Stability::Stable,
-        exempt: false,
-    },
-    result,
-    needs,
+/// Core numbers. A directed graph's core numbers are those of its undirected projection.
+pub(crate) static ENTRY: Entry = Entry::new(
+    "kcore",
+    Category::Structure,
+    "the core number of each node",
+    Returns::Fixed(Schema::stored(&[ColumnSpec::u32("core")])),
     work,
-    kernel: &Cores,
-};
-
-fn result(_: &Args, _: Shape) -> Schema {
-    Schema {
-        columns: vec![ColumnSpec {
-            name: "core",
-            ty: ColumnType::U32,
-        }],
-        stored: true,
-    }
-}
-
-/// A directed graph's core numbers are those of its undirected projection.
-fn needs(_: &Args, _: bool) -> Result<Needs, &'static str> {
-    Ok(Needs {
-        projection: true,
-        ..Needs::OUT
-    })
-}
+    &Cores,
+)
+.sheet(Sheet::STABLE)
+.needs(|_, _| Ok(Needs::OUT.with(Rep::Projection, Use::Needs)));
 
 /// Degrees and core numbers, the sample counters when a list is long enough to sample,
 /// and four node sets (`kcore::peel`, `Buckets`). The buckets hold each node once, in
@@ -63,20 +36,18 @@ fn work(_: &Args, c: &Counts) -> Work {
         0
     };
     Work {
-        holders: vec![Holder {
-            name: "degrees, cores and buckets",
-            per_node: 8 + sampled + 36,
-            per_entry: 0,
-            fixed: 4 * c.node_set() + 40 * Counts::SMALLEST_LIST + c.long_lists(),
-            bound: Bound::Upper,
-            purposes: &[],
-        }],
-        access: Access::Mixed,
+        step: "peel cores",
+        holders: vec![Holder::upper(
+            "degrees, cores and buckets",
+            Bytes::nodes(8 + sampled + 36)
+                .and(4 * c.node_set() + 40 * Counts::SMALLEST_LIST + c.long_lists()),
+        )],
         readers: 2,
-        output: 4 * u64::from(c.nodes),
         // The degrees, then every list once as its node is peeled.
-        passes: Some((2, 2)),
-        step: ("peel cores", "a round per core number".to_owned()),
+        passes: vec![
+            Pass::scan("degrees", Times::exactly(1)),
+            Pass::mixed("peeling", Times::exactly(1)),
+        ],
     }
 }
 

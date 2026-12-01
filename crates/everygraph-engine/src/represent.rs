@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Derived representations (ADR 0032): what the engine builds from a graph file for a
-//! call that needs it, as `LAGraph` builds the cached properties of a matrix. Each is a
+//! call that needs it, as `LAGraph` builds the cached properties of a matrix. Each
+//! representation the engine keeps ([`Rep`], declared beside the operations) has a
 //! [`Builder`] entry, with its counted work and the kind of its bound, beside the code
 //! that builds it. The planner adds a builder to a plan when the call's needs ask for its
 //! representation and the file and the session do not have it; a session keeps what was
@@ -13,9 +14,10 @@
 //! - [`Rep::Projection`]: the undirected projection of a directed graph, merged from its
 //!   out- and in-lists (`adjacency::merge`).
 //!
-//! A call may also ask for each node's degree in the projection, which
-//! [`projection_degrees`] counts from both lists without building the projection
-//! (`adjacency::union_degrees`); it is a column of the call, not a kept representation.
+//! The others are not kept, and have no builder: [`Rep::Degrees`], each node's degree in
+//! the projection, which [`projection_degrees`] counts from both lists without building
+//! the projection (`adjacency::union_degrees`), a column of the call; and the weights of
+//! [`Rep::Events`] and [`Rep::Property`], read beside the lists.
 
 use everygraph_core::{
     MAX_ALLOCATION_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation, SegVec,
@@ -25,20 +27,9 @@ use everygraph_format::adjacency::{
     union_degrees,
 };
 use everygraph_kernels::edge_map::{Error, Raw, one_segment, one_segment_mut};
-use everygraph_kernels::operation::Bound;
+use everygraph_kernels::operation::{Bound, Rep};
 
 use crate::planner::{Graph, InLists};
-
-/// A representation the engine derives from a graph file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rep {
-    /// The raw copy of the out-lists.
-    Raw,
-    /// The in-lists of a directed graph, built from its out-lists.
-    InLists,
-    /// The undirected projection of a directed graph.
-    Projection,
-}
 
 /// The counted work of a build on a graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +57,7 @@ pub struct Builder {
     pub work: fn(&Graph, usize, InLists) -> Built,
 }
 
-/// Every builder, one per representation.
+/// Every builder, one per representation the engine keeps.
 const BUILDERS: [Builder; 3] = [
     Builder {
         rep: Rep::Raw,
@@ -88,17 +79,15 @@ const BUILDERS: [Builder; 3] = [
     },
 ];
 
-/// The builder of `rep`.
-///
-/// # Panics
-///
-/// If `rep` has no builder: `BUILDERS` lists every representation.
+/// The builder of `rep`, if the engine builds and keeps it.
 #[must_use]
-pub fn builder(rep: Rep) -> &'static Builder {
-    BUILDERS
-        .iter()
-        .find(|b| b.rep == rep)
-        .expect("a builder for every representation")
+pub fn builder(rep: Rep) -> Option<&'static Builder> {
+    BUILDERS.iter().find(|b| b.rep == rep)
+}
+
+/// The builder of a representation that has one.
+pub(crate) fn built(rep: Rep) -> &'static Builder {
+    builder(rep).expect("the raw copy, the in-lists and the projection have builders")
 }
 
 /// Nodes per task of a merge and of the union degrees (`adjacency/merge.rs`, `GRAIN`).

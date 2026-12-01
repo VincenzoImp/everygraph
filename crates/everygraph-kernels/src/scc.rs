@@ -40,6 +40,9 @@ use crate::edge_map::{
 };
 use crate::traversal::{self, Bfs, UNREACHED};
 
+mod entry;
+pub(crate) use entry::ENTRY;
+
 /// Items per task of the passes outside the drivers.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 14).expect("non-zero");
 
@@ -85,7 +88,8 @@ const TOO_MANY: Error = Error::Memory(MemoryError::AllocationFailed {
     bytes: u64::MAX,
 });
 
-const PAIRS: &str = "strong components: pairs";
+/// The purpose of the set of pairs, which has no bound.
+pub const PAIRS: &str = "strong components: pairs";
 
 /// A concurrent set of pairs (node, source), by linear probing on the node alone: the
 /// pairs of a node are between its home slot and the next empty slot. It grows only

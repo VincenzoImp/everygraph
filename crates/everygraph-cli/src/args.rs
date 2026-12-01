@@ -103,20 +103,9 @@ pub(crate) fn rows(text: &str) -> Result<usize, String> {
         .map_err(|_| "a whole number of at least 0".to_owned())
 }
 
-/// A probability: `--damping`.
-pub(crate) fn probability(text: &str) -> Result<f64, String> {
-    text.parse()
-        .ok()
-        .filter(|x: &f64| (0.0..=1.0).contains(x))
-        .ok_or_else(|| "a number between 0 and 1".to_owned())
-}
-
-/// A tolerance: `--tol`.
-pub(crate) fn tolerance(text: &str) -> Result<f64, String> {
-    text.parse()
-        .ok()
-        .filter(|x: &f64| *x >= 0.0 && x.is_finite())
-        .ok_or_else(|| "a number of at least 0".to_owned())
+/// A real number: `--damping`, `--tol`. Its range is the registry's.
+pub(crate) fn real(text: &str) -> Result<f64, String> {
+    text.parse().map_err(|_| "a number".to_owned())
 }
 
 /// The command asked for, or `None` when the help or the version was printed; the
