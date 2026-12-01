@@ -857,20 +857,6 @@ mod tests {
         assert!(matches!(whole, Err(DigestError::TooLarge(_))));
     }
 
-    /// A source of zeros that is never mapped.
-    struct Zeros(u64);
-
-    impl ByteSource for Zeros {
-        fn len(&self) -> u64 {
-            self.0
-        }
-
-        fn read_at(&self, _: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-            buf.fill(0);
-            Ok(())
-        }
-    }
-
     /// On 64-bit targets a part of an unmapped source above 1 GiB (the index of about
     /// 1.7·10^9 nodes, a large `.events` section) is read into one buffer: the build's
     /// file sink is not mapped.
@@ -878,6 +864,20 @@ mod tests {
     #[cfg(target_pointer_width = "64")]
     #[cfg_attr(miri, ignore = "a buffer of 1 GiB")]
     fn a_part_above_one_gib_of_an_unmapped_source_is_read() {
+        /// A source of zeros that is never mapped.
+        struct Zeros(u64);
+
+        impl ByteSource for Zeros {
+            fn len(&self) -> u64 {
+                self.0
+            }
+
+            fn read_at(&self, _: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+                buf.fill(0);
+                Ok(())
+            }
+        }
+
         let len = (1 << 30) + 1;
         let entry = Entry {
             name: "adjacency.out.events".into(),
