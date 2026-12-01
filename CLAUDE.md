@@ -272,7 +272,9 @@ scripts, the oracle's plumbing) may be rough; they are tidied when they get in t
   user stories of `docs/api-sketch.md`, and files what is wrong or awkward as issues), a
   **simplification pass** (an agent rereads each module and asks whether it can be
   smaller, with fewer types or variants, without losing a needed feature; one pull
-  request), the mutation audit, the official window and the report (§ 10).
+  request), a **retrospective by Fable** (what was built badly or could be done better, in
+  design, code and process; each finding fixed or filed), the mutation audit, the official
+  window and the report (§ 10).
 
 ## 7. This machine
 
