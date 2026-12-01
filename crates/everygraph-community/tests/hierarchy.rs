@@ -31,7 +31,9 @@ use std::num::NonZeroUsize;
 
 use everygraph_community::hierarchy::{self, Hierarchy, HierarchyError, store, store_levels};
 use everygraph_community::{Communities, Options, leiden};
-use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemorySource, par};
+use everygraph_core::{
+    Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, Reservation, par,
+};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode, encode_events};
 use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer,
@@ -169,10 +171,11 @@ fn edges<S: everygraph_core::ByteSource>(h: &Hierarchy<'_, S>, level: u32) -> Ed
     let adjacency = q.adjacency().unwrap();
     let mut out = Vec::new();
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     let mut entry = 0;
     for a in 0..q.index().nodes() {
         for &b in adjacency
-            .neighbors(everygraph_core::NodeId::new(a), &mut buf)
+            .neighbors(everygraph_core::NodeId::new(a), &mut buf, &mut held)
             .unwrap()
         {
             let w = events.map_or(1, |e| {

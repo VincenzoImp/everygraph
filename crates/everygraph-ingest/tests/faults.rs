@@ -25,7 +25,7 @@ use everygraph_core::Memory;
 use everygraph_format::container::Input;
 use everygraph_format::container::Provenance;
 use everygraph_format::verify::{Depth, verify};
-use everygraph_ingest::build::{BuildOptions, GraphOptions, Silent};
+use everygraph_ingest::build::{BuildError, BuildOptions, GraphOptions, Silent};
 use everygraph_ingest::ids::Scratch;
 use everygraph_ingest::native::{
     self, Call, Disk, Job, JobScratch, Output, Spec, Store, WriteError,
@@ -120,13 +120,15 @@ fn edges() -> String {
     text
 }
 
-/// Builds `text` to `output` with a scratch failing as `plan` says, in `root`. Returns
-/// the outcome and the count.
+/// Builds `text` to `output` with a scratch failing as `plan` says, in `root`, and, if
+/// `store`, the job's files and the partial graph counted in the same plan. Returns the
+/// outcome and the count.
 fn build(
     text: &str,
     root: &Path,
     output: &Path,
     plan: Plan,
+    store: bool,
 ) -> (Result<(), WriteError>, Arc<Faults>) {
     let reader = TextReader::open(
         everygraph_core::MemorySource::new(text.as_bytes()),
@@ -148,7 +150,12 @@ fn build(
         budget_bytes: u64::MAX,
         threads: 2,
     };
-    let job = match Job::open_in(FaultyStore(Arc::clone(&faults)), root, &spec, &Silent) {
+    let store = FaultyStore(if store {
+        Arc::clone(&faults)
+    } else {
+        Faults::new(Plan::NONE)
+    });
+    let job = match Job::open_in(store, root, &spec, &Silent) {
         Ok(job) => job,
         Err(e) => return (Err(e.into()), faults),
     };
@@ -200,7 +207,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     let output = root.join("g.eg");
     let text = edges();
     // The previous graph at the output, and the count of a clean run.
-    let (clean, faults) = build(&text, &root, &output, Plan::NONE);
+    let (clean, faults) = build(&text, &root, &output, Plan::NONE, true);
     clean.unwrap();
     let ops = faults.ops();
     assert!(ops > 10, "the build used the scratch {ops} times");
@@ -218,7 +225,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
                 short_read,
                 ..Plan::at(k)
             };
-            let (outcome, faults) = build(&text, &root, &output, plan);
+            let (outcome, faults) = build(&text, &root, &output, plan, true);
             runs += 1;
             let op = faults.failed().expect("operation k was reached");
             if op == Op::Read && !short_read {
@@ -259,5 +266,52 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
             paths.len()
         );
     }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A read of the scratch that fails, with an error or short, never ends the build in a
+/// failed read of the input; a read of a spill file or of the dictionary's sections ends
+/// it in a scratch read error that keeps the system's kind of error. (The dictionary's own reads end in its error, which does not
+/// name the input.)
+#[test]
+fn a_failed_scratch_read_is_a_scratch_error() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("ingest-scratch-reads-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let output = root.join("g.eg");
+    let text = edges();
+    let (clean, faults) = build(&text, &root, &output, Plan::NONE, false);
+    clean.unwrap();
+    let mut scratch = 0;
+    for k in 0..faults.ops() {
+        for short_read in [false, true] {
+            let plan = Plan {
+                short_read,
+                ..Plan::at(k)
+            };
+            let (outcome, faults) = build(&text, &root, &output, plan, false);
+            if faults.failed() != Some(Op::Read) {
+                break;
+            }
+            match outcome {
+                Err(WriteError::Build(BuildError::ScratchRead(e))) => {
+                    // EIO for a failed read, an early end for a short one.
+                    let kind = if short_read {
+                        io::ErrorKind::UnexpectedEof
+                    } else {
+                        io::ErrorKind::Other
+                    };
+                    assert_eq!(e.kind(), kind, "read {k}: {e}");
+                    scratch += 1;
+                }
+                Err(WriteError::Build(BuildError::Text(_))) | Ok(()) => {
+                    panic!("read {k}, short {short_read}: {outcome:?}")
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    assert!(scratch > 0, "no failed read ended in a scratch error");
     std::fs::remove_dir_all(&root).unwrap();
 }

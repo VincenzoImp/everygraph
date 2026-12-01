@@ -14,7 +14,7 @@ use super::ef::EliasFano;
 use super::encode::{Encoded, block_starts};
 use super::index::AdjacencyIndex;
 use super::stream::index_bytes_bound;
-use super::{EncodeError, svb};
+use super::{EncodeError, ListError, svb};
 
 /// Nodes per task.
 const GRAIN: usize = 1 << 12;
@@ -23,6 +23,14 @@ const PURPOSE: &str = "merged adjacency";
 
 fn refused(e: InsufficientBudget) -> EncodeError {
     EncodeError::Budget(e)
+}
+
+fn failed(e: ListError) -> EncodeError {
+    match e {
+        ListError::Decode(e) => EncodeError::Decode(e),
+        ListError::Budget(e) => EncodeError::Budget(e),
+        ListError::OutOfMemory { bytes } => EncodeError::OutOfMemory { bytes },
+    }
 }
 
 fn to_usize(x: u64) -> usize {
@@ -200,19 +208,20 @@ fn unions(
     memory: &Memory,
     mut f: impl FnMut(usize, u32, &[u32]) -> Result<(), EncodeError>,
 ) -> Result<(), EncodeError> {
-    let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let empty = || Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let (mut held, mut held_x, mut held_y) = (empty(), empty(), empty());
     let (mut x, mut y, mut union) = (Vec::new(), Vec::new(), Vec::new());
     for (i, v) in nodes.enumerate() {
         let id = NodeId::new(u32::try_from(v).expect("a node of an index"));
-        let degrees = [a.index().degree(id), b.index().degree(id)].map(u64::from);
-        // Each list with the decoders' slack, and their union.
-        let need = (degrees[0] + degrees[1]) * 8 + 32;
+        let xa = a.neighbors(id, &mut x, &mut held_x).map_err(failed)?;
+        let yb = b.neighbors(id, &mut y, &mut held_y).map_err(failed)?;
+        let most = xa.len() + yb.len();
+        let need = (most * size_of::<u32>()) as u64;
         if need > held.bytes() {
             held.try_resize(need).map_err(refused)?;
         }
-        let xa = a.neighbors(id, &mut x).map_err(EncodeError::Decode)?;
-        let yb = b.neighbors(id, &mut y).map_err(EncodeError::Decode)?;
         union.clear();
+        union.reserve_exact(most);
         let (mut p, mut q) = (0, 0);
         while p < xa.len() || q < yb.len() {
             let next = match (xa.get(p), yb.get(q)) {

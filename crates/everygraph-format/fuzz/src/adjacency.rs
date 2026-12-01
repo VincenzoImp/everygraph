@@ -11,8 +11,10 @@
 //!   This reaches records that decode deep before they go wrong, which raw input rarely
 //!   does.
 
-use everygraph_core::NodeId;
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Batch, Decoder, encode};
+use everygraph_core::{Memory, MemoryKind, NodeId, Reservation};
+use everygraph_format::adjacency::{
+    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, ListError, encode,
+};
 use everygraph_fuzz_harness::{Linear, Outcome, Target};
 
 pub const TARGET: Target = Target {
@@ -33,16 +35,33 @@ pub const TARGET: Target = Target {
     file: None,
 };
 
-type Decoded = Result<Vec<u32>, everygraph_format::adjacency::DecodeError>;
+type Decoded = Result<Vec<u32>, DecodeError>;
+
+/// The error of a list read with no budget: its record's.
+fn decode(e: ListError) -> DecodeError {
+    match e {
+        ListError::Decode(e) => e,
+        e => panic!("{e}"),
+    }
+}
 
 fn outcomes(adj: Adjacency<'_>, seen: &mut Outcome) -> Vec<Decoded> {
     let index = adj.index();
     let mut out = Vec::new();
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     for v in 0..index.nodes().min(4096) {
         let id = NodeId::new(v);
-        out.push(adj.neighbors(id, &mut buf).map(<[u32]>::to_vec));
-        out.push(adj.neighbors_prefix(id, 5, &mut buf).map(<[u32]>::to_vec));
+        out.push(
+            adj.neighbors(id, &mut buf, &mut held)
+                .map(<[u32]>::to_vec)
+                .map_err(decode),
+        );
+        out.push(
+            adj.neighbors_prefix(id, 5, &mut buf, &mut held)
+                .map(<[u32]>::to_vec)
+                .map_err(decode),
+        );
     }
     let mut batch = Batch::default();
     for v in 0..index.nodes().min(4096) {
@@ -111,8 +130,13 @@ fn check(index: &[u8], data: &[u8], seen: &mut Outcome) {
 fn apis_agree(adj: Adjacency<'_>, data: &[u8]) {
     let index = adj.index();
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     let lists: Vec<Decoded> = (0..index.nodes())
-        .map(|v| adj.neighbors(NodeId::new(v), &mut buf).map(<[u32]>::to_vec))
+        .map(|v| {
+            adj.neighbors(NodeId::new(v), &mut buf, &mut held)
+                .map(<[u32]>::to_vec)
+                .map_err(decode)
+        })
         .collect();
     let mut batch = Batch::default();
     for b in 0..index.blocks() {

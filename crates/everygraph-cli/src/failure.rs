@@ -364,6 +364,7 @@ pub(crate) fn build(input: &Path, budget: u64, machine: Option<u64>, e: BuildErr
             )])
         }
         BuildError::Scratch(e) => io("write", Path::new("the scratch files"), &e),
+        BuildError::ScratchRead(e) => io("read", Path::new("the scratch files"), &e),
         BuildError::ColumnClash(name) => Failure::new(
             "InvalidInput",
             format!(
