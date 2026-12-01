@@ -470,7 +470,7 @@ peak, the bytes read and their rate) and `process` (the peak and its kind, the O
 kills, the exit).
 
 **The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
-broken) reads rows of one machine or of several and prints:
+broken; `tools/matrix.py` passes that status on only with `--check`) reads rows of one machine or of several and prints:
 
 - every cell with its status, regime, threads, budget, estimate, ledger peak, process
   peak and bytes read;

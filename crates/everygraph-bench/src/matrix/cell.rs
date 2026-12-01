@@ -285,7 +285,6 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             return Ok(record);
         }
     };
-    record["plan"] = serde_json::from_str(&plan.to_json()).unwrap_or(Value::Null);
     record["budget_bytes"] = json!(plan.budget());
     record["regime"] = json!(regime_name(plan.regime()));
     record["threads"] = json!(plan.threads());

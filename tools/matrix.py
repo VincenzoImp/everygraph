@@ -401,6 +401,7 @@ def main() -> int:
         c.add_argument("--timeout", type=float, default=1800, help="seconds per process")
         c.add_argument("--seed", type=int, default=1, help="the order of the rounds")
         c.add_argument("--no-scope", action="store_true", help="run without systemd-run even where it works")
+        c.add_argument("--check", action="store_true", help="exit 1 when the report finds a broken guarantee")
         c.add_argument("--slack", type=size, default=0,
                        help="MemoryMax is the budget plus this (default 0: the guarantee as promised); "
                             "a run with slack still records every peak above the budget")
@@ -431,7 +432,10 @@ def main() -> int:
     runner.run(subsets[a.subset])
     runner.out.close()
     say(f"done in {(time.monotonic() - started) / 60:.1f} min; rows in {a.out}")
-    return subprocess.run([str(BENCH), "matrix", "report", a.out]).returncode
+    report = subprocess.run([str(BENCH), "matrix", "report", a.out]).returncode
+    # The report exits 1 for a broken guarantee: a finding, which --check makes the exit
+    # status; without it the run succeeded once its rows are written.
+    return report if a.check or report not in (0, 1) else 0
 
 
 if __name__ == "__main__":
