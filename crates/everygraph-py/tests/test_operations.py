@@ -184,6 +184,24 @@ def test_a_toy_operation_of_the_registry_becomes_a_method_with_no_code(small):
     assert len(native.calls) == 1, "a refused value reaches no native call"
 
 
+# What the native module and `Graph` have besides the operations: a method named after
+# an operation, however its source is written, adds a name here.
+NATIVE = {"NativeError", "Graph", "Table", "open", "operations", "process_budget", "read", "inspect",
+          "machine_memory", "default_threads", "job_id"}
+NATIVE_GRAPH = {"num_nodes", "num_edges", "directed", "weight_column", "file", "pages", "bytes", "nodes", "lookup",
+                "run", "repeats"}
+# `degrees` adds the `nodes` and `weight` that its entry does not hold yet (f1-08-cli-planner).
+GRAPH = {"num_nodes", "num_edges", "directed", "file", "nodes", "degrees", "top", "explain"}
+
+
+def test_the_native_module_and_graph_have_no_method_per_operation():
+    public = lambda names: {n for n in names if not n.startswith("_")}  # noqa: E731
+    assert public(dir(_native)) - {"__version__"} == NATIVE
+    assert public(dir(_native.Graph)) == NATIVE_GRAPH
+    assert public(vars(eg.Graph)) == GRAPH
+    assert public(vars(_operations.Operations)) == {op["name"] for op in listing()}
+
+
 def _names(tree):
     """The identifiers and the strings of `tree` that are code, not docstrings."""
     docs = {id(n.body[0].value) for n in ast.walk(tree)
@@ -196,18 +214,22 @@ def _names(tree):
             yield n, n.id
         elif isinstance(n, ast.Attribute):
             yield n, n.attr
-        elif isinstance(n, ast.FunctionDef):
+        elif isinstance(n, (ast.FunctionDef, ast.ClassDef)):
             yield n, n.name
+        elif isinstance(n, ast.arg):
+            yield n, n.arg
 
 
 def test_the_crate_has_no_code_per_operation():
     names = {op["name"] for op in listing()}
+    word = re.compile(r"\b(" + "|".join(sorted(names)) + r")\b")
     found = []
-    for path in (CRATE / "src").glob("*.rs"):
+    for path in sorted((CRATE / "src").rglob("*.rs")):
         for i, line in enumerate(path.read_text().splitlines(), 1):
-            code = line.split("//")[0]
-            found += [(path.name, i, s) for s in re.findall(r'"([a-z_]+)"', code) if s in names]
-    for path in PACKAGE.glob("*.py"):
+            found += [(path.name, i, m) for m in word.findall(line.split("//")[0])]
+    for path in sorted([*PACKAGE.rglob("*.py"), *PACKAGE.rglob("*.pyi")]):
+        if path.name == "_operations.pyi":
+            continue
         tree = ast.parse(path.read_text())
         # What the registry's entries do not hold yet, named here so that it stays seen:
         # the `nodes` and `weight` of `degrees`, and the measures `top` takes, which are
@@ -216,5 +238,41 @@ def test_the_crate_has_no_code_per_operation():
                   and (getattr(top, "name", None) == "degrees"
                        or any(getattr(t, "id", None) == "_MEASURES" for t in getattr(top, "targets", [])))
                   for n in ast.walk(top)}
-        found += [(path.name, n.lineno, s) for n, s in _names(tree) if s in names and id(n) not in exempt]
+        found += [(path.name, n.lineno, s) for n, s in _names(tree)
+                  if any(w in names for w in re.split(r"\W+", s)) and id(n) not in exempt]
     assert found == []
+
+
+def test_every_phase_line_fits_80_columns(tmp_path, monkeypatch, capsys):
+    from everygraph import _graph, _progress
+
+    monkeypatch.setattr(_graph, "T_PLAN", 0)
+    monkeypatch.setattr(_progress, "B_PLAN", 0)
+    for directed in (False, True):
+        path = write_edges(tmp_path / f"w{directed}.csv", list(nx.barbell_graph(5, 2).edges()),
+                           header="from,to" if directed else "a,b")
+        g = eg.read(path, out=tmp_path / f"w{directed}.eg", progress=False)
+        for op in listing():
+            for _ in range(2):  # computed, then kept where the file keeps it
+                getattr(g, op["name"])(**required(g, op))
+    lines = capsys.readouterr().err.splitlines()
+    assert any("█" in line for line in lines)
+    assert [line for line in lines if len(line) > 80] == []
+
+
+def test_weight_is_a_bool_or_a_column_name(tmp_path):
+    path = write_edges(tmp_path / "m.csv", [(0, 1), (0, 1), (1, 2)])
+    g = eg.read(path, progress=False)
+    for value in (1, 0, None, 1.0):
+        with pytest.raises(TypeError, match="weight must be"):
+            g.pagerank(weight=value)
+
+
+def test_numpy_scalars_are_numbers(tmp_path):
+    np = pytest.importorskip("numpy")
+    g = eg.read(write_edges(tmp_path / "p.csv", list(nx.path_graph(5).edges())), progress=False)
+    base = pa.table(g.pagerank(damping=0.5, max_iter=50, progress=False))
+    for damping, max_iter in ((np.float32(0.5), np.int64(50)), (np.float64(0.5), np.uint8(50))):
+        assert pa.table(g.pagerank(damping=damping, max_iter=max_iter, progress=False)).equals(base)
+    with pytest.raises(ValueError):
+        g.pagerank(max_iter=np.bool_(True))

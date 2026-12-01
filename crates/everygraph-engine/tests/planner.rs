@@ -396,7 +396,7 @@ impl Stored {
             let Some(inn) = self.inn.as_ref() else {
                 return alone(&self.out, op, self.directed, weights[0]);
             };
-            let needs = op.needs(true).map_err(RunError::Unsupported)?;
+            let needs = op.needs(true).map_err(|u| RunError::Unsupported(u.reason))?;
             if needs.reads(Rep::Projection) {
                 return alone(&self.projection(inn), op, false, None);
             }
@@ -2427,5 +2427,68 @@ fn leiden_runs_through_its_entry() {
         let membership: Vec<u64> = direct.membership.iter().map(|&c| u64::from(c)).collect();
         assert_eq!(got[2..], membership[..], "{plan}");
         assert!(!plan.bounded(), "{plan}");
+    }
+}
+
+/// Every refusal an entry gives for a graph declares a way forward, and the call it names
+/// runs on that graph (`docs/ux-contract.md` T-5).
+#[test]
+fn every_refusal_of_an_entry_has_a_way_forward_that_runs() {
+    let mut refused = 0;
+    for e in everygraph_engine::operations() {
+        for call in e.variants(0) {
+            for directed in [false, true] {
+                let Err(u) = call.needs(directed) else {
+                    continue;
+                };
+                refused += 1;
+                assert!(!u.instead.is_empty() && !u.gives.is_empty(), "{}", e.name);
+                let mut given: Vec<(&str, Arg)> = call
+                    .args()
+                    .iter()
+                    .map(|(p, v)| (p.name, v.clone()))
+                    .collect();
+                given.extend(e.flag.map(|f| (f, Arg::Bool(true))));
+                for (name, value) in u.instead {
+                    given.retain(|(n, _)| n != name);
+                    given.push((name, Arg::from(*value)));
+                }
+                let other = everygraph_engine::call(e.name, given).unwrap();
+                assert!(other.needs(directed).is_ok(), "{} {:?}", e.name, u.instead);
+            }
+        }
+    }
+    assert!(refused > 0, "components(strong=True) refuses an undirected graph");
+}
+
+/// The line of a finished phase, as the command line and Python print it, fits 80
+/// columns for every operation and any value of its facts (`docs/ux-contract.md` W-1),
+/// and says at least one fact of a run of up to 2^32 of anything.
+#[test]
+fn the_phase_line_of_every_operation_fits_80_columns() {
+    use everygraph_kernels::result::FactType;
+    for listed in everygraph_engine::listing() {
+        for big in [0, 1, 999, u64::from(u32::MAX), u64::MAX] {
+            let facts: Vec<Fact> = listed
+                .facts
+                .iter()
+                .map(|f| match f.ty {
+                    FactType::Count => Fact::Count(big),
+                    #[expect(clippy::cast_precision_loss, reason = "a large value")]
+                    FactType::Real => Fact::Real(big as f64 / 3.0),
+                    FactType::Bool => Fact::Bool(true),
+                })
+                .collect();
+            let detail = everygraph_engine::run::phase_detail(listed.facts.iter().zip(facts), " · ");
+            let line = format!(
+                "  {:<13}{}  {detail:<32}  {:>11}",
+                listed.entry.name,
+                "█".repeat(16),
+                "59 min 59 s"
+            );
+            assert!(line.chars().count() <= 80, "{line}");
+            let phrased = listed.facts.iter().any(|f| f.phrase.is_some());
+            assert!(!phrased || big > u64::from(u32::MAX) || !detail.is_empty(), "{}", listed.entry.name);
+        }
     }
 }

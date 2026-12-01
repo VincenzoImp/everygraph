@@ -3,32 +3,20 @@
 //! The facts of a result's run (`everygraph_kernels::result`) as a person reads them and
 //! as the documents of `run` and `info` hold them (`docs/ux-contract.md` P-9).
 
-use everygraph_engine::run::Table;
-use everygraph_kernels::result::{Fact, FactSpec};
+use everygraph_engine::run::{self, Table};
+use everygraph_kernels::result::Fact;
 use serde_json::Value;
 
-use crate::render::{Style, count};
+use crate::render::Style;
 
-/// The facts of `table` that have a phrase, as a person reads them (§ 4.1): only those of
-/// the summary when `summary`; the detail of the phase line otherwise.
-pub(crate) fn facts_text(table: &Table, summary: bool, style: Style) -> String {
+/// The facts of `table`'s summary that have a phrase, as a person reads them (§ 4.1).
+pub(crate) fn facts_text(table: &Table, style: Style) -> String {
     table
         .facts()
-        .filter(|(f, _)| f.summary || !summary)
-        .filter_map(|(f, v)| phrase(f, v))
+        .filter(|(f, _)| f.summary)
+        .filter_map(|(f, v)| run::phrase(f, v))
         .collect::<Vec<_>>()
         .join(style.dot())
-}
-
-/// Fact `fact` in the words of `spec`.
-pub(crate) fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
-    let (one, many) = spec.phrase?;
-    let (n, text) = match fact {
-        Fact::Count(n) => (n, count(n)),
-        Fact::Real(x) => (2, x.to_string()),
-        Fact::Bool(_) => return None,
-    };
-    Some(if n == 1 { one } else { many }.replace("{}", &text))
 }
 
 pub(crate) fn fact_json(fact: Fact) -> Value {

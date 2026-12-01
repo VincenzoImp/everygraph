@@ -13,9 +13,9 @@ publish.workspace = true
 [lib]
 name = "_native"
 crate-type = ["cdylib"]
-# An extension module does not link to libpython, so no Rust test binary can run; the
-# package is tested from Python (`crates/everygraph-py/tests`, pytest).
-test = false
+# The package is tested from Python (`crates/everygraph-py/tests`, pytest). An
+# extension module does not link to libpython: the unit tests reach no Python, only how
+# results are lent to Arrow (`table`).
 doctest = false
 
 [dependencies]

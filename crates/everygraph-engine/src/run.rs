@@ -35,10 +35,11 @@ use everygraph_format::container::{
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, one_segment_mut};
 pub use everygraph_kernels::operation::{Call, Lanes};
 use everygraph_kernels::operation::{Lists as Source, Rep, Shape};
+pub use everygraph_kernels::operation::Unsupported;
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
-use everygraph_kernels::result::{ColumnType, Domain, regime_name};
+use everygraph_kernels::result::{ColumnType, Domain, Fact, FactSpec, regime_name};
 use serde_json::{Value, json};
 
 use crate::planner::{self, Request, Supply, Tier};
@@ -104,11 +105,15 @@ const NEEDS_PROJECTION: &str =
 const NEEDS_PROPERTY: &str = "it reads an edge property, which these lists do not include";
 
 /// Why `call` cannot run on a graph of `nodes` nodes that is `directed` or not, whatever
-/// the lists it is given; `None` if it can.
+/// the lists it is given, with the way forward its entry declares; `None` if it can.
 #[must_use]
-pub fn unsupported(call: &Call, directed: bool, nodes: u32) -> Option<&'static str> {
+pub fn unsupported(call: &Call, directed: bool, nodes: u32) -> Option<Unsupported> {
     if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
-        Some(ONE_SEGMENT)
+        Some(Unsupported {
+            reason: ONE_SEGMENT,
+            instead: &[],
+            gives: "",
+        })
     } else {
         call.needs(directed).err()
     }
@@ -518,9 +523,11 @@ pub fn run<S: Source>(
     memory: &Memory,
 ) -> Result<Output, RunError> {
     if let Some(why) = unsupported(call, lanes.directed, lanes.out.nodes()) {
-        return Err(RunError::Unsupported(why));
+        return Err(RunError::Unsupported(why.reason));
     }
-    let needs = call.needs(lanes.directed).map_err(RunError::Unsupported)?;
+    let needs = call
+        .needs(lanes.directed)
+        .map_err(|u| RunError::Unsupported(u.reason))?;
     if lanes.directed && needs.requires_in() && lanes.inn.is_none() {
         return Err(RunError::Unsupported(NEEDS_IN_LISTS));
     }
@@ -909,4 +916,35 @@ pub fn run_json(run: &RunFacts) -> Value {
     put("wall_ns", run.wall_ns.map(Value::from));
     put("cpu_ns", run.cpu_ns.map(Value::from));
     Value::Object(out)
+}
+
+/// The most columns of the detail of a phase line: `  NAME  BAR  DETAIL  TIME`, a name
+/// of 13 columns, a bar of 16 and a time of 11, then fits 80 (`docs/ux-contract.md` W-1).
+pub const PHASE_DETAIL: usize = 32;
+
+/// Fact `fact` in the words of `spec`, its count with thousands separators.
+#[must_use]
+pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
+    let (one, many) = spec.phrase?;
+    let (n, text) = match fact {
+        Fact::Count(n) => (n, planner::count(n)),
+        Fact::Real(x) => (2, x.to_string()),
+        Fact::Bool(_) => return None,
+    };
+    Some(if n == 1 { one } else { many }.replace("{}", &text))
+}
+
+/// The detail of a phase line: the facts that have a phrase, in the order the entry
+/// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
+pub fn phase_detail<'a>(facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>, dot: &str) -> String {
+    let mut out = String::new();
+    for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
+        let dot = if out.is_empty() { "" } else { dot };
+        if out.chars().count() + dot.chars().count() + text.chars().count() > PHASE_DETAIL {
+            break;
+        }
+        out.push_str(dot);
+        out.push_str(&text);
+    }
+    out
 }

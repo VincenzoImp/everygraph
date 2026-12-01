@@ -9,7 +9,7 @@ use std::fmt;
 use everygraph_core::{AccessHint, SystemMemory};
 use serde_json::{Value, json};
 
-use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Value as Arg};
+use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Unsupported, Value as Arg};
 use everygraph_kernels::result::regime_name;
 
 use super::{Estimate, Origin, Plan, Refusal, Regime, Shortfall, Supply, Tier, Way};
@@ -73,7 +73,7 @@ pub fn typed(bytes: u64) -> String {
 }
 
 /// A count with thousands separators.
-fn count(n: u64) -> String {
+pub(crate) fn count(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
@@ -186,16 +186,74 @@ impl Refusal {
     }
 }
 
-/// An operation that this graph, or this version, cannot run.
-pub(super) fn unsupported(call: &Call, reason: &'static str) -> Refusal {
+/// An operation that this graph, or this version, cannot run, with the way forward its
+/// entry declares.
+pub(super) fn unsupported(call: &Call, refused: Unsupported) -> Refusal {
+    let ways_forward = if refused.instead.is_empty() {
+        Vec::new()
+    } else {
+        vec![instead(call, &refused)]
+    };
     Refusal {
         error: "Unsupported",
         operation: call.name(),
         message: format!("{} cannot be done on this graph.", call.name()),
-        why: reason.to_owned(),
+        why: refused.reason.to_owned(),
         shortfall: None,
         machine_memory_bytes: None,
-        ways_forward: Vec::new(),
+        ways_forward,
+    }
+}
+
+/// The call of `refused.instead`: `call` with those parameters set, or its flag left
+/// out. The `weight` of `docs/api-sketch.md` § 2.4 is spelled as each interface takes
+/// it: `--no-weight` and `weight=False` for pairs.
+fn instead(call: &Call, refused: &Unsupported) -> Way {
+    let flag = call.entry().flag;
+    let changed = |name: &str| refused.instead.iter().any(|(n, _)| *n == name);
+    let mut python = format!("g.{}(", call.name());
+    let mut given = Vec::new();
+    if let Some(flag) = flag.filter(|f| !changed(f)) {
+        given.push(format!("{flag}=True"));
+    }
+    for (p, value) in call.args().iter() {
+        if changed(p.name) {
+            continue;
+        }
+        if p.default.is_none() {
+            given.push(p.name.to_owned());
+        } else if p.ty == Type::Bool && *value == Arg::Bool(true) {
+            given.push(format!("{}=True", p.name));
+        }
+    }
+    let mut command = Vec::new();
+    for (name, value) in refused.instead {
+        let option = name.replace('_', "-");
+        let (cli, py) = match value {
+            Literal::Bool(false) if Some(*name) == flag => (format!("leave out --{option}"), None),
+            Literal::Bool(b) => (
+                if *b { format!("--{option}") } else { format!("--no-{option}") },
+                Some(format!("{name}={}", if *b { "True" } else { "False" })),
+            ),
+            Literal::Choice("pairs") if *name == "weight" => {
+                ("--no-weight".to_owned(), Some("weight=False".to_owned()))
+            }
+            Literal::Choice(c) => (format!("--{option} {c}"), Some(format!("{name}=\"{c}\""))),
+            Literal::Count(x) => (format!("--{option} {x}"), Some(format!("{name}={x}"))),
+            Literal::Int(x) => (format!("--{option} {x}"), Some(format!("{name}={x}"))),
+            Literal::Real(x) => (format!("--{option} {x}"), Some(format!("{name}={x}"))),
+            Literal::Unset => (format!("leave out --{option}"), None),
+        };
+        command.push(cli);
+        given.extend(py);
+    }
+    python.push_str(&given.join(", "));
+    python.push(')');
+    Way {
+        command: command.join(" "),
+        python,
+        note: refused.gives.to_owned(),
+        needs_bytes: None,
     }
 }
 

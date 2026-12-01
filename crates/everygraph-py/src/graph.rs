@@ -33,7 +33,7 @@ use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::Fact;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::PyDict;
 
 use crate::error::{self, Fail};
 use crate::kernels::{self, Asked, Parts};
@@ -480,19 +480,14 @@ impl Shared {
             None => Table::per_node(Arc::clone(self), out.columns),
             Some(rows) => Table::new(Arc::clone(self), rows, out.columns),
         };
-        let phrased = PyList::empty(py);
-        for (spec, fact) in out.facts {
-            let value = match fact {
-                Fact::Count(c) => c.into_pyobject(py)?.into_any(),
-                Fact::Real(x) => x.into_pyobject(py)?.into_any(),
-                Fact::Bool(b) => b.into_pyobject(py)?.to_owned().into_any(),
-            };
-            if let Some((one, many)) = spec.phrase {
-                phrased.append((one, many, &value))?;
+        for (name, fact) in out.facts {
+            match fact {
+                Fact::Count(c) => info.set_item(name, c)?,
+                Fact::Real(x) => info.set_item(name, x)?,
+                Fact::Bool(b) => info.set_item(name, b)?,
             }
-            info.set_item(spec.name, value)?;
         }
-        info.set_item("phrased", phrased)?;
+        info.set_item("detail", out.detail)?;
         info.set_item("run", out.run)?;
         info.set_item(
             "projection",

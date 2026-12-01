@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import numbers
 import json
 import os
 import pathlib
@@ -397,6 +398,8 @@ class Graph(Operations):
     # --- plumbing -----------------------------------------------------------
 
     def _no_weight(self, weight: bool | str) -> None:
+        if not isinstance(weight, (bool, str)):
+            raise TypeError("weight must be True, False or the name of a weight column")
         declared = self._native.weight_column
         if isinstance(weight, str) or (weight is True and declared is not None):
             name = weight if isinstance(weight, str) else declared
@@ -481,8 +484,10 @@ class Graph(Operations):
                 raise TypeError(f"{flag} must be True or False")
             parameters[flag] = native[flag] = values[flag]
         memory, threads, dry_run, progress = run
+        order = "in graph order" if op["domain"] == "nodes" else "in the order of the result"
         return self._call(name, parameters, (memory, threads, dry_run), progress,
-                          lambda settings, events: self._native.run(name, native, settings, events, rows), **more)
+                          lambda settings, events: self._native.run(name, native, settings, events, rows), order,
+                          **more)
 
     def _value(self, operation: str, param: dict[str, Any], value: Any) -> tuple[Any, Any]:
         """The value of `param` as the result records it, and as the engine takes it: a
@@ -510,12 +515,15 @@ class Graph(Operations):
             low, high = param["range"] or (None, None)
             if kind == "count":
                 low, high = max(low or 0, 0), min(2**32 - 1 if high is None else high, 2**32 - 1)
-            typed = not isinstance(value, bool) and isinstance(value, int if whole else (int, float))
+            # NumPy's scalars are numbers too; a `bool` is not one here.
+            typed = isinstance(value, numbers.Integral if whole else numbers.Real) \
+                and not isinstance(value, bool) and type(value).__name__ != "bool_"
+            value = (int(value) if whole else float(value)) if typed else value
             if not (typed and (low is None or low <= value) and (high is None or value <= high)):
                 within = param["range_text"] or ("at least 0" if kind == "count" else None)
                 what = "a whole number" if whole else "a number"
                 raise ValueError(f"{name}={value!r}: {what}" + (f", {within}" if within else ""))
-            return value, value if whole else float(value)
+            return value, value
         if kind == "node":
             found = self._native.lookup([value])[0]
             if found is None:
@@ -537,6 +545,7 @@ class Graph(Operations):
         run: tuple[Size | None, int | None, bool],
         progress: ProgressArg,
         native: Callable[[tuple[Any, ...], Progress], tuple[_native.Table | None, dict[str, Any]]],
+        order: str,
         **more: Any,
     ) -> Table | Plan:
         settings = self._settings(*run)
@@ -576,7 +585,7 @@ class Graph(Operations):
         peak = info.pop("peak_memory_bytes", 0)
         unkept = info.pop("unkept", None)
         cached = info.pop("cached", False)
-        phrased = info.pop("phrased")
+        detail = info.pop("detail")
         info["run"] = json.loads(info["run"])
         if unkept is not None:
             message = f"The result could not be kept in {where}: {unkept}."
@@ -590,10 +599,8 @@ class Graph(Operations):
         events.result(output, {"nodes": self.num_nodes, "rows": table.num_rows}, took, peak)
         if progress is True and (events.shown or took >= T_PLAN or cached):
             state = "kept" if cached else _text.duration(took)
-            detail = " · ".join((one if value == 1 else many).replace("{}", f"{value:,}")
-                                for one, many, value in phrased)
             print(f"  {operation:<13}{'█' * 16}  {detail:<32}  {state:>11}", file=sys.stderr)
-        return Table(table, meta, "in graph order")
+        return Table(table, meta, order)
 
     def _read_summary(self, path: pathlib.Path, took: float) -> str:
         where = f"{self.file.name} · {_text.size(self._native.bytes)}" if self.file else f"{path.name} · in memory"

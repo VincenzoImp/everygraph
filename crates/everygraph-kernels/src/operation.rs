@@ -769,6 +769,18 @@ pub enum Use {
     Needs,
 }
 
+/// Why a call cannot run on a graph, and the way forward its entry declares: the same
+/// call with `instead` set, which runs (`docs/ux-contract.md` T-5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unsupported {
+    /// Why, as a clause.
+    pub reason: &'static str,
+    /// The parameters, or the flag, to set instead, by name.
+    pub instead: &'static [(&'static str, Literal)],
+    /// What the call with them gives.
+    pub gives: &'static str,
+}
+
 /// What a call reads of a graph besides its out-lists: how it uses each [`Rep`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Needs([Use; Rep::ALL.len()]);
@@ -1434,7 +1446,7 @@ pub struct Entry {
     /// Its result.
     pub returns: Returns,
     /// What it reads of a graph that is directed or not; the reason it cannot run on it.
-    pub needs: fn(&Args, bool) -> Result<Needs, &'static str>,
+    pub needs: fn(&Args, bool) -> Result<Needs, Unsupported>,
     /// Its counted work on a graph of these counts.
     pub work: fn(&Args, &Counts) -> Work,
     /// Its kernel.
@@ -1501,7 +1513,7 @@ impl Entry {
 
     /// The same, reading what `needs` says.
     #[must_use]
-    pub const fn needs(self, needs: fn(&Args, bool) -> Result<Needs, &'static str>) -> Self {
+    pub const fn needs(self, needs: fn(&Args, bool) -> Result<Needs, Unsupported>) -> Self {
         Self { needs, ..self }
     }
 
@@ -1668,7 +1680,7 @@ impl Call {
     /// # Errors
     ///
     /// The reason.
-    pub fn needs(&self, directed: bool) -> Result<Needs, &'static str> {
+    pub fn needs(&self, directed: bool) -> Result<Needs, Unsupported> {
         (self.entry.needs)(&self.args, directed)
     }
 

@@ -26,7 +26,7 @@ use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
 use everygraph_kernels::operation::Rep;
-use everygraph_kernels::result::{Domain, Fact, FactSpec, is_valid};
+use everygraph_kernels::result::{Domain, Fact, is_valid};
 
 use crate::error::{self, Failure};
 use crate::graph::{self, Shared};
@@ -35,11 +35,13 @@ use crate::source::Bytes;
 use crate::table;
 
 /// What a call returns: its columns in order, its rows when they are not one per node,
-/// the facts its kernel measured, and what the executor measured of its run, as JSON.
+/// the facts its kernel measured with the detail of its phase line, and what the
+/// executor measured of its run, as JSON.
 pub(crate) struct Computed {
     pub(crate) columns: Vec<(&'static str, table::Column)>,
     pub(crate) rows: Option<usize>,
-    pub(crate) facts: Vec<(FactSpec, Fact)>,
+    pub(crate) facts: Vec<(&'static str, Fact)>,
+    pub(crate) detail: String,
     pub(crate) run: String,
 }
 
@@ -361,7 +363,8 @@ fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
 /// The columns of `output`, their bitmaps held under `memory`, its facts and its run's.
 fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
     let rows = (output.schema().domain != Domain::Nodes).then(|| output.rows());
-    let facts = output.facts().map(|(f, v)| (*f, v)).collect();
+    let facts = output.facts().map(|(f, v)| (f.name, v)).collect();
+    let detail = run::phase_detail(output.facts(), " · ");
     let run = run::run_json(&output.run).to_string();
     let mut columns = Vec::new();
     for (spec, column, valid) in output.into_columns() {
@@ -405,6 +408,7 @@ fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
         columns,
         rows,
         facts,
+        detail,
         run,
     })
 }

@@ -90,9 +90,12 @@ fn bitmaps(
     let mut first = 0;
     lens.map(|len| {
         let held = memory.reserve(purpose, MemoryKind::Anonymous, len.div_ceil(8) as u64)?;
-        let bits = BooleanBuffer::collect_bool(len, |i| f(first + i));
+        let mut values = vec![0_u8; len.div_ceil(8)];
+        for i in (0..len).filter(|&i| f(first + i)) {
+            values[i / 8] |= 1 << (i % 8);
+        }
         let owned = Buffer::from(bytes::Bytes::from_owner(Held {
-            values: bits.inner().as_slice().to_vec(),
+            values,
             _held: held,
         }));
         first += len;
@@ -190,6 +193,47 @@ pub(crate) enum Ids {
 pub(crate) enum Column {
     Values(Vec<ArrayRef>),
     Ids(Ids),
+}
+
+impl Column {
+    /// The rows `rows`, in that order; a row [`NULL`] is null.
+    fn take(&self, rows: &[u32]) -> Result<Self, ArrowError> {
+        match self {
+            Self::Values(chunks) => {
+                // The chunks, and after them one null: the source of a null row. Rows are
+                // picked from where they are, so no column is ever joined or copied.
+                let null = arrow_array::new_null_array(chunks[0].data_type(), 1);
+                let mut starts = Vec::with_capacity(chunks.len());
+                let mut at = 0;
+                for c in chunks {
+                    starts.push(at);
+                    at += c.len();
+                }
+                let picks: Vec<(usize, usize)> = rows
+                    .iter()
+                    .map(|&r| {
+                        if r == NULL {
+                            return (chunks.len(), 0);
+                        }
+                        let r = r as usize;
+                        let chunk = starts.partition_point(|&s| s <= r) - 1;
+                        (chunk, r - starts[chunk])
+                    })
+                    .collect();
+                let mut refs: Vec<&dyn Array> = chunks.iter().map(AsRef::as_ref).collect();
+                refs.push(null.as_ref());
+                Ok(Self::Values(vec![arrow_select::interleave::interleave(
+                    &refs, &picks,
+                )?]))
+            }
+            Self::Ids(Ids::All) => Ok(Self::Ids(Ids::Some(Arc::new(rows.to_vec())))),
+            Self::Ids(Ids::Some(ids)) => Ok(Self::Ids(Ids::Some(Arc::new(
+                rows.iter()
+                    .map(|&r| if r == NULL { NULL } else { ids[r as usize] })
+                    .collect(),
+            )))),
+        }
+    }
 }
 
 /// A result table.
@@ -300,41 +344,7 @@ impl Table {
         let columns = self
             .columns
             .iter()
-            .map(|column| match column {
-                Column::Values(chunks) => {
-                    // The chunks, and after them one null: the source of a null row. Rows are
-                    // picked from where they are, so no column is ever joined or copied.
-                    let null = arrow_array::new_null_array(chunks[0].data_type(), 1);
-                    let mut starts = Vec::with_capacity(chunks.len());
-                    let mut at = 0;
-                    for c in chunks {
-                        starts.push(at);
-                        at += c.len();
-                    }
-                    let picks: Vec<(usize, usize)> = rows
-                        .iter()
-                        .map(|&r| {
-                            if r == NULL {
-                                return (chunks.len(), 0);
-                            }
-                            let r = r as usize;
-                            let chunk = starts.partition_point(|&s| s <= r) - 1;
-                            (chunk, r - starts[chunk])
-                        })
-                        .collect();
-                    let mut refs: Vec<&dyn Array> = chunks.iter().map(AsRef::as_ref).collect();
-                    refs.push(null.as_ref());
-                    Ok(Column::Values(vec![arrow_select::interleave::interleave(
-                        &refs, &picks,
-                    )?]))
-                }
-                Column::Ids(Ids::All) => Ok(Column::Ids(Ids::Some(Arc::new(rows.to_vec())))),
-                Column::Ids(Ids::Some(ids)) => Ok(Column::Ids(Ids::Some(Arc::new(
-                    rows.iter()
-                        .map(|&r| if r == NULL { NULL } else { ids[r as usize] })
-                        .collect(),
-                )))),
-            })
+            .map(|column| column.take(rows))
             .collect::<Result<_, ArrowError>>()
             .map_err(arrow_err)?;
         Ok(Self {
@@ -683,5 +693,129 @@ impl Iterator for Batches {
 impl RecordBatchReader for Batches {
     fn schema(&self) -> SchemaRef {
         Arc::clone(&self.schema)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Float32Type, Int64Type, UInt64Type};
+    use everygraph_core::Budget;
+
+    use super::*;
+
+    fn memory() -> (Arc<Budget>, Memory) {
+        let budget = Arc::new(Budget::new(1 << 20));
+        (Arc::clone(&budget), Memory::from(budget))
+    }
+
+    /// Rows `0..len` in segments of four, the last one shorter: no segment holds a
+    /// multiple of 8 rows but the full ones, and the nulls cross every boundary.
+    fn array<T: Send + Sync + Copy>(
+        memory: &Memory,
+        len: usize,
+        f: impl Fn(usize) -> T + Send + Sync,
+    ) -> NodeArray<T> {
+        NodeArray::try_from_fn_segmented(memory, "values", len, 2, f).unwrap()
+    }
+
+    /// Each row of `chunks`, `None` for a null.
+    fn rows<T>(chunks: &[ArrayRef], value: impl Fn(&dyn Array, usize) -> T) -> Vec<Option<T>> {
+        chunks
+            .iter()
+            .flat_map(|c| (0..c.len()).map(move |i| (c, i)))
+            .map(|(c, i)| (!c.is_null(i)).then(|| value(c.as_ref(), i)))
+            .collect()
+    }
+
+    #[test]
+    fn every_type_crosses_with_its_values_and_nulls() {
+        let (budget, memory) = memory();
+        for len in [0, 1, 7, 8, 13, 33] {
+            let valid = Validity::from_fn(&memory, len, |i| i % 3 != 1).unwrap();
+            let want = |i: usize| (i % 3 != 1).then_some(i);
+            let bools =
+                lend_bool(&array(&memory, len, |i| i % 5 < 2), Some(&valid), &memory).unwrap();
+            let got = rows(&bools, |a, i| a.as_boolean().value(i));
+            let expected: Vec<_> = (0..len).map(|i| want(i).map(|i| i % 5 < 2)).collect();
+            assert_eq!(got, expected, "bool, {len} rows");
+            let all = lend_bool(&array(&memory, len, |i| i % 2 == 0), None, &memory).unwrap();
+            let got = rows(&all, |a, i| a.as_boolean().value(i));
+            assert_eq!(got, (0..len).map(|i| Some(i % 2 == 0)).collect::<Vec<_>>());
+            let ints = lend_valid::<Int64Type>(
+                array(&memory, len, |i| -(i as i64)),
+                Some(&valid),
+                &memory,
+            )
+            .unwrap();
+            let got = rows(&ints, |a, i| a.as_primitive::<Int64Type>().value(i));
+            assert_eq!(
+                got,
+                (0..len)
+                    .map(|i| want(i).map(|i| -(i as i64)))
+                    .collect::<Vec<_>>()
+            );
+            let wide = lend_valid::<UInt64Type>(
+                array(&memory, len, |i| i as u64 * 3),
+                Some(&valid),
+                &memory,
+            )
+            .unwrap();
+            let got = rows(&wide, |a, i| a.as_primitive::<UInt64Type>().value(i));
+            assert_eq!(
+                got,
+                (0..len)
+                    .map(|i| want(i).map(|i| i as u64 * 3))
+                    .collect::<Vec<_>>()
+            );
+            #[expect(clippy::cast_precision_loss, reason = "small rows")]
+            let reals = lend_valid::<Float32Type>(
+                array(&memory, len, |i| i as f32 / 2.0),
+                Some(&valid),
+                &memory,
+            )
+            .unwrap();
+            #[expect(clippy::cast_precision_loss, reason = "small rows")]
+            let expected: Vec<_> = (0..len).map(|i| want(i).map(|i| i as f32 / 2.0)).collect();
+            assert_eq!(
+                rows(&reals, |a, i| a.as_primitive::<Float32Type>().value(i)),
+                expected
+            );
+        }
+        assert_eq!(
+            budget.used(),
+            0,
+            "the bitmaps are released with their arrays"
+        );
+    }
+
+    #[test]
+    fn take_picks_rows_across_chunks_with_null_rows() {
+        let (_, memory) = memory();
+        let len = 13;
+        let valid = Validity::from_fn(&memory, len, |i| i != 4).unwrap();
+        let column = Column::Values(
+            lend_bool(&array(&memory, len, |i| i % 2 == 1), Some(&valid), &memory).unwrap(),
+        );
+        let picks = [12, NULL, 4, 3, 0, 12];
+        let Column::Values(taken) = column.take(&picks).unwrap() else {
+            panic!("values stay values");
+        };
+        let got = rows(&taken, |a, i| a.as_boolean().value(i));
+        assert_eq!(
+            got,
+            [
+                Some(false),
+                None,
+                None,
+                Some(true),
+                Some(false),
+                Some(false)
+            ]
+        );
+        let Column::Ids(Ids::Some(ids)) = Column::Ids(Ids::All).take(&picks).unwrap() else {
+            panic!("identifiers stay identifiers");
+        };
+        assert_eq!(*ids, picks);
     }
 }

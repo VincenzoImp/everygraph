@@ -30,7 +30,12 @@ static PARAMS: [Param; 6] = [
         Literal::Choice("low"),
         "32-bit state: about half the memory, slightly less exact",
     ),
-    Param::real("tol", 1e-6, "stop when the sum of changes is below it")
+    Param::real(
+        "tol",
+        1e-6,
+        "stop when the sum of absolute changes is below it, not scaled by the number of nodes \
+         (unlike NetworkX)",
+    )
         .range(Range::Real(0.0, f64::INFINITY)),
     Param::choice(
         "weight",
@@ -52,7 +57,7 @@ const WEIGHT: Arg<kind::Choice> = Arg::new(&PARAMS, "weight");
 pub(crate) static ENTRY: Entry = Entry::new(
     "pagerank",
     Category::Centrality,
-    "the PageRank of each node",
+    "the PageRank of each node, the scores summing to 1",
     Returns::Of(result),
     work,
     &Ranks,

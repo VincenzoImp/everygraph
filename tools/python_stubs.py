@@ -25,11 +25,16 @@ HEAD = '''# SPDX-License-Identifier: Apache-2.0 OR MIT
 # Written by tools/python_stubs.py from the registry: do not edit.
 """The operations of the registry as `Graph` methods (`_operations.py`)."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from ._graph import Node, Nodes, ProgressArg, Size
 from ._plan import Plan
 from ._table import Table
+
+Op = dict[str, Any]
+LISTING: dict[str, Op]
+
+def is_weight(param: dict[str, Any]) -> bool: ...
 
 class Operations:
 '''
