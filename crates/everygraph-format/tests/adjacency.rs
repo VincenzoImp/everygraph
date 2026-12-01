@@ -9,10 +9,12 @@
 
 mod support;
 
-use everygraph_core::{Memory, NodeId};
+use std::sync::Arc;
+
+use everygraph_core::{Budget, Memory, MemoryError, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, Encoded, IndexBuilder, append_record,
-    encode, merge, union_degrees,
+    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, Encoded, IndexBuilder, ListError,
+    append_record, encode, merge, union_degrees,
 };
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -65,12 +67,13 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
             .with_decoder(decoder);
         let name = decoder.name();
         let mut buf = Vec::new();
+        let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
         for v in 0..n {
             let node = id(v);
             let want = list(offsets, targets, v);
             assert_eq!(ix(index.degree(node)), want.len());
             assert_eq!(
-                adj.neighbors(node, &mut buf).unwrap(),
+                adj.neighbors(node, &mut buf, &mut held).unwrap(),
                 want,
                 "{name} node {v}"
             );
@@ -81,7 +84,7 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
             };
             let ends = [want.len().saturating_sub(1), want.len() + 1];
             for &k in ks.iter().chain(&ends) {
-                let got = adj.neighbors_prefix(node, k, &mut buf).unwrap();
+                let got = adj.neighbors_prefix(node, k, &mut buf, &mut held).unwrap();
                 assert_eq!(
                     got,
                     &want[..k.min(want.len())],
@@ -208,7 +211,9 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
                 .unwrap();
             assert_eq!(batch.targets(), all, "{name} window {r:?}");
             for v in r.clone() {
-                let got = window.neighbors(NodeId::new(v), &mut buf).unwrap();
+                let got = window
+                    .neighbors(NodeId::new(v), &mut buf, &mut held)
+                    .unwrap();
                 assert_eq!(got, list(offsets, targets, ix(v)), "{name} window {r:?}");
             }
             let short = &records[..records.len().saturating_sub(1)];
@@ -370,16 +375,33 @@ fn arb_csr() -> impl Strategy<Value = (Vec<u64>, Vec<u32>)> {
     })
 }
 
+/// The error of a list read with no budget: its record's.
+fn decode(e: ListError) -> DecodeError {
+    match e {
+        ListError::Decode(e) => e,
+        ListError::Memory(e) => panic!("{e}"),
+    }
+}
+
 /// What every read of an adjacency returns, errors included.
 fn outcomes(adj: Adjacency<'_>) -> Vec<Result<Vec<u32>, DecodeError>> {
     let index = adj.index();
     let mut out = Vec::new();
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     for v in 0..index.nodes() {
         let id = NodeId::new(v);
-        out.push(adj.neighbors(id, &mut buf).map(<[u32]>::to_vec));
+        out.push(
+            adj.neighbors(id, &mut buf, &mut held)
+                .map(<[u32]>::to_vec)
+                .map_err(decode),
+        );
         for k in [1, 3, 4, 6] {
-            out.push(adj.neighbors_prefix(id, k, &mut buf).map(<[u32]>::to_vec));
+            out.push(
+                adj.neighbors_prefix(id, k, &mut buf, &mut held)
+                    .map(<[u32]>::to_vec)
+                    .map_err(decode),
+            );
         }
     }
     let mut batch = Batch::default();
@@ -437,8 +459,12 @@ fn decoders_agree(index_bytes: &[u8], data: &[u8]) {
 fn apis_agree(adj: Adjacency<'_>) {
     let index = adj.index();
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     let lists: Vec<_> = (0..index.nodes())
-        .map(|v| adj.neighbors(NodeId::new(v), &mut buf).map(<[u32]>::to_vec))
+        .map(|v| {
+            adj.neighbors(NodeId::new(v), &mut buf, &mut held)
+                .map(<[u32]>::to_vec)
+        })
         .collect();
     let mut batch = Batch::default();
     // A part that ends the list decodes where the whole list does, to the same entries.
@@ -475,7 +501,7 @@ fn apis_agree(adj: Adjacency<'_>) {
             let alone: Vec<_> = nodes
                 .clone()
                 .map(|v| {
-                    adj.neighbors_prefix(NodeId::new(v), k, &mut buf)
+                    adj.neighbors_prefix(NodeId::new(v), k, &mut buf, &mut held)
                         .map(<[u32]>::to_vec)
                 })
                 .collect();
@@ -520,13 +546,14 @@ fn one_damaged_byte_is_an_error_at_its_node_in_every_api() {
             .with_decoder(decoder);
         let name = decoder.name();
         let mut buf = Vec::new();
+        let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
         assert_eq!(
-            adj.neighbors(NodeId::new(0), &mut buf),
-            Err(at_node_0),
+            adj.neighbors(NodeId::new(0), &mut buf, &mut held),
+            Err(ListError::Decode(at_node_0)),
             "{name}"
         );
         assert_eq!(
-            adj.neighbors(NodeId::new(1), &mut buf),
+            adj.neighbors(NodeId::new(1), &mut buf, &mut held),
             Ok(&[129][..]),
             "{name}"
         );
@@ -653,12 +680,53 @@ fn a_window_past_4_gib_decodes_on_every_target() {
     let index = AdjacencyIndex::parse(&bytes).unwrap();
     assert!(index.data_range(1..2).start > u64::from(u32::MAX));
     let (mut buf, mut batch) = (Vec::new(), Batch::default());
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     for decoder in Decoder::available() {
         let window = Adjacency::window(&index, 1..3, &record)
             .unwrap()
             .with_decoder(decoder);
-        assert_eq!(window.neighbors(id(1), &mut buf).unwrap(), &[0, 2]);
+        assert_eq!(
+            window.neighbors(id(1), &mut buf, &mut held).unwrap(),
+            &[0, 2]
+        );
         assert_eq!(window.decode_nodes(1..3, 8192, &mut batch).unwrap(), 3);
         assert_eq!(batch.list(0), &[0, 2]);
+    }
+}
+
+/// A list whose buffer the budget cannot hold is refused before it is allocated, with
+/// nothing left reserved (D-19); with the budget it needs, the reservation holds the
+/// buffer.
+#[test]
+fn a_list_larger_than_the_budget_is_refused() {
+    let d: u32 = 10_000;
+    let e = encode(
+        &[0, u64::from(d), u64::from(d)],
+        &(0..d).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let index = AdjacencyIndex::parse(&e.index).unwrap();
+    let adj = Adjacency::new(&index, &e.data).unwrap();
+    let list_bytes = u64::from(d) * 4;
+    for (limit, fits) in [(list_bytes / 2, false), (2 * list_bytes, true)] {
+        let budget = Arc::new(Budget::new(limit));
+        let memory = Memory::new(budget.clone());
+        let mut held = Reservation::empty(&memory, "list", MemoryKind::Anonymous);
+        let mut buf = Vec::new();
+        for k in [usize::MAX, 5_000] {
+            let got = adj.neighbors_prefix(NodeId::new(0), k, &mut buf, &mut held);
+            match got {
+                Ok(list) => assert!(fits && list.len() == k.min(ix(d)), "{limit}"),
+                Err(e) => assert!(
+                    !fits && matches!(e, ListError::Memory(MemoryError::Budget(_))),
+                    "{limit}: {e}"
+                ),
+            }
+            assert!(held.bytes() >= (buf.capacity() * 4) as u64, "{limit}");
+        }
+        let got = adj.neighbors(NodeId::new(0), &mut buf, &mut held);
+        assert_eq!(got.is_ok(), fits, "{limit}");
+        drop(held);
+        assert_eq!(budget.used(), 0);
     }
 }

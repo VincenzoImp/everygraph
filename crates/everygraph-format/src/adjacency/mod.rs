@@ -32,7 +32,7 @@
 //! counts it without building it.
 //!
 //! ```
-//! use everygraph_core::NodeId;
+//! use everygraph_core::{Memory, MemoryKind, NodeId, Reservation};
 //! use everygraph_format::adjacency::{AdjacencyIndex, Adjacency, Batch, encode};
 //!
 //! // Node 0 lists 1 and 2; node 1 lists 0; node 2 lists 0.
@@ -41,8 +41,11 @@
 //! let adjacency = Adjacency::new(&index, &encoded.data).unwrap();
 //! assert_eq!(index.degree(NodeId::new(0)), 2);
 //!
+//! let memory = Memory::unlimited();
+//! let mut held = Reservation::empty(&memory, "list", MemoryKind::Anonymous);
 //! let mut buf = Vec::new();
-//! assert_eq!(adjacency.neighbors(NodeId::new(0), &mut buf).unwrap(), &[1, 2]);
+//! let list = adjacency.neighbors(NodeId::new(0), &mut buf, &mut held).unwrap();
+//! assert_eq!(list, &[1, 2]);
 //!
 //! let mut batch = Batch::default();
 //! assert_eq!(adjacency.decode_nodes(0..3, 8192, &mut batch).unwrap(), 3);
@@ -63,7 +66,7 @@ mod svb;
 use std::error::Error;
 use std::fmt;
 
-use everygraph_core::InsufficientBudget;
+use everygraph_core::{InsufficientBudget, MemoryError};
 
 pub use decode::{Adjacency, Batch};
 pub use encode::{Encoded, encode};
@@ -201,6 +204,38 @@ impl fmt::Display for DecodeError {
 }
 
 impl Error for DecodeError {}
+
+/// Why [`Adjacency::neighbors`] gave no list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListError {
+    /// The record of the node is corrupt.
+    Decode(DecodeError),
+    /// The buffer for the list does not fit in the budget or the allocator.
+    Memory(MemoryError),
+}
+
+impl From<DecodeError> for ListError {
+    fn from(e: DecodeError) -> Self {
+        Self::Decode(e)
+    }
+}
+
+impl From<MemoryError> for ListError {
+    fn from(e: MemoryError) -> Self {
+        Self::Memory(e)
+    }
+}
+
+impl fmt::Display for ListError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(e) => e.fmt(f),
+            Self::Memory(e) => e.fmt(f),
+        }
+    }
+}
+
+impl Error for ListError {}
 
 /// Proptest settings of the unit tests: few cases under Miri, and no failure file
 /// (Miri's isolation hides the file system).

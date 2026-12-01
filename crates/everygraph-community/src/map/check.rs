@@ -7,8 +7,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{ByteSource, Memory, NodeArray};
-use everygraph_format::adjacency::Adjacency;
+use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, Reservation};
+use everygraph_format::adjacency::{Adjacency, ListError};
 use everygraph_format::container::{Container, Provenance, StoredResult};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
 
@@ -110,12 +110,16 @@ pub(crate) fn check<S: ByteSource>(
     let h = weights(memory, m.regions())?;
     let mut stored_h = array(memory, "map check", r, |_| 0_u64)?;
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(memory, "map check", MemoryKind::Anonymous);
     let mut entry = 0_u64;
     let mut sibling = array(memory, "map check", r, |_| 0_u64)?;
     for a in 0..m.regions() {
         let row = adjacency
-            .neighbors(everygraph_core::NodeId::new(a), &mut buf)
-            .map_err(Error::from)?;
+            .neighbors(everygraph_core::NodeId::new(a), &mut buf, &mut held)
+            .map_err(|e| match e {
+                ListError::Decode(e) => Error::Decode(e),
+                ListError::Memory(e) => Error::Memory(e),
+            })?;
         for &b in row {
             let w = match events {
                 Some(e) => {
@@ -137,7 +141,7 @@ pub(crate) fn check<S: ByteSource>(
             *p = p.saturating_add(w);
         }
     }
-    drop(buf);
+    drop((buf, held));
     let mut made = m.table(memory)?;
     let conserved = conserved(
         memory,

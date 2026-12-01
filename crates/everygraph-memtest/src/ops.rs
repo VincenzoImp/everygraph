@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use everygraph_community::Mode;
 use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError};
 use everygraph_engine::planner;
 use everygraph_engine::run::Call;
@@ -274,6 +275,8 @@ pub enum Kernel {
     Degrees,
     /// Leiden, deterministic mode.
     Leiden,
+    /// Leiden, fast mode.
+    LeidenFast,
 }
 
 /// An operation under test.
@@ -524,7 +527,7 @@ impl Kernel {
             Self::Wcc => ("components", None),
             Self::KCore => ("kcore", None),
             Self::Degrees => ("degrees", None),
-            Self::Hops | Self::Sssp | Self::Leiden => return None,
+            Self::Hops | Self::Sssp | Self::Leiden | Self::LeidenFast => return None,
         };
         everygraph_engine::call(name, given).ok()
     }
@@ -584,9 +587,14 @@ impl Kernel {
             prefetch: ahead,
             ..Settings::default()
         };
-        if self == Self::Leiden {
+        if let Self::Leiden | Self::LeidenFast = self {
             let options = everygraph_community::Options {
                 read_ahead: if ahead { 8 } else { 0 },
+                mode: if self == Self::Leiden {
+                    Mode::Deterministic
+                } else {
+                    Mode::Fast
+                },
                 ..everygraph_community::Options::default()
             };
             return everygraph_community::leiden(lists, memory, settings, &options)
@@ -625,7 +633,7 @@ impl Kernel {
             }
             Self::KCore => kcore::kcore(&plan, memory).map(drop),
             Self::Degrees => degrees::degrees(&plan, memory, Loop::Twice).map(drop),
-            Self::Leiden => Err(Error::Invalid("Leiden runs without a plan")),
+            Self::Leiden | Self::LeidenFast => Err(Error::Invalid("Leiden runs without a plan")),
         })
         .map_err(kernel)
     }

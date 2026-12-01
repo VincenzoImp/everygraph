@@ -347,7 +347,9 @@ impl<'s, R: ByteSource> Chunked<'s, R> {
                 usize::try_from(left.min(widen(READ_BUFFER - self.buf.len()))).expect("small");
             let old = self.buf.len();
             self.buf.resize(old + more, 0);
-            self.source.read_at(self.at, &mut self.buf[old..])?;
+            self.source
+                .read_at(self.at, &mut self.buf[old..])
+                .map_err(BuildError::scratch_read)?;
             self.at += widen(more);
             if self.buf.len() < n {
                 return Err(BuildError::Scratch(io::Error::other(

@@ -774,9 +774,7 @@ result document of `docs/api-sketch.md` § 5.3:
     "machine": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "cores", "hardware_threads", "memory_bytes", "memory_limit_bytes"
-      ],
+      "required": ["cores", "hardware_threads", "memory_limit_bytes"],
       "properties": {
         "cores": {"type": "integer", "minimum": 1},
         "hardware_threads": {"type": "integer", "minimum": 1},
@@ -886,7 +884,7 @@ rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the 
 root; the job's own directory inside it is named in § 5.3. `holders` add up to
 `estimate.peak_memory_bytes.high`. `regime.read_mode` is null for a build that writes
 only. `measured` is null before a run (P-20). A key whose value the platform does not
-report (`memory_free_bytes`, `free_bytes`) is absent, never 0.
+report (`memory_bytes`, `memory_free_bytes`, `free_bytes`) is absent, never 0.
 
 The plan of the ingest above, as that document (shortened: `call`, `detected.columns`
 and three of the four phases are left out here, not in the real output):

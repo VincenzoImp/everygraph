@@ -537,6 +537,13 @@ impl From<ColumnError> for BuildError {
     }
 }
 
+impl BuildError {
+    /// A read of the scratch that failed: spill files and the dictionary's sections.
+    pub(crate) fn scratch_read(e: everygraph_core::ReadError) -> Self {
+        Self::Scratch(io::Error::other(e))
+    }
+}
+
 impl From<DigestError> for BuildError {
     fn from(e: DigestError) -> Self {
         match e {
@@ -548,12 +555,6 @@ impl From<DigestError> for BuildError {
             }),
             other => Self::Digest(other),
         }
-    }
-}
-
-impl From<everygraph_core::ReadError> for BuildError {
-    fn from(e: everygraph_core::ReadError) -> Self {
-        Self::Text(TextError::Read(e))
     }
 }
 
@@ -1108,7 +1109,9 @@ fn copy_dictionary<D: ByteSource, K: ByteSink>(
         let mut at = 0;
         while at < source.len() {
             let n = usize::try_from((source.len() - at).min(widen(PIECE))).expect("below PIECE");
-            source.read_at(at, &mut buf[..n])?;
+            source
+                .read_at(at, &mut buf[..n])
+                .map_err(BuildError::scratch_read)?;
             section.write(&buf[..n])?;
             at += widen(n);
         }
