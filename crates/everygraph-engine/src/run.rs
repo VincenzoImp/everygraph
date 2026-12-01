@@ -23,7 +23,9 @@
 use std::fmt;
 
 use everygraph_core::par::{self, ThreadsError};
-use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray};
+use everygraph_core::{
+    AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, ReadMode, ReadModes,
+};
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::columns::{
     Bits, Column as Stored, ColumnSpec as StoredSpec, ColumnType as StoredType, Fixed, Values,
@@ -159,9 +161,12 @@ pub struct Lists<'a, S: ByteSource> {
     pub file: &'a Container<S>,
     /// The index of its out-adjacency.
     pub index: &'a AdjacencyIndex,
-    /// The data part: held in memory (a memory map or a buffer), or in the streamed
-    /// regime any source, read by positional reads (a file, for direct reads).
+    /// The data part, held in memory: a memory map or a buffer.
     pub data: &'a (dyn ByteSource + Sync),
+    /// The data part in its file, which a streamed plan reads in the plan's read mode
+    /// ([`planner::Plan::read_mode`]); `None` for a graph in memory, which a streamed
+    /// plan reads from `data`.
+    pub stream: Option<&'a dyn ReadModes>,
     /// The index and data part of the in-adjacency of a directed graph, when the file
     /// holds one, held in memory: the streamed regime reads the out-lists only.
     pub inn: Option<(&'a AdjacencyIndex, &'a (dyn ByteSource + Sync))>,
@@ -299,7 +304,7 @@ pub fn execute<S: ByteSource + Sync>(
             return stored(lists.file, call, lists.directed, nodes, memory)?
                 .ok_or_else(|| RunError::Refused(Box::new(planner::Refusal::not_kept(call))));
         }
-        let output = compute(plan, lists, memory, session, begin)?;
+        let (output, reads) = compute(plan, lists, memory, session, begin)?;
         let shape = Shape {
             directed: lists.directed,
             in_lists: plan.in_lists().is_some(),
@@ -307,6 +312,8 @@ pub fn execute<S: ByteSource + Sync>(
         let mut table = Table::new(call.result(shape), output, lists.index.nodes())?;
         table.run = RunFacts {
             regime: Some(plan.regime()),
+            read_mode: Some(reads.mode),
+            bytes_read: reads.bytes,
             threads: u32::try_from(plan.threads().get()).ok(),
             estimate: Some(plan.peak_bytes()),
             ..RunFacts::default()
@@ -316,16 +323,30 @@ pub fn execute<S: ByteSource + Sync>(
     par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
 }
 
+/// How a run read its edges: the read mode its stream got, and the bytes it read; `None`
+/// when it read them in place.
+struct Reads {
+    mode: ReadMode,
+    bytes: Option<u64>,
+}
+
+/// In place, through a memory map or from memory.
+const IN_PLACE: Reads = Reads {
+    mode: ReadMode::Mapped,
+    bytes: None,
+};
+
 /// Runs the kernel of `plan` on its tier: the raw copy of the out-lists, built first if
-/// the plan builds it, or the compressed lists of `lists`, held in memory or streamed,
-/// with the in-lists and the projection from the file, the session, or built.
+/// the plan builds it, or the compressed lists of `lists`, held in memory or streamed in
+/// the plan's read mode, with the in-lists and the projection from the file, the
+/// session, or built.
 fn compute<S: ByteSource + Sync>(
     plan: &planner::Plan,
     lists: &Lists<'_, S>,
     memory: &Memory,
     session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
-) -> Result<Output, RunError> {
+) -> Result<(Output, Reads), RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
     let counted = plan.needs().reads(Rep::Events);
     let file_inn = lists.inn.filter(|_| plan.in_lists() == Some(Supply::File));
@@ -359,7 +380,7 @@ fn compute<S: ByteSource + Sync>(
         next(false);
         let source = session.raw.as_ref().ok_or(Error::Invalid("no raw copy"))?;
         let weights = edge_weights(counted, lists.events[0], memory)?;
-        return Plan::with(source, memory, settings, |p| {
+        let output = Plan::with(source, memory, settings, |p| {
             run(
                 call,
                 &Lanes::out(&p, directed)
@@ -367,14 +388,19 @@ fn compute<S: ByteSource + Sync>(
                     .weighted([weights.as_ref(), None]),
                 memory,
             )
-        });
+        })?;
+        return Ok((output, IN_PLACE));
     }
     if plan.regime() == planner::Regime::Streamed {
         // The stream advises its own reads, by phase.
         next(false);
-        let source = Compressed::streamed(lists.index, lists.data, plan.window())?;
+        let (data, mode) = match lists.stream {
+            Some(part) if plan.read_mode() != ReadMode::Mapped => part.stream(plan.read_mode()),
+            _ => (lists.data, ReadMode::Mapped),
+        };
+        let source = Compressed::streamed(lists.index, data, plan.window())?;
         let weights = edge_weights(counted, lists.events[0], memory)?;
-        return Plan::with(&source, memory, settings, |p| {
+        let output = Plan::with(&source, memory, settings, |p| {
             run(
                 call,
                 &Lanes::out(&p, directed)
@@ -382,7 +408,15 @@ fn compute<S: ByteSource + Sync>(
                     .weighted([weights.as_ref(), None]),
                 memory,
             )
-        });
+        })?;
+        let reads = match mode {
+            ReadMode::Mapped => IN_PLACE,
+            _ => Reads {
+                mode,
+                bytes: Some(source.bytes_read()),
+            },
+        };
+        return Ok((output, reads));
     }
     let out_lists = adjacency(lists.index, lists.data)?;
     if plan.in_lists() == Some(Supply::Build) {
@@ -416,9 +450,10 @@ fn compute<S: ByteSource + Sync>(
             .as_ref()
             .ok_or(Error::Invalid("no projection"))?;
         let both = Compressed::new(projection.adjacency()?);
-        return Plan::with(&both, memory, settings, |p| {
+        let output = Plan::with(&both, memory, settings, |p| {
             run(call, &Lanes::out(&p, false).with_settings(settings), memory)
-        });
+        })?;
+        return Ok((output, IN_PLACE));
     }
     let out = Compressed::mapped(lists.index, lists.data)?;
     let output = match &in_lists {
@@ -462,7 +497,7 @@ fn compute<S: ByteSource + Sync>(
         }
     };
     advise(AccessHint::Normal);
-    Ok(output)
+    Ok((output, IN_PLACE))
 }
 
 /// The adjacency of `index` over `data`, held in memory.

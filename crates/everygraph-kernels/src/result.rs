@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use everygraph_core::{
-    InsufficientBudget, Memory, MemoryError, MemoryKind, MemoryReport, NodeArray, Reservation,
+    InsufficientBudget, Memory, MemoryError, MemoryKind, MemoryReport, NodeArray, ReadMode,
+    Reservation,
 };
 pub use everygraph_format::container::{Domain, Role};
 
@@ -504,8 +505,8 @@ pub struct Adaptation {
 pub struct RunFacts {
     /// How the run read its lists.
     pub regime: Option<Regime>,
-    /// How its data was read: mapped, read into the heap, direct (`f2-01`).
-    pub read_mode: Option<String>,
+    /// How its data part was read: mapped, or streamed buffered or direct.
+    pub read_mode: Option<ReadMode>,
     /// The share of the data part that was resident in memory when it began (`f2-01`).
     pub resident_share: Option<f64>,
     /// The threads it ran on.
@@ -586,7 +587,10 @@ impl RunFacts {
             "regime".into(),
             self.regime.map(|r| regime_name(r).to_owned()),
         );
-        put("read_mode".into(), self.read_mode.clone());
+        put(
+            "read_mode".into(),
+            self.read_mode.map(|m| m.name().to_owned()),
+        );
         put(
             "resident_share".into(),
             self.resident_share.map(|x| x.to_string()),
@@ -627,7 +631,7 @@ impl RunFacts {
             let count = || v.parse::<u64>().ok();
             match k {
                 "regime" => run.regime = REGIMES.iter().copied().find(|r| regime_name(*r) == v),
-                "read_mode" => run.read_mode = Some(v.to_owned()),
+                "read_mode" => run.read_mode = ReadMode::from_name(v),
                 "resident_share" => run.resident_share = v.parse().ok(),
                 "threads" => run.threads = v.parse().ok(),
                 "memory.estimate" => run.estimate = count(),

@@ -37,16 +37,19 @@
 //!   nodes are sparser than about one per page of records.
 //! - **Frontiers and random access** read the records asked for, merged in the same way.
 //!
-//! Whether reads go through the page cache or around it is the [`ByteSource`]'s choice:
-//! a file opened for buffered or for direct reads. Reads start and end at multiples of
-//! 4 KiB of the data part, which starts at a multiple of 4 KiB in a `.eg` file, and the
-//! window is aligned, so a direct read needs no copy. The stream advises
+//! Whether reads go through the page cache or around it is the [`ByteSource`]'s: a file
+//! opened for buffered or for direct reads (the read modes of
+//! [`ReadMode`](everygraph_core::ReadMode), which the engine opens as its plan says). The
+//! bits never depend on it. Reads start and end at multiples of 4 KiB of the data part,
+//! which starts at a multiple of 4 KiB in a `.eg` file, and the window is aligned, so a
+//! direct read needs no copy. The stream counts the bytes it reads
+//! ([`Compressed::bytes_read`]). It advises
 //! [`AccessHint::Sequential`] before scans and [`AccessHint::Normal`] before frontiers:
 //! advice per phase (ADR 0029).
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{
     AccessHint, AlignedBuf, ByteSource, DEFAULT_SEGMENT_SIZE, Memory, MemoryError, MemoryKind,
@@ -103,6 +106,8 @@ struct Stream<'a> {
     /// Bytes per read ahead, a multiple of 4 KiB.
     window: u64,
     advice: AtomicU8,
+    /// Bytes read from `data` so far.
+    read: AtomicU64,
 }
 
 impl fmt::Debug for Compressed<'_> {
@@ -173,6 +178,7 @@ impl<'a> Compressed<'a> {
                 data,
                 window: rounded(window),
                 advice: AtomicU8::new(NONE),
+                read: AtomicU64::new(0),
             }),
         })
     }
@@ -183,6 +189,17 @@ impl<'a> Compressed<'a> {
             index,
             n: index.nodes(),
             backing: Backing::Memory { adjacency, hints },
+        }
+    }
+
+    /// The bytes a stream has read from its [`ByteSource`] since it was made, counted in
+    /// its own read path, so on every platform; 0 for data in memory, which is not read.
+    /// The difference across a pass is the bytes of that pass.
+    #[must_use]
+    pub fn bytes_read(&self) -> u64 {
+        match &self.backing {
+            Backing::Memory { .. } => 0,
+            Backing::Stream(s) => s.read.load(Relaxed),
         }
     }
 
@@ -431,6 +448,7 @@ impl Stream<'_> {
         let kept = w.shift(len, keep)?;
         let read = &mut w.buf.as_mut_slice()[kept..len];
         self.data.read_at(start + kept as u64, read)?;
+        self.read.fetch_add(read.len() as u64, Relaxed);
         w.bytes = start..end;
         Ok(())
     }
@@ -797,6 +815,8 @@ fn usual(window: u64, data_bytes: u64, batch: usize) -> usize {
     let bytes = bytes.checked_next_multiple_of(ALIGN).unwrap_or(u64::MAX);
     usize::try_from(bytes).unwrap_or(usize::MAX)
 }
+
+impl super::source::sealed::Sealed for Compressed<'_> {}
 
 // SAFETY: every list handed out comes from the reader's decode batch after `check`
 // accepted it in the same call (`DecodeReader::decode`, `decode_some` or `part`): the

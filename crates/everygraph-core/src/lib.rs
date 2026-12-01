@@ -13,7 +13,9 @@
 //!   `everygraph-io`. [`Segments`] and [`SegmentReader`] cut a source into the bounded,
 //!   aligned chunks that readers and kernels loop over. [`ByteSink`] is its writable
 //!   counterpart for formats updated in place (the `.eg` container): positional
-//!   writes, a length and a durability barrier.
+//!   writes, a length and a durability barrier. [`ReadMode`] says how a graph's edges
+//!   are read, and [`ReadModes`] is a part of a file that the engine streams in the read
+//!   mode of its plan.
 //! - [`widen`], [`usize_of`] and [`le`]: the lossless integer conversions and the
 //!   little-endian field readers that every format parser uses.
 //! - [`par`]: the only place where work is split across threads. It runs on rayon with
@@ -82,6 +84,7 @@ pub mod math;
 mod memory;
 mod node_array;
 pub mod par;
+mod read_mode;
 pub mod rng;
 mod scratch;
 mod seg_vec;
@@ -100,6 +103,7 @@ pub use memory::{
     SystemMemory, ledger_within, reserve,
 };
 pub use node_array::{MAX_SEGMENT_BYTES, NodeArray, Placement};
+pub use read_mode::{NoDirect, ReadMode, ReadModes};
 pub use scratch::ScratchPool;
 pub use seg_vec::{MAX_ALLOCATION_BYTES, SegColumns, SegRows, SegVec};
 pub use segment::{AlignedBuf, DEFAULT_SEGMENT_SIZE, SEGMENT_ALIGN, SegmentReader, Segments};

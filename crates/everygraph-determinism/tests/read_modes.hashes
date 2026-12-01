@@ -1,0 +1,240 @@
+0024-tree-u-s112	community	0	fe93c9cde02b50ce
+0024-tree-u-s112	community	1	fe93c9cde02b50ce
+0024-tree-u-s112	community	2	956a99fb0c70a1fe
+0024-tree-u-s112	community	3	956a99fb0c70a1fe
+0024-tree-u-s112	component	0	35b9cc951747cc05
+0024-tree-u-s112	core	0	d8bc1599914ee6bb
+0024-tree-u-s112	degree	0	b1ffeed89c44dc56
+0024-tree-u-s112	distance	0	647ef948ba241ce4
+0024-tree-u-s112	distance	1	647ef948ba241ce4
+0024-tree-u-s112	distance	2	647ef948ba241ce4
+0024-tree-u-s112	pagerank	0	3417bcdfc237eca6
+0024-tree-u-s112	pagerank	1	3417bcdfc237eca6
+0024-tree-u-s112	pagerank	2	4ed9f885898f7254
+0024-tree-u-s112	pagerank	3	4ed9f885898f7254
+0024-tree-u-s112	parent	0	0265db11075d94ca
+0024-tree-u-s112	parent	1	0265db11075d94ca
+0024-tree-u-s112	parent	2	0265db11075d94ca
+0024-tree-u-s112	sssp	0	5da404b08c71aec4
+0024-tree-u-s112	weighted eigenvector	0	753055876cdcf3b4
+0024-tree-u-s112	weighted pagerank	0	3417bcdfc237eca6
+0048-cycle-d-s102	community	0	1d3022b4cd8651cb
+0048-cycle-d-s102	community	1	1d3022b4cd8651cb
+0048-cycle-d-s102	community	2	a54680d61eb5a5f0
+0048-cycle-d-s102	community	3	a54680d61eb5a5f0
+0048-cycle-d-s102	component	0	e572dff82304700b
+0048-cycle-d-s102	core	0	fbbf155c7b6263ae
+0048-cycle-d-s102	degree	0	fbbf155c7b6263ae
+0048-cycle-d-s102	distance	0	bbe8bb38b0ca3eaf
+0048-cycle-d-s102	distance	1	bbe8bb38b0ca3eaf
+0048-cycle-d-s102	distance	2	bbe8bb38b0ca3eaf
+0048-cycle-d-s102	pagerank	0	b51d48c1d4f3d7d3
+0048-cycle-d-s102	pagerank	1	b51d48c1d4f3d7d3
+0048-cycle-d-s102	pagerank	2	084ff04f1b07bc6d
+0048-cycle-d-s102	pagerank	3	084ff04f1b07bc6d
+0048-cycle-d-s102	parent	0	724473b153b06e37
+0048-cycle-d-s102	parent	1	724473b153b06e37
+0048-cycle-d-s102	parent	2	724473b153b06e37
+0048-cycle-d-s102	sssp	0	139601510ee8bc34
+0048-cycle-d-s102	weighted eigenvector	0	b9a22cdf4dd4fc63
+0048-cycle-d-s102	weighted pagerank	0	b51d48c1d4f3d7d3
+0072-grid-d-s1004	community	0	4f4e97ead55ac93a
+0072-grid-d-s1004	community	1	4f4e97ead55ac93a
+0072-grid-d-s1004	community	2	7db094227640a4d9
+0072-grid-d-s1004	community	3	7db094227640a4d9
+0072-grid-d-s1004	component	0	c763868c628068a9
+0072-grid-d-s1004	core	0	71c36517d85e283a
+0072-grid-d-s1004	degree	0	86011440771f28a7
+0072-grid-d-s1004	distance	0	bc7847b9bf269950
+0072-grid-d-s1004	distance	1	bc7847b9bf269950
+0072-grid-d-s1004	distance	2	bc7847b9bf269950
+0072-grid-d-s1004	pagerank	0	c2eddd1136d17a66
+0072-grid-d-s1004	pagerank	1	c2eddd1136d17a66
+0072-grid-d-s1004	pagerank	2	fee2ee254f932251
+0072-grid-d-s1004	pagerank	3	fee2ee254f932251
+0072-grid-d-s1004	parent	0	323af3b582a61465
+0072-grid-d-s1004	parent	1	323af3b582a61465
+0072-grid-d-s1004	parent	2	323af3b582a61465
+0072-grid-d-s1004	sssp	0	f74be081cd73c1ad
+0072-grid-d-s1004	weighted eigenvector	0	6ce26d11900beca9
+0072-grid-d-s1004	weighted pagerank	0	c2eddd1136d17a66
+0096-star-d-s1028	community	0	3b1cf0c362fced3d
+0096-star-d-s1028	community	1	3b1cf0c362fced3d
+0096-star-d-s1028	community	2	1668a1723c08cb3e
+0096-star-d-s1028	community	3	1668a1723c08cb3e
+0096-star-d-s1028	component	0	3b1cf0c362fced3d
+0096-star-d-s1028	core	0	2091ef104b6e850d
+0096-star-d-s1028	degree	0	7d5e2d1fb7a6d5db
+0096-star-d-s1028	distance	0	7265b93c83e8290f
+0096-star-d-s1028	distance	1	7265b93c83e8290f
+0096-star-d-s1028	distance	2	7265b93c83e8290f
+0096-star-d-s1028	pagerank	0	78a789f2eb3900e2
+0096-star-d-s1028	pagerank	1	78a789f2eb3900e2
+0096-star-d-s1028	pagerank	2	0becd703e0919f4d
+0096-star-d-s1028	pagerank	3	0becd703e0919f4d
+0096-star-d-s1028	parent	0	4a8eba04ea7be185
+0096-star-d-s1028	parent	1	4a8eba04ea7be185
+0096-star-d-s1028	parent	2	4a8eba04ea7be185
+0096-star-d-s1028	sssp	0	4e07587c49bd6924
+0096-star-d-s1028	weighted eigenvector	0	f8d336abb7f37fe8
+0096-star-d-s1028	weighted pagerank	0	78a789f2eb3900e2
+0120-gnp-d-s1052	community	0	49f895465100ae0f
+0120-gnp-d-s1052	community	1	49f895465100ae0f
+0120-gnp-d-s1052	community	2	f075eeed4d0c7528
+0120-gnp-d-s1052	community	3	f075eeed4d0c7528
+0120-gnp-d-s1052	component	0	3de3066b89c248c1
+0120-gnp-d-s1052	core	0	073200c8c5206095
+0120-gnp-d-s1052	degree	0	5124b0d6cb8eeb41
+0120-gnp-d-s1052	distance	0	de2c8f729d31fa56
+0120-gnp-d-s1052	distance	1	de2c8f729d31fa56
+0120-gnp-d-s1052	distance	2	de2c8f729d31fa56
+0120-gnp-d-s1052	pagerank	0	82b11049516e5df5
+0120-gnp-d-s1052	pagerank	1	82b11049516e5df5
+0120-gnp-d-s1052	pagerank	2	ec4d62fd2fe90675
+0120-gnp-d-s1052	pagerank	3	ec4d62fd2fe90675
+0120-gnp-d-s1052	parent	0	a4f5a3ebd6ceaf03
+0120-gnp-d-s1052	parent	1	a4f5a3ebd6ceaf03
+0120-gnp-d-s1052	parent	2	a4f5a3ebd6ceaf03
+0120-gnp-d-s1052	sssp	0	3a87a439c39ded95
+0120-gnp-d-s1052	weighted eigenvector	0	5d95d5aa42414a16
+0120-gnp-d-s1052	weighted pagerank	0	82b11049516e5df5
+0144-union-d-s1076	community	0	8b2082990b52983b
+0144-union-d-s1076	community	1	8b2082990b52983b
+0144-union-d-s1076	community	2	e36ebe69761584d1
+0144-union-d-s1076	community	3	e36ebe69761584d1
+0144-union-d-s1076	component	0	f007ad3f896cc1d0
+0144-union-d-s1076	core	0	4269e5e3c90d7d85
+0144-union-d-s1076	degree	0	4269e5e3c90d7d85
+0144-union-d-s1076	distance	0	07afe0b7a0a0fb65
+0144-union-d-s1076	distance	1	07afe0b7a0a0fb65
+0144-union-d-s1076	distance	2	07afe0b7a0a0fb65
+0144-union-d-s1076	pagerank	0	9a328b7a3dbeed38
+0144-union-d-s1076	pagerank	1	9a328b7a3dbeed38
+0144-union-d-s1076	pagerank	2	1a7cf614be7844c4
+0144-union-d-s1076	pagerank	3	1a7cf614be7844c4
+0144-union-d-s1076	parent	0	18c37ed011ffefa0
+0144-union-d-s1076	parent	1	18c37ed011ffefa0
+0144-union-d-s1076	parent	2	18c37ed011ffefa0
+0144-union-d-s1076	sssp	0	75cc241af5b3c519
+0144-union-d-s1076	weighted eigenvector	0	a911d37a69c17f7e
+0144-union-d-s1076	weighted pagerank	0	9a328b7a3dbeed38
+0168-power_law-u-s1100	community	0	5b9360028ae7ae6d
+0168-power_law-u-s1100	community	1	5b9360028ae7ae6d
+0168-power_law-u-s1100	community	2	5408f3254c23f36e
+0168-power_law-u-s1100	community	3	5408f3254c23f36e
+0168-power_law-u-s1100	component	0	9527b73ea0e81645
+0168-power_law-u-s1100	core	0	4452d6b0ae38eb1d
+0168-power_law-u-s1100	degree	0	416c33d16d9ea1a6
+0168-power_law-u-s1100	distance	0	198955c905500cc1
+0168-power_law-u-s1100	distance	1	198955c905500cc1
+0168-power_law-u-s1100	distance	2	198955c905500cc1
+0168-power_law-u-s1100	pagerank	0	e9942d155ac8305f
+0168-power_law-u-s1100	pagerank	1	e9942d155ac8305f
+0168-power_law-u-s1100	pagerank	2	cd76269bd6125bd9
+0168-power_law-u-s1100	pagerank	3	cd76269bd6125bd9
+0168-power_law-u-s1100	parent	0	07fef7a1629edd83
+0168-power_law-u-s1100	parent	1	07fef7a1629edd83
+0168-power_law-u-s1100	parent	2	07fef7a1629edd83
+0168-power_law-u-s1100	sssp	0	ed0965b8e73ae3b1
+0168-power_law-u-s1100	weighted eigenvector	0	ec593cac87be5f38
+0168-power_law-u-s1100	weighted pagerank	0	e9942d155ac8305f
+0192-star-u-s1124	community	0	eebd50ede49ff864
+0192-star-u-s1124	community	1	eebd50ede49ff864
+0192-star-u-s1124	community	2	fc1ad1df34fb3a16
+0192-star-u-s1124	community	3	fc1ad1df34fb3a16
+0192-star-u-s1124	component	0	eebd50ede49ff864
+0192-star-u-s1124	core	0	8210a574a43a1833
+0192-star-u-s1124	degree	0	b9a22c3f8d1f8b71
+0192-star-u-s1124	distance	0	5eb2b268d570a6ae
+0192-star-u-s1124	distance	1	5eb2b268d570a6ae
+0192-star-u-s1124	distance	2	5eb2b268d570a6ae
+0192-star-u-s1124	pagerank	0	2b62afb6947c5e3b
+0192-star-u-s1124	pagerank	1	2b62afb6947c5e3b
+0192-star-u-s1124	pagerank	2	16c706a1873df1f9
+0192-star-u-s1124	pagerank	3	16c706a1873df1f9
+0192-star-u-s1124	parent	0	94501c3ce8618ff0
+0192-star-u-s1124	parent	1	94501c3ce8618ff0
+0192-star-u-s1124	parent	2	94501c3ce8618ff0
+0192-star-u-s1124	sssp	0	a71c251f52f9316d
+0192-star-u-s1124	weighted eigenvector	0	69be11c7551912b8
+0192-star-u-s1124	weighted pagerank	0	2b62afb6947c5e3b
+0216-grid-u-s1148	community	0	1d0f618410b32029
+0216-grid-u-s1148	community	1	1d0f618410b32029
+0216-grid-u-s1148	community	2	b19e0b04a3041395
+0216-grid-u-s1148	community	3	b19e0b04a3041395
+0216-grid-u-s1148	component	0	16f7d7f185c19702
+0216-grid-u-s1148	core	0	4f031965720cf6a2
+0216-grid-u-s1148	degree	0	2e87b9fb29aa5769
+0216-grid-u-s1148	distance	0	5e208b03270c20f1
+0216-grid-u-s1148	distance	1	5e208b03270c20f1
+0216-grid-u-s1148	distance	2	5e208b03270c20f1
+0216-grid-u-s1148	pagerank	0	38df04369bad3d61
+0216-grid-u-s1148	pagerank	1	38df04369bad3d61
+0216-grid-u-s1148	pagerank	2	cd925335e32aa23b
+0216-grid-u-s1148	pagerank	3	cd925335e32aa23b
+0216-grid-u-s1148	parent	0	4c07ebae64be86d4
+0216-grid-u-s1148	parent	1	4c07ebae64be86d4
+0216-grid-u-s1148	parent	2	4c07ebae64be86d4
+0216-grid-u-s1148	sssp	0	7e90859293b0ab6b
+0216-grid-u-s1148	weighted eigenvector	0	01bb25c0af351b8f
+0216-grid-u-s1148	weighted pagerank	0	38df04369bad3d61
+0240-tree-d-s1172	community	0	60ec097c6f8ef17c
+0240-tree-d-s1172	community	1	60ec097c6f8ef17c
+0240-tree-d-s1172	community	2	ccad7090089ebe98
+0240-tree-d-s1172	community	3	ccad7090089ebe98
+0240-tree-d-s1172	component	0	ede72a4f5fe7d39d
+0240-tree-d-s1172	core	0	852381bce0ea5257
+0240-tree-d-s1172	degree	0	3c69d5669daad366
+0240-tree-d-s1172	distance	0	84c1652e4f8f222b
+0240-tree-d-s1172	distance	1	84c1652e4f8f222b
+0240-tree-d-s1172	distance	2	84c1652e4f8f222b
+0240-tree-d-s1172	pagerank	0	e84a3fc0e2bb9449
+0240-tree-d-s1172	pagerank	1	e84a3fc0e2bb9449
+0240-tree-d-s1172	pagerank	2	6afc84458e48961d
+0240-tree-d-s1172	pagerank	3	6afc84458e48961d
+0240-tree-d-s1172	parent	0	e5272005cb8bd327
+0240-tree-d-s1172	parent	1	e5272005cb8bd327
+0240-tree-d-s1172	parent	2	e5272005cb8bd327
+0240-tree-d-s1172	sssp	0	0d84714ca4c26e35
+0240-tree-d-s1172	weighted eigenvector	0	7f626ba02feb7cf1
+0240-tree-d-s1172	weighted pagerank	0	e84a3fc0e2bb9449
+0264-star-d-s1196	community	0	245097bfbd7049db
+0264-star-d-s1196	community	1	245097bfbd7049db
+0264-star-d-s1196	community	2	7f8afca60ae9d41a
+0264-star-d-s1196	community	3	7f8afca60ae9d41a
+0264-star-d-s1196	component	0	245097bfbd7049db
+0264-star-d-s1196	core	0	6db9f0c10328c295
+0264-star-d-s1196	degree	0	68b39d3ecf21a6fd
+0264-star-d-s1196	distance	0	3b6d40c918cbe045
+0264-star-d-s1196	distance	1	3b6d40c918cbe045
+0264-star-d-s1196	distance	2	3b6d40c918cbe045
+0264-star-d-s1196	pagerank	0	bf84919fc0213b98
+0264-star-d-s1196	pagerank	1	bf84919fc0213b98
+0264-star-d-s1196	pagerank	2	1fe80840f5d80877
+0264-star-d-s1196	pagerank	3	1fe80840f5d80877
+0264-star-d-s1196	parent	0	600358287856bbbc
+0264-star-d-s1196	parent	1	600358287856bbbc
+0264-star-d-s1196	parent	2	600358287856bbbc
+0264-star-d-s1196	sssp	0	c3a572a54b4962e0
+0264-star-d-s1196	weighted eigenvector	0	084d1c8fdec25e3d
+0264-star-d-s1196	weighted pagerank	0	bf84919fc0213b98
+0288-sparse_ids-u-s400	community	0	150431805b413ffa
+0288-sparse_ids-u-s400	community	1	150431805b413ffa
+0288-sparse_ids-u-s400	community	2	e97cb3e93fe6934c
+0288-sparse_ids-u-s400	community	3	e97cb3e93fe6934c
+0288-sparse_ids-u-s400	component	0	23ce3f0567949131
+0288-sparse_ids-u-s400	core	0	fcd672f6f9b1c0e0
+0288-sparse_ids-u-s400	degree	0	03a565227877e6a4
+0288-sparse_ids-u-s400	distance	0	45960e9004e1d533
+0288-sparse_ids-u-s400	distance	1	45960e9004e1d533
+0288-sparse_ids-u-s400	distance	2	45960e9004e1d533
+0288-sparse_ids-u-s400	pagerank	0	3bad7b419d1d7edd
+0288-sparse_ids-u-s400	pagerank	1	3bad7b419d1d7edd
+0288-sparse_ids-u-s400	pagerank	2	72d8fc6a63d137ee
+0288-sparse_ids-u-s400	pagerank	3	72d8fc6a63d137ee
+0288-sparse_ids-u-s400	parent	0	b2fb7b3666c51447
+0288-sparse_ids-u-s400	parent	1	b2fb7b3666c51447
+0288-sparse_ids-u-s400	parent	2	b2fb7b3666c51447
+0288-sparse_ids-u-s400	sssp	0	3f0ee9529f3f2e38
+0288-sparse_ids-u-s400	weighted eigenvector	0	906fcbe538a52707
+0288-sparse_ids-u-s400	weighted pagerank	0	3bad7b419d1d7edd

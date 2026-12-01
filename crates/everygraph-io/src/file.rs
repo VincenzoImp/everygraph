@@ -52,9 +52,14 @@ const MAX_IN_FLIGHT: u64 = 32 << 20;
 /// The length is taken when the file is opened. The file must not change while the
 /// source is open (the `ByteSource` contract); if it shrinks, reads past the new end
 /// fail with [`ReadError::Backend`].
+///
+/// A source of one range of a file ([`FileRange`](crate::FileRange)) reads its offsets
+/// from the start of the range.
 #[derive(Debug)]
 pub struct FileSource {
     file: File,
+    /// Where the source starts in the file.
+    start: u64,
     len: u64,
     direct: bool,
     in_flight: InFlight,
@@ -80,12 +85,7 @@ impl FileSource {
     pub fn open_direct(path: impl AsRef<Path>) -> io::Result<Self> {
         let (file, direct) = sys::open_uncached(OpenOptions::new().read(true), path.as_ref())?;
         let len = file.metadata()?.len();
-        Ok(Self {
-            file,
-            len,
-            direct,
-            in_flight: InFlight::default(),
-        })
+        Ok(Self::range(file, 0..len, direct))
     }
 
     /// Reads `file` through the page cache, from its current length.
@@ -95,12 +95,24 @@ impl FileSource {
     /// The file's length cannot be read.
     pub fn from_file(file: File) -> io::Result<Self> {
         let len = file.metadata()?.len();
-        Ok(Self {
+        Ok(Self::range(file, 0..len, false))
+    }
+
+    /// Reads `range` of `file`, opened for direct reads when `direct`. The caller checked
+    /// that the range is inside the file.
+    pub(crate) fn range(file: File, range: Range<u64>, direct: bool) -> Self {
+        Self {
             file,
-            len,
-            direct: false,
+            start: range.start,
+            len: range.end - range.start,
+            direct,
             in_flight: InFlight::default(),
-        })
+        }
+    }
+
+    /// Bytes of it the page cache holds now, where the platform says.
+    pub(crate) fn cached_bytes(&self) -> Option<u64> {
+        sys::cached_bytes(&self.file, self.start..self.start + self.len)
     }
 
     /// Whether reads bypass the page cache.
@@ -227,10 +239,11 @@ impl ByteSource for FileSource {
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
         check_bounds(offset, buf.len(), self.len)?;
+        let at = self.start + offset;
         if self.direct {
-            self.read_direct(offset, buf)
+            self.read_direct(at, buf)
         } else {
-            sys::read_exact_at(&self.file, buf, offset)
+            sys::read_exact_at(&self.file, buf, at)
         }
         .map_err(backend_error)
     }
@@ -240,7 +253,7 @@ impl ByteSource for FileSource {
         if !self.direct {
             let end = range.end.min(self.len);
             if range.start < end {
-                sys::fadvise(&self.file, range.start..end, hint);
+                sys::fadvise(&self.file, self.start + range.start..self.start + end, hint);
             }
         }
     }

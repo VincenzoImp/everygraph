@@ -19,10 +19,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use everygraph_core::{
-    AccessHint, AlignedBuf, ByteSource, MemorySource, ReadError, SEGMENT_ALIGN, SegmentReader,
-    Segments,
+    AccessHint, AlignedBuf, ByteSource, MemorySource, ReadError, ReadMode, ReadModes,
+    SEGMENT_ALIGN, SegmentReader, Segments,
 };
-use everygraph_io::{AppendSink, BlockWriter, FileSource, MmapSource, SpillLogs};
+use everygraph_io::{AppendSink, BlockWriter, FileRange, FileSource, MmapSource, SpillLogs};
 use everygraph_oracle::rng::SplitMix64;
 use scratch_dir::scratch;
 use support::bytes;
@@ -215,6 +215,23 @@ fn every_backend(dir: &Path, bytes: &[u8]) {
         check(&format!("mmap of {range:?}"), &map, bytes);
     }
     let too_far = MmapSource::open_range(&path, 0..n + 1).unwrap_err();
+    assert_eq!(too_far.kind(), std::io::ErrorKind::InvalidInput);
+    // The streams of a file range, in each read mode: the whole file, a range from a
+    // block boundary, an unaligned middle, nothing.
+    let file = File::open(&path).unwrap();
+    let block = (A as u64).min(n);
+    for range in [0..n, block..n, n / 3..n - n / 5, n / 2..n / 2] {
+        let part = FileRange::new(&file, range.clone()).unwrap();
+        let expected = &bytes[to_usize(range.start)..to_usize(range.end)];
+        for mode in ReadMode::ALL {
+            let (stream, got) = part.stream(mode);
+            let direct = mode == ReadMode::Direct && cfg!(target_os = "linux");
+            assert_eq!(got == ReadMode::Direct, direct, "{mode} of {range:?}");
+            assert_eq!(stream.as_slice(), None, "a stream reads, it does not map");
+            check(&format!("{mode} stream of {range:?}"), stream, expected);
+        }
+    }
+    let too_far = FileRange::new(&file, 0..n + 1).unwrap_err();
     assert_eq!(too_far.kind(), std::io::ErrorKind::InvalidInput);
 }
 

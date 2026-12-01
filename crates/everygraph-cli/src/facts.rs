@@ -63,7 +63,7 @@ pub(crate) fn run_json(run: &RunFacts) -> Value {
         }
     };
     put("regime", run.regime.map(|r| regime_name(r).into()));
-    put("read_mode", run.read_mode.clone().map(Value::from));
+    put("read_mode", run.read_mode.map(|m| m.name().into()));
     put("resident_share", run.resident_share.map(Value::from));
     put("threads", run.threads.map(Value::from));
     let reserved: serde_json::Map<String, Value> = run
