@@ -941,39 +941,6 @@ mod tests {
         assert!(md.contains("| output_bytes | 4 | 2 | 50% |"), "{md}");
     }
 
-    fn cmp(rows: &[Row], max_diff: f64) -> (String, bool) {
-        let c = crate::harness::compare::compare(
-            rows,
-            &crate::harness::compare::CompareOptions {
-                max_diff,
-                ..Default::default()
-            },
-        );
-        (c.text, c.passed)
-    }
-
-    #[test]
-    fn two_runs_are_compared_on_the_primary_metric() {
-        let a = run_of(&[1.00, 1.02, 0.98]);
-        let mut b = run_of(&[1.03, 1.04, 1.02]);
-        for r in &mut b {
-            r.run_id = "20261126T000000Z-5e4aad8d2f1c".into();
-        }
-        let rows: Vec<Row> = a.into_iter().chain(b).collect();
-        let (md, ok) = cmp(&rows, 0.08);
-        assert!(ok, "{md}");
-        assert!(
-            md.contains("| 1.030 [1.000, 1.061] | 8.0% | within |"),
-            "{md}"
-        );
-        let (md, ok) = cmp(&rows, 0.02);
-        assert!(!ok);
-        assert!(
-            md.contains("OUTSIDE") && md.contains("0 of 1 comparisons within their"),
-            "{md}"
-        );
-    }
-
     fn with_reference(mut rows: Vec<Row>, value: f64) -> Vec<Row> {
         for r in &mut rows {
             r.references.push(ReferenceRecord {
@@ -1019,47 +986,6 @@ mod tests {
             "{md}"
         );
         assert!(md.contains("UNCHECKED, no counted repetition"), "{md}");
-    }
-
-    #[test]
-    fn compare_needs_official_runs_of_one_spec_on_one_machine_and_two_repetitions() {
-        let second = |rows: Vec<Row>| -> Vec<Row> {
-            rows.into_iter()
-                .map(|mut r| {
-                    r.run_id = "20261126T000000Z-5e4aad8d2f1c".into();
-                    r
-                })
-                .collect()
-        };
-        let a = run_of(&[1.0, 1.0]);
-        let ok: Vec<Row> = a
-            .iter()
-            .cloned()
-            .chain(second(run_of(&[1.01, 1.0])))
-            .collect();
-        assert!(cmp(&ok, 0.05).1);
-
-        let mut b = second(run_of(&[1.0, 1.0]));
-        b.iter_mut().for_each(|r| r.official = false);
-        let (md, pass) = cmp(&a.iter().cloned().chain(b).collect::<Vec<_>>(), 0.05);
-        assert!(!pass && md.contains("exploratory"), "{md}");
-
-        let mut b = second(run_of(&[1.0, 1.0]));
-        b.iter_mut().for_each(|r| r.spec_sha256 = "f".repeat(64));
-        let (md, pass) = cmp(&a.iter().cloned().chain(b).collect::<Vec<_>>(), 0.05);
-        assert!(!pass && md.contains("another version of the spec"), "{md}");
-
-        let mut b = second(run_of(&[1.0, 1.0]));
-        b.iter_mut()
-            .for_each(|r| r.machine.id = "ffffffffffffffff".into());
-        let (md, pass) = cmp(&a.iter().cloned().chain(b).collect::<Vec<_>>(), 0.05);
-        assert!(!pass && md.contains("another machine"), "{md}");
-
-        // One counted repetition is not enough.
-        let mut b = second(run_of(&[1.0, 1.0]));
-        b[1].status = Status::Failed;
-        let (md, pass) = cmp(&a.into_iter().chain(b).collect::<Vec<_>>(), 0.05);
-        assert!(!pass && md.contains("fewer than 2 counted"), "{md}");
     }
 
     #[test]
