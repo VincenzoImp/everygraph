@@ -187,6 +187,8 @@ impl Values<'_> {
     /// Reads the piece that starts at row `row`, and returns that row's value.
     fn read<R: ByteSource>(&mut self, source: &R, row: u64) -> Result<u64, BuildError> {
         let column = self.column;
+        // `open` checked that the column has a row for every event or entry.
+        assert!(row < column.rows, "row {row} of {}", column.rows);
         let (batch, within) = (row / column.batch_rows, row % column.batch_rows);
         let rows = (column.rows - row)
             .min(column.batch_rows - within)
