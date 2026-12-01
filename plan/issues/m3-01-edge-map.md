@@ -21,7 +21,7 @@ labels: type:feature, area:engine, P0, risk:high, size:XL, lab-evidence
 
 **Acceptance**
 - PageRank, WCC and BFS written once run over all four sources with byte-identical results
-- Overhead vs `lab/b1-core` hand-written kernels ≤ 5% on orkut
+- Overhead vs `79446ebc88b2:lab/b1-core` hand-written kernels ≤ 5% on orkut
 - orkut PageRank f32 at 16 threads on the compressed source ≤ 1.0× of the raw source (lab: 0.73×)
 - The same kernels compile to wasm32 and match native output
 

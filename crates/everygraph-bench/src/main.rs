@@ -98,6 +98,14 @@ enum Cmd {
         /// The dataset.
         name: String,
     },
+    /// Write the raw CSR inputs of the specs from the graph files of the data root:
+    /// <data>/export/NAME from <data>/<dataset>/<dataset>.eg. An export already made
+    /// from the same graph is kept.
+    Export {
+        /// Exports by name (bench/README.md, "Inputs").
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+    },
     /// Run a benchmark spec and record one JSON row per repetition.
     Run(RunArgs),
     /// Check specs and list their cases, without running anything.
@@ -414,6 +422,7 @@ fn dispatch(cli: Cli) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::Export { names } => export(&root, &names),
         Cmd::Run(args) => run_spec(registry()?, root, &args),
         Cmd::Check(args) => check(registry()?, root, &args),
         Cmd::Report(args) => report_files(&args),
@@ -752,6 +761,7 @@ fn check(registry: Registry, data: DataRoot, args: &CheckArgs) -> Result<ExitCod
                 let mut scope = Scope::new(spec.vars.clone());
                 scope.set("repo", ctx.repo.display().to_string());
                 scope.set("data", ctx.data.path().display().to_string());
+                scope.set("everygraph_bench", ctx.exe.display().to_string());
                 scope.set("work", ctx.work.display().to_string());
                 scope.set("spec", spec.name.clone());
                 scope.set(
@@ -821,33 +831,65 @@ fn out_of_core_lint(ctx: &Context, c: &Case) -> Result<Option<String>, String> {
     }))
 }
 
-/// The lab's CSR directories (`csr/<graph>`) and the registry datasets they are built from.
-const CSR_SOURCES: &[(&str, &str)] = &[
-    ("lj", "com-livejournal"),
-    ("orkut", "com-orkut"),
-    ("friendster", "com-friendster"),
-    ("twitter-sym", "twitter-2010"),
-    ("twitter-dir", "twitter-2010"),
-    ("twitter-dir-in", "twitter-2010"),
-];
+fn export(root: &DataRoot, names: &[String]) -> Result<ExitCode, String> {
+    let wanted = names
+        .iter()
+        .map(|n| {
+            everygraph_bench::export::find(n).ok_or_else(|| {
+                let known: Vec<_> = everygraph_bench::export::NAMED
+                    .iter()
+                    .map(|e| e.name)
+                    .collect();
+                format!("no export named {n:?}; known: {}", known.join(", "))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for e in wanted {
+        let graph = e.graph(root.path());
+        if !graph.is_file() {
+            return Err(format!(
+                "{} is missing: ingest {} first (`everygraph ingest`, with the options of bench/matrix.toml)",
+                graph.display(),
+                e.dataset
+            ));
+        }
+        let meta = everygraph_bench::export::export(
+            &graph,
+            e.lists,
+            e.drop_isolated,
+            &e.dir(root.path()),
+        )?;
+        out!(
+            "{}: {} nodes, {} entries",
+            e.name,
+            meta["n"],
+            meta["entries"]
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
 
-/// A dataset's size from the registry alone: its files' sizes; for a CSR directory the
-/// arrays its counts imply (n + 1 u64 offsets, each edge twice as a u32 target, n u64
-/// ids: at least the size of a directed CSR); for another path, the registry file of that
+/// A dataset's size from the registry alone: its files' sizes; for an export
+/// (`export/<name>`) the arrays its counts imply (n + 1 u64 offsets and a u32 target per
+/// edge, two per edge for symmetric lists); for another path, the registry file of that
 /// name. `None` when the registry does not know.
 fn registry_size(registry: &Registry, d: &DatasetRef) -> Option<u64> {
     let path = match d {
         DatasetRef::Registry(name) => return registry.get(name)?.total_size(),
         DatasetRef::Path(p) => p,
     };
-    if let Some(graph) = path.strip_prefix("csr/") {
-        let name = CSR_SOURCES
-            .iter()
-            .find(|(g, _)| *g == graph)
-            .map_or(graph, |(_, r)| r);
-        let ds = registry.get(name)?;
+    if let Some(e) = path
+        .strip_prefix("export/")
+        .and_then(everygraph_bench::export::find)
+    {
+        let ds = registry.get(e.dataset)?;
         let (n, m) = (ds.nodes?, ds.edges?);
-        return Some(8 * (n + 1) + 8 * m + 8 * n);
+        let per_edge = if e.lists == everygraph_bench::export::Lists::Both || !ds.directed {
+            8
+        } else {
+            4
+        };
+        return Some(8 * (n + 1) + per_edge * m);
     }
     let file = Path::new(path).file_name()?.to_str()?;
     registry

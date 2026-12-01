@@ -24,7 +24,7 @@ labels: type:feature, area:algorithms, P0, risk:low, size:M, lab-evidence
 - Runs in all three regimes; the out-of-core cost against in RAM (D11's "~10%" for Friendster PageRank f32 under 8 GB and 2 GB) is restated only from interleaved in-RAM and out-of-core rounds with a ratio interval ({{#m3-19-harness-interleave}}): 10% is inside what a fixed run order and drive state can produce (added 2026-11-25, `docs/research/README.md` M6; `docs/research/sota-measurement.md` § 3.4)
 - With f64 state the result has identical bytes (the hash of {{#m3-11-determinism-ci}}) at 1, 4 and 16 threads, in each of the three regimes, at memory budgets of 2, 8 and 16 GiB and unlimited, and on a view whether it is held as a mask or materialized; f32 state is used only when `precision="low"` is asked for, never chosen by the planner (`design/DECISIONS.md`, 2026-11-25, "What 'repeatable' promises")
 
-**Pointers.** `lab/b1-core` kernels; top-5 on orkut matched NetworKit to ~15 digits.
+**Pointers.** `79446ebc88b2:lab/b1-core` kernels; top-5 on orkut matched NetworKit to ~15 digits.
 
 **Left after PR #220 (2026-11-26).** PR #220 built `everygraph_kernels::pagerank` (f32 and f64 state, weighted, personalized, eigenvector centrality); its description lists the evidence per box. Closed on 2026-11-26 on its tests and exploratory evidence (CLAUDE.md § 6). The time and the hashes come from the M3 milestone window (`everygraph-bench run kernels --official --data /home/tux/graphlab/data`). The out-of-core cost from interleaved rounds ({{#m3-19-harness-interleave}}) and the weighted run on a per-pair column against the unweighted kernel are {{#m3-22-performance-pass}}'s.
 

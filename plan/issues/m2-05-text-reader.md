@@ -20,4 +20,4 @@ labels: type:feature, area:ingest, P0, risk:low, size:M, lab-evidence
 - Malformed-input corpus handled without panics; every rejected line is counted and reported
 - Identical output for plain, zstd and gzip variants of the same file
 
-**Pointers.** `lab/b1-core/crates/glab-core/src/ingest.rs`.
+**Pointers.** `79446ebc88b2:lab/b1-core/crates/glab-core/src/ingest.rs`.

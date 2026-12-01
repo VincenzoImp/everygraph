@@ -30,4 +30,5 @@ The type rules of `kind.rs` (integers, hex, strings; `docs/spec/graph-semantics.
 - [ ] ADR 0008 amended with the result
 - [ ] The fault-injection sweep of the dictionary build ({{#m2-29-fault-injection-io}}) still covers the kept code
 - [ ] Scratch bytes per edge of each arm stated against the scale path's requirement
+- [ ] The kept mapping builds above 2^26 keys: the prefix index of `ids/` still refuses above about 67 M keys (`MAX_ALLOCATION_BYTES` in `ingest/src/ids/prefix.rs` and `table.rs`, found by PR #551); a test ingests more keys than that limit allowed, under the counting allocator.
 - [ ] A mutation audit of the kept `ids/` code (the part of {{#f0-10-tests}}'s ingest audit that waits for this issue)

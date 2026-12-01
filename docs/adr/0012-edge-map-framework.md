@@ -47,7 +47,7 @@ operation adds an arm to a central `match`.
 
 - **Same body, two sources — but copied, not shared**: in the prototype the per-vertex
   loop of in-RAM PageRank (`79446ebc88b2:lab/b1-core/crates/glab-core/src/kernels.rs`, `pagerank`) and
-  of semi-external PageRank (`lab/b1-core/crates/glab-core/src/extmem.rs`,
+  of semi-external PageRank (`79446ebc88b2:lab/b1-core/crates/glab-core/src/extmem.rs`,
   `pagerank_semiext`) is the same code, the second receiving each chunk's targets from a
   stream. No framework was built. Components used two different algorithms (Afforest in
   RAM, streaming union-find out of core), so for them "one body" was not shown.
@@ -70,7 +70,7 @@ operation adds an arm to a central `match`.
 
 - The framework (#44) runs PageRank, WCC and BFS written once, byte-identical over every
   source, compiled to wasm32 with native-identical output. Its cost against the
-  `lab/b1-core` kernels is in "Measured" below. A kernel is compared with the best known
+  `79446ebc88b2:lab/b1-core` kernels is in "Measured" below. A kernel is compared with the best known
   implementation, not with our lab (CLAUDE.md § 6, quality gates).
 - The F0 rework (`docs/research/review-2026-12/REPORT.md` § 6.13) seals the trait,
   reduces the sources to three, and replaces the four frontier loops with the frontier

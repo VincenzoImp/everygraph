@@ -30,7 +30,7 @@
 
 schema = 1
 name = "components-kcore"
-description = "Issues #48 and #50: components and core numbers on the edge-map framework"
+description = "Components and core numbers on the edge-map framework"
 reference = "plan/issues/m3-05-components.md; plan/issues/m3-07-kcore-degrees.md; docs/research/sota-kernels.md challenges 3 and 6"
 binaries = ["{bench}"]
 
@@ -46,6 +46,12 @@ bench = "{repo}/target/release/examples/edge_map_bench"
 stores = "{work}/stores"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+memory_limit = "16G"
+command = ["{everygraph_bench}", "--data", "{data}", "export", "lj", "orkut", "twitter-sym", "friendster"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
@@ -54,7 +60,7 @@ command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everyg
 name = "stores"
 # Friendster's CSR is read into the heap twice by the encoder (bytes, then words).
 memory_limit = "40G"
-shell = "for g in lj orkut twitter-sym friendster; do [ -e {stores}/$g ] || {{ {bench} encode --graph {data}/csr/$g --out {stores}/$g.part > /dev/null && mv {stores}/$g.part {stores}/$g; }}; done"
+shell = "for g in lj orkut twitter-sym friendster; do [ -e {stores}/$g ] || {{ {bench} encode --graph {data}/export/$g --out {stores}/$g.part > /dev/null && mv {stores}/$g.part {stores}/$g; }}; done"
 # No `creates`: other specs make some of these stores (friendster, twitter-sym), so one
 # marker would skip the rest; the loop itself skips each store that exists.
 needed_by = ["engine-cc-compressed", "engine-cc-compressed-large"]
@@ -63,7 +69,7 @@ needed_by = ["engine-cc-compressed", "engine-cc-compressed-large"]
 name = "engine-wcc"
 group = "wcc"
 description = "components on the edge-map framework: hybrid sampling, one pass, and first-neighbour sampling"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut"], kernel = ["cc", "cc-one-pass", "wcc"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
 conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, 5 iterations" }
@@ -79,7 +85,7 @@ primary = "seconds"
 name = "engine-wcc-large"
 group = "wcc"
 description = "as engine-wcc, on the graphs of 15 GB"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["twitter-sym", "friendster"], kernel = ["cc", "cc-one-pass", "wcc"] }
 memory_limit = "40G"
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
@@ -96,7 +102,7 @@ primary = "seconds"
 name = "engine-cc-compressed"
 group = "wcc-compressed"
 description = "cc on the compressed format in the heap (raw is engine-wcc)"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/{graph}", "--source", "compressed", "--kernel", "cc", "--threads", "{threads}", "--reps", "5"]
 conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "cc", storage = "compressed, data part in the heap", level = "in-process kernel time, 5 iterations" }
@@ -111,7 +117,7 @@ primary = "seconds"
 name = "engine-cc-compressed-large"
 group = "wcc-compressed"
 description = "as engine-cc-compressed, on the graphs of 15 GB"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["twitter-sym", "friendster"] }
 memory_limit = "40G"
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/{graph}", "--source", "compressed", "--kernel", "cc", "--threads", "{threads}", "--reps", "5"]
@@ -127,7 +133,7 @@ primary = "seconds"
 name = "engine-kcore"
 group = "kcore"
 description = "core numbers on the edge-map framework (Liu et al.: buckets, local queues, sampled hubs)"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut"] }
 threads = [1, 8, 16, 32]
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "kcore", "--threads", "{threads}", "--reps", "5"]
@@ -143,7 +149,7 @@ primary = "seconds"
 name = "engine-kcore-large"
 group = "kcore"
 description = "as engine-kcore, on the graphs of 15 GB"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["twitter-sym", "friendster"] }
 threads = [8, 16, 32]
 memory_limit = "40G"

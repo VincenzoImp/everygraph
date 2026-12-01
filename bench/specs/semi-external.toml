@@ -31,7 +31,7 @@
 
 schema = 1
 name = "semi-external"
-description = "Issue #46: kernels on the compressed format streamed under memory limits below its size"
+description = "Kernels on the compressed format streamed under memory limits below its size"
 reference = "plan/issues/m3-03-semi-external.md; docs/FINDINGS.md § B1"
 binaries = ["{bench}"]
 
@@ -48,6 +48,12 @@ stores = "{work}/stores"
 evict = "python3 -I -c 'import os,sys; fd=os.open(sys.argv[1], os.O_RDONLY); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)'"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+memory_limit = "16G"
+command = ["{everygraph_bench}", "--data", "{data}", "export", "friendster", "twitter-sym"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
@@ -59,7 +65,7 @@ memory_limit = "32G"
 shell = """
 set -e
 if [ ! -d {stores}/friendster ]; then
-  {bench} encode --graph {data}/csr/friendster --out {stores}/friendster.part > /dev/null
+  {bench} encode --graph {data}/export/friendster --out {stores}/friendster.part > /dev/null
   mv {stores}/friendster.part {stores}/friendster
 fi
 """
@@ -71,7 +77,7 @@ memory_limit = "24G"
 shell = """
 set -e
 if [ ! -d {stores}/twitter-sym ]; then
-  {bench} encode --graph {data}/csr/twitter-sym --out {stores}/twitter-sym.part > /dev/null
+  {bench} encode --graph {data}/export/twitter-sym --out {stores}/twitter-sym.part > /dev/null
   mv {stores}/twitter-sym.part {stores}/twitter-sym
 fi
 """
@@ -82,7 +88,7 @@ name = "pr-ram"
 group = "friendster"
 description = "PageRank f32 on Friendster, compressed data part in the heap"
 memory_limit = "20G"
-shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source compressed --kernel pr32 --iters 10 --threads {threads} --reps 1"
+shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/export/friendster --store {stores}/friendster --source compressed --kernel pr32 --iters 10 --threads {threads} --reps 1"
 conditions = { graph = "friendster", kernel = "PageRank f32, 10 iterations", storage = "compressed, in the heap", limit = "20G", level = "in-process kernel time" }
 record_json = { hash = "/hash" }
 metric = [
@@ -97,7 +103,7 @@ group = "friendster"
 description = "PageRank f32 on Friendster through Compressed::streamed under limits below the data part"
 matrix = { limit = ["2G", "4G", "8G"] }
 memory_limit = "{limit}"
-shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source streamed --kernel pr32 --iters 10 --threads {threads} --reps 1"
+shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/export/friendster --store {stores}/friendster --source streamed --kernel pr32 --iters 10 --threads {threads} --reps 1"
 conditions = { graph = "friendster", kernel = "PageRank f32, 10 iterations", storage = "compressed, streamed, 4 MiB windows, alternating scans", limit = "{limit}", level = "in-process kernel time" }
 record_json = { hash = "/hash" }
 metric = [
@@ -112,7 +118,7 @@ name = "pr-order"
 group = "friendster"
 description = "PageRank f32 on Friendster streamed under 8G: forward-only scans against alternating ones"
 matrix = { alternate = ["0", "1"] }
-shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source streamed --kernel pr32 --iters 10 --threads {threads} --reps 1 --alternate {alternate}"
+shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/export/friendster --store {stores}/friendster --source streamed --kernel pr32 --iters 10 --threads {threads} --reps 1 --alternate {alternate}"
 conditions = { graph = "friendster", kernel = "PageRank f32, 10 iterations", storage = "compressed, streamed, 4 MiB windows", order = "alternate={alternate}", limit = "8G", level = "in-process kernel time" }
 record_json = { hash = "/hash" }
 metric = [
@@ -126,7 +132,7 @@ name = "twitter-scan"
 group = "twitter-sym"
 description = "Repeated scans of twitter-sym under 8G through the compressed stream"
 matrix = { kernel = ["pr32", "cc-one-pass"] }
-shell = "{evict} {stores}/twitter-sym/adjacency.data && exec {bench} run --graph {data}/csr/twitter-sym --store {stores}/twitter-sym --source streamed --kernel {kernel} --iters 10 --threads {threads} --reps 3"
+shell = "{evict} {stores}/twitter-sym/adjacency.data && exec {bench} run --graph {data}/export/twitter-sym --store {stores}/twitter-sym --source streamed --kernel {kernel} --iters 10 --threads {threads} --reps 3"
 conditions = { graph = "twitter-sym", kernel = "{kernel}", storage = "compressed, streamed, 4 MiB windows, positional reads through the page cache", limit = "8G", level = "in-process kernel time, 3 iterations in one process" }
 record_json = { hash = "/hash" }
 metric = [
@@ -141,7 +147,7 @@ name = "wcc-ram"
 group = "friendster"
 description = "Components with sampling on Friendster, compressed data part in the heap"
 memory_limit = "20G"
-shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source compressed --kernel cc --threads {threads} --reps 3"
+shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/export/friendster --store {stores}/friendster --source compressed --kernel cc --threads {threads} --reps 3"
 conditions = { graph = "friendster", kernel = "components, sampled (cc)", storage = "compressed, in the heap", limit = "20G", level = "in-process kernel time, 3 iterations in one process" }
 record_json = { hash = "/hash" }
 metric = [
@@ -154,7 +160,7 @@ primary = "seconds"
 name = "wcc-stream"
 group = "friendster"
 description = "Components with sampling on Friendster through Compressed::streamed under 8G"
-shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source streamed --kernel cc --threads {threads} --reps 3"
+shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/export/friendster --store {stores}/friendster --source streamed --kernel cc --threads {threads} --reps 3"
 conditions = { graph = "friendster", kernel = "components, sampled (cc)", storage = "compressed, streamed, 4 MiB windows", limit = "8G", level = "in-process kernel time, 3 iterations in one process" }
 record_json = { hash = "/hash" }
 metric = [

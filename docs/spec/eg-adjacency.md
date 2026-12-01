@@ -264,7 +264,7 @@ contents), the bytes of each block (the byte offsets at the block starts, § 3),
 events and the largest number of events of an entry (§ 3.1, and the provenance parameter
 `multiplicity.max`, `eg-container.md` § 6). Counts that depend on results (the largest
 component, the levels of a BFS or a k-core) are not counts of the build: they come from
-stored results (`f2-16-result-hints`).
+stored results (`everygraph_engine::hints`).
 
 ## 4. Blocks
 

@@ -126,7 +126,8 @@ fn fail(what: &str, path: &Path) -> impl Fn(&dyn std::fmt::Display) -> String {
     move |e| format!("{at}: {e}")
 }
 
-fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
+/// The graph file at `path`, its committed part memory-mapped, opened under `memory`.
+pub(crate) fn open_graph(path: &Path, memory: &Memory) -> Result<Graph<MmapSource>, String> {
     let os = |e: std::io::Error| fail("cannot open", path)(&e);
     let file = File::open(path).map_err(os)?;
     let source = FileSource::from_file(file.try_clone().map_err(os)?).map_err(os)?;
@@ -134,7 +135,11 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
         .map_err(|e| fail("cannot read", path)(&e))?
         .stable_range();
     let map = MmapSource::from_file_range(&file, range).map_err(os)?;
-    let file = Graph::open(map, memory).map_err(|e| fail("cannot open", path)(&e))?;
+    Graph::open(map, memory).map_err(|e| fail("cannot open", path)(&e))
+}
+
+fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
+    let file = open_graph(path, memory)?;
     let shown = Some(path.display().to_string());
     let bytes = file.container().source().len();
     let mut facts = planner::Graph {
@@ -383,7 +388,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
 
 /// The budget of a run: its large buffers on pages of their own, as the Python package
 /// gives them (`design/DECISIONS.md`, "Large buffers get pages of their own").
-fn budget(limit: u64) -> Budget {
+pub(crate) fn budget(limit: u64) -> Budget {
     Budget::new(limit).with_pages(everygraph_io::PAGES)
 }
 

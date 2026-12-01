@@ -11,7 +11,7 @@
 //!    appended to the thread's write-combining buffer of bucket(c(u)). Full buffers go to the
 //!    bucket's RAM list while the memory accountant allows it, else to the bucket's file
 //!    (unlinked temp file, positional writes at an atomically reserved offset): the ingest
-//!    bucket machinery of lab/b1-core (pass 2), with a RAM/disk hybrid instead of all-or-nothing.
+//!    bucket machinery of 79446ebc88b2:lab/b1-core (pass 2), with a RAM/disk hybrid instead of all-or-nothing.
 //! 4. Buckets are processed in parallel, in order of reservation: counting sort by community,
 //!    sort + combine each list by target, insert the self-loop, check sum(w) == k'(c), encode
 //!    the weighted compressed record; blocks are committed to the output file in bucket order

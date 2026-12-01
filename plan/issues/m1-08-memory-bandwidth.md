@@ -10,7 +10,7 @@ labels: type:experiment, area:engine, P2, risk:high, size:M, lab-evidence
 - r2's counts expect a partition-centric gain nearer 1.75× than 4× on Friendster against a GAP-class pull (r2 T3; `docs/research/review-2026-12/r2-kernels/counts/png-count.md`; arithmetic, not measured). Beamer et al. (IPDPS'17) report 1.75× on the friends graph and 1.48× on Twitter for propagation blocking (2 × 8-core Ivy Bridge, their machine).
 - Bit identity is possible if each entry carries its lane (position mod 4 in the in-list, tail to lane 0) in the derived layout (`docs/research/review-2026-12/r2-kernels/primitives.md` § 3). r8's lane rule for the fully external regime is a second claim on the same bits: freeze neither layout before r8 E2 (REPORT § 6.11; `docs/research/review-2026-12/coherence.md` § 3.11).
 - D14 pins the order of additions per destination, which blocks propagation blocking and partition-centric PageRank unless the order is kept by lanes. A sum that does not depend on the order removes the constraint: ADR 0014 ("Float scans: order-free sums first") asks that fixed-point integer accumulation be evaluated before any lane layout is fixed, as Leiden's weights already are (#58) and as decomposition-invariant sums are in climate models (Hallberg–Adcroft 2014).
-- ADR 0013 still waits on an idle scaling curve on Friendster (ADR 0013 l. 54, 60).
+- ADR 0013 still waits on an idle scaling curve on Friendster (ADR 0013, "Evidence" and "Consequences").
 - Earlier text claimed a flat curve from 8 threads up; it was read off a screen on a loaded machine and is not a measurement.
 
 **Design.** Production first (REPORT § 6.13 rule): GAP's pull and GPOP/PCPM's partition-centric code are the references read (cards `lakhotia-2018-pcpm`, `lakhotia-2020-gpop`).

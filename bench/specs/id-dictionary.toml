@@ -19,7 +19,7 @@
 #   20-byte binary keys (the lab's ethbin), budget 4 GiB, scratch files in the case's
 #   work directory, under MemoryMax = budget + 1 GiB. Its page cache counts against the
 #   limit and is reclaimed under it; anon_peak_bytes is the anonymous memory. The
-#   build's large buffers come from the page backend (issue #167), the example's
+#   build's large buffers come from the page backend, the example's
 #   default (`--pages maps`).
 # - The two layouts ("measure both"): every benchmark runs both, and `cold-65m` times a
 #   look-up with every section evicted before each (the hash function stays in memory).
@@ -39,7 +39,7 @@
 
 schema = 1
 name = "id-dictionary"
-description = "issue #34: identifier dictionary build, look-ups and mapping; split and slot-ordered layouts"
+description = "Identifier dictionary build, look-ups and mapping; split and slot-ordered layouts"
 reference = "docs/FINDINGS.md § F1; lab/f1-query/results/dict_mphf_*"
 
 binaries = ["{bin}"]

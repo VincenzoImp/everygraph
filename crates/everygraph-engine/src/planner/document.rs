@@ -589,6 +589,14 @@ impl Plan {
                 "nodes": g.nodes,
                 "edges": g.edges,
                 "directed": g.directed,
+                "hints": {
+                    "largest_component": g.hints.largest_component.as_ref().map(|h| json!({
+                        "nodes": h.value,
+                        "share": to_f64(h.value) / to_f64(u64::from(g.nodes).max(1)),
+                        "from": h.from,
+                    })),
+                    "levels": g.hints.levels.as_ref().map(|h| json!({"value": h.value, "from": h.from})),
+                },
             },
             "detected": null,
             "machine": {

@@ -12,6 +12,8 @@
 //!   [`call`] makes a call of one by name, checked against its parameters. The engine has
 //!   no code per operation: it dispatches, plans and keeps results through the entries.
 //! - [`run`]: a call's run on the lists of a graph file, and its result kept in the file.
+//! - [`hints`]: counts of a graph that only its kept results give (the largest
+//!   component, the levels of a breadth-first search), for the planner's view of it.
 //! - [`represent`]: the representations a call needs that a file may not hold (the
 //!   in-lists, the undirected projection, the raw copy), each declared once with its
 //!   counted work, and built under the budget.
@@ -38,6 +40,7 @@ use std::fmt;
 
 use everygraph_kernels::operation::{ArgError, Call, ColumnSpec, Entry, Range, Shape, Type, Value};
 
+pub mod hints;
 pub mod planner;
 pub mod represent;
 pub mod run;
