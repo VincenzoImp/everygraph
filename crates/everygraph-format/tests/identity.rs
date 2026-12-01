@@ -352,6 +352,33 @@ fn a_column_digest_is_of_its_values_not_of_their_encoding() {
         *b(&flags, 8).as_bytes(),
         column_oracle((3, 0, 0), 100, &bytes, &[])
     );
+    // Booleans with a null row in a later batch: a null row is a 0.
+    let mut w = graph(&Vec::new());
+    let spec = ColumnSpec {
+        nullable: true,
+        batch_rows: 8,
+        ..ColumnSpec::new("x", ColumnType::Bool, 100)
+    };
+    let mut c = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+    let mut valid = vec![0xFF_u8; 13];
+    valid[50 / 8] &= !(1 << (50 % 8));
+    for start in (0..100).step_by(8) {
+        let end = (start + 8).min(100);
+        let validity = Bits {
+            bytes: &valid,
+            offset: start as u64,
+            len: (end - start) as u64,
+        };
+        c.write_batch(&[Values::Bool(&flags[start..end])], &[validity])
+            .unwrap();
+    }
+    c.finish().unwrap();
+    let mut bytes = bytes;
+    bytes[50] = 0;
+    assert_eq!(
+        *digests(&w, false).columns["nodes/arrow/x"].as_bytes(),
+        column_oracle((3, 0, 0), 100, &bytes, &[50])
+    );
 }
 
 /// Spec § 6, "Column digests", from its text: the type's layout code and parameters,
