@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """The tables of bench/specs/references.toml, from its rows and its validation:
 
-    python3 tables.py DIR ROWS.jsonl [ROWS.jsonl ...] [--times]
+    python3 tables.py DIR ROWS.jsonl [ROWS.jsonl ...] [--times | --best]
 
 - the validation of every tool's output against Everygraph's (`validation-<graph>.json` in
   DIR, lines of `bench/runners/run.py validate`);
 - memory peaks, and with `--times` (official rows only) the median kernel time of each
   case with its spread, and for Leiden its modularity with its spread.
+
+With `--best` (official rows only): per kernel, graph and thread count, Everygraph against
+the fastest other tool that passed its validation, with algorithm, precision, storage and
+measurement level of both in the same row, the ratio of the medians, and the cause and
+issue of a gap (`GAPS`).
 
 A row is shown only when its tool passed the last validation of its graph and kernel
 (`passed`): a tool whose output was not checked, or differs, is not reported (#265).
@@ -20,7 +25,8 @@ import statistics
 import sys
 from collections import defaultdict
 
-GRAPHS = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym", "friendster"]
+GRAPHS = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005",
+          "europe-osm", "friendster"]
 GIB = 1 << 30
 KERNELS = {"pagerank": "pr64", "cc": "cc", "kcore": "kcore", "bfs": "bfs", "sssp": "sssp", "tc": "tc",
            "leiden": "leiden", "louvain": "leiden"}
@@ -114,11 +120,83 @@ def case_table(rows, validation, times):
         print(line)
 
 
+# The cause of each kernel's gap as far as it is known, and the issue that works on it.
+GAPS = {
+    "pr64": "cause not isolated; candidates: the strength pass, f64 strengths read per iteration, the inner "
+            "loop (f2-05-kernel-gaps, PageRank arm)",
+    "cc": "cause not isolated; Afforest's sampled skip against our hybrid sampling (f2-05-kernel-gaps, "
+          "components arms)",
+    "kcore": "sampled hub degrees read again: 1.47x the graph on twitter-sym (f2-05-kernel-gaps, k-core arm)",
+    "bfs": "the parents: a second pass over each reached list, for the same result at any thread count "
+           "(f2-04-bfs-parents)",
+    "sssp": "cause not isolated; candidates: the bucket width, the f64 representation (f2-05-kernel-gaps, "
+            "SSSP arm)",
+}
+# The 0.1 kernels the spec cannot compare yet, and why.
+NOT_COMPARED = {
+    "triangles": "no Everygraph kernel yet (m3-08-triangles); GAP, GBBS and NetworKit run",
+    "label propagation": "no Everygraph kernel yet (m4-09-label-propagation)",
+    "Leiden": "the lab Leiden, not the product (f3-01-leiden-registry); settings differ, so time stands "
+              "next to modularity, no ratio",
+}
+
+
+def level(row):
+    """The measurement level of a row's primary metric, for people."""
+    lv = (row.get("levels") or {}).get(row["primary"])
+    if lv is None:
+        return "kernel in process, level not recorded"
+    if lv == "process":
+        return "kernel in process, one number per process"
+    return f"kernel in process, {next(iter(lv.values()))} of iterations"
+
+
+def described(row):
+    c, rec = row["conditions"], row.get("recorded") or {}
+    return (f"{rec.get('algorithm', c.get('tool'))}; {c.get('precision', 'exact')}; {c.get('storage')}; "
+            f"{level(row)}")
+
+
+def best_table(rows, validation):
+    """Everygraph against the fastest validated other tool, per kernel, graph and threads."""
+    by = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["status"] != "ok" or r["group"] in ("validation", "communities", "triangles", "native", "capacity"):
+            continue
+        if not r["official"] or r.get("disturbance", {}).get("disturbed") or not passed(r, validation):
+            continue
+        graph, kernel, tool = check_of(r)
+        # Like for like: Everygraph's SSSP is f64; the integer codes are not its peers.
+        if kernel == "sssp" and tool not in ("eg", "gap-f64"):
+            continue
+        by[(kernel, graph, r["threads"])][tool].append(r)
+    print("| kernel | graph | threads | Everygraph: algorithm; precision; storage; level | s | "
+          "best known: tool; algorithm; precision; storage; level | s | ratio | gap: cause and issue |")
+    print("|" + "---|" * 9)
+    for (kernel, graph, threads), tools in sorted(by.items(), key=lambda k: (k[0][0], GRAPHS.index(k[0][1])
+                                                                              if k[0][1] in GRAPHS else 99, k[0][2])):
+        ours = tools.get("eg")
+        others = {t: rs for t, rs in tools.items() if t != "eg"}
+        if not ours or not others:
+            continue
+        med = {t: statistics.median(r["metrics"][r["primary"]] for r in rs) for t, rs in tools.items()}
+        best = min(others, key=med.get)
+        ratio = med["eg"] / med[best]
+        gap = GAPS.get(kernel, "") if ratio > 1 else "none: Everygraph is the fastest here"
+        print(f"| {kernel} | {graph} | {threads} | {described(ours[0])} | {med['eg']:.4g} | "
+              f"{best}: {described(others[best][0])} | {med[best]:.4g} | {ratio:.2f} | {gap} |")
+    for kernel, why in NOT_COMPARED.items():
+        print(f"| {kernel} | — | — | {why} | | | | | |")
+
+
 def main(argv):
-    times = "--times" in argv
-    args = [a for a in argv if a != "--times"]
+    times, best = "--times" in argv, "--best" in argv
+    args = [a for a in argv if a not in ("--times", "--best")]
     validation = load_validation(args[0])
     rows = [json.loads(line) for path in args[1:] for line in open(path)]
+    if best:
+        best_table(rows, validation)
+        return
     validation_table(validation)
     case_table(rows, validation, times)
 

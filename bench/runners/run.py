@@ -33,6 +33,8 @@ graph files made in `--work` (`GAP_TASKS`, `GBBS_TASKS`, `UCR`); `seconds` is th
 tool's own kernel time (the median trial, or the mean over the sources of `--sources`).
 `python run.py validate --graph DIR --work DIR ...` checks every tool's result against
 Everygraph's (`validate`).
+`python run.py evict FILE|DIR...` drops the files' pages from the page cache, so that a
+run under a memory limit reads them and is charged for them (the capacity curve).
 """
 
 import argparse
@@ -965,7 +967,27 @@ def each_source(run, sources):
     return {"mean_seconds": statistics.mean(times), "seconds_all": times, "results": results}
 
 
+def evict(paths):
+    """Drops the page-cache pages of files (a directory: its files) with
+    POSIX_FADV_DONTNEED, so that the next reader's cgroup is charged for what it reads.
+    Pages another process maps stay."""
+    files = [os.path.join(p, f) for p in paths if os.path.isdir(p) for f in sorted(os.listdir(p))]
+    files += [p for p in paths if not os.path.isdir(p)]
+    total = 0
+    for f in files:
+        fd = os.open(f, os.O_RDONLY)
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            total += os.fstat(fd).st_size
+        finally:
+            os.close(fd)
+    print(json.dumps({"evicted_files": len(files), "evicted_bytes": total}), file=sys.stderr)
+
+
 def main():
+    if sys.argv[1:2] == ["evict"]:
+        evict(sys.argv[2:])
+        return
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("tool", choices=sorted(TOOLS) + ["convert", "gap", "gbbs", "pkc", "pasgal",
                                                      "validate"])
