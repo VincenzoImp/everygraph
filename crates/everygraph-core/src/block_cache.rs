@@ -566,7 +566,10 @@ impl<'s> BlockCache<'s> {
             bytes,
         };
         let spare = (0..readers)
-            .map(|_| AlignedBuf::try_zeroed(settings.max_read).map_err(|_| failed(buffer)))
+            .map(|_| {
+                AlignedBuf::try_zeroed_in(settings.max_read, memory.pages().allocator())
+                    .map_err(|_| failed(buffer))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut all = Vec::with_capacity(shards);
         for _ in 0..shards {

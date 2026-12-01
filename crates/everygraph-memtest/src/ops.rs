@@ -98,11 +98,21 @@ impl Input {
         }
     }
 
-    /// The reserve of an operation on this input (`docs/ux-contract.md` P-21): its
-    /// threads and the page tables of its graph file.
+    /// The budget in which an operation on this input has `ledger` bytes for its ledger,
+    /// beside its reserve (`docs/ux-contract.md` P-21).
     #[must_use]
-    pub fn reserve(&self) -> u64 {
-        everygraph_core::reserve(THREADS.get(), self.graph.len())
+    pub fn budget_for(&self, ledger: u64) -> u64 {
+        ledger.saturating_add(everygraph_core::reserve(
+            THREADS.get(),
+            self.graph.len(),
+            ledger,
+        ))
+    }
+
+    /// The ledger of an operation on this input within `budget`.
+    #[must_use]
+    pub fn ledger_within(&self, budget: u64) -> u64 {
+        everygraph_core::ledger_within(budget, THREADS.get(), self.graph.len())
     }
 
     /// Heap bytes the input holds: what a child process holds before the operation.
@@ -456,10 +466,7 @@ impl Op {
                 // refused before any work. The budget is what is left, what the open
                 // file holds, and the reserve, which the ledger leaves out.
                 let held = u64::try_from(g.index().heap_bytes()).unwrap_or(u64::MAX);
-                let budget = memory
-                    .available()
-                    .saturating_add(held)
-                    .saturating_add(input.reserve());
+                let budget = input.budget_for(memory.available().saturating_add(held));
                 if let Some(r) = kernel
                     .plan(&g, input, budget, 0)
                     .and_then(|p| p.refusal().cloned())

@@ -69,8 +69,9 @@ struct Claim {
     settled: bool,
 }
 
-/// The purpose under which a root holds the claim of a budget inside it.
-const CLAIMED: &str = "claimed by calls";
+/// The purpose under which a root holds what the budgets inside it hold or claim: their
+/// own purposes are in their own reports.
+const INSIDE: &str = "graphs and calls";
 
 /// Counters of one (purpose, kind) pair. A slot is claimed by writing its key with a
 /// compare-and-swap; only the winner sets the label, so `OnceLock::set` never waits.
@@ -210,7 +211,7 @@ impl Budget {
     /// reserved then.
     pub fn within(root: &Arc<Self>, limit: u64, claim: u64) -> Result<Self, InsufficientBudget> {
         if claim > 0 {
-            root.try_reserve(CLAIMED, MemoryKind::Anonymous, claim)?;
+            root.try_reserve(INSIDE, MemoryKind::Anonymous, claim)?;
         }
         Ok(Self {
             pages: root.pages,
@@ -236,7 +237,7 @@ impl Budget {
             let left = std::mem::take(&mut claim.left);
             claim.claimed -= left;
             claim.settled = true;
-            link.root.release(CLAIMED, MemoryKind::Anonymous, left);
+            link.root.release(INSIDE, MemoryKind::Anonymous, left);
         }
     }
 
@@ -359,31 +360,34 @@ impl Link {
         let beyond = bytes - from_claim;
         if beyond > 0 {
             self.root
-                .try_reserve(purpose, MemoryKind::Anonymous, beyond)
+                .try_reserve(INSIDE, MemoryKind::Anonymous, beyond)
                 .map_err(|refused| {
                     InsufficientBudget::new(purpose, bytes, refused.available + claim.left)
                 })?;
         }
         claim.left -= from_claim;
         claim.extra += beyond;
+        // What the claim pays for will be allocated: the blocks the pages keep must
+        // leave room for it, as for a reservation of the root itself.
+        self.root.give_back_kept();
         Ok(())
     }
 
     /// Gives back `bytes`: to the root what was reserved beyond the claim, then to the
     /// claim.
-    fn give(&self, purpose: &'static str, bytes: u64) {
+    fn give(&self, bytes: u64) {
         let mut claim = self.lock();
         let to_root = bytes.min(claim.extra);
         claim.extra -= to_root;
         let to_claim = bytes - to_root;
         if claim.settled {
             claim.claimed -= to_claim;
-            self.root.release(CLAIMED, MemoryKind::Anonymous, to_claim);
+            self.root.release(INSIDE, MemoryKind::Anonymous, to_claim);
         } else {
             claim.left += to_claim;
         }
         if to_root > 0 {
-            self.root.release(purpose, MemoryKind::Anonymous, to_root);
+            self.root.release(INSIDE, MemoryKind::Anonymous, to_root);
         }
     }
 
@@ -400,7 +404,7 @@ impl Drop for Link {
         // holds for it is the claim, unused.
         let claim = self.lock();
         self.root
-            .release(CLAIMED, MemoryKind::Anonymous, claim.claimed + claim.extra);
+            .release(INSIDE, MemoryKind::Anonymous, claim.claimed + claim.extra);
     }
 }
 
@@ -415,7 +419,7 @@ impl MemoryAccountant for Budget {
             let now = saturating_add(&self.file_backed, bytes);
             self.file_backed_peak.fetch_max(now, Ordering::Relaxed);
             if let Some(link) = &self.root {
-                link.root.try_reserve(purpose, kind, bytes)?;
+                link.root.try_reserve(INSIDE, kind, bytes)?;
             }
         } else {
             let limit = self.limit();
@@ -429,12 +433,7 @@ impl MemoryAccountant for Budget {
                     return Err(refused);
                 }
             } else {
-                let over = (previous + bytes)
-                    .saturating_add(self.pages.kept())
-                    .saturating_sub(limit);
-                if over > 0 {
-                    self.pages.give_back(over);
-                }
+                self.give_back_kept();
             }
             self.peak.fetch_max(previous + bytes, Ordering::Relaxed);
         }
@@ -448,7 +447,7 @@ impl MemoryAccountant for Budget {
                 Some(current.saturating_sub(bytes))
             });
             if let Some(link) = &self.root {
-                link.root.release(purpose, kind, bytes);
+                link.root.release(INSIDE, kind, bytes);
             }
         } else {
             let released = update(&self.used, |used| used.checked_sub(bytes));
@@ -457,7 +456,7 @@ impl MemoryAccountant for Budget {
                 "{bytes} bytes of {purpose} released, more than the budget has reserved"
             );
             if let Some(link) = &self.root {
-                link.give(purpose, bytes);
+                link.give(bytes);
             }
         }
         self.slot(purpose, kind).sub(bytes);
@@ -473,6 +472,19 @@ impl MemoryAccountant for Budget {
 }
 
 impl Budget {
+    /// Has the pages give back the freed blocks they keep beyond what the limit leaves
+    /// beside the reservations: in a root, the ledger and the kept blocks together stay
+    /// within the limit.
+    fn give_back_kept(&self) {
+        let over = self
+            .used()
+            .saturating_add(self.pages.kept())
+            .saturating_sub(self.limit());
+        if over > 0 {
+            self.pages.give_back(over);
+        }
+    }
+
     /// What can still be reserved when `used` bytes are: the limit's room, and in a
     /// budget inside a root, at most what the root has left.
     fn available_beside(&self, used: u64) -> u64 {

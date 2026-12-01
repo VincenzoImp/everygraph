@@ -277,11 +277,9 @@ pub(crate) fn read<'py>(
     let columns = [source, target, weight, time];
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
     // The build's ledger leaves out the reserve, which no ledger counts (P-21).
-    let reserve = everygraph_core::reserve(threads.get(), 0);
-    let budget = graph::budget(memory.saturating_sub(reserve));
+    let budget = graph::budget(everygraph_core::ledger_within(memory, threads.get(), 0));
     let run_on = Run {
         memory,
-        reserve,
         budget: Arc::clone(&budget),
         threads,
         temp_dir,
@@ -311,9 +309,8 @@ pub(crate) fn read<'py>(
 
 /// How the build runs: these never change the graph.
 struct Run {
-    /// The budget asked for; the build's ledger is `budget`, this less `reserve`.
+    /// The budget asked for; the build's ledger is `budget`, this less the reserve.
     memory: u64,
-    reserve: u64,
     budget: Arc<Budget>,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
@@ -487,13 +484,16 @@ impl Build<'_> {
         options.threads = run.threads;
         let estimate = build::estimate(sample, &options, ledger);
         if ledger < estimate.smallest_budget {
-            let smallest = estimate.smallest_budget + run.reserve;
+            let ledger = estimate.smallest_budget;
+            let smallest = ledger + everygraph_core::reserve(run.threads.get(), 0, ledger);
             let refused = InsufficientBudget::new("the blocks read at once", smallest, limit);
             let threads = u64::try_from(run.threads.get()).unwrap_or(u64::MAX);
             return Err(error::budget(&refused, limit)
                 .count("threads", threads)
                 .into());
         }
+        // The build fits its budget: a budget above the process's raises it (P-17).
+        graph::root(None).raise_to(limit);
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: SystemTime::now()

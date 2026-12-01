@@ -40,20 +40,28 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     unsafe { pages.deallocate(again, layout(MIB)) };
 
     // A smaller request takes the smallest kept block that holds it, cut to its size.
+    // Miri unmaps only whole regions, so there a block is reused at its own length only
+    // and the request maps fresh pages.
     let big = pages.allocate(layout(4 * MIB)).unwrap().cast::<u8>();
     // SAFETY: allocated above, not used again.
     unsafe { pages.deallocate(big, layout(4 * MIB)) };
     assert_eq!(PAGES.kept(), 5 * MIB as u64);
     let cut = pages.allocate(layout(LARGE_BLOCK)).unwrap().cast::<u8>();
-    assert_eq!(
-        cut, first,
-        "the 1 MiB block is the smallest that holds 128 KiB"
-    );
-    assert_eq!(PAGES.kept(), 4 * MIB as u64);
+    if cfg!(miri) {
+        assert_eq!(PAGES.kept(), 5 * MIB as u64);
+    } else {
+        assert_eq!(
+            cut, first,
+            "the 1 MiB block is the smallest that holds 128 KiB"
+        );
+        assert_eq!(PAGES.kept(), 4 * MIB as u64);
+    }
     // SAFETY: allocated above with this layout, not used again.
     unsafe { pages.deallocate(cut, layout(LARGE_BLOCK)) };
 
-    // No more than KEPT_BLOCKS are kept.
+    // No more than KEPT_BLOCKS are kept: the shelf, emptied, takes that many and unmaps
+    // the rest.
+    PAGES.give_back(u64::MAX);
     let blocks: Vec<_> = (0..KEPT_BLOCKS + 8)
         .map(|_| pages.allocate(layout(LARGE_BLOCK)).unwrap().cast::<u8>())
         .collect();
@@ -61,8 +69,7 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
         // SAFETY: allocated above with this layout, not used again.
         unsafe { pages.deallocate(b, layout(LARGE_BLOCK)) };
     }
-    let most = (KEPT_BLOCKS * 4 * MIB) as u64;
-    assert!(PAGES.kept() <= most);
+    assert_eq!(PAGES.kept(), (KEPT_BLOCKS * LARGE_BLOCK) as u64);
 
     // A root counts the kept blocks: a reservation that would take the ledger and the
     // kept blocks past its limit has blocks given back first.
@@ -81,4 +88,35 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     drop(ranks);
     PAGES.give_back(u64::MAX);
     assert_eq!(PAGES.kept(), 0);
+
+    // Inside a call's claim too (review of PR #546): a root of 10 MiB, a call that
+    // claims 9; 4 MiB reserved, allocated, freed and released, then 8 MiB. The 4 MiB
+    // block is kept when it is freed, and must be given back before the 8 MiB block is
+    // mapped beside it.
+    let root = Arc::new(Budget::new(10 * MIB as u64).with_pages(PAGES));
+    let call = Arc::new(Budget::within(&root, 10 * MIB as u64, 9 * MIB as u64).unwrap());
+    let memory = Memory::from(Arc::clone(&call));
+    let held = memory
+        .reserve("first", MemoryKind::Anonymous, 4 * MIB as u64)
+        .unwrap();
+    let block = pages.allocate(layout(4 * MIB)).unwrap().cast::<u8>();
+    // SAFETY: allocated above with this layout, not used again.
+    unsafe { pages.deallocate(block, layout(4 * MIB)) };
+    drop(held);
+    assert_eq!(PAGES.kept(), 4 * MIB as u64);
+    let held = memory
+        .reserve("second", MemoryKind::Anonymous, 8 * MIB as u64)
+        .unwrap();
+    let block = pages.allocate(layout(8 * MIB)).unwrap().cast::<u8>();
+    let live = 8 * MIB as u64;
+    assert!(
+        live + PAGES.kept() <= root.limit(),
+        "{} B live and kept in a root of {} B",
+        live + PAGES.kept(),
+        root.limit()
+    );
+    // SAFETY: allocated above with this layout, not used again.
+    unsafe { pages.deallocate(block, layout(8 * MIB)) };
+    drop(held);
+    PAGES.give_back(u64::MAX);
 }

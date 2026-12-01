@@ -13,6 +13,7 @@
 //! its own reader and distributes segment indices; the lab's direct reader used 8 MiB
 //! per worker ([`DEFAULT_SEGMENT_SIZE`]).
 
+use std::alloc::{Allocator, Global};
 use std::collections::TryReserveError;
 use std::ops::Range;
 
@@ -36,22 +37,46 @@ const ALIGN: u64 = SEGMENT_ALIGN as u64;
 /// that costs speed only: a direct-I/O backend copies through its own bounce buffer.
 /// The bounce buffers themselves are `AlignedBuf`s, though, and an unaligned one would
 /// make every direct read fail with an error.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AlignedBuf {
-    raw: Vec<u8>,
+    raw: Vec<u8, &'static (dyn Allocator + Sync)>,
     start: usize,
     len: usize,
 }
 
+impl Default for AlignedBuf {
+    fn default() -> Self {
+        Self {
+            raw: Vec::new_in(&Global),
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
 impl AlignedBuf {
-    /// Allocates `len` zero bytes, aligned.
+    /// Allocates `len` zero bytes, aligned, from the global allocator.
     ///
     /// # Errors
     ///
     /// The allocation failed, or `len` plus the alignment slack overflows `usize`.
     /// Nothing is allocated in that case.
     pub fn try_zeroed(len: usize) -> Result<Self, TryReserveError> {
-        let mut raw = Vec::new();
+        Self::try_zeroed_in(len, &Global)
+    }
+
+    /// Allocates `len` zero bytes, aligned, from `allocator`: an accountant's
+    /// [`Pages`](crate::Pages), so that a large buffer freed is not kept by the global
+    /// allocator outside the ledger.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_zeroed`](Self::try_zeroed).
+    pub fn try_zeroed_in(
+        len: usize,
+        allocator: &'static (dyn Allocator + Sync),
+    ) -> Result<Self, TryReserveError> {
+        let mut raw = Vec::new_in(allocator);
         // `usize::MAX` makes `try_reserve_exact` fail with a capacity overflow, which is
         // the error the caller should see for a length that cannot be padded.
         raw.try_reserve_exact(len.saturating_add(SEGMENT_ALIGN - 1))?;

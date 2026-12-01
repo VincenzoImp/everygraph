@@ -271,7 +271,8 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             plan.tier,
             plan.supplies,
         );
-        let needs = (plan.graph.held + cost.peak()).max(plan.graph.opened) + plan.reserve;
+        let ledger = (plan.graph.held + cost.peak()).max(plan.graph.opened);
+        let needs = ledger + everygraph_core::reserve(plan.threads.get(), plan.graph.bytes, ledger);
         if needs <= plan.budget {
             let shown = match value {
                 Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),

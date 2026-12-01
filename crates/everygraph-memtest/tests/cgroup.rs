@@ -104,7 +104,7 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
     };
     let peak = unlimited.ledger_peak.max(1);
     for &f in fractions {
-        one(Some(input.reserve() + (peak as f64 * f) as u64));
+        one(Some(input.budget_for((peak as f64 * f) as u64)));
     }
     for &b in extra {
         one(Some(b));

@@ -548,8 +548,10 @@ fn choose(
 ) -> Plan {
     // The process holds memory no ledger counts: the reserve comes out of the budget
     // first, and every choice below is made in what is left (P-21).
-    let reserve = everygraph_core::reserve(threads.get(), graph.bytes);
-    let (whole, budget) = (budget, budget.saturating_sub(reserve));
+    let (whole, budget) = (
+        budget,
+        everygraph_core::ledger_within(budget, threads.get(), graph.bytes),
+    );
     let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
     let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
     let supplies = supplies(&needs, graph, &usable);
@@ -693,7 +695,7 @@ fn choose(
         graph: graph.clone(),
         machine: *machine,
         budget: whole,
-        reserve,
+        reserve: everygraph_core::reserve(threads.get(), graph.bytes, peak),
         budget_from: Origin::Default,
         threads,
         threads_from: Origin::Default,
@@ -705,7 +707,7 @@ fn choose(
         settings,
         window,
         cost,
-        peak: peak.saturating_add(reserve),
+        peak: peak.saturating_add(everygraph_core::reserve(threads.get(), graph.bytes, peak)),
         phases,
         refusal: None,
     }
@@ -800,12 +802,19 @@ impl Plan {
         self.budget
     }
 
-    /// The part of the budget that the process holds outside the ledger (P-21): its
-    /// threads, the page tables of the graph file, the process itself. A run's ledger
-    /// gets the budget less this.
+    /// The part of the plan's peak that the process holds outside the ledger (P-21):
+    /// the process itself, its threads, and the page tables of the graph file and of
+    /// the ledger.
     #[must_use]
     pub fn reserve(&self) -> u64 {
         self.reserve
+    }
+
+    /// The most the run's ledger may hold: the budget less the reserve
+    /// ([`everygraph_core::ledger_within`]).
+    #[must_use]
+    pub fn ledger(&self) -> u64 {
+        everygraph_core::ledger_within(self.budget, self.threads.get(), self.graph.bytes)
     }
 
     /// The threads to run on.

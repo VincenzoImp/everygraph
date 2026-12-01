@@ -549,7 +549,9 @@ jobs:
         run: cargo "+$NIGHTLY" miri test -p everygraph-io --test allocation_failure --locked
       - name: Miri, the page backend (everygraph-io/src/pages.rs)
         if: matrix.part == 'io'
-        run: 'cargo "+$NIGHTLY" miri test -p everygraph-io --lib --locked pages::'
+        run: |
+          cargo "+$NIGHTLY" miri test -p everygraph-io --lib --locked pages::
+          cargo "+$NIGHTLY" miri test -p everygraph-io --test pages --locked
       # The adjacency codec: the scalar decoder, then the SSSE3 one (the only SIMD path
       # Miri interprets on this runner; compiled in so that run-time detection finds it).
       # The crate's other tests reach no `unsafe` code.

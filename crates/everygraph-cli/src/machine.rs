@@ -24,7 +24,7 @@ const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 /// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
 /// P-21), so that the process stays within the budget, not only the ledger.
 pub(crate) fn memory(bytes: u64, threads: NonZeroUsize, mapped: u64) -> Memory {
-    let ledger = bytes.saturating_sub(everygraph_core::reserve(threads.get(), mapped));
+    let ledger = everygraph_core::ledger_within(bytes, threads.get(), mapped);
     Memory::from(Arc::new(
         Budget::new(ledger).with_pages(everygraph_io::PAGES),
     ))

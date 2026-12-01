@@ -70,7 +70,7 @@ mod budget;
 mod reserve;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
-pub use reserve::reserve;
+pub use reserve::{PROCESS_RESERVE, ledger_within, reserve};
 
 /// The allocator that buffers held through an accountant come from, with a name for
 /// reports. Copying it is cheap: it is a reference to a static allocator.

@@ -182,8 +182,11 @@ pub(crate) fn plan(
     // A budget asked for above the process's raises it once the plan fits.
     let root = graph::root(None);
     let (budget, from) = asked.memory.unwrap_or((root.limit(), Origin::Default));
-    let room =
-        root.limit().max(budget).saturating_sub(root.used()) + g.held() + session.held_bytes();
+    // The plan counts the process's part of the reserve, which the root holds already.
+    let room = root.limit().max(budget).saturating_sub(root.used())
+        + g.held()
+        + session.held_bytes()
+        + everygraph_core::PROCESS_RESERVE;
     let request = Request {
         memory: Some((budget.min(room), from)),
         threads: asked.threads,
@@ -196,10 +199,11 @@ pub(crate) fn plan(
 }
 
 /// The budget of the run of `plan` and its claim on the process's ledger: what the
-/// plan's budget and its peak leave beside what the graph holds in its own budget and
+/// plan's ledger and its peak leave beside what the graph holds in its own budget and
 /// what `session` keeps beside the run. The limit leaves out the reserve, which no
-/// ledger counts; the claim keeps it, so that the process's ledger holds it for the
-/// call.
+/// ledger counts. The claim keeps the call's part of it, its threads and page tables,
+/// so that the process's ledger holds it for the call; the process's own part is held
+/// once by the root ([`graph::root`]).
 pub(crate) fn budget_of(
     g: &Shared,
     plan: &planner::Plan,
@@ -207,14 +211,17 @@ pub(crate) fn budget_of(
     session: &Session,
 ) -> (u64, u64) {
     let beside = g.facts().held + parts.held() + session.held_beside(plan);
-    let limit = plan.budget().saturating_sub(beside + plan.reserve());
-    (limit, plan.peak_bytes().saturating_sub(beside))
+    let limit = plan.ledger().saturating_sub(beside);
+    let claim = plan
+        .peak_bytes()
+        .saturating_sub(beside + everygraph_core::PROCESS_RESERVE);
+    (limit, claim)
 }
 
 /// Bytes the process's ledger holds for other graphs and other calls than `g` and its
-/// session.
+/// session, beside the process's own part of the reserve.
 pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
-    let own = g.held() + session.held_bytes();
+    let own = g.held() + session.held_bytes() + everygraph_core::PROCESS_RESERVE;
     graph::root(None).used().saturating_sub(own)
 }
 

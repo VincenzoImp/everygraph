@@ -1067,11 +1067,10 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
         ..one
     };
     let ledger = |p: Plan| p.peak_bytes() - p.reserve();
-    let first = planned(&s, &bfs, PLENTY, raw, &mut Session::new()).0;
-    let reserve = first.reserve();
-    let with_raw = ledger(first);
+    let with_raw = ledger(planned(&s, &bfs, PLENTY, raw, &mut Session::new()).0);
     let alone = ledger(planned(&s, &core, PLENTY, one, &mut Session::new()).0);
-    let budget = reserve + (with_raw * 10 / 9 + 1).max(alone);
+    let room = (with_raw * 10 / 9 + 1).max(alone);
+    let budget = room + everygraph_core::reserve(1, s.graph().bytes, room);
     let accountant = Arc::new(Budget::new(budget));
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
@@ -1079,7 +1078,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     assert!(got.is_ok() && plan.builds_raw(), "{plan}");
     let held = session.raw_bytes().expect("the copy is built");
     assert!(
-        reserve + alone + held > budget,
+        alone + held > room,
         "the test needs a copy that does not fit beside"
     );
     let (plan, got) = planned_in(&s, &core, budget, one, &mut session, &memory);
@@ -1092,7 +1091,8 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let held = kept.raw_bytes().unwrap();
     let (plan, _, _) = planned(&s, &degrees(), PLENTY, one, &mut kept);
     let degrees = planned(&s, &degrees(), PLENTY, one, &mut Session::new()).0;
-    assert!(!plan.drops(Rep::Raw) && plan.peak_bytes() == degrees.peak_bytes() + held);
+    let ledger = |p: &Plan| p.peak_bytes() - p.reserve();
+    assert!(!plan.drops(Rep::Raw) && ledger(&plan) == ledger(&degrees) + held);
     assert!(kept.raw_bytes().is_some());
 }
 
@@ -1124,9 +1124,9 @@ fn a_forced_choice_is_checked_as_an_automatic_one() {
             held: held.into_iter().collect(),
             ..request(PLENTY, force)
         };
-        planner::plan(&op, &kept, &machine(), &r)
-            .unwrap()
-            .peak_bytes()
+        let plan = planner::plan(&op, &kept, &machine(), &r).unwrap();
+        // The ledger's part: the reserve grows with it by its page tables.
+        plan.peak_bytes() - plan.reserve()
     };
     assert_eq!(at(raw, Some(held)), at(raw, None) + 1000);
     assert_eq!(
@@ -1572,7 +1572,7 @@ Plan for components() on test.eg
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887121,"low":18887121,"high":18887121,"basis":"model"},
+                "peak_memory_bytes":{"value":18887145,"low":18887145,"high":18887145,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,
@@ -2086,8 +2086,9 @@ fn bounds_plan_as_their_kind_says() {
     let spilling = plan(&toy::SPILLING, PLENTY);
     assert!(spilling.fits() && spilling.bounded());
     // 4 bytes a node in place of the toy's 8 and its workers' sums.
-    let toy_state = toy.peak_bytes() - toy::PER_WORKER * toy.threads().get() as u64;
-    assert_eq!(spilling.peak_bytes() + 4 * n, toy_state);
+    let ledger = |p: &Plan| p.peak_bytes() - p.reserve();
+    let toy_state = ledger(&toy) - toy::PER_WORKER * toy.threads().get() as u64;
+    assert_eq!(ledger(&spilling) + 4 * n, toy_state);
     assert_eq!(spilling.scratch_bytes(), 400 * n);
     let doc = json(&spilling.to_json());
     assert_eq!(doc["estimate"]["scratch_bytes"]["high"], 400 * n);

@@ -20,7 +20,10 @@ use arrow_array::builder::{
 };
 use arrow_schema::DataType;
 use everygraph_core::ByteSource;
-use everygraph_core::{Budget, Memory, MemoryProbe, MemorySource, NodeId};
+use everygraph_core::{
+    Budget, Memory, MemoryAccountant, MemoryKind, MemoryProbe, MemorySource, NodeId,
+    PROCESS_RESERVE,
+};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
 use everygraph_format::container::Container;
@@ -39,9 +42,10 @@ use crate::table::{NULL, Table};
 
 /// The ledger of the process: its limit is the process budget, set when it is first
 /// used to `EVERYGRAPH_MEMORY` (which the package reads and passes) or the default
-/// budget (P-11), and raised to any larger budget given to a graph or a call. Its large
-/// buffers are on pages of their own (`design/DECISIONS.md`, "Large buffers get pages of
-/// their own").
+/// budget (P-11), and raised to any larger budget given to a call or a build once it
+/// fits. It holds the process's own part of the reserve once (P-21), so that no call
+/// claims it again. Its large buffers are on pages of their own (`design/DECISIONS.md`,
+/// "Large buffers get pages of their own").
 pub(crate) fn root(process: Option<u64>) -> &'static Arc<Budget> {
     static ROOT: OnceLock<Arc<Budget>> = OnceLock::new();
     ROOT.get_or_init(|| {
@@ -49,7 +53,11 @@ pub(crate) fn root(process: Option<u64>) -> &'static Arc<Budget> {
             let memory = everygraph_io::ProcMemoryProbe::new().probe().ok();
             planner::default_budget(memory)
         });
-        Arc::new(Budget::new(limit).with_pages(everygraph_io::PAGES))
+        let root = Budget::new(limit).with_pages(everygraph_io::PAGES);
+        // Never released: the process holds it for as long as it runs. A process budget
+        // below it leaves no room for anything, and every call is refused.
+        let _ = root.try_reserve("the process", MemoryKind::Anonymous, PROCESS_RESERVE);
+        Arc::new(root)
     })
 }
 
@@ -59,11 +67,9 @@ pub(crate) fn process_budget(bytes: Option<u64>) -> u64 {
     root(bytes).limit()
 }
 
-/// A budget of `limit` bytes inside the process's ledger, which is raised to it if it is
-/// lower: a graph's, or a build's.
+/// A budget of `limit` bytes inside the process's ledger: a graph's, or a build's.
 pub(crate) fn budget(limit: u64) -> Arc<Budget> {
     let root = root(None);
-    root.raise_to(limit);
     Arc::new(Budget::within(root, limit, 0).expect("a budget that claims nothing is never refused"))
 }
 
@@ -458,7 +464,7 @@ impl Shared {
         }
         // What the plan counted outside the run's own budget: the graph's indexes and
         // events, and the session's raw copy; the reserve is not a ledger's.
-        let beside = plan.budget().saturating_sub(plan.reserve() + limit);
+        let beside = plan.ledger().saturating_sub(limit);
         info.set_item("peak_memory_bytes", budget.peak() + beside)?;
         info.set_item("cached", plan.kept())?;
         Ok((Some(table), info))

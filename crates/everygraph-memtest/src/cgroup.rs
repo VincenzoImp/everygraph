@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
-use everygraph_core::Memory;
+use everygraph_core::{Budget, Memory};
 
 use crate::ledger::Ledger;
 use crate::ops::{Failure, Input, Op};
@@ -235,10 +235,15 @@ pub fn child() -> bool {
         "no memory.stat in {}",
         group.display()
     );
-    // The budget is the scope's: the ledger gets it less the reserve, as the command
-    // line gives it.
-    let limit = limit.map(|b: u64| b.saturating_sub(input.reserve()));
-    let ledger = Arc::new(Ledger::new(limit, everygraph_io::PAGES, None));
+    // The budget is the scope's: the ledger gets it less the reserve. The operation runs
+    // as a Python call does, inside the process's root, on a claim of its whole ledger,
+    // so that its reservations take the claim's path (`Budget::within`); the command
+    // line's path, the root alone, is the validation matrix's.
+    let ledger_limit = limit.map_or(u64::MAX, |b: u64| input.ledger_within(b));
+    let root = Arc::new(Budget::new(ledger_limit).with_pages(everygraph_io::PAGES));
+    let claim = if limit.is_some() { ledger_limit } else { 0 };
+    let call = Budget::within(&root, ledger_limit, claim).expect("the root holds the claim");
+    let ledger = Arc::new(Ledger::over(call));
     let memory = Memory::from(Arc::clone(&ledger));
     let anon_before = stat(&group).get("anon").copied().unwrap_or(0);
     let peak = AtomicU64::new(anon_before);

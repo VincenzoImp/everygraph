@@ -72,7 +72,7 @@ fn a_claim_or_a_reservation_the_root_lacks_is_refused() {
     let first = Budget::within(&root, 1_000, 700).unwrap();
     assert_eq!(
         Budget::within(&root, 1_000, 400).unwrap_err(),
-        InsufficientBudget::new("claimed by calls", 400, 300)
+        InsufficientBudget::new("graphs and calls", 400, 300)
     );
     assert_eq!(root.used(), 700);
     let second = Arc::new(Budget::within(&root, 1_000, 100).unwrap());
@@ -140,4 +140,25 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     assert_eq!(SHELF.bytes(), 50);
     drop((a, b, c));
     assert_eq!(root.used(), 0);
+}
+
+/// The root reports what the budgets inside it hold under one purpose, whatever they
+/// reserved it for and in whatever order they give it back: nothing is left over.
+#[test]
+fn the_root_report_balances_whatever_the_order_of_release() {
+    let root = Arc::new(Budget::new(1_000));
+    let call = Arc::new(Budget::within(&root, 1_000, 100).unwrap());
+    let memory = Memory::from(Arc::clone(&call));
+    let a = memory.reserve("a", ANON, 100).unwrap();
+    let b = memory.reserve("b", ANON, 50).unwrap();
+    drop(a);
+    drop(b);
+    call.settle();
+    let report = root.report();
+    assert_eq!(report.used, 0);
+    assert!(
+        report.purposes.iter().all(|p| p.current == 0),
+        "{:?}",
+        report.purposes
+    );
 }

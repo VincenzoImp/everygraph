@@ -19,9 +19,12 @@
 //! slower, with 116,155 minor page faults against 18,225 (exploratory A/B, PR #527 and
 //! the review of PR #536). A request takes the smallest kept block that holds it, and
 //! the tail it does not need is unmapped. A root [`Budget`](everygraph_core::Budget)
-//! counts the kept bytes as held and has blocks given back before the ledger and the kept
-//! blocks together would pass its limit, so keeping never takes the process above its
-//! budget.
+//! counts the kept bytes as held: after every reservation made in it, by itself or by a
+//! budget inside it (a call's claim included), it has blocks given back until the ledger
+//! and the kept blocks together are within its limit. A block is mapped only after the
+//! reservation that pays for it, and a free turns a live block into a kept one, so what
+//! the process maps stays within the root's limit, as long as every budget that uses
+//! these pages is the process's one root or inside it.
 //!
 //! Two costs come with mapping, which the reserve of the budget carries
 //! (`everygraph_core::reserve`):
