@@ -6,14 +6,12 @@
 //!
 //! A per-node array is written once, when it is made. Safe code can write a `Vec` in
 //! parallel only after its elements exist, so it would first write every element on
-//! one thread: a second pass, and every page touched by that one thread. That serial
-//! pass is the work a kernel's parallel passes avoid, and on a fast kernel it is a large
-//! share: components of orkut take about 20 ms at 16 threads
-//! (`bench/specs/components-kcore.toml`), and the serial fill of their 12 MB of parents
-//! would add to that what the parallel fill of the same bytes spreads over 16 threads.
-//! So the elements are written in parallel into the vector's spare capacity, and one
-//! `set_len` takes them. This is the core's only `unsafe` code (CONTRIBUTING.md,
-//! "`unsafe`").
+//! one thread: a second pass, and every page touched by that one thread. That costs
+//! 1.70× the parallel fill at 2^24 four-byte elements and 2.12× at 2^27, at 16 threads
+//! (exploratory, interleaved, on a loaded host; the pull request of #407). At 3 M
+//! elements the two are within noise. So the elements are written in parallel into the
+//! vector's spare capacity, and one `set_len` takes them. This is the core's only
+//! `unsafe` code (CONTRIBUTING.md, "`unsafe`").
 
 #![allow(unsafe_code)]
 
