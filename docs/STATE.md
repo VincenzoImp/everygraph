@@ -34,22 +34,29 @@ session, replace what is no longer true.
 Development runs F0 and F1 with one agent per issue on separate parts of the code, and
 `sccache` as the shared compiler cache:
 
-- #541 `f1-18-registry-shape` (owns `operation.rs`, every `entry.rs`, the engine crate);
-- #167 `m2-19-allocator-policy` (owns core memory, the page backend, the CLI's scope);
-- #410 `f0-05-frontier-primitive` (owns the frontier driver and the kernel bodies);
+- #167 `m2-19-allocator-policy`, PR #546 in its second review (owns core memory, the
+  page backend, the CLI's scope);
+- #420 `f1-03-node-array`, PR #551 (owns `NodeArray`, the 2^27 lift, the Windows commit
+  limit);
+- #411 `f0-06-block-cache` (owns the block cache and its callers);
+- #553 `f2-22-sssp-relax-locality` (owns `sssp.rs` and `Buckets`);
+- #507 `f0-12-bench-inputs-from-product` (owns the bench crate, `bench/specs`, `lab/`);
+- #427 `f1-10-defects`, PR #555 in review; #552 `f0-13-drift-checks`, PR #554 on CI.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
-the planner without its time model (#408), the `.eg` logical identity and result lineage
-(#432), header blocks that survive two crashes (#519), the graph statistics (#422),
-resumable ingest (#40), the oracle's certificates and relations (#192), the validation
-matrix (#426) and its graphs (#24), the paired-round gate (#55), fault injection (#190),
-fuzzing in CI (#191), the supply-chain checks (#441), the Leiden schedule (#454), the
-selection model (#460), the chunked-hub no-go (#174), the lab cleanup (#414), the first
-defects (part of #427) and the M1 records (#428).
+the registry's shape (#541), the planner without its time model (#408), the `.eg` logical
+identity and result lineage (#432), the result model (#419), header blocks that survive
+two crashes (#519), the graph statistics (#422), the frontier primitive (#410), resumable
+ingest (#40), the oracle's certificates and relations (#192), the validation matrix
+(#426) and its graphs (#24), the paired-round gate (#55), fault injection (#190), fuzzing
+in CI (#191), the supply-chain checks (#441), the Leiden schedule (#454), the selection
+model (#460), the chunked-hub no-go (#174), the lab cleanup (#414) and the M1 records
+(#428).
 
-Next once #541 merges: the result model (`f1-02`), the 2^27 lift (`f1-03`), planner v2
-(`f1-07`), the CLI and Python from the registry (`f1-08`, `f1-14`).
+Next as agents free up: Python from the registry (`f1-14`), Leiden in the registry
+(`f3-01`), result hints (`f2-16`); planner v2 (`f1-07`) after `f1-03` and `f0-06`; scan
+tasks by entries (`f2-20`) after `f1-03`.
 
 ## Waiting on the owner's hands
 
@@ -87,5 +94,17 @@ Next once #541 merges: the result model (`f1-02`), the 2^27 lift (`f1-03`), plan
 - Measure the configuration that ships.
 - The OpenAlex budget without a key is shared by IP; use the owner's key in
   `~/.config/openalex/key`, never printed.
+- Speed is lost in correction rounds, not in writing code: most memory and format pull
+  requests needed a second round for a must-fix on correctness (out-of-range reads,
+  reservations not given back). Slice `risk:high` memory and format work into one
+  mechanism per pull request, and ask authors for property tests over every offset and
+  every release path before review (the common brief says so).
+- Agents edit only their own issue file; changes to other plan files come back in the
+  report and the coordinator commits them to `main` (shared plan files caused conflicts).
+- Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
+  of the open pull requests.
+- Trial from 2026-12-01: `risk:medium` features of size S or M run at Opus medium instead
+  of high. Record per pull request the effort and the review rounds it needed; after
+  about six pull requests, keep medium or go back to high in CLAUDE.md § 6.
 
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

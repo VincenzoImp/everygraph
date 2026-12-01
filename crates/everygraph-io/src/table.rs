@@ -81,8 +81,8 @@ pub enum Values<'a> {
     I64(&'a [Option<i64>]),
     /// Unsigned integers.
     U64(&'a [Option<u64>]),
-    /// Unsigned 32-bit integers; `null` is the value written as null.
-    U32(&'a [u32], Option<u32>),
+    /// Unsigned 32-bit integers, with which rows hold a value (`None`: every row).
+    U32(&'a [u32], Option<&'a [bool]>),
     /// binary64.
     F64(&'a [f64]),
     /// binary32.
@@ -107,9 +107,10 @@ impl Values<'_> {
             Self::I64(v) => Arc::new(Int64Array::from(v.to_vec())),
             Self::U64(v) => Arc::new(UInt64Array::from(v.to_vec())),
             Self::U32(v, None) => Arc::new(UInt32Array::from(v.to_vec())),
-            Self::U32(v, Some(null)) => Arc::new(
+            Self::U32(v, Some(valid)) => Arc::new(
                 v.iter()
-                    .map(|&x| (x != null).then_some(x))
+                    .zip(valid)
+                    .map(|(&x, &ok)| ok.then_some(x))
                     .collect::<UInt32Array>(),
             ),
             Self::F64(v) => Arc::new(Float64Array::from(v.to_vec())),
@@ -143,7 +144,7 @@ impl Values<'_> {
                     Ok(())
                 }
             },
-            Self::U32(v, n) if n == Some(v[i]) => {
+            Self::U32(_, Some(valid)) if !valid[i] => {
                 out.push_str(null);
                 Ok(())
             }
@@ -401,8 +402,8 @@ mod tests {
         assert_eq!(out, r#""a\"\n\u0001""#);
         out.clear();
         Values::F64(&[f64::NAN]).text(0, true, &mut out);
-        Values::U32(&[7, u32::MAX], Some(u32::MAX)).text(1, true, &mut out);
-        Values::U32(&[7, u32::MAX], Some(u32::MAX)).text(0, false, &mut out);
+        Values::U32(&[7, u32::MAX], Some(&[true, false])).text(1, true, &mut out);
+        Values::U32(&[7, u32::MAX], Some(&[true, false])).text(0, false, &mut out);
         assert_eq!(out, "nullnull7");
     }
 }

@@ -86,7 +86,7 @@ use everygraph_core::rng::{Purpose, draw, unit_f64};
 use everygraph_core::{Memory, MemoryKind, NodeArray, Reservation, math, par};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{
-    Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all, ids,
+    Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all,
 };
 
 use crate::array::{GRAIN, Whole, array, settled};
@@ -114,10 +114,6 @@ const BLOCKS_PER_ROUND: u64 = 32;
 /// Nodes per task when a sub-round's nodes are taken or its moves committed: a
 /// sub-round of 1,024 nodes or more is spread over every thread.
 const ROUND_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 10).expect("non-zero");
-/// Nodes per block of [`Options::read_ahead`].
-const AHEAD_BLOCK: usize = 256;
-/// Nodes per window of a frontier driven with read-ahead.
-const AHEAD_WINDOW: usize = 64 * AHEAD_BLOCK;
 
 /// The weights of a level's entries, in the units of `A`.
 #[derive(Clone, Copy, Debug)]
@@ -807,38 +803,6 @@ fn drive<'g, 't, S: Source, A: Reduce>(
     }
 }
 
-/// [`drive`], with the source told ahead which lists will be read: before each window
-/// of [`AHEAD_WINDOW`] nodes, the nodes not yet announced up to the end of the next
-/// window and `ahead - 1` blocks of [`AHEAD_BLOCK`] nodes past it ([`Options::read_ahead`]).
-/// So the next window is always read while this one runs. The windows change no result:
-/// the bodies read only state that their sub-round does not change.
-fn drive_ahead<'g, 't, S: Source, A: Reduce>(
-    plan: &Plan<'_, 'g, S>,
-    frontier: &[Node<'g>],
-    tables: &'t Tables,
-    ctx: &Ctx<'_>,
-    body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, Lent<'t>>) -> ControlFlow<Error> + Sync,
-) -> Result<A, Error> {
-    let ahead = ctx.options.read_ahead as usize;
-    if ahead == 0 {
-        return drive(plan, frontier, tables, body);
-    }
-    let list = ids(frontier);
-    let (mut sum, mut told) = (A::ZERO, 0);
-    for start in (0..frontier.len()).step_by(AHEAD_WINDOW) {
-        let end = (start + AHEAD_WINDOW).min(frontier.len());
-        let reach = end
-            .saturating_add(AHEAD_WINDOW + (ahead - 1) * AHEAD_BLOCK)
-            .min(frontier.len());
-        if reach > told {
-            plan.source().prefetch(&list[told..reach]);
-            told = reach;
-        }
-        sum = sum.add(drive(plan, &frontier[start..end], tables, &body)?);
-    }
-    Ok(sum)
-}
-
 /// Calls `f` on each node of `frontier`, in parallel unless it is small.
 fn each<'g>(frontier: &[Node<'g>], f: impl Fn(Node<'g>) + Send + Sync) {
     if frontier.len() < SERIAL {
@@ -1129,12 +1093,8 @@ pub(crate) fn local_move<'g, S: Source>(
                         MemoryKind::Anonymous,
                         (frontier.len() as u64).saturating_mul(4 * size_of::<Move>() as u64),
                     )?;
-                    let Moves(mut moves) = drive_ahead(
-                        plan,
-                        &frontier,
-                        tables,
-                        ctx,
-                        |acc: &mut Moves, row, worker| {
+                    let Moves(mut moves) =
+                        drive(plan, &frontier, tables, |acc: &mut Moves, row, worker| {
                             let u = row.node;
                             let table = worker.scratch.begin(row.list.len())?;
                             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
@@ -1147,8 +1107,7 @@ pub(crate) fn local_move<'g, S: Source>(
                                 });
                             }
                             ControlFlow::Continue(())
-                        },
-                    )?;
+                        })?;
                     moves.sort_unstable_by_key(|m| (m.pair, m.node));
                     let (sum, m) = commit(g, st, &moves);
                     gain = gain.add(sum);
@@ -1160,7 +1119,7 @@ pub(crate) fn local_move<'g, S: Source>(
                     light(v) && active[v.index()].load(Relaxed)
                 })?;
                 processed = frontier.len();
-                let (sum, m) = drive_ahead(plan, &frontier, tables, ctx, visit)?;
+                let (sum, m) = drive(plan, &frontier, tables, visit)?;
                 gain = gain.add(sum);
                 done.moves += m;
             }
@@ -1286,7 +1245,7 @@ pub(crate) fn refine<'g, S: Source>(
                 if frontier.is_empty() {
                     continue;
                 }
-                let (): () = drive_ahead(plan, &frontier, tables, ctx, |(), row, worker| {
+                let (): () = drive(plan, &frontier, tables, |(), row, worker| {
                     let u = row.node;
                     let table = worker.scratch.begin(row.list.len())?;
                     if let Some((d, change)) = pick(g, &row, st, &r, table, ctx, theta) {
@@ -1316,7 +1275,7 @@ pub(crate) fn refine<'g, S: Source>(
         }
         Schedule::Order { ids } => {
             let (frontier, _held) = take(plan, tables, ids.whole(), alive)?;
-            let (): () = drive_ahead(plan, &frontier, tables, ctx, |(), row, worker| {
+            let (): () = drive(plan, &frontier, tables, |(), row, worker| {
                 let u = row.node;
                 let table = worker.scratch.begin(row.list.len())?;
                 let Some((d, change)) = pick(g, &row, st, &r, table, ctx, theta) else {

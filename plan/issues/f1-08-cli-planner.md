@@ -8,13 +8,15 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 **Context**
 - The CLI bypasses the planner: `compute` in `crates/everygraph-cli/src/run.rs` always runs `Compressed::mapped` with default settings, and the CLI keeps its own list of names (`run::NAMES`) and help text (r11 synthesis § 3.1 fact 5; REPORT § 3.3 "Plans first … says exactly why" fails).
 - D-14 (the default thread count) is fixed in {{#f1-10-defects}}.
-- D-16: the CLI refuses `run pagerank`/`kcore` on every directed file and `bfs --direction in|both`, saying the file lacks the in-adjacency (`cli/src/run.rs` l. 200–203, 362, 370–383), although ingest writes it by default (`ingest/src/build/transpose.rs` l. 21–22). #274 (directed files in the CLI) is merged here.
-- D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs` l. 245–251); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
+- D-16: the CLI refuses `run pagerank`/`kcore` on every directed file and `bfs --direction in|both`, saying the file lacks the in-adjacency (`cli/src/run.rs`), although ingest writes it by default (`ingest/src/build/transpose.rs`). #274 (directed files in the CLI) is merged here.
+- D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs`); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
 - `design/DECISIONS.md` rows of 2026-11-26 ("`everygraph run` before the planner", "`smallest_budget_bytes: null` before the planner") describe the state this issue ends; the coordinator's row of 2026-11-30 names this issue as the one that brings the CLI to the planner.
 - GDAL derives command-line parsing, help and `--json-usage` from arguments declared once (r11 § 3.2).
 - The CLI part of #247 that needs the planner is here. `map`, `open` and `doctor` stay in {{#m8-12-cli-rest}}; the query commands are exposed by {{#f2-07-expose-kernels}}; the out-of-core query path comes with {{#m7-02-shortest-paths}} in 0.2; `--events` is {{#v02-01-cli-events}}'s.
 
 **Design.** The CLI is a thin front end over the engine: parse (subcommands, options, help, completions and a JSON usage description derived from the registry listing of {{#f1-01-engine-registry}}), plan ({{#f1-07-planner-v2}}), show the plan or refusal (`docs/ux-contract.md` § 3), run, print the result ({{#f1-02-result-model}}). No per-operation code in the CLI. Threads default to physical cores. Weights follow `docs/api-sketch.md` § 2.4.
+
+The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows and `--out` read it, the summary and `meta` are its facts, and `meta.run` its run facts. Today the table prints the domain `nodes` only and `--out` refuses a `bool` column (the table writer has no `bool` type); the derived CLI prints every domain and type, and takes the run facts the planner fills (`f1-07-planner-v2`) after a planned run.
 
 **Acceptance criteria**
 - [ ] `rg 'Compressed::mapped|Operation::' crates/everygraph-cli/src` finds nothing; the CLI has no code per operation

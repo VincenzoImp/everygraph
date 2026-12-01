@@ -6,7 +6,7 @@ On a terminal under `TERM=dumb`: no colour.
 
 ```console
 $ everygraph run pagerank g.eg --top 3
-  pagerank                                              kept
+  pagerank     76 iterations                            kept
 node   pagerank   rank
 c         0.205      1
 e         0.204      2
@@ -36,15 +36,15 @@ export with --out bfs.parquet
 
 ```console
 $ everygraph info g.eg
-g.eg · 81.9 kB · created <date> from g.txt
+g.eg · 119 kB · created <date> from g.txt
 
   nodes     8
   edges     6 · undirected · duplicates kept as events · self-loops dropped
   ids       text
-  file      generation 1 · 17 sections
+  file      generation 1 · 23 sections
 
   computed so far
-    components  48 B · <time> · <date> · <age>
-    kcore       48 B · <time> · <date> · <age>
-    pagerank    80 B · <time> · <date> · <age>
+    components  5.3 kB · 3 components · <time> · <date> · <age>
+    kcore       5.2 kB · largest core number 2 · <time> · <date> · <age>
+    pagerank    5.4 kB · 76 iterations · <time> · <date> · <age>
 ```

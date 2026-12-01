@@ -1241,3 +1241,91 @@ fn a_batch_in_pieces_is_the_batch_given_whole() {
     );
     assert!(input(c.finish()), "a finish inside a batch");
 }
+
+/// Values, validity and bits read back from any row: unaligned first rows, ranges of more
+/// than one read buffer, and ranges across batches, of a nullable `bool` and `u32` column.
+#[test]
+fn values_read_back_from_any_row() {
+    const ROWS: usize = (1 << 20) + 17;
+    let mut rng = SplitMix64::new(11);
+    let valid: Vec<bool> = (0..ROWS)
+        .map(|_| !rng.next_u64().is_multiple_of(5))
+        .collect();
+    // A null row stores false (§ 3.3).
+    let flags: Vec<bool> = (0..ROWS)
+        .map(|i| valid[i] && rng.next_u64().is_multiple_of(3))
+        .collect();
+    let numbers: Vec<u32> = (0..ROWS)
+        .map(|i| {
+            if valid[i] {
+                u32::try_from(i).unwrap()
+            } else {
+                0
+            }
+        })
+        .collect();
+    let bitmap: Vec<u8> = valid
+        .chunks(8)
+        .map(|c| {
+            c.iter()
+                .enumerate()
+                .fold(0, |b, (i, &v)| b | (u8::from(v) << i))
+        })
+        .collect();
+    let mut w = Writer::create(Mem::default()).unwrap();
+    let per = 1 << 20;
+    for (name, ty) in [("flag", ColumnType::Bool), ("number", ColumnType::UInt32)] {
+        let spec = ColumnSpec {
+            nullable: true,
+            batch_rows: per as u64,
+            ..ColumnSpec::new(name, ty, ROWS as u64)
+        };
+        let mut column = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+        for start in (0..ROWS).step_by(per) {
+            let end = ROWS.min(start + per);
+            let values = match ty {
+                ColumnType::Bool => Values::Bool(&flags[start..end]),
+                _ => Values::U32(&numbers[start..end]),
+            };
+            let bits = Bits {
+                bytes: &bitmap,
+                offset: start as u64,
+                len: (end - start) as u64,
+            };
+            column.write_batch(&[values], &[bits]).unwrap();
+        }
+        column.finish().unwrap();
+    }
+    let file = commit(w);
+    let open = |name: &str| {
+        let names = SectionNames::new("nodes", name);
+        let layout = ColumnLayout::parse(&section(&file, &names.layout).unwrap()).unwrap();
+        (layout, file.section(&names.column).unwrap())
+    };
+    let (flag_layout, flag_section) = open("flag");
+    let (number_layout, number_section) = open("number");
+    let flag = Column::open(&flag_layout, &flag_section).unwrap();
+    let number = Column::open(&number_layout, &number_section).unwrap();
+    for (first, len) in [
+        (0, ROWS),
+        (1, 600_000),
+        (7, (1 << 19) + 9),
+        (9, (1 << 20) - 9),
+        (per - 3, 20),
+        (ROWS - 5, 5),
+        (3, 0),
+    ] {
+        let range = first..first + len;
+        let mut got = vec![false; len];
+        flag.read_bools(first as u64, &mut got).unwrap();
+        assert!(got == flags[range.clone()], "bools {first} {len}");
+        flag.read_valid(first as u64, &mut got).unwrap();
+        assert!(got == valid[range.clone()], "validity {first} {len}");
+        let mut values = vec![0_u32; len];
+        number.read(first as u64, &mut values).unwrap();
+        assert!(values == numbers[range], "values {first} {len}");
+    }
+    let mut past = [false; 2];
+    assert!(flag.read_bools((ROWS - 1) as u64, &mut past).is_err());
+    assert!(number.read(0, &mut [0_u64; 1]).is_err(), "another type");
+}

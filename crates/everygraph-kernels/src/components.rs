@@ -32,7 +32,7 @@ use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 
 use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix, one_segment, one_segment_mut};
 
-mod entry;
+pub(crate) mod entry;
 pub(crate) use entry::ENTRY;
 
 /// Nodes per task of the passes outside the drivers.
@@ -158,6 +158,10 @@ pub struct Numbered {
     /// The number of each node's component: 0 for the largest; of two of equal size,
     /// the one with the earlier node comes first (`docs/api-sketch.md` § 2.12).
     pub component: NodeArray<u32>,
+    /// The number of components.
+    pub components: u64,
+    /// The nodes of the largest.
+    pub largest: u64,
 }
 
 /// Numbers the components of `labels`, where `labels[v]` is the smallest node of the
@@ -258,5 +262,9 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
     let component = NodeArray::try_from_fn(memory, "component numbers", n, |v| {
         size[label(v)].load(Relaxed)
     })?;
-    Ok(Numbered { component })
+    Ok(Numbered {
+        component,
+        components: count as u64,
+        largest: largest as u64,
+    })
 }

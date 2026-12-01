@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe};
+use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, NodeArray};
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, Output, Session};
+use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
 use everygraph_format::container::Container;
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::Graph;
@@ -186,27 +186,27 @@ fn refusal_json(r: &planner::Refusal) -> Value {
 }
 
 /// SHA-256 of a result: each column's name, then its values as little-endian words.
-fn hash(output: &Output) -> String {
+fn hash(output: &Table) -> String {
+    fn words<T: Copy, const N: usize>(
+        h: &mut Sha256,
+        values: &NodeArray<T>,
+        le: impl Fn(T) -> [u8; N],
+    ) {
+        for s in values.segments() {
+            s.iter().for_each(|&v| h.update(le(v)));
+        }
+    }
     let mut h = Sha256::new();
-    for (name, column) in &output.columns {
-        h.update(name.as_bytes());
+    for (spec, column, _) in output.columns() {
+        h.update(spec.name.as_bytes());
         h.update([0]);
         match column {
-            Column::U32 { values, .. } => {
-                for s in values.segments() {
-                    s.iter().for_each(|v| h.update(v.to_le_bytes()));
-                }
-            }
-            Column::F64(values) => {
-                for s in values.segments() {
-                    s.iter().for_each(|v| h.update(v.to_bits().to_le_bytes()));
-                }
-            }
-            Column::F32(values) => {
-                for s in values.segments() {
-                    s.iter().for_each(|v| h.update(v.to_bits().to_le_bytes()));
-                }
-            }
+            Column::Node(v) | Column::U32(v) => words(&mut h, v, u32::to_le_bytes),
+            Column::U64(v) => words(&mut h, v, u64::to_le_bytes),
+            Column::I64(v) => words(&mut h, v, i64::to_le_bytes),
+            Column::F64(v) => words(&mut h, v, |x| x.to_bits().to_le_bytes()),
+            Column::F32(v) => words(&mut h, v, |x| x.to_bits().to_le_bytes()),
+            Column::Bool(v) => words(&mut h, v, |x| [u8::from(x)]),
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()

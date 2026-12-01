@@ -7,8 +7,9 @@ use everygraph_core::{Memory, SegVec};
 use super::{Graph, PageRank, pagerank, strength};
 use crate::edge_map::{Error, Source, one_segment};
 use crate::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Literal,
-    Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work, kind,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Range, Rep, Returns,
+    Schema, Shape, Sheet, Times, Use, Work, kind,
 };
 
 static PARAMS: [Param; 6] = [
@@ -69,11 +70,24 @@ pub(crate) static ENTRY: Entry = Entry::new(
 });
 
 fn result(args: &Args, _: Shape) -> Schema {
-    const FULL: [ColumnSpec; 1] = [ColumnSpec::f64("pagerank")];
-    const LOW: [ColumnSpec; 1] = [ColumnSpec::f32("pagerank")];
-    Schema {
-        columns: if low(args) { &LOW } else { &FULL },
-        stored: args.get(PERSONALIZE).is_none(),
+    const DOC: &str = "the PageRank of the node";
+    const FULL: [ColumnSpec; 1] = [ColumnSpec::new("pagerank", ColumnType::F64, DOC)];
+    const LOW: [ColumnSpec; 1] = [ColumnSpec::new("pagerank", ColumnType::F32, DOC)];
+    const FACTS: [FactSpec; 2] = [
+        FactSpec::new("iterations", FactType::Count, "the iterations run")
+            .phrase("{} iteration", "{} iterations"),
+        FactSpec::new(
+            "converged",
+            FactType::Bool,
+            "whether the change fell below tol",
+        ),
+    ];
+    let schema = Schema::nodes(if low(args) { &LOW } else { &FULL }).facts(&FACTS);
+    // A personalized result is one per seed set.
+    if args.get(PERSONALIZE).is_none() {
+        schema
+    } else {
+        schema.unstored()
     }
 }
 
@@ -166,11 +180,10 @@ impl Kernel for Ranks {
             let r = pagerank::<_, f64>(&g, strength, &params, memory)?;
             (Column::F64(r.values), r.iterations, r.change)
         };
-        Ok(Output {
-            iterations: Some(iterations),
-            converged: Some(change < params.tol),
-            ..Output::column("pagerank", column)
-        })
+        Ok(Output::column("pagerank", column).with_facts(vec![
+            ("iterations", Fact::Count(u64::from(iterations))),
+            ("converged", Fact::Bool(change < params.tol)),
+        ]))
     }
 }
 
