@@ -78,11 +78,12 @@ fn graph() -> (Vec<u64>, Vec<u32>) {
     (offsets, targets)
 }
 
-/// The cost of entry `e` of the pair `(a, b)`: an integer from 1 to 9, the same in both
-/// directions.
+/// The cost of entry `e` of the pair `(a, b)`: an integer from 0 to 8, the same in both
+/// directions. Zero costs lower a hub into the bucket being relaxed, where SSSP leaves
+/// a list the driver cuts into parts to the next round.
 fn cost(a: u32, b: u32) -> f64 {
     let mut s = u64::from(a.min(b)) << 32 | u64::from(a.max(b));
-    f64::from(1 + (splitmix(&mut s) % 9) as u32)
+    f64::from((splitmix(&mut s) % 9) as u32)
 }
 
 /// What the kernels give on `source` at `threads` threads: core numbers and distances.

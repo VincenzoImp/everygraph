@@ -40,6 +40,6 @@ labels: type:spec, area:map, P0, risk:medium, size:M
 - [ ] A summary map contains no graph digest, path or modification time (test reading every section).
 - [ ] The fuzz target of the payload and the section table covers the new parts ({{#m2-30-fuzz-ci}}).
 
-**Depends on** {{#f4-03-egmap-code-to-spec}}, {{#f4-02-selection-model}}, {{#m5-17-coordinate-precision}}, {{#m5-03-tile-builder}}, {{#f3-04-level-strength}}
+**Depends on** {{#f2-26-architecture-review}}, {{#f4-03-egmap-code-to-spec}}, {{#f4-02-selection-model}}, {{#m5-17-coordinate-precision}}, {{#m5-03-tile-builder}}, {{#f3-04-level-strength}}
 
 **Design reference.** `design/preview/style/viewer.html` and `data.html` (what the viewer shows from the file); `design/DECISIONS.md` ("Region colours: a hue family per top-level region", "What a shared map reveals").

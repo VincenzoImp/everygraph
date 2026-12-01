@@ -20,7 +20,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{MAX_ALLOCATION_BYTES, Memory, NodeArray, NodeId, par};
+use everygraph_core::{MAX_SEGMENT_BYTES, Memory, NodeArray, NodeId, par};
 use everygraph_format::adjacency::Adjacency;
 
 use super::{Error, ix};
@@ -280,7 +280,7 @@ impl<T> Array<'_, T> {
 /// owned copy is the decode tier of DESIGN D4, which the planner builds for a session of
 /// repeated traversals ([`decode`](Raw::decode)), or a materialized
 /// [`View`](super::View) ([`copy`](Raw::copy)). Its arrays come from the budget's pages,
-/// each part one allocation of at most `MAX_ALLOCATION_BYTES` (DESIGN D2).
+/// each part one segment (ADR 0002): one part on 64-bit targets.
 #[derive(Debug)]
 pub struct Raw<'a> {
     /// `n + 1` entry offsets, never decreasing, from 0 to the number of entries: checked
@@ -321,9 +321,9 @@ impl<'a> Raw<'a> {
 }
 
 impl Raw<'static> {
-    /// Entries of one part of an owned copy: one allocation of at most
-    /// `MAX_ALLOCATION_BYTES` (DESIGN D2).
-    pub const PART_ENTRIES: u64 = MAX_ALLOCATION_BYTES / 4;
+    /// Entries of one part of an owned copy: one segment of targets (ADR 0002), so a
+    /// copy has one part on 64-bit targets and parts of 1 GiB on wasm32.
+    pub const PART_ENTRIES: u64 = MAX_SEGMENT_BYTES / 4;
 
     /// Decodes the whole of `adjacency` into arrays reserved against `memory`, part by
     /// part, each in parallel, and checks that every target is a node.

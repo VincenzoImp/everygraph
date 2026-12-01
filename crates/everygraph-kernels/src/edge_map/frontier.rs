@@ -45,7 +45,8 @@ impl<'g> Frontier<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] if they are in more than one segment (#169).
+    /// [`Error::Invalid`] if they are in more than one segment (on wasm32, more than
+    /// 2^28 nodes).
     pub fn nodes(&self) -> Result<&[Node<'g>], Error> {
         self.now.as_slice()
     }

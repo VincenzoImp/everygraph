@@ -17,7 +17,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use everygraph_core::{Budget, Memory, MemorySource, Pages, SegVec};
+use everygraph_core::{Budget, Memory, MemorySource, NodeArray, Pages};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Node, Plan, Raw, Settings, Source, View, all};
@@ -49,9 +49,9 @@ fn graph(n: u32) -> (Vec<u64>, Vec<u32>) {
 }
 
 /// A bitset of `len` bits where bit `i` is `keep(i)`.
-fn bits(len: u64, keep: impl Fn(u64) -> bool) -> SegVec<u64> {
+fn bits(len: u64, keep: impl Fn(u64) -> bool) -> NodeArray<u64> {
     let words = usize::try_from(len.div_ceil(64)).unwrap();
-    let mut set = SegVec::try_with_len(&Memory::unlimited(), "test", words, 0).unwrap();
+    let mut set = NodeArray::try_from_fn(&Memory::unlimited(), "test", words, |_| 0).unwrap();
     let w = set.as_mut_slice().unwrap();
     for i in (0..len).filter(|&i| keep(i)) {
         w[usize::try_from(i / 64).unwrap()] |= 1 << (i % 64);

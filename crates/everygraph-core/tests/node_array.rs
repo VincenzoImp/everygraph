@@ -147,11 +147,28 @@ fn segments_on_32_bit_targets_hold_at_most_one_gib() {
     let _ = NodeArray::try_from_fn_segmented(&memory, "test", 0, 29, |_| 0_u32);
 }
 
-/// On 64-bit targets one segment holds any array.
+/// On 64-bit targets one segment holds any array: up to `isize::MAX` bytes.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn segments_on_64_bit_targets_hold_any_array() {
     let memory = Memory::unlimited();
-    let array = NodeArray::try_from_fn_segmented(&memory, "test", 3, 63, |_| 0_u8).unwrap();
+    let array = NodeArray::try_from_fn_segmented(&memory, "test", 3, 62, |_| 0_u8).unwrap();
     assert_eq!(array.as_slice(), Some(&[0, 0, 0][..]));
+    assert_eq!(everygraph_core::MAX_SEGMENT_BYTES, (1 << 63) - 1);
+}
+
+/// Made by chunks, an array holds each chunk's items in order, whatever the length; an
+/// iterator that ends early panics and leaves nothing reserved.
+#[test]
+fn chunks_give_their_items_in_order() {
+    let (budget, memory) = budget(1 << 30);
+    for len in [0, 1, 7, 100, (1 << 14) + 3, 5 << 14] {
+        let array = NodeArray::try_from_chunks(&memory, "test", len, |r| r.map(value)).unwrap();
+        check(&array, len, None, &budget);
+    }
+    let short = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        NodeArray::try_from_chunks(&memory, "test", 1 << 15, |r| r.skip(1).map(value))
+    }));
+    assert!(short.is_err());
+    assert_eq!(budget.used(), 0);
 }

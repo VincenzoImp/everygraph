@@ -86,8 +86,8 @@ shapes = ["host", "laptop", "slow-drive"]
 
 [[subset]]
 name = "scale"
-purpose = "Above 2^27 nodes: R-MAT at 2^28 nodes with Graph500 skew, WCC and PageRank under a budget"
-graphs = ["rmat-28"]
+purpose = "Above 2^27 nodes: a path (local access) and a uniform graph (random access) of 2^29 ids, and R-MAT of 2^29 ids with Graph500 skew, WCC and PageRank under a budget"
+graphs = ["path-29", "uniform-29", "rmat-29"]
 ops = ["wcc", "pagerank"]
 threads = ["default"]
 budgets = 4
@@ -96,7 +96,6 @@ forced = false
 rounds = 1
 repetitions = 1
 shapes = ["host"]
-unavailable = "every operation is refused above 2^27 nodes until #420 lifts the segment limit, and a graph of 2^28 nodes needs a generator streamed into the ingest (x-an-01-generators); rmat-28 is not registered yet"
 
 # Machine shapes. `host` is the machine as it is. The others restrict it: `threads` caps
 # every cell's threads, `cpu_quota` is systemd's CPUQuota (Linux), `read_rate` makes a
@@ -129,4 +128,10 @@ ingest = ["--directed"]
 ingest = ["--duplicates", "collapse"]
 
 [graphs.synth-rmat-12]
+ingest = ["--duplicates", "collapse"]
+
+[graphs.uniform-29]
+ingest = ["--duplicates", "collapse"]
+
+[graphs.rmat-29]
 ingest = ["--duplicates", "collapse"]

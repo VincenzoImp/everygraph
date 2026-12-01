@@ -20,7 +20,7 @@
 //! [`Rep::Events`] and [`Rep::Property`], read beside the lists.
 
 use everygraph_core::{
-    MAX_ALLOCATION_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation, SegVec,
+    MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation,
 };
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyIndex, EncodeError, encode, index_bytes_bound, merge, record_bound,
@@ -192,10 +192,11 @@ fn union_buffers(g: &Graph, threads: usize, inn: InLists) -> u64 {
 }
 
 /// Whether the in-lists of `g` can be built: their offsets and targets each in one
-/// segment.
+/// segment, which only wasm32 limits (ADR 0002).
 #[must_use]
 pub fn transposable(g: &Graph) -> bool {
-    8 * (u64::from(g.nodes) + 1) <= MAX_ALLOCATION_BYTES && 4 * g.entries <= MAX_ALLOCATION_BYTES
+    8 * (u64::from(g.nodes) + 1) <= MAX_SEGMENT_BYTES
+        && g.entries.saturating_mul(4) <= MAX_SEGMENT_BYTES
 }
 
 /// An adjacency encoded in memory: its index, parsed, its data part, and the reservation
@@ -264,7 +265,7 @@ pub fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error>
     let entries = usize::try_from(index.entries())
         .map_err(|_| Error::Invalid("more entries than the address space"))?;
     let mut offsets = NodeArray::try_from_fn(memory, "in-lists offsets", nodes + 1, |_| 0_u64)?;
-    let mut targets = SegVec::try_with_len(memory, "in-lists targets", entries, 0_u32)?;
+    let mut targets = NodeArray::try_from_fn(memory, "in-lists targets", entries, |_| 0_u32)?;
     let longest = (0..index.blocks())
         .map(|b| {
             let r = index.block_nodes(b);
@@ -274,7 +275,7 @@ pub fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error>
         .max()
         .unwrap_or(0);
     let longest = usize::try_from(longest).map_err(|_| Error::Invalid("a block above memory"))?;
-    let mut scratch = SegVec::try_with_len(memory, "in-lists scratch", longest, 0_u32)?;
+    let mut scratch = NodeArray::try_from_fn(memory, "in-lists scratch", longest, |_| 0_u32)?;
     let at = |v: u32| index.entry_offset(NodeId::new(v)).get();
     // Each out-list is read twice: once to count the in-degrees, once to place every
     // entry. Nodes come in increasing order, so each in-list is sorted as it is filled.

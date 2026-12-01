@@ -171,7 +171,7 @@ pub struct Numbered {
 ///
 /// [`Error::Invalid`] if a label is not the smallest node of a component that holds
 /// itself; [`Error::Memory`] if the result does not fit in the budget;
-/// [`Error::Invalid`] for labels in more than one segment (#169).
+/// [`Error::Invalid`] for labels in more than one segment (on wasm32, above 1 GiB).
 ///
 /// # Panics
 ///

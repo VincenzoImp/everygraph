@@ -16,7 +16,7 @@
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::{Memory, MemorySource};
+use everygraph_core::{Memory, MemorySource, Rounding};
 use everygraph_engine::call;
 use everygraph_engine::hints::{Hint, Hints};
 use everygraph_engine::planner::{self, Graph, Machine, Origin, Request};
@@ -190,6 +190,7 @@ fn document((offsets, targets): &(Vec<u64>, Vec<u32>), hints: Hints) -> Value {
         hardware_threads: NonZeroUsize::new(4).unwrap(),
         memory: None,
         storage: None,
+        pages: Rounding::NONE,
     };
     let request = Request {
         memory: Some((1 << 30, Origin::Argument)),

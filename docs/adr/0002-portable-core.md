@@ -29,7 +29,19 @@ target, never on the graph:
   2 GiB and has 4 GiB in total.
 
 Kernels index per-node state directly on 64-bit targets. They never index through a
-segment table in a hot loop there.
+segment table in a hot loop there. `everygraph_core::MAX_SEGMENT_BYTES` states the rule;
+`NodeArray` and the growing `SegVec` apply it, and so do the raw copy's parts and the
+buffers a build reads back from a file sink that is not mapped.
+
+**Windows** gets the 64-bit rule. Windows commits memory when it is allocated, not when
+a page is first touched, so an allocation beyond the commit charge fails at once. Two
+things keep that failure out of a run: an array is reserved whole in the ledger before
+it is allocated, so the ledger counts every committed byte first; and the memory probe
+reads, on Windows, the commit charge left and the limits of the process's job object,
+so the budget stays below what Windows can commit. An array beyond it is refused by
+the ledger (`crates/everygraph-io/tests/commit_limit.rs`, on the Windows runner). A
+job-wide limit is shared with the job's other processes, whose commit the probe does
+not read: what it leaves is read high when they hold memory.
 
 ## Evidence
 
@@ -75,7 +87,8 @@ round, ABBA order):
   entries fails on `main` after a plan that fits, and runs with the patch.
 
 Case measured: two lab kernels, two synthetic graphs, this host. Not measured: an R-MAT
-graph, sizes between 2^27 and 2^28 nodes, Windows (which commits memory eagerly), wasm32.
+graph, sizes between 2^27 and 2^28 nodes, wasm32. Windows: pass/fail only, a job object's
+limit refused by the ledger (above).
 
 ## Consequences
 
@@ -83,14 +96,15 @@ graph, sizes between 2^27 and 2^28 nodes, Windows (which commits memory eagerly)
   and the arrays and memory accountant (#31) implement the contract.
 - Every builder that could make one large allocation is written in two passes.
 - The 2^27-node limit (audit C1) and the limits of the same origin (C2 weights, C21 and
-  C22 sibling and raw copies, the raw tier's cap) go away with the rule. The per-node
-  array type of ADR 0034 applies it; its issue is `f1-03-node-array`.
+  C22 sibling and raw copies, the raw tier's cap) are gone on 64-bit targets. The
+  per-node array type of ADR 0034 applies the rule.
 - A growing array that doubles its one segment holds the old and the new range at once.
   Per-node state is sized once, so it does not grow; a growing array reserves both
   ranges in the ledger.
 - The planner keeps the wasm32 limit in its feasibility rules: on wasm32 an array still
-  needs segments, and a kernel whose state would need a segment table in a hot loop is
-  refused there with the reason.
+  needs segments, and an operation whose per-node state or pair weights would need more
+  than one segment is refused there with the reason, as are the raw copy and the
+  in-lists built in memory beyond one segment.
 
 ## What would change our mind
 

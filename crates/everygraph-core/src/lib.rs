@@ -21,11 +21,12 @@
 //! - Memory accounting: [`Budget`] (the accountant), [`Memory`] (the handle kernels
 //!   receive), [`Reservation`], and the containers that own both a buffer and its
 //!   reservation: [`NodeArray`], the fixed-length array of per-node or per-entry
-//!   state, which applies the segment rule (ADR 0002); [`SegVec`], a vector that
-//!   grows, in segments of at most [`MAX_ALLOCATION_BYTES`]; and [`ScratchPool`],
+//!   state; [`SegVec`], a vector that grows; and [`ScratchPool`],
 //!   per-thread scratch. Every large allocation goes through them, and a request that
 //!   does not fit the budget is refused before anything is allocated (DESIGN D2,
-//!   D11). Their buffers come from the accountant's [`Pages`], which a native build
+//!   D11). [`NodeArray`] and [`SegVec`] apply the segment rule of ADR 0002
+//!   ([`MAX_SEGMENT_BYTES`]): one segment on 64-bit targets, 1 GiB segments on wasm32.
+//!   Their buffers come from the accountant's [`Pages`], which a native build
 //!   points at an allocator that maps large blocks on their own pages. [`MemoryProbe`] is the
 //!   interface through which the layers above read what the machine has, and
 //!   [`Storage`] what holds a file.
@@ -95,10 +96,10 @@ pub use exact_sum::ExactSum;
 pub use ids::{EdgeOffset, NodeId, NodeIdOverflow, OffsetOverflow};
 pub use memory::{
     Budget, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryError, MemoryKind,
-    MemoryProbe, MemoryReport, PROCESS_RESERVE, Pages, PurposeUsage, Reservation, SystemMemory,
-    ledger_within, reserve,
+    MemoryProbe, MemoryReport, PROCESS_RESERVE, Pages, PurposeUsage, Reservation, Rounding,
+    SystemMemory, ledger_within, reserve,
 };
-pub use node_array::{NodeArray, Placement};
+pub use node_array::{MAX_SEGMENT_BYTES, NodeArray, Placement};
 pub use scratch::ScratchPool;
 pub use seg_vec::{MAX_ALLOCATION_BYTES, SegColumns, SegRows, SegVec};
 pub use segment::{AlignedBuf, DEFAULT_SEGMENT_SIZE, SEGMENT_ALIGN, SegmentReader, Segments};
