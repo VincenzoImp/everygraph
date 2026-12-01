@@ -22,6 +22,9 @@ use everygraph_core::{Memory, NodeArray};
 
 use crate::edge_map::{Error, Plan, Source, all, one_segment_mut};
 
+mod entry;
+pub(crate) use entry::ENTRY;
+
 /// How a node's own entry (a kept loop) counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loop {

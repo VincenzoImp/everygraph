@@ -616,7 +616,6 @@ fn a_refusal_for_memory_claims_no_exact_smallest_budget() {
 
 #[test]
 fn a_stored_result_without_one_value_per_node_is_not_served() {
-    use everygraph_engine::run::Operation;
     use everygraph_format::container::{Container, Provenance, Writer};
     let dir = graph("commands", "length");
     let path = dir.join("g.eg");
@@ -624,9 +623,8 @@ fn a_stored_result_without_one_value_per_node_is_not_served() {
     // result of another graph committed to this file would look like.
     let sink = everygraph_io::FileSink::open(&path).unwrap();
     let mut writer = Writer::update(sink).unwrap();
-    let key = Operation::Degrees
-        .key(writer.graph_identity().unwrap())
-        .unwrap();
+    let degrees = everygraph_engine::call("degrees", []).unwrap();
+    let key = everygraph_engine::run::key(&degrees, writer.graph_identity().unwrap()).unwrap();
     writer
         .add_result(&key, &Provenance::default(), &[7_u32, 7, 7])
         .unwrap();

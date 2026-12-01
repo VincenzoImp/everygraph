@@ -21,7 +21,10 @@
 //! - [`proof`]: the lab's Afforest on the framework, the first-neighbour baseline of
 //!   [`components`].
 //!
-//! The operations by name and the planner that runs them are in `everygraph-engine`,
+//! - [`operation`]: the declaration of an operation (ADR 0032), and [`operations`], the
+//!   entries of this crate's: `pagerank`, `components`, `kcore`, `degrees`, `bfs`.
+//!
+//! The engine that dispatches and plans the operations by name is `everygraph-engine`,
 //! above this crate.
 //!
 //! A kernel body is a closure over one node and its list:
@@ -68,9 +71,22 @@ pub mod components;
 pub mod degrees;
 pub mod edge_map;
 pub mod kcore;
+pub mod operation;
 pub mod pagerank;
 pub mod proof;
 pub mod scc;
 pub mod sssp;
 pub mod traversal;
 mod weights;
+
+/// The operations of this crate, each declared beside its kernel.
+#[must_use]
+pub fn operations() -> Vec<&'static operation::Entry> {
+    vec![
+        &pagerank::ENTRY,
+        &components::ENTRY,
+        &kcore::ENTRY,
+        &degrees::ENTRY,
+        &traversal::ENTRY,
+    ]
+}

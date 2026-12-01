@@ -610,7 +610,7 @@ fn a_view_holds_what_it_reserves() {
 /// Every whole-graph kernel runs on an empty view and on a view of one node.
 #[test]
 fn kernels_run_on_empty_and_tiny_views() {
-    use everygraph_engine::run::{self, Lanes, Operation};
+    use everygraph_engine::run::{self, Lanes};
     let g = square();
     let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();
@@ -620,8 +620,8 @@ fn kernels_run_on_empty_and_tiny_views() {
             .build(&csr, &memory, Settings::default())
             .unwrap();
         Plan::with(f.view(), &memory, Settings::default(), |plan| {
-            let components = Operation::Components { strong: false };
-            for op in [components, Operation::KCore, Operation::Degrees] {
+            for name in ["components", "kcore", "degrees"] {
+                let op = everygraph_engine::call(name, []).unwrap();
                 let out = run::run(&op, &Lanes::out(&plan, false), &memory).unwrap();
                 assert_eq!(out.columns.len(), 1);
             }

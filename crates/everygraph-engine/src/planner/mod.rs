@@ -4,14 +4,16 @@
 //! any work, and shown as the plan of `docs/ux-contract.md` § 3.
 //!
 //! [`plan`] reads only what the graph file's index and the machine say (P-2), and the
-//! memory model of each kernel (`cost.rs`). It predicts no time (P-19): every choice is
-//! made from counts. It decides:
+//! counted work of the call's registry entry and of the builders of the representations
+//! it needs (`cost.rs`, `crate::represent`). It has no code per operation. It predicts
+//! no time (P-19): every choice is made from counts. It decides:
 //!
 //! - **Whether the operation fits** (P-5): the kernel's per-node state, the result
 //!   columns and the readers' buffers must fit the budget. If they do not, the plan is
 //!   a refusal with the exact smallest budget that fits (P-13, P-14, M-5), and with the
-//!   ways forward that exist (P-15): a larger budget, and for `PageRank` the f32 state.
-//!   A lower-precision variant is offered, never chosen (DESIGN D14).
+//!   ways forward that exist (P-15): a larger budget, and a parameter's lighter value
+//!   that the entry declares (`PageRank`'s f32 state). A lighter value is offered,
+//!   never chosen (DESIGN D14).
 //! - **The regime** (DESIGN D11, ux-contract § 3.2): `in_memory` when the compressed
 //!   edges fit beside the state, through the graph file's memory map; `streamed` when
 //!   only the state does: the edges are read in passes by positional reads
@@ -22,6 +24,12 @@
 //!   any thread count: the edges are read from the map, whose pages the budget never
 //!   counts (`docs/api-sketch.md` § 2.4). A stream reads the out-lists only: an
 //!   operation that reads a directed graph's in-lists too is held or mapped.
+//! - **The representations a call needs** (`crate::represent`): the in-lists of a
+//!   directed graph whose file does not hold them, transposed in memory (`transposing`),
+//!   and the undirected projection, merged from both lists (`merging`), each as a phase
+//!   of its own and counted in the plan's peak; or what the session kept of an earlier
+//!   call. A representation the session keeps counts in every later plan; a plan it does
+//!   not fit beside drops it first.
 //! - **The decode tier** (ADR 0004, condition 5): a raw copy of the adjacency, decoded
 //!   into the budget, is built only when the caller forces it ([`Force::tier`]). A BFS
 //!   of the whole graph reads a copy the session already holds, when the copy and the
@@ -29,9 +37,6 @@
 //!   graph with in-lists searches on the compressed lists, bottom-up steps included, and
 //!   an operation that reads the in-lists cannot be forced onto it. A copy the session
 //!   holds counts in every later plan; a plan it does not fit beside drops it first.
-//! - **The undirected projection** of a directed graph, for core numbers and a search
-//!   in both directions: merged in memory from the out- and in-lists before the kernel
-//!   runs, as a phase of its own (`merging`), and counted in the plan's peak.
 //! - **Threads** (DESIGN D13): the physical cores for the memory-bound kernels of this
 //!   crate, fewer for a small graph, at most what was asked, and fewer again when the
 //!   readers of more threads would not fit.
@@ -44,9 +49,9 @@
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
 //!
-//! Strong components hold a set of the pairs their searches find, which grows with the
-//! graph's structure: their plan counts the per-node state only, says it is not a bound
-//! ([`Plan::bounded`]), and its refusal names no smallest budget.
+//! A call whose entry has a spillable holder (strong components' pairs, Leiden's levels)
+//! needs more than its plan counts when the graph's structure asks for it: its plan says
+//! it is not a bound ([`Plan::bounded`]), and its refusal names no smallest budget.
 //!
 //! Every choice can be forced ([`Force`]). None changes a result: every source gives
 //! the same bits, for any thread count (DESIGN D14, the edge-map framework's rules),
@@ -64,11 +69,15 @@ use std::num::NonZeroUsize;
 use everygraph_core::{AccessHint, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_kernels::edge_map::{Compressed, Settings};
+pub use everygraph_kernels::operation::Regime;
+use everygraph_kernels::operation::{Call, InLists as Use, Needs, Shape};
 
+use cost::Supplies;
 pub use cost::advice;
 pub use document::typed;
 
-use crate::run::{self, Operation, Weight};
+use crate::represent::{self, Rep};
+use crate::run;
 
 /// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,17 +90,6 @@ pub enum Origin {
     Environment,
     /// The built-in default.
     Default,
-}
-
-/// How an operation runs (`regime.name`, ux-contract § 3.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Regime {
-    /// The state and the compressed edges fit the budget.
-    InMemory,
-    /// The state fits; the edges are read from the map as needed.
-    Mapped,
-    /// The state fits; the edges are read in passes, in windows in the budget.
-    Streamed,
 }
 
 /// Where the kernels read lists from (DESIGN D4).
@@ -135,6 +133,8 @@ pub struct Graph {
     pub max_degree: u32,
     /// Whether the graph is directed.
     pub directed: bool,
+    /// Whether some pair repeats: the entries have events.
+    pub repeats: bool,
     /// Whether the file serves this operation's result: `run::kept`, the lookup that
     /// `run::execute` serves it by.
     pub kept: bool,
@@ -176,6 +176,7 @@ impl Graph {
             data_bytes: index.data_bytes(),
             max_degree: index.degrees(0..n).max().unwrap_or(0),
             directed: false,
+            repeats: index.has_events(),
             kept: false,
             held: u64::try_from(index.heap_bytes()).unwrap_or(u64::MAX),
             opened: 0,
@@ -220,24 +221,27 @@ pub struct Force {
 }
 
 /// What was asked, besides the operation.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Request {
     /// The memory budget and where it came from; `None`: half of what is free (P-11).
     pub memory: Option<(u64, Origin)>,
     /// The most threads and where that came from; `None`: the physical cores.
     pub threads: Option<(NonZeroUsize, Origin)>,
-    /// The raw copy the session holds, if any.
-    pub held: Option<Held>,
+    /// The representations the session holds.
+    pub held: Vec<Held>,
     /// Choices forced by the caller.
     pub force: Force,
 }
 
-/// A raw copy that a session holds, and so counts in every plan (`run::Session`).
+/// A representation that a session holds, and so counts in every plan
+/// (`run::Session`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Held {
+    /// Which.
+    pub rep: Rep,
     /// Bytes it holds of the budget.
     pub bytes: u64,
-    /// Whether it is a copy of this graph; another graph's copy is dropped first.
+    /// Whether it is of this graph; another graph's is dropped first.
     pub usable: bool,
 }
 
@@ -339,10 +343,23 @@ pub struct Phase {
     pub advice: AccessHint,
 }
 
+/// Where a plan takes a representation from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Supply {
+    /// The graph file holds it.
+    File,
+    /// The session kept it from an earlier call.
+    Held,
+    /// The run builds it first, and the session keeps it.
+    Build,
+}
+
 /// A plan (ux-contract § 3.2): what an operation will do and cost, or why it cannot.
 #[derive(Clone, Debug)]
-pub struct Plan<'a> {
-    op: Operation<'a>,
+pub struct Plan {
+    call: Call,
+    needs: Needs,
+    stored: bool,
     graph: Graph,
     machine: Machine,
     budget: u64,
@@ -352,7 +369,8 @@ pub struct Plan<'a> {
     regime: Regime,
     tier: Tier,
     build_raw: bool,
-    drop_raw: bool,
+    supplies: Supplies,
+    drops: Vec<Rep>,
     settings: Settings,
     /// The read window of the streamed regime; 0 in the others.
     window: usize,
@@ -377,7 +395,19 @@ const NO_STREAM_IN: &str = "the streamed regime reads the out-lists only, and on
 const NO_RAW_IN: &str = "a raw copy holds the out-lists only, and on a directed graph \
      this operation reads the in-lists too";
 
-/// Decides how `op` runs on `graph` (module documentation). When the plan does not fit
+/// Why a forced regime is not one the operation runs in.
+const NO_REGIME: &str = "the operation does not run in this regime";
+
+/// Why in-lists cannot be built for a graph this large.
+const NO_TRANSPOSE: &str = "on a directed graph it needs the in-adjacency, which this file \
+     does not hold, and building it needs its offsets and entries each in one segment";
+
+/// Why in-lists built from the out-lists cannot count edges.
+const NO_BUILT_WEIGHTS: &str = "on a directed graph it counts the edges of each pair along \
+     the in-adjacency, which this file does not hold; in-lists built from the out-lists \
+     have no events";
+
+/// Decides how `call` runs on `graph` (module documentation). When the plan does not fit
 /// on the threads it would choose, it takes fewer: each holds a reader, and the thread
 /// count never changes a result (DESIGN D14). A refusal names the smallest budget over
 /// every thread count, which is the one of a single thread.
@@ -386,17 +416,17 @@ const NO_RAW_IN: &str = "a raw copy holds the out-lists only, and on a directed 
 ///
 /// A usage error (P-16) when the budget asked for is more than the machine's memory in
 /// all: it is never lowered.
-pub fn plan<'a>(
-    op: &Operation<'a>,
+pub fn plan(
+    call: &Call,
     graph: &Graph,
     machine: &Machine,
     request: &Request,
-) -> Result<Plan<'a>, Box<Refusal>> {
+) -> Result<Plan, Box<Refusal>> {
     let memory = machine.memory;
     let (budget, budget_from) = match request.memory {
         Some((bytes, from)) => {
             if let Some(m) = memory.filter(|m| bytes > m.total()) {
-                return Err(Box::new(document::too_much(op, bytes, &m)));
+                return Err(Box::new(document::too_much(call, bytes, &m)));
             }
             (bytes, from)
         }
@@ -406,7 +436,7 @@ pub fn plan<'a>(
     let at = |threads| Plan {
         budget_from,
         threads_from,
-        ..choose(op, graph, machine, request, budget, threads)
+        ..choose(call, graph, machine, request, budget, threads)
     };
     let first = request
         .force
@@ -431,39 +461,82 @@ pub fn plan<'a>(
             plan = fewer.unwrap_or(plan);
         }
     }
-    if let Some(reason) = run::unsupported(op, graph.directed, graph.has_in(), graph.nodes) {
-        plan.refusal = Some(document::unsupported(op, reason));
+    let builds_in = plan.supplies.inn == Some(Supply::Build);
+    let refusal = if let Some(reason) = run::unsupported(call, graph.directed, graph.nodes) {
+        Some(reason)
     } else if plan.tier == Tier::Raw && !cost::raw_fits(graph) {
-        plan.refusal = Some(document::unsupported(op, NO_RAW_COPY));
-    } else if plan.tier == Tier::Raw && graph.has_in() && run::reads_in(op) {
-        plan.refusal = Some(document::unsupported(op, NO_RAW_IN));
+        Some(NO_RAW_COPY)
+    } else if plan.tier == Tier::Raw && plan.reads_in() {
+        Some(NO_RAW_IN)
     } else if plan.tier == Tier::Raw && plan.regime == Regime::Streamed {
-        plan.refusal = Some(document::unsupported(op, RAW_STREAMED));
-    } else if plan.regime == Regime::Streamed && !streams(op, graph) {
-        plan.refusal = Some(document::unsupported(op, NO_STREAM_IN));
+        Some(RAW_STREAMED)
+    } else if plan.regime == Regime::Streamed && !plan.streams() {
+        Some(NO_STREAM_IN)
+    } else if !call.entry().sheet.regimes.contains(&plan.regime) {
+        Some(NO_REGIME)
+    } else if builds_in && !represent::transposable(graph) {
+        Some(NO_TRANSPOSE)
+    } else if builds_in && plan.needs.weights && graph.repeats {
+        Some(NO_BUILT_WEIGHTS)
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        plan.refusal = Some(document::unsupported(call, reason));
     } else if plan.peak > budget {
         plan.refusal = Some(document::refusal(&plan, first));
     }
     Ok(plan)
 }
 
-/// The plan of `op` on `threads` threads within `budget`, before the refusal.
-fn choose<'a>(
-    op: &Operation<'a>,
+/// Where a run of a call that `needs` what it says on `graph` takes the in-lists and the
+/// projection from, when the session keeps what `held` says.
+fn supplies(needs: &Needs, graph: &Graph, held: &dyn Fn(Rep) -> bool) -> Supplies {
+    if !graph.directed {
+        return Supplies {
+            inn: None,
+            projection: None,
+        };
+    }
+    let kept_or_built = |rep| {
+        if held(rep) {
+            Supply::Held
+        } else {
+            Supply::Build
+        }
+    };
+    let projection = needs.projection.then(|| kept_or_built(Rep::Projection));
+    let inn = if projection == Some(Supply::Held) {
+        None
+    } else if graph.inn.is_some() && (needs.projection || needs.in_lists != Use::Never) {
+        Some(Supply::File)
+    } else if needs.requires_in() {
+        Some(kept_or_built(Rep::InLists))
+    } else {
+        None
+    };
+    Supplies { inn, projection }
+}
+
+/// The plan of `call` on `threads` threads within `budget`, before the refusal.
+fn choose(
+    call: &Call,
     graph: &Graph,
     machine: &Machine,
     request: &Request,
     budget: u64,
     threads: NonZeroUsize,
-) -> Plan<'a> {
-    let usable = request.held.filter(|h| h.usable);
-    let compressed = cost::Cost::of(op, graph, threads, Tier::Compressed);
-    let raw = cost::Cost::of(op, graph, threads, Tier::Raw);
+) -> Plan {
+    let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
+    let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
+    let supplies = supplies(&needs, graph, &usable);
+    let of = |tier| cost::Cost::of(call, &needs, graph, threads, tier, supplies);
+    let (compressed, raw) = (of(Tier::Compressed), of(Tier::Raw));
     let tier = match request.force.tier {
         Some(t) => t,
         None => {
-            if usable.is_some()
-                && traverses(op)
+            if usable(Rep::Raw)
+                && needs.raw
                 && !graph.has_in()
                 && cost::raw_fits(graph)
                 && cost::fits_with_margin(graph.held + raw.peak(), budget)
@@ -475,51 +548,73 @@ fn choose<'a>(
         }
     };
     let cost = if tier == Tier::Raw { raw } else { compressed };
-    let build_raw = tier == Tier::Raw && usable.is_none() && !graph.kept;
-    // A kept result is read into the budget instead of computed; the open file holds its
-    // indexes beside either. A copy the session holds counts beside the run, unless it
-    // is the run's own tier; when it does not fit beside it, or is of another graph, the
-    // run drops it first.
-    let peak_of = |cost: &cost::Cost| {
-        let own = graph.held + if graph.kept { cost.output } else { cost.peak() };
-        let (peak, drop_raw) = match request.held {
-            None => (own, false),
-            Some(_) if tier == Tier::Raw && !build_raw && !graph.kept => (own, false),
-            Some(h) if h.usable && own.saturating_add(h.bytes) <= budget => (own + h.bytes, false),
-            Some(_) => (own, true),
-        };
-        (peak.max(graph.opened), drop_raw)
+    let build_raw = tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
+    // What the run reads of what the session keeps; the rest counts beside the run when
+    // it fits, and is dropped first when it does not or is of another graph.
+    let uses = |rep| {
+        !graph.kept
+            && match rep {
+                Rep::Raw => tier == Tier::Raw && !build_raw,
+                Rep::InLists => supplies.inn == Some(Supply::Held),
+                Rep::Projection => supplies.projection == Some(Supply::Held),
+                Rep::ProjectionDegrees => false,
+            }
     };
-    let (peak, drop_raw) = peak_of(&cost);
+    // A kept result is read into the budget instead of computed; the open file holds its
+    // indexes beside either.
+    let peak_of = |cost: &cost::Cost| {
+        let mut peak = graph.held + if graph.kept { cost.output } else { cost.peak() };
+        let mut drops = Vec::new();
+        for h in &request.held {
+            if h.usable && uses(h.rep) {
+                continue;
+            }
+            if h.usable && peak.saturating_add(h.bytes) <= budget {
+                peak += h.bytes;
+            } else {
+                drops.push(h.rep);
+            }
+        }
+        (peak.max(graph.opened), drops)
+    };
+    let (peak, drops) = peak_of(&cost);
 
     // The raw copy is in memory, and the kernel does not read the map.
     let room = budget.saturating_sub(peak);
+    let streams = supplies.inn.is_none()
+        && supplies.projection.is_none()
+        && call.entry().sheet.regimes.contains(&Regime::Streamed);
     // The edges that do not fit are streamed, when the stream's readers fit; else read
     // from the map, whose pages the budget does not count. The raw copy is in memory.
-    let stream = (tier == Tier::Compressed && streams(op, graph)).then(|| {
-        let (cost, window) = cost::streamed(cost, graph, budget);
-        (cost, window, peak_of(&cost))
+    let stream = (tier == Tier::Compressed && streams).then(|| {
+        let (cost, window) = cost::streamed(cost.clone(), graph, budget);
+        let peak = peak_of(&cost);
+        (cost, window, peak)
     });
     let regime = request.force.regime.unwrap_or_else(|| {
         if tier == Tier::Raw || cost.data <= room {
             Regime::InMemory
-        } else if stream.is_some_and(|(_, _, (peak, _))| peak <= budget) {
+        } else if stream
+            .as_ref()
+            .is_some_and(|(_, _, (peak, _))| *peak <= budget)
+        {
             Regime::Streamed
         } else {
             Regime::Mapped
         }
     });
-    let (cost, window, peak, drop_raw) = match stream {
-        Some((cost, window, (peak, drop_raw))) if regime == Regime::Streamed => {
-            (cost, window, peak, drop_raw)
+    let (cost, window, peak, drops) = match stream {
+        Some((cost, window, (peak, drops))) if regime == Regime::Streamed => {
+            (cost, window, peak, drops)
         }
-        _ => (cost, 0, peak, drop_raw),
+        _ => (cost, 0, peak, drops),
     };
     let settings = if window > 0 {
         Compressed::settings_for(graph.entries, graph.data_bytes, window)
     } else {
         Settings {
-            prefetch: regime != Regime::InMemory && cost.access != cost::Access::Scan,
+            prefetch: regime != Regime::InMemory
+                && cost.access != everygraph_kernels::operation::Access::Scan,
             ..Settings::default()
         }
     };
@@ -537,14 +632,25 @@ fn choose<'a>(
             advice: AccessHint::Sequential,
         });
     }
-    if cost.projection > 0 && !graph.kept {
-        phases.push(Phase {
-            name: "merging",
-            kept: false,
-            // `adjacency::merge` decodes both lists twice: it counts, then it fills.
-            bytes_read: Some(Estimate::exact(cost.data.saturating_mul(2))),
-            advice,
-        });
+    let built = |supply: Option<Supply>| !graph.kept && supply == Some(Supply::Build);
+    for (rep, supply) in [
+        (Rep::InLists, supplies.inn),
+        (Rep::Projection, supplies.projection),
+    ] {
+        let name = represent::builder(rep).phase;
+        if let (true, Some(name)) = (built(supply) && tier == Tier::Compressed, name) {
+            // A build decodes its lists twice: it counts, then it fills.
+            let read = match rep {
+                Rep::Projection => cost.data,
+                _ => graph.data_bytes,
+            };
+            phases.push(Phase {
+                name,
+                kept: false,
+                bytes_read: Some(Estimate::exact(read.saturating_mul(2))),
+                advice,
+            });
+        }
     }
     phases.push(Phase {
         name: cost.phase,
@@ -552,12 +658,20 @@ fn choose<'a>(
         bytes_read: if graph.kept || tier == Tier::Raw {
             Some(Estimate::exact(0))
         } else {
-            bytes_read(op, graph, cost.data)
+            bytes_read(&cost)
         },
         advice,
     });
+    let stored = call
+        .result(Shape {
+            directed: graph.directed,
+            in_lists: graph.has_in(),
+        })
+        .stored;
     Plan {
-        op: *op,
+        call: call.clone(),
+        needs,
+        stored,
         graph: graph.clone(),
         machine: *machine,
         budget,
@@ -567,7 +681,8 @@ fn choose<'a>(
         regime,
         tier,
         build_raw,
-        drop_raw,
+        supplies,
+        drops,
         settings,
         window,
         cost,
@@ -577,46 +692,15 @@ fn choose<'a>(
     }
 }
 
-/// The edge bytes `op` on `graph` reads from data parts of `data` bytes, as whole
-/// passes over them; `high` is a bound. `None` for a search: a bottom-up step scans the
-/// lists again at each level, so its levels set its passes.
-fn bytes_read(op: &Operation<'_>, graph: &Graph, data: u64) -> Option<Estimate> {
-    let undirected = u64::from(!graph.directed);
-    let (low, high) = match *op {
-        // An iteration reads the lists once; one may be enough when it may stop early.
-        // The strengths read them unless the graph is directed and counts pairs (its
-        // degrees come from the index), and an undirected graph that counts edges reads
-        // them once more for its loops (`pagerank::pagerank`).
-        Operation::PageRank { params, weight, .. } => {
-            let edges = u64::from(weight == Weight::Edges);
-            let first = if params.tol > 0.0 {
-                1
-            } else {
-                u64::from(params.max_iter)
-            };
-            let all = u64::from(params.max_iter) + (edges | undirected) + edges * undirected;
-            (first + undirected, all)
-        }
-        // A sample of every list when the graph has 3 entries a node, then a scan that
-        // skips the largest component found (`components::wcc`).
-        Operation::Components { strong: false } => (
-            1,
-            1 + u64::from(graph.entries >= 3 * u64::from(graph.nodes)),
-        ),
-        // The degrees, then every list once as its node is peeled (`kcore::peel`).
-        Operation::KCore => (2, 2),
-        // From the index, but for the loops of an undirected graph and the union of a
-        // directed graph's two lists.
-        Operation::Degrees => {
-            let p = u64::from(!graph.directed || graph.has_in());
-            (p, p)
-        }
-        Operation::Components { strong: true } | Operation::Bfs { .. } => return None,
-    };
+/// The edge bytes the kernel of `cost` reads, as whole passes over the data parts it
+/// reads; `high` is a bound. `None` for a search: a bottom-up step scans the lists again
+/// at each level, so its levels set its passes.
+fn bytes_read(cost: &cost::Cost) -> Option<Estimate> {
+    let (low, high) = cost.passes?;
     Some(Estimate {
-        value: high.saturating_mul(data),
-        low: low.saturating_mul(data),
-        high: high.saturating_mul(data),
+        value: high.saturating_mul(cost.data),
+        low: low.saturating_mul(cost.data),
+        high: high.saturating_mul(cost.data),
         basis: "model",
     })
 }
@@ -630,17 +714,6 @@ pub enum ViewForm {
     Mask,
     /// The view's own lists, copied once into the budget.
     Materialized,
-}
-
-/// How many times `op` reads every list, about: what a materialized view is paid back
-/// by.
-#[must_use]
-pub fn passes(op: &Operation<'_>) -> u32 {
-    match op {
-        Operation::PageRank { params, .. } => params.max_iter,
-        Operation::Components { .. } | Operation::KCore | Operation::Bfs { .. } => 1,
-        Operation::Degrees => 0,
-    }
 }
 
 /// Bytes of a materialized view of `nodes` nodes and `entries` entries: its offsets and
@@ -669,19 +742,7 @@ pub fn view_form(passes: u32, nodes: u32, entries: u64, room: u64) -> ViewForm {
     }
 }
 
-/// Whether `op` on `graph` can be streamed: it reads the out-lists alone. On a directed
-/// graph whose file holds its in-lists, everything but weak components reads them too.
-fn streams(op: &Operation<'_>, graph: &Graph) -> bool {
-    !graph.has_in() || matches!(op, Operation::Components { strong: false })
-}
-
-/// Whether `op` is a traversal of the whole graph, which reads a raw copy the session
-/// holds (ADR 0004). A BFS cut at a depth reads a few lists.
-fn traverses(op: &Operation<'_>) -> bool {
-    matches!(op, Operation::Bfs { max_hops: None, .. })
-}
-
-impl<'a> Plan<'a> {
+impl Plan {
     /// Whether it can run inside the limits.
     #[must_use]
     pub fn fits(&self) -> bool {
@@ -694,10 +755,22 @@ impl<'a> Plan<'a> {
         self.refusal.as_ref()
     }
 
-    /// The operation.
+    /// The call.
     #[must_use]
-    pub fn operation(&self) -> &Operation<'a> {
-        &self.op
+    pub fn call(&self) -> &Call {
+        &self.call
+    }
+
+    /// What the call reads of the graph.
+    #[must_use]
+    pub fn needs(&self) -> &Needs {
+        &self.needs
+    }
+
+    /// Whether its result on the whole graph is kept in the graph file.
+    #[must_use]
+    pub fn stored(&self) -> bool {
+        self.stored
     }
 
     /// The memory budget in bytes.
@@ -730,11 +803,24 @@ impl<'a> Plan<'a> {
         self.build_raw
     }
 
-    /// Whether the run drops the session's raw copy first: it does not fit beside the
-    /// run, or it is of another graph.
+    /// Where the run takes a directed graph's in-lists from, when it reads them.
     #[must_use]
-    pub fn drops_raw(&self) -> bool {
-        self.drop_raw
+    pub fn in_lists(&self) -> Option<Supply> {
+        self.supplies.inn
+    }
+
+    /// Where the run takes a directed graph's undirected projection from, when it reads
+    /// it.
+    #[must_use]
+    pub fn projection(&self) -> Option<Supply> {
+        self.supplies.projection
+    }
+
+    /// Whether the run drops what the session keeps of `rep` first: it does not fit
+    /// beside the run, or it is of another graph.
+    #[must_use]
+    pub fn drops(&self, rep: Rep) -> bool {
+        self.drops.contains(&rep)
     }
 
     /// Whether the run serves the result the file keeps instead of computing it.
@@ -769,10 +855,21 @@ impl<'a> Plan<'a> {
         self.peak
     }
 
-    /// Whether the peak bounds what the run reserves: not for strong components, whose
-    /// set of pairs grows with the graph's structure.
+    /// Whether the peak bounds what the run reserves: not for a call whose entry has a
+    /// spillable holder, which grows with the graph's structure.
     #[must_use]
     pub fn bounded(&self) -> bool {
-        self.cost.bounded
+        self.cost.bounded()
+    }
+
+    /// Whether the run reads a directed graph's in-lists, or the projection made with
+    /// them.
+    fn reads_in(&self) -> bool {
+        self.supplies.projection.is_some() || (self.supplies.inn.is_some() && self.needs.reads_in())
+    }
+
+    /// Whether the run reads the out-lists alone, which a stream can.
+    fn streams(&self) -> bool {
+        self.supplies.inn.is_none() && self.supplies.projection.is_none()
     }
 }

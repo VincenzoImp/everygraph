@@ -434,11 +434,14 @@ command, the Python extension, the threaded browser build) enable
 they link. `parallel` is a default feature of the core, so that someone who depends on
 `everygraph-core` alone gets threads without asking.
 
-**Adding an algorithm** should be one declaration and its kernel. Today an operation is
-named in several files of `everygraph-engine`, the command line and the Python
-bindings; the issue `f1-01-engine-registry` replaces that with one operation registry in
-`everygraph-engine`, from which every surface is derived (ADR 0032). Until then, follow
-an existing kernel through `everygraph-engine`'s `run.rs`.
+**Adding an algorithm** is its kernel and one declaration (ADR 0032): an
+`everygraph_kernels::operation::Entry` in a file beside the kernel (`pagerank/entry.rs`
+is one) with its parameters, result columns, capability sheet, counted work and run, and
+one line in its crate's `operations()`. `everygraph-engine` collects the lists; it
+dispatches, plans and keeps results through the entries, and the determinism grid and the
+planner's bound checks pick the entry up. A new entry lands `experimental`. The command
+line and Python still name each operation in their own code until
+`f1-08-cli-planner` and `f1-14-python-from-registry` derive them from the registry.
 
 "Must build for wasm32": CI builds the core, `everygraph-ingest` and the empty
 `everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,

@@ -70,6 +70,9 @@ use crate::edge_map::{
 };
 use crate::weights;
 
+mod entry;
+pub(crate) use entry::ENTRY;
+
 /// The state precision of [`pagerank`]: `f64`, or `f32` for `precision="low"`.
 pub trait Real: Copy + Send + Sync + PartialEq + 'static {
     /// Zero.

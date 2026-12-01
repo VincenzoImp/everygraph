@@ -19,12 +19,12 @@ use std::time::Instant;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe};
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
-use everygraph_engine::run::{self, Column, Lists, Operation, Output, Precision, Session, Weight};
+use everygraph_engine::run::{self, Call, Column, Lists, Output, Session};
 use everygraph_format::container::Container;
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::Graph;
 use everygraph_io::{FileSource, MmapSource, ProcMemoryProbe};
-use everygraph_kernels::pagerank::PageRank;
+use everygraph_kernels::operation::Value as Arg;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -45,22 +45,17 @@ pub enum Op {
 }
 
 impl Op {
-    fn operation(self) -> Operation<'static> {
-        match self {
-            Self::Pagerank => Operation::PageRank {
-                params: PageRank {
-                    damping: 0.85,
-                    tol: 0.0,
-                    max_iter: 20,
-                    personalize: None,
-                },
-                precision: Precision::Full,
-                weight: Weight::Pairs,
-            },
-            Self::Wcc => Operation::Components { strong: false },
-            Self::Kcore => Operation::KCore,
-            Self::Degrees => Operation::Degrees,
-        }
+    fn operation(self) -> Call {
+        let (name, given) = match self {
+            Self::Pagerank => (
+                "pagerank",
+                vec![("tol", Arg::Real(0.0)), ("max_iter", Arg::Count(20))],
+            ),
+            Self::Wcc => ("components", Vec::new()),
+            Self::Kcore => ("kcore", Vec::new()),
+            Self::Degrees => ("degrees", Vec::new()),
+        };
+        everygraph_engine::call(name, given).expect("an operation of the registry")
     }
 }
 
@@ -398,12 +393,7 @@ struct Point {
     read: u64,
 }
 
-fn point(
-    op: &Operation<'_>,
-    g: &Opened,
-    budget: u64,
-    threads: Option<NonZeroUsize>,
-) -> Option<Point> {
+fn point(op: &Call, g: &Opened, budget: u64, threads: Option<NonZeroUsize>) -> Option<Point> {
     let p = planner::plan(
         op,
         &g.facts,

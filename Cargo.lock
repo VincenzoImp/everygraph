@@ -541,6 +541,7 @@ dependencies = [
 name = "everygraph-engine"
 version = "0.0.0"
 dependencies = [
+ "everygraph-community",
  "everygraph-core",
  "everygraph-format",
  "everygraph-ingest",

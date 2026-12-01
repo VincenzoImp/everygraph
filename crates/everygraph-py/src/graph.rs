@@ -20,12 +20,12 @@ use arrow_schema::DataType;
 use everygraph_core::ByteSource;
 use everygraph_core::{Budget, Memory, MemorySource, NodeId};
 use everygraph_engine::planner;
-use everygraph_engine::run::{Direction, Operation, Precision, Session, Weight};
+use everygraph_engine::run::{Call, Session};
 use everygraph_format::container::Container;
 use everygraph_ingest::graph::Graph as GraphFile;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
 use everygraph_io::{FileSource, MmapSource};
-use everygraph_kernels::pagerank::PageRank;
+use everygraph_kernels::operation::Value;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -361,7 +361,7 @@ impl Shared {
     fn call<'py>(
         self: &Arc<Self>,
         py: Python<'py>,
-        op: &Operation<'_>,
+        op: &Call,
         run_as: &Run,
         on_event: &Bound<'py, PyAny>,
     ) -> PyResult<(Option<Table>, Bound<'py, PyDict>)> {
@@ -499,21 +499,22 @@ impl Graph {
         on_event: Bound<'py, PyAny>,
     ) -> Called<'py> {
         let repeats = self.0.file.index().has_events();
-        let op = Operation::PageRank {
-            params: PageRank {
-                damping,
-                tol,
-                max_iter,
-                personalize: personalize.as_deref(),
-            },
-            precision: if low { Precision::Low } else { Precision::Full },
-            weight: if edges && repeats {
-                Weight::Edges
-            } else {
-                Weight::Pairs
-            },
-        };
-        self.0.call(py, &op, &run, &on_event)
+        let given = [
+            ("damping", Value::Real(damping)),
+            ("tol", Value::Real(tol)),
+            ("max_iter", Value::Count(max_iter)),
+            (
+                "personalize",
+                personalize.map_or(Value::Unset, Value::Nodes),
+            ),
+            ("precision", Value::Choice(if low { "low" } else { "full" })),
+            (
+                "weight",
+                Value::Choice(if edges && repeats { "edges" } else { "pairs" }),
+            ),
+        ];
+        self.0
+            .call(py, &called("pagerank", given)?, &run, &on_event)
     }
 
     /// Breadth-first search from the dense id `source` (`everygraph.Graph.bfs`).
@@ -528,16 +529,16 @@ impl Graph {
         on_event: Bound<'py, PyAny>,
     ) -> Called<'py> {
         let direction = match direction {
-            "in" => Direction::In,
-            "both" => Direction::Both,
-            _ => Direction::Out,
+            "in" => "in",
+            "both" => "both",
+            _ => "out",
         };
-        let op = Operation::Bfs {
-            source,
-            max_hops,
-            direction,
-        };
-        self.0.call(py, &op, &run, &on_event)
+        let given = [
+            ("source", Value::Node(source)),
+            ("max_hops", max_hops.map_or(Value::Unset, Value::Count)),
+            ("direction", Value::Choice(direction)),
+        ];
+        self.0.call(py, &called("bfs", given)?, &run, &on_event)
     }
 
     /// Weakly or strongly connected components (`everygraph.Graph.components`).
@@ -548,13 +549,13 @@ impl Graph {
         run: Run,
         on_event: Bound<'py, PyAny>,
     ) -> Called<'py> {
-        self.0
-            .call(py, &Operation::Components { strong }, &run, &on_event)
+        let call = called("components", [("strong", Value::Bool(strong))])?;
+        self.0.call(py, &call, &run, &on_event)
     }
 
     /// Core numbers (`everygraph.Graph.kcore`).
     fn kcore<'py>(&self, py: Python<'py>, run: Run, on_event: Bound<'py, PyAny>) -> Called<'py> {
-        self.0.call(py, &Operation::KCore, &run, &on_event)
+        self.0.call(py, &called("kcore", [])?, &run, &on_event)
     }
 
     /// Degrees (`everygraph.Graph.degrees`), of every node or of the dense ids `nodes`,
@@ -566,7 +567,7 @@ impl Graph {
         run: Run,
         on_event: Bound<'py, PyAny>,
     ) -> Called<'py> {
-        let (table, info) = self.0.call(py, &Operation::Degrees, &run, &on_event)?;
+        let (table, info) = self.0.call(py, &called("degrees", [])?, &run, &on_event)?;
         match (table, nodes) {
             (Some(table), Some(ids)) => {
                 let rows: Vec<u32> = ids.into_iter().map(|id| id.unwrap_or(NULL)).collect();
@@ -575,4 +576,10 @@ impl Graph {
             (table, _) => Ok((table, info)),
         }
     }
+}
+
+/// The call of the operation `name` with `given`: a value the package checked.
+fn called<'n>(name: &str, given: impl IntoIterator<Item = (&'n str, Value)>) -> PyResult<Call> {
+    everygraph_engine::call(name, given)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
