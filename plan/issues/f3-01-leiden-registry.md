@@ -17,6 +17,7 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 - The CLI command and its help, completions and JSON usage are derived from the entry; no per-operation code in `cli` or `py`.
 
 **Acceptance criteria**
+- [ ] Leiden's fast mode holds no memory outside its plan: the nightly no-OOM suite (PR #570's run, `bench/results/no-oom/exploratory/`) finds `leidenfast/mapped` on the random graph at 2^22 nodes 34–46 MB above its ledger and OOM-killed at 1.0 × its peak, on `main` too. The holder is found with the counting allocator and reserved or bounded; the nightly cell passes.
 - [ ] `everygraph run communities` and `g.communities()` exist with no Leiden-specific code outside the community crate and its registry entry (`rg` over `crates/everygraph-cli` and `crates/everygraph-py`).
 - [ ] The monotone-estimate test (r7 E4a, kept in the planner tests) covers Leiden: the estimate never rises when the budget rises; a view never needs more than its parent.
 - [ ] Under a budget below the estimate, the run is refused before it allocates, and the refusal names the smallest budget; that budget then runs (no-OOM suite, {{#m3-10-no-oom-ci}}).
