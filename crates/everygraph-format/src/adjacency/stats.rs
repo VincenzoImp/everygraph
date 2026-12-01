@@ -114,6 +114,8 @@ impl DegreeProfile {
             all.hub_lines += part.hub_lines;
             all.ranges.extend(part.ranges);
         }
+        // What the profile keeps is exactly `heap_bytes_for(nodes)`.
+        all.ranges.shrink_to_fit();
         all
     }
 
@@ -227,6 +229,13 @@ impl DegreeProfile {
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
         self.ranges.capacity() * size_of::<u64>()
+    }
+
+    /// [`heap_bytes`](Self::heap_bytes) of the profile of `nodes` nodes, read or
+    /// counted: at most `8 · MAX_RANGES`.
+    #[must_use]
+    pub fn heap_bytes_for(nodes: u32) -> usize {
+        size_of::<u64>() * usize_of(nodes.div_ceil(1 << range_shift(nodes)))
     }
 
     /// The entries of the lists of each range of [`range_nodes`](Self::range_nodes)

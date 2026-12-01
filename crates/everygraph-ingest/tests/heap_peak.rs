@@ -334,6 +334,10 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
 /// what the build reserves for them, `STATS_HEAP_BYTES`, whatever the node count.
 #[test]
 fn the_statistics_add_at_most_their_reservation() {
+    // Miri checks the counting allocator in `the_heap_stays_within_the_budget`.
+    if cfg!(miri) {
+        return;
+    }
     use everygraph_core::Memory;
     use everygraph_format::adjacency::{
         AdjacencyStats, IndexBuilder, ListCounts, STATS_HEAP_BYTES,
@@ -369,6 +373,10 @@ fn the_statistics_add_at_most_their_reservation() {
 /// (the peak change of the `.stats` sections, #422).
 #[test]
 fn the_heap_of_a_build_stays_within_its_budget() {
+    // Miri checks the counting allocator in `the_heap_stays_within_the_budget`.
+    if cfg!(miri) {
+        return;
+    }
     use everygraph_core::{Memory, MemorySource};
     use everygraph_format::container::Provenance;
     use everygraph_ingest::build::{BuildOptions, GraphOptions, Silent, build};
