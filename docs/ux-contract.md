@@ -261,7 +261,7 @@ In a terminal the space between a number and its unit is an ordinary space.
 |---|---|---|
 | `operation`, `parameters`, `call` | What was asked, with every default resolved; the call and the command that reproduce it. | — |
 | `input` | For an operation that reads a file: path, size, format, compression, rows. | headline |
-| `graph` | For an operation on a graph: path, size, nodes, edges, direction; and `hints`, the counts that only the file's kept results give, each with the result it came from, or `null` when no kept result gives it: the nodes of the largest component and their share, and the most levels a frontier kernel ran (a BFS's hops and one, a k-core peel's subrounds). | headline |
+| `graph` | For an operation on a graph: path, size, nodes, edges, direction; and `hints`, the counts that only the file's kept results give, each with the result it came from, or `null` when no kept result gives it: the nodes of the largest component and their share, and the levels of a breadth-first search (its hops and one; a search cut by `max_hops` gives none). | headline |
 | `detected` | What was understood from the input: identifier type and distinct count; direction and where it came from (the caller, the column names, the default); how repeated edges and self-loops are treated; each column and its role. | `ids`, `edges`, `columns` |
 | `machine` | Physical cores and hardware threads; memory installed and free, and a container limit if there is one; free disk. | `machine` |
 | `budget` | The memory budget and where it came from (the argument, the environment, the default); threads. | `budget` |

@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
@@ -57,6 +57,9 @@ use serde_json::Value;
 
 #[path = "../../everygraph-kernels/tests/support/mod.rs"]
 mod support;
+
+mod schema;
+use schema::{check_schema, schema_errors};
 
 fn threads(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
@@ -1440,52 +1443,6 @@ fn json(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-/// Every ```` ```json ```` block with a `$schema` key in `docs/ux-contract.md`, by `$id`.
-fn schemas() -> &'static BTreeMap<String, Value> {
-    static SCHEMAS: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
-    SCHEMAS.get_or_init(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ux-contract.md");
-        let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
-        let mut found = BTreeMap::new();
-        for block in text.split("```json\n").skip(1) {
-            let value: Value = serde_json::from_str(block.split("\n```").next().unwrap()).unwrap();
-            if let (Some(id), Some(_)) = (
-                value.get("$id").and_then(Value::as_str),
-                value.get("$schema"),
-            ) {
-                found.insert(id.to_owned(), value.clone());
-            }
-        }
-        found
-    })
-}
-
-/// Checks `doc` against the closed schema `urn:everygraph:schema:NAME`, where `NAME` is
-/// a name, its version and a JSON pointer into it, if any (`plan:1#/$defs/phase`).
-fn check_schema(name: &str, doc: &Value) {
-    let errors = schema_errors(name, doc);
-    assert!(errors.is_empty(), "{name}: {errors:?}\n{doc}");
-}
-
-/// What `doc` breaks of the schema [`check_schema`] names.
-fn schema_errors(name: &str, doc: &Value) -> Vec<String> {
-    let id = format!("urn:everygraph:schema:{name}");
-    let mut registry = jsonschema::Registry::new();
-    for (uri, s) in schemas() {
-        registry = registry.add(uri, s.clone()).unwrap();
-    }
-    let registry = registry.prepare().unwrap();
-    let validator = jsonschema::options()
-        .with_registry(&registry)
-        .build(&serde_json::json!({ "$ref": id }))
-        .unwrap();
-    validator
-        .iter_errors(doc)
-        .map(|e| format!("{}: {e}", e.instance_path()))
-        .collect()
-}
-
 #[test]
 #[ignore = "the plan schema in docs/ux-contract.md runs ahead of the code; f1-07-planner-v2 brings the code to it and re-enables this test"]
 fn plans_and_refusals_are_valid_against_the_closed_schemas() {
@@ -1638,6 +1595,7 @@ Plan for components() on test.eg
             ("estimate", "#/properties/estimate"),
             ("scratch", "#/properties/scratch"),
             ("output", "#/properties/output"),
+            ("graph", "#/$defs/graph"),
         ] {
             check_schema(&format!("plan:1{at}"), &doc[part]);
         }
