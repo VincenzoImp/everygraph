@@ -10,6 +10,7 @@ labels: type:infra, area:algorithms, P2, risk:low, size:M
 **Design.** Build each transformed graph with the engine (`.eg` through ingest, or a view), run the kernels on it under the planner, and compare with the relation's expected answer on the untransformed result. No second in-memory projection.
 
 **Acceptance criteria**
+- [ ] The reference validator's Leiden floor (best − 0.10) checks something on every graph: on rmat-20-a570 it is below 0 (PR #529).
 - [ ] The nightly job runs every relation on at least one tier-2 graph of two families (social and road or web), under an 8 GB limit, with 0 findings or a filed issue per finding.
 - [ ] A seeded bug that appears only above the CI corpus size is caught (test).
 

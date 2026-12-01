@@ -19,6 +19,7 @@ labels: type:experiment, area:algorithms, P1, risk:medium, size:L, lab-evidence
 **Design.** Production and research codes first: GAP, GBBS, ConnectIt, Parallel-KCore, PASGAL are the references built under `bench/` ({{#m3-12-perf-tracking}}). Each arm that wins lands in the product kernel on the shared primitives, with its registry entry's counted work updated.
 
 **Acceptance criteria**
+- [ ] SSSP on road graphs: on europe-osm ours ran more than 2.5 min per source before it was stopped, against PASGAL's 0.87 s (PR #529, exploratory); find the cause (Δ choice, bucket structure, frontier handling) and record an interleaved A/B against PASGAL and GAP on two road graphs.
 - [ ] Each arm above has a lab README with the interleaved A/B (ratio with interval, graphs, threads, precision, storage) and a decision: landed, or dropped with the cause.
 - [ ] Each landed arm keeps result hashes identical on the determinism grid ({{#m3-11-determinism-ci}}).
 - [ ] The official window of {{#f2-99-close}} records the final comparison per kernel; each remaining gap has its cause and an issue.
