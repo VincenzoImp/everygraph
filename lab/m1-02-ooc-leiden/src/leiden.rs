@@ -1,6 +1,6 @@
-// lab/m1-13-compressed/src/leiden.rs (itself lab/b2-leiden's Louvain / Leiden, async and
-// deterministic modes, with the level-0 graph opened from the compressed store), with the
-// out-of-core mode of issue #16 (m1-02), marked "m1-02":
+// 79446ebc88b2:lab/m1-13-compressed/src/leiden.rs (itself lab/b2-leiden's Louvain /
+// Leiden, async and deterministic modes, with the level-0 graph opened from the compressed
+// store), with the out-of-core mode of issue #16 (m1-02), marked "m1-02":
 //  * `--ooc`: every aggregation is the sequential one (seqagg.rs) and every quotient graph is a
 //    weighted compressed store mapped from an unlinked file in `--spill DIR`;
 //  * every large allocation of `run` and `eval` is reserved in the memory-accountant stub

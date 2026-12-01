@@ -23,8 +23,7 @@ use everygraph_format::adjacency::{Batch, index_bytes_bound};
 
 use super::{Graph, InLists, Regime, Tier};
 use crate::edge_map::{
-    CompressedStream, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, RawCopy, Settings, WAVE,
-    Work,
+    Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, WAVE, Work,
 };
 use crate::run::{self, Operation, Precision, Weight};
 
@@ -318,13 +317,13 @@ fn union_lists(graph: &Graph, inn: InLists) -> u64 {
     (u64::from(graph.max_degree) + u64::from(inn.max_degree)) * 8 + 32
 }
 
-/// `cost` with the readers of a stream (`CompressedStream`, the streamed regime) in place
+/// `cost` with the readers of a stream (`Compressed::streamed`, the streamed regime) in place
 /// of decode readers, and their window: half of what `budget` leaves beside the open
 /// file, the state and the readers' smallest size, shared among them.
 pub(super) fn streamed(mut cost: Cost, graph: &Graph, budget: u64) -> (Cost, usize) {
     let batch = Settings::default().batch_entries;
     let each = |window| {
-        CompressedStream::reader_bytes(
+        Compressed::reader_bytes(
             graph.nodes,
             graph.entries,
             graph.data_bytes,
@@ -339,7 +338,7 @@ pub(super) fn streamed(mut cost: Cost, graph: &Graph, budget: u64) -> (Cost, usi
         .saturating_sub(graph.held.saturating_add(cost.state()))
         .saturating_sub(fixed);
     let readers = usize::try_from(cost.readers).unwrap_or(usize::MAX);
-    let window = CompressedStream::window_for(left, readers);
+    let window = Compressed::window_for(left, readers);
     cost.buffers = cost.readers.saturating_mul(each(window));
     (cost, window)
 }
@@ -351,7 +350,7 @@ fn node_set_bytes(n: u32) -> u64 {
     (words + words.div_ceil(64)) * 8
 }
 
-/// The most one decode reader of the framework holds (`source.rs`, `DecodeReader`) on
+/// The most one decode reader of the framework holds (`compressed.rs`, `DecodeReader`) on
 /// lists of `graph` whose longest has `max_degree` entries: its usual batch and, while
 /// it grows for a long list, the new buffer beside the old, each with the ends of up to
 /// a block's lists.
@@ -386,10 +385,10 @@ pub(super) fn fits_with_margin(peak: u64, budget: u64) -> bool {
 }
 
 /// Whether `graph` has a raw copy: its offsets in one segment, and every list within
-/// one part of the targets (`RawCopy`).
+/// one part of the targets (`Raw`).
 pub(super) fn raw_fits(graph: &Graph) -> bool {
     8 * (u64::from(graph.nodes) + 1) <= MAX_ALLOCATION_BYTES
-        && u64::from(graph.max_degree) <= RawCopy::PART_ENTRIES
+        && u64::from(graph.max_degree) <= Raw::PART_ENTRIES
 }
 
 /// Half of the memory free now (P-11).
@@ -417,7 +416,7 @@ pub(super) fn threads(graph: &Graph, cap: NonZeroUsize) -> NonZeroUsize {
 pub fn advice(random: bool, regime: Regime, working_set: u64, room: u64) -> AccessHint {
     match regime {
         Regime::InMemory => AccessHint::WillNeed,
-        // The stream advises its own reads, by phase (`CompressedStream`).
+        // The stream advises its own reads, by phase (`Compressed::streamed`).
         Regime::Streamed => AccessHint::Sequential,
         _ if random && working_set > room => AccessHint::Random,
         _ => AccessHint::Normal,

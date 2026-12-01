@@ -321,7 +321,8 @@ impl Drop for Partial {
 /// and puts it at `output`. A file is written as `PATH.partial` and renamed over
 /// `PATH` only once checked and only if `keep()` says so, asked just before; a failure
 /// or a withdrawal at any point removes the partial file, so a file already at `PATH`
-/// is left as it was.
+/// is left as it was. What the build spills goes to `scratch`: a [`JobScratch`], or in
+/// a test one that fails on purpose.
 ///
 /// # Errors
 ///
@@ -332,11 +333,11 @@ impl Drop for Partial {
     clippy::too_many_arguments,
     reason = "a build's inputs, its sink and its caller's gate"
 )]
-pub fn write<S: ByteSource + Sync>(
+pub fn write<S: ByteSource + Sync, Sc: Scratch>(
     reader: &TextReader<S>,
     options: &BuildOptions,
     memory: &Memory,
-    scratch: &JobScratch,
+    scratch: &Sc,
     output: Output<'_>,
     provenance: Provenance,
     progress: &dyn Progress,

@@ -182,8 +182,7 @@ fn every_failing_write_sync_or_read_of_a_writer_is_reported_and_leaves_a_whole_f
                 allowed.contains(&durable),
                 "k = {k}: a crash now leaves {durable:?}"
             );
-            let bytes = sink.into_inner().into_inner();
-            let seen = reads_as(&bytes);
+            let seen = reads_as(sink.inner().as_slice().unwrap());
             match (after_failed_sync, op) {
                 // A sync that failed and reverted leaves exactly the last commit.
                 (AfterFailedSync::Revert, Op::Sync) => assert_eq!(seen, last, "k = {k}"),
@@ -192,20 +191,27 @@ fn every_failing_write_sync_or_read_of_a_writer_is_reported_and_leaves_a_whole_f
                     "k = {k}: the file reads as {seen:?}"
                 ),
             }
-            // A new writer goes on from what is there.
-            let mut again = MemorySource::new(bytes);
+            // A new writer goes on from what the process sees, on the same sink: after a
+            // failed sync the pages it did not write never become durable, and the new
+            // commit must not rely on them (spec § 8, "A failed write or sync").
             let mut w = match seen {
-                None => Writer::create(&mut again).unwrap(),
-                Some(_) => Writer::update(&mut again).unwrap(),
+                None => Writer::create(&mut sink).unwrap(),
+                Some(_) => Writer::update(&mut sink).unwrap(),
             };
             w.add_section("d", PRIVATE, b"after", None).unwrap();
             w.commit().unwrap();
+            drop(w);
             let mut expected = seen.unwrap_or_default();
             expected.insert("d".into(), b"after".to_vec());
             assert_eq!(
-                reads_as(again.as_slice().unwrap()),
-                Some(expected),
+                reads_as(sink.inner().as_slice().unwrap()),
+                Some(expected.clone()),
                 "k = {k}"
+            );
+            assert_eq!(
+                reads_as(sink.durable()),
+                Some(expected),
+                "k = {k}: after a crash"
             );
         }
     }
@@ -248,6 +254,68 @@ fn a_compaction_that_fails_leaves_no_file_or_the_whole_copy() {
         );
     }
     report("compact", usize::try_from(ops).unwrap(), &paths);
+}
+
+/// A device that acknowledges a sync and loses a write before it (Zheng et al., FAST'13)
+/// is swept over every write of [`work`]. The promise is "never a silent mix": the file
+/// as a crash leaves it reads as one whole commit, or a reader reports the damage
+/// (opening refuses or falls back, or a deep `verify` finds a problem or a lost
+/// generation). One loss is not detected: a lost header block write of the last commit,
+/// after the sync that acknowledged it, leaves the previous commit whole, and the file
+/// reads as that commit (spec § 8, "A lost write").
+#[test]
+fn a_write_lost_after_its_sync_is_reported_or_leaves_one_whole_commit() {
+    let mut states = Vec::new();
+    let mut clean = Faulty::new(Mem::default(), Plan::NONE);
+    work(&mut clean, &mut states).unwrap();
+    let ops = clean.ops();
+    let last = clean.into_inner().into_inner();
+    let mut paths = BTreeSet::new();
+    for k in 0..ops {
+        let plan = Plan {
+            lost_write: Some(k),
+            ..Plan::NONE
+        };
+        let mut sink = Faulty::new(Mem::default(), plan);
+        work(&mut sink, &mut Vec::new()).expect("a lost write is not seen by the writer");
+        let durable = sink.durable();
+        if durable == last {
+            paths.insert("no change".to_owned());
+            continue;
+        }
+        let source = MemorySource::new(durable);
+        let file = match Container::open(&source) {
+            Ok(file) => file,
+            Err(e) => {
+                paths.insert(format!("open refused: {e}"));
+                continue;
+            }
+        };
+        let report = verify(&source, Depth::Deep, &Memory::unlimited()).unwrap();
+        if file.recovered_from().is_some() || report.lost_generation.is_some() {
+            paths.insert("open fell back".to_owned());
+            continue;
+        }
+        if !report.is_intact() {
+            paths.insert("verify found damage".to_owned());
+            continue;
+        }
+        let seen = state(&file);
+        assert!(states.contains(&seen), "k = {k}: a silent mix {seen:?}");
+        if Some(&seen) == states.last() {
+            paths.insert("lost in bytes the last commit does not use".to_owned());
+            continue;
+        }
+        let header_only = durable.len() == last.len() && durable[8192..] == last[8192..];
+        assert!(
+            header_only,
+            "k = {k}: the file reads as an older commit, silently"
+        );
+        paths.insert("header lost: older commit, silently".to_owned());
+    }
+    report("lost write", usize::try_from(ops).unwrap(), &paths);
+    assert!(paths.contains("header lost: older commit, silently"));
+    assert!(paths.contains("verify found damage"));
 }
 
 /// What a reader found in [`finished`].

@@ -7,7 +7,7 @@
 
 use everygraph_core::{Memory, MemorySource};
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
-use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+use everygraph_kernels::edge_map::{Plan, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
 use everygraph_kernels::run::{
     Column, Direction, Lanes, Operation, Output, Precision, Weight, run, store, stored,
@@ -23,7 +23,7 @@ fn values(output: &Output) -> &[u32] {
 #[test]
 fn a_result_of_one_graph_is_not_stored_in_another() {
     let (offsets, targets) = ([0, 1, 2], [1, 0]);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
         run(&Operation::Degrees, &Lanes::out(&plan, false), &memory)
@@ -56,7 +56,7 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
 fn a_stored_result_is_found_under_its_own_operation_only() {
     // The triangle 0 1 2 and the edge 2 3, as symmetric lists.
     let (offsets, targets) = ([0, 2, 4, 7, 8], [1, 2, 0, 2, 0, 1, 3, 2]);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
         run(&Operation::Degrees, &Lanes::out(&plan, false), &memory)

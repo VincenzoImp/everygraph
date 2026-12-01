@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Runs a subset of the validation matrix (bench/matrix.toml; ADR 0030) on this machine.
+
+    python3 -I tools/matrix.py run SUBSET [--ingest] [--only GRAPH ...] [--out FILE]
+    python3 -I tools/matrix.py laptop          # build, fetch, ingest, run `runner`, report
+
+For each graph and operation of the subset it asks `everygraph-bench matrix sweep`
+where the budgets are, then runs each cell in a process of its own with
+`everygraph-bench matrix cell`, and writes one JSON row per process. The process's
+peak is the operating system's: on Linux, where `systemd-run --user` works, the cgroup's
+`memory.peak` and its anonymous part under `MemoryMax` = the budget (through
+`everygraph-bench measure`, as the harness runs it); elsewhere the peak resident memory
+of the child (`wait4`) on macOS and Linux, and its peak commit charge on Windows
+(`GetProcessMemoryInfo`). At the end it prints `everygraph-bench matrix report`.
+
+Standard library only, Python 3.11 or later: it runs on the free GitHub-hosted runners
+and on the owner's laptop as it is. Everything it writes goes under --work.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import random
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+EXE = ".exe" if os.name == "nt" else ""
+OPS = {"pagerank", "wcc", "kcore", "degrees"}
+REGIMES = ["in_memory", "mapped", "streamed"]
+HELPER_RESERVE = 64 << 20  # the harness's: `measure` runs beside the command (bench/README.md)
+UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+
+
+def size(text: str | int) -> int:
+    if isinstance(text, int):
+        return text
+    t = text.strip().removesuffix("iB").removesuffix("B")
+    return int(float(t[:-1]) * UNITS[t[-1].upper()]) if t[-1].upper() in UNITS else int(t)
+
+
+def say(*parts: object) -> None:
+    print(*parts, file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------- the machine
+
+def memory_bytes() -> int | None:
+    if sys.platform.startswith("linux"):
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    if sys.platform == "darwin":
+        return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout)
+    if os.name == "nt":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("total", "avail", "pagefile", "availpage", "virt", "availvirt", "ext")]
+        s = Status()
+        s.length = ctypes.sizeof(Status)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+        return s.total
+    return None
+
+
+def cpu_name() -> str:
+    if sys.platform.startswith("linux"):
+        for line in open("/proc/cpuinfo"):
+            if line.startswith(("model name", "Model")):
+                return line.split(":", 1)[1].strip()
+    if sys.platform == "darwin":
+        return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip()
+    return platform.processor() or "unknown"
+
+
+def machine(shape: str) -> dict:
+    facts = {
+        "os": platform.system().lower(),
+        "release": platform.release(),
+        "arch": platform.machine().lower(),
+        "cpu": cpu_name(),
+        "threads": os.cpu_count(),
+        "memory_bytes": memory_bytes(),
+        "page_bytes": os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else None,
+        "runner": os.environ.get("RUNNER_NAME"),
+    }
+    seed = json.dumps([platform.node(), facts["cpu"], facts["memory_bytes"]]).encode()
+    facts["id"] = f"{facts['os']}-{facts['arch']}-{hashlib.sha256(seed).hexdigest()[:8]}"
+    facts["shape"] = shape
+    return facts
+
+
+def scopes_work() -> bool:
+    """Whether `systemd-run --user --scope` can put a command under a memory limit."""
+    if not sys.platform.startswith("linux") or shutil.which("systemd-run") is None:
+        return False
+    probe = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=1G", "--", "true"],
+                           capture_output=True)
+    return probe.returncode == 0
+
+
+# --------------------------------------------------------------------- one process
+
+def run_direct(argv: list[str], timeout: float, work: Path) -> dict:
+    """Runs `argv` as a child and measures its peak as the operating system counts it."""
+    started = time.monotonic()
+    with open(work / "out", "w+b") as out, open(work / "err", "w+b") as err:
+        child = subprocess.Popen(argv, stdout=out, stderr=err)
+        if os.name == "nt":
+            child.wait(timeout=timeout)
+            record = {"peak_kind": "peak commit", "peak_bytes": windows_peak_commit(child),
+                      "exit_code": child.returncode}
+        else:
+            # wait4 reaps the child and returns its own resource usage, not its siblings'.
+            _, status, usage = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+            scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
+            record = {"peak_kind": "peak resident", "peak_bytes": usage.ru_maxrss * scale}
+            if child.returncode < 0:
+                record["signal"] = -child.returncode
+                record["oom"] = child.returncode == -9
+            else:
+                record["exit_code"] = child.returncode
+        record["wall_seconds"] = time.monotonic() - started
+        out.seek(0)
+        err.seek(0)
+        return finish(record, out.read(), err.read())
+
+
+def windows_peak_commit(child: subprocess.Popen) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+            (n, ctypes.c_size_t) for n in ("peak_ws", "ws", "peak_paged", "paged", "peak_nonpaged", "nonpaged",
+                                           "pagefile", "peak_pagefile")]
+    c = Counters()
+    c.cb = ctypes.sizeof(Counters)
+    # The process object keeps its counters while a handle to it is open: Popen holds one.
+    ok = ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(int(child._handle)), ctypes.byref(c), c.cb)
+    return c.peak_pagefile if ok else None
+
+
+def run_scoped(argv: list[str], limit: int, timeout: float, work: Path, cpu_quota: str | None) -> dict:
+    """Runs `argv` under `MemoryMax` = `limit` through `everygraph-bench measure`.
+    The measured command's cgroup has the limit; `measure` itself runs beside it."""
+    report = work / "measure.json"
+    report.unlink(missing_ok=True)
+    # The kernel rounds memory.max down to a page; rounding up keeps the limit at the
+    # budget, which the planner refuses to exceed (P-16).
+    page = os.sysconf("SC_PAGE_SIZE")
+    limit = -(-limit // page) * page
+    wrapper = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={limit + HELPER_RESERVE}",
+               "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "-p", "Delegate=yes"]
+    if cpu_quota:
+        wrapper += ["-p", f"CPUQuota={cpu_quota}"]
+    wrapper += ["--", str(BENCH), "measure", "--memory-max-bytes", str(limit), "--report", str(report),
+                "--timeout-ms", str(int(timeout * 1000)), "--"]
+    done = subprocess.run(wrapper + argv, capture_output=True)
+    try:
+        m = json.loads(report.read_text())
+    except (OSError, ValueError):
+        # The OOM killer can end `measure` too when the limit is below what a process
+        # needs to start.
+        killed = done.returncode in (-9, 128 + 9)
+        return finish({"exit_code": done.returncode, "oom": killed, "error": "no measurement"},
+                      done.stdout, done.stderr)
+    events = m.get("memory_events", {})
+    record = {
+        "peak_kind": "cgroup memory.peak",
+        "peak_bytes": m["memory_peak_bytes"],
+        "anon_peak_bytes": m["anon_peak_bytes"],
+        "file_peak_bytes": m["file_peak_bytes"],
+        "limit_bytes": m["memory_max_bytes"],
+        "oom_kills": events.get("oom_kill", 0),
+        "max_events": events.get("max", 0),
+        "exit_code": m["exit_code"],
+        "signal": m["signal"],
+        "timed_out": m["timed_out"],
+        "wall_seconds": m["wall_seconds"],
+    }
+    return finish(record, done.stdout, done.stderr)
+
+
+def finish(record: dict, out: bytes, err: bytes) -> dict:
+    lines = [line for line in out.decode(errors="replace").splitlines() if line.startswith("{")]
+    record["output"] = json.loads(lines[-1]) if lines else None
+    if record.get("exit_code") not in (0, None) or record["output"] is None:
+        record["error"] = err.decode(errors="replace").strip()[-2000:]
+    return record
+
+
+def hold(nbytes: int, argv: list[str]) -> None:
+    """Holds `nbytes` of touched memory while `argv` runs: the other process of a default
+    budget cell. Prints the child's measurement."""
+    held = bytearray(nbytes)
+    for i in range(0, nbytes, 4096):
+        held[i] = 1
+    work = Path.cwd() / f"hold-{os.getpid()}"
+    work.mkdir(exist_ok=True)
+    print(json.dumps(run_direct(argv, 3600, work)), flush=True)
+    shutil.rmtree(work, ignore_errors=True)
+
+
+# --------------------------------------------------------------------- the subset
+
+class Runner:
+    def __init__(self, args: argparse.Namespace):
+        self.args = args
+        self.config = tomllib.loads((REPO / "bench" / "matrix.toml").read_text())
+        registry = tomllib.loads((REPO / "datasets" / "datasets.toml").read_text())
+        self.registry = {d["name"]: d for d in registry["dataset"]}
+        self.shapes = {s["name"]: s for s in self.config["shape"]}
+        self.scoped = scopes_work() and not args.no_scope
+        self.work = Path(args.work)
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.out = open(args.out, "a", encoding="utf-8")
+        self.rng = random.Random(args.seed)
+        self.total = memory_bytes() or 0
+        self.limit = size(args.limit) if args.limit else self.total
+
+    def write(self, row: dict) -> None:
+        self.out.write(json.dumps(row) + "\n")
+        self.out.flush()
+
+    def graph(self, name: str) -> Path | None:
+        path = Path(self.args.data) / name / f"{name}.eg"
+        if path.exists() or not self.args.ingest:
+            return path if path.exists() else None
+        if name not in self.registry:
+            return None
+        bench = [str(BENCH), "--data", self.args.data]
+        subprocess.run(bench + ["fetch", name], check=True)
+        files = subprocess.run(bench + ["path", name], check=True, capture_output=True, text=True).stdout.split()
+        opts = self.config.get("graphs", {}).get(name, {}).get("ingest", [])
+        say(f"ingest {name} {' '.join(opts)}")
+        subprocess.run([str(CLI), "ingest", files[0], "--out", str(path), "--progress", "plain", *opts], check=True)
+        return path
+
+    def run(self, subset: dict) -> None:
+        if "unavailable" in subset:
+            say(f"subset {subset['name']} cannot run: {subset['unavailable']}")
+            return
+        for shape_name in self.args.shapes or subset["shapes"]:
+            shape = self.shapes[shape_name]
+            self.machine = machine(shape_name)
+            for name in subset["graphs"]:
+                if self.args.only and name not in self.args.only:
+                    continue
+                path = self.graph(name)
+                if path is None:
+                    say(f"{name}: no {name}.eg under {self.args.data}; skipped (--ingest makes it)")
+                    self.write({"kind": "absent", "matrix": {"subset": subset["name"], "graph": name},
+                                "machine": self.machine})
+                    continue
+                for op in subset["ops"]:
+                    for threads in subset["threads"]:
+                        self.series(subset, shape, name, path, op, threads)
+
+    def series(self, subset: dict, shape: dict, name: str, path: Path, op: str, threads: str) -> None:
+        cap = shape.get("threads")
+        if threads != "default":
+            cap = min(int(threads), cap or int(threads))
+        family = self.registry.get(name, {}).get("family")
+        base = {"subset": subset["name"], "shape": shape["name"], "graph": name, "family": family, "op": op,
+                "threads": threads, "read": "slow" if shape.get("read_rate") else "buffered"}
+        sweep_argv = [str(BENCH), "matrix", "sweep", str(path), "--op", op] + (["--threads", str(cap)] if cap else [])
+        sweep = self.execute(sweep_argv, self.limit, shape)
+        self.write({"kind": "sweep", "matrix": base, "machine": self.machine, "sweep": sweep.get("output"),
+                    "process": strip(sweep)})
+        s = sweep.get("output") or {}
+        if "smallest_bytes" not in s:
+            say(f"{name} {op}: no sweep ({sweep.get('error') or s.get('refusal')})")
+            return
+        ceiling = min(self.limit, size(shape.get("memory", self.limit)))
+        measured = budgets(s, subset["budgets"], ceiling)
+        fixed = [b for b in map(size, subset.get("fixed", [])) if b <= ceiling and b not in measured]
+        say(f"{self.machine['shape']} {name} {op} t={threads}: {len(measured)} measured budgets, {len(fixed)} fixed")
+        for b in measured:
+            roles = ["chosen"] + ([f"forced:{r}" for r in REGIMES] if subset.get("forced") and b >= s["smallest_bytes"]
+                                  else [])
+            self.rounds(subset, shape, base, path, op, cap, b, roles)
+        for b in fixed:
+            self.rounds(subset, shape, base, path, op, cap, b, ["chosen"])
+        if subset.get("default"):
+            self.default_cell(subset, shape, base, path, op, cap)
+
+    def cell_argv(self, path: Path, op: str, cap: int | None, budget: int | None, regime: str | None,
+                  shape: dict, reps: int) -> list[str]:
+        argv = [str(BENCH), "matrix", "cell", str(path), "--op", op, "--repetitions", str(reps)]
+        if budget is not None:
+            argv += ["--memory", str(budget)]
+        if cap:
+            argv += ["--threads", str(cap)]
+        if regime:
+            argv += ["--regime", regime]
+        if shape.get("read_rate"):
+            argv += ["--read-rate", str(shape["read_rate"])]
+        return argv
+
+    def rounds(self, subset, shape, base, path, op, cap, budget, roles) -> None:
+        order = list(roles)
+        for r in range(1, subset["rounds"] + 1):
+            if r % 2:
+                self.rng.shuffle(order)
+            else:
+                order.reverse()
+            for role in order:
+                regime = role.split(":", 1)[1] if ":" in role else None
+                argv = self.cell_argv(path, op, cap, budget, regime, shape, subset["repetitions"])
+                p = self.execute(argv, budget, shape)
+                cell = p.pop("output")
+                self.write({"kind": "cell", "role": role, "round": r, "machine": self.machine,
+                            "matrix": {**base, "budget": str(budget), "budget_bound": True,
+                                       "slack_bytes": self.args.slack if self.scoped else None},
+                            "cell": cell, "process": p})
+                if role == "chosen" and (cell or {}).get("status") == "refused":
+                    return  # a refusal is the same in every round
+
+    def default_cell(self, subset, shape, base, path, op, cap) -> None:
+        held = int(subset["default"] * self.limit)
+        argv = self.cell_argv(path, op, cap, None, None, shape, subset["repetitions"])
+        holder = [sys.executable, "-I", str(Path(__file__).resolve()), "hold", str(held), "--", *argv]
+        p = self.execute(holder, self.limit, shape)
+        inner = p.get("output") or {}
+        cell = inner.get("output")
+        process = {**strip(inner), **{k: v for k, v in strip(p).items() if k.startswith(("oom", "limit", "max_"))}}
+        if p.get("peak_kind", "").startswith("cgroup"):
+            process.update(peak_kind="cgroup memory.peak, both processes", peak_bytes=p.get("peak_bytes"))
+        self.write({"kind": "cell", "role": "default", "round": 1, "machine": self.machine,
+                    "matrix": {**base, "budget": "default", "budget_bound": False, "held_bytes": held},
+                    "cell": cell, "process": process})
+
+    def execute(self, argv: list[str], limit: int, shape: dict) -> dict:
+        timeout = self.args.timeout
+        if self.scoped:
+            return run_scoped(argv, limit + self.args.slack, timeout, self.work, shape.get("cpu_quota"))
+        return run_direct(argv, timeout, self.work)
+
+
+def strip(p: dict) -> dict:
+    return {k: v for k, v in p.items() if k != "output"}
+
+
+def budgets(sweep: dict, count: int, ceiling: int) -> list[int]:
+    """The measured budgets: one byte below the smallest (a refusal), the smallest, both
+    sides of every switch of regime, the in-memory need and twice it, then points evenly
+    spaced in ratio between the smallest and the top until `count` of them run."""
+    smallest = sweep["smallest_bytes"]
+    need = sweep.get("in_memory_bytes")
+    top = min(2 * need if need else ceiling, ceiling)
+    picked = {smallest - 1, smallest, top}
+    for s in sweep.get("switches", []):
+        if s["from"]["regime"] != s["to"]["regime"]:
+            picked |= {s["below"], s["above"]}
+    if need:
+        picked.add(need)
+    picked = {b for b in picked if 0 < b <= ceiling}
+    missing = count - sum(b >= smallest for b in picked)
+    if missing > 0 and top > smallest:
+        picked |= {round(smallest * (top / smallest) ** (i / (missing + 1))) for i in range(1, missing + 1)}
+    return sorted(picked)
+
+
+# --------------------------------------------------------------------- commands
+
+def binaries(bin_dir: str | None) -> None:
+    global BENCH, CLI
+    target = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target"))
+    d = Path(bin_dir) if bin_dir else target / "release"
+    BENCH, CLI = d / f"everygraph-bench{EXE}", d / f"everygraph{EXE}"
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("run", "laptop"):
+        c = sub.add_parser(name)
+        if name == "run":
+            c.add_argument("subset")
+        c.add_argument("--data", default=os.environ.get("EVERYGRAPH_DATA", str(REPO / "data")))
+        c.add_argument("--bin", help="where everygraph-bench and everygraph are (default: target/release)")
+        c.add_argument("--work", default=str(REPO / "bench" / "work" / "matrix"))
+        c.add_argument("--out", help="the row file (default: bench/exploratory/matrix/<time>-<machine>.jsonl)")
+        c.add_argument("--only", nargs="*", help="these graphs of the subset only")
+        c.add_argument("--shapes", nargs="*", help="these shapes instead of the subset's")
+        c.add_argument("--ingest", action="store_true", help="fetch and ingest a graph whose .eg is missing")
+        c.add_argument("--limit", help="the most memory any run may have (default: the machine's)")
+        c.add_argument("--timeout", type=float, default=1800, help="seconds per process")
+        c.add_argument("--seed", type=int, default=1, help="the order of the rounds")
+        c.add_argument("--no-scope", action="store_true", help="run without systemd-run even where it works")
+        c.add_argument("--check", action="store_true", help="exit 1 when the report finds a broken guarantee")
+        c.add_argument("--slack", type=size, default=0,
+                       help="MemoryMax is the budget plus this (default 0: the guarantee as promised); "
+                            "a run with slack still records every peak above the budget")
+    h = sub.add_parser("hold")
+    h.add_argument("bytes", type=int)
+    h.add_argument("argv", nargs=argparse.REMAINDER)
+    a = p.parse_args()
+    if a.command == "hold":
+        hold(a.bytes, a.argv[1:] if a.argv[:1] == ["--"] else a.argv)
+        return 0
+    binaries(a.bin)
+    if a.command == "laptop":
+        a.subset, a.ingest = "runner", True
+        say("building everygraph and everygraph-bench (release)")
+        subprocess.run(["cargo", "build", "--release", "--locked", "-p", "everygraph-cli", "-p", "everygraph-bench"],
+                       cwd=REPO, check=True)
+    subsets = {s["name"]: s for s in tomllib.loads((REPO / "bench" / "matrix.toml").read_text())["subset"]}
+    if a.subset not in subsets:
+        say(f"no subset {a.subset!r}; bench/matrix.toml has {', '.join(subsets)}")
+        return 2
+    if not a.out:
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        a.out = str(REPO / "bench" / "exploratory" / "matrix" / f"{stamp}-{machine('host')['id']}.jsonl")
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    runner = Runner(a)
+    say(f"subset {a.subset} -> {a.out} ({'under systemd-run scopes' if runner.scoped else 'direct children'})")
+    runner.run(subsets[a.subset])
+    runner.out.close()
+    say(f"done in {(time.monotonic() - started) / 60:.1f} min; rows in {a.out}")
+    report = subprocess.run([str(BENCH), "matrix", "report", a.out]).returncode
+    # The report exits 1 for a broken guarantee: a finding, which --check makes the exit
+    # status; without it the run succeeded once its rows are written.
+    return report if a.check or report not in (0, 1) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

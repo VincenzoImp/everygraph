@@ -203,7 +203,7 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
   before each window of 16,384 visits, the lists of the next window and of `K - 1`
   blocks of 256 nodes past it. The windows change no deterministic result (test
   `read_ahead_changes_no_deterministic_result`).
-- **Kernels** read the cache through `CompressedStream` with a 4 KiB window, so a
+- **Kernels** read the cache through `Compressed::streamed` with a 4 KiB window, so a
   frontier reads the records it needs and no more.
 
 **Measured** (exploratory). Friendster, production Leiden with one level (`max_levels`

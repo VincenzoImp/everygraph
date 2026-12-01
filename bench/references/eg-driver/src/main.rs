@@ -41,7 +41,7 @@ use std::time::Instant;
 
 use everygraph_core::{Memory, par};
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{Csr, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Plan, Raw, Settings, Source};
 use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::pagerank::{Graph, PageRank, pagerank, strength};
 use everygraph_kernels::sssp::{Sssp, delta, sssp};
@@ -176,7 +176,7 @@ fn main() {
     let t = Instant::now();
     let offsets = read_words(&graph.join("offsets.u64"), u64::from_le_bytes);
     let targets = read_words(&graph.join("targets.u32"), u32::from_le_bytes);
-    let csr = Csr::new(&offsets, &targets).expect("a CSR");
+    let csr = Raw::new(&offsets, &targets).expect("a CSR");
     let load = t.elapsed().as_secs_f64();
     let costs: Vec<f64> = if kernel == "sssp" {
         let rows = offsets.windows(2).zip(0_u32..);

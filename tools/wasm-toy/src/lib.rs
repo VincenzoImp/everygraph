@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::{ByteSource, Memory, MemorySource, NodeId, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Csr, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::{pagerank, proof, traversal};
 
 /// The golden vectors of the core's numerics, from the core's own test file, so that
@@ -184,7 +184,7 @@ pub fn kernels_hash(nodes: u32, edges: u32, seed: u64) -> u64 {
         offsets[v + 1] += offsets[v];
     }
     let targets: Vec<u32> = pairs.iter().map(|p| p.1).collect();
-    let raw = kernels_on(&Csr::new(&offsets, &targets).expect("a CSR"));
+    let raw = kernels_on(&Raw::new(&offsets, &targets).expect("a CSR"));
     let encoded = encode(&offsets, &targets).expect("encode");
     let index = AdjacencyIndex::parse(&encoded.index).expect("an index");
     let adjacency = Adjacency::new(&index, &encoded.data).expect("the data part");

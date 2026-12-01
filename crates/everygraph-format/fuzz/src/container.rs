@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The container on untrusted bytes (issue #191; `docs/research/sota-testing.md`,
+//! challenge 1h): nothing may panic, and what is accepted must be consistent.
+//!
+//! The first byte picks the mode:
+//! - 0: a table of contents, decoded at the offset the next 8 bytes give; one that
+//!   decodes encodes and decodes again to the same entries;
+//! - 1: a provenance record; one that decodes encodes and decodes again to itself;
+//! - 2: a whole file: opened, verified (`verify_all` and a deep `verify`, which must
+//!   agree), its records read, and compacted into a copy that verifies;
+//! - 3: a decision seed: the first half of the input is a list of writer operations that
+//!   build a valid file, the second half damages it. A deep `verify` that calls the
+//!   damaged file intact must read every section as it was written; and the damaged
+//!   file goes through mode 2, which reaches `verify_all` and `compact` on real files.
+
+use std::collections::BTreeMap;
+
+use everygraph_core::{ByteSource, Memory, MemorySource};
+use everygraph_format::adjacency::encode;
+use everygraph_format::container::{Container, Kind, Writer, compact, fuzzing};
+use everygraph_format::verify::{Depth, verify};
+use everygraph_fuzz_harness::{Linear, Outcome, Target};
+
+pub const TARGET: Target = Target {
+    name: "container",
+    run,
+    // Work: sections and section bytes read back. A pass reads each section once, and
+    // a target reads a file at most five times. A file is the input (mode 2), or has at
+    // most ten sections of at most 255 × 37 bytes (mode 3), under 128 KiB. Heap: about
+    // four copies of that file, and the maps of its sections.
+    work: Linear {
+        per_byte: 8,
+        fixed: 8 << 17,
+    },
+    heap: Linear {
+        per_byte: 64,
+        fixed: 4 << 20,
+    },
+    file: Some(whole_file),
+};
+
+type Mem = MemorySource<Vec<u8>>;
+
+fn toc(bytes: &[u8], seen: &mut Outcome) {
+    let Some((offset, toc)) = bytes.split_first_chunk::<8>() else {
+        return;
+    };
+    let offset = u64::from_le_bytes(*offset);
+    let decoded = fuzzing::decode_toc(toc, offset);
+    seen.see(&decoded);
+    let Ok(entries) = decoded else {
+        return;
+    };
+    seen.work(1 + entries.len());
+    let again = fuzzing::encode_toc(&entries).expect("a decoded table encodes");
+    assert_eq!(fuzzing::decode_toc(&again, offset).unwrap(), entries);
+}
+
+fn provenance(bytes: &[u8], seen: &mut Outcome) {
+    let decoded = fuzzing::decode_provenance(bytes);
+    seen.see(&decoded);
+    let Ok(record) = decoded else {
+        return;
+    };
+    let again = fuzzing::encode_provenance(&record).expect("a decoded record encodes");
+    assert_eq!(fuzzing::decode_provenance(&again).unwrap(), record);
+}
+
+fn contents<S: ByteSource>(file: &Container<S>, seen: &mut Outcome) -> BTreeMap<String, Vec<u8>> {
+    let read: BTreeMap<String, Vec<u8>> = file
+        .entries()
+        .iter()
+        .filter_map(|e| {
+            let section = file.section(&e.name).ok()?;
+            let mut buf = vec![0; usize::try_from(e.len).ok()?];
+            section.read_at(0, &mut buf).ok()?;
+            Some((e.name.to_string(), buf))
+        })
+        .collect();
+    for body in read.values() {
+        seen.work(1 + body.len());
+    }
+    read
+}
+
+fn file(bytes: &[u8], seen: &mut Outcome) {
+    let source = MemorySource::new(bytes);
+    let report = verify(&source, Depth::Deep, &Memory::unlimited()).expect("memory does not fail");
+    seen.see(&report);
+    let Ok(file) = Container::open(&source) else {
+        assert!(!report.is_intact());
+        return;
+    };
+    let shallow = file.verify_all();
+    seen.see(&shallow);
+    if report.is_intact() {
+        assert!(
+            shallow.is_ok(),
+            "verify finds nothing that verify_all finds: {shallow:?}"
+        );
+    }
+    for e in file.entries() {
+        if e.kind == Kind::PROVENANCE {
+            seen.see(&file.read_provenance(&e.name));
+        }
+    }
+    if let Ok(copy) = compact(&file, Mem::default()) {
+        let copy = Container::open(copy).expect("a compacted file opens");
+        assert!(copy.verify_all().is_ok());
+        assert_eq!(contents(&copy, seen), contents(&file, seen));
+    }
+}
+
+/// Builds a file from `ops`, four bytes per operation.
+fn build(ops: &[u8]) -> Vec<u8> {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    for op in ops.chunks_exact(4) {
+        let name = format!("s{}", op[1] % 8);
+        let body: Vec<u8> = (0..usize::from(op[3]) * 37)
+            .map(|i| op[2] ^ i as u8)
+            .collect();
+        let _ = match op[0] % 6 {
+            0 => w.add_section(&name, Kind::PRIVATE, &body, None).map(drop),
+            1 => {
+                let record = everygraph_format::container::Provenance {
+                    engine: name.clone(),
+                    ..Default::default()
+                };
+                w.add_provenance(&format!("p{}", op[1] % 2), &record)
+                    .map(drop)
+            }
+            2 => w.remove(&name).map(drop),
+            3 => w.commit().map(drop),
+            4 => {
+                w.commit().unwrap();
+                w = Writer::update(w.into_sink()).unwrap();
+                Ok(())
+            }
+            _ => {
+                // An adjacency of a few lists taken from the operation's bytes.
+                let lists = [vec![1u32, 2], vec![u32::from(op[2] % 4)], vec![0, 1]];
+                let offsets = [0u64, 2, 3, 5];
+                let targets: Vec<u32> = lists.concat();
+                match encode(&offsets, &targets) {
+                    Ok(e) => w
+                        .add_section(
+                            &format!("{name}.index"),
+                            Kind::ADJACENCY_INDEX,
+                            &e.index,
+                            None,
+                        )
+                        .and_then(|_| {
+                            w.add_section(
+                                &format!("{name}.data"),
+                                Kind::ADJACENCY_DATA,
+                                &e.data,
+                                None,
+                            )
+                        })
+                        .map(drop),
+                    Err(_) => Ok(()),
+                }
+            }
+        };
+    }
+    w.commit().unwrap();
+    w.into_sink().into_inner()
+}
+
+/// The file of mode 3: built from the first half of `bytes`, damaged by the second.
+fn built_then_damaged(bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let (ops, damage) = bytes.split_at(bytes.len() / 2);
+    let clean = build(ops);
+    let mut damaged = clean.clone();
+    for hit in damage.chunks_exact(3) {
+        let at = usize::from(u16::from_le_bytes([hit[0], hit[1]])) * 7 % damaged.len();
+        damaged[at] ^= hit[2];
+    }
+    (clean, damaged)
+}
+
+fn damaged(bytes: &[u8], seen: &mut Outcome) {
+    let (clean, damaged) = built_then_damaged(bytes);
+    let (generation, written) = {
+        let file = Container::open(MemorySource::new(clean.as_slice())).unwrap();
+        (file.generation(), contents(&file, seen))
+    };
+    assert!(
+        verify(
+            &MemorySource::new(clean.as_slice()),
+            Depth::Deep,
+            &Memory::unlimited()
+        )
+        .unwrap()
+        .notes
+        .is_empty(),
+        "a file written without failures has nothing to note"
+    );
+    file(&damaged, seen);
+    let source = MemorySource::new(damaged.as_slice());
+    let report = verify(&source, Depth::Deep, &Memory::unlimited()).unwrap();
+    if report.is_intact() {
+        let file = Container::open(&source).unwrap();
+        if file.generation() == generation {
+            assert_eq!(
+                contents(&file, seen),
+                written,
+                "damage that verify did not see"
+            );
+        } else {
+            // A damaged newest table or header block reads like a commit cut short: the
+            // older commit is whole, and verify names the lost one or notes the block.
+            assert!(
+                report.lost_generation.is_some() || !report.notes.is_empty(),
+                "a commit lost without a word"
+            );
+        }
+    }
+}
+
+fn run(bytes: &[u8], seen: &mut Outcome) {
+    let Some((&mode, rest)) = bytes.split_first() else {
+        return;
+    };
+    match mode % 4 {
+        0 => toc(rest, seen),
+        1 => provenance(rest, seen),
+        2 => file(rest, seen),
+        _ => damaged(rest, seen),
+    }
+}
+
+/// The whole file of modes 2 and 3.
+fn whole_file(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (&mode, rest) = bytes.split_first()?;
+    match mode % 4 {
+        2 => Some(rest.to_vec()),
+        3 => Some(built_then_damaged(rest).1),
+        _ => None,
+    }
+}

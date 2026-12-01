@@ -20,7 +20,7 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::{Memory, MemoryKind, par};
-use everygraph_kernels::edge_map::{Csr, Error, NodeList, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Error, NodeList, Plan, Raw, Settings, Source};
 
 use super::{Kind, Tree};
 use crate::aggregate::{Members, Parts, ix};
@@ -171,7 +171,7 @@ impl Region<'_> {
         if !paired {
             return Ok(None);
         }
-        let found = leiden(&Csr::new(&offsets, &targets)?, memory, settings, options)?;
+        let found = leiden(&Raw::new(&offsets, &targets)?, memory, settings, options)?;
         Ok((found.count > 1).then_some(Found {
             membership: found.membership,
             count: found.count,

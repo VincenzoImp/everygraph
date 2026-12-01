@@ -15,6 +15,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -36,6 +37,8 @@ use everygraph_bench::harness::spec::{
 use everygraph_bench::harness::template::Scope;
 use everygraph_bench::harness::units::human_size;
 use everygraph_bench::harness::{cache, lock, report, row, selftest, units};
+use everygraph_bench::matrix::cell;
+use everygraph_bench::matrix::report as matrix_report;
 
 /// `println!` that ignores a closed standard output (`everygraph-bench list | head`)
 /// instead of panicking.
@@ -108,12 +111,70 @@ enum Cmd {
     Selftest(SelftestArgs),
     /// Delete the work directory (builds, inputs, cold-cache copies, logs).
     Clean(CleanArgs),
+    /// The validation matrix: one cell, a sweep of estimates, the report
+    /// (`tools/matrix.py` runs a subset).
+    #[command(subcommand)]
+    Matrix(MatrixCmd),
     /// Runs inside the systemd-run scope of one repetition (used by `run`).
     #[command(hide = true)]
     Measure(MeasureArgs),
     /// The load of the self-test.
     #[command(hide = true)]
     Burn(BurnArgs),
+}
+
+#[derive(Subcommand, Debug)]
+enum MatrixCmd {
+    /// Plan and run one operation on a graph file; print its record as one JSON line.
+    Cell(CellArgs),
+    /// Plan an operation at budgets 1% apart and check the estimates; print one JSON line.
+    Sweep {
+        /// The .eg file.
+        graph: PathBuf,
+        /// The operation.
+        #[arg(long, value_enum)]
+        op: cell::Op,
+        /// The most threads (default: the planner's choice).
+        #[arg(long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
+    },
+    /// Guarantees per cell, then the regret, step and gap tables, from the rows of
+    /// tools/matrix.py. Exit status 1 when a guarantee is broken.
+    Report {
+        /// Row files of tools/matrix.py, of one machine or several.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Result files of the references spec, for the gap table.
+        #[arg(long, value_name = "FILE", num_args = 1..)]
+        references: Vec<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug)]
+struct CellArgs {
+    /// The .eg file.
+    graph: PathBuf,
+    /// The operation.
+    #[arg(long, value_enum)]
+    op: cell::Op,
+    /// The budget in bytes (default: the planner's default).
+    #[arg(long, value_name = "BYTES")]
+    memory: Option<u64>,
+    /// The most threads (default: the planner's choice).
+    #[arg(long, value_name = "N")]
+    threads: Option<NonZeroUsize>,
+    /// Force this regime instead of the planner's choice.
+    #[arg(long, value_enum)]
+    regime: Option<cell::Forced>,
+    /// How a streamed plan reads the data part.
+    #[arg(long, value_enum, default_value_t)]
+    read: cell::Read,
+    /// The slow drive: a streamed plan reads at most this many bytes per second.
+    #[arg(long, value_name = "BYTES")]
+    read_rate: Option<u64>,
+    /// Runs in the process, each timed and hashed.
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    repetitions: u32,
 }
 
 #[derive(Args, Debug)]
@@ -372,6 +433,7 @@ fn dispatch(cli: Cli) -> Result<ExitCode, String> {
         Cmd::Measure(args) => measure_command(&args),
         Cmd::Selftest(args) => selftest(registry()?, root, &args),
         Cmd::Clean(args) => clean(registry()?, root, &args),
+        Cmd::Matrix(cmd) => matrix(cmd),
         Cmd::Burn(args) => {
             selftest::burn(
                 args.threads,
@@ -923,6 +985,51 @@ fn clean(registry: Registry, data: DataRoot, args: &CleanArgs) -> Result<ExitCod
     }
     std::fs::remove_dir_all(&target).map_err(|e| format!("deleting {}: {e}", target.display()))?;
     out!("deleted {} ({})", target.display(), human_size(size));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
+    match cmd {
+        MatrixCmd::Cell(a) => {
+            let record = cell::run(&cell::Cell {
+                graph: a.graph,
+                op: a.op,
+                memory: a.memory,
+                threads: a.threads,
+                regime: a.regime,
+                read: a.read,
+                read_rate: a.read_rate,
+                repetitions: a.repetitions,
+            })?;
+            out!("{record}");
+        }
+        MatrixCmd::Sweep { graph, op, threads } => out!("{}", cell::sweep(&graph, op, threads)?),
+        MatrixCmd::Report { files, references } => {
+            let mut rows = Vec::new();
+            for f in &files {
+                let text = std::fs::read_to_string(f)
+                    .map_err(|e| format!("cannot read {}: {e}", f.display()))?;
+                for (i, line) in text
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, l)| !l.trim().is_empty())
+                {
+                    rows.push(
+                        serde_json::from_str(line)
+                            .map_err(|e| format!("{}:{}: not JSON: {e}", f.display(), i + 1))?,
+                    );
+                }
+            }
+            let mut refs = Vec::new();
+            for f in &references {
+                refs.extend(row::read_rows(f)?);
+            }
+            out!("{}", matrix_report::text(&rows, &refs));
+            if !matrix_report::guarantees(&rows).is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 

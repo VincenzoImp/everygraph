@@ -97,11 +97,16 @@ dependencies = [
  "everygraph-community",
  "everygraph-core",
  "everygraph-format",
+ "everygraph-fuzz-harness",
  "everygraph-kernels",
  "everygraph-map",
  "flate2",
  "libfuzzer-sys",
 ]
+
+[[package]]
+name = "everygraph-fuzz-harness"
+version = "0.0.0"
 
 [[package]]
 name = "everygraph-kernels"
