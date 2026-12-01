@@ -80,9 +80,9 @@ g.eg | 131 kB | created <date> from g.txt
   file      generation 4 | 23 sections | 12.3 kB reclaimable
 
   computed so far
-    components  5.3 kB | 3 components | <time> | <date> | <age>
-    kcore       5.2 kB | largest core 2 | <time> | <date> | <age>
-    pagerank    5.4 kB | 76 iterations | <time> | <date> | <age>
+    components  5.4 kB | 3 components | <time> | <date> | <age>
+    kcore       5.3 kB | largest core 2 | <time> | <date> | <age>
+    pagerank    5.5 kB | 76 iterations | <time> | <date> | <age>
 
   next: everygraph compact g.eg
 $ echo $?
