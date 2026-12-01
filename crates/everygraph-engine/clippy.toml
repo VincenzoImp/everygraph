@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The allocation rule of the kernel crates (issue #31, DESIGN D11): every large buffer
+# The allocation rule of the kernel crates (DESIGN D11): every large buffer
 # is reserved against the memory budget before it is allocated, so it is allocated
 # through `everygraph_core::NodeArray` (a fixed length), `SegVec` (a vector that
 # grows), `ScratchPool` or next to a `Reservation`, never sized directly. The same
@@ -215,7 +215,7 @@ disallowed-methods = [
     { path = "std::io::stderr", reason = "no standard streams in everygraph-engine" },
 
     # The allocation rule (below the portability lists; identical in the four kernel crates).
-    { path = "std::vec::Vec::with_capacity", reason = "size large buffers through the memory budget: `NodeArray::try_from_fn` for a fixed length, `SegVec::try_reserve` for a vector that grows (issue #31)" },
+    { path = "std::vec::Vec::with_capacity", reason = "size large buffers through the memory budget: `NodeArray::try_from_fn` for a fixed length, `SegVec::try_reserve` for a vector that grows (DESIGN D11)" },
     { path = "std::vec::Vec::reserve", reason = "growth must be reserved against the memory budget: `SegVec::try_reserve`" },
     { path = "std::vec::Vec::reserve_exact", reason = "growth must be reserved against the memory budget: `SegVec::try_reserve`" },
     { path = "std::vec::Vec::try_reserve", reason = "fallible, but not counted: `SegVec::try_reserve` reserves against the memory budget" },

@@ -6,7 +6,7 @@
 # process, their median and minimum; loading is reported apart), both through the example `edge_map_bench` on raw
 # CSR in the heap:
 #
-# - `engine-scc`: `scc`, on the out-lists and the in-lists (`csr/twitter-dir-in`; the
+# - `engine-scc`: `scc`, on the out-lists and the in-lists (`export/twitter-dir-in`; the
 #   road network is symmetric, so its lists are both).
 # - `tarjan`: Tarjan's algorithm, iterative, on the out-lists, one thread.
 #
@@ -21,7 +21,7 @@
 
 schema = 1
 name = "scc"
-description = "Issue #223: strong components by BGSS against a sequential Tarjan"
+description = "Strong components by BGSS against a sequential Tarjan"
 reference = "plan/issues/m3-20-scc.md; docs/research/sota-kernels.md § 3"
 binaries = ["{bench}"]
 
@@ -36,6 +36,11 @@ timeout = "20m"
 bench = "{repo}/target/release/examples/edge_map_bench"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "twitter-dir", "twitter-dir-in", "roadnet-ca"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
@@ -44,8 +49,8 @@ command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everyg
 name = "engine-scc-twitter"
 group = "scc"
 description = "scc on twitter-2010, out- and in-lists"
-dataset_path = "csr/twitter-dir"
-command = ["{bench}", "run", "--graph", "{dataset}", "--in", "{data}/csr/twitter-dir-in", "--source", "raw", "--kernel", "scc", "--threads", "{threads}", "--reps", "1"]
+dataset_path = "export/twitter-dir"
+command = ["{bench}", "run", "--graph", "{dataset}", "--in", "{data}/export/twitter-dir-in", "--source", "raw", "--kernel", "scc", "--threads", "{threads}", "--reps", "1"]
 conditions = { graph = "twitter-2010", code = "everygraph-kernels", kernel = "scc (BGSS)", storage = "raw CSR in the heap, out and in", level = "in-process kernel time, one per process" }
 record_json = { hash = "/hash", components = "/result/components" }
 metric = [
@@ -58,7 +63,7 @@ primary = "seconds"
 name = "engine-scc-road"
 group = "scc"
 description = "scc on roadNet-CA, its symmetric lists as out- and in-lists"
-dataset_path = "csr/roadnet-ca"
+dataset_path = "export/roadnet-ca"
 command = ["{bench}", "run", "--graph", "{dataset}", "--in", "same", "--source", "raw", "--kernel", "scc", "--threads", "{threads}", "--reps", "3"]
 conditions = { graph = "roadnet-ca", code = "everygraph-kernels", kernel = "scc (BGSS)", storage = "raw CSR in the heap", level = "in-process kernel time, 3 iterations" }
 record_json = { hash = "/hash", components = "/result/components" }
@@ -73,7 +78,7 @@ primary = "seconds"
 name = "tarjan"
 group = "scc"
 description = "Tarjan's algorithm, sequential, on the out-lists"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["twitter-dir", "roadnet-ca"] }
 threads = [1]
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "tarjan", "--threads", "1", "--reps", "3"]

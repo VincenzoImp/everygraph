@@ -45,6 +45,12 @@ timeout = "30m"
 bench = "{repo}/target/release/examples/view_bench"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+memory_limit = "16G"
+command = ["{everygraph_bench}", "--data", "{data}", "export", "orkut", "twitter-sym"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-query", "--example", "view_bench"]
@@ -54,7 +60,7 @@ needed_by = ["whole", "views", "identity"]
 name = "whole"
 group = "views"
 description = "the kernels on the whole graph"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["orkut", "twitter-sym"], kernel = ["pr64", "bfs", "cc"] }
 command = ["{bench}", "--graph", "{dataset}", "--select", "edges", "--keep", "100", "--form", "whole", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "3"]
 conditions = { graph = "{graph}", code = "everygraph-kernels through run::run", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, 3 iterations" }
@@ -69,7 +75,7 @@ primary = "seconds"
 name = "views"
 group = "views"
 description = "the kernels on an edge or node view, as a mask and materialized"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["orkut", "twitter-sym"], kernel = ["pr64", "bfs", "cc"], select = ["edges", "nodes"], keep = ["1", "5", "10", "25", "50", "90"], form = ["mask", "materialized"] }
 command = ["{bench}", "--graph", "{dataset}", "--select", "{select}", "--keep", "{keep}", "--form", "{form}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "3"]
 conditions = { graph = "{graph}", code = "everygraph-query views over everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap; view {select} {keep} %, {form}", level = "in-process kernel time, 3 iterations; view build and materialization timed apart" }
@@ -87,7 +93,7 @@ primary = "seconds"
 name = "identity"
 group = "identity"
 description = "PageRank f64 on a 10 % edge view and a 10 % node view of orkut, as a mask and materialized, at 1 and 16 threads: the same hash"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 threads = [1, 16]
 matrix = { select = ["edges", "nodes"], form = ["mask", "materialized"] }
 command = ["{bench}", "--graph", "{dataset}", "--select", "{select}", "--keep", "10", "--form", "{form}", "--kernel", "pr64", "--threads", "{threads}", "--reps", "1"]

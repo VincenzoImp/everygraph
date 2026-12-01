@@ -30,7 +30,7 @@
 
 schema = 1
 name = "edge-map"
-description = "Issue #44: the kernels on the edge-map framework, raw and compressed"
+description = "The kernels on the edge-map framework, raw and compressed"
 reference = "plan/issues/m3-01-edge-map.md; docs/FINDINGS.md § B1, § M1-13"
 binaries = ["{bench}"]
 
@@ -48,6 +48,11 @@ bench = "{repo}/target/release/examples/edge_map_bench"
 store = "{work}/{spec}/store-orkut"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "orkut"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
@@ -55,7 +60,7 @@ needed_by = ["edge-map", "edge-map-sources"]
 
 [[prepare]]
 name = "store-orkut"
-shell = "rm -rf {store}.part {store} && {bench} encode --graph {data}/csr/orkut --out {store}.part > /dev/null && mv {store}.part {store}"
+shell = "rm -rf {store}.part {store} && {bench} encode --graph {data}/export/orkut --out {store}.part > /dev/null && mv {store}.part {store}"
 creates = "{store}/adjacency.data"
 needed_by = ["edge-map", "edge-map-sources"]
 
@@ -63,7 +68,7 @@ needed_by = ["edge-map", "edge-map-sources"]
 name = "edge-map"
 group = "kernels"
 description = "the same kernels written once on the edge-map framework, raw and compressed sources in the heap"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 matrix = { kernel = ["pr32", "pr64", "wcc", "bfs"], source = ["raw", "compressed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{store}", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
 conditions = { graph = "orkut", code = "everygraph-kernels on the edge-map framework", kernel = "{kernel}", storage = "{source}, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
@@ -79,7 +84,7 @@ primary = "seconds"
 name = "edge-map-sources"
 group = "sources"
 description = "the same kernels on the compressed source, memory-mapped and streamed"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 threads = [16]
 matrix = { kernel = ["pr32", "wcc", "bfs"], source = ["mmap", "streamed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{store}", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]

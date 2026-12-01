@@ -8,8 +8,8 @@
 //! Every list a [`Source`](super::Source) hands out is checked to name only nodes below
 //! the node count. Kernels then index per-node arrays with those targets many times per
 //! entry, and the compiler cannot see that the targets are in range. The bounds checks
-//! cost up to a third of the time of WCC on orkut at one thread (interleaved A/B against
-//! `lab/b1-core`, PR #202). So the proof that a target is in range is carried in its
+//! cost up to a third of the time of WCC on orkut at one thread (interleaved A/B in
+//! PR #202). So the proof that a target is in range is carried in its
 //! type, and indexing with it skips the check.
 //!
 //! # The proof

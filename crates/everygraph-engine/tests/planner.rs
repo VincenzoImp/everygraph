@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
@@ -57,6 +57,9 @@ use serde_json::Value;
 
 #[path = "../../everygraph-kernels/tests/support/mod.rs"]
 mod support;
+
+mod schema;
+use schema::{check_schema, schema_errors};
 
 fn threads(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
@@ -1447,52 +1450,6 @@ fn json(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-/// Every ```` ```json ```` block with a `$schema` key in `docs/ux-contract.md`, by `$id`.
-fn schemas() -> &'static BTreeMap<String, Value> {
-    static SCHEMAS: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
-    SCHEMAS.get_or_init(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ux-contract.md");
-        let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
-        let mut found = BTreeMap::new();
-        for block in text.split("```json\n").skip(1) {
-            let value: Value = serde_json::from_str(block.split("\n```").next().unwrap()).unwrap();
-            if let (Some(id), Some(_)) = (
-                value.get("$id").and_then(Value::as_str),
-                value.get("$schema"),
-            ) {
-                found.insert(id.to_owned(), value.clone());
-            }
-        }
-        found
-    })
-}
-
-/// Checks `doc` against the closed schema `urn:everygraph:schema:NAME`, where `NAME` is
-/// a name, its version and a JSON pointer into it, if any (`plan:1#/$defs/phase`).
-fn check_schema(name: &str, doc: &Value) {
-    let errors = schema_errors(name, doc);
-    assert!(errors.is_empty(), "{name}: {errors:?}\n{doc}");
-}
-
-/// What `doc` breaks of the schema [`check_schema`] names.
-fn schema_errors(name: &str, doc: &Value) -> Vec<String> {
-    let id = format!("urn:everygraph:schema:{name}");
-    let mut registry = jsonschema::Registry::new();
-    for (uri, s) in schemas() {
-        registry = registry.add(uri, s.clone()).unwrap();
-    }
-    let registry = registry.prepare().unwrap();
-    let validator = jsonschema::options()
-        .with_registry(&registry)
-        .build(&serde_json::json!({ "$ref": id }))
-        .unwrap();
-    validator
-        .iter_errors(doc)
-        .map(|e| format!("{}: {e}", e.instance_path()))
-        .collect()
-}
-
 #[test]
 #[ignore = "the plan schema in docs/ux-contract.md runs ahead of the code; f1-07-planner-v2 brings the code to it and re-enables this test"]
 fn plans_and_refusals_are_valid_against_the_closed_schemas() {
@@ -1611,7 +1568,8 @@ Plan for components() on test.eg
             r#"{"schema":1,"operation":"pagerank",
             "parameters":{"damping":0.85,"max_iter":100,"precision":"full","tol":1e-6},
             "input":null,
-            "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false},
+            "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false,
+                "hints":{"largest_component":null,"levels":null}},
             "detected":null,
             "machine":{"cores":16,"hardware_threads":32,"memory_bytes":32000000000,
                 "memory_free_bytes":16000000000,"memory_limit_bytes":32000000000},
@@ -1644,6 +1602,7 @@ Plan for components() on test.eg
             ("estimate", "#/properties/estimate"),
             ("scratch", "#/properties/scratch"),
             ("output", "#/properties/output"),
+            ("graph", "#/$defs/graph"),
         ] {
             check_schema(&format!("plan:1{at}"), &doc[part]);
         }
@@ -1804,6 +1763,7 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         held: 0,
         opened: 0,
         inn: None,
+        hints: everygraph_engine::hints::Hints::default(),
     };
     let bfs = search(0, None, "out");
     let budget = 16 << 30;

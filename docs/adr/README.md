@@ -30,7 +30,7 @@ the result file under `lab/*/results`. In the same sentence it says the graph, t
 count, the numeric precision where it matters, and the machine state:
 
 - **idle** — the idle-machine re-runs of 2026-11-24 (FINDINGS "Idle-machine re-runs"):
-  `lab/b1-core/results/bench/`; `lab/b2-leiden/results/scaling/`, `…/quality/`,
+  `79446ebc88b2:lab/b1-core/results/bench/`; `lab/b2-leiden/results/scaling/`, `…/quality/`,
   `…/hier/` and `…/refs/` with their whole-machine tables in
   `lab/b2-leiden/results/summary.txt`; and `lab/a-baselines/results/`;
 - **shared** — every other lab number, taken while up to eight experiments ran at once

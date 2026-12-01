@@ -32,7 +32,7 @@ a reused id would silently change what an old result describes (r9 R4).
 
 - **Cost of u64 targets** (FINDINGS "Idle-machine re-runs", B1 table; idle; orkut;
   PageRank 20 iterations, 32 threads, heap-loaded, uncompressed;
-  `lab/b1-core/results/bench/kernels.jsonl`, label `probe`): f32 state 0.70 s with u64
+  `79446ebc88b2:lab/b1-core/results/bench/kernels.jsonl`, label `probe`): f32 state 0.70 s with u64
   targets vs 0.375 s with u32 (+87%); f64 state
   0.80 vs 0.47 s (+71%). One kernel, one graph.
 - **The compressed form does not care** (FINDINGS § C; shared): gap codes give identical

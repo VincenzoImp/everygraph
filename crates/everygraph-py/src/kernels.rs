@@ -18,6 +18,7 @@ use std::path::Path;
 use arrow_array::ArrayRef;
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, Reservation};
+use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Origin, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
 use everygraph_format::adjacency::AdjacencyEvents;
@@ -174,6 +175,8 @@ pub(crate) fn plan(
 ) -> Result<planner::Plan, Failure> {
     let file = g.file();
     let mut facts = g.facts().clone();
+    facts.hints = Hints::of(parts.lists(g).file, file.directed(), file.nodes())
+        .map_err(|e| failure(op, RunError::Stored(e), 0))?;
     facts.held += parts.held();
     let results = parts.lists(g).file;
     facts.kept =

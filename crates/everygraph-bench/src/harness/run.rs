@@ -413,6 +413,7 @@ impl Runner<'_> {
         s.set("repo", self.ctx.repo.display().to_string());
         s.set("data", self.ctx.data.path().display().to_string());
         s.set("work", self.ctx.work.display().to_string());
+        s.set("everygraph_bench", self.ctx.exe.display().to_string());
         s.set("spec", self.spec.name.clone());
         s
     }

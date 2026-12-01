@@ -28,7 +28,7 @@ hardware threads).
 ## Evidence
 
 From 16 to 32 threads (FINDINGS "Idle-machine re-runs"; idle; uncompressed arrays;
-`lab/b1-core/results/bench/kernels.jsonl` for orkut kernels,
+`79446ebc88b2:lab/b1-core/results/bench/kernels.jsonl` for orkut kernels,
 `lab/b2-leiden/results/summary.txt` and `lab/b2-leiden/results/scaling/` for communities):
 - orkut, no gain or a loss: PageRank f32 0.37 → 0.38 s; components 13 → 15 ms; BFS
   22 → 22 ms; k-core 0.30 → 0.37 s.

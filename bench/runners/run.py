@@ -3,8 +3,9 @@
 
     python run.py TOOL TASK --graph DIR [--threads N] [--work DIR] [...]
 
-One process runs one task of one tool on a graph in the lab's glab-csr-v0 format
-(offsets.u64, targets.u32, symmetric, sorted, no self-loops) and prints one JSON line:
+One process runs one task of one tool on a graph exported by `everygraph-bench export`
+(offsets.u64, targets.u32, symmetric, sorted, no self-loops; bench/README.md, "Inputs")
+and prints one JSON line:
 
     {"tool", "version", "task", "algorithm", "options", "graph", "threads",
      "load_seconds", "seconds", "result": {...}}
@@ -995,7 +996,7 @@ def main():
     p.add_argument("tool", choices=sorted(TOOLS) + ["convert", "gap", "gbbs", "pkc", "pasgal",
                                                      "validate"])
     p.add_argument("task", nargs="?", default="")
-    p.add_argument("--graph", help="glab-csr-v0 directory")
+    p.add_argument("--graph", help="raw CSR directory (everygraph-bench export)")
     p.add_argument("--threads", type=int, default=1)
     p.add_argument("--iterations", type=int, default=20, help="PageRank iterations where the tool takes a count")
     p.add_argument("--work", help="directory for the tool's own files")
