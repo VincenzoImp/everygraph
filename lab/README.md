@@ -30,6 +30,7 @@ cites are deleted; git keeps them.
 | `e-map` | Layout, tile pyramid, PMTiles container, WebGL2 viewer | `REPORT.md`, FINDINGS § E | kept | layout, tiles and viewer are not in the product yet (#67, #69, #71); #280 runs `gmap layout` |
 | `f1-query` | Id dictionary, point queries, properties, views | FINDINGS § F1 | code deleted | dictionary #34, property columns #37, point queries #90, views #93; its spec `mmap-hints` is retired |
 | `f2-python` | Query-engine comparison, PyO3 binding, NetworkX backend | FINDINGS § F2 | kept | NetworkX backend and dispatch (#86, #176) |
+| `f3-05-refinement-ooc` | #532, refinement out of core: options B and D against the per-node rule | FINDINGS § F3-05, ADR 0015 second amendment, `README.md` (exploratory) | kept: `arms.patch` and scripts | `m4-04-ooc-leiden` builds option B from arm `b` |
 | `g-wasm` | The same core in the browser | FINDINGS § G | kept | the browser tier is not built (#108) |
 | `m1-01-tracer` | #15, Friendster from text to a map | FINDINGS § M1-01 | code deleted | its spec `tracer` is retired; the product map pipeline is F4 (#458) |
 | `m1-02-ooc-leiden` | #16, out-of-core Leiden | FINDINGS § M1-02 | kept | #60 ports its bucket aggregation, reservations and fault tests |

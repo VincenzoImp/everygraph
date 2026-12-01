@@ -40,6 +40,8 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § M1-17 | Chunked hub records before the `.eg` freeze (#174): no-go | shared; counts load-independent, times interleaved A/B |
 | § Official product runs against their targets | The streamed regime (#46) and parity with GAP, missed | idle |
 | § Review 2026-12 | Which numbers above the review refuted, corrected or narrowed, and its own experiments | exploratory; one official file cited |
+| § F3-02 | The schedule of deterministic Leiden (#454) | shared; exploratory |
+| § F3-05 | Refinement out of core: options B and D (#532) | shared; exploratory |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
 section are reported in their own README (`lab/README.md` lists them).
@@ -2015,3 +2017,62 @@ max] of modularity; "against the spread" places the median of after in before's 
   106.5 GB, after 63.2 GB; less the 20.3 GB that whole scans read, that is 2.09 and
   1.04 stores per sweep (4 sweeps). Refinement still reads 224–225 GB, about 21.8 stores. Times: after ÷
   before 0.81 and 0.77, local moving alone 0.81.
+
+## F3-05 — refinement out of core: options B and D (#532; 2026-12-01, shared machine)
+
+**Every time ratio here is exploratory** (load 3–52; other agents ran builds and
+benchmarks). Modularity, hashes, counts and bytes read do not depend on load. Lab arms on
+the product's schedule (`lab/f3-05-refinement-ooc/`, `arms.patch`, chosen by
+`EG_REFINE`): `today` (a refinement sub-round per node), `b` (option B: a sub-round per
+block of local moving, block-sequential with a per-block overlay, frozen state across
+blocks), `d` (option D, pLeidenR: one drawn neighbour per node, a forest, prefix of
+positive gains; `dbest` picks the largest gain). Deterministic mode, greedy refinement,
+16 threads, each case under `systemd-run --user --scope -p MemoryMax=… -p
+MemorySwapMax=0`. Rows: `bench/results/refinement-ooc/exploratory/20261201-*.jsonl`;
+commands and the full tables in the lab README.
+
+**Bytes, level 0, block cache of about a quarter of the store** (direct reads, K = 64,
+seed 1; 8 GiB, twitter-sym 16 GiB; Friendster 2.5 GiB of frames at 8 GiB, two rounds):
+stores read by refinement in its pass, and in total:
+
+| Graph | Today | B | D | Refinement off, total |
+|---|---|---|---|---|
+| web-google | 21.24 / 28.51 | 1.04 / 8.29 | 1.95 / 9.23 | 6.26 |
+| roadNet-CA | 37.31 / 56.65 | 1.22 / 20.38 | 1.77 / 20.95 | 18.26 |
+| lj | 60.03 / 69.38 | 1.04 / 10.35 | 1.96 / 11.31 | 8.32 |
+| orkut | 25.09 / 34.43 | 1.05 / 10.43 | 1.96 / 11.37 | 8.38 |
+| twitter-sym | 24.49 / 30.60 | 1.04 / 7.17 | 1.96 / 8.13 | 5.13 |
+| Friendster | 21.53–21.65 / 28.62–28.74 | 1.01 / 8.11 | 1.89–1.96 / 9.00–9.10 | 6.12 |
+
+- **Friendster level 0 at 8 GiB** (store data 10.32 GB): today 295.4 and 296.7 GB, B
+  83.7 GB (both rounds), D 92.9 and 94.0 GB, refinement off 63.1 and 63.2 GB. Peak RSS
+  6.78–6.93 GiB in every arm with refinement. Time ÷ today, paired by round: B 0.37 and
+  0.41, D 0.38 and 0.39. One level gives one partition in every arm
+  (`d6e3ae5f3626bed9`, as in § F3-02): refinement acts on the next level.
+- **Quality in RAM** (7 seeds, Q median against today's range; one and three
+  iterations; twitter-sym one iteration):
+
+  | Graph | Iter. | Today: Q | B: Q | B against today | B time ÷ today | D against today | dbest against today |
+  |---|---|---|---|---|---|---|---|
+  | web-google | 1 | 0.97757 [0.97746, 0.97760] | 0.97757 [0.97751, 0.97761] | in | 1.04 | **below** | in |
+  | web-google | 3 | 0.97812 [0.97809, 0.97812] | 0.97812 [0.97809, 0.97813] | in | 1.01 | **below** | **below** |
+  | roadnet-ca | 1 | 0.99213 [0.99209, 0.99215] | 0.99232 [0.99228, 0.99234] | above | 0.99 | above | above |
+  | roadnet-ca | 3 | 0.99316 [0.99312, 0.99318] | 0.99317 [0.99315, 0.99318] | in | 0.89 | **below** | **below** |
+  | lj | 1 | 0.75250 [0.74644, 0.75630] | 0.75211 [0.74611, 0.75656] | in | 0.96 | **below** | in |
+  | lj | 3 | 0.77015 [0.76573, 0.77103] | 0.77027 [0.76562, 0.77099] | in | 1.00 | **below** | in |
+  | orkut | 1 | 0.67359 [0.66424, 0.67962] | 0.67163 [0.66681, 0.67990] | in | 0.99 | in | in |
+  | orkut | 3 | 0.68790 [0.68270, 0.69390] | 0.69352 [0.68624, 0.69429] | in | 1.01 | **below** | in |
+  | twitter-sym | 1 | 0.47802 [0.47675, 0.48036] | 0.47789 [0.47480, 0.48014] | in | 1.00 | killed at 32 GiB | killed at 32 GiB |
+
+- **twitter-sym rests on seeds 4–7.** With seeds 1–3, B's median (0.47667) was below
+  today's range (0.47675–0.47829). Today's seed 6 was killed once while other jobs ran
+  and completed when re-run alone.
+- **D grows the next level.** Level-1 quotient entries ÷ today (median, one iteration):
+  orkut D 2.63, dbest 2.64; lj 1.12 and 1.35; twitter-sym D 1.50 (seed 1, a run stopped
+  after two levels at 33.6 GB of RSS); B 0.87–0.99 on every graph.
+- **Same bits.** One hash per graph and arm at 1, 4 and 16 threads (seed 1; twitter-sym
+  today and B). Full runs through the block cache give the raw source's hash in all 20
+  cases (web-google, roadNet-CA, lj, orkut × today, B at 16 and 4 threads, D, dbest).
+- **Decision:** option B (ADR 0015, second amendment); `m4-04-ooc-leiden` implements it.
+  Not done: option E built, twitter-sym at three iterations, sk-2005, budgets below a
+  quarter of the store.
