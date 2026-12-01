@@ -89,8 +89,9 @@ and the rates each run measured. Absolute times from a shared runner are never r
   and not recorded (D-08), and ADR triggers fired with no change (0004, 0011, 0014, 0029).
 
 Not yet measured: everything the matrix adds. No web graph in crawl order, road graph as
-a kernel input, graph without a giant component, slow drive, NUMA machine or graph above
-2^27 nodes has run through the product.
+a kernel input, graph without a giant component, slow drive or NUMA machine has run
+through the product. Above 2^27 nodes the `scale` subset has run once (exploratory,
+`bench/results/matrix/exploratory/20261201T104500Z-scale-linux-x86_64.jsonl.xz`).
 
 ## Consequences
 
