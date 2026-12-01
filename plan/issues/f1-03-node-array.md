@@ -22,6 +22,8 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Eager commit on Windows (REPORT § 6.5, open): Windows commits memory when it is reserved, not when it is touched, so a large array counts against the commit limit at once. The page backend reserves and commits by segment there, and the ledger counts committed bytes. Decide it here, with a test on the Windows runner.
 
 **Acceptance criteria**
+- [ ] `NodeCells` (edge_map/node.rs; used by scc, components, proof and community) is resolved as ADR 0034 says: one per-node container type, with the branded unchecked view kept only as a view over `NodeArray`, or the ADR states why it stays.
+- [ ] Every user-facing refusal that cites the closed #169 (`engine/src/run.rs`, `kernels/edge_map/{mod,view}.rs`, `query/src/views.rs`) is removed with the limit it names.
 - [ ] A build on a file sink that is not memory-mapped writes an index part or an `.events` section above 1 GiB (today it fails with `TooLarge` after the lists are written, about 1.7·10^9 nodes at average degree 2; found by the review of PR #516), and `Layout::new` checks such limits before any work.
 - [ ] `rg 'ONE_SEGMENT|#169|issues/169' crates` finds nothing; `unsupported` has no node-count rule
 - [ ] `rg 'SegVec::try_with_len' crates` finds no product use: a `SegVec` is only a vector that grows
