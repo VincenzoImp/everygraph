@@ -143,7 +143,7 @@ fn run(
                 } else {
                     peel(&plan, &memory, sampler).unwrap()
                 };
-                core.map(|c| c.iter().map(|a| a.load(Relaxed)).collect())
+                core.map(|c| c.core.iter().map(|a| a.load(Relaxed)).collect())
             },
         )
     })

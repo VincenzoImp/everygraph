@@ -269,7 +269,7 @@ fn time_plan<S: Source>(
                 (hash, summary)
             }
             "kcore" => {
-                let core = kcore(plan, memory).expect("kcore");
+                let core = kcore(plan, memory).expect("kcore").core;
                 secs.push(t.elapsed().as_secs_f64());
                 let core: Vec<u32> = core.iter().map(|c| c.load(Relaxed)).collect();
                 let max = core.iter().copied().max().unwrap_or(0);

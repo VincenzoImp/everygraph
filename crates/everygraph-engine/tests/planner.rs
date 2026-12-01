@@ -1604,7 +1604,8 @@ Plan for components() on test.eg
             r#"{"schema":1,"operation":"pagerank",
             "parameters":{"damping":0.85,"max_iter":100,"precision":"full","tol":1e-6},
             "input":null,
-            "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false},
+            "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false,
+                "hints":{"largest_component":null,"levels":null}},
             "detected":null,
             "machine":{"cores":16,"hardware_threads":32,"memory_bytes":32000000000,
                 "memory_free_bytes":16000000000,"memory_limit_bytes":32000000000},
@@ -1796,6 +1797,7 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         held: 0,
         opened: 0,
         inn: None,
+        hints: everygraph_engine::hints::Hints::default(),
     };
     let bfs = search(0, None, "out");
     let budget = 16 << 30;

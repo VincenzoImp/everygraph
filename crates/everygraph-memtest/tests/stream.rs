@@ -90,7 +90,7 @@ fn kernels<S: Source>(source: &S, memory: &Memory, settings: Settings) -> [u64; 
                 .unwrap()
                 .distance,
         );
-        let core = load(&kcore(&plan, memory).unwrap());
+        let core = load(&kcore(&plan, memory).unwrap().core);
         let degree = hash(degrees(&plan, memory, Loop::Once).unwrap().iter().copied());
         [rank, labels, depth, core, degree]
     })

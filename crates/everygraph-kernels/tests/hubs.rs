@@ -95,7 +95,7 @@ fn run<S: Source + Sync>(
     let memory = Memory::unlimited();
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
         Plan::with(source, &memory, Settings::default(), |plan| {
-            let core = kcore(&plan, &memory).unwrap();
+            let core = kcore(&plan, &memory).unwrap().core;
             let core = core.iter().map(|c| u64::from(c.load(Relaxed))).collect();
             let d = sssp(&plan, costs, from, &Sssp::default(), &memory).unwrap();
             let dist = (0..plan.nodes()).map(|v| d.get(v)).collect();

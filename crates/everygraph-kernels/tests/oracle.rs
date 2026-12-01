@@ -284,7 +284,7 @@ fn run_kernel<S: Source>(
                 .map(|l| Output::Labels(load(l))),
             Kernel::CoreNumber => kcore(&po, &memory)
                 .map_err(e)
-                .map(|c| Output::Ints(load(c).into_iter().map(|c| Some(c.into())).collect())),
+                .map(|c| Output::Ints(load(c.core).into_iter().map(|c| Some(c.into())).collect())),
             Kernel::Degree | Kernel::DegreeOut | Kernel::DegreeIn => {
                 let own = if *kernel == Kernel::Degree {
                     Loop::Twice
