@@ -7,7 +7,7 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 
 **Context**
 - **Built** (PR #251): `crates/everygraph-memtest`. A matrix of operation × graph × budget × regime in process under a counting allocator and in a `systemd-run` scope; the slope test of untracked heap against n; a hill-climbing search over generator parameters; per-phase maxima; the budget-boundary search against the declared minimum; failing the k-th reservation. Job `no-oom` in `ci.yml`, nightly on a GitHub-hosted runner.
-- Its "Streamed" is the raw `Stream`, which no product path uses, and its "mapped" runs plan while the command line does not (`crates/everygraph-memtest/src/ops.rs`; audit D-09).
+- Its "Streamed" runs the product's compressed stream, read from the graph file by positional reads, since {{#f0-01-sources}}. Its "mapped" runs plan while the command line does not (`crates/everygraph-memtest/src/ops.rs`; audit D-09).
 - The nightly search failed on 2026-11-27 and 11-28 and passed on 11-29, all at commit 3ca779a7, with a fixed seed: the check is not repeatable. Its findings had no issue (audit D-02, note 5). They are now {{#f2-12-dictionary-untracked-heap}} and {{#f2-13-small-untracked-slopes}}.
 - Estimates of memory must be monotone in the budget; checking it needs no timing (review r7 T3; `docs/research/review-2026-12/r7-trust/experiments/e4a.md`: monotone over 48,384 steps).
 - REPORT § 8.2: every refusal names a smallest budget, and that budget then runs.

@@ -18,7 +18,7 @@ use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_fuzz_harness::{Linear, Outcome, Target};
-use everygraph_kernels::edge_map::{Csr, Settings};
+use everygraph_kernels::edge_map::{Raw, Settings};
 
 pub const TARGET: Target = Target {
     name: "hierarchy",
@@ -98,7 +98,7 @@ fn build(bytes: &[u8]) -> Option<Vec<u8>> {
         Some("provenance/ingest"),
     )
     .ok()?;
-    let csr = Csr::new(&offsets, &targets).ok()?;
+    let csr = Raw::new(&offsets, &targets).ok()?;
     let memory = Memory::unlimited();
     let options = Options::default();
     let c = leiden(&csr, &memory, Settings::default(), &options).expect("a graph");

@@ -48,7 +48,7 @@ PageRank iteration and one BFS; time relative to the unfiltered graph;
 - The planner rule comes from a crossover measurement (#93), not from the ~25% figure.
 - Both exist: `everygraph_kernels::edge_map::View` is a mask (a node and an entry
   bitset, a rank directory, the map to parent ids and the view's offsets) until it
-  copies its lists into a `RawCopy`. Until the measurement, the planner's rule
+  copies its lists into a `Raw` copy. Until the measurement, the planner's rule
   (`planner::view_form`) is provisional and follows the evidence above: materialized
   when the work reads every list twice or more and the copy takes at most 90% of the
   free budget, a mask otherwise. The measurement is `bench/specs/views.toml`.

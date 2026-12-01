@@ -60,6 +60,7 @@ refinement out of core still needs option B or D).
   first); branch protection; RAPL access; a second release-rights holder (D-20).
 
 ## Lessons that still change behaviour
+- After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
 
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
 

@@ -21,7 +21,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use everygraph_core::{Memory, par};
-use everygraph_kernels::edge_map::{Csr, Error, Node, Plan, Row, Source, Split, Worker};
+use everygraph_kernels::edge_map::{Error, Node, Plan, Raw, Row, Source, Split, Worker};
 
 use crate::column::{Column, GRAIN, offsets};
 use crate::level::{Strengths, Weights};
@@ -161,8 +161,8 @@ impl Quotient {
     }
 
     /// The graph as a source of the edge-map framework; the arrays are checked again.
-    pub(crate) fn csr(&self) -> Result<Csr<'_>, Error> {
-        Csr::new(&self.offsets, &self.targets)
+    pub(crate) fn csr(&self) -> Result<Raw<'_>, Error> {
+        Raw::new(&self.offsets, &self.targets)
     }
 }
 

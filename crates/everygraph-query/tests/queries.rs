@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Every point query against a model of its graph, on generated graphs with repeated
-//! pairs, kept loops and a hub, directed and undirected, on six sources that must agree
-//! (raw arrays, the raw copy, the compressed lists in the heap and memory-mapped, raw
-//! targets streamed, the compressed lists streamed in the smallest window). The model
+//! pairs, kept loops and a hub, directed and undirected, on five sources that must agree
+//! (raw arrays, the raw copy, the compressed lists in the heap and memory-mapped, the
+//! compressed lists streamed in the smallest window). The model
 //! answers from the specification's wording (`docs/api-sketch.md` § 2.12,
 //! `docs/spec/graph-semantics.md` § 6), not from the engine's algorithm: `khop`'s order
 //! is a sort by each node's parent and its position in the parent's list.

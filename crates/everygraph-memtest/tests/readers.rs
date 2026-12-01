@@ -19,9 +19,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use everygraph_core::{Budget, Memory, MemorySource, Pages, SegVec};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{
-    Compressed, CompressedStream, Csr, Node, Plan, Settings, Source, Stream, View, all,
-};
+use everygraph_io::faults::{self, Faulty};
+use everygraph_kernels::edge_map::{Compressed, Node, Plan, Raw, Settings, Source, View, all};
 use everygraph_memtest::counting::{self, Counting};
 use everygraph_memtest::ledger::Ledger;
 use everygraph_memtest::probe::alone;
@@ -137,22 +136,14 @@ fn readers_hold_no_more_heap_than_they_reserve() {
         let encoded = encode(&offsets, &targets).unwrap();
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
         let compressed = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-        let bytes = MemorySource::new(
-            targets
-                .iter()
-                .flat_map(|t| t.to_le_bytes())
-                .collect::<Vec<u8>>(),
-        );
-        let stream = Stream::new(&offsets, &bytes).unwrap();
-        let data = MemorySource::new(&encoded.data[..]);
-        let streamed = CompressedStream::new(&index, &data, 0).unwrap();
-        let csr = Csr::new(&offsets, &targets).unwrap();
+        let data = Faulty::new(MemorySource::new(&encoded.data[..]), faults::Plan::NONE);
+        let streamed = Compressed::streamed(&index, &data, 0).unwrap();
+        let csr = Raw::new(&offsets, &targets).unwrap();
         let (csr_view, compressed_view) = (view(&csr), view(&compressed));
         let mut materialized = view(&csr);
         materialized.materialize(&Memory::unlimited()).unwrap();
         for (name, over, grown) in [
             ("compressed", excess(&compressed), grown(&compressed)),
-            ("stream", excess(&stream), grown(&stream)),
             ("compressed stream", excess(&streamed), grown(&streamed)),
             ("view of a CSR", excess(&csr_view), grown(&csr_view)),
             (
