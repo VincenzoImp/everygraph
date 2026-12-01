@@ -19,12 +19,12 @@
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64};
 
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
 
 #[cfg(test)]
 use crate::aggregate::Quotient;
-use crate::column::{Column, GRAIN};
+use crate::array::{GRAIN, Whole, array};
 use crate::leiden::{Objective, Options};
 use crate::level::{Strengths, Weights, strengths};
 use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
@@ -33,15 +33,15 @@ use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
 #[derive(Debug)]
 pub struct Table {
     /// Nodes in each community.
-    pub nodes: Column<u32>,
+    pub nodes: NodeArray<u32>,
     /// Weight of the pairs inside each community, a kept loop once: `L(c)`. On an
     /// unweighted graph, the number of edges inside.
-    pub internal: Column<u64>,
+    pub internal: NodeArray<u64>,
     /// Sum of the strengths of its nodes, a kept loop counted twice: `S(c)`. On an
     /// unweighted graph, the sum of the degrees.
-    pub volume: Column<u64>,
+    pub volume: NodeArray<u64>,
     /// `S⁺(c) − S⁻(c)`, with directed weights only.
-    pub skew: Option<Column<i64>>,
+    pub skew: Option<NodeArray<i64>>,
     /// The weights are in units of `2^-s` (`EdgeWeights`); `None` on an unweighted
     /// graph.
     pub weight_scale: Option<i32>,
@@ -59,7 +59,7 @@ impl Table {
     /// projection for a directed graph.
     #[must_use]
     pub fn modularity(&self, gamma: f64) -> f64 {
-        self.normalized(gamma, squares(&self.volume, |&s| s))
+        self.normalized(gamma, squares(self.volume.whole(), |&s| s))
     }
 
     /// The directed modularity of Leicht and Newman at resolution `gamma`; `None`
@@ -67,7 +67,8 @@ impl Table {
     #[must_use]
     pub fn directed_modularity(&self, gamma: f64) -> Option<f64> {
         let skew = self.skew.as_ref()?;
-        let both = squares(&self.volume, |&s| s) - squares(skew, |d| d.unsigned_abs());
+        let both =
+            squares(self.volume.whole(), |&s| s) - squares(skew.whole(), |d| d.unsigned_abs());
         Some(self.normalized(gamma, both))
     }
 
@@ -76,7 +77,7 @@ impl Table {
     pub fn cpm(&self, gamma: f64) -> f64 {
         let inside: u64 = self.internal.iter().sum();
         let pairs: u128 = par::map_ranges(self.nodes.len(), GRAIN, |r| {
-            self.nodes[r]
+            self.nodes.whole()[r]
                 .iter()
                 .map(|&n| u128::from(n) * u128::from(n.saturating_sub(1)) / 2)
                 .sum::<u128>()
@@ -136,17 +137,21 @@ pub(crate) fn tally<S: Source>(
     map: &[u32],
     count: u32,
 ) -> Result<Table, Error> {
-    let sizes = k.and_then(|k| k.mass.as_deref());
-    let skew = k.and_then(|k| k.skew.as_deref());
+    let sizes = k.and_then(|k| k.mass.as_ref()).map(Whole::whole);
+    let skew = k.and_then(|k| k.skew.as_ref()).map(Whole::whole);
     let count = count as usize;
-    let nodes = Column::new(memory, "community nodes", count, |_| AtomicU32::new(0))?;
-    let internal = Column::new(memory, "community internal weight", count, |_| {
-        AtomicU64::new(0)
+    let mut nodes = array(memory, "community nodes", count, |_| 0_u32)?;
+    let mut internal = array(memory, "community internal weight", count, |_| 0_u64)?;
+    let mut volume = array(memory, "community volumes", count, |_| 0_u64)?;
+    let mut skews = array(memory, "community skews", skew.map_or(0, |_| count), |_| {
+        0_i64
     })?;
-    let volume = Column::new(memory, "community volumes", count, |_| AtomicU64::new(0))?;
-    let skews = Column::new(memory, "community skews", skew.map_or(0, |_| count), |_| {
-        AtomicI64::new(0)
-    })?;
+    let (n_of, l_of, s_of, d_of) = (
+        AtomicU32::from_mut_slice(nodes.whole_mut()),
+        AtomicU64::from_mut_slice(internal.whole_mut()),
+        AtomicU64::from_mut_slice(volume.whole_mut()),
+        AtomicI64::from_mut_slice(skews.whole_mut()),
+    );
     plan.scan((), all, |(): &mut (), (), _, row, _| {
         let c = map[row.node.index()];
         let (mut s, mut inside) = (0, 0);
@@ -160,18 +165,22 @@ pub(crate) fn tally<S: Source>(
         let size = sizes.map_or(1, |n| {
             u32::try_from(n[row.node.index()]).expect("below the node count")
         });
-        nodes[c].fetch_add(size, Relaxed);
-        internal[c].fetch_add(inside, Relaxed);
-        volume[c].fetch_add(s, Relaxed);
+        n_of[c].fetch_add(size, Relaxed);
+        l_of[c].fetch_add(inside, Relaxed);
+        s_of[c].fetch_add(s, Relaxed);
         if let Some(d) = skew {
-            skews[c].fetch_add(d[row.node.index()], Relaxed);
+            d_of[c].fetch_add(d[row.node.index()], Relaxed);
         }
     })?;
+    // Every pair inside was counted from both ends.
+    par::for_each_chunk_mut(internal.whole_mut(), GRAIN, |_, chunk| {
+        chunk.iter_mut().for_each(|x| *x /= 2);
+    });
     Ok(Table {
-        nodes: nodes.map(AtomicU32::into_inner),
-        internal: internal.map(|x| x.into_inner() / 2),
-        volume: volume.map(AtomicU64::into_inner),
-        skew: skew.map(|_| skews.map(AtomicI64::into_inner)),
+        nodes,
+        internal,
+        volume,
+        skew: skew.map(|_| skews),
         weight_scale,
     })
 }
@@ -282,17 +291,17 @@ impl Quotient {
     pub(crate) fn table(&self, memory: &Memory, settings: Settings) -> Result<Table, Error> {
         let csr = self.csr()?;
         let n = self.nodes();
-        let single = Column::new(memory, "membership", n as usize, |v| {
+        let single = array(memory, "membership", n as usize, |v| {
             u32::try_from(v).expect("a node id")
         })?;
         Plan::with(&csr, memory, settings, |plan| {
             tally(
                 &plan,
                 memory,
-                Weights::Entries(&self.weights),
+                Weights::Entries(self.weights.whole()),
                 None,
                 None,
-                &single,
+                single.whole(),
                 n,
             )
         })

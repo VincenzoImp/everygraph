@@ -145,7 +145,7 @@ fn shortfall(l: &Lists, o: &Options, reference: f64, what: &str) -> f64 {
             weights_of(l),
             &memory,
             Settings::default(),
-            &c.membership,
+            c.membership.as_slice().unwrap(),
         );
         let t = t.unwrap();
         let (q, m) = match (o.objective, o.use_direction) {
@@ -312,8 +312,11 @@ fn objective_values_equal_the_oracle_on_graphs_with_loops() {
 /// bits.
 fn outcome(c: &Communities) -> (Vec<Vec<u32>>, Vec<u32>, u32, u64, u64) {
     (
-        c.levels.iter().map(|l| l.to_vec()).collect(),
-        c.membership.to_vec(),
+        c.levels
+            .iter()
+            .map(|l| l.iter().copied().collect::<Vec<_>>())
+            .collect(),
+        c.membership.iter().copied().collect::<Vec<_>>(),
         c.count,
         c.modularity.to_bits(),
         c.quality.to_bits(),
@@ -687,7 +690,11 @@ fn nodes_whose_edges_weigh_zero_change_nothing() {
             };
             let what = format!("{variant}, directed: {directed}");
             let (a, b) = (run(&base, &o), run(&padded, &o));
-            assert_eq!(&b.membership[..n as usize], &a.membership[..], "{what}");
+            assert_eq!(
+                &b.membership.as_slice().unwrap()[..n as usize],
+                a.membership.as_slice().unwrap(),
+                "{what}"
+            );
             assert_eq!(b.modularity.to_bits(), a.modularity.to_bits(), "{what}");
             assert_eq!(b.quality.to_bits(), a.quality.to_bits(), "{what}");
             assert_eq!(
@@ -737,11 +744,15 @@ fn integer_weights_are_exact() {
         assert!(s >= 0);
         let scaled = |x: &[u64]| x.iter().map(|&x| x << s).collect::<Vec<_>>();
         assert_eq!(
-            &t.internal[..],
+            t.internal.as_slice().unwrap(),
             &scaled(&internal)[..],
             "directed: {directed}"
         );
-        assert_eq!(&t.volume[..], &scaled(&volume)[..], "directed: {directed}");
+        assert_eq!(
+            t.volume.as_slice().unwrap(),
+            &scaled(&volume)[..],
+            "directed: {directed}"
+        );
     }
 }
 
@@ -858,12 +869,12 @@ fn leiden_optimizes_the_directed_modularity() {
                 weights_of(&l),
                 &memory,
                 Settings::default(),
-                &c.membership,
+                c.membership.as_slice().unwrap(),
             );
             t.unwrap().directed_modularity(1.0).unwrap()
         };
         let (with, without) = (run(&l, &converge(true)), run(&l, &converge(false)));
-        let gain = best_single_move(&l, &with.membership);
+        let gain = best_single_move(&l, with.membership.as_slice().unwrap());
         let (q_with, q_without) = (q(&with), q(&without));
         eprintln!("seed {seed}: best move {gain:e}, directed {q_with:.5} against {q_without:.5}");
         assert!(gain <= 0.0, "seed {seed}: a single move gains {gain:e}");

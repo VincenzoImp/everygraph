@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use everygraph_community::{
     Communities, Iterations, Mode, Options, Refinement, SplitAt, leiden, modularity, table,
 };
-use everygraph_core::{BlockCache, Budget, CacheSettings, CacheStats, Memory, par};
+use everygraph_core::{BlockCache, Budget, CacheSettings, CacheStats, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource, PoolSettings, ReadPool};
 use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings};
@@ -170,8 +170,12 @@ struct Outcome {
 impl From<&Communities> for Outcome {
     fn from(c: &Communities) -> Self {
         Self {
-            membership: c.membership.to_vec(),
-            levels: c.levels.iter().map(|l| l.to_vec()).collect(),
+            membership: c.membership.iter().copied().collect::<Vec<_>>(),
+            levels: c
+                .levels
+                .iter()
+                .map(|l| l.iter().copied().collect::<Vec<_>>())
+                .collect(),
             modularity: c.modularity.to_bits(),
             count: c.count,
         }
@@ -279,7 +283,7 @@ fn disconnected(lists: &Lists, membership: &[u32]) -> usize {
 /// The checks every result passes; `p` is the oracle's projection when there is one.
 fn check(name: &str, lists: &Lists, p: Option<&Projection>, c: &Communities, o: &Options) {
     let gamma = o.resolution;
-    let m = &c.membership[..];
+    let m = c.membership.as_slice().unwrap();
     let n = lists.nodes();
     assert_eq!(m.len(), n as usize, "{name}");
     let mut next = 0;
@@ -536,7 +540,7 @@ fn modularity_is_within_the_gates_of_networkx_and_igraph() {
 fn hash(c: &Communities) -> u64 {
     c.levels
         .iter()
-        .flat_map(|l| l.iter())
+        .flat_map(NodeArray::iter)
         .fold(0xCBF2_9CE4_8422_2325, |h, &x| {
             (h ^ u64::from(x)).wrapping_mul(0x0000_0100_0000_01B3)
         })
@@ -572,7 +576,11 @@ fn same_partition(a: &[u32], b: &[u32]) -> bool {
 
 fn communities_with(n: u32, pairs: &[(u32, u32)], o: &Options) -> Vec<u32> {
     let s = store(&Lists::from_pairs(n, pairs));
-    run(&s, Kind::Raw, 3, 1 << 16, o).membership.to_vec()
+    run(&s, Kind::Raw, 3, 1 << 16, o)
+        .membership
+        .iter()
+        .copied()
+        .collect::<Vec<_>>()
 }
 
 fn communities_of(n: u32, pairs: &[(u32, u32)]) -> Vec<u32> {

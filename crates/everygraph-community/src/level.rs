@@ -82,13 +82,13 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 
 use everygraph_core::rng::{Purpose, draw, unit_f64};
-use everygraph_core::{Memory, MemoryKind, Reservation, math, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, Reservation, math, par};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{
     Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all, ids,
 };
 
-use crate::column::{Column, GRAIN};
+use crate::array::{GRAIN, Whole, array};
 use crate::leiden::{Mode, Objective, Options, Refinement};
 use crate::table::{Lent, Table, Tables};
 use crate::weights::{power_of_two, quantize};
@@ -211,10 +211,10 @@ impl<'a, 's, 'g, S: Source> Graph<'a, 's, 'g, S> {
         Self {
             plan,
             w,
-            k: &k.of,
+            k: k.of.whole(),
             mass: k.mass(),
-            skew: k.skew.as_deref(),
-            entries: k.entries.as_deref(),
+            skew: k.skew.as_ref().map(Whole::whole),
+            entries: k.entries.as_ref().map(Whole::whole),
         }
     }
 
@@ -335,9 +335,9 @@ impl<'k> Ranks<'k> {
         memory: &Memory,
         purpose: &'static str,
         f: impl Fn(u32) -> T + Sync,
-    ) -> Result<Column<T>, Error> {
-        let mut out = Column::new(memory, purpose, self.k.len(), |_| T::default())?;
-        par::for_each_chunk_mut(&mut out[..], RANK_BLOCK, |first, chunk| {
+    ) -> Result<NodeArray<T>, Error> {
+        let mut out = array(memory, purpose, self.k.len(), |_| T::default())?;
+        par::for_each_chunk_mut(out.whole_mut(), RANK_BLOCK, |first, chunk| {
             self.each(first / RANK_BLOCK, |v, r| {
                 chunk[v as usize - first] = f(r);
             });
@@ -399,20 +399,20 @@ fn node<'g, S: Source>(plan: &Plan<'_, 'g, S>, v: u32) -> Node<'g> {
 /// Also the masses when they are not the strengths, and the skews of directed modularity
 /// (see "Objectives").
 pub(crate) struct Strengths {
-    pub(crate) of: Column<u64>,
+    pub(crate) of: NodeArray<u64>,
     pub(crate) total: u64,
     pub(crate) alone: u32,
     /// The node counts, for the Constant Potts Model.
-    pub(crate) mass: Option<Column<u64>>,
-    pub(crate) skew: Option<Column<i64>>,
+    pub(crate) mass: Option<NodeArray<u64>>,
+    pub(crate) skew: Option<NodeArray<i64>>,
     /// The entries of positive weight of each node; `None` where every entry has a
     /// positive weight, so they are its degree.
-    pub(crate) entries: Option<Column<u32>>,
+    pub(crate) entries: Option<NodeArray<u32>>,
 }
 
 impl Strengths {
     pub(crate) fn mass(&self) -> &[u64] {
-        self.mass.as_deref().unwrap_or(&self.of)
+        self.mass.as_ref().unwrap_or(&self.of).whole()
     }
 
     /// `next`, the strengths of the quotient of the partition `map` (values below
@@ -427,18 +427,20 @@ impl Strengths {
     ) -> Result<Strengths, Error> {
         let count = count as usize;
         if let Some(m) = &self.mass {
-            let sums = Column::new(memory, "community masses", count, |_| AtomicU64::new(0))?;
+            let mut sums = array(memory, "community masses", count, |_| 0_u64)?;
+            let cells = AtomicU64::from_mut_slice(sums.whole_mut());
             plan.vertices((), |(): &mut (), (), _, v, _| {
-                sums[map[v.index()] as usize].fetch_add(m[v.index()], Relaxed);
+                cells[map[v.index()] as usize].fetch_add(m[v.index()], Relaxed);
             })?;
-            next.mass = Some(sums.map(AtomicU64::into_inner));
+            next.mass = Some(sums);
         }
         if let Some(d) = &self.skew {
-            let sums = Column::new(memory, "community skews", count, |_| AtomicI64::new(0))?;
+            let mut sums = array(memory, "community skews", count, |_| 0_i64)?;
+            let cells = AtomicI64::from_mut_slice(sums.whole_mut());
             plan.vertices((), |(): &mut (), (), _, v, _| {
-                sums[map[v.index()] as usize].fetch_add(d[v.index()], Relaxed);
+                cells[map[v.index()] as usize].fetch_add(d[v.index()], Relaxed);
             })?;
-            next.skew = Some(sums.map(AtomicI64::into_inner));
+            next.skew = Some(sums);
         }
         Ok(next)
     }
@@ -453,16 +455,19 @@ pub(crate) fn strengths<S: Source>(
     options: &Options,
 ) -> Result<Strengths, Error> {
     let n = plan.nodes() as usize;
-    let mut of = Column::new(memory, "strengths", n, |_| 0_u64)?;
+    let mut of = array(memory, "strengths", n, |_| 0_u64)?;
     let weighted = !matches!(w, Weights::Unit);
-    let entries = Column::new(
+    let mut entries = array(
         memory,
         "positive entries",
         if weighted { n } else { 0 },
-        |_| AtomicU32::new(0),
+        |_| 0,
     )?;
-    let (total, alone): (u64, u32) =
-        plan.scan(&mut of[..], all, |acc: &mut (u64, u32), out, i, row, _| {
+    let positives = AtomicU32::from_mut_slice(entries.whole_mut());
+    let (total, alone): (u64, u32) = plan.scan(
+        of.whole_mut(),
+        all,
+        |acc: &mut (u64, u32), out, i, row, _| {
             let (mut s, mut others, mut positive) = (0, false, 0);
             w.each(&row, |v, x| {
                 s += x;
@@ -471,21 +476,22 @@ pub(crate) fn strengths<S: Source>(
             });
             out[i] = s;
             if weighted {
-                entries[row.node.index()].store(positive, Relaxed);
+                positives[row.node.index()].store(positive, Relaxed);
             }
             *acc = acc.add((s, u32::from(!others)));
-        })?;
+        },
+    )?;
     if total >= 1 << 62 {
         return Err(Error::Invalid("total weight of 2^62 or more"));
     }
     let mass = match options.objective {
         Objective::Modularity => None,
-        Objective::Cpm => Some(Column::new(memory, "node counts", n, |_| 1_u64)?),
+        Objective::Cpm => Some(array(memory, "node counts", n, |_| 1_u64)?),
     };
     let skew = match w {
         Weights::Directed { out, inn, unit } if options.use_direction => {
-            let mut skew = Column::new(memory, "skews", n, |_| 0_i64)?;
-            plan.scan(&mut skew[..], all, |(): &mut (), d, i, row, _| {
+            let mut skew = array(memory, "skews", n, |_| 0_i64)?;
+            plan.scan(skew.whole_mut(), all, |(): &mut (), d, i, row, _| {
                 let sum = |c: &[f64]| -> i64 {
                     let s: u64 = c[row.entries()].iter().map(|&x| quantize(x, unit)).sum();
                     i64::try_from(s).expect("below 2^62")
@@ -502,7 +508,7 @@ pub(crate) fn strengths<S: Source>(
         alone,
         mass,
         skew,
-        entries: weighted.then(|| entries.map(AtomicU32::into_inner)),
+        entries: weighted.then_some(entries),
     })
 }
 
@@ -511,11 +517,11 @@ pub(crate) fn strengths<S: Source>(
 pub(crate) struct Moving<'g> {
     pub(crate) comm: NodeCells<'g>,
     /// Each node's draw for its ties, made once per level.
-    salt: Column<u32>,
-    pub(crate) sigma: Column<AtomicU64>,
-    delta: Column<AtomicI64>,
-    size: Column<AtomicU32>,
-    active: Column<AtomicBool>,
+    salt: NodeArray<u32>,
+    pub(crate) sigma: NodeArray<AtomicU64>,
+    delta: NodeArray<AtomicI64>,
+    size: NodeArray<AtomicU32>,
+    active: NodeArray<AtomicBool>,
 }
 
 impl<'g> Moving<'g> {
@@ -531,18 +537,18 @@ impl<'g> Moving<'g> {
     ) -> Result<Self, Error> {
         let (n, det) = (plan.nodes() as usize, ctx.det());
         let skews = if k.skew.is_some() { n } else { 0 };
-        let delta = Column::new(memory, "community skews", skews, |_| AtomicI64::new(0))?;
+        let delta = array(memory, "community skews", skews, |_| AtomicI64::new(0))?;
         let comm = plan.node_cells(memory)?;
         let salt = ranks.column(memory, "tie draws", |r| {
             let bits = draw(ctx.options.seed, Purpose::LEIDEN_TIE, ctx.counter(r));
             u32::try_from(bits >> 32).expect("32 bits")
         })?;
-        let sigma = Column::new(memory, "community volumes", n, |_| AtomicU64::new(0))?;
+        let sigma = array(memory, "community volumes", n, |_| AtomicU64::new(0))?;
         let per = if det { n } else { 0 };
-        let size = Column::new(memory, "community sizes", per, |_| AtomicU32::new(0))?;
-        let active = Column::new(memory, "active nodes", n, |_| AtomicBool::new(true))?;
+        let size = array(memory, "community sizes", per, |_| AtomicU32::new(0))?;
+        let active = array(memory, "active nodes", n, |_| AtomicBool::new(true))?;
         if let Some(b) = bound {
-            let least = Column::new(memory, "least members", n, |_| AtomicU32::new(u32::MAX))?;
+            let least = array(memory, "least members", n, |_| AtomicU32::new(u32::MAX))?;
             plan.vertices((), |(): &mut (), (), _, v, _| {
                 least[b[v.index()] as usize].fetch_min(v.get(), Relaxed);
             })?;
@@ -587,13 +593,13 @@ impl<'g> Moving<'g> {
         comm: NodeCells<'g>,
     ) -> Result<(), Error> {
         self.comm = comm;
-        par::for_each_chunk_mut(&mut self.sigma, GRAIN, |_, s| {
+        par::for_each_chunk_mut(self.sigma.whole_mut(), GRAIN, |_, s| {
             s.iter_mut().for_each(|x| *x.get_mut() = 0);
         });
-        par::for_each_chunk_mut(&mut self.delta, GRAIN, |_, s| {
+        par::for_each_chunk_mut(self.delta.whole_mut(), GRAIN, |_, s| {
             s.iter_mut().for_each(|x| *x.get_mut() = 0);
         });
-        par::for_each_chunk_mut(&mut self.size, GRAIN, |_, s| {
+        par::for_each_chunk_mut(self.size.whole_mut(), GRAIN, |_, s| {
             s.iter_mut().for_each(|x| *x.get_mut() = 0);
         });
         self.count(plan, k)
@@ -605,11 +611,11 @@ pub(crate) enum Schedule {
     /// Deterministic mode: the nodes of sub-round `r` are `ids[starts[r]..starts[r + 1]]`,
     /// increasing.
     Rounds {
-        ids: Column<u32>,
+        ids: NodeArray<u32>,
         starts: Vec<usize>,
     },
     /// Fast mode: every node, blocks of [`ORDER_BLOCK`] ids in a drawn order.
-    Order { ids: Column<u32> },
+    Order { ids: NodeArray<u32> },
 }
 
 impl Schedule {
@@ -679,7 +685,7 @@ impl Schedule {
         purpose: Purpose,
         entity: impl Fn(usize) -> F + Sync,
     ) -> Result<Self, Error> {
-        let mut ids = Column::new(memory, "schedule", ranks.count() as usize, |_| 0_u32)?;
+        let mut ids = array(memory, "schedule", ranks.count() as usize, |_| 0_u32)?;
         let rounds = sub_rounds(ranks);
         let bits = 64 - rounds.trailing_zeros();
         let buckets = NonZeroUsize::new(rounds as usize).expect("non-zero");
@@ -696,7 +702,7 @@ impl Schedule {
                 });
                 Ok::<(), Error>(())
             },
-            [&mut ids[..]],
+            [ids.whole_mut()],
         )?;
         Ok(Self::Rounds { ids, starts })
     }
@@ -704,7 +710,7 @@ impl Schedule {
     /// The fast mode's order: every node, blocks of [`ORDER_BLOCK`] ids in a drawn order.
     fn order(ranks: &Ranks<'_>, memory: &Memory, ctx: &Ctx<'_>) -> Result<Self, Error> {
         let n = u32::try_from(ranks.k.len()).expect("a node count");
-        let mut ids = Column::new(memory, "schedule", n as usize, |_| 0_u32)?;
+        let mut ids = array(memory, "schedule", n as usize, |_| 0_u32)?;
         let whole = n / ORDER_BLOCK;
         let mut blocks: Vec<(u64, u32)> = (0..whole)
             .map(|b| {
@@ -715,7 +721,7 @@ impl Schedule {
             })
             .collect();
         blocks.sort_unstable();
-        par::for_each_chunk_mut(&mut ids[..], GRAIN, |first, chunk| {
+        par::for_each_chunk_mut(ids.whole_mut(), GRAIN, |first, chunk| {
             for (i, id) in (first..).zip(chunk) {
                 let (b, at) = (i / ORDER_BLOCK as usize, i % ORDER_BLOCK as usize);
                 *id = match blocks.get(b) {
@@ -982,8 +988,9 @@ fn decide<'g, S: Source>(
             continue;
         }
         let value = value_in(kud, d);
-        let better =
-            best.is_none_or(|(b, bd)| value > b || (value == b && before(&st.salt, salt, d, bd)));
+        let better = best.is_none_or(|(b, bd)| {
+            value > b || (value == b && before(st.salt.whole(), salt, d, bd))
+        });
         if better {
             best = Some((value, d));
         }
@@ -1061,7 +1068,9 @@ pub(crate) fn local_move<'g, S: Source>(
     };
     let light = |v: Node<'g>| heavy.binary_search(&v).is_err();
     let (heavy_in_order, _heavy_held) = match schedule {
-        Schedule::Order { ids } if !heavy.is_empty() => take(plan, tables, ids, |v| !light(v))?,
+        Schedule::Order { ids } if !heavy.is_empty() => {
+            take(plan, tables, ids.whole(), |v| !light(v))?
+        }
         _ => (
             Vec::new(),
             Reservation::empty(tables.memory(), "frontier", MemoryKind::Anonymous),
@@ -1077,7 +1086,7 @@ pub(crate) fn local_move<'g, S: Source>(
             };
             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
                 relocate(g, st, u, d, false);
-                wake(&st.active, row.list);
+                wake(st.active.whole(), row.list);
                 *acc = acc.add((Gain::of(gain), 1));
             }
         };
@@ -1091,7 +1100,7 @@ pub(crate) fn local_move<'g, S: Source>(
         match schedule {
             Schedule::Rounds { ids, starts } => {
                 for r in starts.windows(2) {
-                    let (frontier, _held) = take(plan, tables, &ids[r[0]..r[1]], |v| {
+                    let (frontier, _held) = take(plan, tables, &ids.whole()[r[0]..r[1]], |v| {
                         st.active[v.index()].swap(false, Relaxed)
                     })?;
                     if frontier.is_empty() {
@@ -1124,7 +1133,7 @@ pub(crate) fn local_move<'g, S: Source>(
                                 return;
                             };
                             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
-                                wake(&st.active, row.list);
+                                wake(st.active.whole(), row.list);
                                 let c = st.comm.load(u, Relaxed).get();
                                 acc.0.push(Move {
                                     pair: pair(c, d.get()),
@@ -1141,7 +1150,7 @@ pub(crate) fn local_move<'g, S: Source>(
                 }
             }
             Schedule::Order { ids } => {
-                let (frontier, _held) = take(plan, tables, ids, |v| {
+                let (frontier, _held) = take(plan, tables, ids.whole(), |v| {
                     light(v) && st.active[v.index()].load(Relaxed)
                 })?;
                 processed = frontier.len();
@@ -1172,16 +1181,16 @@ pub(crate) fn local_move<'g, S: Source>(
 pub(crate) struct Refining<'g> {
     pub(crate) rcomm: NodeCells<'g>,
     /// The mass and the skew of each refined community.
-    rsigma: Column<AtomicU64>,
-    rdelta: Column<AtomicI64>,
+    rsigma: NodeArray<AtomicU64>,
+    rdelta: NodeArray<AtomicI64>,
     /// Deterministic mode: `sub-round << 32 | target` of the nodes deciding to merge.
-    proposal: Column<AtomicU64>,
+    proposal: NodeArray<AtomicU64>,
     /// Randomized refinement: the weight between each refined community and the rest
     /// of its community, and what a merging node adds to it.
-    cut: Column<AtomicI64>,
-    cut_change: Column<AtomicI64>,
+    cut: NodeArray<AtomicI64>,
+    cut_change: NodeArray<AtomicI64>,
     /// Randomized refinement: each node's draw.
-    draws: Column<u64>,
+    draws: NodeArray<u64>,
 }
 
 /// The refinement of `st`'s partition: every node starts alone and may join, once, a
@@ -1213,15 +1222,15 @@ pub(crate) fn refine<'g, S: Source>(
     let skew = |v: usize| g.skew.map_or(0, |s| s[v]);
     let r = Refining {
         rcomm: plan.node_cells(memory)?,
-        rsigma: Column::new(memory, "refined masses", n, |v| AtomicU64::new(mass[v]))?,
-        rdelta: Column::new(memory, "refined skews", per(g.skew.is_some()), |v| {
+        rsigma: array(memory, "refined masses", n, |v| AtomicU64::new(mass[v]))?,
+        rdelta: array(memory, "refined skews", per(g.skew.is_some()), |v| {
             AtomicI64::new(skew(v))
         })?,
-        proposal: Column::new(memory, "proposals", per(det), |_| AtomicU64::new(u64::MAX))?,
-        cut: Column::new(memory, "refined cuts", per(theta.is_some()), |_| {
+        proposal: array(memory, "proposals", per(det), |_| AtomicU64::new(u64::MAX))?,
+        cut: array(memory, "refined cuts", per(theta.is_some()), |_| {
             AtomicI64::new(0)
         })?,
-        cut_change: Column::new(memory, "cut changes", per(theta.is_some() && det), |_| {
+        cut_change: array(memory, "cut changes", per(theta.is_some() && det), |_| {
             AtomicI64::new(0)
         })?,
         draws: if theta.is_some() {
@@ -1229,7 +1238,7 @@ pub(crate) fn refine<'g, S: Source>(
                 draw(ctx.options.seed, Purpose::LEIDEN_REFINE, ctx.counter(r))
             })?
         } else {
-            Column::new(memory, "refinement draws", 0, |_| 0)?
+            array(memory, "refinement draws", 0, |_| 0)?
         },
     };
     if theta.is_some() {
@@ -1265,7 +1274,7 @@ pub(crate) fn refine<'g, S: Source>(
     match schedule {
         Schedule::Rounds { ids, starts } => {
             for (stamp, b) in (0_u64..).zip(starts.windows(2)) {
-                let (frontier, _held) = take(plan, tables, &ids[b[0]..b[1]], alive)?;
+                let (frontier, _held) = take(plan, tables, &ids.whole()[b[0]..b[1]], alive)?;
                 if frontier.is_empty() {
                     continue;
                 }
@@ -1299,7 +1308,7 @@ pub(crate) fn refine<'g, S: Source>(
             }
         }
         Schedule::Order { ids } => {
-            let (frontier, _held) = take(plan, tables, ids, alive)?;
+            let (frontier, _held) = take(plan, tables, ids.whole(), alive)?;
             let (): () = drive_ahead(plan, &frontier, tables, ctx, |(), row, worker| {
                 let u = row.node;
                 let Some(table) = worker.scratch.begin(row.list.len()) else {
@@ -1379,8 +1388,9 @@ fn pick<'g, S: Source>(
         let mut best = None::<(f64, u32)>;
         for (d, kud) in table.entries() {
             let value = value(kud, d);
-            let better = best
-                .is_none_or(|(b, bd)| value > b || (value == b && before(&st.salt, salt, d, bd)));
+            let better = best.is_none_or(|(b, bd)| {
+                value > b || (value == b && before(st.salt.whole(), salt, d, bd))
+            });
             if kud > 0 && value > 0.0 && d != u.get() && better {
                 best = Some((value, d));
             }

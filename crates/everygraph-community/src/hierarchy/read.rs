@@ -2,12 +2,12 @@
 
 //! [`Hierarchy`]: a stored hierarchy, read part by part.
 
-use everygraph_core::{ByteSource, Memory, par};
+use everygraph_core::{ByteSource, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::container::{Container, Kind, ResultKey, StoredResult, Value};
 
 use super::{HierarchyError, INTERNAL, MEMBERSHIP, NODES, PARENT, QUOTIENT, VOLUME, part};
-use crate::column::{Column, GRAIN};
+use crate::array::{GRAIN, Whole, array};
 use crate::quality::Table;
 
 /// A hierarchy found in a graph file: see [`Hierarchy::find`].
@@ -129,7 +129,7 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
         &self,
         memory: &Memory,
         name: &str,
-    ) -> Result<Column<T>, HierarchyError> {
+    ) -> Result<NodeArray<T>, HierarchyError> {
         column(self.file, &self.root, memory, name)
     }
 
@@ -176,9 +176,10 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
             skew: None,
             weight_scale: None,
         };
-        let cut = table.internal.iter().zip(&table.volume[..]);
-        if cut
-            .into_iter()
+        if table
+            .internal
+            .iter()
+            .zip(table.volume.iter())
             .any(|(&l, &s)| l.checked_mul(2).is_none_or(|l| l > s))
         {
             return Err(invalid("an internal weight above half its volume"));
@@ -196,7 +197,7 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
         &self,
         level: u32,
         memory: &Memory,
-    ) -> Result<Option<Column<u32>>, HierarchyError> {
+    ) -> Result<Option<NodeArray<u32>>, HierarchyError> {
         self.count(level)?;
         if level == 1 {
             return Ok(None);
@@ -205,9 +206,9 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
     }
 
     /// The parents of `level`, from 2 up.
-    fn parents_of(&self, level: u32, memory: &Memory) -> Result<Column<u32>, HierarchyError> {
+    fn parents_of(&self, level: u32, memory: &Memory) -> Result<NodeArray<u32>, HierarchyError> {
         let parents = self.column(memory, &part(level, PARENT))?;
-        below(&parents, self.counts[level as usize - 2], "a parent")?;
+        below(parents.whole(), self.counts[level as usize - 2], "a parent")?;
         Ok(parents)
     }
 
@@ -216,13 +217,21 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
     /// # Errors
     ///
     /// As [`parents`](Self::parents).
-    pub fn membership(&self, level: u32, memory: &Memory) -> Result<Column<u32>, HierarchyError> {
+    pub fn membership(
+        &self,
+        level: u32,
+        memory: &Memory,
+    ) -> Result<NodeArray<u32>, HierarchyError> {
         self.count(level)?;
         let mut m = self.column::<u32>(memory, MEMBERSHIP)?;
-        below(&m, self.counts[self.levels as usize - 1], "a membership")?;
+        below(
+            m.whole(),
+            self.counts[self.levels as usize - 1],
+            "a membership",
+        )?;
         for at in (level + 1..=self.levels).rev() {
             let parents = self.parents_of(at, memory)?;
-            par::for_each_chunk_mut(&mut m, GRAIN, |_, chunk| {
+            par::for_each_chunk_mut(m.whole_mut(), GRAIN, |_, chunk| {
                 for c in chunk {
                     *c = parents[*c as usize];
                 }
@@ -275,12 +284,12 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
             return Err(HierarchyError::Argument("no such community or finer level"));
         }
         let count = self.count(at)?;
-        let mut up = Column::new(memory, "ancestors", count as usize, |c| {
+        let mut up = array(memory, "ancestors", count as usize, |c| {
             u32::try_from(c).unwrap_or(u32::MAX)
         })?;
         for l in (level + 1..=at).rev() {
             let parents = self.parents_of(l, memory)?;
-            par::for_each_chunk_mut(&mut up, GRAIN, |_, chunk| {
+            par::for_each_chunk_mut(up.whole_mut(), GRAIN, |_, chunk| {
                 for c in chunk {
                     *c = parents[*c as usize];
                 }
@@ -302,7 +311,7 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
         level: u32,
         community: u32,
         memory: &Memory,
-    ) -> Result<Column<u32>, HierarchyError> {
+    ) -> Result<NodeArray<u32>, HierarchyError> {
         if community >= self.count(level)? {
             return Err(HierarchyError::Argument("no such community"));
         }
@@ -310,7 +319,7 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
         self.typed::<u32>(&part(level, NODES))?
             .read(u64::from(community), &mut size)?;
         let m = self.membership(level, memory)?;
-        let mut out = Column::new(memory, "members", size[0] as usize, |_| 0_u32)?;
+        let mut out = array(memory, "members", size[0] as usize, |_| 0_u32)?;
         let mut at = 0;
         for (v, _) in m.iter().enumerate().filter(|&(_, &c)| c == community) {
             *out.get_mut(at)
@@ -359,11 +368,11 @@ pub(crate) fn column<T: Value + Default + Send, S: ByteSource>(
     root: &StoredResult<'_, S>,
     memory: &Memory,
     name: &str,
-) -> Result<Column<T>, HierarchyError> {
+) -> Result<NodeArray<T>, HierarchyError> {
     let p = typed::<T, S>(file, root, name)?;
     let len = usize::try_from(p.len()).map_err(|_| invalid("a part too large"))?;
-    let mut out = Column::new(memory, "hierarchy part", len, |_| T::default())?;
-    p.read(0, &mut out)?;
+    let mut out = array(memory, "hierarchy part", len, |_| T::default())?;
+    p.read(0, out.whole_mut())?;
     Ok(out)
 }
 
