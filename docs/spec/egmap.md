@@ -113,7 +113,7 @@ The PMTiles metadata is a JSON object, gzip, at most the cap decoded. Its keys:
 | `attribution` | where the graph comes from, a string; in a summary map, a label only (§ 7) |
 | `zoom` | an object with four finite numbers, the thresholds of § 3.1: `region_px`, `open_px`, `node_px`, `label_off_px` |
 
-| `source` | an object: `graph` (the graph identity of `eg-container.md` § 6, 64 hexadecimal digits), `nodes` and `edges` (the graph's counts), `hierarchy` (the key and the 64-digit section hash of the community result the map draws), `layout` (an object of the layout's parameters), `engine` (the engine's version string), `seed` (the map's seed, a decimal string) |
+| `source` | an object: `graph` (the graph identity of `eg-container.md` § 6, 64 hexadecimal digits: a digest of the logical graph, which a re-encoding of the graph keeps), `nodes` and `edges` (the graph's counts), `hierarchy` (the key and the 64-digit section hash of the community result the map draws), `layout` (an object of the layout's parameters), `engine` (the engine's version string), `seed` (the map's seed, a decimal string) |
 | `levels` | an array with one object per level of the map tree from the top: `modularity` (of the level's partition, a number), `baseline` (the same measure on a shuffled graph, a number or `null` when not computed), `weak` (`true` when the level's partition is weak, ADR 0016) |
 
 All eight keys are required, and other keys are allowed, in the object and in `zoom`. **A
@@ -743,6 +743,9 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
   use them up and lower the room for the root directory.
 - **The writer may compress tiles and chunks in parallel**; the bytes are those of a
   writer that compresses them one by one.
+- **`source.graph` is the logical graph identity** (§ 2.2) of `eg-container.md` § 6, a
+  digest computed at build: a map still matches its graph after the graph file is
+  re-encoded or compacted, or gains a column.
 
 ## 11. Open before the freeze
 
@@ -752,7 +755,3 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
   under that rule is decided at the freeze.
 - **The encoding of `adjacency.targets`** (a gap code in map order, or plain u32): by the
   tile builder's measurement (#69).
-- **What `source.graph` names** (§ 2.2): the graph identity of `eg-container.md` § 6. That
-  identity is a hash of the graph's encoded sections today; whether it becomes a digest
-  of the logical graph, kept across re-encodes, is open there ("Open before the 1.0
-  freeze", § 10). `source.graph` follows that decision.

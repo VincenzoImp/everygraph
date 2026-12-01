@@ -277,8 +277,9 @@ column name can make one section's name equal another's.
   are per-pair columns under their own names.
 - **The in-adjacency's columns** are those of the out-adjacency, with the same names and
   types, each row the value of the reversed entry or event: the transposition carries
-  the stored values, it does not compute them again. They are left out of the graph
-  identity with the rest of `adjacency.in.*` (`eg-container.md` § 6).
+  the stored values, it does not compute them again. They have no digest of their own
+  (`eg-container.md` § 6, "Column digests"): a result that reads one names the same
+  column of the out-adjacency.
 - **The columns of a text input.** The text reader gives a `float64` weight and a time
   in microseconds, never null: the build stores `float64` and `timestamp[us]` columns,
   named as the input's header names them (`column N` without a header). So a directed
@@ -347,8 +348,9 @@ the node count, one of `edges` `num_edges`.
 `everygraph verify --deep` checks all of this for every column of the file but the rows
 of `nodes` and `edges`, and also what a reader leaves to the hash: it reads every value,
 refuses a float that is not canonical, a null row that is not zero, a code that names no
-string and a decimal past its precision, and recomputes the statistics from the values
-and compares them byte for byte with the stored ones. A column of scope `<adj>.pair` or
+string and a decimal past its precision, recomputes the statistics from the values and
+compares them byte for byte with the stored ones, and computes the column's digest
+(`eg-container.md` § 6) and compares it with the one its record gives. A column of scope `<adj>.pair` or
 `<adj>.event` whose adjacency is not in the file is an error; a column of an
 in-adjacency must have the statistics of the same column of its out-adjacency, whose
 values it holds in its own order. And it checks what the
@@ -366,11 +368,10 @@ different default `R` included) changes the golden bytes of
 `crates/everygraph-format/tests/columns.rs`, and needs a new version.
 
 The container kinds are 7 (column), 8 (layout) and 9 (statistics), all defined in
-container version 1.0. Kind 7 defines the graph and enters its identity
-(`eg-container.md` § 6). Kinds 8 and 9 follow from kind 7 and do not: the layout is what
-§ 3 and § 4 compute from the Arrow file (the batch row count of a column of one batch,
-the one choice the Arrow file does not record, changes no value), and the statistics are
-computed from the values.
+container version 1.0. No column enters the graph identity. Each column has a digest of
+its values (`eg-container.md` § 6, "Column digests"), which the results that read it
+name: the batch row count, the order of a dictionary's strings, the layout and the
+statistics do not change it.
 
 ## 9. Decided here
 

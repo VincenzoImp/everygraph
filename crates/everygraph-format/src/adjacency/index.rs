@@ -3,6 +3,7 @@
 //! The index part of an adjacency (`docs/spec/eg-adjacency.md`, "Index"): header, block
 //! directory, and the two Elias–Fano sequences.
 
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -11,6 +12,7 @@ use everygraph_core::{EdgeOffset, NodeId, par};
 
 use super::FormatError;
 use super::ef::{self, EliasFano};
+use crate::container::layout::small;
 
 pub(crate) const MAGIC: [u8; 8] = *b"EGADJIDX";
 pub(crate) const VERSION: u32 = 1;
@@ -129,17 +131,39 @@ impl AdjacencyIndex {
     ///
     /// A [`FormatError`] naming the first problem found.
     pub fn parse(bytes: &[u8]) -> Result<Self, FormatError> {
-        let header = bytes.get(..HEADER_BYTES).ok_or(FormatError::Truncated)?;
+        Self::parse_parts(bytes.len() as u64, |at, len| {
+            Ok(Cow::Borrowed(&bytes[small(at)..small(at) + len]))
+        })
+    }
+
+    /// [`parse`](Self::parse) of an index of `len` bytes that `part` reads a piece at a
+    /// time: `part(offset, length)` gives those bytes of the index. Each part (header,
+    /// block directory, block codecs, either Elias–Fano sequence) is asked for once, so
+    /// no buffer is larger than the largest part, and the bytes of a sequence are given
+    /// back once it is read.
+    ///
+    /// # Errors
+    ///
+    /// The errors of `part`, and a [`FormatError`] as [`parse`](Self::parse).
+    pub fn parse_parts<'b, E: From<FormatError>>(
+        len: u64,
+        mut part: impl FnMut(u64, usize) -> Result<Cow<'b, [u8]>, E>,
+    ) -> Result<Self, E> {
+        if len < HEADER_BYTES as u64 {
+            return Err(FormatError::Truncated.into());
+        }
+        let header = part(0, HEADER_BYTES)?;
+        let header = &header[..];
         if header[..8] != MAGIC {
-            return Err(FormatError::BadMagic);
+            return Err(FormatError::BadMagic.into());
         }
         let version = u32_at(header, 8);
         if version != VERSION {
-            return Err(FormatError::UnsupportedVersion(version));
+            return Err(FormatError::UnsupportedVersion(version).into());
         }
         let flags = u32_at(header, 12);
         if flags & !FLAG_EVENTS != 0 {
-            return Err(FormatError::UnsupportedFlags(flags));
+            return Err(FormatError::UnsupportedFlags(flags).into());
         }
         let (nodes, entries, data_bytes, blocks) = (
             u64_at(header, 16),
@@ -150,67 +174,80 @@ impl AdjacencyIndex {
         let nodes =
             u32::try_from(nodes).map_err(|_| FormatError::Invalid("more than 2^32 - 1 nodes"))?;
         if blocks > u64::from(nodes) || (nodes > 0) != (blocks > 0) {
-            return Err(FormatError::Invalid("block count"));
+            return Err(FormatError::Invalid("block count").into());
         }
         let (blocks, lengths) = part_lengths(u64::from(nodes), entries, data_bytes, blocks)
             .ok_or(FormatError::Invalid("index too large for this target"))?;
         let expected = lengths
             .iter()
             .try_fold(HEADER_BYTES, |a, &b| a.checked_add(b));
-        if expected != Some(bytes.len()) {
+        if expected.map(|e| e as u64) != Some(len) {
             return Err(FormatError::Length {
                 expected: expected.map_or(u64::MAX, |e| e as u64),
-                actual: bytes.len() as u64,
-            });
+                actual: len,
+            }
+            .into());
         }
-        let mut at = HEADER_BYTES;
+        let mut at = HEADER_BYTES as u64;
         let mut take = |len: usize| {
-            let part = &bytes[at..at + len];
-            at += len;
-            part
+            let bytes = part(at, len);
+            at += len as u64;
+            bytes
         };
-        let (starts, codecs, bytes_ef, entries_ef) = (
-            take(lengths[0]),
-            take(lengths[1]),
-            take(lengths[2]),
-            take(lengths[3]),
-        );
+        let starts = take(lengths[0])?;
+        let codecs = take(lengths[1])?;
+        let index = Self::from_checked_parts(
+            flags == FLAG_EVENTS,
+            (nodes, entries, data_bytes, blocks),
+            (&starts, &codecs),
+            |e| take(lengths[2 + e]),
+        )?;
+        index.check_offsets()?;
+        Ok(index)
+    }
 
+    /// The index of these counts, block directory and codecs, after checking them, with
+    /// its two sequences read through `sequence(0)` and `sequence(1)`.
+    fn from_checked_parts<'b, E: From<FormatError>>(
+        events: bool,
+        (nodes, entries, data_bytes, blocks): (u32, u64, u64, usize),
+        (starts, codecs): (&[u8], &[u8]),
+        mut sequence: impl FnMut(usize) -> Result<Cow<'b, [u8]>, E>,
+    ) -> Result<Self, E> {
         let block_starts: Vec<u32> = (0..=blocks).map(|b| u32_at(starts, 4 * b)).collect();
         if starts[4 * (blocks + 1)..].iter().any(|&b| b != 0) {
-            return Err(FormatError::Invalid("block directory padding"));
+            return Err(FormatError::Invalid("block directory padding").into());
         }
         if block_starts[0] != 0
             || block_starts[blocks] != nodes
             || block_starts.windows(2).any(|w| w[0] >= w[1])
         {
-            return Err(FormatError::Invalid("block directory"));
+            return Err(FormatError::Invalid("block directory").into());
         }
         if let Some(b) = codecs[..blocks].iter().position(|&c| c != CODEC_RECORDS) {
             return Err(FormatError::UnsupportedBlockCodec {
                 block: b as u64,
                 codec: codecs[b],
-            });
+            }
+            .into());
         }
         if codecs[blocks..].iter().any(|&b| b != 0) {
-            return Err(FormatError::Invalid("block codec padding"));
+            return Err(FormatError::Invalid("block codec padding").into());
         }
         let count = u64::from(nodes) + 1;
         let byte_offsets =
-            EliasFano::read(bytes_ef, count, data_bytes).map_err(FormatError::Invalid)?;
+            EliasFano::read(&sequence(0)?, count, data_bytes).map_err(FormatError::Invalid)?;
         let entry_offsets =
-            EliasFano::read(entries_ef, count, entries).map_err(FormatError::Invalid)?;
-        let index = Self::from_parts(
-            flags == FLAG_EVENTS,
+            EliasFano::read(&sequence(1)?, count, entries).map_err(FormatError::Invalid)?;
+        Ok(Self::from_parts(
+            events,
             nodes,
             entries,
             data_bytes,
             block_starts,
             byte_offsets,
             entry_offsets,
-        );
-        index.check_offsets()?;
-        Ok(index)
+        ))
     }
 
     /// The offset checks of [`parse`](Self::parse), in parallel over chunks of nodes.

@@ -94,7 +94,7 @@ fn stored(csr: &Raw<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
 
     let memory = Memory::unlimited();
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let k = key(w.graph_identity(), &Options::default()).unwrap();
+    let k = key(w.graph_identity().unwrap(), &Options::default()).unwrap();
     let run = write::Run {
         source: csr,
         memory: &memory,

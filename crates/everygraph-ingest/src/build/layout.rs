@@ -6,6 +6,7 @@
 
 use everygraph_core::{InsufficientBudget, MemoryError, widen};
 use everygraph_format::adjacency::{events_section_bytes, index_bytes_bound, record_bound};
+use everygraph_format::identity;
 
 use super::columns::Item;
 use super::fill::record;
@@ -86,6 +87,7 @@ impl Layout {
         work: u64,
         (events, costs): (bool, Costs),
         tuning: &Tuning,
+        threads: usize,
     ) -> Result<Self, BuildError> {
         let round_bytes = work / 4;
         let per_item = finish_bytes(1 << 20, 0, costs) >> 20;
@@ -99,8 +101,10 @@ impl Layout {
 
         let (mut starts, mut offsets) = (vec![0_u32], vec![0_u64]);
         let (mut in_bucket, mut items, mut first) = (0_u64, 0_u64, 0_u32);
+        let mut longest = 0;
         for (v, d) in (0..nodes).zip(counts) {
             let d = u64::from(d);
+            longest = longest.max(d);
             let size = u64::from(v - first);
             if size == max_nodes || (size > 0 && in_bucket + d > bucket_items) {
                 starts.push(v);
@@ -142,9 +146,19 @@ impl Layout {
         } else {
             0
         };
+        // The graph identity, computed from the lists written (`identity::compute`).
+        let identity = identity::pass_bytes(
+            u64::from(nodes),
+            items,
+            record_bound(items) + u64::from(nodes),
+            events.then_some(items),
+            longest,
+            threads,
+        );
         for (purpose, needed) in [
             ("the adjacency index", index),
             ("the .events section", events_section),
+            ("the graph identity", identity),
         ] {
             if needed > work {
                 return Err(BuildError::Budget(InsufficientBudget::new(

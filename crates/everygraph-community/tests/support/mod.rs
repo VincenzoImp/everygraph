@@ -9,6 +9,7 @@ use everygraph_community::hierarchy;
 use everygraph_core::{Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_kernels::edge_map::Raw;
 
@@ -304,14 +305,20 @@ pub fn graph_file(lists: &Plain) -> Writer<Mem> {
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record).unwrap();
     for (name, kind, bytes) in [
         ("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index),
         ("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data),
     ] {
-        w.add_section(name, kind, bytes, Some("provenance/ingest"))
-            .unwrap();
+        w.add_section(name, kind, bytes, None).unwrap();
     }
+    identity::seal(
+        &mut w,
+        "provenance/ingest",
+        record,
+        false,
+        &Memory::unlimited(),
+    )
+    .unwrap();
     w.commit().unwrap();
     w
 }

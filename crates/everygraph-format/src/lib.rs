@@ -13,6 +13,9 @@
 //!   results kept in it, found by the graph's identity and a cache key, issue #39.
 //! - [`columns`]: property columns (DESIGN D9, `docs/spec/eg-columns.md`), issue #37:
 //!   each a complete Arrow IPC file in a section, beside a layout and statistics.
+//! - [`identity`]: the logical digests of a graph, issue #432: the graph identity
+//!   results are keyed by, and one digest per property column, both independent of the
+//!   encoding (`docs/spec/eg-container.md` § 6).
 //! - [`verify`]: what `everygraph verify` checks: the container's rules, every section's
 //!   hash and every adjacency's structure, issue #41.
 //!
@@ -32,4 +35,5 @@
 pub mod adjacency;
 pub mod columns;
 pub mod container;
+pub mod identity;
 pub mod verify;

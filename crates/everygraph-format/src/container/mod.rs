@@ -27,9 +27,10 @@
 //!
 //! **Results** (spec § 6) are sections of typed values whose provenance record holds a
 //! [`ResultKey`]: the [`GraphIdentity`] of the graph they were computed on, the
-//! operation and its version, determinism, and the parameters.
-//! [`Writer::add_result`] appends one (replacing one under the same key);
-//! [`Container::find_result`] serves it only for that key on that graph.
+//! operation and its version, determinism, and the parameters; and as inputs, the
+//! [`ColumnDigest`] of each property column they read. [`Writer::add_result`] appends
+//! one (replacing one under the same key); [`Container::find_result`] serves it only
+//! for that key on that graph, and only while every column it read is unchanged.
 //!
 //! ```
 //! use everygraph_core::MemorySource;
@@ -65,7 +66,10 @@ use everygraph_core::{ReadError, WriteError};
 pub use layout::{MAJOR, MINOR};
 pub use provenance::{Input, Provenance};
 pub use read::{Container, Section};
-pub use result::{GraphIdentity, ListedResult, ResultKey, StoredResult, Value, ValueType};
+pub use result::{
+    COLUMN_INPUT, ColumnDigest, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT,
+    StoredResult, Value, ValueType,
+};
 pub use write::{SectionWriter, Writer, compact};
 
 /// Sections, the TOC and the header blocks start at multiples of this.
@@ -90,11 +94,16 @@ pub const REQUIRED_SEGMENTS: u64 = 1 << 0;
 /// `seg/` + 8 lowercase hexadecimal digits + `/` + the unsegmented name. This version
 /// does not write them.
 pub const SEGMENT_PREFIX: &str = "seg/";
+/// The adjacency that defines the graph: its sections are `adjacency.out.index`,
+/// `.data` and `.events`, and the provenance record of its index holds the graph
+/// identity and the column digests (spec § 6).
+pub const GRAPH_ADJACENCY: &str = "adjacency.out";
 /// Sections whose names begin with this hold the in-adjacency of a directed graph
-/// (`docs/spec/eg-adjacency.md` § 3.2). It is derived from the out-adjacency, so it
-/// does not enter the graph identity (spec § 6): a file has one identity with or
-/// without it.
+/// (`docs/spec/eg-adjacency.md` § 3.2), derived from the out-adjacency: its columns
+/// have no digest of their own (spec § 6).
 pub const IN_ADJACENCY: &str = "adjacency.in.";
+/// Sections whose names begin with this belong to results (spec § 6, "Results").
+pub const RESULTS: &str = "results/";
 
 /// What a section holds (spec § 5). A reader skips sections whose kind it does not
 /// know, so a new kind of artifact needs no new format version.
@@ -155,14 +164,6 @@ impl Kind {
     #[must_use]
     pub const fn is_known(self) -> bool {
         matches!(self.0, 1..=13)
-    }
-
-    /// Whether sections of this kind define the graph, and so enter its identity
-    /// ([`GraphIdentity`], spec § 6), but for those of the in-adjacency
-    /// ([`IN_ADJACENCY`]).
-    #[must_use]
-    pub const fn defines_graph(self) -> bool {
-        matches!(self.0, 2..=5 | 7)
     }
 }
 
@@ -299,6 +300,10 @@ pub enum ContainerError {
     Recovered,
     /// The generation counter would pass 2^64 − 1.
     GenerationExhausted,
+    /// The file holds a graph whose provenance gives no graph identity (spec § 6):
+    /// written before the identity was recorded, or damaged. No result is served or
+    /// stored for it.
+    NoIdentity,
     /// A name or kind reserved for segments ([`SEGMENT_PREFIX`], [`Kind::SEGMENTS`]),
     /// which this version does not write.
     Reserved(String),
@@ -376,6 +381,10 @@ impl fmt::Display for ContainerError {
                 f,
                 "section {name:?}: names beginning with \"seg/\" and the segment manifest are \
                  reserved for segments, which this Everygraph does not write"
+            ),
+            Self::NoIdentity => write!(
+                f,
+                "the graph file records no graph identity; build it again with this Everygraph"
             ),
             Self::GenerationExhausted => {
                 write!(

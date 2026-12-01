@@ -11,7 +11,7 @@ labels: type:spec, area:format, P0, risk:medium, size:M
   - chunked hub records: decided, no-go for version 1 ({{#m1-17-chunked-hub-records}}; `docs/spec/eg-adjacency.md` § 4);
   - the dictionary key type of signed integers ({{#m2-33-signed-integer-ids}});
   - the graph statistics section ({{#f1-05-graph-stats}});
-  - the graph identity as a logical digest computed at build, with column digests carried by lineage inputs, and the stored form of results (Arrow columns with a descriptor and a null rule, or EGRES) ({{#f1-15-eg-identity-and-results}});
+  - the graph identity as a logical digest computed at build, with column digests carried by lineage inputs, and the stored form of results as Arrow columns with a descriptor and a null rule, with kind 10 (EGRES) removed ({{#f1-15-eg-identity-and-results}}, {{#f1-02-result-model}});
   - the result model and its stored key, with u64-capable result id columns ({{#f1-02-result-model}}); the run's facts, with the plan and its adaptations, stored beside the key (same issue);
   - the identity of a file as a chain over batches (R1), stable edge ids across merges (R3), no id reuse (R4), results that name their inputs (R8): text decisions of the review (r9, `docs/research/review-2026-12/r9-dynamic/synthesis.md`), written into `docs/spec/eg-container.md` with the review; the code comes with segments ({{#m9-04-temporal-segments}});
   - the index layout of large graphs: {{#m2-32-large-sections}} builds the index in pieces in bounded memory and writes today's layout, so the freeze records that layout as it is.

@@ -9,9 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use everygraph_core::{Budget, ByteSource, MemorySource};
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::encode;
-use everygraph_format::container::{Kind, Provenance, Writer};
+use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_ingest::ids::{
     BuildOptions, ColumnType, DictionaryError, Key, KeySource, MemoryScratch, build_dictionary,
 };
@@ -68,14 +69,20 @@ fn graph_file(dir: &Path, keys: usize) -> PathBuf {
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record).unwrap();
     for (name, kind, bytes) in [
         ("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index),
         ("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data),
     ] {
-        w.add_section(name, kind, bytes, Some("provenance/ingest"))
-            .unwrap();
+        w.add_section(name, kind, bytes, None).unwrap();
     }
+    identity::seal(
+        &mut w,
+        "provenance/ingest",
+        record,
+        false,
+        &Memory::unlimited(),
+    )
+    .unwrap();
     let budget = Budget::unlimited();
     let built = build_dictionary(
         &Names(keys),
@@ -137,8 +144,11 @@ fn damage_exits_with_status_5_and_names_the_section() {
     let dir = scratch("damaged");
     let path = graph_file(&dir, 4);
     let mut bytes = std::fs::read(&path).unwrap();
-    // The first section after the header blocks is the provenance record.
-    bytes[8192 + 20] ^= 0x10;
+    let record = {
+        let file = Container::open(MemorySource::new(&bytes[..])).unwrap();
+        file.get("provenance/ingest").unwrap().offset
+    };
+    bytes[usize::try_from(record).unwrap() + 20] ^= 0x10;
     std::fs::write(&path, &bytes).unwrap();
     let o = everygraph(&["verify", path.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(5));
@@ -321,7 +331,8 @@ fn with_communities(dir: &Path, volume: [u64; 2]) -> PathBuf {
     let path = graph_file(dir, 4);
     let mut w = Writer::update(MemorySource::new(std::fs::read(&path).unwrap())).unwrap();
     let key =
-        everygraph_community::hierarchy::key(w.graph_identity(), &Default::default()).unwrap();
+        everygraph_community::hierarchy::key(w.graph_identity().unwrap(), &Default::default())
+            .unwrap();
     w.add_result(&key, &Provenance::default(), &[1_u64, 4])
         .unwrap();
     w.add_result_part(&key, "membership", [0_u32, 0, 1, 1])

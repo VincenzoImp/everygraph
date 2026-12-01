@@ -17,44 +17,39 @@
 //!   the `.events` section whole when the index announces one; and an in-adjacency
 //!   (`<base>.in`) that is the transpose of its out-adjacency, events included, with a
 //!   `.events` section exactly when the out-adjacency has one (adjacency spec § 5);
+//!   the graph identity its provenance gives, computed again from its lists (spec § 6);
 //!   and every property column (`docs/spec/eg-columns.md` § 7): its layout and
 //!   statistics under the names of § 6, its framing, every value, statistics that are
-//!   those of its values, the rows its adjacency gives a scope `<adj>.pair` or
-//!   `<adj>.event`, and what the build derives from the events.
+//!   those of its values, its digest against the one its record gives, the rows its
+//!   adjacency gives a scope `<adj>.pair` or `<adj>.event`, and what the build derives
+//!   from the events.
 //!
 //! Sections are hashed in parallel (`everygraph_core::par`), each in 1 MiB pieces unless
-//! the source is in memory or mapped. Lists are decoded block by block, in parallel; from
-//! a source that is not mapped, each block's bytes are read into a buffer reserved
-//! against the caller's [`Memory`], so the memory used is that of the largest blocks, not
-//! of the file. Symmetry and transposition are compared through a sum of pair hashes, each
-//! times the pair's stored events, in constant memory per block. Each provenance record is decoded once.
+//! the source is in memory or mapped. Lists are decoded in parallel by the groups of the
+//! graph identity ([`identity`](crate::identity)), a piece of a group at a time; from a
+//! source that is not mapped, each piece's bytes are read into a buffer reserved against
+//! the caller's [`Memory`], so the memory used is that of the largest pieces, not of the
+//! file. Symmetry and transposition are compared through a sum of pair hashes, each
+//! times the pair's stored events, in constant memory per group. Each provenance record is decoded once.
 //!
 //! The identifier dictionary (`ids.*`) is checked by `everygraph_ingest::ids`, which this
 //! crate does not depend on.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use everygraph_core::le::u64_at;
-use everygraph_core::{
-    ByteSource, MAX_ALLOCATION_BYTES, Memory, MemoryKind, NodeId, ReadError, Reservation, par,
-};
+use everygraph_core::{ByteSource, Memory, MemoryKind, ReadError, Reservation, par};
 
-use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, Decoder, FormatError};
+use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, FormatError};
 use crate::container::layout::{self, BLOCK_USIZE, Block, HEADER_USED, MAGIC, padded, small};
 use crate::container::read::hash_range;
-use crate::container::{Container, ContainerError, Entry, Kind, MAX_TOC_BYTES};
+use crate::container::{Container, ContainerError, Entry, GRAPH_ADJACENCY, Kind, MAX_TOC_BYTES};
+use crate::identity::{Bytes, Pass, Scan, Stop, graph_identity, scan, whole};
 
 /// The largest section whose hash [`Depth::Fast`] checks.
 pub const FAST_SECTION_BYTES: u64 = 1 << 20;
-
-/// The most bytes in one buffer: the limit of the project on a single allocation.
-const MAX_READ: u64 = MAX_ALLOCATION_BYTES;
-
-/// Blocks of an adjacency decoded by one task.
-const BLOCKS_PER_TASK: NonZeroUsize = NonZeroUsize::new(8).expect("8 > 0");
 
 /// What the buffers of the structural check are reserved as.
 const PURPOSE: &str = "verify";
@@ -354,188 +349,6 @@ fn check_names<S: ByteSource>(file: &Container<S>, report: &mut Report) {
     }
 }
 
-/// What one pass over the lists of an adjacency found.
-#[derive(Clone, Copy, Debug, Default)]
-struct Scan {
-    loops: u64,
-    /// The sum of `pair(v, t)` times its stored events over every entry `t` of the list
-    /// of `v`.
-    forward: u64,
-    /// The sum of `pair(t, v)` over the same entries.
-    backward: u64,
-}
-
-impl Scan {
-    fn add(self, other: Self) -> Self {
-        Self {
-            loops: self.loops + other.loops,
-            forward: self.forward.wrapping_add(other.forward),
-            backward: self.backward.wrapping_add(other.backward),
-        }
-    }
-}
-
-/// A 64-bit hash of the ordered pair `(u, v)`: the finalizer of `SplitMix64`, a
-/// bijection, so two different pairs never share a hash. Damage makes the sums of
-/// [`Scan`] of two different sets of pairs equal only by a 2^-64 accident; a file
-/// crafted to make them collide can, which the section hashes do not prevent either.
-fn pair(u: u32, v: u32) -> u64 {
-    let mut z = (u64::from(u) << 32) | u64::from(v);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-/// Why a scan stopped.
-enum Stop {
-    /// A list is wrong: at this node, this.
-    Bad(u32, &'static str),
-    /// A buffer does not fit in the memory budget or the single-allocation limit.
-    NoMemory,
-    /// The source failed.
-    Read(ReadError),
-}
-
-/// The bytes of one section: borrowed when the source is in memory or mapped, read in
-/// pieces otherwise.
-struct Bytes<'f, S> {
-    source: &'f S,
-    mapped: Option<&'f [u8]>,
-    offset: u64,
-    len: u64,
-}
-
-impl<'f, S: ByteSource> Bytes<'f, S> {
-    fn of(file: &'f Container<S>, entry: &Entry) -> Self {
-        let mapped = usize::try_from(entry.offset)
-            .ok()
-            .zip(usize::try_from(entry.offset + entry.len).ok())
-            .zip(file.source().as_slice())
-            .and_then(|((start, end), all)| all.get(start..end));
-        Self {
-            source: file.source(),
-            mapped,
-            offset: entry.offset,
-            len: entry.len,
-        }
-    }
-
-    /// Bytes `range` of the section, borrowed or read into `buf` (reserved in `held`).
-    fn get<'b>(
-        &self,
-        start: u64,
-        end: u64,
-        buf: &'b mut Vec<u8>,
-        held: &mut Reservation,
-    ) -> Result<&'b [u8], Stop>
-    where
-        'f: 'b,
-    {
-        if let Some(all) = self.mapped {
-            return Ok(&all[small(start)..small(end)]);
-        }
-        lengthen(buf, small(end - start), held)?;
-        self.source
-            .read_at(self.offset + start, buf)
-            .map_err(Stop::Read)?;
-        Ok(buf)
-    }
-}
-
-/// Makes `buf` `len` long, `held` covering its capacity. A buffer that grows gets exactly
-/// `len`, and while it moves, `held` covers the old block beside the new one: a doubled
-/// capacity, or the old block, would be heap no reservation holds, as large as the
-/// longest list (a hub's).
-fn lengthen<T: Copy + Default>(
-    buf: &mut Vec<T>,
-    len: usize,
-    held: &mut Reservation,
-) -> Result<(), Stop> {
-    if len > buf.capacity() {
-        let size = size_of::<T>() as u64;
-        let (old, new) = (buf.capacity() as u64 * size, len as u64 * size);
-        if new > MAX_READ || held.try_resize(held.bytes().max(old + new)).is_err() {
-            return Err(Stop::NoMemory);
-        }
-        buf.reserve_exact(len - buf.len());
-        held.shrink(held.bytes().saturating_sub(buf.capacity() as u64 * size));
-    }
-    buf.resize(len, T::default());
-    Ok(())
-}
-
-/// Decodes every list of an adjacency, in parallel by blocks, and checks it.
-fn scan<S: ByteSource + Sync>(
-    index: &AdjacencyIndex,
-    data: &Bytes<'_, S>,
-    events: Option<&AdjacencyEvents<'_>>,
-    memory: &Memory,
-) -> Result<Scan, Stop> {
-    let nodes = index.nodes();
-    let decoder = Decoder::best();
-    let per_task = par::map_ranges(index.blocks(), BLOCKS_PER_TASK, |blocks| {
-        let (mut piece, mut list) = (Vec::new(), Vec::new());
-        let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-        let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-        let mut found = Scan::default();
-        for b in blocks {
-            let block = index.block_nodes(b);
-            let start = index.record_range(NodeId::new(block.start)).start;
-            let end = index.record_range(NodeId::new(block.end - 1)).end;
-            let bytes = data.get(start, end, &mut piece, &mut piece_held)?;
-            let first = index.entry_offset(NodeId::new(block.start)).get();
-            let mut multiplicities = match events {
-                Some(e) => Some(
-                    e.multiplicities_from(first)
-                        .map_err(|_| Stop::Bad(block.start, "its events do not read"))?,
-                ),
-                None => None,
-            };
-            for v in block {
-                let d = index.degree(NodeId::new(v));
-                if d == 0 {
-                    continue;
-                }
-                // Room for the SIMD decoders' last group (the codec's `Batch` keeps it).
-                let room = usize::try_from(d).map_or(usize::MAX, |d| d.saturating_add(3));
-                if list.len() < room {
-                    lengthen(&mut list, room, &mut list_held)?;
-                }
-                let record = index.record_range(NodeId::new(v));
-                let corrupt = || Stop::Bad(v, "its record does not decode");
-                let rec = &bytes[small(record.start - start)..];
-                let used = decoder
-                    .list(rec, v, small(u64::from(d)), small(u64::from(d)), &mut list)
-                    .map_err(|_| corrupt())?;
-                if used as u64 != record.end - record.start {
-                    return Err(corrupt());
-                }
-                let mut previous = None;
-                for &t in &list[..small(u64::from(d))] {
-                    if t >= nodes {
-                        return Err(Stop::Bad(v, "a neighbour is not below the number of nodes"));
-                    }
-                    if previous.is_some_and(|p| t <= p) {
-                        return Err(Stop::Bad(v, "its list is not strictly increasing"));
-                    }
-                    previous = Some(t);
-                    let m = match multiplicities.as_mut() {
-                        Some(m) => m.next().ok_or(Stop::Bad(v, "its events end early"))?,
-                        None => 1,
-                    };
-                    found.loops += u64::from(t == v);
-                    found.forward = found.forward.wrapping_add(pair(v, t).wrapping_mul(m));
-                    found.backward = found.backward.wrapping_add(pair(t, v).wrapping_mul(m));
-                }
-            }
-        }
-        Ok(found)
-    });
-    per_task
-        .into_iter()
-        .try_fold(Scan::default(), |all, task| Ok(all.add(task?)))
-}
-
 /// One adjacency whose lists were decoded and found sound.
 struct Checked {
     facts: AdjacencyFacts,
@@ -594,24 +407,6 @@ fn check_adjacencies<S: ByteSource + Sync>(
     Ok(())
 }
 
-/// The bytes of the section `entry`, whole; `None` when they do not fit in `held`.
-fn section_bytes<'f, S: ByteSource>(
-    file: &'f Container<S>,
-    entry: &Entry,
-    held: &mut Reservation,
-) -> Result<Option<Cow<'f, [u8]>>, ReadError> {
-    let bytes = Bytes::of(file, entry);
-    if let Some(all) = bytes.mapped {
-        return Ok(Some(Cow::Borrowed(all)));
-    }
-    let mut buf = Vec::new();
-    match bytes.get(0, bytes.len, &mut buf, held).map(drop) {
-        Ok(()) => Ok(Some(Cow::Owned(buf))),
-        Err(Stop::Read(e)) => Err(e),
-        Err(_) => Ok(None),
-    }
-}
-
 fn check_adjacency<S: ByteSource + Sync>(
     file: &Container<S>,
     base: &str,
@@ -640,9 +435,13 @@ fn check_adjacency<S: ByteSource + Sync>(
     // A parsed index or `.events` section holds its section's words and select samples
     // that take fewer bytes than the words they sample.
     let parsed = |entry: &Entry| entry.len.saturating_mul(2);
-    let Some(index_bytes) = section_bytes(file, index_entry, &mut held)? else {
-        unchecked(report);
-        return Ok(None);
+    let index_bytes = match whole(file.source(), index_entry, &mut held) {
+        Ok(bytes) => bytes,
+        Err(Stop::Read(e)) => return Err(e),
+        Err(_) => {
+            unchecked(report);
+            return Ok(None);
+        }
     };
     if held.try_grow(parsed(index_entry)).is_err() {
         unchecked(report);
@@ -673,9 +472,13 @@ fn check_adjacency<S: ByteSource + Sync>(
             return Ok(None);
         }
         (true, Some(entry)) => {
-            let Some(bytes) = section_bytes(file, entry, &mut events_held)? else {
-                unchecked(report);
-                return Ok(None);
+            let bytes = match whole(file.source(), entry, &mut events_held) {
+                Ok(bytes) => bytes,
+                Err(Stop::Read(e)) => return Err(e),
+                Err(_) => {
+                    unchecked(report);
+                    return Ok(None);
+                }
             };
             if events_held.try_grow(parsed(entry)).is_err() {
                 unchecked(report);
@@ -701,7 +504,7 @@ fn check_adjacency<S: ByteSource + Sync>(
         }
         None => None,
     };
-    let data = Bytes::of(file, data_entry);
+    let data = Bytes::of(file.source(), data_entry);
     if data.len != index.data_bytes() {
         let e = FormatError::Length {
             expected: index.data_bytes(),
@@ -710,13 +513,18 @@ fn check_adjacency<S: ByteSource + Sync>(
         report.problem(Some(&data_name), e.to_string());
         return Ok(None);
     }
-    let scan = match scan(&index, &data, events.as_ref(), memory) {
+    let graph = base == GRAPH_ADJACENCY;
+    let pass = Pass {
+        digest: graph && declared.is_some(),
+        sums: true,
+    };
+    let (scan, _groups) = match scan(&index, &data, events.as_ref(), memory, pass) {
         Ok(scan) => scan,
         Err(Stop::Bad(node, what)) => {
             report.problem(Some(&data_name), format!("node {node}: {what}"));
             return Ok(None);
         }
-        Err(Stop::NoMemory) => {
+        Err(Stop::Budget(_) | Stop::TooLarge(_)) => {
             unchecked(report);
             return Ok(None);
         }
@@ -759,6 +567,51 @@ fn check_adjacency<S: ByteSource + Sync>(
             Some("false" | "true") => {}
             _ => report.unchecked.push(format!(
                 "{base}: symmetry (its provenance does not say whether the graph is directed)"
+            )),
+        }
+    }
+    if graph {
+        match (param("directed"), param("graph")) {
+            (_, None) if params.is_some() => report.problem(
+                Some(&index_name),
+                "its provenance holds no graph identity (`graph`)",
+            ),
+            (_, Some(_))
+                if param("graph.sections")
+                    != Some(&*crate::identity::hex(&crate::identity::sections_hash(
+                        index_entry,
+                        data_entry,
+                        file.get(&events_name),
+                    ))) =>
+            {
+                report.problem(
+                    Some(&index_name),
+                    "its provenance gives the identity of other sections (`graph.sections`)",
+                );
+            }
+            (Some(directed @ ("false" | "true")), Some(stored)) => {
+                let events = events
+                    .as_ref()
+                    .map_or(index.entries(), AdjacencyEvents::events);
+                let found = graph_identity(
+                    u64::from(index.nodes()),
+                    directed == "true",
+                    index.entries(),
+                    events,
+                    &scan.leaves,
+                );
+                if found.to_string() != stored {
+                    report.problem(
+                        Some(&index_name),
+                        format!(
+                            "its provenance gives the graph identity {stored}, its lists {found}"
+                        ),
+                    );
+                }
+            }
+            _ => report.unchecked.push(format!(
+                "{base}: the graph identity (its provenance does not give it, or does not say \
+                 whether the graph is directed)"
             )),
         }
     }

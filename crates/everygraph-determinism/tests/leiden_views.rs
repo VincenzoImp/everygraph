@@ -268,7 +268,7 @@ fn compact_keeps_the_communities() {
     let mut bytes = original.clone();
     for _ in 0..2 {
         let mut w = Writer::update(MemorySource::new(bytes)).unwrap();
-        let key = hierarchy::key(w.graph_identity(), &o).unwrap();
+        let key = hierarchy::key(w.graph_identity().unwrap(), &o).unwrap();
         in_file(&original, |s| {
             hierarchy::store(
                 &mut w,

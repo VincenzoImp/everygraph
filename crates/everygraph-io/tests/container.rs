@@ -257,7 +257,7 @@ fn a_process_commits_a_result_to_a_graph_it_holds_mapped() {
         .chunks(1000)
         .map(|c| c.iter().map(|&b| u64::from(b)).sum())
         .collect();
-    let key = ResultKey::new(graph.graph_identity(), "block-sums", 1, true)
+    let key = ResultKey::new(graph.graph_identity().unwrap(), "block-sums", 1, true)
         .unwrap()
         .with("block", "1000")
         .unwrap();

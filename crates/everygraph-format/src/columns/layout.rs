@@ -295,7 +295,7 @@ fn layout_len(shape: &Shape) -> Option<u64> {
         .checked_add(fixed as u64)
 }
 
-fn encode_type(ty: ColumnType) -> (u8, u32, u32) {
+pub(super) fn encode_type(ty: ColumnType) -> (u8, u32, u32) {
     let int = |bits, signed| (1, bits, u32::from(signed));
     // The scale is an `i32` stored in two's complement.
     let decimal = |code, precision: u8, scale: i8| {
