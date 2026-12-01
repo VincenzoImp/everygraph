@@ -74,12 +74,12 @@ use everygraph_format::identity::{self, DigestError};
 use crate::ids::{
     self, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
 };
-use crate::text::{IdType, Layout as TextLayout, OnInvalid, Tally, TextError, TextReader};
+use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
 use columns::{FromRow, Out, Tagged};
 pub use estimate::{Estimate, Sample, estimate};
 use lists::{Context, Names, Written, fill_lists, write_lists};
-use rows::{Flight, Rows, TextKeys};
+use rows::{InFlight, Rows, TextKeys};
 pub use transpose::add_in_adjacency;
 
 pub(crate) const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -192,8 +192,9 @@ pub struct BuildOptions {
     /// How the identifier dictionary is built.
     pub ids: ids::BuildOptions,
     /// The most blocks the parallel facade runs at once: the size of the thread pool.
-    /// Buffers held per block in flight are reserved for this many. A larger pool
-    /// than this makes the process hold more than the budget says.
+    /// Text blocks are read at most this many at once, in buffers reserved before the
+    /// reads begin; the other buffers held per thread are reserved for this many, and
+    /// a larger pool than this makes the process hold more than the budget says.
     pub threads: NonZeroUsize,
     /// On a directed graph, write the in-adjacency too (the default).
     pub in_adjacency: bool,
@@ -700,8 +701,6 @@ pub struct KeyCounts {
     pub rows: u64,
     /// Invalid rows (left out under [`OnInvalid::Skip`]).
     pub invalid_rows: u64,
-    /// Rows of the largest block.
-    pub most_rows: u64,
 }
 
 impl<'a, D: ByteSource> Keys<'a, D> {
@@ -774,7 +773,9 @@ where
     }
     progress.begin(Phase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(memory, blocks)?;
-    let keys = TextKeys::new(reader, &fingerprints, progress);
+    // Before the dictionary, which takes what the budget has left.
+    let in_flight = InFlight::new(reader, memory, options.threads.get(), blocks, 0)?;
+    let keys = TextKeys::new(&in_flight, &fingerprints, progress);
     // A row is at least `0 0` and a line end, so the text holds at most `bytes / 2 + 1`
     // keys: integer keys far above that can only take the hashed form, at any budget.
     let mut ids_options = options.ids;
@@ -785,7 +786,7 @@ where
         progress.begin(Phase::Identifiers, None);
     }
     let tallies = keys.into_tallies();
-    let most_rows = tallies.iter().map(Tally::rows).max().unwrap_or(0);
+    drop(in_flight);
     let summary = reader.summarize(tallies)?;
     if built.invalid.count > 0 && reader.on_invalid() == OnInvalid::Refuse {
         return Err(BuildError::InvalidKeys(built.invalid));
@@ -798,7 +799,6 @@ where
         counts: KeyCounts {
             rows: summary.rows,
             invalid_rows: summary.invalid_rows,
-            most_rows,
         },
     })
 }
@@ -878,7 +878,6 @@ where
         dictionary,
         fingerprints: &keys.fingerprints,
         rows: keys.counts.rows,
-        most_rows: keys.counts.most_rows,
     };
     let layout = reader.layout();
     let (mut writer, out) = if layout.weight.is_none() && layout.time.is_none() {
@@ -1006,8 +1005,6 @@ struct Input<'a, 'd, S, D> {
     fingerprints: &'a rows::Fingerprints,
     /// Rows of the input.
     rows: u64,
-    /// Rows of its largest block.
-    most_rows: u64,
 }
 
 /// What [`out_lists`] found and wrote.
@@ -1041,16 +1038,15 @@ where
     // filled in memory live beside them.
     let cache_bytes = input.rows.saturating_mul(rows::cache_bytes_per_row::<T>());
     let cached_rows = (cache_bytes <= memory.available() / 8).then_some(input.rows);
-    let flight = Flight {
-        threads: cx.threads,
-        blocks: input.fingerprints.blocks(),
-        block_bytes: widen(input.reader.block_bytes()),
-        most_rows: input.most_rows,
-        row_bytes: rows::block_bytes_per_row::<T>(),
-    };
     let cached_rows = cached_rows.filter(|_| cx.tuning.cache_rows);
-    let rows: Rows<'_, '_, S, D, T> =
-        Rows::new(input, cx.graph, cx.progress, &flight, memory, cached_rows)?;
+    let rows: Rows<'_, '_, S, D, T> = Rows::new(
+        input,
+        cx.graph,
+        cx.progress,
+        cx.threads,
+        memory,
+        cached_rows,
+    )?;
     let nodes = input.dictionary.len();
     let filled = fill_lists(&rows, nodes, cx.graph.directed, columns.len(), cx)?;
     drop(rows);

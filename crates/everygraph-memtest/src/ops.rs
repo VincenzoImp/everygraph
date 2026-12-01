@@ -341,14 +341,16 @@ pub const KNOWN: [Known; 1] = [Known {
         "id dictionary",
         "spill reader",
     ],
-    // One parsed block per thread: 2 × 4 MiB of text and 24 bytes for each of at most
-    // 4 MiB / 4 rows (a row is at least `0 0` and a line end; `build/rows.rs`, `Flight`).
-    bound: THREADS.get() as u64 * ((8 << 20) + (1 << 20) * 24),
+    // The blocks being read are reserved (`build/rows.rs`, `InFlight`); what the counting
+    // allocator still finds in these phases is about 1 MiB in each of three: before any
+    // reservation (the reader's buffer for the sample of the text), in the dictionary,
+    // and in the spill read-back (2^16 to 2^20 nodes; exploratory, the PR of issue #565).
+    bound: 4 << 20,
     refuses_late: true,
-    why: "the first pass holds each text block's parsed rows outside the ledger, before the \
-          dictionary's first reservation and during its read, and while it reads spilled \
-          rounds back; a budget below the build's own estimate is \
-          refused only after the first pass (plan/issues/m3-28-ingest-first-pass.md)",
+    why: "the build holds fixed buffers outside the ledger before its first reservation \
+          and in the dictionary, and while it reads spilled rounds back; a budget below \
+          the build's own estimate is refused only after the first pass \
+          (plan/issues/m3-28-ingest-first-pass.md)",
 }];
 
 /// The known finding of `op`, if there is one.

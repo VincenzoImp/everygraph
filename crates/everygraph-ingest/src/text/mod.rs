@@ -508,6 +508,8 @@ struct Tuning {
     piece: usize,
     /// Longest valid line.
     max_line: usize,
+    /// Most rows of a piece of a block ([`TextReader::read_block_into`]).
+    piece_rows: usize,
     /// Compressed bytes of zstd frames decoded in parallel at once.
     zstd_group: u64,
 }
@@ -518,6 +520,8 @@ const TUNING: Tuning = Tuning {
     window: 32 << 20,
     piece: 4 << 20,
     max_line: 1 << 20,
+    // With two 8-byte ids, the rows of a piece take 512 KiB.
+    piece_rows: 1 << 15,
     zstd_group: 16 << 20,
 };
 
@@ -612,9 +616,13 @@ impl<S: ByteSource + Sync> TextReader<S> {
         options: &TextOptions,
         chunk: usize,
     ) -> Result<Self, TextError> {
+        // Lines of a few fields, and pieces of a few rows, so that tests cross their
+        // boundaries.
         let tuning = Tuning {
             chunk,
             step: chunk.min(TUNING.step),
+            max_line: chunk.clamp(256, TUNING.max_line),
+            piece_rows: 3,
             ..TUNING
         };
         Self::open_tuned(source, options, tuning)
@@ -676,17 +684,95 @@ impl<S: ByteSource + Sync> TextReader<S> {
 
     /// Parses chunk `block` of a plain-text source.
     fn parse_block(&self, block: usize) -> Result<parse::Partial, TextError> {
+        let mut buf = Vec::with_capacity(self.text_bytes());
+        let (segment, tail) = self.block_text(block, &mut buf)?;
+        Ok(self.plan.parse(&buf[segment], tail.map(|t| &buf[t])))
+    }
+
+    /// Reads the text of chunk `block` into `buf`, as [`chunk_lines`](Self::chunk_lines)
+    /// does.
+    fn block_text(
+        &self,
+        block: usize,
+        buf: &mut Vec<u8>,
+    ) -> Result<(Range<usize>, Option<Range<usize>>), ReadError> {
         let (len, chunk) = (self.source.len(), widen(self.tuning.chunk));
         let k = self.data_start / chunk + widen(block);
         let start = (k * chunk).max(self.data_start);
         let end = ((k + 1) * chunk).min(len);
-        // Taken, not borrowed: the caller may read another source on this thread.
-        let mut buf = CHUNK.take();
-        let part = self
-            .chunk_lines(start, end, &mut buf)
-            .map(|(segment, tail)| self.plan.parse(&buf[segment], tail.map(|t| &buf[t])));
-        CHUNK.set(buf);
-        Ok(part?)
+        self.chunk_lines(start, end, buf)
+    }
+
+    /// The most bytes [`chunk_lines`](Self::chunk_lines) reads: a chunk and the byte
+    /// before it, then the rest of its last line in steps, up to the longest line.
+    const fn text_bytes(&self) -> usize {
+        self.tuning.chunk + 1 + self.tuning.max_line + self.tuning.step
+    }
+
+    /// Buffers to read blocks in with [`read_block_into`](Self::read_block_into).
+    #[must_use]
+    pub fn block_buffers(&self) -> BlockBuffers {
+        let rows = self.tuning.piece_rows;
+        BlockBuffers {
+            text: Vec::with_capacity(self.text_bytes()),
+            part: parse::Partial::new(self.plan.empty_batch(rows, self.tuning.max_line), rows),
+        }
+    }
+
+    /// Most rows of a piece of a block ([`Pieces`]).
+    #[must_use]
+    pub const fn piece_rows(&self) -> usize {
+        self.tuning.piece_rows
+    }
+
+    /// The bytes [`BlockBuffers`] hold: the most text of a block, and the rows of a
+    /// piece, each column of strings with room for the longest line.
+    #[must_use]
+    pub fn block_memory(&self) -> u64 {
+        let piece = self
+            .plan
+            .batch_bytes(self.tuning.piece_rows, self.tuning.max_line);
+        widen(self.text_bytes()) + piece
+    }
+
+    /// Reads block `block` of a plain-text source into `buffers`, whose rows
+    /// [`Pieces`] then parses piece by piece: in no more memory than the buffers hold
+    /// (unlike [`read_block`](Self::read_block)), whatever the block's lines.
+    ///
+    /// # Errors
+    ///
+    /// [`TextError::Read`] if the bytes cannot be read.
+    ///
+    /// # Panics
+    ///
+    /// If the source is compressed, or `block` is not below [`blocks`](Self::blocks).
+    pub fn read_block_into<'b>(
+        &self,
+        block: usize,
+        buffers: &'b mut BlockBuffers,
+    ) -> Result<Pieces<'_, 'b>, TextError> {
+        self.check_block(block)?;
+        let (segment, overlong) = self.block_text(block, &mut buffers.text)?;
+        let part = &mut buffers.part;
+        part.lines = 0;
+        part.invalid = 0;
+        part.problems.clear();
+        Ok(Pieces {
+            plan: &self.plan,
+            buffers,
+            segment,
+            overlong,
+            rows: 0,
+        })
+    }
+
+    fn check_block(&self, block: usize) -> Result<(), TextError> {
+        let blocks = self.blocks()?;
+        assert!(
+            blocks.is_some_and(|b| block < b),
+            "block {block} of a source with {blocks:?} blocks"
+        );
+        Ok(())
     }
 
     /// The number of blocks of a plain-text source, which [`read_block`](Self::read_block)
@@ -716,11 +802,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
     ///
     /// If the source is compressed, or `block` is not below [`blocks`](Self::blocks).
     pub fn read_block(&self, block: usize) -> Result<(Batch, Tally), TextError> {
-        let blocks = self.blocks()?;
-        assert!(
-            blocks.is_some_and(|b| block < b),
-            "block {block} of a source with {blocks:?} blocks"
-        );
+        self.check_block(block)?;
         let part = self.parse_block(block)?;
         let rows = widen(part.batch.len());
         let tally = Tally(PartOutput {
@@ -909,6 +991,70 @@ fn split_lines(text: &[u8], size: usize) -> Vec<usize> {
     bounds
 }
 
+/// The memory one block is read in ([`TextReader::read_block_into`]): its text and the
+/// rows of one piece. Made once by [`TextReader::block_buffers`] and kept from block to
+/// block, it holds [`TextReader::block_memory`] bytes and never grows.
+#[derive(Debug)]
+pub struct BlockBuffers {
+    text: Vec<u8>,
+    part: parse::Partial,
+}
+
+/// The rows of one block, piece by piece ([`TextReader::read_block_into`]).
+#[derive(Debug)]
+pub struct Pieces<'r, 'b> {
+    plan: &'r parse::Plan,
+    buffers: &'b mut BlockBuffers,
+    /// The text not parsed yet.
+    segment: Range<usize>,
+    /// A last line too long to have been read whole.
+    overlong: Option<Range<usize>>,
+    rows: u64,
+}
+
+impl Pieces<'_, '_> {
+    /// The valid rows of the next piece, in input order; `None` after the last.
+    ///
+    /// # Panics
+    ///
+    /// Never: a line that fits [`TextReader::block_memory`] fits an empty piece.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "each piece borrows the buffers, which `Iterator` cannot express"
+    )]
+    pub fn next(&mut self) -> Option<&Batch> {
+        let BlockBuffers { text, part } = &mut *self.buffers;
+        parse::truncate(&mut part.batch, 0);
+        while part.batch.is_empty() && !self.segment.is_empty() {
+            let parsed = self.plan.parse_lines(&text[self.segment.clone()], part);
+            assert!(parsed > 0, "a line fits an empty piece");
+            self.segment.start += parsed;
+        }
+        if part.batch.is_empty() {
+            if let Some(overlong) = self.overlong.take() {
+                self.plan.overlong(part, &text[overlong]);
+            }
+            return None;
+        }
+        self.rows += widen(part.batch.len());
+        Some(&part.batch)
+    }
+
+    /// The tally of the block, once its rows are read.
+    #[must_use]
+    pub fn tally(mut self) -> Tally {
+        while self.next().is_some() {}
+        let part = &mut self.buffers.part;
+        Tally(PartOutput {
+            value: None,
+            lines: part.lines,
+            rows: self.rows,
+            invalid: part.invalid,
+            problems: std::mem::take(&mut part.problems),
+        })
+    }
+}
+
 /// The lines, rows and problems of one block ([`TextReader::read_block`]), for
 /// [`TextReader::summarize`].
 #[derive(Debug)]
@@ -988,12 +1134,6 @@ impl<T> Collector<T> {
 
 fn oversized(len: u64) -> ReadError {
     ReadError::Backend(format!("a source of {len} bytes is too large for this platform").into())
-}
-
-std::thread_local! {
-    /// Each thread's chunk buffer, kept between chunks: a fresh one costs a page fault
-    /// every 4 KiB. It stays allocated (one chunk and a little more) after a read.
-    static CHUNK: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 /// Replaces the contents of `buf` with the bytes `start..end` of `source`.

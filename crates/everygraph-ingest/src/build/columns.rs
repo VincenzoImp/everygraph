@@ -45,7 +45,8 @@ pub(super) trait FromRow: Item {
     type Payload: Copy + Default + Send + Sync + 'static;
 
     fn new(target: u32, payload: Self::Payload) -> Self;
-    fn payload(batch: &Batch, block: usize, row: usize) -> Self::Payload;
+    /// What row `row` of `batch` carries; `at` is its position in the input.
+    fn payload(batch: &Batch, row: usize, at: u64) -> Self::Payload;
 }
 
 impl FromRow for u32 {
@@ -54,7 +55,7 @@ impl FromRow for u32 {
     fn new(target: u32, (): ()) -> Self {
         target
     }
-    fn payload(_: &Batch, _: usize, _: usize) {}
+    fn payload(_: &Batch, _: usize, _: u64) {}
 }
 
 impl Item for u32 {
@@ -108,9 +109,9 @@ impl FromRow for Tagged {
     fn new(target: u32, row: Row) -> Self {
         Self { target, row }
     }
-    fn payload(batch: &Batch, block: usize, row: usize) -> Row {
+    fn payload(batch: &Batch, row: usize, at: u64) -> Row {
         Row {
-            at: widen(block) << 32 | widen(row),
+            at,
             weight: batch.weight.as_ref().map_or(0.0, |w| w[row]),
             time: batch.time.as_ref().map_or(0, |t| t[row]),
         }

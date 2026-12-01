@@ -39,28 +39,20 @@ struct Sample {
 }
 
 fn sample(reader: &TextReader<FileSource>) -> Result<Sample, TextError> {
-    let layout = reader.layout();
-    let columns = layout.weight.is_some() || layout.time.is_some();
-    let mut sample = sample_rows(reader)?;
-    sample.build = sample.build.with_edge_columns(columns);
-    Ok(sample)
-}
-
-fn sample_rows(reader: &TextReader<FileSource>) -> Result<Sample, TextError> {
     let bytes = reader.source().len();
     let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
     let Some(blocks) = reader.blocks()? else {
         let rows = bytes * MODEL_COMPRESSION_RATIO / MODEL_LINE_BYTES;
         let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
         return Ok(Sample {
-            build: build::Sample::new(rows, block_bytes / MODEL_LINE_BYTES, block_bytes, blocks),
+            build: build::Sample::new(reader, rows, blocks),
             exact: false,
             distinct: 0,
         });
     };
     if blocks == 0 {
         return Ok(Sample {
-            build: build::Sample::new(0, 0, block_bytes, 0),
+            build: build::Sample::new(reader, 0, 0),
             exact: true,
             distinct: 0,
         });
@@ -74,7 +66,7 @@ fn sample_rows(reader: &TextReader<FileSource>) -> Result<Sample, TextError> {
     };
     let blocks = u64::try_from(blocks).unwrap_or(u64::MAX);
     Ok(Sample {
-        build: build::Sample::new(rows * blocks, rows, block_bytes, blocks),
+        build: build::Sample::new(reader, rows * blocks, blocks),
         exact: blocks == 1,
         distinct: u64::try_from(distinct).unwrap_or(u64::MAX),
     })

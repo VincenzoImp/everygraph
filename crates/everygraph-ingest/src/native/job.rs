@@ -1110,7 +1110,6 @@ impl<F: Store> Job<F> {
             "identifiers": keys.dictionary().len(),
             "rows": counts.rows,
             "invalid_rows": counts.invalid_rows,
-            "most_rows": counts.most_rows,
         });
         let detail = detail.as_object().cloned().unwrap_or_default();
         self.finish_phase(&mut state, Phase::Identifiers, detail, files)
@@ -1151,7 +1150,6 @@ impl<F: Store> Job<F> {
         let counts = KeyCounts {
             rows: count("rows"),
             invalid_rows: count("invalid_rows"),
-            most_rows: count("most_rows"),
         };
         Keys::from_parts(dictionary, &blocks, counts, memory).map_err(WriteError::Build)
     }

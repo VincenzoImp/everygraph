@@ -913,10 +913,10 @@ fn the_estimate_spills_no_sooner_than_the_build() {
         let text = mixed_text(n, 0);
         let rows = n + n.div_ceil(13);
         let blocks = u64::try_from(text.len().div_ceil(block)).unwrap();
-        (
-            text,
-            Sample::new(rows, rows / blocks + 512, 1 << 16, blocks),
-        )
+        let options = Run::new(GraphOptions::default()).text_options();
+        let reader = TextReader::open_with_chunk(MemorySource::new(&text[..]), &options, block);
+        let sample = Sample::new(&reader.unwrap(), rows, blocks);
+        (text, sample)
     };
     let (text, sample) = input(400_000);
     let options = |graph, n| BuildOptions::new(graph, NonZeroUsize::new(n).unwrap());
@@ -950,7 +950,7 @@ fn the_estimate_spills_no_sooner_than_the_build() {
             (&text, &sample)
         };
         let mut checked = 0;
-        for budget in (12..64).map(|k| k << 18) {
+        for budget in (12..128).map(|k| k << 18) {
             let planned = estimate(sample, &options(graph, 1), budget);
             let clear = planned.scratch_bytes * 2 >= planned.working_bytes;
             if !clear || budget < planned.smallest_budget {
