@@ -1,6 +1,6 @@
 ---
 title: A cgroup monitor watches the process beside its ledger, and the peaks of macOS and Windows are run facts
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:feature, area:engine, P1, risk:medium, size:M
 ---
 **Goal.** The process sees what the kernel counts while it runs, not only what its ledger counts. On Linux a monitor reads the cgroup every 100 ms and gives memory back when anonymous memory drifts beyond the reserve. On macOS and Windows the process's own peak is read at the end of a run and written beside the ledger's peak.
