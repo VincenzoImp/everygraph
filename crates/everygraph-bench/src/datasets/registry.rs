@@ -24,8 +24,9 @@ pub const UNVERIFIABLE_FIELDS: &[&str] = &[
     "nodes", "edges", "directed", "weighted", "temporal", "licence", "sha256", "size", "format",
 ];
 
-/// The kind of graph a dataset stands for. Every family named in issue #25 (graph
-/// families) has at least one dataset; the registry tests check it.
+/// The kind of graph a dataset stands for. Every family of the validation matrix
+/// (`docs/research/review-2026-12/REPORT.md` § 8.1, issue #24) has at least one dataset;
+/// the registry tests check it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Family {
@@ -35,7 +36,9 @@ pub enum Family {
     Web,
     /// A road network: high diameter, degree about 2 to 4.
     Road,
-    /// Two kinds of nodes, edges only between kinds (user–item).
+    /// A citation network: directed, nearly acyclic (a DAG up to errors in the data).
+    Citation,
+    /// Two kinds of nodes, edges only between kinds (user–item, author–paper).
     Bipartite,
     /// Edges carry a numeric weight.
     Weighted,
@@ -43,7 +46,15 @@ pub enum Family {
     Temporal,
     /// A directed social network (followers, trust, votes).
     DirectedSocial,
-    /// Generated locally by a deterministic generator; never downloaded.
+    /// Kronecker or R-MAT: skewed degrees whose skew is a parameter.
+    Kronecker,
+    /// Uniform random pairs (G(n, m)): no skew, no locality.
+    Random,
+    /// A grid or a path: low degree, diameter of order `sqrt(n)` or `n`.
+    Lattice,
+    /// Many small components and no giant one.
+    Forest,
+    /// A small shape with a known answer (cycle, star, clique, barbell).
     Synthetic,
     /// Published by a benchmark together with its reference outputs (LDBC Graphalytics).
     Conformance,
@@ -51,14 +62,19 @@ pub enum Family {
 
 impl Family {
     /// Every family, in display order.
-    pub const ALL: [Family; 9] = [
+    pub const ALL: [Family; 14] = [
         Family::Social,
         Family::Web,
         Family::Road,
+        Family::Citation,
         Family::Bipartite,
         Family::Weighted,
         Family::Temporal,
         Family::DirectedSocial,
+        Family::Kronecker,
+        Family::Random,
+        Family::Lattice,
+        Family::Forest,
         Family::Synthetic,
         Family::Conformance,
     ];
@@ -70,10 +86,15 @@ impl Family {
             Family::Social => "social",
             Family::Web => "web",
             Family::Road => "road",
+            Family::Citation => "citation",
             Family::Bipartite => "bipartite",
             Family::Weighted => "weighted",
             Family::Temporal => "temporal",
             Family::DirectedSocial => "directed-social",
+            Family::Kronecker => "kronecker",
+            Family::Random => "random",
+            Family::Lattice => "lattice",
+            Family::Forest => "forest",
             Family::Synthetic => "synthetic",
             Family::Conformance => "conformance",
         }
@@ -161,6 +182,12 @@ pub struct Dataset {
     /// Fields not checked against the source; see [`UNVERIFIABLE_FIELDS`].
     #[serde(default)]
     pub unverified: Vec<String>,
+    /// The source states no terms that allow use by anyone. Each user downloads the
+    /// dataset from the source for their own measurements; nothing derived from it is
+    /// published as data, and CI does not download it. Required when the licence is
+    /// unverified.
+    #[serde(default)]
+    pub local_only: bool,
     /// The generator, for synthetic datasets.
     pub generator: Option<Generator>,
     /// The files that make up the dataset.
@@ -310,16 +337,19 @@ fn check_dataset(ds: &Dataset) -> Result<()> {
     if ds.files.is_empty() {
         return Err(Error::new("no [[dataset.file]] entries"));
     }
+    if ds.is_unverified("licence") && !ds.local_only {
+        return Err(Error::new(
+            "the licence is unverified: verify it or set local_only = true",
+        ));
+    }
     let generated = ds.is_generated();
     // A generated graph may stand for another family (the weighted and bipartite graphs
     // of tier 1); the synthetic family holds generated graphs only.
     if ds.family == Family::Synthetic && !generated {
         return Err(Error::new("the synthetic family needs a generator"));
     }
-    if generated && (ds.files.len() != 1 || ds.tier != 1) {
-        return Err(Error::new(
-            "a generated dataset is tier 1 and has exactly one file",
-        ));
+    if generated && ds.files.len() != 1 {
+        return Err(Error::new("a generated dataset has exactly one file"));
     }
     let mut file_names = BTreeSet::new();
     for file in &ds.files {
@@ -474,10 +504,15 @@ sha256 = "{H64}"
         let tier1 = r.select("tier1").expect("tier1");
         for family in [
             Family::Social,
+            Family::Web,
             Family::Road,
             Family::Bipartite,
             Family::Weighted,
             Family::Temporal,
+            Family::Kronecker,
+            Family::Random,
+            Family::Lattice,
+            Family::Forest,
             Family::Synthetic,
         ] {
             assert!(
@@ -506,6 +541,51 @@ sha256 = "{H64}"
             if d.family == Family::Weighted {
                 assert!(d.weighted, "{} stands for the weighted family", d.name);
             }
+        }
+    }
+
+    #[test]
+    fn the_matrix_has_a_real_graph_of_each_real_family_and_a_skew_sweep() {
+        let r = Registry::embedded().expect("valid");
+        for family in [
+            Family::Social,
+            Family::Web,
+            Family::Road,
+            Family::Citation,
+            Family::Bipartite,
+            Family::Temporal,
+        ] {
+            assert!(
+                r.datasets
+                    .iter()
+                    .any(|d| d.family == family && !d.is_generated()),
+                "no real dataset for {family}"
+            );
+        }
+        assert!(
+            r.datasets
+                .iter()
+                .any(|d| d.family == Family::Road && d.weighted && !d.is_generated()),
+            "no road graph with real weights"
+        );
+        let skews: BTreeSet<u32> = r
+            .datasets
+            .iter()
+            .filter_map(|d| match d.generator {
+                Some(Generator::Rmat { a, .. }) if d.tier == 2 => Some(a),
+                _ => None,
+            })
+            .collect();
+        assert!(skews.len() >= 3, "R-MAT skews at tier 2: {skews:?}");
+    }
+
+    #[test]
+    fn generated_datasets_announce_their_generators_counts() {
+        let r = Registry::embedded().expect("valid");
+        for d in r.datasets.iter().filter(|d| d.is_generated()) {
+            let g = d.generator.expect("generated");
+            assert_eq!(d.nodes, Some(g.nodes()), "{} nodes", d.name);
+            assert_eq!(d.edges, Some(g.edges()), "{} edges", d.name);
         }
     }
 
@@ -621,10 +701,22 @@ sha256 = "{H64}"
         assert!(err(&with_gen).contains("no URL"));
         let ok = with_gen.replace("url = \"https://example.org/toy.txt\"", "");
         Registry::parse(&ok).expect("a generated dataset");
-        // A generated graph may stand for another family, but stays in tier 1.
+        // A generated graph may stand for another family, and be large.
         let weighted = ok.replace("\"synthetic\"", "\"weighted\"");
         Registry::parse(&weighted).expect("a generated weighted graph");
-        assert!(err(&weighted.replace("tier = 1", "tier = 2")).contains("tier 1"));
+        Registry::parse(&weighted.replace("tier = 1", "tier = 2")).expect("a tier-2 one");
+        let two_files = weighted.clone()
+            + "[[dataset.file]]\nname = \"b.txt\"\nsize = 1\n"
+            + &format!("sha256 = \"{H64}\"\n");
+        assert!(err(&two_files).contains("exactly one file"));
+    }
+
+    #[test]
+    fn an_unverified_licence_needs_local_only() {
+        let unverified = one("unverified = [\"licence\"]", "");
+        assert!(err(&unverified).contains("local_only"));
+        Registry::parse(&one("unverified = [\"licence\"]\nlocal_only = true", ""))
+            .expect("marked local-only");
     }
 
     #[test]
