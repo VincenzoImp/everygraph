@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The whole-graph algorithms of `docs/api-sketch.md` § 3.2, each planned by
-//! `everygraph_kernels::planner::plan` and carried out by `run::execute` on the lists
+//! `everygraph_engine::planner::plan` and carried out by `run::execute` on the lists
 //! the file holds (`run` says which each reads), in the session of its graph.
 //!
 //! The streamed regime reads the data part by positional reads of the file; the other
@@ -18,12 +18,12 @@ use std::path::Path;
 use arrow_array::ArrayRef;
 use arrow_array::types::{Float32Type, Float64Type};
 use everygraph_core::{ByteSource, Memory, MemoryError, MemoryProbe, NodeArray, Reservation};
+use everygraph_engine::planner::{self, Machine, Origin, Request};
+use everygraph_engine::run::{self, Column, Lists, Operation, Output, RunError, Session, Weight};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
-use everygraph_kernels::planner::{self, Machine, Origin, Request};
-use everygraph_kernels::run::{self, Column, Lists, Operation, Output, RunError, Session, Weight};
 
 use crate::error::{self, Failure};
 use crate::graph::Shared;

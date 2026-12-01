@@ -42,7 +42,8 @@ fi
 step "Rust: build the oracle, the dataset fetcher and the tests that read the corpus"
 cargo build -p everygraph-oracle -p everygraph-bench --release --locked
 cargo test --release --locked --no-run -p everygraph-oracle --test seeded_bugs
-cargo test --release --locked --no-run -p everygraph-kernels --test oracle --test planner --test ldbc
+cargo test --release --locked --no-run -p everygraph-kernels --test oracle --test ldbc
+cargo test --release --locked --no-run -p everygraph-engine --test planner
 ORACLE="$ROOT/target/release/everygraph-oracle"
 
 step "Corpus: CI tier"
@@ -80,7 +81,7 @@ EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-query --release --l
     --test oracle -- --nocapture
 
 step "The planner's every choice against the in-memory run, and its smallest budgets (#45)"
-cargo test -p everygraph-kernels --release --locked --test planner -- --nocapture
+cargo test -p everygraph-engine --release --locked --test planner -- --nocapture
 
 step "Seeded bugs, with the Python references"
 EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-oracle --release --locked \

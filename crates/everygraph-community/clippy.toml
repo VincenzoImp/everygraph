@@ -4,8 +4,8 @@
 # is reserved against the memory budget before it is allocated, so it is allocated
 # through `everygraph_core::NodeArray` (a fixed length), `SegVec` (a vector that
 # grows), `ScratchPool` or next to a `Reservation`, never sized directly. The same
-# list is in the `clippy.toml` of everygraph-kernels, everygraph-community,
-# everygraph-map and everygraph-query; keep the four identical
+# list is in the `clippy.toml` of everygraph-kernels, everygraph-engine,
+# everygraph-community, everygraph-map and everygraph-query; keep the five identical
 # (`tools/check_portability_canary.py` probes each of them with `kernel_allocation`).
 # The crate roots forbid the lint, so no inner `#[allow]` can switch it off.
 #

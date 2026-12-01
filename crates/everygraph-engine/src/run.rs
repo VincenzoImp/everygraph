@@ -36,15 +36,15 @@ use everygraph_format::container::{
     Container, ContainerError, GraphIdentity, Provenance, ResultKey, StoredResult, Value,
     ValueType, Writer,
 };
+use everygraph_kernels::components::{self, WccOptions};
+use everygraph_kernels::degrees::{self, Loop};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Source, one_segment_mut};
+use everygraph_kernels::kcore;
+use everygraph_kernels::pagerank::{self, PageRank};
+use everygraph_kernels::scc;
+use everygraph_kernels::traversal::{self, Bfs, UNREACHED};
 
-use crate::components::{self, WccOptions};
-use crate::degrees::{self, Loop};
-use crate::edge_map::{Compressed, Error, Plan, Raw, Source, one_segment_mut};
-use crate::kcore;
-use crate::pagerank::{self, PageRank};
 use crate::planner::{self, Request, Tier};
-use crate::scc;
-use crate::traversal::{self, Bfs, UNREACHED};
 
 /// The state precision of `pagerank` (`docs/api-sketch.md` § 2.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

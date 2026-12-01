@@ -38,8 +38,8 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::{ExactSum, Memory, NodeArray, SegVec, par};
+use everygraph_engine::planner::{self, ViewForm};
 use everygraph_kernels::edge_map::{Error, Settings, Source, View};
-use everygraph_kernels::planner::{self, ViewForm};
 
 /// Words of a bitset per task: 65,536 rows.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 10).expect("non-zero");

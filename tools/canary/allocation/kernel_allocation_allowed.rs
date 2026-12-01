@@ -4,7 +4,7 @@
 // forbid the lint, so this is error E0453 under clippy.
 //
 // check: clippy
-// crates: everygraph-kernels everygraph-community everygraph-map everygraph-query
+// crates: everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
 // expect: error[E0453]: allow(clippy::disallowed_methods) incompatible with previous forbid
 
 //! Allocation canary probe (never part of a build of the real crate).

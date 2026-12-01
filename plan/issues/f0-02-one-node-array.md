@@ -28,7 +28,7 @@ Not in this issue: removing the 2^27-node refusals and caps (`run.rs` l. 356–3
 **Acceptance criteria**
 - [ ] One per-node array type in `everygraph-core`; `rg 'struct Pieces|struct Column<T>|Vec<Atomic|SegVec::try_with_len' crates` finds no product use outside it (a `SegVec` stays only where a vector grows), and `NodeCells` holds no storage of its own (it stays as the branded view that loads a `Node` without a check, over a `NodeArray`)
 - [ ] The determinism grid and the oracle corpus give the same hashes as before
-- [ ] The plan's memory bound still holds against `Budget::peak` on the oracle corpus (`crates/everygraph-kernels/tests/planner.rs`)
+- [ ] The plan's memory bound still holds against `Budget::peak` on the oracle corpus (`crates/everygraph-engine/tests/planner.rs`)
 - [ ] An interleaved A/B on union–find components and PageRank, orkut, 16 threads, before and after: the ratio and its interval in the pull request (exploratory). A slowdown is a finding with its cause, not a silent change
 - [ ] A wasm32 test crosses a segment boundary with a small segment size
 - [ ] Tier-2 review (unchecked indexing, atomics, memory accounting)

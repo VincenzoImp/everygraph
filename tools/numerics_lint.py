@@ -26,7 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 FILES = [ROOT / "clippy.toml"] + [
     ROOT / "crates" / name / "clippy.toml"
     for name in (
-        "everygraph-core", "everygraph-format", "everygraph-kernels",
+        "everygraph-core", "everygraph-format", "everygraph-kernels", "everygraph-engine",
         "everygraph-community", "everygraph-map", "everygraph-query",
     )
 ]
@@ -95,8 +95,8 @@ def render(text):
     return text
 
 
-PRODUCT = ("core", "format", "io", "ingest", "kernels", "community", "map", "query", "cli",
-           "py", "wasm")
+PRODUCT = ("core", "format", "io", "ingest", "kernels", "engine", "community", "map", "query",
+           "cli", "py", "wasm")
 REDUCE_IMPL = re.compile(r"impl\s*(?:<[^>{]*>)?\s*(?:[\w:]+::)?Reduce\s+for\s+([^{]+?)\s*\{")
 FLOAT = re.compile(r"\bf(?:32|64)\b")
 

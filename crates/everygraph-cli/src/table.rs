@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryKind, NodeArray, NodeId, Reservation,
 };
+use everygraph_engine::run::Column;
 use everygraph_ingest::ids::{ColumnType, Dictionary, DictionaryError, KeyKind};
 use everygraph_io::table::{Format, TableWriter, Type, Values};
-use everygraph_kernels::run::Column;
 use serde_json::Value;
 
 use crate::failure::{self, Failure};

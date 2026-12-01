@@ -180,7 +180,7 @@ const BLOCKS: u32 = 4096;
 
 /// Entries of the long lists that `Plan::push_with` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
-pub(crate) const WAVE: usize = 1 << 16;
+pub const WAVE: usize = 1 << 16;
 
 /// The runs of a frontier ([`Plan::frontier_with`]).
 struct Cuts {

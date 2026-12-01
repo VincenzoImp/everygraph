@@ -36,8 +36,10 @@ CORE = [
 ORACLE = [
     "crates/everygraph-oracle/",
     "oracle/",
-    # Kernel crates: what the oracle exists to check.
+    # Kernel crates: what the oracle exists to check; the engine's planner test runs
+    # in the oracle job.
     "crates/everygraph-kernels/",
+    "crates/everygraph-engine/",
     "crates/everygraph-community/",
     "crates/everygraph-map/",
     # oracle/run-ci.sh generates registry datasets through the fetcher, and the golden

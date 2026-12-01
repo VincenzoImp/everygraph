@@ -16,6 +16,8 @@ graph identity and column digests as the graph's provenance record gives them (�
 - an unknown required feature bit on the *older* block only: commit 2 opens;
 - the reserved `segments` bit (0) on the newest block, and a newest block of a later
   major version: both refuse the file;
+- a newest block torn over garbage (right magic and byte order, a later major version,
+  a hash that fails): both open commit 1;
 - a `seg/` name in the newest table without the segments bit: both fall back;
 - the newest table re-hashed after breaking a rule (kind 0), and after giving a name
   bytes that are not UTF-8: both fall back to commit 1;
@@ -146,6 +148,15 @@ def main():
         print(rust, python.stdout + python.stderr)
         raise SystemExit("FAILED: a foreign newest block was not refused by both readers")
     print("ok: a newest block of major version 2 — both readers refuse the file")
+
+    # A commit torn after byte 12 over a block of garbage (#519): the magic and byte order
+    # are right, the major version is not 1, the hash fails. The block is torn, not
+    # foreign, and both readers open commit 1 (§ 2).
+    def torn_over_garbage(d):
+        d[4096 + 12:4096 + 128] = bytes((i * 151 + 7) % 256 for i in range(116))
+        assert struct.unpack_from("<H", d, 4096 + 12)[0] > 1
+    path = fixture(sample, "torn-over-garbage.eg", torn_over_garbage)
+    compare(path, 1, False, "the newest block torn over garbage: commit 1")
 
     def seg_name(toc):  # "x.many-chunks" → "seg/manychunk": same length, same order
         at = bytes(toc).rindex(b"x.many-chunks")

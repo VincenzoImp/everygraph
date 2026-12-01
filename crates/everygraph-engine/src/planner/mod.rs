@@ -63,11 +63,11 @@ use std::num::NonZeroUsize;
 
 use everygraph_core::{AccessHint, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
+use everygraph_kernels::edge_map::{Compressed, Settings};
 
 pub use cost::advice;
 pub use document::typed;
 
-use crate::edge_map::{Compressed, Settings};
 use crate::run::{self, Operation, Weight};
 
 /// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).

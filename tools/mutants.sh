@@ -28,6 +28,7 @@ scope=(
     crates/everygraph-core/src/memory/
     crates/everygraph-format/src/
     crates/everygraph-kernels/src/
+    crates/everygraph-engine/src/
     crates/everygraph-ingest/src/
     crates/everygraph-community/src/
     crates/everygraph-query/src/

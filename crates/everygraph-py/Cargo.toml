@@ -21,6 +21,7 @@ doctest = false
 [dependencies]
 # The extension decides that threads exist: the core's `parallel` feature (its default).
 everygraph-core = { path = "../everygraph-core" }
+everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }

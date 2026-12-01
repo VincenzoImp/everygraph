@@ -6,14 +6,14 @@
 #![forbid(unsafe_code)]
 
 use everygraph_core::{Memory, MemorySource};
+use everygraph_engine::run::{
+    Column, Direction, Lanes, Operation, Output, Precision, Weight, run, store, stored,
+};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
-use everygraph_kernels::run::{
-    Column, Direction, Lanes, Operation, Output, Precision, Weight, run, store, stored,
-};
 
 fn values(output: &Output) -> &[u32] {
     match &output.columns[0].1 {
