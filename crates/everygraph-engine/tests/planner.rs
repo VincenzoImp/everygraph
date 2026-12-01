@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, Pages, Storage, SystemMemory, par,
+    MemorySource, Pages, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -75,6 +75,7 @@ fn machine() -> Machine {
             memory_backed: false,
             free_bytes: 1 << 40,
         }),
+        pages: Rounding::NONE,
     }
 }
 
@@ -209,21 +210,18 @@ fn counted(offsets: &[u64], targets: &[u32], counts: &[u64]) -> (Encoded, &'stat
 struct Events {
     bytes: &'static [u8],
     parsed: AdjacencyEvents<'static>,
-    weights: everygraph_core::SegVec<f64>,
+    weights: everygraph_core::NodeArray<f64>,
 }
 
 impl Events {
     fn of(bytes: &'static [u8], index: &AdjacencyIndex, counts: &[u64]) -> Self {
-        let mut weights = everygraph_core::SegVec::try_with_len(
+        let weights = everygraph_core::NodeArray::try_from_fn(
             &Memory::unlimited(),
             "weights",
             counts.len(),
-            0.0,
+            |i| counts[i] as f64,
         )
         .unwrap();
-        for (w, &c) in weights.segments_mut().flatten().zip(counts) {
-            *w = c as f64;
-        }
         Self {
             bytes,
             parsed: AdjacencyEvents::parse(bytes, index).unwrap(),
@@ -352,7 +350,7 @@ impl Stored {
     }
 
     /// The weights of the entries of each adjacency, for `op` if it counts edges.
-    fn weights(&self, op: &Call) -> [Option<&everygraph_core::SegVec<f64>>; 2] {
+    fn weights(&self, op: &Call) -> [Option<&everygraph_core::NodeArray<f64>>; 2] {
         let counts = op.needs(self.directed).is_ok_and(|n| n.reads(Rep::Events));
         [0, 1].map(|i| {
             self.events[i]
@@ -649,13 +647,6 @@ impl MemoryAccountant for Apart {
     }
 }
 
-/// Whether the plan's peak is checked against a run: not when a holder without a bound
-/// names no purpose, so that its state is not counted yet (Leiden's).
-fn state_counted(plan: &Plan) -> bool {
-    plan.unbounded()
-        .is_none_or(|(_, purposes)| !purposes.is_empty())
-}
-
 const PLENTY: u64 = 1 << 40;
 
 /// Checks one graph: every forced choice against the reference, the plan's peak, and
@@ -725,14 +716,14 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                     }
                     let got = got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
                     assert!(
-                        got == reference,
+                        got == reference || !op.deterministic(),
                         "{name} {} {tier:?} {regime:?} {t}",
                         op.name()
                     );
                     // A holder without a bound (strong components' pairs) is kept apart;
                     // the rest must stay within the plan.
                     assert!(
-                        !state_counted(&plan) || peak + s.graph().held <= plan.peak_bytes(),
+                        peak + s.graph().held <= plan.peak_bytes(),
                         "{name} {} {tier:?} {t} threads: reserved {peak}, planned {}",
                         op.name(),
                         plan.peak_bytes()
@@ -752,7 +743,10 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
         let (plan, got, _) = planned(s, &op, smallest, Force::default(), &mut Session::new());
         assert!(plan.fits(), "{name} {}", op.name());
         assert!(
-            !plan.bounded() || got.as_ref().is_ok_and(|g| *g == reference),
+            !plan.bounded()
+                || got
+                    .as_ref()
+                    .is_ok_and(|g| *g == reference || !op.deterministic()),
             "{name} {} at its smallest budget {smallest}: {:?}",
             op.name(),
             got.err()
@@ -1142,8 +1136,9 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     assert!(kept.raw_bytes().is_some());
 }
 
-/// A forced choice meets the checks of an automatic one: a forced raw tier on a graph
-/// with no raw copy is refused, and a held copy counts beside a kept result.
+/// A forced choice meets the checks of an automatic one: a forced raw tier that cannot
+/// run is refused, and a held copy counts beside a kept result. A list of 2^32 − 1
+/// entries has a raw copy where a segment holds it: on 64-bit targets (ADR 0002).
 #[test]
 fn a_forced_choice_is_checked_as_an_automatic_one() {
     let s = path(1000);
@@ -1153,10 +1148,18 @@ fn a_forced_choice_is_checked_as_an_automatic_one() {
         threads: Some(threads(1)),
         ..Force::default()
     };
+    let streamed = Force {
+        regime: Some(Regime::Streamed),
+        ..raw
+    };
+    let plan = planner::plan(&bfs, &s.graph(), &machine(), &request(PLENTY, streamed)).unwrap();
+    assert_eq!(plan.refusal().map(|r| r.error), Some("Unsupported"));
     let mut hub = s.graph();
     hub.max_degree = u32::MAX;
     let plan = planner::plan(&bfs, &hub, &machine(), &request(PLENTY, raw)).unwrap();
-    assert_eq!(plan.refusal().map(|r| r.error), Some("Unsupported"));
+    let refused = plan.refusal().map(|r| r.error);
+    let expected = cfg!(target_pointer_width = "32").then_some("Unsupported");
+    assert_eq!(refused, expected, "{plan}");
     let held = planner::Held {
         rep: Rep::Raw,
         bytes: 1000,
@@ -1653,6 +1656,7 @@ fn probed(dir: &std::path::Path) -> Machine {
         hardware_threads: hardware,
         memory: everygraph_io::ProcMemoryProbe::new().probe().ok(),
         storage: everygraph_io::storage(dir),
+        pages: everygraph_io::PAGES.rounding(),
     }
 }
 
@@ -1703,6 +1707,13 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
         }
         for op in operations(s.nodes()) {
             let (plan, out, peak) = planned(&s, &op, PLENTY, force, &mut Session::new());
+            // Strong components: an undirected graph has no direction to use.
+            if op.needs(false).is_err() {
+                let r = plan.refusal().map(|r| r.error);
+                assert_eq!(r, Some("Unsupported"), "{name} {}", op.name());
+                assert!(matches!(out, Err(RunError::Refused(_))) && peak == 0);
+                continue;
+            }
             assert!(
                 out.is_ok() && peak <= plan.peak_bytes(),
                 "{name} {}",
@@ -1723,7 +1734,7 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
                 };
                 let got = planned(&s, &op, PLENTY, other, &mut Session::new()).1;
                 assert!(
-                    got.unwrap() == out,
+                    got.unwrap() == out || !op.deterministic(),
                     "{name} {} {tier:?} {regime:?}",
                     op.name()
                 );
@@ -2092,8 +2103,10 @@ fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
     let memory = Memory::unlimited();
     let csr = s.out.csr();
     let entries = s.out.targets.len();
-    let mut w = everygraph_core::SegVec::try_with_len(&memory, "w", entries, 0.5).unwrap();
-    w.as_mut_slice().unwrap()[0] = 4.0;
+    let w = everygraph_core::NodeArray::try_from_fn(&memory, "w", entries, |e| {
+        if e == 0 { 4.0 } else { 0.5 }
+    })
+    .unwrap();
     let run_with = |weights| {
         par::with_threads(threads(1), || {
             Lanes::with(&csr, &memory, Settings::default(), |p| {
@@ -2300,7 +2313,7 @@ fn exact_holders_equal_what_runs_reserve() {
             let memory = Memory::from(Arc::clone(&budget));
             let (plan, got) = planned_in(s, &op, PLENTY, in_memory, &mut Session::new(), &memory);
             got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
-            if plan.projection().is_some() || !state_counted(&plan) {
+            if plan.projection().is_some() {
                 continue;
             }
             let counts = Counts {
@@ -2352,13 +2365,7 @@ fn the_estimate_is_monotone_in_the_budget() {
         ("directed", directed(300, 900, 8)),
     ] {
         for op in operations(s.nodes()) {
-            let at_plenty = planner::plan(
-                &op,
-                &s.graph(),
-                &machine(),
-                &request(PLENTY, Force::default()),
-            );
-            if op.needs(s.directed).is_err() || !state_counted(&at_plenty.unwrap()) {
+            if op.needs(s.directed).is_err() {
                 continue;
             }
             let plan = |b| {
@@ -2397,9 +2404,149 @@ fn the_estimate_is_monotone_in_the_budget() {
     }
 }
 
+/// Planted communities: `blocks` blocks of `size` nodes, about `inside` seeded edges a
+/// node within its block and one to anywhere, both ways in sorted lists.
+fn planted(blocks: u32, size: u32, inside: u32, seed: u64) -> Stored {
+    let n = blocks * size;
+    let mut x = seed;
+    let mut next = |below: u32| {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (x >> 33) as u32 % below
+    };
+    let mut lists = vec![Vec::new(); n as usize];
+    for u in 0..n {
+        let block = u / size * size;
+        for _ in 0..inside / 2 {
+            let v = block + next(size);
+            lists[u as usize].push(v);
+            lists[v as usize].push(u);
+        }
+        let v = next(n);
+        lists[u as usize].push(v);
+        lists[v as usize].push(u);
+    }
+    let mut offsets = vec![0];
+    let mut targets = Vec::new();
+    for mut l in lists {
+        l.sort_unstable();
+        l.dedup();
+        targets.extend(l);
+        offsets.push(targets.len() as u64);
+    }
+    Stored::new(offsets, targets, false)
+}
+
+/// Leiden's plan counts the quotient graph of every level beyond 0: on planted
+/// communities and on a dense random graph, whose quotient graphs hold most of its
+/// state, three levels or more each build one; a run in a budget of its plan's peak,
+/// at one thread and at four, builds them and is not refused.
+#[test]
+fn leiden_plans_the_quotient_graph_of_every_level() {
+    for s in [planted(64, 40, 12, 3), planted(1, 3000, 60, 5)] {
+        leiden_within_its_plan(&s);
+    }
+}
+
+fn leiden_within_its_plan(s: &Stored) {
+    let side = Side::new(s.out.offsets.clone(), s.out.targets.clone());
+    let csr = side.csr();
+    let options = everygraph_community::Options::default();
+    let direct =
+        everygraph_community::leiden(&csr, &Memory::unlimited(), Settings::default(), &options)
+            .unwrap();
+    assert!(direct.levels.len() >= 3, "{} levels", direct.levels.len());
+    let communities = call("communities", Vec::new());
+    for t in [1, 4] {
+        let force = Force {
+            threads: Some(threads(t)),
+            ..Force::default()
+        };
+        let peak = planner::plan(
+            &communities,
+            &s.graph(),
+            &machine(),
+            &request(PLENTY, force),
+        )
+        .unwrap()
+        .peak_bytes();
+        let (plan, got, budget) = planned_budget(s, &communities, peak, force, &mut Session::new());
+        assert!(plan.fits(), "{plan}");
+        got.unwrap_or_else(|e| panic!("{t} threads, budget {peak}: {e}"));
+        let quotient = budget
+            .report()
+            .purposes
+            .iter()
+            .filter(|u| u.purpose == "quotient weights")
+            .map(|u| u.peak)
+            .sum::<u64>();
+        assert!(quotient > 0, "{t} threads: no quotient graph built");
+    }
+}
+
+/// A view never needs more than its parent: no entry's counted work rises when the
+/// nodes, the entries or the longest list fall, or when no pair repeats.
+#[test]
+fn a_view_never_needs_more_than_its_parent() {
+    use everygraph_kernels::operation::Counts;
+    let parent = Counts {
+        nodes: 1 << 20,
+        entries: 1 << 24,
+        max_degree: 1 << 12,
+        directed: false,
+        in_lists: false,
+        repeats: true,
+        workers: 8,
+    };
+    let views = [
+        Counts {
+            nodes: 1 << 19,
+            ..parent
+        },
+        Counts {
+            entries: 1 << 20,
+            ..parent
+        },
+        Counts {
+            max_degree: 7,
+            ..parent
+        },
+        Counts {
+            repeats: false,
+            ..parent
+        },
+        Counts {
+            nodes: 3,
+            entries: 5,
+            max_degree: 2,
+            ..parent
+        },
+    ];
+    for e in everygraph_engine::operations() {
+        for call in e.variants(0) {
+            let most = |c: &Counts| -> u64 {
+                let work = call.work(c);
+                work.holders
+                    .iter()
+                    .map(|h| h.most(c).unwrap_or_else(|| h.bytes(c)))
+                    .sum()
+            };
+            for v in &views {
+                assert!(
+                    most(v) <= most(&parent),
+                    "{} {:?}: {v:?}",
+                    e.name,
+                    call.parameters()
+                );
+            }
+        }
+    }
+}
+
 /// Leiden runs through its entry as `PageRank` does: the engine's run gives the
 /// membership of the community crate's own call, on an undirected graph and on the
-/// projection of a directed one.
+/// projection of a directed one, within its plan also with three iterations.
 #[test]
 fn leiden_runs_through_its_entry() {
     let communities = call("communities", Vec::new());
@@ -2426,6 +2573,129 @@ fn leiden_runs_through_its_entry() {
         .unwrap();
         let membership: Vec<u64> = direct.membership.iter().map(|&c| u64::from(c)).collect();
         assert_eq!(got[2..], membership[..], "{plan}");
-        assert!(!plan.bounded(), "{plan}");
+        assert!(plan.bounded(), "{plan}");
+        // A later iteration starts from the communities of the one before, which it
+        // holds beside its own.
+        let three = call("communities", vec![("iterations", Arg::Count(3))]);
+        let (plan, got, peak) = planned(&s, &three, PLENTY, Force::default(), &mut Session::new());
+        assert!(
+            got.is_ok() && peak + s.graph().held <= plan.peak_bytes(),
+            "{plan}"
+        );
     }
+}
+
+/// Audit D-01: the default `PageRank` of Python, which counts the edges of each pair, on
+/// a multigraph of more than 2^27 entries runs within the budget its plan names. Its
+/// pair weights were one segment of at most 2^27 values, so the run failed after a plan
+/// that fit. The graph is the audit's: a ring lattice of 8.4 M nodes, each joined to
+/// the next eight, with the pair 0–1 twice; 134.4 M entries.
+#[test]
+#[ignore = "a graph of 134 M entries, about 6 GB: run with --release --ignored"]
+fn edge_counted_pagerank_runs_above_2_27_entries() {
+    const N: u32 = 8_400_000;
+    let mut offsets = Vec::with_capacity(N as usize + 1);
+    let mut targets = Vec::with_capacity(16 * N as usize);
+    let mut counts = Vec::with_capacity(16 * N as usize);
+    offsets.push(0);
+    for v in 0..N {
+        let mut list: Vec<u32> = (1..=8)
+            .flat_map(|k| [(v + k) % N, (v + N - k) % N])
+            .collect();
+        list.sort_unstable();
+        for t in list {
+            targets.push(t);
+            counts.push(if v.min(t) == 0 && v.max(t) == 1 { 2 } else { 1 });
+        }
+        offsets.push(targets.len() as u64);
+    }
+    assert!(targets.len() > 1 << 27);
+    let (encoded, bytes) = counted(&offsets, &targets, &counts);
+    let out = Side::of(offsets, targets, |_, _| {
+        Ok::<_, std::convert::Infallible>(encoded)
+    });
+    let events = Events::of(bytes, &out.index, &counts);
+    drop(counts);
+    let s = Stored {
+        file: graph_file(&out, None),
+        inn: None,
+        events: [Some(events), None],
+        out,
+        directed: false,
+    };
+    let op = call("pagerank", vec![("weight", Arg::Choice("edges"))]);
+    let named = planner::plan(
+        &op,
+        &s.graph(),
+        &machine(),
+        &request(PLENTY, Force::default()),
+    )
+    .unwrap()
+    .peak_bytes();
+    let (plan, got, peak) = planned(&s, &op, named, Force::default(), &mut Session::new());
+    assert!(plan.fits(), "{plan}");
+    let ranks = got.unwrap();
+    assert!(peak <= named, "peak {peak} above the plan's {named}");
+    let sum: f64 = ranks[2..].iter().map(|&b| f64::from_bits(b)).sum();
+    assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+}
+
+/// The plan counts the pages the ledger rounds each array to (`Pages::rounding`): with
+/// pages of a forced size, every operation runs at the budget its own plan names, and
+/// the ledger's peak stays within it. Without the rounding in the plan, a plan that fits
+/// is refused during its run.
+#[test]
+fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
+    fn forced() -> Rounding {
+        Rounding {
+            from: 1 << 10,
+            page: 1 << 16,
+        }
+    }
+    let pages = Pages::HEAP.with_rounding(forced);
+    let m = Machine {
+        pages: forced(),
+        ..machine()
+    };
+    let mut graphs: Vec<(String, Stored)> = vec![
+        ("directed".into(), directed(300, 900, 7)),
+        (
+            "counted".into(),
+            Stored::with_counts(&multigraph(200, 700, 5, true), true),
+        ),
+        ("star".into(), star(20_001)),
+        ("path".into(), path(20_001)),
+    ];
+    let step = if cfg!(debug_assertions) { 23 } else { 3 };
+    for entry in entries(Corpus::Ci).into_iter().step_by(step) {
+        let p = Projection::new(&entry.graph);
+        graphs.push((entry.graph.name.clone(), Stored::of(&p)));
+    }
+    let mut checked = 0;
+    for (name, s) in &graphs {
+        let g = s.graph();
+        for op in operations(s.nodes()) {
+            let ask =
+                |budget| planner::plan(&op, &g, &m, &request(budget, Force::default())).unwrap();
+            let plenty = ask(PLENTY);
+            if plenty.refusal().is_some() || plenty.unbounded().is_some() {
+                continue;
+            }
+            let named = plenty.peak_bytes();
+            let plan = ask(named);
+            assert!(plan.fits(), "{name} {}: {plan}", op.name());
+            // As Python does: the ledger gets the budget less the reserve and the open
+            // graph.
+            let ledger = plan.ledger() - g.held;
+            let budget = Arc::new(Budget::new(ledger).with_pages(pages));
+            let memory = Memory::from(Arc::clone(&budget));
+            let lists = s.lists(plan.regime() == Regime::Mapped);
+            let got = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {});
+            got.unwrap_or_else(|e| panic!("{name} {}: {e}\n{plan}", op.name()));
+            let counted = plan.peak_bytes() - plan.reserve() - g.held;
+            assert!(budget.peak() <= counted, "{name} {}", op.name());
+            checked += 1;
+        }
+    }
+    assert!(checked > 20, "{checked}");
 }

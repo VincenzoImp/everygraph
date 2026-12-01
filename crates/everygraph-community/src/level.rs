@@ -95,7 +95,7 @@ use crate::table::{Lent, Table, Tables};
 use crate::weights::{power_of_two, quantize};
 
 /// Sweeps of local moving per level, at most.
-const MAX_SWEEPS: u32 = 20;
+pub(crate) const MAX_SWEEPS: u32 = 20;
 /// Sub-rounds with fewer nodes run on the calling thread.
 const SERIAL: usize = 1024;
 /// A node is heavy when its strength is above `2W / HEAVY` ([`heavy`]).

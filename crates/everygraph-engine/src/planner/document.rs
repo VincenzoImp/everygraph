@@ -263,6 +263,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             plan.threads,
             plan.tier,
             plan.supplies,
+            plan.machine.pages,
         );
         let ledger = (plan.graph.held + cost.peak()).max(plan.graph.opened);
         let needs = ledger + everygraph_core::reserve(plan.threads.get(), plan.graph.bytes, ledger);

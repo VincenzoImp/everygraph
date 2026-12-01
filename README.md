@@ -83,9 +83,10 @@ Parallel-KCore and other reference tools. Measurements and their sources are in
 
 ## What is not solved yet
 
-- **Scale:** every operation is refused above 2^27 nodes (134 M), and a default
-  `pagerank()` on a multigraph above 2^27 edge entries fails after its plan said it
-  fits. The fix is planned first (`f1-03-node-array`).
+- **Scale:** per-node state has no size limit on 64-bit machines but the budget, and
+  WCC and PageRank run in memory on graphs of 2^29 nodes (exploratory, the matrix's
+  `scale` subset). Node ids are 32-bit, so a graph has at most 4.29 G nodes (#114), and
+  the ingest of 10^10 edges and more is not built yet (`x-scale-01-ingest-at-scale`).
 - **Beyond RAM:** the product streams PageRank on Friendster under a budget smaller than
   the graph, more slowly than in memory
   ([result file](bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl)).

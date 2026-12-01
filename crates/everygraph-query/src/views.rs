@@ -37,17 +37,12 @@ use std::cmp::Ordering::{self, Equal, Greater, Less};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{ExactSum, Memory, NodeArray, SegVec, par};
+use everygraph_core::{ExactSum, Memory, NodeArray, par};
 use everygraph_engine::planner::{self, ViewForm};
-use everygraph_kernels::edge_map::{Error, Settings, Source, View};
+use everygraph_kernels::edge_map::{Error, Settings, Source, View, one_segment, one_segment_mut};
 
 /// Words of a bitset per task: 65,536 rows.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 10).expect("non-zero");
-
-const SEGMENT: Error = Error::Invalid(
-    "a view bitset longer than one segment, which this version does not build; \
-     https://github.com/VincenzoImp/everygraph/issues/169 lifts this limit",
-);
 
 /// The values of a column, one per row.
 #[derive(Clone, Copy, Debug)]
@@ -331,9 +326,9 @@ fn select(
     purpose: &'static str,
     rows: u64,
     predicates: &[Predicate<'_>],
-) -> Result<SegVec<u64>, Error> {
-    let mut bits = SegVec::try_with_len(memory, purpose, ix(rows.div_ceil(64))?, u64::MAX)?;
-    let words = bits.as_mut_slice().ok_or(SEGMENT)?;
+) -> Result<NodeArray<u64>, Error> {
+    let mut bits = NodeArray::try_from_fn(memory, purpose, ix(rows.div_ceil(64))?, |_| u64::MAX)?;
+    let words = one_segment_mut(&mut bits)?;
     for p in predicates {
         p.and_into(rows, words)?;
     }
@@ -461,7 +456,7 @@ impl<'a> ViewSpec<'a> {
             None
         } else {
             let mut bits = select(memory, "view node bitset", n.into(), &self.nodes)?;
-            let words = bits.as_mut_slice().ok_or(SEGMENT)?;
+            let words = one_segment_mut(&mut bits)?;
             for set in &self.sets {
                 and_set(memory, n, set, words)?;
             }
@@ -498,8 +493,8 @@ impl<'a> ViewSpec<'a> {
         } else {
             let mut bits = select(memory, "view entry bitset", m, &self.pairs)?;
             if let Some((offsets, kept)) = kept_events {
-                let words = bits.as_mut_slice().ok_or(SEGMENT)?;
-                let kept = kept.as_slice().ok_or(SEGMENT)?;
+                let words = one_segment_mut(&mut bits)?;
+                let kept = one_segment(kept)?;
                 par::for_each_chunk_mut(words, GRAIN, |first, chunk| {
                     for (w, word) in (first as u64..).zip(chunk) {
                         let mut x = 0;
@@ -560,7 +555,7 @@ impl<'a> ViewSpec<'a> {
 /// Clears the bits of `words` (one per node of `n`) of the nodes outside `ids`.
 fn and_set(memory: &Memory, n: u32, ids: &[u32], words: &mut [u64]) -> Result<(), Error> {
     let mut set = NodeArray::try_from_fn(memory, "view node set", words.len(), |_| 0_u64)?;
-    let s = set.as_mut_slice().ok_or(SEGMENT)?;
+    let s = one_segment_mut(&mut set)?;
     for &v in ids {
         if v >= n {
             return Err(Error::Argument("a node of a node set is not in the graph"));
@@ -578,7 +573,7 @@ fn and_set(memory: &Memory, n: u32, ids: &[u32], words: &mut [u64]) -> Result<()
 struct Events<'a> {
     offsets: &'a [u64],
     /// Bit `i`: event `i` passes every event predicate; `None` without one.
-    kept: Option<SegVec<u64>>,
+    kept: Option<NodeArray<u64>>,
 }
 
 /// A view built from a [`ViewSpec`]: the [`View`] the kernels run on, and the events it
@@ -624,7 +619,7 @@ impl<'s, S: Source> Filtered<'s, '_, S> {
     ///
     /// [`Error::Argument`] for a column of another length than the parent's entries;
     /// as [`View::gather`].
-    pub fn pair_values(&self, column: &[f64], memory: &Memory) -> Result<SegVec<f64>, Error> {
+    pub fn pair_values(&self, column: &[f64], memory: &Memory) -> Result<NodeArray<f64>, Error> {
         if column.len() as u64 != self.view.parent().entries() {
             return Err(Error::Argument(
                 "a per-pair column of another length than the entries",
@@ -640,7 +635,7 @@ impl<'s, S: Source> Filtered<'s, '_, S> {
     /// # Errors
     ///
     /// As [`event_sums`](Self::event_sums).
-    pub fn multiplicity(&self, memory: &Memory) -> Result<SegVec<u64>, Error> {
+    pub fn multiplicity(&self, memory: &Memory) -> Result<NodeArray<u64>, Error> {
         let (offsets, kept) = self.events()?;
         self.view.gather(memory, "view multiplicity", |e| {
             let r = offsets[row(e)]..offsets[row(e) + 1];
@@ -655,7 +650,7 @@ impl<'s, S: Source> Filtered<'s, '_, S> {
     ///
     /// [`Error::Argument`] for a view defined without event offsets, or a column of
     /// another length than the events; as [`View::gather`].
-    pub fn event_sums(&self, column: &[f64], memory: &Memory) -> Result<SegVec<f64>, Error> {
+    pub fn event_sums(&self, column: &[f64], memory: &Memory) -> Result<NodeArray<f64>, Error> {
         let (offsets, kept) = self.events()?;
         if column.len() as u64 != offsets[offsets.len() - 1] {
             return Err(Error::Argument(
@@ -678,11 +673,7 @@ impl<'s, S: Source> Filtered<'s, '_, S> {
         let ev = self.events.as_ref().ok_or(Error::Argument(
             "the view was defined without event offsets",
         ))?;
-        let kept = ev
-            .kept
-            .as_ref()
-            .map(|k| k.as_slice().ok_or(SEGMENT))
-            .transpose()?;
+        let kept = ev.kept.as_ref().map(one_segment).transpose()?;
         Ok((ev.offsets, kept))
     }
 }

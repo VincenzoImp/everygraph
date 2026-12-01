@@ -20,6 +20,7 @@ labels: type:feature, area:ingest, P1, risk:medium, size:S
 **Design.** The later passes already reserve their text blocks in flight (`build/rows.rs`, `Flight`); the first pass and the spill read-back follow the same rule. If the F0 rework replaces the id path, the fix applies to the path that ships.
 
 **Acceptance criteria**
+- [ ] Status after PR #570: the first pass reserves its blocks (item 1 done). Left: items 2 and 3, `TextKeys`' per-block tallies (problems included) reserved for the whole first pass, the fixed 1 MiB buffers before the first reservation, and ingest out of memtest's `KNOWN`.
 - [ ] `cargo test -p everygraph-memtest --test no_oom` passes with `KNOWN` empty.
 - [ ] A build at half of `smallest_budget` refuses before reading the input (a test).
 

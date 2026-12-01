@@ -31,7 +31,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Range as Span;
 
-use everygraph_core::{Memory, NodeArray, SegVec};
+use everygraph_core::{Memory, NodeArray};
 
 use crate::edge_map::{
     Compressed, Error, PART_ENTRIES, Plan, Raw, Settings, Source, View, WAVE, Work as Done,
@@ -689,10 +689,15 @@ pub enum Regime {
 /// Every regime.
 pub const REGIMES: &[Regime] = &[Regime::InMemory, Regime::Mapped, Regime::Streamed];
 
+/// The flag parameter by which a call gives up the same bits for speed: a call that sets
+/// it to false is not deterministic ([`Call::deterministic`]).
+pub const DETERMINISTIC: &str = "deterministic";
+
 /// What an operation can do, whatever its parameters.
 #[derive(Clone, Copy, Debug)]
 pub struct Sheet {
-    /// The same bits at any thread count, chunking and source (DESIGN D14).
+    /// The same bits at any thread count, chunking and source (DESIGN D14), for every
+    /// call that does not set its flag [`DETERMINISTIC`] to false.
     pub deterministic: bool,
     /// The regimes it runs in.
     pub regimes: &'static [Regime],
@@ -959,6 +964,25 @@ impl Bytes {
             .saturating_add(self.per_worker.saturating_mul(counts.workers))
             .saturating_add(self.fixed)
     }
+
+    /// The most blocks of `from` bytes or more that these bytes are held in, on a graph of
+    /// `counts`: the blocks a page backend rounds (`everygraph_core::Rounding`). An array
+    /// sized by the nodes or the entries holds at least a byte per node or entry, so
+    /// there are at most `per_node + per_entry` of them; the rest holds at most one
+    /// block per `from` bytes, and so do all the bytes.
+    #[must_use]
+    pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
+        let from = from.max(1);
+        let rest = self
+            .per_worker
+            .saturating_mul(counts.workers)
+            .saturating_add(self.fixed);
+        let sized = self
+            .per_node
+            .saturating_add(self.per_entry)
+            .saturating_add(rest / from);
+        (self.of(counts) / from).min(sized)
+    }
 }
 
 /// The kind of a holder's bound (ADR 0032).
@@ -1068,6 +1092,17 @@ impl Holder {
         }
     }
 
+    /// The most blocks of `from` bytes or more it holds on a graph of these counts
+    /// ([`Bytes::blocks`]).
+    #[must_use]
+    pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
+        let least = self.bytes.blocks(counts, from);
+        match self.bound {
+            Bound::Spillable { most, .. } => most.blocks(counts, from).max(least),
+            _ => least,
+        }
+    }
+
     /// The most it writes to scratch on a graph of these counts.
     #[must_use]
     pub fn scratch(&self, counts: &Counts) -> u64 {
@@ -1158,6 +1193,12 @@ impl Work {
         self.holders.iter().map(|h| h.bytes(counts)).sum()
     }
 
+    /// The most blocks of `from` bytes or more its holders hold ([`Holder::blocks`]).
+    #[must_use]
+    pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
+        self.holders.iter().map(|h| h.blocks(counts, from)).sum()
+    }
+
     /// How it reads: by frontiers when one pass does.
     #[must_use]
     pub fn access(&self) -> Access {
@@ -1197,7 +1238,7 @@ pub struct Lanes<'p, 's, 'g, S: Source> {
     pub directed: bool,
     /// The weight of each entry of `out` and of `inn`: its events, or its value of the
     /// edge property the call names.
-    pub weights: [Option<&'p SegVec<f64>>; 2],
+    pub weights: [Option<&'p NodeArray<f64>>; 2],
     /// How the plans cut and read, for a kernel that makes plans of its own.
     pub settings: Settings,
 }
@@ -1218,7 +1259,7 @@ impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
 
     /// The same, with `weights`.
     #[must_use]
-    pub fn weighted(self, weights: [Option<&'p SegVec<f64>>; 2]) -> Self {
+    pub fn weighted(self, weights: [Option<&'p NodeArray<f64>>; 2]) -> Self {
         Self { weights, ..self }
     }
 
@@ -1670,6 +1711,14 @@ impl Call {
     /// The reason.
     pub fn needs(&self, directed: bool) -> Result<Needs, &'static str> {
         (self.entry.needs)(&self.args, directed)
+    }
+
+    /// Whether it gives the same bits at any thread count, chunking and source: its
+    /// entry does, and it does not set [`DETERMINISTIC`] to false.
+    #[must_use]
+    pub fn deterministic(&self) -> bool {
+        self.entry.sheet.deterministic
+            && self.args.value(DETERMINISTIC) != Some(&Value::Bool(false))
     }
 
     /// Its counted work on a graph of `counts`.

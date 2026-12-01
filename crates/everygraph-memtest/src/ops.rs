@@ -521,7 +521,9 @@ impl Kernel {
             Self::Wcc => ("components", None),
             Self::KCore => ("kcore", None),
             Self::Degrees => ("degrees", None),
-            Self::Hops | Self::Sssp | Self::Leiden | Self::LeidenFast => return None,
+            Self::Leiden => ("communities", None),
+            Self::LeidenFast => ("communities", Some(("deterministic", Value::Bool(false)))),
+            Self::Hops | Self::Sssp => return None,
         };
         everygraph_engine::call(name, given).ok()
     }
@@ -557,6 +559,7 @@ impl Kernel {
             hardware_threads: THREADS,
             memory: None,
             storage: None,
+            pages: everygraph_io::PAGES.rounding(),
         };
         let request = planner::Request {
             memory: Some((budget, planner::Origin::Argument)),

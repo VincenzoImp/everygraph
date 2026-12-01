@@ -25,7 +25,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::{
-    ByteSink, ByteSource, InsufficientBudget, MAX_ALLOCATION_BYTES, Memory, MemoryKind, NodeId,
+    ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryKind, NodeId,
     ReadError, Reservation, par,
 };
 
@@ -46,8 +46,10 @@ pub const GROUP: u32 = 1 << 16;
 const GRAPH_TAG: &[u8; 8] = b"EGGRAPH\0";
 const COLUMN_TAG: &[u8; 8] = b"EGCOLUMN";
 
-/// The most bytes in one buffer: the limit of the project on a single allocation.
-const MAX_READ: u64 = MAX_ALLOCATION_BYTES;
+/// The most bytes [`compute`] reads into one buffer from a source that is not mapped:
+/// one segment (ADR 0002), so any size the budget allows on 64-bit targets and 1 GiB on
+/// wasm32. A build checks its index and `.events` section against it before any work.
+pub const MAX_READ: u64 = MAX_SEGMENT_BYTES;
 
 /// Bytes gathered before a call of the hash function: 16 of its 1 KiB chunks, which it
 /// hashes side by side with SIMD.
@@ -853,5 +855,41 @@ mod tests {
         // Read whole, the index would not fit.
         let whole = read_part(&source, &entries[1], 0, e.index.len(), limit);
         assert!(matches!(whole, Err(DigestError::TooLarge(_))));
+    }
+
+    /// On 64-bit targets a part of an unmapped source above 1 GiB (the index of about
+    /// 1.7·10^9 nodes, a large `.events` section) is read into one buffer: the build's
+    /// file sink is not mapped.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    #[cfg_attr(miri, ignore = "a buffer of 1 GiB")]
+    fn a_part_above_one_gib_of_an_unmapped_source_is_read() {
+        /// A source of zeros that is never mapped.
+        struct Zeros(u64);
+
+        impl ByteSource for Zeros {
+            fn len(&self) -> u64 {
+                self.0
+            }
+
+            fn read_at(&self, _: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+                buf.fill(0);
+                Ok(())
+            }
+        }
+
+        let len = (1 << 30) + 1;
+        let entry = Entry {
+            name: "adjacency.out.events".into(),
+            kind: Kind::ADJACENCY_EVENTS,
+            codec: crate::container::Codec::NONE,
+            offset: 0,
+            len,
+            hash: [0; 32],
+            provenance: None,
+        };
+        let source = Zeros(len);
+        let part = read_part(&source, &entry, 0, small(len), MAX_READ).unwrap();
+        assert_eq!(part.len() as u64, len);
     }
 }

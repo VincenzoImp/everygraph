@@ -63,10 +63,10 @@ A registry entry holds:
   estimated, 8.53 used at 2^29 nodes, r8 E1), *spillable* (a least working size, a most
   it holds in memory when the budget allows, and the most it writes to scratch, each a
   formula; Neo4j GDS returns a range for the same reason, DuckDB and Velox spill), or
-  *unknown* (no bound: SCC's pairs grow with the graph's structure, and Leiden's state
-  beyond its membership is not counted yet). The planner plans a spillable holder with
-  its least bytes and its scratch, and shows the range. An unknown holder leaves the
-  plan without a bound, and a stable entry may not have one: its plan is refused;
+  *unknown* (no bound: SCC's pairs grow with the graph's structure). The planner plans
+  a spillable holder with its least bytes and its scratch, and shows the range. An
+  unknown holder leaves the plan without a bound, and a stable entry may not have one:
+  its plan is refused;
 - **run:** the call into the kernel.
 
 **One entry per algorithm.** An entry does not dispatch between algorithms by a
@@ -112,8 +112,8 @@ once per call, not per entry).
 
 - `f1-01-engine-registry` builds the crate and ports every wired operation and Leiden.
   `f2-07-expose-kernels` adds entries for SSSP, eigenvector centrality, multi-source BFS,
-  SCC in the CLI, k-hop, point queries and views. `f3-01-leiden-registry` adds Leiden's
-  quality functions.
+  SCC in the CLI, k-hop, point queries and views. `f3-01-leiden-registry` gives Leiden's
+  entry its parameters, facts and counted work: every holder is an upper bound.
 - The determinism grid (#54), the monotone-estimate test and the validation matrix pick up
   every entry without per-operation code.
 - The planner's per-operation code (`planner/cost.rs`, `planner/document.rs` arms) and

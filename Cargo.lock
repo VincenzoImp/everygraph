@@ -594,6 +594,7 @@ dependencies = [
  "memmap2",
  "parquet",
  "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

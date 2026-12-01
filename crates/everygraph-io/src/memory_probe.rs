@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! [`ProcMemoryProbe`]: what a Linux machine, and the control group the process runs
-//! in, can give.
+//! [`ProcMemoryProbe`]: what the machine, and the control group or job object the
+//! process runs in, can give.
 
+#[cfg(not(windows))]
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,9 +12,13 @@ use everygraph_core::{MemoryProbe, SystemMemory};
 
 /// Cgroup v1 reports "no limit" as a number near `i64::MAX` rounded to a page; any
 /// value from here up means unlimited.
+#[cfg(not(windows))]
 const V1_UNLIMITED: u64 = 1 << 62;
 
-/// Reads `/proc/meminfo` and the memory limits of the process's control group.
+/// Reads `/proc/meminfo` and the memory limits of the process's control group. On
+/// Windows it reads instead the physical memory, the commit charge left and the limits
+/// of the process's job object: Windows commits memory when it is allocated, so the
+/// memory free now is the smaller of the physical memory and the commit charge free.
 ///
 /// The limit is the tightest one on the way from the process's own group to the root
 /// of the hierarchy: `systemd-run -p MemoryMax=…` sets it on the scope, a container
@@ -28,7 +33,9 @@ const V1_UNLIMITED: u64 = 1 << 62;
 /// error, never a guess.
 #[derive(Clone, Debug)]
 pub struct ProcMemoryProbe {
+    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no /proc"))]
     proc: PathBuf,
+    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no control groups"))]
     cgroup: PathBuf,
 }
 
@@ -56,6 +63,12 @@ impl Default for ProcMemoryProbe {
 }
 
 impl MemoryProbe for ProcMemoryProbe {
+    #[cfg(windows)]
+    fn probe(&self) -> io::Result<SystemMemory> {
+        crate::sys::windows_memory()
+    }
+
+    #[cfg(not(windows))]
     fn probe(&self) -> io::Result<SystemMemory> {
         let meminfo = read(&self.proc.join("meminfo"))?;
         let total = meminfo_field(&meminfo, "MemTotal")?;
@@ -68,6 +81,7 @@ impl MemoryProbe for ProcMemoryProbe {
     }
 }
 
+#[cfg(not(windows))]
 impl ProcMemoryProbe {
     /// The tightest limit and the least free memory under a limit, from the lines of
     /// `/proc/self/cgroup`.
@@ -104,6 +118,7 @@ impl ProcMemoryProbe {
 }
 
 /// The file names of one cgroup version.
+#[cfg(not(windows))]
 struct Files {
     limit: &'static str,
     usage: &'static str,
@@ -115,18 +130,21 @@ struct Files {
     reclaimable: [&'static str; 2],
 }
 
+#[cfg(not(windows))]
 const V2: Files = Files {
     limit: "memory.max",
     usage: "memory.current",
     reclaimable: ["active_file", "inactive_file"],
 };
 
+#[cfg(not(windows))]
 const V1: Files = Files {
     limit: "memory.limit_in_bytes",
     usage: "memory.usage_in_bytes",
     reclaimable: ["total_active_file", "total_inactive_file"],
 };
 
+#[cfg(not(windows))]
 impl Files {
     /// The limit set on `dir`, if any.
     fn limit(&self, dir: &Path) -> io::Result<Option<u64>> {
@@ -164,6 +182,7 @@ impl Files {
     }
 }
 
+#[cfg(not(windows))]
 fn read(path: &Path) -> io::Result<String> {
     fs::read_to_string(path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
@@ -171,6 +190,7 @@ fn read(path: &Path) -> io::Result<String> {
 
 /// The file's text, or `None` if it does not exist (a controller that is not enabled,
 /// a level without limits).
+#[cfg(not(windows))]
 fn read_optional(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -179,6 +199,7 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
+#[cfg(not(windows))]
 fn parse(text: &str, path: &Path) -> io::Result<u64> {
     text.parse().map_err(|_| {
         io::Error::new(
@@ -189,6 +210,7 @@ fn parse(text: &str, path: &Path) -> io::Result<u64> {
 }
 
 /// A field of `/proc/meminfo`, in bytes (the file gives kB).
+#[cfg(not(windows))]
 fn meminfo_field(meminfo: &str, name: &str) -> io::Result<u64> {
     let invalid = || {
         io::Error::new(
@@ -244,7 +266,7 @@ pub fn memory_backed(dir: &Path) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

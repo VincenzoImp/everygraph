@@ -72,12 +72,49 @@ mod reserve;
 pub use budget::{Budget, MemoryReport, PurposeUsage};
 pub use reserve::{PROCESS_RESERVE, ledger_within, reserve};
 
+/// How a page backend rounds a block: a block of [`from`](Self::from) bytes or more
+/// holds whole pages of [`page`](Self::page) bytes. A ledger counts each array so
+/// rounded, and a plan adds the most that rounding can add, so the two agree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rounding {
+    /// The smallest block that holds whole pages.
+    pub from: u64,
+    /// The size of a page: a power of two.
+    pub page: u64,
+}
+
+impl Rounding {
+    /// No rounding: each block holds its size.
+    pub const NONE: Self = Self {
+        from: u64::MAX,
+        page: 1,
+    };
+
+    /// Bytes a block of `bytes` holds.
+    #[must_use]
+    pub const fn block(self, bytes: u64) -> u64 {
+        if bytes >= self.from {
+            bytes.next_multiple_of(self.page)
+        } else {
+            bytes
+        }
+    }
+
+    /// The most that `blocks` blocks hold beyond their sizes.
+    #[must_use]
+    pub const fn most(self, blocks: u64) -> u64 {
+        blocks.saturating_mul(self.page - 1)
+    }
+}
+
 /// The allocator that buffers held through an accountant come from, with a name for
-/// reports. Copying it is cheap: it is a reference to a static allocator.
+/// reports and the [`Rounding`] of its blocks. Copying it is cheap: it is a reference to a
+/// static allocator and a function.
 #[derive(Clone, Copy)]
 pub struct Pages {
     name: &'static str,
     allocator: &'static (dyn Allocator + Sync),
+    rounding: fn() -> Rounding,
     kept: Option<&'static dyn Kept>,
 }
 
@@ -96,14 +133,25 @@ impl Pages {
     /// The global allocator, as `Vec::new` uses.
     pub const HEAP: Self = Self::new("heap", &Global);
 
-    /// Buffers from `allocator`, reported as `name`.
+    /// Buffers from `allocator`, reported as `name`, each holding its own size.
     #[must_use]
     pub const fn new(name: &'static str, allocator: &'static (dyn Allocator + Sync)) -> Self {
+        const fn none() -> Rounding {
+            Rounding::NONE
+        }
         Self {
             name,
             allocator,
+            rounding: none,
             kept: None,
         }
+    }
+
+    /// The same allocator, whose blocks are rounded as `rounding` says: a function,
+    /// because a backend reads its page size when it runs.
+    #[must_use]
+    pub const fn with_rounding(self, rounding: fn() -> Rounding) -> Self {
+        Self { rounding, ..self }
     }
 
     /// The same pages, whose allocator keeps freed blocks as `kept` says.
@@ -138,6 +186,12 @@ impl Pages {
     #[must_use]
     pub const fn allocator(&self) -> &'static (dyn Allocator + Sync) {
         self.allocator
+    }
+
+    /// How the allocator rounds a block: what a ledger counts for it.
+    #[must_use]
+    pub fn rounding(&self) -> Rounding {
+        (self.rounding)()
     }
 }
 

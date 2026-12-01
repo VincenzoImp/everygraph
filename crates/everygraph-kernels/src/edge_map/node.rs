@@ -438,8 +438,9 @@ impl<'g> NodeSet<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Memory`] if they do not fit in `out`'s budget, or in one segment (more
-    /// than 2^28 nodes: #169). The set is then unchanged.
+    /// [`Error::Memory`] if they do not fit in `out`'s budget; [`Error::Invalid`] if
+    /// they are in more than one segment (on wasm32, more than 2^28 nodes). The set is
+    /// then unchanged.
     ///
     /// # Panics
     ///
@@ -571,7 +572,8 @@ impl<'g> NodeList<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] if they are in more than one segment (#169).
+    /// [`Error::Invalid`] if they are in more than one segment (on wasm32, more than
+    /// 2^28 nodes).
     pub fn as_slice(&self) -> Result<&[Node<'g>], Error> {
         let ids = self.ids.as_slice().ok_or(SEGMENTS)?;
         // SAFETY: every id was a `Node<'g>` when written (field invariant).

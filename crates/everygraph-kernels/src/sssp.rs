@@ -22,7 +22,9 @@
 //! Bucket fusion: in a round of at most [`FUSE`] nodes, a worker that lowers a node into
 //! bucket `k` relaxes it at once, from a local queue, instead of in the next round.
 //! That saves rounds where they are many and small: on road graphs (`GraphIt` reports
-//! up to 3.4×).
+//! up to 3.4×). A node of more than [`PART_ENTRIES`] entries still waits for the next
+//! round: there the driver cuts its list into parts that run in parallel, where the
+//! queue would read it whole into one worker's buffer, which no budget bounds.
 //!
 //! # Choosing Δ
 //!
@@ -35,10 +37,10 @@ use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{Memory, NodeArray, usize_of};
+use everygraph_core::{Memory, MemoryKind, NodeArray, Reservation, usize_of};
 
 use crate::edge_map::{
-    Buckets, Error, Frontier, Node, NodeSet, PerNode, Plan, Row, Source, one_segment,
+    Buckets, Error, Frontier, Node, NodeSet, PART_ENTRIES, PerNode, Plan, Row, Source, one_segment,
 };
 use crate::weights;
 
@@ -125,7 +127,8 @@ pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
 /// From the plan's source, or the state does not fit in the budget: 8 bytes per node,
 /// three node sets (the buckets' two and the frontier's), the frontier's list, and the
 /// buckets, which hold at most one copy of a node per bucket ([`Buckets`]): at most 33
-/// copies of 4 bytes, and `b + 1` when every distance is below `2^b Δ`;
+/// copies of 4 bytes, and `b + 1` when every distance is below `2^b Δ`. A worker's
+/// fusion queue ([`FUSE`] ids) is reserved too, and left out when it does not fit;
 /// [`Error::Weight`] for a negative, NaN or infinite cost; [`Error::Argument`] if
 /// `source` is not a node.
 pub fn sssp<'g, S: Source>(
@@ -165,30 +168,34 @@ pub fn sssp<'g, S: Source>(
         frontier.rounds(|nodes, next| {
             // Fusion pays where rounds are small (high diameter); in a large round it
             // only repeats relaxations that the round itself is about to do.
-            let room = if nodes.len() <= FUSE { FUSE } else { 0 };
+            let fuse = nodes.len() <= FUSE;
             let step = Step {
+                plan: out,
                 dist,
                 costs,
                 per_width,
                 k,
-                room,
                 next,
                 buckets: &buckets,
             };
             // `fetch_min` commutes, so a hub's list may be cut into parts.
-            out.push_with(nodes, VecDeque::new, |(): &mut (), row, w| {
-                step.relax(row, w.scratch);
-                while let Some(v) = w.scratch.pop_front() {
-                    match w.lists.get(v) {
-                        Ok(row) => step.relax(row, w.scratch),
-                        Err(e) => {
-                            w.scratch.clear();
-                            return ControlFlow::Break(e);
+            out.push_with(
+                nodes,
+                || Queue::new(fuse, memory),
+                |(): &mut (), row, w| {
+                    step.relax(row, w.scratch);
+                    while let Some(v) = w.scratch.nodes.pop_front() {
+                        match w.lists.get(v) {
+                            Ok(row) => step.relax(row, w.scratch),
+                            Err(e) => {
+                                w.scratch.nodes.clear();
+                                return ControlFlow::Break(e);
+                            }
                         }
                     }
-                }
-                ControlFlow::Continue(())
-            })?;
+                    ControlFlow::Continue(())
+                },
+            )?;
             Ok(ControlFlow::Continue(()))
         })?;
         done = Some(k);
@@ -210,25 +217,60 @@ fn bucket(bits: u64, per_width: f64) -> u32 {
     k
 }
 
+/// A worker's local queue of bucket fusion.
+struct Queue<'g> {
+    nodes: VecDeque<Node<'g>>,
+    /// Nodes it may hold: [`FUSE`] in a round that fuses, while its reservation is held.
+    room: usize,
+    _held: Option<Reservation>,
+}
+
+impl Queue<'_> {
+    /// An empty queue. A worker whose queue does not fit in the budget relaxes without
+    /// one: fusion changes the order of the relaxations, never the result.
+    fn new(fuse: bool, memory: &Memory) -> Self {
+        let held = fuse
+            .then(|| {
+                // The queue grows by doubling, up to the power of two above FUSE.
+                let bytes = FUSE.next_power_of_two() * size_of::<Node<'_>>();
+                let bytes = bytes as u64;
+                memory.reserve("sssp fusion queue", MemoryKind::Anonymous, bytes)
+            })
+            .and_then(Result::ok);
+        Self {
+            nodes: VecDeque::new(),
+            room: if held.is_some() { FUSE } else { 0 },
+            _held: held,
+        }
+    }
+}
+
 /// What a relaxation reads and writes in one round of [`sssp`].
-struct Step<'a, 'g> {
+struct Step<'a, 'p, 'g, S: Source> {
+    plan: &'a Plan<'p, 'g, S>,
     dist: PerNode<'a, 'g, AtomicU64>,
     costs: &'a [f64],
     per_width: f64,
     /// The bucket of the step.
     k: u32,
-    room: usize,
     next: &'a NodeSet<'g>,
     buckets: &'a Buckets<'g>,
 }
 
-impl<'g> Step<'_, 'g> {
+impl<'g, S: Source> Step<'_, '_, 'g, S> {
     /// Lowers the distances of the list of `row`'s node through it. A node lowered into
-    /// bucket `k` goes on `queue` while it has room (bucket fusion), else into the next
-    /// round; any other node waits in its bucket. A node of a later bucket that had a
-    /// distance was told to the buckets when it got it, as every node of a later bucket
-    /// is: its key went down.
-    fn relax(&self, row: Row<'_, 'g>, queue: &mut VecDeque<Node<'g>>) {
+    /// bucket `k` goes on `queue` while it has room and its list is not cut into parts
+    /// (bucket fusion), else into the next round; any other node waits in its bucket. A
+    /// node of a later bucket that had a distance was told to the buckets when it got
+    /// it, as every node of a later bucket is: its key went down.
+    ///
+    /// Inlined into the body: a call takes the row through a copy, which the body makes
+    /// with 16-byte loads of a row that the driver wrote with 8-byte stores. The core
+    /// cannot forward such a load, so each row waits until the rows before it retire,
+    /// and their misses no longer overlap: on web-google at one thread, 2.4× the
+    /// store-to-load conflicts and 1.3× the time (FINDINGS § F2-22).
+    #[inline(always)]
+    fn relax(&self, row: Row<'_, 'g>, queue: &mut Queue<'g>) {
         let d = f64::from_bits(self.dist[row.node].load(Relaxed));
         for (&v, &c) in row.list.iter().zip(&self.costs[row.entries()]) {
             let new = (d + c).to_bits();
@@ -242,8 +284,8 @@ impl<'g> Step<'_, 'g> {
             }
             let k = bucket(new, self.per_width);
             if k == self.k {
-                if queue.len() < self.room {
-                    queue.push_back(v);
+                if queue.nodes.len() < queue.room && self.plan.degree(v) as usize <= PART_ENTRIES {
+                    queue.nodes.push_back(v);
                 } else {
                     self.next.insert(v);
                 }
@@ -253,5 +295,73 @@ impl<'g> Step<'_, 'g> {
                 self.buckets.insert(v);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use everygraph_core::Budget;
+
+    use super::*;
+    use crate::edge_map::{Raw, Settings};
+
+    /// A queue that does not fit takes no node; one that fits is in the ledger.
+    #[test]
+    fn a_queue_is_reserved_or_takes_nothing() {
+        let none = Memory::from(Arc::new(Budget::new(0)));
+        assert_eq!(Queue::new(true, &none).room, 0);
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        let queue = Queue::new(true, &memory);
+        assert_eq!(queue.room, FUSE);
+        assert!(budget.used() >= (FUSE * size_of::<Node<'_>>()) as u64);
+        assert_eq!(Queue::new(false, &memory).room, 0);
+    }
+
+    /// Node 0 lowers a node of a short list and a node of a list the driver cuts into
+    /// parts, both into its own bucket: only the first goes on the queue.
+    #[test]
+    fn a_long_list_waits_for_the_next_round() {
+        let long = u32::try_from(PART_ENTRIES).unwrap() + 1;
+        // 0 → 1 (short list), 0 → 2 (a hub of `long` leaves 3, 4, …).
+        let mut targets = vec![1, 2, 0, 0];
+        targets.extend(3..3 + long - 1);
+        let n = 3 + long - 1;
+        let mut offsets = vec![0_u64, 2, 3, 3 + u64::from(long)];
+        offsets.extend((4..=n).map(|_| 3 + u64::from(long)));
+        let csr = Raw::new(&offsets, &targets).unwrap();
+        let costs: Vec<f64> = targets.iter().map(|_| 0.0).collect();
+        let memory = Memory::unlimited();
+        Plan::with(&csr, &memory, Settings::default(), |plan| {
+            let bits: Vec<AtomicU64> = (0..n)
+                .map(|_| AtomicU64::new(f64::INFINITY.to_bits()))
+                .collect();
+            let dist = plan.per_node(&bits).unwrap();
+            let zero = plan.node(0).unwrap();
+            dist[zero].store(0.0_f64.to_bits(), Relaxed);
+            let next = plan.node_set(&memory).unwrap();
+            let buckets = Buckets::new(&plan, &memory).unwrap();
+            let step = Step {
+                plan: &plan,
+                dist,
+                costs: &costs,
+                per_width: 1.0,
+                k: 0,
+                next: &next,
+                buckets: &buckets,
+            };
+            let list = [1, 2].map(|v| plan.node(v).unwrap());
+            let row = Row {
+                node: zero,
+                list: &list,
+                first_entry: 0,
+            };
+            let mut queue = Queue::new(true, &memory);
+            step.relax(row, &mut queue);
+            assert_eq!(queue.nodes, [plan.node(1).unwrap()]);
+            assert!(next.contains(plan.node(2).unwrap()));
+        });
     }
 }
