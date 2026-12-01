@@ -439,7 +439,23 @@ Rules for the lines:
     allocator's first arena and the kernel's memory for the process. A process holds
     it once, whatever number of calls it makes at a time.
   - *2 MiB a thread.* The touched pages of its stack, its kernel stack (16 KiB on
-    Linux), and the blocks below 128 KiB that the allocator keeps for it.
+    Linux), and the heap it holds beyond the ledger.
+
+  The heap beyond the ledger is a count. The command line and the Python module have
+  one allocator (`everygraph_io::Heap`, ADR 0031): it maps every block of 128 KiB or
+  more, so no large block reaches the system allocator and glibc's thresholds stay at
+  128 KiB, and it counts the bytes it holds (mapped blocks exactly, smaller ones within
+  128 KiB a thread). The most bytes it held beyond the ledger during a run is the run
+  fact `untracked_peak_bytes` (`meta.run`; `untracked_peak_bytes` of a Python read),
+  absent where no allocator counts (wasm32, a Rust program with an allocator of its
+  own). The ledger is every reservation of the process, a call's claim left out. The
+  no-OOM suite fails a run whose count, less the input it keeps beside the operation,
+  passes `16 MiB + t × 2 MiB` (`crates/everygraph-memtest/tests/cgroup.rs`). Measured
+  (exploratory, #582): at most 2.2 MB in the suite's pull-request set, 0.4–0.7 MB for
+  `run pagerank`, `components` and `kcore` on com-orkut at 16 threads, 0 for a Python
+  read of the ptwiki clickstream ×4 and its three kernels at 1 and 16 threads. What the
+  system allocator keeps of freed small blocks is not in the count: the reserve covers
+  it, and the matrix's anonymous peaks check it.
   - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
     graph file and of the ledger's memory; fewer with larger pages.
 
@@ -2576,7 +2592,7 @@ on an idle machine (`CLAUDE.md` § 3).
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
 | P-22 | With a fake registry entry whose upper bound is far above its least memory, and a budget between the two: the run goes to its checkpoint and continues when the measured counts fit, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline and the graph file byte-identical (`verify --deep` passes). The same with each reservation of the run failed in turn, and with `.stats` that lie. A run at the budget the refusal names succeeds. | `f1-07-planner-v2` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
-| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy` |
+| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |

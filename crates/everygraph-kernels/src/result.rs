@@ -23,7 +23,7 @@ use std::fmt;
 
 use everygraph_core::{
     InsufficientBudget, Memory, MemoryError, MemoryKind, MemoryReport, NodeArray, ReadMode,
-    Reservation,
+    Reservation, untracked,
 };
 pub use everygraph_format::container::{Domain, Role};
 
@@ -517,6 +517,9 @@ pub struct RunFacts {
     pub estimate: Option<u64>,
     /// The most bytes its budget held (`Budget::peak`).
     pub peak: Option<u64>,
+    /// The most bytes the process's allocator held beyond the process's ledger during
+    /// the run (`everygraph_core::untracked`); absent where no allocator counts.
+    pub untracked: Option<u64>,
     /// The passes over the lists its plan counted, at most.
     pub passes_counted: Option<u64>,
     /// The passes it made.
@@ -551,9 +554,10 @@ pub const RUN_FACTS: [&str; 12] = [
 
 impl RunFacts {
     /// Records what `report`, the budget of the run, saw: its peak, and the peak of each
-    /// purpose of anonymous memory.
-    pub fn measured(&mut self, report: &MemoryReport) {
+    /// purpose of anonymous memory; and what `untracked`, started with the run, saw.
+    pub fn measured(&mut self, report: &MemoryReport, untracked: &untracked::Measure) {
         self.peak = Some(report.peak);
+        self.untracked = untracked.peak();
         self.reserved = report
             .purposes
             .iter()
@@ -605,6 +609,10 @@ impl RunFacts {
         );
         put("memory.peak".into(), self.peak.map(|x| x.to_string()));
         put(
+            "memory.untracked".into(),
+            self.untracked.map(|x| x.to_string()),
+        );
+        put(
             "passes.counted".into(),
             self.passes_counted.map(|x| x.to_string()),
         );
@@ -636,6 +644,7 @@ impl RunFacts {
                 "threads" => run.threads = v.parse().ok(),
                 "memory.estimate" => run.estimate = count(),
                 "memory.peak" => run.peak = count(),
+                "memory.untracked" => run.untracked = count(),
                 "passes.counted" => run.passes_counted = count(),
                 "passes.made" => run.passes = count(),
                 "bytes_read" => run.bytes_read = count(),

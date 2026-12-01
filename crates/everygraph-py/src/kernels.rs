@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, ReadModes, Reservation,
+    Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, ReadModes, Reservation, untracked,
 };
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Origin, Request};
@@ -242,6 +242,7 @@ pub(crate) fn execute(
 ) -> Result<(Computed, Option<String>), Failure> {
     let started = now();
     let ran = std::time::Instant::now();
+    let untracked = untracked::Measure::start();
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
@@ -249,7 +250,7 @@ pub(crate) fn execute(
     let mut output = run::execute(plan, &lists, memory, session, &begin).map_err(fail)?;
     if !plan.kept() {
         output.run.wall_ns = u64::try_from(ran.elapsed().as_nanos()).ok();
-        output.run.measured(&budget.report());
+        output.run.measured(&budget.report(), &untracked);
     }
     let unkept = match g.path() {
         Some(path) if plan.stored() && !plan.kept() => {
