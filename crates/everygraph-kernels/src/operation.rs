@@ -30,7 +30,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Range as Span;
 
-use everygraph_core::{Memory, NodeArray, SegVec};
+use everygraph_core::{Memory, NodeArray};
 
 use crate::edge_map::{
     Compressed, Error, PART_ENTRIES, Plan, Raw, Settings, Source, View, WAVE, Work as Done,
@@ -1352,7 +1352,7 @@ pub struct Lanes<'p, 's, 'g, S: Source> {
     pub directed: bool,
     /// The weight of each entry of `out` and of `inn`: its events, or its value of the
     /// edge property the call names.
-    pub weights: [Option<&'p SegVec<f64>>; 2],
+    pub weights: [Option<&'p NodeArray<f64>>; 2],
     /// How the plans cut and read, for a kernel that makes plans of its own.
     pub settings: Settings,
 }
@@ -1373,7 +1373,7 @@ impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
 
     /// The same, with `weights`.
     #[must_use]
-    pub fn weighted(self, weights: [Option<&'p SegVec<f64>>; 2]) -> Self {
+    pub fn weighted(self, weights: [Option<&'p NodeArray<f64>>; 2]) -> Self {
         Self { weights, ..self }
     }
 

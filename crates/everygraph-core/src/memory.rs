@@ -58,21 +58,34 @@ mod budget;
 pub use budget::{Budget, MemoryReport, PurposeUsage};
 
 /// The allocator that buffers held through an accountant come from, with a name for
-/// reports. Copying it is cheap: it is a reference to a static allocator.
+/// reports and the bytes it holds for a block. Copying it is cheap: it is a reference to
+/// a static allocator and a function.
 #[derive(Clone, Copy)]
 pub struct Pages {
     name: &'static str,
     allocator: &'static (dyn Allocator + Sync),
+    footprint: fn(u64) -> u64,
 }
 
 impl Pages {
     /// The global allocator, as `Vec::new` uses.
     pub const HEAP: Self = Self::new("heap", &Global);
 
-    /// Buffers from `allocator`, reported as `name`.
+    /// Buffers from `allocator`, reported as `name`, each holding its own size.
     #[must_use]
     pub const fn new(name: &'static str, allocator: &'static (dyn Allocator + Sync)) -> Self {
-        Self { name, allocator }
+        Self {
+            name,
+            allocator,
+            footprint: std::convert::identity,
+        }
+    }
+
+    /// The same allocator, which holds `footprint(bytes)` bytes for a block of `bytes`:
+    /// for a backend that maps blocks, their size rounded up to whole pages.
+    #[must_use]
+    pub const fn with_footprint(self, footprint: fn(u64) -> u64) -> Self {
+        Self { footprint, ..self }
     }
 
     /// The name given to [`new`](Self::new).
@@ -85,6 +98,12 @@ impl Pages {
     #[must_use]
     pub const fn allocator(&self) -> &'static (dyn Allocator + Sync) {
         self.allocator
+    }
+
+    /// Bytes the allocator holds for a block of `bytes`: what a ledger counts for it.
+    #[must_use]
+    pub fn footprint(&self, bytes: u64) -> u64 {
+        (self.footprint)(bytes)
     }
 }
 

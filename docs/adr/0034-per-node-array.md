@@ -52,15 +52,19 @@ there.
 
 Not measured: huge pages and their rounding on graphs of this size; interleaved or
 replicated placement (one socket here; rented machines need the owner, REPORT § 10);
-eager commit on Windows; wasm32 with the new type.
+wasm32 with the new type. Eager commit on Windows is tested pass/fail (ADR 0002).
 
 ## Consequences
 
-- `f1-03-node-array` builds the type with first-touch placement, moves every per-node
-  container to it, and fixes D-01 and D-03 (it takes #169's measurement and #261's
-  segmented quotient). The F0 rework deletes the four other types.
-  `m9-13-server-cartography` adds interleaved and replicated placement and huge pages.
-- The planner's feasibility check uses the type's exact bytes, page rounding included.
+- `NodeArray` is the type, with first-touch placement; every fixed-length per-node and
+  per-entry array is one, and `SegVec` is only a vector that grows. `NodeCells` stays as
+  a branded view over a `NodeArray<AtomicU32>`: it owns no other container, and it adds
+  only the unchecked indexing by a node of its plan (`edge_map/node.rs`), as the other
+  branded views do. `m9-13-server-cartography` adds interleaved and replicated
+  placement and huge pages.
+- The ledger counts each array's bytes rounded up to the pages of the page backend
+  (`Pages::footprint`). The planner's estimate leaves that rounding out, at most one
+  page per array; the registry's counted work adds it when it counts every holder.
 - Placement is chosen from what the operating system states (memory nodes, page sizes),
   never from a probe of rates (ADR 0031).
 

@@ -14,8 +14,11 @@
 //!
 //! Two costs come with it, which the planner's headroom carries:
 //!
-//! - A mapped block holds its size rounded up to whole pages, and a ledger counts the
-//!   size: at most one page more per block, 3.1 % at the smallest mapped size.
+//! - A mapped block holds its size rounded up to whole pages: at most one page more per
+//!   block, 3.1 % at the smallest mapped size. [`PAGES`] states it
+//!   ([`Pages::footprint`](everygraph_core::Pages::footprint)), and a `NodeArray`
+//!   reserves it; a growing `SegVec` reserves its capacity, and the headroom carries
+//!   its last page.
 //! - Every live mapped block is one kernel mapping, unless it touches a neighbour. A
 //!   process may hold `vm.max_map_count` mappings (65,530 by default on Linux); past
 //!   that, `mmap` fails and so does the allocation. The containers that use these pages
@@ -47,8 +50,20 @@ pub const LARGE_BLOCK: usize = 128 << 10;
 /// On Unix, blocks of [`LARGE_BLOCK`] bytes or more are anonymous private maps, at a
 /// multiple of 2 MiB from 2 MiB on; freeing one unmaps it. Smaller blocks, and blocks
 /// aligned to more than a page, come from the global allocator. Elsewhere every block
-/// does.
-pub static PAGES: Pages = Pages::new("anonymous maps", &Maps);
+/// does: on Windows the heap commits a large block when it is allocated, and the
+/// ledger has reserved it before (ADR 0002).
+pub static PAGES: Pages = Pages::new("anonymous maps", &Maps).with_footprint(footprint);
+
+/// Bytes a block of `bytes` holds, aligned to at most a page: a mapped block's whole
+/// pages. The transparent huge pages that may back a map lie inside it.
+fn footprint(bytes: u64) -> u64 {
+    let page = || everygraph_core::widen(sys::page());
+    if cfg!(unix) && bytes >= everygraph_core::widen(LARGE_BLOCK) {
+        bytes.next_multiple_of(page())
+    } else {
+        bytes
+    }
+}
 
 struct Maps;
 
@@ -413,16 +428,91 @@ mod tests {
     #[cfg(unix)]
     #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
     fn the_core_containers_allocate_from_the_budget_s_pages() {
-        use everygraph_core::{Budget, Memory, ScratchPool, SegVec};
+        use everygraph_core::{Budget, Memory, NodeArray, ScratchPool};
         use std::sync::Arc;
         use sys::HUGE_PAGE;
 
         let memory = Memory::from(Arc::new(Budget::unlimited().with_pages(PAGES)));
         assert_eq!(memory.pages().name(), PAGES.name());
-        let ranks = SegVec::try_with_len(&memory, "ranks", 1 << 20, 0_u32).unwrap();
+        let ranks = NodeArray::try_from_fn(&memory, "ranks", 1 << 20, |_| 0_u32).unwrap();
         assert_eq!(ranks.as_slice().unwrap().as_ptr().addr() % HUGE_PAGE, 0);
         let pool = ScratchPool::try_new(&memory, "tables", 2, 1 << 20, 0_u32).unwrap();
         let lent = pool.with(|buffer| buffer.as_ptr().addr()).unwrap();
         assert_eq!(lent % HUGE_PAGE, 0);
+    }
+
+    /// A backend with pages of a forced size, larger than any host's: each block is
+    /// its size rounded up to whole pages, and it counts the bytes it holds.
+    struct Forced;
+
+    const FORCED_PAGE: u64 = 1 << 16;
+
+    static HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn forced(bytes: u64) -> u64 {
+        bytes.next_multiple_of(FORCED_PAGE)
+    }
+
+    fn whole_pages(layout: Layout) -> Layout {
+        let size = usize::try_from(forced(layout.size() as u64)).unwrap();
+        Layout::from_size_align(size, layout.align()).unwrap()
+    }
+
+    // SAFETY: every block comes from `Global` with the rounded layout, and goes back to
+    // it with the same rounded layout.
+    unsafe impl Allocator for Forced {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            let block = Global.allocate(whole_pages(layout))?;
+            HELD.fetch_add(block.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            Ok(NonNull::slice_from_raw_parts(block.cast(), layout.size()))
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            let whole = whole_pages(layout);
+            HELD.fetch_sub(whole.size() as u64, std::sync::atomic::Ordering::Relaxed);
+            // SAFETY: `allocate` took the block from `Global` with `whole`.
+            unsafe { Global.deallocate(ptr, whole) };
+        }
+    }
+
+    /// The ledger counts page rounding: with pages of a forced size, a `NodeArray`'s
+    /// reservation is at least the bytes its segments hold, and a budget that has
+    /// room for the elements but not for their pages refuses the array.
+    #[test]
+    fn the_ledger_counts_whole_pages() {
+        use everygraph_core::{Budget, Memory, MemoryError, NodeArray};
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        static FORCED: Forced = Forced;
+        let pages = everygraph_core::Pages::new("forced", &FORCED).with_footprint(forced);
+        for (len, bits) in [(1, 10), (3000, 10), (8192, 13), (100_000, 13), (5, 16)] {
+            let budget = Arc::new(Budget::unlimited().with_pages(pages));
+            let memory = Memory::from(Arc::clone(&budget));
+            let before = HELD.load(Relaxed);
+            let array =
+                NodeArray::try_from_fn_segmented(&memory, "test", len, bits, |_| 0_u64).unwrap();
+            let held = HELD.load(Relaxed) - before;
+            let rounded = array.reserved_bytes() > 8 * len as u64;
+            assert!(array.reserved_bytes() >= held, "{len} in 2^{bits}");
+            assert_eq!(rounded, held > 8 * len as u64, "{len} in 2^{bits}");
+            drop(array);
+
+            let tight = Memory::from(Arc::new(Budget::new(8 * len as u64).with_pages(pages)));
+            let made = NodeArray::try_from_fn_segmented(&tight, "test", len, bits, |_| 0_u64);
+            assert_eq!(matches!(made, Err(MemoryError::Budget(_))), rounded);
+        }
+
+        // The page backend of a native build: a block below `LARGE_BLOCK` holds its
+        // size, a mapped one whole pages.
+        let memory = Memory::from(Arc::new(Budget::unlimited().with_pages(PAGES)));
+        let small = NodeArray::try_from_fn(&memory, "small", 3, |_| 0_u8).unwrap();
+        assert_eq!(small.reserved_bytes(), 3);
+        let large = NodeArray::try_from_fn(&memory, "large", LARGE_BLOCK + 1, |_| 0_u8).unwrap();
+        let page = if cfg!(unix) { sys::page() } else { 1 };
+        assert_eq!(
+            large.reserved_bytes(),
+            (LARGE_BLOCK + 1).next_multiple_of(page) as u64
+        );
     }
 }

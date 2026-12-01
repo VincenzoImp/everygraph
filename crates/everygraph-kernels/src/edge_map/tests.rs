@@ -181,11 +181,11 @@ fn filtered(
     targets: &[u32],
     node: impl Fn(u32) -> bool,
     entry: Option<&dyn Fn(u64) -> bool>,
-) -> ((Vec<u64>, Vec<u32>), SegVec<u64>, Option<SegVec<u64>>) {
+) -> ((Vec<u64>, Vec<u32>), NodeArray<u64>, Option<NodeArray<u64>>) {
     let n = u32::try_from(offsets.len() - 1).unwrap();
     let memory = Memory::unlimited();
     let bits = |len: u64, f: &dyn Fn(u64) -> bool| {
-        let mut b = SegVec::try_with_len(&memory, "test", ix(len.div_ceil(64)), 0).unwrap();
+        let mut b = NodeArray::try_from_fn(&memory, "test", ix(len.div_ceil(64)), |_| 0).unwrap();
         for i in (0..len).filter(|&i| f(i)) {
             b.as_mut_slice().unwrap()[ix(i / 64)] |= 1 << (i % 64);
         }
@@ -250,9 +250,12 @@ fn views_hand_out_the_lists_they_define() {
     for (k, (node, entry)) in cases.into_iter().enumerate() {
         let ((o, t), nodes, entries) = filtered(&offsets, &targets, node, entry);
         let expected = drive(&Raw::new(&o, &t).unwrap(), &o).unwrap();
-        let copy = |e: &Option<SegVec<u64>>| e.as_ref().map(|b| b.try_clone().unwrap());
+        let clone = |b: &NodeArray<u64>| {
+            NodeArray::try_from_fn(&memory, "test", b.len(), |i| b[i]).unwrap()
+        };
+        let copy = |e: &Option<NodeArray<u64>>| e.as_ref().map(clone);
         let settings = Settings::default();
-        let first = Some(nodes.try_clone().unwrap());
+        let first = Some(clone(&nodes));
         let raw = View::new(&csr, &memory, settings, first, copy(&entries)).unwrap();
         assert_eq!(drive_view(raw, &o, &t), expected, "case {k}, raw");
         let compressed = View::new(&heap, &memory, settings, Some(nodes), entries).unwrap();

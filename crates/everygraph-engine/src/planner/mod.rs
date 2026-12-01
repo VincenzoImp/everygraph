@@ -388,7 +388,13 @@ const RAW_STREAMED: &str = "the raw copy is decoded into memory, so it cannot be
 
 /// Why a forced raw tier cannot run (`Raw::decode`).
 const NO_RAW_COPY: &str = "a raw copy needs its offsets in one segment and every list \
-     within one part of at most 1 GiB, and this graph has more nodes or a longer list";
+     within one part, which on this target hold at most 1 GiB, and this graph has more \
+     nodes or a longer list";
+
+/// Why an operation cannot run where arrays above 1 GiB are cut into segments (wasm32,
+/// ADR 0002).
+const SEGMENTED: &str = "its state of one value per node or per entry is above 1 GiB, \
+     which this target cuts into segments that the kernels do not read";
 
 /// Why a forced streamed regime cannot run an operation that reads the in-lists.
 const NO_STREAM_IN: &str = "the streamed regime reads the out-lists only, and on a \
@@ -473,8 +479,10 @@ pub fn plan(
         }
     }
     let builds_in = plan.supplies.inn == Some(Supply::Build);
-    let refusal = if let Some(reason) = run::unsupported(call, graph.directed, graph.nodes) {
+    let refusal = if let Some(reason) = run::unsupported(call, graph.directed) {
         Some(reason)
+    } else if !cost::one_segment(graph, &plan.needs) {
+        Some(SEGMENTED)
     } else if !plan.bounded() && call.entry().sheet.stability == Stability::Stable {
         Some(NO_BOUND)
     } else if plan.needs.reads(Rep::Property) {

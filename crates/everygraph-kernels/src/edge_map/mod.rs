@@ -232,9 +232,11 @@ pub(crate) fn ix(x: u64) -> usize {
     usize::try_from(x).expect("an index into memory")
 }
 
+/// What a kernel meets when state is cut into segments: only on wasm32, for an array
+/// above 1 GiB (ADR 0002), which the planner refuses first.
 pub(super) const SEGMENTS: Error = Error::Invalid(
-    "node state longer than one segment, which this version does not run; \
-     https://github.com/VincenzoImp/everygraph/issues/169 lifts this limit",
+    "state of more than one segment: on this target an array above 1 GiB is cut into \
+     segments, which the kernels do not read",
 );
 
 /// An array whose values may be in one segment: a [`NodeArray`], or a [`SegVec`].
@@ -267,12 +269,12 @@ impl<T: Copy> Segmented for SegVec<T> {
     }
 }
 
-/// The values of `v` as one slice, as the drivers take per-node state. A [`NodeArray`]
-/// made by `NodeArray::try_from_fn` is always one slice on 64-bit targets.
+/// The values of `v` as one slice, as the drivers take per-node state. An array is
+/// always one slice on 64-bit targets (ADR 0002).
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] if `v` has more than one segment (#169).
+/// [`Error::Invalid`] if `v` has more than one segment: on wasm32, above 1 GiB.
 pub fn one_segment<V: Segmented>(v: &V) -> Result<&[V::Item], Error> {
     v.whole().ok_or(SEGMENTS)
 }
@@ -281,7 +283,7 @@ pub fn one_segment<V: Segmented>(v: &V) -> Result<&[V::Item], Error> {
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] if `v` has more than one segment (#169).
+/// As [`one_segment`].
 pub fn one_segment_mut<V: Segmented>(v: &mut V) -> Result<&mut [V::Item], Error> {
     v.whole_mut().ok_or(SEGMENTS)
 }

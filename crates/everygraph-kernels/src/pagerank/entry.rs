@@ -2,7 +2,7 @@
 
 //! The `pagerank` operation (ADR 0032).
 
-use everygraph_core::{Memory, SegVec};
+use everygraph_core::{Memory, NodeArray};
 
 use super::{Graph, PageRank, pagerank, strength};
 use crate::edge_map::{Error, Source, one_segment};
@@ -175,6 +175,6 @@ impl Kernel for Ranks {
 }
 
 /// The values of `weights` in one slice.
-fn one(weights: Option<&SegVec<f64>>) -> Result<Option<&[f64]>, Error> {
+fn one(weights: Option<&NodeArray<f64>>) -> Result<Option<&[f64]>, Error> {
     weights.map(one_segment).transpose()
 }

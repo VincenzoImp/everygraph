@@ -147,11 +147,12 @@ fn segments_on_32_bit_targets_hold_at_most_one_gib() {
     let _ = NodeArray::try_from_fn_segmented(&memory, "test", 0, 29, |_| 0_u32);
 }
 
-/// On 64-bit targets one segment holds any array.
+/// On 64-bit targets one segment holds any array: up to `isize::MAX` bytes.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn segments_on_64_bit_targets_hold_any_array() {
     let memory = Memory::unlimited();
-    let array = NodeArray::try_from_fn_segmented(&memory, "test", 3, 63, |_| 0_u8).unwrap();
+    let array = NodeArray::try_from_fn_segmented(&memory, "test", 3, 62, |_| 0_u8).unwrap();
     assert_eq!(array.as_slice(), Some(&[0, 0, 0][..]));
+    assert_eq!(everygraph_core::MAX_SEGMENT_BYTES, (1 << 63) - 1);
 }

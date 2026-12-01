@@ -103,7 +103,8 @@ fn failed(purpose: &'static str, bytes: u64) -> MemoryError {
 fn a_refused_new_vector_holds_nothing() {
     let (budget, memory) = budget();
     let result = refusing(1000, 0, || {
-        SegVec::try_with_len(&memory, "ranks", 4096, 0_u8)
+        let mut vec = SegVec::new(&memory, "ranks");
+        vec.try_resize(4096, 0_u8).map(|()| vec)
     });
     assert_eq!(result.unwrap_err(), failed("ranks", 4096));
     assert_eq!(budget.used(), 0);
@@ -160,7 +161,8 @@ fn a_refused_array_holds_nothing() {
 #[test]
 fn a_refused_clone_holds_nothing() {
     let (budget, memory) = budget();
-    let vec = SegVec::try_with_len(&memory, "ids", 2000, 1_u32).unwrap();
+    let mut vec = SegVec::new(&memory, "ids");
+    vec.try_resize(2000, 1_u32).unwrap();
     let result = refusing(4000, 0, || vec.try_clone());
     assert_eq!(result.unwrap_err(), failed("ids", 8000));
     assert_eq!(budget.used(), 8000);

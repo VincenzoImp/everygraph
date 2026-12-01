@@ -441,7 +441,9 @@ everygraph-bench matrix report ROWS.jsonl… [--references bench/results/referen
 
 **Subsets** (`matrix.toml`). `calibration` is what a constant or a rule is fitted on;
 `validation` is where it is judged, and the F1 exit uses it; `runner` is the tier-1 set
-for the free runners, the owner's laptop and CI; `scale` is the cell above 2^27 nodes.
+for the free runners, the owner's laptop and CI; `scale` is the cells above 2^27 nodes
+(tier-3 generated graphs of 2^29 ids, which `--ingest` generates and ingests: about 10 to
+80 GB of text each).
 Calibration and validation were fixed before their first run; a graph moves between
 them only with a reason in the commit.
 
@@ -511,8 +513,7 @@ broken; `tools/matrix.py` passes that status on only with `--check`) reads rows 
 Times are ratios inside one run; a matrix run is exploratory (CLAUDE.md § 3). A large
 regret, a step or a gap is a finding with an issue and a named cause.
 
-Not built yet: the cell above 2^27 nodes (`scale`; #420 and a streamed generator), the
-resident share's three ways (`f2-14-planner-adaptation`), a view against its parent, and
+Not built yet: the resident share's three ways (`f2-14-planner-adaptation`), a view against its parent, and
 the sweeps of fixed constants (no product setting overrides them yet).
 
 ## Comparison runners

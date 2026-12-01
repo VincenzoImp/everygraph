@@ -389,7 +389,8 @@ fn columns_of_different_lengths_are_rejected() {
 #[should_panic(expected = "offsets decrease")]
 fn segmented_ranges_check_the_offsets_before_calling() {
     let memory = Memory::unlimited();
-    let mut vec = SegVec::try_with_len(&memory, "x", 10, 0_u8).unwrap();
+    let mut vec = SegVec::new(&memory, "x");
+    vec.try_resize(10, 0_u8).unwrap();
     let _ = vec.for_each_range_mut(&[0_usize, 6, 3, 8], grain(1), |_, _| {
         panic!("called before the offsets were checked")
     });

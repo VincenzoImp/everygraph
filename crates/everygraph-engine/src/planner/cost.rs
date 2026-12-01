@@ -17,7 +17,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{AccessHint, MAX_ALLOCATION_BYTES, SystemMemory};
+use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, SystemMemory};
 use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
@@ -332,10 +332,19 @@ pub(super) fn fits_with_margin(peak: u64, budget: u64) -> bool {
     u128::from(peak) * u128::from(RAW_SHARE.1) <= u128::from(budget) * u128::from(RAW_SHARE.0)
 }
 
+/// Whether the state a call that `needs` what it says holds on `graph` is in one
+/// segment: one value per node, and one weight per entry when it reads them. Only
+/// wasm32 limits it (ADR 0002).
+pub(super) fn one_segment(graph: &Graph, needs: &Needs) -> bool {
+    let weighted = needs.reads(Rep::Events) || needs.reads(Rep::Property);
+    8 * (u64::from(graph.nodes) + 1) <= MAX_SEGMENT_BYTES
+        && (!weighted || 8 * graph.entries <= MAX_SEGMENT_BYTES)
+}
+
 /// Whether `graph` has a raw copy: its offsets in one segment, and every list within
-/// one part of the targets (`Raw`).
+/// one part of the targets (`Raw`). Only wasm32 limits either (ADR 0002).
 pub(super) fn raw_fits(graph: &Graph) -> bool {
-    8 * (u64::from(graph.nodes) + 1) <= MAX_ALLOCATION_BYTES
+    8 * (u64::from(graph.nodes) + 1) <= MAX_SEGMENT_BYTES
         && u64::from(graph.max_degree) <= Raw::PART_ENTRIES
 }
 
