@@ -18,7 +18,7 @@
 
 schema = 1
 name = "transpose"
-description = "add_in_adjacency (#38): the in-adjacency of twitter-2010, in memory and with spills"
+description = "add_in_adjacency: the in-adjacency of twitter-2010, in memory and with spills"
 reference = "plan/issues/m2-11-in-adjacency.md, Acceptance"
 binaries = ["{transpose}"]
 

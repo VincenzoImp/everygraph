@@ -35,7 +35,7 @@
 
 schema = 1
 name = "leiden"
-description = "Issue #57: production Leiden against lab/b2-leiden, det and fast, lj and orkut; quality experiments; Friendster in RAM"
+description = "Production Leiden against lab/b2-leiden, det and fast, lj and orkut; quality experiments; Friendster in RAM"
 reference = "plan/issues/m4-01-leiden-production.md; lab/m1-04-det-leiden-scaling/README.md; docs/FINDINGS.md § B2"
 binaries = ["{bench}", "{b2}"]
 

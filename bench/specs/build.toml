@@ -20,7 +20,7 @@
 
 schema = 1
 name = "build"
-description = "everygraph ingest (#35): text edge list to .eg, in memory and with spills"
+description = "everygraph ingest: text edge list to .eg, in memory and with spills"
 reference = "plan/issues/m2-08-csr-build.md, Acceptance"
 
 binaries = ["{everygraph}"]

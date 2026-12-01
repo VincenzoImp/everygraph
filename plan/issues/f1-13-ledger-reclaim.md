@@ -7,7 +7,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:S
 
 **Context**
 - REPORT § 6.9 and ADR 0031: "Reserve at the start of a pass; allocate freely inside it." Reclaim at pass boundaries is bookkeeping of one executor, not an arbitrator between concurrent queries (Velox's arbitrator serves many queries at once; here one run owns its holders).
-- Today: `MemoryKind` has `Anonymous` and `FileBacked` only (`crates/everygraph-core/src/memory.rs` l. 99–108). A `Reservation` can `shrink` and `try_resize` (l. 369–399). The only holder that could resize, `BlockCache`, is deleted by {{#f0-06-block-cache}}.
+- Today: `MemoryKind` has `Anonymous` and `FileBacked` only (`crates/everygraph-core/src/memory.rs`). A `Reservation` can `shrink` and `try_resize`. The only holder that could resize, `BlockCache`, is deleted by {{#f0-06-block-cache}}.
 - Users: the resident share of a compressed source ({{#f2-01-read-mode-residency}}) and the raw copy built at a pass boundary ({{#f2-14-planner-adaptation}}); later the out-of-core Leiden working copy ({{#m4-04-ooc-leiden}}). None exists in F1, so this issue lands in F2 with its first user.
 - Production practice: DuckDB's buffer manager evicts unpinned blocks before it refuses; reclaim changes time, not results.
 

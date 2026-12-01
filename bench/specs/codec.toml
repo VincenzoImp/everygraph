@@ -23,7 +23,7 @@
 
 schema = 1
 name = "codec"
-description = "adjacency codec of #30: size, warm scan, random list decode"
+description = "the adjacency codec: size, warm scan, random list decode"
 reference = "plan/issues/m2-03-adjacency-codec.md; docs/spec/eg-adjacency.md § 7"
 binaries = ["{m203}"]
 
