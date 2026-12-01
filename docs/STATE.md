@@ -33,13 +33,15 @@ session, replace what is no longer true.
 
 Few agents, on the critical path to F1's exit (CLAUDE.md § 6, "Right the first time"):
 
-- #421 `f1-04-source-seal`, PR #575: on CI, then its Tier 2 review (owns the `Source`
-  trait and the read modes);
-- #574 `f1-20-ingest-many-threads-in-budget`: in development (owns the ingest build).
+- #424 `f1-07-planner-v2`: slice 1 (holders, the smallest budget always named) in PR
+  #578, on CI then Tier 2 review; slices 2–7 listed in the PR and the issue file;
+- #574 `f1-20-ingest-many-threads-in-budget`, PR #576: escalated to Fable high (see the
+  lessons).
 
-Next on the critical path: planner v2 (`f1-07`) after #575, then the CLI from the
-registry (`f1-08`) and F1's close (`f1-12`), then the architecture review against the
-owner's handoff (`f2-26`) before the formats freeze.
+Next on the critical path: the rest of planner v2, the CLI from the registry (`f1-08`),
+F1's close (`f1-12`, with an exploratory refresh of the kernel comparison on every
+family), then the architecture review against the owner's handoff (`f2-26`) before the
+formats freeze.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -53,8 +55,8 @@ model (#460), the chunked-hub no-go (#174), the lab cleanup (#414), the M1 recor
 (#428), the drift checks (#552), the block cache deleted (#411), bench inputs from the
 product (#507), the first result hints (part of #449), the process-wide budget (#167),
 the audit defects (#427), the 2^27 lift (#420), Leiden in the registry (part of #453),
-SSSP's one-thread speed (#553), Python from the registry (#431) and ingest's untracked
-memory (#565).
+SSSP's one-thread speed (#553), Python from the registry (#431), ingest's untracked
+memory (#565), the sealed source with read modes (#421) and the local CI rule (#577).
 
 Also ready: the ledger reclaim (`f1-13`). Delete `$EVERYGRAPH_DATA/csr/` except `uk-2005`
 once the planner tests read `export/` (`f1-07`).
