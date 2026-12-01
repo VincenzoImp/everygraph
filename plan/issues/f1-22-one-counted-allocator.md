@@ -13,6 +13,7 @@ labels: type:feature, area:foundations, P0, risk:high, size:M
 - [ ] The comparison in the PR: at least two allocators against glibc, interleaved A/B on ingest and three kernels at 1 and 16 threads, plus retained bytes after a run (exploratory).
 - [ ] The CLI and Python use the chosen allocator; `allocated − ledger` is a run fact, and the no-OOM suite asserts it stays under the reserve.
 - [ ] The directed ingest cases of PR #576 run without any `mallopt` setting, at 1, 4 and 16 threads, with no OOM kill.
+- [ ] The build's allowance for heap blocks that glibc keeps (`build::KEPT`, `text blocks the heap keeps`, PR #576) is removed: the counted allocator gives them back.
 - [ ] ADR 0031 amended; P-21's reserve derived from the counted figure.
 
 **Starting point.** PR #576's round-2 comment holds a prototype (`everygraph_io::Heap`, a `GlobalAlloc` that maps blocks of 128 KiB or more, no dependency, no counting layer): 0 OOM kills in 66 cells against main, 0 of 21 directed 16-thread builds, 0 in Python; and the measurement that 25 call sites still free blocks of 128 KiB or more from the global allocator, so pages for every buffer cannot work alone.
