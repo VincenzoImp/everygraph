@@ -453,10 +453,13 @@ impl Op {
                 let g = Graph::open(&input.graph, memory)
                     .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
                 // Planned, as `run::execute` is: a budget below the plan's peak is
-                // refused before any work. The budget is what is left, and what the open
-                // file holds.
+                // refused before any work. The budget is what is left, what the open
+                // file holds, and the reserve, which the ledger leaves out.
                 let held = u64::try_from(g.index().heap_bytes()).unwrap_or(u64::MAX);
-                let budget = memory.available().saturating_add(held);
+                let budget = memory
+                    .available()
+                    .saturating_add(held)
+                    .saturating_add(input.reserve());
                 if let Some(r) = kernel
                     .plan(&g, input, budget, 0)
                     .and_then(|p| p.refusal().cloned())
@@ -536,13 +539,14 @@ impl Kernel {
         everygraph_engine::call(name, given).ok()
     }
 
-    /// The planner's smallest budget for this kernel on [`THREADS`] threads, with the
-    /// opening of the graph file: what [`Op::run`] does in the mapped regime.
+    /// The planner's smallest ledger for this kernel on [`THREADS`] threads, with the
+    /// opening of the graph file: what [`Op::run`] does in the mapped regime. The
+    /// reserve is left out, as the tests' ledgers leave it out.
     fn planned_minimum(self, input: &Input) -> Option<u64> {
         let g = Graph::open(&input.graph, &Memory::unlimited()).ok()?;
         let opened = g.container().get(OUT_INDEX)?.len.saturating_mul(3);
         self.plan(&g, input, u64::MAX >> 2, opened)
-            .map(|p| p.peak_bytes())
+            .map(|p| p.peak_bytes() - p.reserve())
     }
 
     /// The plan of this kernel on the open graph `g` of `input` within `budget`, the file
