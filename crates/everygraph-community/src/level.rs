@@ -28,24 +28,35 @@
 //!
 //! # Deterministic mode
 //!
-//! A sweep visits the nodes in sub-rounds. A node's sub-round is drawn from the seed:
-//! in local moving at level 0 for groups of 16 consecutive nodes (so that a sub-round
-//! reads runs of neighbouring lists), otherwise for each node. The count of sub-rounds
-//! per level is `clamp(next_pow2(m / 65,536), 4, 1,024)` (`lab/m1-04-det-leiden-scaling`,
-//! rule L64k). In a sub-round every node decides against the state frozen at its start;
-//! the moves are then committed with commutative integer updates. A sub-round of fewer
-//! than 1,024 nodes runs on the calling thread. Two singletons never swap: one only
-//! joins the other if the other's label is smaller.
+//! A sweep visits the nodes in sub-rounds; their count per level is
+//! `clamp(next_pow2(m / 65,536), 4, 1,024)` (`lab/m1-04-det-leiden-scaling`, rule L64k).
+//! In local moving a sub-round is drawn from the seed for each block of nodes: a run of
+//! consecutive nodes that holds about `E` entries of positive weight, cut at the
+//! multiples of `E` of the prefix sums of those entries ([`block_shift`] gives `E`). So
+//! a sub-round reads whole runs of lists, and a sweep reads each list once, whatever the
+//! source (ADR 0015, "Amendment"). In refinement a sub-round is drawn for each node. In
+//! a sub-round every node decides against the state frozen at its start; the moves are
+//! then committed with commutative integer updates. A sub-round of fewer than 1,024
+//! nodes runs on the calling thread.
+//!
+//! Neighbours in one block decide together, and pairs of their moves can undo each
+//! other: one node goes from `C` to `D` while another goes from `D` to `C`. Swap
+//! prevention (Krause et al. 2025, § 6) cancels, in such a sub-round, every move from
+//! `C` to `D` with `D` the larger label: the node stays, stays active, and its gain does
+//! not count. Two singletons never swap either: one only joins the other if the other's
+//! label is smaller.
 //!
 //! Here `m` is the number of nodes with an entry of positive weight, and every draw is
-//! counted by a node's place among them ([`Ranks`]): a node without one never moves and
-//! no node joins it. A zero weight is no edge: local moving and refinement skip a
-//! candidate with no weight to it, the stopping rule counts a node with no positive
-//! weight to another as alone, and the split into connected components follows only
-//! entries of positive weight. Ties go by the draws of the labels, then by the labels'
-//! order, and a community starts named by its smallest node. So the result does not depend on the nodes
-//! without an entry, nor on the ids beyond their order: a view as a mask over its graph
-//! and the same view materialized give the same communities (DESIGN D14).
+//! counted by a node's place among them ([`Ranks`]) or by its block, cut from the
+//! entries of positive weight alone: a node without one never moves and no node joins
+//! it. A zero weight is no edge: the blocks do not count it, local moving and refinement
+//! skip a candidate with no weight to it, the stopping rule counts a node with no
+//! positive weight to another as alone, and the split into connected components follows
+//! only entries of positive weight. Ties go by the draws of the labels, then by the
+//! labels' order, and a community starts named by its smallest node. So the result does
+//! not depend on the nodes without an entry, nor on the ids beyond their order: a view
+//! as a mask over its graph and the same view materialized give the same communities
+//! (DESIGN D14).
 //!
 //! # Fast mode
 //!
@@ -72,8 +83,6 @@ use crate::leiden::{Mode, Objective, Options, Refinement};
 use crate::table::{Lent, Table, Tables};
 use crate::weights::{power_of_two, quantize};
 
-/// No community: a decision not to move.
-const NONE: u32 = u32::MAX;
 /// Sweeps of local moving per level, at most.
 const MAX_SWEEPS: u32 = 20;
 /// Sub-rounds with fewer nodes run on the calling thread.
@@ -84,9 +93,12 @@ const HEAVY: u64 = 1000;
 const GAIN_SCALE: f64 = 1_125_899_906_842_624.0;
 /// Ids per block of the fast mode's visiting order (ADR 0015).
 const ORDER_BLOCK: u32 = 64;
-/// In local moving at level 0, this many low bits of an id are dropped before its
-/// sub-round is drawn.
-const ROUND_SHIFT: u32 = 4;
+/// A block of local moving's schedule holds at most `2^MAX_BLOCK_SHIFT` entries
+/// ([`block_shift`]).
+const MAX_BLOCK_SHIFT: u32 = 14;
+/// A block holds at most `1 / BLOCKS_PER_ROUND` of the entries of an average sub-round
+/// ([`block_shift`]).
+const BLOCKS_PER_ROUND: u64 = 32;
 /// Nodes per task when a sub-round's nodes are taken or its moves committed: a
 /// sub-round of 1,024 nodes or more is spread over every thread.
 const ROUND_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 10).expect("non-zero");
@@ -172,6 +184,7 @@ pub(crate) struct Graph<'a, 's, 'g, S: Source> {
     pub(crate) k: &'a [u64],
     mass: &'a [u64],
     skew: Option<&'a [i64]>,
+    entries: Option<&'a [u32]>,
 }
 
 impl<S: Source> Clone for Graph<'_, '_, '_, S> {
@@ -190,6 +203,15 @@ impl<'a, 's, 'g, S: Source> Graph<'a, 's, 'g, S> {
             k: &k.of,
             mass: k.mass(),
             skew: k.skew.as_deref(),
+            entries: k.entries.as_deref(),
+        }
+    }
+
+    /// The entries of positive weight of node `v`.
+    fn entries(&self, v: u32) -> u64 {
+        match self.entries {
+            Some(e) => u64::from(e[v as usize]),
+            None => u64::from(self.plan.degree(node(self.plan, v))),
         }
     }
 
@@ -372,6 +394,9 @@ pub(crate) struct Strengths {
     /// The node counts, for the Constant Potts Model.
     pub(crate) mass: Option<Column<u64>>,
     pub(crate) skew: Option<Column<i64>>,
+    /// The entries of positive weight of each node; `None` where every entry has a
+    /// positive weight, so they are its degree.
+    pub(crate) entries: Option<Column<u32>>,
 }
 
 impl Strengths {
@@ -418,14 +443,25 @@ pub(crate) fn strengths<S: Source>(
 ) -> Result<Strengths, Error> {
     let n = plan.nodes() as usize;
     let mut of = Column::new(memory, "strengths", n, |_| 0_u64)?;
+    let weighted = !matches!(w, Weights::Unit);
+    let entries = Column::new(
+        memory,
+        "positive entries",
+        if weighted { n } else { 0 },
+        |_| AtomicU32::new(0),
+    )?;
     let (total, alone): (u64, u32) =
         plan.scan(&mut of[..], all, |acc: &mut (u64, u32), out, i, row, _| {
-            let (mut s, mut others) = (0, false);
+            let (mut s, mut others, mut positive) = (0, false, 0);
             w.each(&row, |v, x| {
                 s += x;
                 others |= v != row.node && x > 0;
+                positive += u32::from(x > 0);
             });
             out[i] = s;
+            if weighted {
+                entries[row.node.index()].store(positive, Relaxed);
+            }
             *acc = acc.add((s, u32::from(!others)));
         })?;
     if total >= 1 << 62 {
@@ -455,6 +491,7 @@ pub(crate) fn strengths<S: Source>(
         alone,
         mass,
         skew,
+        entries: weighted.then(|| entries.map(AtomicU32::into_inner)),
     })
 }
 
@@ -468,8 +505,6 @@ pub(crate) struct Moving<'g> {
     delta: Column<AtomicI64>,
     size: Column<AtomicU32>,
     active: Column<AtomicBool>,
-    /// The decision of each node in the current sub-round (deterministic mode).
-    target: Column<AtomicU32>,
 }
 
 impl<'g> Moving<'g> {
@@ -494,7 +529,6 @@ impl<'g> Moving<'g> {
         let sigma = Column::new(memory, "community volumes", n, |_| AtomicU64::new(0))?;
         let per = if det { n } else { 0 };
         let size = Column::new(memory, "community sizes", per, |_| AtomicU32::new(0))?;
-        let target = Column::new(memory, "decisions", per, |_| AtomicU32::new(NONE))?;
         let active = Column::new(memory, "active nodes", n, |_| AtomicBool::new(true))?;
         if let Some(b) = bound {
             let least = Column::new(memory, "least members", n, |_| AtomicU32::new(u32::MAX))?;
@@ -513,7 +547,6 @@ impl<'g> Moving<'g> {
             delta,
             size,
             active,
-            target,
         };
         st.count(plan, k)?;
         Ok(st)
@@ -569,48 +602,100 @@ pub(crate) enum Schedule {
 }
 
 impl Schedule {
-    /// The schedule of local moving or, with `refining`, of refinement. The
-    /// deterministic mode leaves out the nodes without an entry.
-    pub(crate) fn new(
+    /// The schedule of local moving. The deterministic mode draws a sub-round for each
+    /// block of entries (module documentation) and leaves out the nodes without an
+    /// entry.
+    pub(crate) fn moving<S: Source>(
+        g: Graph<'_, '_, '_, S>,
         ranks: &Ranks<'_>,
         memory: &Memory,
         ctx: &Ctx<'_>,
-        refining: bool,
     ) -> Result<Self, Error> {
-        let seed = ctx.options.seed;
-        if ctx.det() {
-            let m = ranks.count();
-            let mut ids = Column::new(memory, "schedule", m as usize, |_| 0_u32)?;
-            let rounds = (m / 65_536).next_power_of_two().clamp(4, 1024);
-            let (purpose, shift) = match (refining, ctx.level) {
-                (true, _) => (Purpose::LEIDEN_REFINE_ROUND, 0),
-                (false, 0) => (Purpose::LEIDEN_ROUND, ROUND_SHIFT),
-                (false, _) => (Purpose::LEIDEN_ROUND, 0),
-            };
-            let bits = 64 - rounds.trailing_zeros();
-            let round = |r: u32| {
-                let r = draw(seed, purpose, ctx.counter(r >> shift)) >> bits;
-                usize::try_from(r).expect("below the round count")
-            };
-            let buckets = NonZeroUsize::new(rounds as usize).expect("non-zero");
-            let starts = par::scatter(
-                memory,
-                "sub-rounds",
-                ranks.blocks(),
-                buckets,
-                |b, sink| {
-                    ranks.each(b, |v, r| sink.push(round(r), v));
-                    Ok::<(), Error>(())
-                },
-                [&mut ids[..]],
-            )?;
-            return Ok(Self::Rounds { ids, starts });
+        if !ctx.det() {
+            return Self::order(ranks, memory, ctx);
         }
+        let entries = |b: usize| {
+            let mut sum = 0;
+            ranks.each(b, |v, _| sum += g.entries(v));
+            sum
+        };
+        let sums = par::map_ranges(ranks.blocks(), NonZeroUsize::MIN, |r| {
+            r.map(entries).sum::<u64>()
+        });
+        let starts: Vec<u64> = sums
+            .iter()
+            .scan(0, |at, &s| {
+                let start = *at;
+                *at += s;
+                Some(start)
+            })
+            .collect();
+        let shift = block_shift(sums.iter().sum(), sub_rounds(ranks));
+        Self::drawn(ranks, memory, ctx, Purpose::LEIDEN_ROUND, |b| {
+            let mut at = starts[b];
+            move |v, _| {
+                let block = u32::try_from(at >> shift).expect("fewer than 2^46 entries");
+                at += g.entries(v);
+                block
+            }
+        })
+    }
+
+    /// The schedule of refinement in the deterministic mode: a sub-round drawn for each
+    /// node with an entry. (The fast mode refines in local moving's order.)
+    pub(crate) fn refining(
+        ranks: &Ranks<'_>,
+        memory: &Memory,
+        ctx: &Ctx<'_>,
+    ) -> Result<Self, Error> {
+        Self::drawn(ranks, memory, ctx, Purpose::LEIDEN_REFINE_ROUND, |_| {
+            |_, r| r
+        })
+    }
+
+    /// Sub-rounds drawn by `purpose` for the counter `entity(b)(v, r)` of each node `v`
+    /// with an entry, of number `r`, called in order over each block `b` of `ranks`.
+    fn drawn<F: FnMut(u32, u32) -> u32>(
+        ranks: &Ranks<'_>,
+        memory: &Memory,
+        ctx: &Ctx<'_>,
+        purpose: Purpose,
+        entity: impl Fn(usize) -> F + Sync,
+    ) -> Result<Self, Error> {
+        let mut ids = Column::new(memory, "schedule", ranks.count() as usize, |_| 0_u32)?;
+        let rounds = sub_rounds(ranks);
+        let bits = 64 - rounds.trailing_zeros();
+        let buckets = NonZeroUsize::new(rounds as usize).expect("non-zero");
+        let starts = par::scatter(
+            memory,
+            "sub-rounds",
+            ranks.blocks(),
+            buckets,
+            |b, sink| {
+                let mut entity = entity(b);
+                ranks.each(b, |v, r| {
+                    let x = draw(ctx.options.seed, purpose, ctx.counter(entity(v, r))) >> bits;
+                    sink.push(usize::try_from(x).expect("below the round count"), v);
+                });
+                Ok::<(), Error>(())
+            },
+            [&mut ids[..]],
+        )?;
+        Ok(Self::Rounds { ids, starts })
+    }
+
+    /// The fast mode's order: every node, blocks of [`ORDER_BLOCK`] ids in a drawn order.
+    fn order(ranks: &Ranks<'_>, memory: &Memory, ctx: &Ctx<'_>) -> Result<Self, Error> {
         let n = u32::try_from(ranks.k.len()).expect("a node count");
         let mut ids = Column::new(memory, "schedule", n as usize, |_| 0_u32)?;
         let whole = n / ORDER_BLOCK;
         let mut blocks: Vec<(u64, u32)> = (0..whole)
-            .map(|b| (draw(seed, Purpose::LEIDEN_ORDER, ctx.counter(b)), b))
+            .map(|b| {
+                (
+                    draw(ctx.options.seed, Purpose::LEIDEN_ORDER, ctx.counter(b)),
+                    b,
+                )
+            })
             .collect();
         blocks.sort_unstable();
         par::for_each_chunk_mut(&mut ids[..], GRAIN, |first, chunk| {
@@ -624,6 +709,23 @@ impl Schedule {
         });
         Ok(Self::Order { ids })
     }
+}
+
+/// The number of sub-rounds of a level of the deterministic mode, from its nodes with an
+/// entry (module documentation).
+fn sub_rounds(ranks: &Ranks<'_>) -> u32 {
+    (ranks.count() / 65_536).next_power_of_two().clamp(4, 1024)
+}
+
+/// `log2 E`, for blocks of `E` entries in local moving: at most [`MAX_BLOCK_SHIFT`],
+/// and small enough that an average sub-round of a level of `entries` entries draws at
+/// least [`BLOCKS_PER_ROUND`] blocks. So a large graph reads runs of `2^14` entries, and
+/// a small one, where reads do not matter, decides almost node by node.
+fn block_shift(entries: u64, rounds: u32) -> u32 {
+    let per_block = entries / (u64::from(rounds) * BLOCKS_PER_ROUND);
+    per_block
+        .checked_ilog2()
+        .map_or(0, |b| b.min(MAX_BLOCK_SHIFT))
 }
 
 /// What local moving did.
@@ -720,6 +822,63 @@ fn each<'g>(frontier: &[Node<'g>], f: impl Fn(Node<'g>) + Send + Sync) {
         par::for_each_range(frontier.len(), ROUND_GRAIN, |r| {
             frontier[r].iter().copied().for_each(&f);
         });
+    }
+}
+
+/// A decision of local moving in the deterministic mode: `node` goes from community
+/// `pair >> 32` to community `pair & (2^32 - 1)`, for `gain`.
+#[derive(Clone, Copy, Debug)]
+struct Move {
+    pair: u64,
+    node: u32,
+    gain: Gain,
+}
+
+/// `c << 32 | d`: a move from `c` to `d`, ordered by `c`, then `d`.
+fn pair(c: u32, d: u32) -> u64 {
+    u64::from(c) << 32 | u64::from(d)
+}
+
+/// The communities `(c, d)` of `pair(c, d)`.
+fn unpair(p: u64) -> (u32, u32) {
+    #[expect(clippy::cast_possible_truncation, reason = "the two halves")]
+    ((p >> 32) as u32, p as u32)
+}
+
+/// The decisions of a sub-round. Their order depends on the cut of the reduction
+/// blocks; they are sorted before use.
+struct Moves(Vec<Move>);
+
+impl Reduce for Moves {
+    const ZERO: Self = Self(Vec::new());
+    fn add(mut self, mut other: Self) -> Self {
+        self.0.append(&mut other.0);
+        self
+    }
+}
+
+/// Commits `moves`, sorted by pair, with swap prevention (module documentation), and
+/// returns the gain and the number of the moves made. A cancelled node stays active.
+fn commit<'g, S: Source>(g: Graph<'_, '_, 'g, S>, st: &Moving<'g>, moves: &[Move]) -> (Gain, u64) {
+    let apply = |r: std::ops::Range<usize>| {
+        let mut done = (Gain::ZERO, 0);
+        for m in &moves[r] {
+            let (c, d) = unpair(m.pair);
+            if d > c && moves.binary_search_by_key(&pair(d, c), |x| x.pair).is_ok() {
+                st.active[m.node as usize].store(true, Relaxed);
+            } else {
+                relocate(g, st, node(g.plan, m.node), node(g.plan, d), true);
+                done = done.add((m.gain, 1));
+            }
+        }
+        done
+    };
+    if moves.len() < SERIAL {
+        apply(0..moves.len())
+    } else {
+        par::map_ranges(moves.len(), ROUND_GRAIN, apply)
+            .into_iter()
+            .fold(<(Gain, u64)>::ZERO, Reduce::add)
     }
 }
 
@@ -854,7 +1013,7 @@ pub(crate) fn local_move<'g, S: Source>(
     ctx: &Ctx<'_>,
     tol: f64,
 ) -> Result<Moved, Error> {
-    let (plan, det) = (g.plan, ctx.det());
+    let plan = g.plan;
     let heavy = match schedule {
         Schedule::Rounds { .. } => Vec::new(),
         Schedule::Order { .. } => heavy(g, ctx.total),
@@ -903,33 +1062,38 @@ pub(crate) fn local_move<'g, S: Source>(
                     } else {
                         done.parallel_rounds += 1;
                     }
-                    let (sum, m) = drive_ahead(
+                    // The moves grow by doubling in each reduction block and are then
+                    // appended (4× at most, as in `take`).
+                    let _moves_held = tables.memory().reserve(
+                        "moves",
+                        MemoryKind::Anonymous,
+                        (frontier.len() as u64).saturating_mul(4 * size_of::<Move>() as u64),
+                    )?;
+                    let Moves(mut moves) = drive_ahead(
                         plan,
                         &frontier,
                         tables,
                         ctx,
-                        |acc: &mut (Gain, u64), row, worker| {
+                        |acc: &mut Moves, row, worker| {
                             let u = row.node;
-                            let target = &st.target[u.index()];
-                            target.store(NONE, Relaxed);
                             let Some(table) = worker.scratch.begin(row.list.len()) else {
                                 return;
                             };
                             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
-                                target.store(d.get(), Relaxed);
                                 wake(&st.active, row.list);
-                                *acc = acc.add((Gain::of(gain), 1));
+                                let c = st.comm.load(u, Relaxed).get();
+                                acc.0.push(Move {
+                                    pair: pair(c, d.get()),
+                                    node: u.get(),
+                                    gain: Gain::of(gain),
+                                });
                             }
                         },
                     )?;
+                    moves.sort_unstable_by_key(|m| (m.pair, m.node));
+                    let (sum, m) = commit(g, st, &moves);
                     gain = gain.add(sum);
                     done.moves += m;
-                    each(&frontier, |u| {
-                        let d = st.target[u.index()].load(Relaxed);
-                        if d != NONE {
-                            relocate(g, st, u, node(plan, d), det);
-                        }
-                    });
                 }
             }
             Schedule::Order { ids } => {

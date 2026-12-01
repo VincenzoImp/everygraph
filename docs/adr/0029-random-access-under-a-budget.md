@@ -247,7 +247,7 @@ The in-RAM run took 115.2 s at load 16 (hash `753f4fff229657f6`, Q 0.57281).
 - **The deterministic mode reads 3–5 times the fast mode's bytes, and refinement most of
   them** (rows before the review, 8G, 2.5 GiB of frames, K = 64): without refinement,
   local moving read 85.7 GB in 4 sweeps (2.1× the data part a sweep); with it, 302 GB.
-  Local moving's sub-rounds visit groups of 16 nodes, and refinement's single nodes, so
+  Local moving's sub-rounds then visited groups of 16 nodes, and refinement's single nodes, so
   a 4 KiB frame (the records of about 26 nodes) is read again in many sub-rounds of one
   pass. A cache does not fix that; an order that keeps a frame's nodes in one sub-round
   would.
