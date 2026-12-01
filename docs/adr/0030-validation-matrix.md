@@ -94,9 +94,14 @@ a kernel input, graph without a giant component, slow drive, NUMA machine or gra
 
 ## Consequences
 
-- The matrix harness is `f1-09-validation-matrix`: datasets (`datasets/datasets.toml`), generators, budget
-  sweeps, regret and step metrics, scheduled workflows on free GitHub runners within the
-  free quota (no self-hosted runner: the repository is public).
+- The matrix harness is `f1-09-validation-matrix`: datasets (`datasets/datasets.toml`),
+  generators, budget sweeps, regret and step metrics, scheduled workflows on free GitHub
+  runners within the free quota (no self-hosted runner: the repository is public). It is
+  `bench/matrix.toml` (the subsets, calibration and validation among them, and the
+  machine shapes), `tools/matrix.py` (runs a subset on any machine),
+  `everygraph-bench matrix cell|sweep|report` (`crates/everygraph-bench/src/matrix/`) and
+  `.github/workflows/matrix.yml`; `bench/README.md`, "The validation matrix", describes
+  a run.
 - Issue acceptance criteria are guarantees and recorded comparisons, each checkable by a
   test, a result file or a command. No issue sets a fixed ratio, size or time as its bar.
 - The 0.1 exit criteria in DESIGN § 6 are the guarantees in every cell of the validation
@@ -116,5 +121,7 @@ a kernel input, graph without a giant component, slow drive, NUMA machine or gra
 
 ## Closed by
 
-`f1-09-validation-matrix` (the harness and the
-scheduled workflows); #55 (the paired-round gate).
+#417 (the F1 exit: the guarantees in every cell of the validation subset); #167 (no OOM
+under `MemoryMax` = the budget: the first runs of the runner subset found the
+process above the planner's smallest budget); #420 (the cell above 2^27 nodes); #447
+(the resident share's three ways); #55 (the paired-round gate).

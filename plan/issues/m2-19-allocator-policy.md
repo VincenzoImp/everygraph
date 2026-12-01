@@ -25,6 +25,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 - Document what an embedding Rust program must do to get the guarantee, and that a host's own allocations are not counted.
 
 **Acceptance criteria**
+- [ ] The validation matrix (PR #522, `bench/results/matrix/exploratory/`) shows no OOM kill at the smallest budget the plan names: today 2,159 of 3,132 Linux cells under `MemoryMax` = budget were killed, because the smallest budget leaves out the process's own memory (PageRank on com-youtube, roadnet-ca, soc-epinions1, web-google); on macOS 309 and on Windows 235 rows peaked above the budget.
 - [ ] Two graph objects and two concurrent calls in one Python process reserve from one ledger: with a budget that holds one call's plan and not two, the second call is refused before work and its refusal names what the first holds (a test)
 - [ ] The no-OOM suite ({{#m3-10-no-oom-ci}}) runs at `MemoryMax = budget` for the dictionary, ingest and two kernels on Linux; no `oom_kill` on the nightly runs
 - [ ] The macOS and Windows runners record the process's peak beside the ledger's peak for the same runs (a CI job)

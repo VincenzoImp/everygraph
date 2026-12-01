@@ -31,6 +31,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - **Deleted:** the fixed thresholds that steps 1–2 replace.
 
 **Acceptance criteria**
+- [ ] The thread count does not collapse at the in-memory switch: the matrix found web-google PageRank going from 16 threads to 1 between 55 and 56 MiB, 13.9× [9.99, 14.39] slower than the forced in-memory plan (PR #522, exploratory). The matrix's regret table shows no such step.
 - [ ] Data already in memory (mapped and resident, or a byte source in memory) runs with the in-memory settings, never the stream settings: PR #510 measured PageRank at 1.08× (orkut) and 1.15× (europe-osm) of the heap source when stream settings (4 MiB tasks, alternating scans) were applied to bytes in memory, and 1.03× with the in-memory settings (exploratory). An A/B on a social, a web and a road graph shows no such gap.
 - [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: the tests `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-kernels/tests/planner.rs) run again (its ignore mark removed), and the Python tests check plans and events again (the early return in `validate`, crates/everygraph-py/tests/conftest.py, removed), and `AHEAD_OF_CODE` in crates/everygraph-cli/tests/support/schema.rs is empty.
 - [ ] On the oracle corpus: every refusal names a smallest budget, and a run at that budget succeeds; the memory bound holds against `Budget::peak`, exactly for exact holders and from above for upper bounds
