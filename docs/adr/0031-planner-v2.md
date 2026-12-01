@@ -274,6 +274,15 @@ removes that loss.
   ledger in dictionary builds, removed for large blocks by the page backend (#167's
   evidence; `design/DECISIONS.md`, "Large buffers get pages of their own").
 
+- The allocator comparison of `f1-22-one-counted-allocator` (#582; the pull request
+  holds the commands and every run): as global allocators, mimalloc and jemalloc were
+  OOM-killed in 8 and 6 of 9 directed builds of the ptwiki clickstream ×4 at 16 threads
+  and 250–298 MB, where glibc and the mapping allocator finished; their anonymous peaks
+  at 4 threads were 207–261 MiB against 179–220 MiB. Polars ships jemalloc (Unix) or
+  mimalloc (Windows) under a counting layer with a 4 MiB drift per thread; ClickHouse
+  counts per thread the same way. The engine's own large blocks were already mapped,
+  so the system allocator serves only small blocks and its thresholds never move.
+
 Labels: all exploratory, on the cases each file names. No official run. The behaviour of
 macOS and Windows memory limits is from their documentation, not measured here.
 
@@ -321,6 +330,9 @@ macOS and Windows memory limits is from their documentation, not measured here.
   deleted and the resident share always fills the leftover budget.
 - Short runs lose too much because the first pass is spent measuring: a cached profile of
   measured rates enters, keyed by machine and drive, and invalidated on change.
+- The allocator's count beyond the ledger passes the reserve in a cell of the matrix,
+  or a kernel spends a measured share of its time in the system allocator's small
+  blocks: the small-block allocator or the reserve changes, by an amendment.
 - On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
   more than the reserve: the default share or the reserve on that platform changes, by
   an amendment, and promise 2 says what that platform guarantees.
