@@ -18,22 +18,20 @@ What this directory holds, all independent of the machine's load:
 
 ## Official commands
 
-The orkut window (the review's experiment F4: every reference tool, validated, 6
-repetitions; the report gives the intervals from the same rows, #194). The preparation
-(builds, conversions, downloads) runs before the window; the timed commands skip it:
+The window's commands, in order, are in the header of `bench/specs/references.toml`:
+preparation before the window (builds, conversions, downloads), then validation, the
+timed cases of every graph, Friendster, `-march=native` against generic, the capacity
+curve, and the order check. The orkut window already ran (the review's experiment F4:
+every reference tool, validated, 6 repetitions):
+`bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`.
 
-```sh
-everygraph-bench run references --prepare-only --only graph=orkut/ --only validate/on=orkut --data /home/tux/graphlab/data
-everygraph-bench run references --official --skip-prepare --only validate/on=orkut --data /home/tux/graphlab/data
-everygraph-bench run references --official --skip-prepare --only graph=orkut/ --repetitions 6 --data /home/tux/graphlab/data
-```
-
-The whole spec: the same three commands without `--only` and `--repetitions`.
-
-Duration, an estimate from one exploratory pass (`results/once.jsonl`, a loaded machine):
-one repetition of the orkut cases took 32 min of wall time, so the window takes about
-3 h at 6 repetitions, plus about 10 min of validation. The whole spec takes about 8 h at
-3 repetitions (an extrapolation: twitter-sym and lj were not timed in that pass).
+Duration, estimates from exploratory passes on a loaded machine: one repetition of the
+orkut cases took 32 min (`results/once.jsonl`); one of the forest-20, rmat-20-a570,
+uk-2005 and europe-osm cases took 38 min (`results/once-families.jsonl`, with the two
+SSSP cases on europe-osm stopped after 3 min each: they can take up to the spec's
+40-minute timeout). The whole spec at 6 repetitions is therefore more than 10 h (an
+extrapolation: lj, roadnet-ca, web-google and twitter-sym were not timed in these
+passes). The native cases took 23 min and the order check 6 min.
 
 ## Method
 
@@ -314,6 +312,60 @@ a loaded machine: the intervals hold the order effect and the load's drift toget
 | cc-gap/graph=orkut/t16 | 0.01582 | 0.01559 | 0.985 [0.788, 1.907] | 6, 6 |
 | kcore-eg/graph=orkut/t16 | 0.9146 | 0.7632 | 0.834 [0.644, 1.001] | 6, 6 |
 | kcore-pkc/graph=orkut/t16 | 0.5055 | 0.5978 | 1.183 [0.845, 1.313] | 6, 6 |
+
+## The capacity curve on Friendster (exploratory, a loaded machine, up to 16 GiB)
+
+`results/capacity-friendster.jsonl` (run 20261201T052812Z-b5d51b8c0cf8; the `capacity`
+group of the spec with one run per process, one PageRank run inside Everygraph's process
+instead of 3, and a 12-minute timeout, under this pass's 16 GiB). Each process ran with
+its input evicted from the page cache first, so every byte it read was charged to its
+cgroup: `read` is the bytes it read from storage, the peaks are `memory.stat`'s. Times
+are exploratory and not to be quoted; the outcomes and the counters do not depend on
+the load. `tables.py --capacity`:
+
+| tool | kernel | budget GiB | outcome | anon peak GiB | file peak GiB | read GiB | major faults |
+|---|---|---|---|---|---|---|---|
+| COST line | pr | 2 | oom | 1.99 | 0.99 | 1.99 | 0 |
+| COST line | pr | 4 | oom | 3.98 | 1.99 | 3.98 | 0 |
+| COST line | pr | 8 | oom | 7.97 | 3.99 | 7.97 | 0 |
+| COST line | pr | 16 | timeout | 15.90 | 7.98 | 13.95 | 0 |
+| COST line | uf | 2 | oom | 1.98 | 0.99 | 1.99 | 0 |
+| COST line | uf | 4 | oom | 3.98 | 1.99 | 3.98 | 0 |
+| COST line | uf | 8 | oom | 7.97 | 3.98 | 7.97 | 0 |
+| COST line | uf | 16 | 29 s | 14.48 | 7.97 | 13.95 | 0 |
+| Everygraph | pagerank | 2 | refused | 0.28 | 0.13 | 0.13 | 4 |
+| Everygraph | pagerank | 4 | 106 s | 2.24 | 3.22 | 194.07 | 4 |
+| Everygraph | pagerank | 8 | 105 s | 2.24 | 7.22 | 118.55 | 3 |
+| Everygraph | pagerank | 16 | 75 s | 2.11 | 9.74 | 9.74 | 191 |
+| Everygraph | wcc | 2 | 2.53 s | 1.25 | 1.47 | 9.80 | 3 |
+| Everygraph | wcc | 4 | 3.52 s | 1.25 | 3.47 | 9.78 | 3 |
+| Everygraph | wcc | 8 | 2.3 s | 1.25 | 7.46 | 9.76 | 4 |
+| Everygraph | wcc | 16 | 1.93 s | 1.13 | 9.74 | 9.74 | 516 |
+| GAP | cc | 2 | oom | 1.99 | 0.98 | 2.01 | 0 |
+| GAP | cc | 4 | oom | 3.99 | 1.98 | 3.99 | 0 |
+| GAP | cc | 8 | oom | 7.98 | 3.98 | 7.97 | 0 |
+| GAP | cc | 16 | oom | 15.96 | 7.97 | 15.78 | 0 |
+| GAP | pr | 2 | oom | 1.99 | 0.98 | 2.01 | 0 |
+| GAP | pr | 4 | oom | 3.98 | 1.98 | 4.01 | 0 |
+| GAP | pr | 8 | oom | 7.97 | 3.93 | 7.99 | 0 |
+| GAP | pr | 16 | oom | 15.95 | 7.98 | 15.88 | 0 |
+| GBBS | cc | 4 | oom | 3.98 | 1.99 | 3.98 | 0 |
+| GBBS | cc | 16 | oom | 15.90 | 7.98 | 34.71 | 175489 |
+| GBBS | pr | 4 | oom | 3.99 | 1.98 | 3.97 | 0 |
+| GBBS | pr | 16 | oom | 15.89 | 7.98 | 14.43 | 104 |
+
+What it shows: Everygraph runs components from 2 GiB and PageRank from 4 GiB, streamed
+below the in-memory need (194 GiB read at 4 GiB: about 20 passes over the 9.7 GiB file)
+and in memory at 16 GiB (9.7 GiB read once). The heap tools (GAP, the COST line)
+need the whole graph: they run out of memory at every budget up to 16 GiB, except the
+COST line at 16 GiB (union-find ran; PageRank, one thread, hit this pass's 12-minute
+timeout). GBBS maps its file, yet its anonymous peak reaches the limit too: it runs out
+of memory at 16 GiB. Two findings on Everygraph: at 2 GiB it refuses PageRank without
+naming a smallest budget (`smallest_budget_bytes` is null in the refusal); at 8 GiB the
+plan stays streamed with the same 2.2 GiB anonymous peak as at 4 GiB, and only the
+larger page cache lowers the bytes read (119 against 194 GiB): the budget between the
+streamed need and the in-memory need is not used (f2-14-planner-adaptation,
+f2-01-read-mode-residency).
 
 ## Same-code A/B ratios (exploratory, interleaved)
 
