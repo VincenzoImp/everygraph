@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The regression gate (#55; bench/specs/gate.toml, bench/README.md "The regression
+# gate"): the pull request's base and its merge commit, built in two parallel jobs, then
+# run in paired, interleaved rounds of one harness run on one free runner. The verdict
+# of each pair comes from ratios inside this job; no time is compared with a number from
+# another run or another machine (REPORT § 8.3). The job fails when a pair is slower by
+# more than δ, or has too few rounds to judge.
+#
+# On a pull request that changes a crate the gate measures, the gate spec or this file.
+# A push of such a change to main only builds, to keep the build cache warm for both
+# sides (a cache saved on main is the one every pull request can read).
+
+name: Gate
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/gate.yml"
+      - "bench/specs/gate.toml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "crates/everygraph-bench/**"
+      - "crates/everygraph-core/**"
+      - "crates/everygraph-format/**"
+      - "crates/everygraph-ingest/**"
+      - "crates/everygraph-io/**"
+      - "crates/everygraph-kernels/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/gate.yml"
+      - "Cargo.lock"
+      - "crates/everygraph-bench/**"
+      - "crates/everygraph-core/**"
+      - "crates/everygraph-format/**"
+      - "crates/everygraph-ingest/**"
+      - "crates/everygraph-io/**"
+      - "crates/everygraph-kernels/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The base: the tip of the target branch the merge commit was made from; a run by hand
+  # compares with main.
+  BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+
+jobs:
+  build:
+    name: build ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        side: ${{ fromJSON(github.event_name == 'push' && '["head"]' || '["base", "head"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the base
+        if: matrix.side == 'base'
+        run: git checkout --detach "$BASE"
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gate
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo build --release
+        run: |
+          cargo build --release --locked -p everygraph-bench -p everygraph-cli
+          mkdir -p out
+          cp target/release/everygraph-bench target/release/everygraph out/
+          git rev-parse HEAD > out/revision
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gate-${{ matrix.side }}
+          path: out
+          retention-days: 3
+
+  gate:
+    name: paired rounds
+    needs: build
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate-base
+          path: bench/work/gate/base
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate-head
+          path: bench/work/gate/head
+      # The graph files, made by the spec's `graphs` step when the cache has none.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: data
+          key: gate-data-${{ hashFiles('datasets/datasets.toml', 'bench/specs/gate.toml', 'crates/everygraph-format/src/**', 'crates/everygraph-ingest/src/**') }}
+      - name: everygraph-bench run gate
+        run: |
+          chmod +x bench/work/gate/*/everygraph*
+          echo "base $(cat bench/work/gate/base/revision), head $(cat bench/work/gate/head/revision)" >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          bench/work/gate/head/everygraph-bench run gate --interleave --seed "$GITHUB_RUN_ID" \
+            --compare-by build=base --data data --out gate.jsonl > gate.md
+          status=$?
+          awk '/^## Paired rounds/{p=1} p' gate.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: gate-rows
+          path: |
+            gate.jsonl
+            gate.md
+          if-no-files-found: warn

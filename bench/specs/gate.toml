@@ -3,8 +3,8 @@
 # The regression gate (#55, plan/issues/m3-12-perf-tracking.md): a base build against the
 # head build of the same work, in paired and interleaved rounds of one run. Each process
 # is `everygraph-bench matrix cell`: it opens the .eg file, plans the operation at the
-# planner's default budget and runs it 5 times, as the Python package does; the metric is
-# the median of those 5 runs. The gate's verdicts come from the paired rounds
+# planner's default budget and runs it 3 times, as the Python package does; the metric is
+# the median of those 3 runs. The gate's verdicts come from the paired rounds
 # (`bench/README.md`, "The regression gate"):
 #
 #   EVERYGRAPH_GATE_BASE=origin/main everygraph-bench run gate --interleave --compare-by build=base
@@ -84,6 +84,6 @@ name = "kernel"
 group = "gate"
 dataset_path = "{graph}/{graph}.eg"
 matrix = { build = ["base", "head"], graph = ["com-youtube", "web-google", "roadnet-ca", "synth-rmat-12"], op = ["pagerank", "wcc", "kcore"] }
-command = ["{gate}/{build}/everygraph-bench", "matrix", "cell", "{dataset}", "--op", "{op}", "--threads", "{threads}", "--repetitions", "5"]
-conditions = { graph = "{graph}", operation = "{op}", storage = "the planner's choice at its default budget", level = "the product's run::execute, as the Python package calls it" }
+command = ["{gate}/{build}/everygraph-bench", "matrix", "cell", "{dataset}", "--op", "{op}", "--threads", "{threads}", "--repetitions", "3"]
+conditions = { graph = "{graph}", operation = "{op}", storage = "the planner's choice at its default budget" }
 metric = [{ name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" }]
