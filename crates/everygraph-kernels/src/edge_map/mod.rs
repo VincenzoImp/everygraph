@@ -185,10 +185,9 @@ pub const WAVE: usize = 1 << 16;
 /// The runs of a frontier ([`Plan::frontier_with`]).
 struct Cuts {
     /// Positions in the frontier, in order.
-    runs: Vec<Range<usize>>,
+    runs: NodeArray<Range<usize>>,
     /// The number of runs of each group, in order.
     groups: Vec<usize>,
-    _held: Reservation,
 }
 
 /// How the frontier drivers run.
@@ -1441,7 +1440,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             .map(|_| at.next().expect("a waiting group"))
             .collect();
         let cuts = self.cut(frontier, &wait)?;
-        let runs = &cuts.runs[..];
+        let runs = one_segment(&cuts.runs)?;
         let (acc, work) = {
             // A result per run, and the first error apart: the results stay small.
             let failed = Mutex::new(None);
@@ -1482,13 +1481,18 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 for h in 0..wave.len() {
                     ends.push(ends[h] + ix(self.source.degree(hub(h)).into()));
                 }
-                let mut buffer = SegVec::new(&self.memory, "edge-map long lists");
+                let mut buffer = None;
                 if let Some(&v) = wave.first() {
                     // SAFETY: a node of the frontier, to fill the buffer before the copies.
                     let any = unsafe { Node::new_unchecked(frontier[runs[v].start]) };
-                    buffer.try_resize(ends[wave.len()], any)?;
+                    let buffer = buffer.insert(NodeArray::try_from_fn(
+                        &self.memory,
+                        "edge-map long lists",
+                        ends[wave.len()],
+                        |_| any,
+                    )?);
                     par::for_each_range_mut(
-                        one_segment_mut(&mut buffer)?,
+                        one_segment_mut(buffer)?,
                         &ends,
                         NonZeroUsize::MIN,
                         |h, out| {
@@ -1507,7 +1511,11 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 if let Some(e) = failed.lock().unwrap_or_else(PoisonError::into_inner).take() {
                     return Err(e);
                 }
-                let buffer = one_segment(&buffer)?;
+                let buffer = buffer
+                    .as_ref()
+                    .map(one_segment)
+                    .transpose()?
+                    .unwrap_or_default();
                 let copies: Vec<(u64, &[Node<'g>])> = (0..wave.len())
                     .map(|h| {
                         (
@@ -1665,9 +1673,8 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 .count()
         });
         let count: usize = groups.iter().sum();
-        let _held = self.hold::<Range<usize>>(count)?;
         // Each group's runs end where the index says: they are written where they go.
-        let mut ends = SegVec::try_with_len(&self.memory, "edge-map frontier runs", count, 0_u32)?;
+        let mut ends = NodeArray::try_from_fn(&self.memory, "edge-map run ends", count, |_| 0_u32)?;
         let at: Vec<usize> = std::iter::once(0)
             .chain(groups.iter().scan(0, |sum, &c| {
                 *sum += c;
@@ -1696,12 +1703,10 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             Ok(g) => group(g).start,
             Err(_) => ix(ends[i - 1].into()),
         };
-        let runs = (0..count).map(|i| start(i)..ix(ends[i].into())).collect();
-        Ok(Cuts {
-            runs,
-            groups,
-            _held,
-        })
+        let runs = NodeArray::try_from_fn(&self.memory, "edge-map frontier runs", count, |i| {
+            start(i)..ix(ends[i].into())
+        })?;
+        Ok(Cuts { runs, groups })
     }
 
     /// Calls `body(acc, out, i, row)` for every node with `filter(node)`, as

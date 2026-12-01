@@ -315,10 +315,16 @@ pub struct Known {
 /// The known findings.
 pub const KNOWN: [Known; 1] = [Known {
     op: Op::Ingest,
-    // The first pass is the dictionary's read of the text: its phases, and the time
-    // before its first reservation. The dictionary alone is checked as `Op::Dictionary`.
-    // And the rounds read back from spill files, at a budget that spills.
-    phases: &["(before any reservation)", "id dictionary", "spill reader"],
+    // The first pass is the dictionary's read of the text: its phases, the time before
+    // its first reservation, and the blocks' digests, which are reserved just before it
+    // (`build/rows.rs`, `Fingerprints`). The dictionary alone is checked as
+    // `Op::Dictionary`. And the rounds read back from spill files, at a budget that spills.
+    phases: &[
+        "(before any reservation)",
+        "block digests",
+        "id dictionary",
+        "spill reader",
+    ],
     // One parsed block per thread: 2 × 4 MiB of text and 24 bytes for each of at most
     // 4 MiB / 4 rows (a row is at least `0 0` and a line end; `build/rows.rs`, `Flight`).
     bound: THREADS.get() as u64 * ((8 << 20) + (1 << 20) * 24),

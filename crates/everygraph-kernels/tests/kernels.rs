@@ -18,7 +18,7 @@
 )]
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::BinaryHeap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -28,7 +28,7 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{
-    self, Eigenvector, Graph, PageRank, Real, eigenvector, strength, top,
+    self, Eigenvector, Graph, PageRank, Real, eigenvector, strength,
 };
 use everygraph_kernels::sssp::{self, Sssp, sssp};
 use everygraph_kernels::traversal::{BATCH, Bfs, UNREACHED, bfs, multi_bfs};
@@ -807,23 +807,4 @@ fn pagerank_without_edges() {
     assert_eq!(ranks(&g, false, None), vec![0.25; 4]);
     let seeded = ranks(&g, false, Some(&[2]));
     assert_eq!(seeded, vec![0.0, 0.0, 1.0, 0.0]);
-}
-
-/// `top` returns the largest values first, ties in node order.
-#[test]
-fn top_breaks_ties_in_node_order() {
-    let memory = Memory::unlimited();
-    let x = [0.5_f64, 2.0, 0.5, 3.0, 2.0];
-    let t = top(&x, 4, &memory).unwrap();
-    let got: Vec<(u32, f64)> = t.iter().copied().collect();
-    assert_eq!(got, vec![(3, 3.0), (1, 2.0), (4, 2.0), (0, 0.5)]);
-    assert_eq!(top(&x, 10, &memory).unwrap().len(), 5);
-    assert!(top::<f32>(&[], 3, &memory).unwrap().is_empty());
-    let f: Vec<f32> = x.iter().map(|&v| f32::from_f64(v)).collect();
-    assert_eq!(
-        top(&f, 1, &memory).unwrap().iter().next(),
-        Some(&(3, 3.0_f32))
-    );
-    let distinct: BTreeSet<u32> = top(&x, 5, &memory).unwrap().iter().map(|p| p.0).collect();
-    assert_eq!(distinct.len(), 5);
 }

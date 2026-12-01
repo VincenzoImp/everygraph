@@ -682,18 +682,19 @@ pub struct KeyCounts {
 
 impl<'a, D: ByteSource> Keys<'a, D> {
     /// The keys of another run: its dictionary, its digests as [`blocks`](Self::blocks)
-    /// wrote them, and its counts.
+    /// wrote them, held in `memory`, and its counts.
     ///
     /// # Errors
     ///
-    /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests.
+    /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests;
+    /// [`BuildError::Budget`] when the digests do not fit.
     pub fn from_parts(
         dictionary: Dictionary<'a, D>,
         blocks: &[u8],
         counts: KeyCounts,
+        memory: &Memory,
     ) -> Result<Self, BuildError> {
-        let fingerprints =
-            rows::Fingerprints::from_le_bytes(blocks).ok_or(BuildError::InputChanged)?;
+        let fingerprints = rows::Fingerprints::from_le_bytes(memory, blocks)?;
         Ok(Self {
             dictionary,
             fingerprints,
@@ -748,7 +749,7 @@ where
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
     progress.begin(Phase::Reading, Some(widen(blocks)));
-    let fingerprints = rows::Fingerprints::new(blocks);
+    let fingerprints = rows::Fingerprints::new(memory, blocks)?;
     let keys = TextKeys::new(reader, &fingerprints, progress);
     // A row is at least `0 0` and a line end, so the text holds at most `bytes / 2 + 1`
     // keys: integer keys far above that can only take the hashed form, at any budget.
