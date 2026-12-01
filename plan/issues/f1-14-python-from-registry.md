@@ -19,6 +19,7 @@ labels: type:feature, area:python, P0, risk:medium, size:M
 - Today's hand-written methods (`pagerank`, `bfs`, `components`, `kcore`, `degrees`) are replaced by generated ones with the same names, parameters and results.
 
 **Acceptance criteria**
+- [ ] `g.communities()` runs Leiden from its registry entry ({{#f3-01-leiden-registry}}, PR #562), with the entry's parameters and facts, and no code for it in `crates/everygraph-py`.
 - [ ] A test lists the registry's operations and finds each as a `Graph` method with the registry's parameters and defaults
 - [ ] `crates/everygraph-py` has no code per operation: a test greps the crate for the registry's operation names outside generated files
 - [ ] A toy operation registered in a test appears as a Python method with no Python code (a test)
