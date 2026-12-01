@@ -416,6 +416,61 @@ fn node_set_lists_in_order(n: usize) {
     });
 }
 
+/// A node set keeps what `retain` keeps and finds the least key over its nodes, as a set
+/// of ids does, on sets of every density: few touched words (read on the calling thread)
+/// and many (read in parallel), with a last word that is not full, over one word of
+/// marks of marks (2^18 nodes) or several.
+#[test]
+fn node_sets_retain_and_find_the_least_as_a_set_of_ids() {
+    use proptest::prelude::*;
+    let config = ProptestConfig {
+        cases: 24,
+        ..ProptestConfig::default()
+    };
+    let every = prop_oneof![1_u64..200, 200_u64..100_000];
+    proptest!(config, |(n in 1_usize..600_000, every in every, seed: u64)| {
+        let hash = |v: u32| splitmix(&mut (seed ^ u64::from(v)));
+        let memory = Memory::unlimited();
+        let (offsets, targets) = (vec![0_u64; n + 1], Vec::new());
+        let csr = Raw::new(&offsets, &targets).unwrap();
+        Plan::with(&csr, &memory, Settings::default(), |plan| {
+            let mut set = plan.node_set(&memory).unwrap();
+            let members: Vec<u32> = (0..u32::try_from(n).unwrap())
+                .filter(|&v| hash(v).is_multiple_of(every) || v + 1 == n as u32)
+                .collect();
+            par::with_threads(NonZeroUsize::new(4).unwrap(), || {
+                par::for_each_range(members.len(), NonZeroUsize::new(64).unwrap(), |r| {
+                    for &v in &members[r] {
+                        assert!(set.insert(plan.node(v).unwrap()));
+                    }
+                });
+            })
+            .unwrap();
+            let key = |v: u32| (hash(v) % 3 != 0).then(|| (hash(v) >> 8) as u32 % 1000);
+            let least = par::with_threads(NonZeroUsize::new(4).unwrap(), || {
+                set.least(|v| key(v.get()))
+            })
+            .unwrap();
+            assert_eq!(least, members.iter().filter_map(|&v| key(v)).min());
+            let keep = |v: u32| hash(v).is_multiple_of(2);
+            let seen = AtomicU32::new(0);
+            let kept = par::with_threads(NonZeroUsize::new(4).unwrap(), || {
+                set.retain(|v| {
+                    seen.fetch_add(1, Relaxed);
+                    keep(v.get())
+                })
+            })
+            .unwrap();
+            let want: Vec<u32> = members.iter().copied().filter(|&v| keep(v)).collect();
+            assert_eq!(seen.into_inner() as usize, members.len());
+            assert_eq!(kept, want.len() as u64);
+            let mut out = NodeList::new(&memory);
+            set.drain_into(&mut out).unwrap();
+            assert_eq!(ids(out.as_slice().unwrap()), &want[..]);
+        });
+    });
+}
+
 /// A target outside the graph is an error naming its node, from every source and
 /// driver, before any body sees the list.
 #[test]

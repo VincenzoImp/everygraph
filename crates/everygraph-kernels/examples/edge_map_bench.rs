@@ -275,7 +275,7 @@ fn time_plan<S: Source>(
             "kcore" => {
                 let core = kcore(plan, memory).expect("kcore");
                 secs.push(t.elapsed().as_secs_f64());
-                let core: Vec<u32> = core.iter().map(|c| c.load(Relaxed)).collect();
+                let core: Vec<u32> = core.iter().copied().collect();
                 let max = core.iter().copied().max().unwrap_or(0);
                 let sum: u64 = core.iter().map(|&c| u64::from(c)).sum();
                 (

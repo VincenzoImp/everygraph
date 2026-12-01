@@ -140,7 +140,7 @@ fn whole<S: Source>(plan: &Plan<'_, '_, S>, kernel: &str, memory: &Memory) -> Ou
             };
             Output::u32s(wcc(plan, memory, options).expect("wcc").iter().map(load))
         }
-        "kcore" => Output::u32s(kcore(plan, memory).expect("kcore").iter().map(load)),
+        "kcore" => Output::u32s(kcore(plan, memory).expect("kcore").iter().copied()),
         other => panic!("unknown --kernel {other}"),
     }
 }

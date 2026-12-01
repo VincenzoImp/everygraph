@@ -1711,11 +1711,11 @@ fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
 Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
   fits     peak 18.9 MB of 1.1 GB budget
 
-  1  keep per-node state              memory              248 B
+  1  keep per-node state              memory              256 B
   2  compute ranks                    memory            12.4 kB   at most 101 passes
   3  write the result                 disk                    —
 
-  why      7 nodes × 35 bytes = 248 B of state
+  why      7 nodes × 36 bytes = 256 B of state
            the edges (20 B) fit the memory budget
   reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: pagerank warmed ahead"
@@ -1763,7 +1763,7 @@ Plan for components() on test.eg
                     "elastic":false,"reclaimable":false},
                 {"name":"ranks","stage":"pagerank","least_bytes":168,"most_bytes":168,
                     "elastic":false,"reclaimable":false},
-                {"name":"node sets","stage":"pagerank","least_bytes":16,"most_bytes":16,
+                {"name":"node sets","stage":"pagerank","least_bytes":24,"most_bytes":24,
                     "elastic":false,"reclaimable":false},
                 {"name":"partial values","stage":"pagerank","least_bytes":0,"most_bytes":8,
                     "elastic":false,"reclaimable":false},
@@ -1772,14 +1772,14 @@ Plan for components() on test.eg
                 {"name":"memory outside the ledger","stage":"pagerank","least_bytes":18874369,
                     "most_bytes":18874393,"elastic":false,"reclaimable":false}],
             "steps":[
-                {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
+                {"step":"keep per-node state","where":"memory","memory_bytes":256,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
                     "work":"at most 101 passes"},
                 {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887145,"low":18874689,"high":18887145,"basis":"model"},
+                "peak_memory_bytes":{"value":18887153,"low":18874697,"high":18887153,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,

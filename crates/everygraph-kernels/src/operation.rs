@@ -876,16 +876,13 @@ pub struct Counts {
 }
 
 impl Counts {
-    /// The most a node list of a small graph holds beyond its bound in nodes: its first
-    /// buffer of 4 ids (`SegVec`'s `MIN_GROWTH`), beside the next while that one is made.
-    pub const SMALLEST_LIST: u64 = 2 * 4 * 4;
-
-    /// Bytes of a `NodeSet`: a word per 64 nodes, and a summary word per 64 words
-    /// (`edge_map::node`).
+    /// Bytes of a `NodeSet`: a word per 64 nodes, a word of marks per 64 words, and a
+    /// word per 64 of those (`edge_map::node`).
     #[must_use]
     pub fn node_set(&self) -> u64 {
         let words = u64::from(self.nodes).div_ceil(64);
-        (words + words.div_ceil(64)) * 8
+        let marks = words.div_ceil(64);
+        (words + marks + marks.div_ceil(64)) * 8
     }
 
     /// What `Plan::push_with` holds for the long lists of one wave: their copy (no more
@@ -1752,17 +1749,4 @@ fn digest(nodes: &[u32]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect();
     format!("{} nodes {hex}", nodes.len())
-}
-
-/// The values of `atomics`, in a column of the budget.
-pub(crate) fn settled(
-    atomics: &NodeArray<std::sync::atomic::AtomicU32>,
-    memory: &Memory,
-) -> Result<NodeArray<u32>, Error> {
-    Ok(NodeArray::try_from_fn(
-        memory,
-        "result column",
-        atomics.len(),
-        |i| atomics[i].load(std::sync::atomic::Ordering::Relaxed),
-    )?)
 }

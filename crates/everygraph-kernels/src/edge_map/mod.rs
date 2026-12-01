@@ -993,7 +993,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     ///
     /// [`Error::Memory`] if the list does not fit in the budget.
     pub fn node_list(&self, memory: &Memory) -> Result<NodeList<'g>, Error> {
-        NodeList::with_room(memory, self.nodes())
+        NodeList::with_room(memory, "node list", self.nodes())
     }
 
     /// The empty set of the plan's nodes.

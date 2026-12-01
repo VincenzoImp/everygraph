@@ -313,23 +313,103 @@ impl<'g> NodeCells<'g> {
 /// frontier, the nodes found in a step, a view's mask. Listing it gives its nodes in
 /// increasing order, whatever order they were added in.
 ///
-/// The set has two levels of bits: one bit per node, and one bit per word of those,
-/// which is set when the word gets its first node. While few words are touched, listing
-/// and clearing visit only the `n / 4096` summary words and the touched words, on the
-/// calling thread. Above that, one parallel pass goes over every word. So a small
-/// frontier costs no pass over `n / 64` words and no fork-join.
+/// The set has a bit per node, and marks that say which words of those bits may hold a
+/// node. Listing, clearing and the other passes visit only the marks and the marked
+/// words: on the calling thread while few words are marked, else in parallel. So a set
+/// of few nodes costs no pass over `n / 64` words, and one of few words no fork-join.
 pub struct NodeSet<'g> {
     /// One bit per node, in one segment (`empty`); bits from the node count up are
     /// never set.
     words: NodeArray<AtomicU64>,
-    /// One bit per word of `words`: set once that word may hold a node. A word with a
-    /// node always has its bit set.
-    summary: NodeArray<AtomicU64>,
+    /// The words that may hold a node. A word with a node is always marked.
+    marks: Marks,
     brand: Brand<'g>,
 }
 
-/// Touched words above which listing and clearing go over every word in parallel.
+/// Marked words above which the passes over a set run in parallel.
 const SPARSE_WORDS: usize = 1 << 10;
+
+/// Words of marks per task of a parallel pass: [`GRAIN`] words of the set.
+const MARK_GRAIN: NonZeroUsize = NonZeroUsize::new(GRAIN.get() / 64).expect("non-zero");
+
+/// The marks of a [`NodeSet`]'s words, in two levels: a bit per word, set when the word
+/// gets its first node, and a bit per word of those, set when it gets its first bit.
+/// Finding the marked words reads `n / 2^18` words and those that hold a mark, so a set
+/// emptied and filled again in every round of a kernel costs no pass over `n / 4096`
+/// words. Marks are cleared all at once.
+struct Marks {
+    /// A bit per word of the set.
+    low: NodeArray<AtomicU64>,
+    /// A bit per word of `low`; a word of `low` with a bit has its bit here.
+    high: NodeArray<AtomicU64>,
+}
+
+/// The positions of the bits of `x`, in increasing order, from `base`.
+fn bits(base: usize, mut x: u64) -> impl Iterator<Item = usize> + Clone {
+    std::iter::from_fn(move || {
+        (x != 0).then(|| {
+            let bit = x.trailing_zeros() as usize;
+            x &= x - 1;
+            base + bit
+        })
+    })
+}
+
+impl Marks {
+    /// No marks, for a set of `words` words.
+    fn new(memory: &Memory, words: usize) -> Result<Self, Error> {
+        let low = words.div_ceil(64);
+        let zeros = |len| NodeArray::try_from_fn(memory, "node set", len, |_| AtomicU64::new(0));
+        let marks = Self {
+            low: zeros(low)?,
+            high: zeros(low.div_ceil(64))?,
+        };
+        marks.low.as_slice().ok_or(SEGMENTS)?;
+        marks.high.as_slice().ok_or(SEGMENTS)?;
+        Ok(marks)
+    }
+
+    /// The words of marks, in one segment (`new`).
+    fn low(&self) -> &[AtomicU64] {
+        self.low.as_slice().unwrap_or_default()
+    }
+
+    /// The marked words of the words of marks `r`, in increasing order.
+    fn marked(&self, r: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        let low = self.low();
+        r.flat_map(move |l| bits(l * 64, low[l].load(Ordering::Relaxed)))
+    }
+
+    /// Marks word `w`, which got its first node.
+    #[inline]
+    fn mark(&self, w: usize) {
+        let l = w >> 6;
+        if self.low[l].fetch_or(1 << (w & 63), Ordering::Relaxed) == 0 {
+            self.high[l >> 6].fetch_or(1 << (l & 63), Ordering::Relaxed);
+        }
+    }
+
+    /// The marked words, in increasing order, if there are at most [`SPARSE_WORDS`].
+    fn touched(&self) -> Option<impl Iterator<Item = usize> + Clone + '_> {
+        let (low, high) = (self.low(), self.high.as_slice().unwrap_or_default());
+        let marked = high.iter().enumerate().flat_map(move |(h, x)| {
+            bits(h * 64, x.load(Ordering::Relaxed))
+                .map(move |l| (l, low[l].load(Ordering::Relaxed)))
+        });
+        let count: usize = marked.clone().map(|(_, x)| x.count_ones() as usize).sum();
+        (count <= SPARSE_WORDS).then(|| marked.flat_map(|(l, x)| bits(l * 64, x)))
+    }
+
+    /// Removes every mark.
+    fn clear(&mut self) {
+        let low = &mut self.low;
+        for (h, x) in self.high.segments_mut().flatten().enumerate() {
+            for l in bits(h * 64, std::mem::take(x.get_mut())) {
+                *low[l].get_mut() = 0;
+            }
+        }
+    }
+}
 
 impl fmt::Debug for NodeSet<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -346,10 +426,9 @@ impl<'g> NodeSet<'g> {
         let len = ix(n.div_ceil(64).into());
         let words = NodeArray::try_from_fn(memory, "node set", len, |_| AtomicU64::new(0))?;
         words.as_slice().ok_or(SEGMENTS)?;
-        let summary = len.div_ceil(64);
         Ok(Self {
             words,
-            summary: NodeArray::try_from_fn(memory, "node set", summary, |_| AtomicU64::new(0))?,
+            marks: Marks::new(memory, len)?,
             brand: PhantomData,
         })
     }
@@ -369,8 +448,7 @@ impl<'g> NodeSet<'g> {
         let bit = 1 << (v.get() & 63);
         let old = self.word(v).fetch_or(bit, Ordering::Relaxed);
         if old == 0 {
-            let w = v.get() >> 6;
-            self.summary[ix((w >> 6).into())].fetch_or(1 << (w & 63), Ordering::Relaxed);
+            self.marks.mark(ix((v.get() >> 6).into()));
         }
         old & bit == 0
     }
@@ -389,48 +467,86 @@ impl<'g> NodeSet<'g> {
         self.word(v).load(Ordering::Relaxed) >> (v.get() & 63) & 1 != 0
     }
 
-    /// The touched words, in increasing order, if there are at most [`SPARSE_WORDS`].
-    fn touched(&self) -> Option<Vec<usize>> {
-        let count: usize = self
-            .summary
-            .iter()
-            .map(|s| s.load(Ordering::Relaxed).count_ones() as usize)
-            .sum();
-        if count > SPARSE_WORDS {
-            return None;
-        }
-        let mut out = Vec::new();
-        for (i, s) in self.summary.iter().enumerate() {
-            let mut x = s.load(Ordering::Relaxed);
-            while x != 0 {
-                out.push(i * 64 + x.trailing_zeros() as usize);
-                x &= x - 1;
-            }
-        }
-        Some(out)
-    }
-
     /// Removes every node.
     pub fn clear(&mut self) {
-        match self.touched() {
-            Some(touched) => {
-                for w in touched {
-                    *self.words[w].get_mut() = 0;
-                }
-            }
-            None => {
-                for segment in self.words.segments_mut() {
-                    par::for_each_chunk_mut(segment, GRAIN, |_, words| {
-                        for w in words {
-                            *w.get_mut() = 0;
-                        }
-                    });
-                }
-            }
+        let words = &self.words;
+        self.fold_words((), |w| words[w].store(0, Ordering::Relaxed), |(), ()| ());
+        self.marks.clear();
+    }
+
+    /// The nodes of word `w`, whose bits are `x`.
+    fn nodes_of(w: usize, mut x: u64) -> impl Iterator<Item = Node<'g>> {
+        let base = u32::try_from(w * 64).expect("a node id");
+        std::iter::from_fn(move || {
+            (x != 0).then(|| {
+                let bit = x.trailing_zeros();
+                x &= x - 1;
+                // SAFETY: a set bit is a node below the node count: only `insert` sets
+                // one, with a node, and bits from the node count up are never set.
+                unsafe { Node::new_unchecked(base | bit) }
+            })
+        })
+    }
+
+    /// `f` of each word that may hold a node, added up by `add` from `zero`: on the
+    /// calling thread while few words are touched, else in parallel.
+    fn fold_words<T: Copy + Send + Sync>(
+        &self,
+        zero: T,
+        f: impl Fn(usize) -> T + Sync,
+        add: impl Fn(T, T) -> T + Sync,
+    ) -> T {
+        match self.marks.touched() {
+            Some(touched) => touched.fold(zero, |a, w| add(a, f(w))),
+            None => par::map_ranges(self.marks.low().len(), MARK_GRAIN, |r| {
+                self.marks.marked(r).fold(zero, |a, w| add(a, f(w)))
+            })
+            .into_iter()
+            .fold(zero, &add),
         }
-        for s in self.summary.segments_mut().flatten() {
-            *s.get_mut() = 0;
+    }
+
+    /// The least `f(v)` over the nodes `v` of the set; `None` if `f` gives none.
+    #[must_use]
+    pub fn least(&self, f: impl Fn(Node<'g>) -> Option<u32> + Sync) -> Option<u32> {
+        let words = &self.words;
+        self.fold_words(
+            None,
+            |w| {
+                Self::nodes_of(w, words[w].load(Ordering::Relaxed))
+                    .filter_map(&f)
+                    .min()
+            },
+            |a, b| a.into_iter().chain(b).min(),
+        )
+    }
+
+    /// Keeps the nodes for which `keep` is true and removes the others; returns how many
+    /// it kept. `keep` sees each node once, from many workers at once, and may add nodes
+    /// to other sets.
+    pub fn retain(&mut self, keep: impl Fn(Node<'g>) -> bool + Sync) -> u64 {
+        let words = &self.words;
+        let kept = self.fold_words(
+            0,
+            |w| {
+                let x = words[w].load(Ordering::Relaxed);
+                let mut kept = x;
+                for v in Self::nodes_of(w, x) {
+                    if !keep(v) {
+                        kept &= !(1 << (v.get() & 63));
+                    }
+                }
+                if kept != x {
+                    words[w].store(kept, Ordering::Relaxed);
+                }
+                u64::from(kept.count_ones())
+            },
+            |a, b| a + b,
+        );
+        if kept == 0 {
+            self.marks.clear();
         }
+        kept
     }
 
     /// Moves the nodes of the set into `out`, in increasing order, in place of what
@@ -462,10 +578,10 @@ impl<'g> NodeSet<'g> {
                 x &= x - 1;
             }
         };
-        if let Some(touched) = self.touched() {
+        if let Some(touched) = self.marks.touched() {
             let count = touched
-                .iter()
-                .map(|&w| words[w].load(Ordering::Relaxed).count_ones() as usize)
+                .clone()
+                .map(|w| words[w].load(Ordering::Relaxed).count_ones() as usize)
                 .sum();
             ids.try_resize(count, 0)?;
             let all = ids.as_mut_slice().ok_or(SEGMENTS)?;
@@ -477,10 +593,11 @@ impl<'g> NodeSet<'g> {
                 });
             }
         } else {
-            let counts = par::map_ranges(words.len(), GRAIN, |r| {
-                words[r]
-                    .iter()
-                    .map(|w| w.load(Ordering::Relaxed).count_ones() as usize)
+            let marks = &self.marks;
+            let counts = par::map_ranges(marks.low().len(), MARK_GRAIN, |r| {
+                marks
+                    .marked(r)
+                    .map(|w| words[w].load(Ordering::Relaxed).count_ones() as usize)
                     .sum::<usize>()
             });
             ids.try_resize(counts.iter().sum(), 0)?;
@@ -494,9 +611,10 @@ impl<'g> NodeSet<'g> {
             }
             par::for_each_chunk_mut(&mut pieces, NonZeroUsize::MIN, |_, chunk| {
                 for (k, dst) in chunk.iter_mut() {
-                    let first = *k * GRAIN.get();
+                    let first = *k * MARK_GRAIN.get();
                     let mut at = 0;
-                    for w in first..(first + GRAIN.get()).min(words.len()) {
+                    for w in marks.marked(first..(first + MARK_GRAIN.get()).min(marks.low().len()))
+                    {
                         take(w, &mut |id| {
                             dst[at] = id;
                             at += 1;
@@ -505,9 +623,7 @@ impl<'g> NodeSet<'g> {
                 }
             });
         }
-        for s in self.summary.segments_mut().flatten() {
-            *s.get_mut() = 0;
-        }
+        self.marks.clear();
         Ok(())
     }
 }
@@ -533,13 +649,20 @@ impl<'g> NodeList<'g> {
         }
     }
 
-    /// An empty list with room for the `n` nodes of the plan of brand `'g`, reserved
-    /// against `memory` at once: a list of distinct nodes never grows beyond it. Callers
-    /// pass the plan's own count.
-    pub(crate) fn with_room(memory: &Memory, n: u32) -> Result<Self, Error> {
-        let mut list = Self::new(memory);
-        list.ids.try_reserve(ix(n.into()))?;
-        Ok(list)
+    /// An empty list with room for `room` nodes of the plan of brand `'g`, reserved
+    /// against `memory` under `purpose` at once: a list of at most `room` nodes never
+    /// grows.
+    pub(crate) fn with_room(
+        memory: &Memory,
+        purpose: &'static str,
+        room: u32,
+    ) -> Result<Self, Error> {
+        let mut ids = SegVec::new(memory, purpose);
+        ids.try_reserve(ix(room.into()))?;
+        Ok(Self {
+            ids,
+            brand: PhantomData,
+        })
     }
 
     /// Appends `v`.
@@ -642,5 +765,11 @@ mod tests {
         set.clear();
         set.drain_into(&mut out).unwrap();
         assert!(out.is_empty());
+        assert!(set.insert(list[0]) && set.insert(list[2]) && set.insert(nodes[1]));
+        assert_eq!(set.least(|v| (v.get() > 1).then(|| 10 - v.get())), Some(6));
+        assert_eq!(set.retain(|v| v.get() != 2), 2);
+        assert!(set.contains(list[0]) && set.contains(nodes[1]) && !set.contains(list[2]));
+        assert_eq!(set.retain(|_| false), 0);
+        assert_eq!(set.least(|v| Some(v.get())), None);
     }
 }
