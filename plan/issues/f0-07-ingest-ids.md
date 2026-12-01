@@ -1,7 +1,7 @@
 ---
 title: Ingest ids: compare the dictionary and perfect hash with a sort-based mapping, keep the simpler
-milestone: F0 · Rework to the new design
-labels: type:experiment, area:ingest, P2, risk:medium, size:L
+milestone: F2 · Engine on every machine
+labels: type:experiment, area:ingest, P1, risk:medium, size:L
 ---
 **Goal.** The id mapping of ingest is the simplest code that meets the scale path. Today's dictionary with a minimal perfect hash is compared, like for like, with a mapping by sorting; the simpler one that meets the scale path stays, and the other is deleted.
 
