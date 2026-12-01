@@ -18,4 +18,4 @@ labels: type:feature, area:foundations, P0, risk:high, size:M
 
 **Starting point.** PR #576's round-2 comment holds a prototype (`everygraph_io::Heap`, a `GlobalAlloc` that maps blocks of 128 KiB or more, no dependency, no counting layer): 0 OOM kills in 66 cells against main, 0 of 21 directed 16-thread builds, 0 in Python; and the measurement that 25 call sites still free blocks of 128 KiB or more from the global allocator, so pages for every buffer cannot work alone.
 
-**Depends on** {{#f1-20-ingest-many-threads-in-budget}}, {{#f2-32-mapped-copy-reads-ahead}}
+**Depends on** {{#f2-32-mapped-copy-reads-ahead}}
