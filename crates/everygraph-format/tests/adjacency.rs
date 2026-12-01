@@ -267,6 +267,10 @@ fn with_kept_loops(
     (offsets, targets)
 }
 
+/// Every graph of the CI corpus, both adjacencies: on every decoding path, or decoded
+/// whole above 2^16 nodes (the sparse-id graph has two million, nearly all isolated;
+/// its codes are those of `ids_and_gaps_on_every_code_boundary`). The decoded
+/// out-adjacency passes the oracle's adjacency invariants.
 #[test]
 fn the_oracle_corpus_round_trips_on_every_path() {
     let all = specs(Tier::Ci);
@@ -281,20 +285,39 @@ fn the_oracle_corpus_round_trips_on_every_path() {
         let p = Projection::new(&g);
         let ((out_offsets, out_targets), (in_offsets, in_targets)) =
             (with_kept_loops(&p, &p.out), with_kept_loops(&p, &p.inn));
-        round_trip(&in_offsets, &in_targets);
-        let encoded = round_trip(&out_offsets, &out_targets);
-        // The decoded out-adjacency passes the oracle's adjacency invariants.
+        let check = if g.n > 1 << 16 {
+            encode_whole
+        } else {
+            round_trip
+        };
+        check(&in_offsets, &in_targets);
+        let encoded = check(&out_offsets, &out_targets);
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
         let view = Adjacency::new(&index, &encoded.data).unwrap();
         let mut offsets = vec![0; out_offsets.len()];
         let mut targets = vec![0; out_targets.len()];
         view.decode_all(&mut offsets, &mut targets).unwrap();
+        assert_eq!(
+            (&offsets[..], &targets[..]),
+            (&out_offsets[..], &out_targets[..])
+        );
         let out = Output::Csr { offsets, targets };
         let v = invariants::check(&Kernel::Adjacency, &p, None, &out);
         assert!(v.is_empty(), "{}: {v:?}", spec.name);
         checked += 1;
     }
     assert!(checked >= if MIRI { 3 } else { 280 }, "{checked} graphs");
+}
+
+/// Encodes a CSR, and checks that it decodes whole to the same lists.
+fn encode_whole(offsets: &[u64], targets: &[u32]) -> Encoded {
+    let encoded = encode(offsets, targets).expect("valid CSR");
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let view = Adjacency::new(&index, &encoded.data).unwrap();
+    let (mut o, mut t) = (vec![0; offsets.len()], vec![0; targets.len()]);
+    view.decode_all(&mut o, &mut t).unwrap();
+    assert_eq!((&o[..], &t[..]), (offsets, targets));
+    encoded
 }
 
 /// Lists whose first neighbour and gaps sit on every boundary of the codes: one, two,
