@@ -24,10 +24,16 @@ const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 /// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
 /// P-21), so that the process stays within the budget, not only the ledger.
 pub(crate) fn memory(bytes: u64, threads: NonZeroUsize, mapped: u64) -> Memory {
+    budgeted(bytes, threads, mapped).1
+}
+
+/// The ledger of an operation, as [`memory`] makes it, for its report, and its
+/// accountant.
+pub(crate) fn budgeted(bytes: u64, threads: NonZeroUsize, mapped: u64) -> (Arc<Budget>, Memory) {
     let ledger = everygraph_core::ledger_within(bytes, threads.get(), mapped);
-    Memory::from(Arc::new(
-        Budget::new(ledger).with_pages(everygraph_io::PAGES),
-    ))
+    let budget = Arc::new(Budget::new(ledger).with_pages(everygraph_io::PAGES));
+    let memory = Memory::from(Arc::clone(&budget));
+    (budget, memory)
 }
 
 /// Bytes of the file at `path`, as a map of it would hold; 0 when it cannot be read.

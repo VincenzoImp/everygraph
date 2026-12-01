@@ -70,6 +70,7 @@ PLATFORM = [
     "crates/everygraph-io/",
     "crates/everygraph-format/",
     "crates/everygraph-ingest/",
+    "crates/everygraph-cli/",
 ]
 FLAGS = ("core", "oracle", "msrv", "fuzz_format", "fuzz_ingest", "platform", "full")
 # Any change here re-runs everything: a change to CI is checked by a full run.

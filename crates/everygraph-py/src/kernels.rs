@@ -16,27 +16,27 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 
 use arrow_array::ArrayRef;
-use arrow_array::types::{Float32Type, Float64Type};
-use everygraph_core::{
-    ByteSource, Memory, MemoryAccountant, MemoryError, MemoryProbe, NodeArray, Reservation,
-};
+use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
+use everygraph_core::{Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, Reservation};
 use everygraph_engine::planner::{self, Machine, Origin, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, Output, RunError, Session};
+use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
 use everygraph_kernels::operation::Rep;
+use everygraph_kernels::result::{Fact, is_valid};
 
 use crate::error::{self, Failure};
 use crate::graph::{self, Shared};
 use crate::run::{Event, Events};
 use crate::source::Bytes;
-use crate::table::{self, NULL};
+use crate::table;
 
 /// A value the result's `meta` gains.
 pub(crate) enum Extra {
     Count(u64),
+    Real(f64),
     Flag(bool),
 }
 
@@ -225,18 +225,20 @@ pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
     graph::root().used().saturating_sub(own)
 }
 
-/// Runs `plan` on `g` within `memory`, in `session`, sending a phase event to
-/// `events` as each phase begins; keeps a result computed on the whole graph of a file
-/// in it. Returns the result and, when it could not be kept, why.
+/// Runs `plan` on `g` within `memory`, the accountant of `budget`, in `session`, sending
+/// a phase event to `events` as each phase begins; keeps a result computed on the whole
+/// graph of a file in it, with its time and its budget's peak among the facts of its run.
+/// Returns the result and, when it could not be kept, why.
 pub(crate) fn execute(
     g: &Shared,
     plan: &planner::Plan,
     parts: &Parts<'_>,
     session: &mut Session,
-    memory: &Memory,
+    (budget, memory): (&Budget, &Memory),
     events: &Events,
 ) -> Result<(Computed, Option<String>), Failure> {
     let started = now();
+    let ran = std::time::Instant::now();
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
@@ -256,12 +258,18 @@ pub(crate) fn execute(
         Some(data) => Lists { data, ..lists },
         None => lists,
     };
-    let output = run::execute(plan, &lists, memory, session, &begin).map_err(fail)?;
+    let mut output = run::execute(plan, &lists, memory, session, &begin).map_err(fail)?;
+    if !plan.kept() {
+        output.run.wall_ns = u64::try_from(ran.elapsed().as_nanos()).ok();
+        output.run.measured(&budget.report());
+    }
     let unkept = match g.path() {
-        Some(path) if plan.stored() && !plan.kept() => keep(g, path, op, &output, started).err(),
+        Some(path) if plan.stored() && !plan.kept() => {
+            keep(g, path, op, &output, started, memory).err()
+        }
         _ => None,
     };
-    let computed = computed(output, memory).map_err(|e| fail(RunError::from(e)))?;
+    let computed = computed(output, memory).map_err(fail)?;
     Ok((computed, unkept))
 }
 
@@ -280,8 +288,9 @@ fn keep(
     g: &Shared,
     path: &Path,
     op: &Call,
-    output: &Output,
+    output: &Table,
     started: Option<i64>,
+    memory: &Memory,
 ) -> Result<(), String> {
     let sink = everygraph_io::FileSink::open(path).map_err(|e| e.to_string())?;
     let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
@@ -299,7 +308,9 @@ fn keep(
         finished: now(),
         ..Provenance::default()
     };
-    run::store(&mut writer, op, graph, &about, output).map_err(|e| e.to_string())?;
+    let directed = g.file().directed();
+    run::store(&mut writer, op, (graph, directed), &about, output, memory)
+        .map_err(|e| e.to_string())?;
     writer.commit().map(drop).map_err(|e| e.to_string())
 }
 
@@ -350,63 +361,65 @@ fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
     }
 }
 
-/// The largest value of `values` that is not `null`.
-fn largest(values: &NodeArray<u32>, null: Option<u32>) -> Option<u32> {
-    values
-        .segments()
-        .flatten()
-        .copied()
-        .filter(|&v| Some(v) != null)
-        .max()
-}
-
 /// The table of `output`, its bitmaps of nulls held under `memory`, and what its `meta`
-/// gains: a `PageRank`'s iterations, the number of components, the largest core, the
-/// deepest hop.
-fn computed(output: Output, memory: &Memory) -> Result<Computed, MemoryError> {
+/// gains: the facts its kernel measured, by their names.
+fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
     let mut out = Computed {
         columns: Vec::new(),
         ids: Vec::new(),
-        extra: Vec::new(),
+        extra: output
+            .facts()
+            .map(|(f, v)| {
+                let value = match v {
+                    Fact::Count(c) => Extra::Count(c),
+                    Fact::Real(x) => Extra::Real(x),
+                    Fact::Bool(b) => Extra::Flag(b),
+                };
+                (f.name, value)
+            })
+            .collect(),
     };
-    if let Some(i) = output.iterations {
-        out.extra.push(("iterations", Extra::Count(u64::from(i))));
-    }
-    if let Some(c) = output.converged {
-        out.extra.push(("converged", Extra::Flag(c)));
-    }
-    for (name, column) in output.columns {
+    for (spec, column, valid) in output.into_columns() {
+        let name = spec.name;
+        let valid = valid.as_ref();
         match column {
-            Column::U32 {
-                values,
-                null,
-                nodes: true,
-            } => {
-                let ids = values
-                    .segments()
-                    .flatten()
-                    .map(|&v| if Some(v) == null { NULL } else { v })
+            // An absent node is NULL in either form.
+            Column::Node(values) => {
+                let ids = (0..values.len())
+                    .map(|v| {
+                        if is_valid(valid, v) {
+                            values[v]
+                        } else {
+                            table::NULL
+                        }
+                    })
                     .collect();
                 out.ids.push((name, ids));
             }
-            Column::U32 { values, null, .. } => {
-                let most = largest(&values, null).map_or(0, u64::from);
-                let fact = match name {
-                    "component" => {
-                        Some(("components", if values.is_empty() { 0 } else { most + 1 }))
-                    }
-                    "core" => Some(("largest_core", most)),
-                    "distance" => Some(("hops", most)),
-                    _ => None,
-                };
-                if let Some((key, value)) = fact {
-                    out.extra.push((key, Extra::Count(value)));
-                }
-                out.columns
-                    .push((name, table::lend_u32(values, null, memory)?));
+            Column::U32(values) => out.columns.push((
+                name,
+                table::lend_valid::<UInt32Type>(values, valid, memory)?,
+            )),
+            Column::U64(values) => out.columns.push((
+                name,
+                table::lend_valid::<UInt64Type>(values, valid, memory)?,
+            )),
+            Column::I64(values) => out
+                .columns
+                .push((name, table::lend_valid::<Int64Type>(values, valid, memory)?)),
+            Column::F64(values) => out.columns.push((
+                name,
+                table::lend_valid::<Float64Type>(values, valid, memory)?,
+            )),
+            Column::F32(values) => out.columns.push((
+                name,
+                table::lend_valid::<Float32Type>(values, valid, memory)?,
+            )),
+            Column::Bool(_) => {
+                return Err(RunError::Unsupported(
+                    "a bool column cannot cross into Python yet",
+                ));
             }
-            Column::F64(values) => out.columns.push((name, table::lend::<Float64Type>(values))),
-            Column::F32(values) => out.columns.push((name, table::lend::<Float32Type>(values))),
         }
     }
     Ok(out)

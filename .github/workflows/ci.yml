@@ -720,7 +720,7 @@ jobs:
     env:
       PACKAGES: >-
         ${{ inputs.packages || (github.event_name == 'pull_request'
-        && '-p everygraph-core -p everygraph-io -p everygraph-format -p everygraph-ingest'
+        && '-p everygraph-core -p everygraph-io -p everygraph-format -p everygraph-ingest -p everygraph-cli'
         || '--workspace --exclude everygraph-memtest') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

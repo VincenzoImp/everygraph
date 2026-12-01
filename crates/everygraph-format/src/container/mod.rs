@@ -25,12 +25,15 @@
 //! state, and a torn header block fails its hash and is ignored. [`compact`] copies the
 //! live sections into a new container to reclaim what was replaced or abandoned.
 //!
-//! **Results** (spec § 6) are sections of typed values whose provenance record holds a
-//! [`ResultKey`]: the [`GraphIdentity`] of the graph they were computed on, the
-//! operation and its version, determinism, and the parameters; and as inputs, the
-//! [`ColumnDigest`] of each property column they read. [`Writer::add_result`] appends
-//! one (replacing one under the same key); [`Container::find_result`] serves it only
-//! for that key on that graph, and only while every column it read is unchanged.
+//! **Results** (spec § 6) are found by a provenance record that holds a [`ResultKey`]:
+//! the [`GraphIdentity`] of the graph they were computed on, the operation and its
+//! version, determinism, the parameters and the descriptor of its columns; and as
+//! inputs, the [`ColumnDigest`] of each property column they read. Each column is a
+//! property column under the result's name: [`Writer::begin_result`] and
+//! [`Writer::result_column`] write one (replacing one under the same key), and
+//! [`Container::find_columns`] serves it only for that key on that graph, and only while
+//! every column it read is unchanged. A result with parts (a hierarchy) is a section of
+//! typed values instead: [`Writer::add_result`], [`Container::find_result`].
 //!
 //! ```
 //! use everygraph_core::MemorySource;
@@ -55,6 +58,7 @@ pub(crate) mod layout;
 mod provenance;
 pub(crate) mod read;
 mod result;
+mod stored;
 mod write;
 
 use std::error::Error;
@@ -67,9 +71,11 @@ pub use layout::{MAJOR, MINOR};
 pub use provenance::{Input, Provenance};
 pub use read::{Container, Section};
 pub use result::{
-    COLUMN_INPUT, ColumnDigest, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT,
+    COLUMN_INPUT, ColumnDigest, Form, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT,
     StoredResult, Value, ValueType,
 };
+pub(crate) use stored::verify_results;
+pub use stored::{Descriptor, Domain, FACTS, ResultColumn, ResultColumns, Role};
 pub use write::{SectionWriter, Writer, compact};
 
 /// Sections, the TOC and the header blocks start at multiples of this.

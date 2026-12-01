@@ -200,11 +200,27 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     assert_eq!(computed["cached"], false);
     assert_eq!(computed["stored_in"], "g.eg");
     assert_eq!(computed["meta"]["converged"], true);
+    // The facts of the run that made it: its kernel's and the executor's.
+    assert!(computed["meta"]["iterations"].as_u64().unwrap() > 0);
+    let measured = &computed["meta"]["run"];
+    assert_eq!(measured["regime"], "mapped");
+    assert!(measured["peak_memory_bytes"].as_u64().unwrap() > 0);
+    assert!(measured["wall_ns"].as_u64().is_some());
     let out = run(&dir, &["run", "pagerank", "g.eg", "--json"]);
     let served = document(&out);
+    schema::check("result", &served).unwrap();
     assert_eq!(served["cached"], true);
     assert_eq!(served["meta"]["cached"], true);
     assert_eq!(served["rows"], computed["rows"]);
+    // Read back from the file, the meta is the same but for `cached` (#248).
+    let without_cached = |d: &Value| {
+        let mut meta = d["meta"].clone();
+        meta.as_object_mut().unwrap().remove("cached");
+        meta
+    };
+    assert_eq!(without_cached(&served), without_cached(&computed));
+    let verified = run(&dir, &["verify", "g.eg", "--deep"]);
+    assert_eq!(verified.status.code(), Some(0), "{}", stdout(&verified));
     assert!(
         stderr(&out).contains("  pagerank "),
         "a hit shows its phase as kept (G-3)"
@@ -239,6 +255,18 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
         .map(|r| r["parameters"]["damping"].as_str().unwrap())
         .collect();
     assert_eq!(dampings, BTreeSet::from(["0.5", "0.85"]));
+    // The facts of each run, beside its key, and never in it.
+    for r in results {
+        assert!(r["facts"]["iterations"].as_u64().unwrap() > 0, "{r}");
+        assert!(r["run"]["peak_memory_bytes"].as_u64().is_some(), "{r}");
+        assert!(
+            r["parameters"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| !k.starts_with("run."))
+        );
+    }
     assert_eq!(info["graph"]["nodes"], 8);
     assert_eq!(info["graph"]["edges"], 6);
     assert_eq!(info["graph"]["directed"], false);
@@ -246,6 +274,7 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     assert!(info["reclaimable_bytes"].as_u64().unwrap() > 0);
     let text = stdout(&run(&dir, &["info", "g.eg"]));
     assert!(text.contains("  computed so far\n    pagerank"), "{text}");
+    assert!(text.contains(" iterations"), "{text}");
     assert!(text.contains("next: everygraph compact g.eg"), "{text}");
 }
 
@@ -634,7 +663,8 @@ fn a_stored_result_without_one_value_per_node_is_not_served() {
     let sink = everygraph_io::FileSink::open(&path).unwrap();
     let mut writer = Writer::update(sink).unwrap();
     let degrees = everygraph_engine::call("degrees", []).unwrap();
-    let key = everygraph_engine::run::key(&degrees, writer.graph_identity().unwrap()).unwrap();
+    let key =
+        everygraph_engine::run::key(&degrees, writer.graph_identity().unwrap(), false).unwrap();
     writer
         .add_result(&key, &Provenance::default(), &[7_u32, 7, 7])
         .unwrap();

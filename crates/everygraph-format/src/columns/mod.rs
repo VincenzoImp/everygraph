@@ -65,7 +65,7 @@ use crate::container::ContainerError;
 use crate::container::{Kind, Writer};
 
 pub use layout::{BatchLayout, ColumnLayout, DictionaryLayout};
-pub use read::Column;
+pub use read::{Column, Fixed};
 pub use stats::ColumnStats;
 pub use write::{Bits, ColumnSpec, ColumnWriter, Dictionary, Values, write_column};
 

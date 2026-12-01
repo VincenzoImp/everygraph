@@ -32,10 +32,24 @@
 //!
 //! The body writes per-node outputs through `out`, any [`Split`]: a `&mut [T]` of one
 //! value per node, or a tuple of them. Each task gets the part of `out` for its own
-//! nodes, indexed from 0, so the writes need no atomics.
+//! nodes, indexed from 0, so the writes need no atomics. A body returns `()`, or
+//! [`ControlFlow<Error>`] if it can fail ([`Flow`]): an error stops the pass, and the
+//! driver returns it.
 //!
-//! [`Buckets`] order nodes by an integer key that goes down (peeling, bucketed shortest
-//! paths); [`Buckets::pop`] gives the frontier of the smallest key.
+//! # Frontiers and buckets
+//!
+//! Above the drivers, the frontier layer holds the loops of the frontier kernels:
+//!
+//! - a [`Frontier`] holds the nodes of a round and collects those of the next;
+//!   [`Frontier::rounds`] runs a round, lists the next one and clears its set, while
+//!   the rounds have nodes;
+//! - a [`Traversal`] takes steps that push along out-lists or pull along in-lists, as
+//!   the frontier's size favours, for kernels whose answer is the same either way;
+//! - [`Buckets`] order nodes by an integer key that goes down (peeling, bucketed
+//!   shortest paths), and [`Buckets::pop`] makes the nodes of the smallest key a
+//!   frontier.
+//!
+//! [`NodeCells::unite`] is the union-find of the kernels that join components.
 //!
 //! # Nodes
 //!
@@ -114,6 +128,7 @@ mod buckets;
 mod compressed;
 #[cfg(feature = "frontier-counters")]
 pub mod counters;
+mod frontier;
 mod node;
 mod source;
 mod view;
@@ -122,7 +137,7 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::ops::{ControlFlow, Range};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{
@@ -133,6 +148,7 @@ use everygraph_format::adjacency::{DecodeError, FormatError};
 
 pub use buckets::Buckets;
 pub use compressed::{Compressed, CompressedReader};
+pub use frontier::{Frontier, Traversal};
 pub use node::{Node, NodeCells, NodeList, NodeSet, PerNode, ids};
 pub use source::{Raw, Source};
 pub use view::{View, ViewReader};
@@ -520,6 +536,54 @@ impl<A: Split, B: Split> Split for (A, B) {
 #[must_use]
 pub fn all(_: Node<'_>) -> bool {
     true
+}
+
+/// What the body of a scan or a frontier driver returns: `()`, or [`ControlFlow<Error>`]
+/// for a body that can fail, as one that reads other lists through [`Lists::get`]. A body
+/// that breaks with an error stops the pass: the driver calls no more bodies, and
+/// returns the error (of several that broke at once, one of them).
+pub trait Flow {
+    /// Whether the body can break: a body that returns `()` costs no check.
+    const FALLIBLE: bool;
+    /// The error the body broke with.
+    fn error(self) -> Option<Error>;
+}
+
+impl Flow for () {
+    const FALLIBLE: bool = false;
+    #[inline]
+    fn error(self) -> Option<Error> {
+        None
+    }
+}
+
+impl Flow for ControlFlow<Error> {
+    const FALLIBLE: bool = true;
+    #[inline]
+    fn error(self) -> Option<Error> {
+        self.break_value()
+    }
+}
+
+/// Whether a body of one driver call broke ([`Flow`]): set once, read before each body.
+#[derive(Default)]
+struct Stop(AtomicBool);
+
+impl Stop {
+    /// Whether bodies of a [`Flow`] `F` should no longer be called.
+    #[inline]
+    fn stopped<F: Flow>(&self) -> bool {
+        F::FALLIBLE && self.0.load(Ordering::Relaxed)
+    }
+
+    /// Keeps the error of `flow`, if it broke, in `failed`, and stops the call.
+    #[inline]
+    fn check<F: Flow>(&self, flow: F, failed: &mut Option<Error>) {
+        if let Some(e) = flow.error() {
+            self.0.store(true, Ordering::Relaxed);
+            failed.get_or_insert(e);
+        }
+    }
 }
 
 /// One node and its list, as a body receives them.
@@ -1015,15 +1079,16 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with).
-    pub fn scan<O, A>(
+    pub fn scan<O, A, F>(
         &self,
         out: O,
         filter: impl Fn(Node<'g>) -> bool + Sync,
-        body: impl Fn(&mut A, &mut O, usize, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) + Sync,
+        body: impl Fn(&mut A, &mut O, usize, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) -> F + Sync,
     ) -> Result<A, Error>
     where
         O: Split,
         A: Reduce,
+        F: Flow,
     {
         self.scan_with(out, filter, || (), body)
     }
@@ -1031,7 +1096,8 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// Calls `body(acc, out, i, row, worker)` for every node with `filter(node)`, where
     /// `row` holds the node and its list, `out` is the task's part of the outputs, `i`
     /// the node's index in it, and `worker` the worker's scratch (made by `init`) and its
-    /// random access. Returns the sum of the reduction blocks' `acc`.
+    /// random access. Returns the sum of the reduction blocks' `acc`. A body that can
+    /// fail returns [`ControlFlow<Error>`] ([`Flow`]).
     ///
     /// `filter` is called once or twice per node: sources that decode or read (all but
     /// [`Raw`]) first check that it passes some node of a reduction block, and skip the
@@ -1041,18 +1107,19 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// The lists could not be read or are corrupt, or a reader does not fit in the
-    /// budget. The outputs are then partly written.
-    pub fn scan_with<O, A, W>(
+    /// budget, or a body broke with an error. The outputs are then partly written.
+    pub fn scan_with<O, A, W, F>(
         &self,
         out: O,
         filter: impl Fn(Node<'g>) -> bool + Sync,
         init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, &mut O, usize, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) + Sync,
+        body: impl Fn(&mut A, &mut O, usize, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<A, Error>
     where
         O: Split,
         A: Reduce,
         W: Send,
+        F: Flow,
     {
         self.scan_keep(out, filter, init, body).map(|(sum, _)| sum)
     }
@@ -1065,25 +1132,28 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with).
-    pub fn scan_keep<O, A, W>(
+    pub fn scan_keep<O, A, W, F>(
         &self,
         out: O,
         filter: impl Fn(Node<'g>) -> bool + Sync,
         init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, &mut O, usize, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) + Sync,
+        body: impl Fn(&mut A, &mut O, usize, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<(A, Vec<W>), Error>
     where
         O: Split,
         A: Reduce,
         W: Send,
+        F: Flow,
     {
         let scratch = Mutex::new(Vec::new());
+        let stop = Stop::default();
         let backward = self.alternate && self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1;
         self.run(out, backward, |task, mut out, sums| {
             let mut w = take(&scratch, &init);
             let result = self.with_slot(|Slot { reader, side }| {
                 self.source.begin_task(reader, task.clone());
                 let (mut lists, mut entries, mut work) = (0, 0, Work::default());
+                let mut failed = None;
                 for (b, sum) in self.blocks(task.clone()).zip(sums) {
                     let mut acc = A::ZERO;
                     let filter = |v| {
@@ -1093,6 +1163,9 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     };
                     self.source
                         .scan(reader, b, filter, |v, first_entry, list| {
+                            if stop.stopped::<F>() {
+                                return;
+                            }
                             // SAFETY: `v` is in `b` (`Source`'s contract).
                             let node = unsafe { Node::new_unchecked(v) };
                             // SAFETY: the source hands out lists of its nodes only.
@@ -1113,14 +1186,14 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                                 },
                             };
                             let i = ix((v - task.start).into());
-                            body(&mut acc, &mut out, i, row, &mut worker);
+                            stop.check(body(&mut acc, &mut out, i, row, &mut worker), &mut failed);
                         })?;
                     *sum = acc;
                 }
                 self.count(work.add(Work { lists, entries }));
                 #[cfg(feature = "frontier-counters")]
                 counters::flush();
-                Ok(())
+                failed.map_or(Ok(()), Err)
             });
             give(&scratch, w);
             result
@@ -1166,13 +1239,14 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// As [`frontier_with`](Self::frontier_with).
-    pub fn frontier<A>(
+    pub fn frontier<A, F>(
         &self,
         frontier: &[Node<'g>],
-        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) -> F + Sync,
     ) -> Result<A, Error>
     where
         A: Reduce,
+        F: Flow,
     {
         self.frontier_with(frontier, || (), body)
     }
@@ -1182,22 +1256,23 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// (module documentation, "Frontiers"). A frontier of one run is done on the calling
     /// thread, so a level of a traversal with many small levels costs no fork-join.
     ///
-    /// `frontier` should be increasing (a [`NodeList`] made by [`NodeSet::list_into`]):
-    /// then consecutive nodes are decoded together. That is needed for speed only: a
-    /// frontier in any order is still read correctly and safely.
+    /// `frontier` should be increasing (a [`Frontier`]'s round, or a [`NodeList`] made by
+    /// [`NodeSet::drain_into`]): then consecutive nodes are decoded together. That is
+    /// needed for speed only: a frontier in any order is still read correctly and safely.
     ///
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with).
-    pub fn frontier_with<A, W>(
+    pub fn frontier_with<A, W, F>(
         &self,
         frontier: &[Node<'g>],
         init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<A, Error>
     where
         A: Reduce,
         W: Send,
+        F: Flow,
     {
         self.drive(frontier, Mode::Parallel, init, body)
     }
@@ -1209,15 +1284,16 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with).
-    pub fn frontier_serial_with<A, W>(
+    pub fn frontier_serial_with<A, W, F>(
         &self,
         frontier: &[Node<'g>],
         init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<A, Error>
     where
         A: Reduce,
         W: Send,
+        F: Flow,
     {
         self.drive(frontier, Mode::Serial, init, body)
     }
@@ -1239,15 +1315,16 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with).
-    pub(crate) fn push_with<A, W>(
+    pub(crate) fn push_with<A, W, F>(
         &self,
         frontier: &[Node<'g>],
         init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<A, Error>
     where
         A: Reduce,
         W: Send,
+        F: Flow,
     {
         self.drive(frontier, Mode::Parts, init, body)
     }
@@ -1264,25 +1341,35 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// those groups are cut ([`cut`](Self::cut)), and a long list is a run of its own:
     /// it is copied out of a slot, which is given back, and its parts then take a slot
     /// each.
-    fn drive<A, W>(
+    fn drive<A, W, F>(
         &self,
         frontier: &[Node<'g>],
         mode: Mode,
         init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<A, Error>
     where
         A: Reduce,
         W: Send,
+        F: Flow,
     {
         let frontier = ids(frontier);
         let scratch = Mutex::new(Vec::new());
+        let stop = Stop::default();
         #[cfg(feature = "frontier-counters")]
         let tasks = Mutex::new(Vec::new());
-        // One call of the body with a worker's scratch and a slot's side reader; returns
-        // what the body read through `Lists::get`.
-        let call = |acc: &mut A, row: Row<'_, 'g>, w: &mut W, side: &mut Option<S::Reader>| {
+        // One call of the body with a worker's scratch and a slot's side reader, unless
+        // a body broke; returns what the body read through `Lists::get`, and keeps its
+        // error in `failed`.
+        let call = |acc: &mut A,
+                    row: Row<'_, 'g>,
+                    w: &mut W,
+                    side: &mut Option<S::Reader>,
+                    failed: &mut Option<Error>| {
             let mut work = Work::ZERO;
+            if stop.stopped::<F>() {
+                return work;
+            }
             let mut worker = Worker {
                 scratch: w,
                 lists: Lists {
@@ -1291,7 +1378,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     plan: self,
                 },
             };
-            body(acc, row, &mut worker);
+            stop.check(body(acc, row, &mut worker), failed);
             work
         };
         // A run: lists read by one reader, each handed to the body whole.
@@ -1301,7 +1388,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 if self.prefetch {
                     self.source.prefetch(nodes);
                 }
-                let mut acc = A::ZERO;
+                let (mut acc, mut failed) = (A::ZERO, None);
                 let mut work = Work {
                     lists: nodes.len() as u64,
                     entries: 0,
@@ -1318,7 +1405,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                         list,
                         first_entry,
                     };
-                    let side_work = call(&mut acc, row, &mut w, side);
+                    let side_work = call(&mut acc, row, &mut w, side, &mut failed);
                     work.entries += list.len() as u64;
                     work = work.add(side_work);
                     #[cfg(feature = "frontier-counters")]
@@ -1337,7 +1424,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(tally);
                 }
-                Ok((acc, work))
+                failed.map_or(Ok((acc, work)), Err)
             });
             give(&scratch, w);
             result
@@ -1346,13 +1433,13 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let part = |node: Node<'g>, first_entry: u64, list: &[Node<'g>]| {
             let mut w = take(&scratch, &init);
             let result = self.with_slot(|Slot { side, .. }| {
-                let mut acc = A::ZERO;
+                let (mut acc, mut failed) = (A::ZERO, None);
                 let row = Row {
                     node,
                     list,
                     first_entry,
                 };
-                let work = call(&mut acc, row, &mut w, side);
+                let work = call(&mut acc, row, &mut w, side, &mut failed);
                 #[cfg(feature = "frontier-counters")]
                 tasks
                     .lock()
@@ -1364,7 +1451,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                         side_lists: work.lists,
                         draws: counters::flush(),
                     });
-                Ok((acc, work))
+                failed.map_or(Ok((acc, work)), Err)
             });
             give(&scratch, w);
             result

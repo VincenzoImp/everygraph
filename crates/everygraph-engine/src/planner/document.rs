@@ -10,6 +10,7 @@ use everygraph_core::{AccessHint, SystemMemory};
 use serde_json::{Value, json};
 
 use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Value as Arg};
+use everygraph_kernels::result::regime_name;
 
 use super::{Estimate, Origin, Plan, Refusal, Regime, Shortfall, Supply, Tier, Way};
 use crate::represent;
@@ -90,14 +91,6 @@ fn origin(o: Origin) -> &'static str {
         Origin::Graph => "graph",
         Origin::Environment => "environment",
         Origin::Default => "default",
-    }
-}
-
-fn regime_name(r: Regime) -> &'static str {
-    match r {
-        Regime::InMemory => "in_memory",
-        Regime::Mapped => "mapped",
-        Regime::Streamed => "streamed",
     }
 }
 

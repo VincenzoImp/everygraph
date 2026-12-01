@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! [`Buckets`]: nodes ordered by an integer key whose values only go down while a node
-//! is held, for peeling (k-core).
+//! is held, for peeling (k-core) and bucketed shortest paths (SSSP). The interface is
+//! Julienne's (Dhulipala, Blelloch and Shun, SPAA 2017): the nodes of the smallest key
+//! become a [`Frontier`], and the moves between buckets are applied in batches.
 //!
 //! The kernel owns the keys; the buckets read them through a closure when they need
 //! them. Bucket 0 holds the smallest key, `base`. Bucket `j ≥ 1` holds the keys whose
@@ -18,6 +20,12 @@
 //! of date. A key below `base` is refused: the buckets above would no longer hold the
 //! ranges they were filled for.
 //!
+//! **Memory.** A node gets a new copy only when its key leaves the range of its bucket,
+//! and keys only go down, so a node has at most one copy in each bucket: at most 33
+//! copies, 132 bytes, and for keys below `2^b` at most `b + 1`. The buckets' vectors
+//! double as they grow, and are reserved against the budget, so a budget too small
+//! for them refuses with [`Error::Memory`].
+//!
 //! **Determinism.** [`pop`](Buckets::pop) returns the nodes of the smallest key in
 //! increasing order, each once, whatever the order of the marks and the thread count.
 //! The order of the nodes inside a bucket follows the data only.
@@ -29,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use everygraph_core::{Memory, MemoryKind, par};
 
-use super::{Error, Node, NodeList, NodeSet, Plan, Source};
+use super::{Error, Frontier, Node, NodeList, NodeSet, Plan, Source};
 
 /// Buckets 0 to 32: one per bit position of a `u32` key, and one for `base` itself.
 const BUCKETS: usize = 33;
@@ -131,8 +139,7 @@ impl<'g> Buckets<'g> {
         self.ready = false;
         if self.marked.swap(false, Relaxed) {
             let mut list = std::mem::replace(&mut self.list, NodeList::new(&self.memory));
-            self.moved.list_into(&mut list)?;
-            self.moved.clear();
+            self.moved.drain_into(&mut list)?;
             self.distribute(list.as_slice()?, &key, None)?;
             self.list = list;
         }
@@ -168,18 +175,20 @@ impl<'g> Buckets<'g> {
         }
     }
 
-    /// The nodes of the smallest key, into `out` in increasing order, each once; that
-    /// key, or `None` if no node is held. They are no longer held. As [`peek`](Self::peek)
-    /// otherwise, which it does not repeat if nothing changed since.
+    /// The nodes of the smallest key become the nodes of `into`'s round, in increasing
+    /// order, each once; returns that key, or `None` if no node is held. They are no
+    /// longer held. As [`peek`](Self::peek) otherwise, which it does not repeat if
+    /// nothing changed since.
     ///
     /// # Errors
     ///
-    /// As [`peek`](Self::peek), and [`Error::Memory`] if `out` does not fit.
+    /// As [`peek`](Self::peek), and [`Error::Memory`] if the nodes do not fit.
     pub fn pop(
         &mut self,
         key: impl Fn(Node<'g>) -> Option<u32> + Sync,
-        out: &mut NodeList<'g>,
+        into: &mut Frontier<'g>,
     ) -> Result<Option<u32>, Error> {
+        let out = &mut into.now;
         let Some(k) = self.peek(key)? else {
             out.clear();
             return Ok(None);
@@ -191,8 +200,7 @@ impl<'g> Buckets<'g> {
                 found.insert(v);
             }
         });
-        self.found.list_into(out)?;
-        self.found.clear();
+        self.found.drain_into(out)?;
         self.open[0].clear();
         self.ready = false;
         Ok(Some(k))
@@ -321,12 +329,12 @@ mod tests {
                 for v in plan.all_nodes() {
                     b.insert(v);
                 }
-                let mut out = NodeList::new(&memory);
+                let mut out = Frontier::new(&plan, &memory).unwrap();
                 let mut round = 0;
                 while let Some(k) = b.pop(key, &mut out).unwrap() {
                     let expect: Vec<u32> =
                         want.iter().take_while(|e| e.0 == k).map(|e| e.1).collect();
-                    let got: Vec<u32> = out.as_slice().unwrap().iter().map(|v| v.get()).collect();
+                    let got: Vec<u32> = out.nodes().unwrap().iter().map(|v| v.get()).collect();
                     assert_eq!(got, expect, "seed {seed}, key {k}");
                     for &v in &expect {
                         want.remove(&(k, v));
@@ -363,7 +371,7 @@ mod tests {
             let keys = [5_u32, 9, 9, 40];
             let mut b = Buckets::new(&plan, &memory).unwrap();
             plan.all_nodes().for_each(|v| b.insert(v));
-            let mut out = NodeList::new(&memory);
+            let mut out = Frontier::new(&plan, &memory).unwrap();
             let live = AtomicU32::new(0b1111);
             let key =
                 |v: Node<'_>| (live.load(Relaxed) >> v.get() & 1 == 1).then(|| keys[v.index()]);
@@ -373,7 +381,7 @@ mod tests {
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(5));
             live.fetch_and(!1, Relaxed);
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(9));
-            assert_eq!(out.as_slice().unwrap().len(), 2);
+            assert_eq!(out.len(), 2);
             live.fetch_and(!0b110, Relaxed);
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(40));
             live.store(0, Relaxed);

@@ -39,7 +39,9 @@ use everygraph_core::{
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
 };
-use everygraph_engine::run::{self, Call, Column, Lists, Output, RunError, Session, execute};
+use everygraph_engine::run::{
+    self, Call, Column, Lists, Output, RunError, Session, Table, execute,
+};
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, Encoded, IndexBuilder, append_record, encode, encode_events,
     merge,
@@ -48,7 +50,7 @@ use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_io::MmapSource;
 use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
-use everygraph_kernels::operation::{Rep, Use, Value as Arg};
+use everygraph_kernels::operation::{Fact, Rep, Shape, Use, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
 use serde_json::Value;
@@ -77,7 +79,7 @@ type File = Container<MemorySource<Vec<u8>>>;
 
 /// A graph file in memory whose graph is the adjacency `side`, with the identity the
 /// build records, keeping the result `kept` of an operation.
-fn graph_file(side: &Side, kept: Option<(&Call, &Output)>) -> File {
+fn graph_file(side: &Side, kept: Option<(&Call, &Table)>) -> File {
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
     let data = side.data.as_slice().unwrap();
     w.add_section(
@@ -98,7 +100,16 @@ fn graph_file(side: &Side, kept: Option<(&Call, &Output)>) -> File {
     }
     if let Some((op, out)) = kept {
         let graph = w.graph_identity().unwrap();
-        run::store(&mut w, op, graph, &Provenance::default(), out).unwrap();
+        let memory = Memory::unlimited();
+        run::store(
+            &mut w,
+            op,
+            (graph, false),
+            &Provenance::default(),
+            out,
+            &memory,
+        )
+        .unwrap();
     }
     w.commit().unwrap();
     Container::open(w.into_sink()).unwrap()
@@ -405,21 +416,53 @@ impl Stored {
     }
 }
 
+/// A result as the tests compare them: its columns and its facts.
+trait Bits {
+    fn fact(&self, name: &str) -> Option<Fact>;
+    fn values(&self) -> Vec<&Column>;
+}
+
+impl Bits for Output {
+    fn fact(&self, name: &str) -> Option<Fact> {
+        self.facts.iter().find(|(n, _)| *n == name).map(|(_, f)| *f)
+    }
+    fn values(&self) -> Vec<&Column> {
+        self.columns.iter().map(|(_, c)| c).collect()
+    }
+}
+
+impl Bits for Table {
+    fn fact(&self, name: &str) -> Option<Fact> {
+        Table::fact(self, name)
+    }
+    fn values(&self) -> Vec<&Column> {
+        self.columns().map(|(_, c, _)| c).collect()
+    }
+}
+
 /// Every value of every column, as bits, and the iteration facts.
-fn bits(o: &Output) -> Vec<u64> {
+fn bits(o: &impl Bits) -> Vec<u64> {
     let mut out = vec![
-        u64::from(o.iterations.unwrap_or(u32::MAX)),
-        u64::from(o.converged.unwrap_or(false)),
+        match o.fact("iterations") {
+            Some(Fact::Count(i)) => i,
+            _ => u64::from(u32::MAX),
+        },
+        u64::from(o.fact("converged") == Some(Fact::Bool(true))),
     ];
-    for (_, column) in &o.columns {
+    for column in o.values() {
         match column {
-            Column::U32 { values, .. } => {
+            Column::Node(values) | Column::U32(values) => {
                 out.extend(values.segments().flatten().map(|&x| u64::from(x)));
+            }
+            Column::U64(values) => out.extend(values.segments().flatten().copied()),
+            Column::I64(values) => {
+                out.extend(values.segments().flatten().map(|x| x.cast_unsigned()));
             }
             Column::F64(values) => out.extend(values.segments().flatten().map(|x| x.to_bits())),
             Column::F32(values) => {
                 out.extend(values.segments().flatten().map(|x| u64::from(x.to_bits())));
             }
+            Column::Bool(values) => out.extend(values.segments().flatten().map(|&x| u64::from(x))),
         }
     }
     out
@@ -1165,7 +1208,11 @@ fn a_session_belongs_to_one_graph() {
 fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
     let mut s = path(20_001);
     let op = wcc();
-    let reference = s.in_memory(&op).unwrap();
+    let shape = Shape {
+        directed: false,
+        in_lists: false,
+    };
+    let reference = Table::new(op.result(shape), s.in_memory(&op).unwrap(), s.nodes()).unwrap();
     let one = Force {
         threads: Some(threads(1)),
         ..Force::default()
@@ -1882,8 +1929,9 @@ mod toy {
     use everygraph_core::{Memory, NodeArray};
     use everygraph_kernels::edge_map::{Error, Source, all, one_segment, one_segment_mut};
     use everygraph_kernels::operation::{
-        Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes,
-        Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Sheet, Times, Use, Work, kind,
+        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
+        Lanes, Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Sheet, Times, Use, Work,
+        kind,
     };
 
     /// Bytes the toy declares per worker.
@@ -1904,7 +1952,11 @@ mod toy {
         "toy",
         Category::Structure,
         "each node's weighted degree, plus a number",
-        Returns::Fixed(Schema::stored(&[ColumnSpec::f64("toy")])),
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "toy",
+            ColumnType::F64,
+            "a toy",
+        )])),
         work,
         &Toy,
     )
@@ -1921,7 +1973,11 @@ mod toy {
         "unbounded",
         Category::Structure,
         "the toy, with state of no bound",
-        Returns::Fixed(Schema::stored(&[ColumnSpec::f64("toy")])),
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "toy",
+            ColumnType::F64,
+            "a toy",
+        )])),
         |_, _| Work {
             holders: vec![Holder::unknown("anything", &["toy"])],
             ..work_of(1)
@@ -1936,7 +1992,11 @@ mod toy {
         "spilling",
         Category::Structure,
         "the toy, with a spillable holder",
-        Returns::Fixed(Schema::stored(&[ColumnSpec::f64("toy")])),
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "toy",
+            ColumnType::F64,
+            "a toy",
+        )])),
         |_, _| Work {
             holders: vec![Holder::spillable(
                 "runs",

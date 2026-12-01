@@ -32,7 +32,7 @@ use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 
 use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix, one_segment, one_segment_mut};
 
-mod entry;
+pub(crate) mod entry;
 pub(crate) use entry::ENTRY;
 
 /// Nodes per task of the passes outside the drivers.
@@ -67,30 +67,6 @@ impl Default for WccOptions {
 #[must_use]
 pub const fn wcc_state_bytes(nodes: u32) -> u64 {
     nodes as u64 * 4
-}
-
-/// Joins the sets of `x` and `y`: Rem's algorithm with splicing, lock-free by CAS
-/// (Patwary, Blair and Manne, SEA 2010; `ConnectIt`'s UF-Rem-CAS). Each parent only goes
-/// down, so a root is the smallest node of its tree.
-#[inline]
-pub(crate) fn unite<'g>(parent: &NodeCells<'g>, mut x: Node<'g>, mut y: Node<'g>) {
-    loop {
-        let (mut px, mut py) = (parent.load(x, Relaxed), parent.load(y, Relaxed));
-        if px == py {
-            return;
-        }
-        if px < py {
-            (x, y, px, py) = (y, x, py, px);
-        }
-        if x == px {
-            if parent.compare_exchange(x, x, py, Relaxed).is_ok() {
-                return;
-            }
-        } else {
-            let _ = parent.compare_exchange(x, px, py, Relaxed);
-            x = px;
-        }
-    }
 }
 
 /// The most frequent label among 1,024 drawn nodes; of equally frequent ones the
@@ -138,7 +114,7 @@ pub fn wcc<S: Source>(
                 if let Some(&first) = list.first() {
                     #[cfg(feature = "frontier-counters")]
                     crate::edge_map::counters::examined(1);
-                    unite(&parent, u, first);
+                    parent.unite(u, first);
                 }
                 if let Some(rest) = list.len().checked_sub(1).filter(|&r| r > 0) {
                     let at = below(
@@ -147,7 +123,7 @@ pub fn wcc<S: Source>(
                     );
                     #[cfg(feature = "frontier-counters")]
                     crate::edge_map::counters::examined(1 + ix(at));
-                    unite(&parent, u, list[1 + ix(at)]);
+                    parent.unite(u, list[1 + ix(at)]);
                 }
                 ControlFlow::Break(())
             },
@@ -166,7 +142,7 @@ pub fn wcc<S: Source>(
             #[cfg(feature = "frontier-counters")]
             crate::edge_map::counters::examined(row.list.len());
             for &v in row.list {
-                unite(&parent, row.node, v);
+                parent.unite(row.node, v);
             }
         },
     )?;
@@ -182,6 +158,10 @@ pub struct Numbered {
     /// The number of each node's component: 0 for the largest; of two of equal size,
     /// the one with the earlier node comes first (`docs/api-sketch.md` § 2.12).
     pub component: NodeArray<u32>,
+    /// The number of components.
+    pub components: u64,
+    /// The nodes of the largest.
+    pub largest: u64,
 }
 
 /// Numbers the components of `labels`, where `labels[v]` is the smallest node of the
@@ -282,5 +262,9 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
     let component = NodeArray::try_from_fn(memory, "component numbers", n, |v| {
         size[label(v)].load(Relaxed)
     })?;
-    Ok(Numbered { component })
+    Ok(Numbered {
+        component,
+        components: count as u64,
+        largest: largest as u64,
+    })
 }

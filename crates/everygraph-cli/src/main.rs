@@ -17,6 +17,7 @@
 mod args;
 mod compact;
 mod export;
+mod facts;
 mod failure;
 mod graph;
 mod info;

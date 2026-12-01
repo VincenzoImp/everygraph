@@ -455,7 +455,14 @@ impl Shared {
             if plan.kept() {
                 events.send(Event::Kept(last));
             }
-            let out = kernels::execute(self, &plan, &parts, &mut session, &memory, events);
+            let out = kernels::execute(
+                self,
+                &plan,
+                &parts,
+                &mut session,
+                (&budget, &memory),
+                events,
+            );
             if out.is_ok() && !plan.kept() {
                 events.send(Event::End(last, 0));
             }
@@ -474,6 +481,7 @@ impl Shared {
         for (key, value) in out.extra {
             match value {
                 Extra::Count(c) => info.set_item(key, c)?,
+                Extra::Real(x) => info.set_item(key, x)?,
                 Extra::Flag(b) => info.set_item(key, b)?,
             }
         }
