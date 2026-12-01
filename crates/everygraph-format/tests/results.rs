@@ -287,7 +287,18 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
         ..about()
     };
     let key = |op: &str| ResultKey::new(id, op, 1, true).unwrap();
-    w.add_result(&key("plain"), &about(), &[1_u32]).unwrap();
+    // An input that is not in the file (the file a build read) is not checked.
+    let read_a_file = Provenance {
+        inputs: vec![Input {
+            name: "edges.csv".into(),
+            bytes: 10,
+            modified: None,
+            algorithm: "blake3".into(),
+            digest: vec![7; 32],
+        }],
+        ..about()
+    };
+    w.add_result(&key("plain"), &read_a_file, &[1_u32]).unwrap();
     w.add_result(&key("by-age"), &reads(&[(AGE, age)]), &[2_u32])
         .unwrap();
     w.add_result(&key("by-name"), &reads(&[(NAME, name)]), &[3_u32])
