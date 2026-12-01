@@ -19,6 +19,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows and `--out` read it, the summary and `meta` are its facts, and `meta.run` its run facts. Today the table prints the domain `nodes` only and `--out` refuses a `bool` column (the table writer has no `bool` type); the derived CLI prints every domain and type, and takes the run facts the planner fills (`f1-07-planner-v2`) after a planned run.
 
 **Acceptance criteria**
+- [ ] `everygraph run` plans every call through the engine's planner, and a plan it admits is never refused during its run: today `run components` on usa-road-d-ny at `--memory 4MB` fails while opening the graph, while the engine's plan names 26,102,501 bytes and runs there (moved from {{#f1-07-planner-v2}}, PR #578); a test runs every registry call through the CLI at the smallest budget its plan names.
 - [ ] `everygraph ingest --threads N` uses at most N threads, as its help says: when the budget cannot hold one block in flight per thread, the plan chooses fewer threads instead of refusing and suggesting `--threads 1` (found in PR #576).
 - [ ] The `degrees` entry declares `weight` (with D-17) and a row selection by nodes, so Python's `degrees` override in `_graph.py` and the `rows=` argument of `Graph.run` go (left by PR #568).
 - [ ] `everygraph run communities GRAPH` runs Leiden from its registry entry ({{#f3-01-leiden-registry}}, PR #562), with the entry's parameters and facts, and no code for it in `crates/everygraph-cli`.

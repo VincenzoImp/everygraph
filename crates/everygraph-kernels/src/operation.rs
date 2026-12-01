@@ -1199,12 +1199,6 @@ pub struct Work {
 }
 
 impl Work {
-    /// The bytes of its holders: the least, for those without a bound.
-    #[must_use]
-    pub fn state(&self, counts: &Counts) -> u64 {
-        self.holders.iter().map(|h| h.bytes(counts)).sum()
-    }
-
     /// The most blocks of `from` bytes or more its holders hold ([`Holder::blocks`]).
     #[must_use]
     pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {

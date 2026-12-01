@@ -93,8 +93,13 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
                 ),
             });
         }
-        if status(r) == "refused" && r["role"] == "chosen" {
-            let smallest = r["cell"]["refusal"]["smallest_budget_bytes"].as_u64();
+        // A smallest budget above the machine's memory names a larger machine (P-15): no
+        // run on this one can show it.
+        let smallest = r["cell"]["refusal"]["smallest_budget_bytes"].as_u64();
+        let beyond = smallest
+            .zip(r["cell"]["machine"]["total_bytes"].as_u64())
+            .is_some_and(|(s, total)| s > total);
+        if status(r) == "refused" && r["role"] == "chosen" && !beyond {
             let ran = smallest.is_some() && {
                 cells.iter().any(|o| {
                     o["machine"]["id"] == r["machine"]["id"]

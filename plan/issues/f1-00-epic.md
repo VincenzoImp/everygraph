@@ -12,7 +12,7 @@ Tracking issue for milestone F1.
 **Order of work.** F1 starts where F0 has reshaped the code it builds on (each issue's Depends line). F0 and F1 overlap where files do not.
 - Engine: {{#f1-01-engine-registry}}, {{#f1-18-registry-shape}}, {{#f1-02-result-model}}, {{#m2-19-allocator-policy}}, {{#f1-19-ingest-untracked-memory}}
 - Scale and sources: {{#f1-03-node-array}}, {{#f1-04-source-seal}}
-- Planner: {{#f1-05-graph-stats}} (ready now), {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}
+- Planner: {{#f1-05-graph-stats}} (ready now), {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f2-29-tight-registry-bounds}} (kernel state of fixed capacity, in parallel)
 - Interfaces from the registry, side by side: {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}
 - Format decisions: {{#f1-15-eg-identity-and-results}}, {{#m1-17-chunked-hub-records}}, {{#m2-33-signed-integer-ids}}
 - Validation: {{#m1-10-graph-families}}, {{#f1-09-validation-matrix}}

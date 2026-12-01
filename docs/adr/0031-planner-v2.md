@@ -3,6 +3,10 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D27 (amends D11 and D13: how the regime and the thread count are chosen), and the wording of promise 2 in DESIGN § 2 (what the memory budget bounds, the default budget, the guarantee per platform)
 - **Date:** 2026-11-30
+- **Amended:** 2026-12-01, by the design review of the planner
+  (`docs/research/planner-review-2026-12/review.md` § 1): admission in three bands with a
+  checkpoint, holders per stage with a range, enforcement at allocation as the guarantee,
+  no memory arbiter, and one formula for M.
 
 ## Context
 
@@ -78,6 +82,39 @@ fit. Out-of-core graph systems read only the lists of active nodes, and choose s
 reads or a dense scan per level by the bytes each reads (FlashGraph, Graphene,
 GridGraph; papers, not production systems).
 
+**What an estimate before the run can promise** (design review of the planner,
+`docs/research/planner-review-2026-12/review.md` § 1.1–1.5, from reading the code and
+documents, nothing run):
+
+- **No OOM comes from enforcement, not from estimates.** DuckDB, Velox, ClickHouse and
+  Spark all enforce memory at allocation and spill; none trusts a figure computed before
+  the run. Neo4j GDS estimates a range and "only blocks executions that are certain to
+  not fit" (its documentation). Here the ledger already refuses a reservation past the
+  budget (`docs/ux-contract.md` P-7), and the graph statistics in `.stats` are not
+  verified (`docs/spec/eg-adjacency.md` § 3.3), so a typed refusal during the run is a
+  path the product must handle in every case, not an exception.
+- **"The smallest budget, named" is exact only when the state is a function of counts in
+  the file.** GDS gets this with arrays of a fixed size per node. Our loose bounds are
+  growable containers: BFS declares 32 bytes a node, 24 of them for the doubling of a
+  `SegVec`; k-core 36 bytes of doubling vectors. The review of pull request 578 measured the named
+  budget at 1.9–2.3× the ledger's peak for BFS (exploratory).
+- **Some sizes are known only after reading:** Leiden's quotient graphs, hub buckets,
+  ingest's distinct identifiers, SCC's pairs. No figure before the run is both safe and
+  tight for them. Refusing on the upper bound refuses runs that fit (Leiden's named
+  budget is up to 3.95× its peak, exploratory); admitting on the lower bound gives up the
+  named budget. The result hints and ingest's cut already compute the same figure again
+  from counts measured so far.
+- **The contract had one refusal point.** `docs/ux-contract.md` § 3.5 said every refusal
+  comes before any work, while this ADR has decisions during the run (the frontier's pass
+  bound, the thrash refusal #296, adaptation) and ingest refuses at its cut.
+- **One ledger is enough for an embedded engine.** An atomic grant at admission and
+  reclaimable holders that are dropped on demand (DuckDB evicts unpinned blocks) serve
+  the calls of one process. Arbitration of memory between running queries (Velox) is for
+  a server with many tenants.
+- **The read mode's M was wrong with the new default budget.** M was "available minus
+  the budget". When the default budget is "available minus the reserve", that M is about
+  the reserve, so every cold graph would plan streamed and direct on a loaded machine.
+
 ## Decision
 
 **Promise 2: the engine's memory stays within the budget.**
@@ -87,6 +124,12 @@ GridGraph; papers, not production systems).
   query of a process. A call plans against what the ledger has left. When that is less
   than the smallest budget at which the call runs, the call is refused before any work,
   and the refusal says how much the other calls hold.
+- **Enforcement at allocation is the guarantee.** The ledger refuses every reservation
+  past the budget, and the refusal is typed. The plan is admission: it decides whether a
+  run starts and with which choices, and names the smallest budget. It is not the only
+  defence against an OOM. A call is admitted by one atomic grant from the ledger; there
+  is no memory arbiter between calls. Reclaimable holders (a resident share, a raw copy)
+  are dropped on demand.
 - **Default budget:** the smaller of a share of the memory the process may use (the
   cgroup or job-object limit if set, else physical memory) and the memory available
   when the run starts, minus a reserve for memory outside the ledger (#167). On Windows
@@ -110,16 +153,34 @@ GridGraph; papers, not production systems).
 
 **The planner has three steps, in this order.**
 
-1. **Feasibility, from declared bounds.** Every holder of a run declares its bytes from
-   the registry's counted work (ADR 0032) and the graph statistics stored in the file, as
-   an exact count, an upper bound, or spillable (a smallest working size, more if the
-   budget allows). If no plan fits the budget, the planner refuses before any work and
-   names the smallest budget that fits.
+1. **Feasibility, from declared holders, with admission in three bands.**
+   - *Holders belong to stages.* A run is a sequence of stages. Each holder belongs to
+     one stage and declares `{least, most, elastic}` from the registry's counted work
+     (ADR 0032) and the graph statistics stored in the file: `least` the bytes it needs
+     at the least, `most` the bytes it can reach (`null` when no bound is known before
+     the run), and `elastic` whether it can work in less than `most` (it spills or
+     shrinks). An exact holder has `least` = `most`. The peak of a plan is the largest
+     sum over its stages; `least` and `high` of the plan are that maximum taken over the
+     holders' `least` and over their `most`.
+   - *Admission.* When the plan's `high` is within the budget, the run starts. When its
+     `least` is above the budget, the call is refused before any work, with the smallest
+     budget that fits. In between, the run goes to its first checkpoint: a counting pass
+     whose own holders are exact. There the planner computes the same holders again from
+     the counts measured so far, and the run continues or is refused with the exact
+     smallest budget.
+   - *A refusal at a checkpoint* is typed, names the exact smallest budget, and leaves
+     the graph file unchanged (`docs/ux-contract.md` § 3.5). The same planning function
+     runs before the run and at every checkpoint; only the counts it reads differ.
 2. **The obvious choice.**
    - *In memory* when every holder fits the budget. The graph's data counts as in memory
      when it is mapped and the page cache can keep it: when its data bytes S are no more
-     than M, the memory the operating system could give the page cache outside the
-     budget, or when the page cache already holds them. Mapped file pages are not
+     than M, the memory the operating system could give the page cache beside this run,
+     or when the page cache already holds them. M = min(machine available, limit
+     available + cached) − the ledger's use − this plan's peak, where "limit available"
+     is what the cgroup or job-object limit leaves, if one is set, and "cached" is the
+     page cache charged to that limit, which the system can reclaim. Under `MemoryMax` equal to the budget
+     this is the old rule "data within the room the budget leaves", so one formula
+     serves both cases. Mapped file pages are not
      holders: the system can drop them, and the thrash refusal (#296) catches a page
      cache that shrinks under the run.
    - *Streamed* otherwise. The read mode: **direct only when M < S and the page cache
@@ -149,7 +210,7 @@ memory the process may use and what is available now, the commit charge, its CPU
 page size, and which pages of a file are cached. Every rate comes from the run that uses
 it.
 
-**Explain** shows the holders, their bytes and the kind of each bound, the regime, the
+**Explain** shows the stages and their holders with `least` and `most`, the regime, the
 read mode and its reason, the resident share, and the counted bytes and passes; after a
 run, the measured rates and any adaptation. It shows no predicted seconds.
 
@@ -192,6 +253,14 @@ removes that loss.
 - r8 E1 (`docs/research/review-2026-12/r8-scale/experiments/e1.md`): with one large
   segment, engine peaks are within 0.3% of the planner's estimate for PageRank at 2^29
   nodes; for WCC the estimate is an upper bound, 12.54 GiB against 8.53 GiB used.
+- The design review of the planner (`docs/research/planner-review-2026-12/review.md`,
+  code and documents read at `main` ad89379f and pull request 578, nothing run): one mechanism per
+  guarantee (§ 1.1), the three bands (§ 1.2), the checkpoint refusal (§ 1.3), no
+  arbiter (§ 1.4), the formula for M (§ 1.5). Production references: DuckDB, Velox,
+  ClickHouse and Spark enforce at allocation and spill; Neo4j GDS estimates a range and
+  blocks only runs certain not to fit; DuckDB evicts unpinned blocks on demand. The
+  bound factors are from the review of pull request 578 (58 Python calls on 11 graphs at their
+  named budgets, under `MemoryMax`; exploratory): BFS 1.9–2.3×, communities up to 3.95×.
 - Code read: one budget per opened graph in the Python module
   (`crates/everygraph-py/src/graph.rs`); allocator retention under glibc of 1.2–2.3× the
   ledger in dictionary builds, removed for large blocks by the page backend (#167's
@@ -202,11 +271,16 @@ macOS and Windows memory limits is from their documentation, not measured here.
 
 ## Consequences
 
-- The planner is rebuilt as `f1-07-planner-v2` (feasibility, the obvious choice, the
-  default budget, `explain`) on the registry (`f1-01-engine-registry`) and the sealed
+- The planner is rebuilt as `f1-07-planner-v2` (stages and holders, admission in three
+  bands, the obvious choice, the default budget, admission in the engine, `explain`,
+  ingest's plan through the same holders) on the registry (`f1-01-engine-registry`) and the sealed
   source (`f1-04-source-seal`). Adaptation at pass boundaries is
   `f2-14-planner-adaptation`; the frontier regime is `f2-15-frontier-out-of-core`. The
   CLI plans through it (`f1-08-cli-planner`; audit D-14, D-16, D-17).
+- Kernel state with a fixed capacity, filled by count-then-fill, makes more holders
+  exact (`f2-29-tight-registry-bounds`).
+- The plan and refusal schemas carry the holder shape `{least, most, elastic}` with no
+  closed list of kinds, and a refusal carries `when` (before the run, or at a checkpoint).
 - The process-wide ledger, the reserve and the allocators are #167; the cgroup monitor
   and the peaks of macOS and Windows as run facts are `f2-21-cgroup-monitor`.
   Python's process-wide budget (`eg.config`) is `f5-01-python-core`.
@@ -224,6 +298,13 @@ macOS and Windows memory limits is from their documentation, not measured here.
   the operating system states, never from a probe of rates.
 
 ## What would change our mind
+
+- A checkpoint costs more than it saves: the matrix shows that runs admitted to a
+  checkpoint are refused there in most cells, or that the counting pass is a large share
+  of the run. Then the band between `least` and `high` is refused before any work, by an
+  amendment.
+- Calls in one process fail during their run because another call took the memory they
+  were granted: an arbiter between calls enters, by an amendment.
 
 - The matrix shows a clear regret of the three steps against the best measured plan on
   some cells, and the regret has one cause that a cost model would remove: that model

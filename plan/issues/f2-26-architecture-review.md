@@ -16,6 +16,7 @@ labels: type:decision, area:foundations, P0, risk:medium, size:L
 - [ ] A decision register (§ 27.4) for each proposal of § 24, with its reason; rejected proposals name the boundary they draw.
 - [ ] An assessment of the decisions in `.eg`, `.egmap`, the registry and the identity contract (§ 27.3): already general, can generalize later without disruption, needs preparation before the freeze, stays specialized.
 - [ ] The changes the register adopts: ADRs, specifications, `docs/DESIGN.md`, new or changed issue files with dependencies, republished; `m2-36` and `f4-01` updated with what must be true before they freeze.
+- [ ] The planner's records are ready to freeze (design review of the planner, `docs/research/planner-review-2026-12/review.md` § 2.8): ingest writes the longest in-list and the in-data bytes into `.stats`; a kept result's record can carry declared and measured bytes per holder and the measured counts (levels, communities, quotient entries per level); the plan and refusal schema has its final holder shape `{least, most, elastic}` with no closed `kind` enum, and a refusal's `when`. Each is checked, or the missing one is an issue that {{#m2-36-format-freeze}} depends on.
 - [ ] A short report for the owner, in Italian, of what changes and what it costs.
 
 **Depends on** {{#f1-12-close}}

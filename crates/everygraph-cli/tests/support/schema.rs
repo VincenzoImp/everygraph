@@ -35,9 +35,9 @@ fn schemas() -> &'static BTreeMap<String, Value> {
 }
 
 /// Checks `doc` against the schema `urn:everygraph:schema:NAME:1`.
-/// Schemas that `docs/ux-contract.md` defines ahead of the code. `f1-07-planner-v2` brings
-/// the code to them and empties this list.
-pub const AHEAD_OF_CODE: &[&str] = &["plan", "event"];
+/// Schemas that `docs/ux-contract.md` defines ahead of the code: the plan of an ingest
+/// has no holders yet. `f1-07-planner-v2` brings the code to them and empties this list.
+pub const AHEAD_OF_CODE: &[&str] = &["plan"];
 
 pub fn check(name: &str, doc: &Value) -> Result<(), String> {
     if AHEAD_OF_CODE.contains(&name) {

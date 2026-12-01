@@ -10,7 +10,7 @@ the plan holds exact memory, counted work and the choice made, never predicted t
 no machine probe, no time model, no seconds before the work starts. Time appears only
 as measured: elapsed time, rates and the time left within a phase, from what this run
 has done (§ 4.4), and the measured rates that `explain` shows after a run. The plan
-also names its memory holders, its read mode and its resident share. § 9 items 29–32
+also names its memory holders, its read mode and its resident share. § 9 items 29–33
 record the departures from the approved previews.
 
 This is the contract behind two of the product promises in `docs/DESIGN.md` § 2: the tool
@@ -237,9 +237,9 @@ In a terminal the space between a number and its unit is an ordinary space.
 - **P-4** After the plan is printed the work starts at once (S-4).
 - **P-5** Before starting, the engine checks, in this order, and refuses on the first
   failure (§ 3.5):
-  1. the per-node state of every phase fits the memory budget — and, when the scratch
-     root is on a memory-backed file system, the per-node state plus the upper bound
-     of the scratch estimate fits it (P-18);
+  1. the least memory of the plan fits the memory budget (P-22) — and, when the scratch
+     root is on a memory-backed file system, that memory plus the upper bound of the
+     scratch estimate fits it (P-18);
   2. the scratch directory has room for the upper bound of the scratch estimate;
   3. the output directory has room for the upper bound of the output estimate, and the
      output can be created there.
@@ -319,8 +319,9 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 The facts of the run (`meta.run.read_mode`, `docs/api-sketch.md` § 5.3) say how it
 read, and `meta.run.bytes_read` the bytes a stream read, counted in its own read path.
 
-`regime.resident_share` is the share of the edge bytes held in memory across passes,
-from 0 to 1. It starts at 0 for a streamed
+`regime.resident_share` is the share of the edge bytes that a streamed operation holds
+in memory across passes, from 0 to 1. It is 0 in the other regimes, whose `name` and
+`read_mode` say where the edges are. It starts at 0 for a streamed
 operation; after the first pass the executor may raise it, from the rates it measured,
 when budget is left and the operation re-reads its data (REPORT § 6.8, step 3). Every
 such change happens at a pass boundary, never changes a result (DESIGN D14), and is
@@ -544,8 +545,31 @@ of the same page). Text and card must agree fact for fact.
 
 ### 3.5 Refusal
 
-A refusal is a plan with `fits = false`. It is decided before any work (P-5), so its
-last line can always say that nothing happened.
+A refusal is a plan with `fits = false`. It is decided at one of two points, and at both
+its last line says that nothing happened to the user's files.
+
+- **P-22** A refusal for memory comes **before any work** when the plan's least memory
+  does not fit the budget (P-5), or **at a checkpoint** when it does but the plan's
+  upper bound does not (ADR 0031, step 1). A checkpoint is a point of the run where the
+  planner computes the plan again from counts measured so far: the end of a counting
+  pass, ingest's cut (where it has counted the input's distinct identifiers), a
+  boundary between passes. It is not a point of resumption (§ 5.1). A refusal at a
+  checkpoint:
+  - is the same error document as a refusal before any work (`InsufficientBudget`,
+    § 6.1), with `when` set to `checkpoint` and `step` naming the step that would have
+    gone past the budget;
+  - names the **exact** smallest budget, computed from the measured counts, never
+    `null` for a plan that has a bound;
+  - leaves the graph file unchanged and writes no output file (`changed` is `false`),
+    and gives back every reservation it made;
+  - has the text form of the refusals below, after the progress lines already printed
+    for the counting pass: the same headline, the same `Ways forward:`, and the last
+    line `Nothing was changed.` (`Nothing was written.` for an ingest). It adds nothing
+    to the look of a refusal.
+
+  When a reservation past the budget happens anyway (statistics in the file that do
+  not match the data, an operation with no bound), the ledger refuses it (P-7), and the
+  run ends with the same document, `when` set to `checkpoint`, at that point.
 
 - **P-13** A refusal for memory states: the step; what it needs in all, and of that
   its state and what the state is; the arithmetic (count × bytes each); the budget; what stays on disk regardless; the
@@ -920,10 +944,11 @@ result document of `docs/api-sketch.md` § 5.3:
     "holder": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "bytes", "reclaimable"],
+      "required": ["name", "bytes", "kind", "reclaimable"],
       "properties": {
         "name": {"type": "string"},
         "bytes": {"$ref": "#/$defs/count"},
+        "kind": {"enum": ["exact", "upper", "spillable", "unbounded"]},
         "reclaimable": {"type": "boolean"}
       }
     },
@@ -985,8 +1010,14 @@ result document of `docs/api-sketch.md` § 5.3:
 
 `regime.ratio` is `working_bytes / budget.memory_bytes` (P-6), unrounded; the text
 rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the scratch
-root; the job's own directory inside it is named in § 5.3. `holders` add up to
-`estimate.peak_memory_bytes.high`. `regime.read_mode` is null for a build that writes only, and
+root; the job's own directory inside it is named in § 5.3. `holders` are what the
+operation holds at its peak, the memory outside the ledger (P-21) among them, and add up
+to `estimate.peak_memory_bytes.high`: a spillable holder counts what it may take beyond
+its least, and a holder without a bound the rest of the budget. A holder's `kind` is the
+kind of its bound: `exact`, `upper`, `spillable` (it needs its least and takes more when
+the budget has room) or `unbounded` (no bound; only an experimental operation has one).
+`reclaimable` is true for a spillable holder and for a representation the session keeps
+beside the call, which a later call that needs the room drops. `regime.read_mode` is null for a build that writes only, and
 `regime.read_mode_reason` for every build: it says why an operation on a graph reads
 its edges as it does (§ 3.2). `measured` is null before a run (P-20). A key whose value the platform does not
 report (`memory_bytes`, `memory_free_bytes`, `free_bytes`) is absent, never 0.
@@ -1046,8 +1077,10 @@ and three of the four phases are left out here, not in the real output):
     "resident_share": 0
   },
   "holders": [
-    {"name": "sort buffers", "bytes": 5100000000, "reclaimable": false},
-    {"name": "identifier table", "bytes": 800000000, "reclaimable": false}
+    {"name": "sort buffers", "bytes": 5100000000, "kind": "upper",
+     "reclaimable": false},
+    {"name": "identifier table", "bytes": 800000000, "kind": "upper",
+     "reclaimable": false}
   ],
   "measured": null,
   "phases": [
@@ -2078,9 +2111,13 @@ Nothing was changed.
   definition of an error or a refusal: the plan's `refusal` (§ 3.6), the `error` event
   (§ 4.6) and `to_dict()` of every Python exception are this document. Its key names
   are fixed: `budget_bytes` is the memory budget; `needs_bytes` all the step needs (its state, its buffers and what the open graph holds), so never less than the budget it was refused;
-  `smallest_budget_bytes` the exact smallest budget that would work (P-14), or null when
-  it is not known: either no budget on this machine would work, or the step does not go
-  through the planner (#45) yet, which gives the exact value for the operations it plans; `available_bytes` only ever free disk (for
+  `when`, for `InsufficientBudget`, whether the refusal came before any work
+  (`before`) or at a checkpoint of the run (`checkpoint`, P-22), and `before` when the
+  key is absent;
+  `smallest_budget_bytes` the exact smallest budget that would work (P-14), also when
+  it is more than this machine has (`machine_memory_bytes` says how much it has), or
+  null when it is not known: the step has no bound, or it does not go through the
+  planner (#45) yet, which gives the exact value for the operations it plans; `available_bytes` only ever free disk (for
   `InsufficientDisk`) or free machine memory; `machine_memory_bytes` the machine's
   memory in all; `holds`, for `OutputExists`, what the file in the way holds (`other
   graph` or `not ours`); `column`, for an `InvalidInput` about a column rather than
@@ -2115,6 +2152,7 @@ Nothing was changed.
     "needs_bytes": {"$ref": "#/$defs/count"},
     "budget_bytes": {"$ref": "#/$defs/count"},
     "smallest_budget_bytes": {"type": ["integer", "null"], "minimum": 0},
+    "when": {"enum": ["before", "checkpoint"]},
     "available_bytes": {"$ref": "#/$defs/count"},
     "machine_memory_bytes": {"$ref": "#/$defs/count"},
     "arithmetic": {
@@ -2530,12 +2568,13 @@ on an idle machine (`CLAUDE.md` § 3).
 | S-4, P-4 | Every command runs to completion with standard input closed. The message catalogue contains no question mark at the end of a line. | #98 |
 | S-6 – S-9, W-1 – W-6, G-14 | **Golden transcripts.** Recorded event streams (one JSON object per line) are rendered for each surface in four renderings (`colour`, `plain`, `ascii`, `piped`) at widths 80 and 60 and compared with stored files, colour instructions included. A checker asserts for every golden file: no line over 80 columns; no redrawn line over 78; the `ascii` and `piped` files are pure ASCII; the `plain` file has no escape sequence; the `colour` file uses only the six instructions of S-7. | #98, #81 |
 | §§ 2.5, 2.6, N-1, N-2 | Unit tests of the formatters on a table of inputs and expected strings (every example in § 2.6 is a row). A property test: a value with basis `sampled` or `model` never renders without `~` or "about". | #98 |
-| P-1, P-5, P-16 – P-18 | With the scratch and output directories on a file system that records writes, a refused operation performs none. Fault injection: each of the three checks of P-5 fails in turn and the matching refusal is produced. With a fake probe: a budget above the machine's memory is a usage error with exit status 2 before any plan; a budget above the free memory runs and its plan has the second `budget` line; a scratch root reported as `tmpfs` adds the scratch's upper bound to the memory check and, when that fails, the refusal's ways forward start with `--temp-dir`; a smallest budget above the machine's memory gives a refusal with no `--memory` way and `smallest_budget_bytes` null. | #40, #45 |
+| P-1, P-5, P-16 – P-18 | With the scratch and output directories on a file system that records writes, a refused operation performs none. Fault injection: each of the three checks of P-5 fails in turn and the matching refusal is produced. With a fake probe: a budget above the machine's memory is a usage error with exit status 2 before any plan; a budget above the free memory runs and its plan has the second `budget` line; a scratch root reported as `tmpfs` adds the scratch's upper bound to the memory check and, when that fails, the refusal's ways forward start with `--temp-dir`; a smallest budget above the machine's memory gives a refusal with no `--memory` way, and `smallest_budget_bytes` still names it. | #40, #45 |
 | P-2 | Planning an ingest reads no more than the sample: counted through the I/O layer's read counters (#29). | #40 |
 | P-3 | With a fake registry entry, an operation whose counted work is just under and just over `B_PLAN` prints no plan block and no progress, respectively both. An ingest of a ten-line file prints its headline and summary. | `f1-07-planner-v2`, #40 |
 | P-6 – P-8, P-10 – P-12 | Golden transcripts of the plan for: ingest of a Parquet file, of a text file (sampled row count), an operation on a graph, an `explain`, a plan with a kept phase. A unit test: the printed ratio is `working_bytes / budget.memory_bytes` rounded to one decimal. | #40, #45 |
 | § 3.6, P-13 – P-15, M-5, G-15 – G-17 | **Schemas.** The plan, error, event, stop and file schemas, and the result schema of `docs/api-sketch.md` § 5.3, are kept as files beside the tests, identical to the ones in the two documents. Every plan, error, event, stop, file and result document produced in the test suite is validated against them, closed as they are; the examples in the two documents are validated by `docs/tools/check_schemas.py`. Every error class the code can raise or the command can report is in the enumeration of the error schema. A sequence check on recorded streams: `plan` first, exactly one final event, one final `phase` event per phase. A test that no refusal for `communities` offers anything but `--memory` or a phrase. | #45, #81, #98 |
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
+| P-22 | With a fake registry entry whose upper bound is far above its least memory, and a budget between the two: the run goes to its checkpoint and continues when the measured counts fit, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline and the graph file byte-identical (`verify --deep` passes). The same with each reservation of the run failed in turn, and with `.stats` that lie. A run at the budget the refusal names succeeds. | `f1-07-planner-v2` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
 | P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
@@ -2736,6 +2775,11 @@ records that change in its row of 2026-11-30.
     them. *`explain` must say why, and these are the choices the planner now makes.*
 32. **Every phase reports progress to its end** (G-21). The previews were silent. *A
     bar that sits full while the file is written reads as a hang (r12 T20).*
+33. **A memory refusal can come at a checkpoint of the run** (P-22), with `when` in its
+    document. The previews show only refusals before any work. *A bound computed before
+    the run is either safe or tight, not both, for sizes known only after reading
+    (Leiden's quotients, ingest's distinct identifiers); refusing on the upper bound
+    refuses runs that fit (ADR 0031, Context).*
 
 ## 10. Open points and obligations for other issues
 
