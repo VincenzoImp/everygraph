@@ -42,6 +42,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § Review 2026-12 | Which numbers above the review refuted, corrected or narrowed, and its own experiments | exploratory; one official file cited |
 | § F3-02 | The schedule of deterministic Leiden (#454) | shared; exploratory |
 | § F3-05 | Refinement out of core: options B and D (#532) | shared; exploratory |
+| § F2-22 | SSSP's relaxation waited on a row copy (#553) | shared; counts and interleaved A/B |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
 section are reported in their own README (`lab/README.md` lists them).
@@ -2081,3 +2082,60 @@ stores read by refinement in its pass, and in total:
   Not done: greedy refinement only (randomized and directed refinement go to
   `m4-04-ooc-leiden`), option E built, twitter-sym at three iterations, sk-2005, budgets below a
   quarter of the store.
+
+## F2-22 — SSSP's relaxation waited on a row copy (#553; 2026-12-01, shared machine)
+
+**Every time ratio here is exploratory** (load 2–40; other agents ran builds and
+benchmarks). Instruction and store-to-load conflict counts do not depend on load; cache
+fill counts do. `edge_map_bench run --source raw --kernel sssp` (uniform costs, f64,
+in-process kernel time), 8 GiB scope. "Base" is `main` before #548 (aa77f5db), "main" is
+#548 (Buckets), "head" adds `#[inline(always)]` to `Step::relax`.
+
+- **The cause is not the order of the relaxations.** At one thread, the rounds hold the
+  same nodes in both builds (the same counts and entries per round, in increasing order),
+  yet the same rounds take about 1.35× as long. The old near/far SSSP built on #548's
+  framework (`list_into` restored) is as slow as main (1.30× base), so the slowdown is
+  not in `Buckets`.
+- **The cause is a failed store-to-load forward per row.** The driver writes each `Row`
+  with 8-byte stores and hands the body a pointer; after #548 the body (with `relax` a
+  separate call) copies it with 16-byte loads first. Zen 4 cannot forward such a load:
+  it waits until the stores retire, so each row waits for every older miss, and the misses
+  of consecutive rows no longer overlap. `ls_bad_status2.stli_other` per run on
+  web-google at one thread: base 3.7 M, main 9.0 M, head 5.0 M. An old-style driver
+  call (no `Stop` check, so the body is inlined into the run loop) also gives 4.0 M.
+  Other frontier kernels do not show it (k-core, BFS, components: equal or fewer
+  conflicts than base).
+- **Counters per run** (`perf stat`, difference of 6 and 2 iterations, over 4):
+
+  | graph, threads | build | cycles | instructions | DRAM demand fills | L3 fills | store-to-load conflicts |
+  |---|---|---|---|---|---|---|
+  | web-google, 1 | base / main / head | 910 / 1312 / 869 M | 1074 / 1038 / 1008 M | 3.8 / 5.0 / 3.7 M | 14.0 / 10.6 / 11.6 M | 3.7 / 9.0 / 5.0 M |
+  | web-google, 16 | base / main / head | 2586 / 2345 / 1888 M | 1460 / 1244 / 1206 M | 2.9 / 3.3 / 2.6 M | 14.7 / 12.1 / 12.8 M | 6.3 / 9.6 / 5.8 M |
+  | orkut, 1 | base / main / head | 10877 / 13946 / 11059 M | 13512 / 13959 / 13861 M | 68.5 / 79.7 / 65.7 M | 128 / 122 / 135 M | 11.9 / 26.2 / 13.6 M |
+  | orkut, 16 | base / main / head | 19611 / 21034 / 17447 M | 14344 / 14520 / 14417 M | 25.9 / 34.3 / 25.6 M | 168 / 164 / 172 M | 19.7 / 29.9 / 17.6 M |
+
+- **What is left at 16 threads is `Buckets`' own work.** On web-google at 16 threads the
+  rounds take the same time in base and head (about 20 ms per run each); head's pops take
+  22–29 ms, and base spends about 25 ms outside its rounds (setup included). Per run on
+  orkut at 16 threads: 64 ms of pops (the moved nodes' distribution 13 ms, bucket 0's
+  filter 9 ms, the redistribution of higher buckets 22 ms, the pop's dedup into a set
+  16 ms), against about 37 ms of near/far work in base (an estimate: base's 87 ms
+  outside the rounds less head's 48 ms of setup, which both builds share). A distribution that reads each key once cuts
+  web-google at 16 threads to 0.98× base, but its scratch is 24 bytes per moved node
+  against the 8 that k-core declares: not merged.
+- **Interleaved A/B** (`everygraph-bench run --interleave --compare-by build=base`, 10
+  rounds, median of 3 iterations per process; ratio with its 99.58% sign-test interval,
+  95% over the 12 pairs together; one hash per graph across the three builds):
+
+  | graph | threads | main ÷ base | head ÷ base | head ÷ main |
+  |---|---|---|---|---|
+  | web-google | 1 | 1.307 [0.719, 1.388] | 0.958 [0.534, 0.984] faster | 0.735 [0.695, 0.754] faster |
+  | web-google | 16 | 1.244 [1.124, 3.963] slower | 1.146 [1.029, 1.416] slower | 0.921 [0.316, 1.259] |
+  | orkut | 1 | 1.216 [0.949, 1.328] | 1.109 [0.906, 1.666] | 0.898 [0.874, 1.255] |
+  | orkut | 16 | 1.165 [0.864, 1.292] | 1.141 [0.821, 1.263] | 0.972 [0.870, 1.058] |
+  | roadnet-ca | 16 | 0.683 [0.584, 1.109] | 0.590 [0.490, 0.673] faster | 0.848 [0.570, 0.980] faster |
+  | europe-osm | 16 | 0.432 [0.413, 0.511] faster | 0.373 [0.352, 0.442] faster | 0.860 [0.762, 1.033] |
+
+  twitter-sym (compressed store, memory-mapped, 16 threads, 24 GiB scope, 10 rounds,
+  head ÷ base): SSSP 0.958 [0.873, 0.991], strong components 0.997 [0.970, 1.019]; one
+  hash per kernel.
