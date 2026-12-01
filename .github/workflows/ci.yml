@@ -115,12 +115,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.22.2
       - name: cargo fmt
         run: |
           cargo fmt --all --check
           cargo fmt --manifest-path tools/wasm-toy/Cargo.toml --check
           cargo fmt --manifest-path tools/wasm-codec/Cargo.toml --check
+          cargo fmt --manifest-path bench/references/eg-driver/Cargo.toml --check
+          cargo fmt --manifest-path bench/references/cost-line/Cargo.toml --check
           cargo fmt --manifest-path tools/canary/tsan/Cargo.toml --check
           cargo fmt --manifest-path tools/fuzz-harness/Cargo.toml --check
           cargo fmt --manifest-path crates/everygraph-format/fuzz/Cargo.toml --check
@@ -194,7 +196,7 @@ jobs:
         env:
           EXCLUDE: ${{ needs.lint.outputs.oracle != 'true' && needs.lint.outputs.msrv != 'true' && '--exclude everygraph-oracle' || '' }}
         run: cargo nextest archive --workspace $EXCLUDE --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tests
           path: ${{ runner.temp }}/tests.tar.zst
@@ -223,7 +225,20 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # A download hung once until the job's limit (push run 46641201069); its slowest
+      # took 3 minutes in 195 runs.
+      - name: Download the test archive
+        id: archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          name: tests
+          path: ${{ runner.temp }}
+      - name: Download the test archive (retried once)
+        if: steps.archive.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 4
         with:
           name: tests
           path: ${{ runner.temp }}
@@ -362,6 +377,34 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Portability canary
         run: python3 tools/check_portability_canary.py
+
+  # The crates outside the workspace with a lock of their own (reference drivers, the
+  # wasm32 checks' programs, the TSan canary, the fuzz packages), linted against the
+  # product crates of this commit.
+  nested:
+    name: nested crates
+    needs: lint
+    if: needs.lint.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: nested
+          workspaces: |
+            . -> target/nested
+            . -> target/nested-fuzzing
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: tools/check_nested_crates.sh
+        run: tools/check_nested_crates.sh
 
   # Native tests with a 32-bit usize, with and without rayon. Linking for i686 needs the
   # 32-bit C runtime.
@@ -686,7 +729,7 @@ jobs:
         run: cargo test --release -p everygraph-memtest --locked -- --ignored --test-threads 1 --nocapture
       - name: Upload the records
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: no-oom-records
           path: ${{ runner.temp }}/no-oom-records.txt
@@ -849,7 +892,7 @@ jobs:
         run: tools/fuzz.sh run "${{ matrix.target }}" 300
       - name: Upload what crashed
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: crates/*/fuzz/artifacts/
@@ -858,7 +901,7 @@ jobs:
   # The one check a merge waits for: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
-    needs: [lint, build, test, wasm, readers, canary, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, fuzz-replay, fuzz-release]
+    needs: [lint, build, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, fuzz-replay, fuzz-release]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

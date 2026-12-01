@@ -256,8 +256,13 @@ scripts, the oracle's plumbing) may be rough; they are tidied when they get in t
   repository and the GitHub project: drift, contradictions, old material, dead files and
   code, stale issues, narrating comments in product code; and what is behind: CI
   workflows, tools and checks that are outdated, slow, flaky or no longer cover the code
-  (a crate or tool that CI does not build). It deletes what has no reader, fixes or files
-  what is behind, opens one pull request, and says what kind of drift recurs and why.
+  (a crate or tool that CI does not build). It also reviews CI health over the recent
+  runs (each job's duration, failures and flaky reruns, cache hits, the pull-request CI
+  against 15 minutes) and the development history since the last sweep (review rounds,
+  merges that broke `main`, conflicts and reruns between parallel pull requests, waits).
+  It deletes what has no reader, fixes or files what is behind, and opens one pull
+  request. Its report to the coordinator says what kind of drift recurs and why, and each
+  inefficiency it measured with the process change that would remove it.
 - **Every milestone ends with** its close issue: a **dogfood pass** (an agent uses the
   product as a user would, through the command line and Python, on real datasets and the
   user stories of `docs/api-sketch.md`, and files what is wrong or awkward as issues), a
