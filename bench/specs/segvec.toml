@@ -26,7 +26,7 @@
 
 schema = 1
 name = "segvec"
-description = "Issue #31: SegVec vs Vec in the PageRank inner loop (interleaved A/B), and the accountant under a hard memory limit"
+description = "SegVec vs Vec in the PageRank inner loop (interleaved A/B), and the accountant under a hard memory limit"
 reference = "plan/issues/m2-04-arrays-accountant.md"
 binaries = ["{segbench}"]
 
@@ -64,8 +64,8 @@ metric = [
 ]
 primary = "seg_over_vec"
 reference = [
-  { match = { graph = "lj" }, metric = "seg_over_vec", max = 1.03, source = "issue #31 scope: SegVec within 3% of Vec in the PageRank inner loop" },
-  { match = { graph = "orkut" }, metric = "seg_over_vec", max = 1.03, source = "issue #31 scope: SegVec within 3% of Vec in the PageRank inner loop" },
+  { match = { graph = "lj" }, metric = "seg_over_vec", max = 1.03, source = "plan/issues/m2-04-arrays-accountant.md: SegVec within 3% of Vec in the PageRank inner loop" },
+  { match = { graph = "orkut" }, metric = "seg_over_vec", max = 1.03, source = "plan/issues/m2-04-arrays-accountant.md: SegVec within 3% of Vec in the PageRank inner loop" },
 ]
 
 [[benchmark]]
@@ -84,7 +84,7 @@ metric = [
 ]
 primary = "seg_over_vec"
 reference = [
-  { metric = "seg_over_vec", max = 1.03, source = "issue #31 scope: SegVec within 3% of Vec in the PageRank inner loop" },
+  { metric = "seg_over_vec", max = 1.03, source = "plan/issues/m2-04-arrays-accountant.md: SegVec within 3% of Vec in the PageRank inner loop" },
 ]
 
 [[benchmark]]

@@ -8,7 +8,7 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError};
+use everygraph_core::{ByteSource, Memory, MemoryError};
 use everygraph_engine::planner;
 use everygraph_engine::run::Call;
 use everygraph_format::container::{Container, Provenance, compact};
@@ -20,7 +20,7 @@ use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
 use everygraph_ingest::native::{Job, JobScratch, Output, Spec, WriteError, write};
 use everygraph_ingest::text::{Delimiter, Header, TextOptions, TextReader};
-use everygraph_io::{FileSink, FileSource, MmapSource, PoolSettings, ReadPool};
+use everygraph_io::{FileSink, FileSource, MmapSource};
 use everygraph_kernels::components::{self, WccOptions};
 use everygraph_kernels::degrees::{self, Loop};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source};
@@ -249,10 +249,6 @@ pub enum Regime {
     /// The compressed lists of the graph file, read by positional reads in windows of
     /// the smallest size (the semi-external mode).
     Streamed,
-    /// The compressed lists of the graph file, read through a block cache of a quarter
-    /// of them, read ahead by a pool of threads (random access out of core, ADR 0029).
-    /// The cache reads the mapped file.
-    Cached,
 }
 
 /// A kernel of `everygraph-kernels`.
@@ -342,9 +338,9 @@ pub fn known(op: Op) -> Option<&'static Known> {
 }
 
 /// Every operation, each kernel in both regimes.
-pub const OPS: [Op; 22] = {
+pub const OPS: [Op; 20] = {
     use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, PageRank, Sssp, Wcc};
-    use Regime::{Cached, Mapped, Streamed};
+    use Regime::{Mapped, Streamed};
     [
         Op::Ingest,
         Op::Dictionary,
@@ -364,8 +360,6 @@ pub const OPS: [Op; 22] = {
         Op::Kernel(KCore, Streamed),
         Op::Kernel(Degrees, Streamed),
         Op::Kernel(Leiden, Streamed),
-        Op::Kernel(PageRank, Cached),
-        Op::Kernel(Leiden, Cached),
         Op::Verify,
         Op::Compact,
     ]
@@ -458,7 +452,7 @@ impl Op {
                 }
                 let data = g.data().map_err(other)?;
                 let lists = Compressed::mapped(g.index(), &data).map_err(other)?;
-                kernel.run(&lists, input, memory, false)
+                kernel.run(&lists, input, memory)
             }
             Self::Kernel(kernel, Regime::Streamed) => {
                 // As `run::execute` streams: the index of the mapped file, the data part
@@ -467,27 +461,7 @@ impl Op {
                     .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
                 let data = input.file.section(OUT_DATA).map_err(other)?;
                 let lists = Compressed::streamed(g.index(), &data, 0).map_err(other)?;
-                kernel.run(&lists, input, memory, false)
-            }
-            Self::Kernel(kernel, Regime::Cached) => {
-                // The data part of the mapped file: the cache copies from it as it would
-                // read a file, and the index is read as by the other regimes.
-                let g = Graph::open(&input.graph, memory)
-                    .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
-                let data = g.data().map_err(other)?;
-                let refused = |e: MemoryError| Failure::of(memory_refused(&e), e);
-                let pool = PoolSettings {
-                    threads: THREADS.get(),
-                    ..PoolSettings::default()
-                };
-                ReadPool::run(&data, memory, pool, |ahead| {
-                    let quarter = CacheSettings::new(data.len() / 4, THREADS.get());
-                    let cache =
-                        BlockCache::with_read_ahead(ahead, memory, quarter).map_err(refused)?;
-                    let lists = Compressed::streamed(g.index(), &cache, 0).map_err(other)?;
-                    kernel.run(&lists, input, memory, true)
-                })
-                .map_err(refused)?
+                kernel.run(&lists, input, memory)
             }
             Self::Verify => {
                 let report = verify(&input.graph, Depth::Deep, memory).map_err(other)?;
@@ -572,24 +546,11 @@ impl Kernel {
         planner::plan(&op, &facts, &machine, &request).ok()
     }
 
-    /// Runs the kernel on `lists`; with `ahead`, it tells the source what it will read
-    /// (frontier prefetch, and Leiden's read-ahead).
-    fn run<S: Source>(
-        self,
-        lists: &S,
-        input: &Input,
-        memory: &Memory,
-        ahead: bool,
-    ) -> Result<(), Failure> {
-        let settings = Settings {
-            prefetch: ahead,
-            ..Settings::default()
-        };
+    /// Runs the kernel on `lists`.
+    fn run<S: Source>(self, lists: &S, input: &Input, memory: &Memory) -> Result<(), Failure> {
+        let settings = Settings::default();
         if self == Self::Leiden {
-            let options = everygraph_community::Options {
-                read_ahead: if ahead { 8 } else { 0 },
-                ..everygraph_community::Options::default()
-            };
+            let options = everygraph_community::Options::default();
             return everygraph_community::leiden(lists, memory, settings, &options)
                 .map(drop)
                 .map_err(kernel);

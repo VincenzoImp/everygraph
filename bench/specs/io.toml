@@ -37,7 +37,7 @@
 
 schema = 1
 name = "io"
-description = "Sequential O_DIRECT scan through everygraph-io against raw O_DIRECT and dd (#29)"
+description = "Sequential O_DIRECT scan through everygraph-io against raw O_DIRECT and dd"
 reference = "plan/issues/m2-02-io-layer.md, acceptance"
 binaries = ["{scan}"]
 

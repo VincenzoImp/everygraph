@@ -94,5 +94,17 @@ tasks by entries (`f2-20`) after `f1-03`.
 - Measure the configuration that ships.
 - The OpenAlex budget without a key is shared by IP; use the owner's key in
   `~/.config/openalex/key`, never printed.
+- Speed is lost in correction rounds, not in writing code: most memory and format pull
+  requests needed a second round for a must-fix on correctness (out-of-range reads,
+  reservations not given back). Slice `risk:high` memory and format work into one
+  mechanism per pull request, and ask authors for property tests over every offset and
+  every release path before review (the common brief says so).
+- Agents edit only their own issue file; changes to other plan files come back in the
+  report and the coordinator commits them to `main` (shared plan files caused conflicts).
+- Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
+  of the open pull requests.
+- Trial from 2026-12-01: `risk:medium` features of size S or M run at Opus medium instead
+  of high. Record per pull request the effort and the review rounds it needed; after
+  about six pull requests, keep medium or go back to high in CLAUDE.md § 6.
 
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

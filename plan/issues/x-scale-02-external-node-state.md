@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P1, risk:high, size:L
 **Goal.** PageRank and WCC run when the per-node state itself exceeds the budget (for example Software Heritage, about 39 G nodes), with the same bits as in memory, instead of a refusal.
 
 **Context**
-- Today the planner refuses when per-node state exceeds the budget (`planner/mod.rs:447-448`, audit C15, r8 L14). Semi-external PageRank keeps about 12–16 B per node: in 128 GB that is about 8 G nodes (arithmetic, REPORT § 6.12).
+- Today the planner refuses when per-node state exceeds the budget (`planner/mod.rs`, audit C15, r8 L14). Semi-external PageRank keeps about 12–16 B per node: in 128 GB that is about 8 G nodes (arithmetic, REPORT § 6.12).
 - The form is decided by {{#rs-04-fully-external-form}} (2-D streaming over a grid artifact, or vertex passing through spill buckets), from r8 E3's pair counts. This issue builds the chosen form.
 - State is read in explicit batches, never through mmap (r8 § 2). The same grid artifact serves ids beyond 2^32 ({{#m9-07-u64-ids-server-scale}}).
 - D14 requires the in-memory bits: each destination adds its in-neighbours in ascending source order, each term's lane fixed by its position in the list (r8 § 2). The lane rule may change once ({{#m1-08-memory-bandwidth}}, r8 E2); freeze neither layout before it (REPORT § 6.11).

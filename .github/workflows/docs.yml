@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The document checks: ADR headers and index, the API sketch, graph semantics, the
-# transcripts of the UX contract, the JSON Schemas of the UX contract and the API sketch,
-# the plan (`publish.py --dry-run`, offline), and the design system (generated files match
-# `tokens.css`, contrast and palette measured, no literal colours in product stylesheets).
+# The document checks: ADR headers and index, the drift checks (closed issues named in
+# code, line numbers in open issues, the CI table of CONTRIBUTING.md), the API sketch,
+# graph semantics, the transcripts of the UX contract, the JSON Schemas of the UX contract
+# and the API sketch, the plan (`publish.py --dry-run`, offline), and the design system
+# (generated files match `tokens.css`, contrast and palette measured, no literal colours
+# in product stylesheets).
 # Python standard library and the runner's Node only, except the schema check, which needs
 # `jsonschema`; about a minute. They run on every pull request and push, including
 # documentation-only ones, which ci.yml skips.
@@ -30,6 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 docs/tools/check_adrs.py
+      # A pull request's "Closes #N" issues count as closed, so it removes their mentions.
+      - run: python3 docs/tools/check_drift.py --closes "$PR_BODY"
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+      - run: python3 docs/tools/test_check_drift.py
       - run: python3 docs/tools/check_api_sketch.py
       - run: python3 docs/tools/check_graph_semantics.py
       - run: python3 docs/tools/check_transcripts.py docs/ux-contract.md

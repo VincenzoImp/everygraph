@@ -21,7 +21,7 @@
 
 schema = 1
 name = "scc"
-description = "Issue #223: strong components by BGSS against a sequential Tarjan"
+description = "Strong components by BGSS against a sequential Tarjan"
 reference = "plan/issues/m3-20-scc.md; docs/research/sota-kernels.md § 3"
 binaries = ["{bench}"]
 
