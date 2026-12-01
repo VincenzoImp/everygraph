@@ -22,7 +22,7 @@ labels: type:feature, area:query, P0, risk:medium, size:M, lab-evidence
 - [ ] A parent column for single-source SSSP, and its tie rule in `docs/api-sketch.md` § 2.12.
 
 **Acceptance criteria**
-- [ ] Verified against plain BFS and Dijkstra on 1,000 random pairs per tier-2 graph, and by the path certificate of {{#m3-16-metamorphic-oracle}} (d(a,c) + d(c,b) = d(a,b) on a returned path).
+- [ ] Verified against plain BFS and Dijkstra on 1,000 random pairs per tier-2 graph, and by a path certificate built here in the oracle (d(a,c) + d(c,b) = d(a,b) on a returned path; kernels return no paths before this issue).
 - [ ] Among equal paths, the one returned and the order of alternatives follow the documented rule and are the same at any thread count, regime and budget (tested). A step reports the earliest edge of its pair inside the view (for a weighted path the cheapest, earliest among equal costs) and the pair's number of edges (`docs/api-sketch.md` § 2.12).
 - [ ] A constrained query (at most 4 hops, avoid the top-100 hubs) runs on Friendster.
 - [ ] A like-for-like comparison of p50 and p99, at the kernel level and through the Python call, with the best known in-process implementation on twitter-2010, recorded.
