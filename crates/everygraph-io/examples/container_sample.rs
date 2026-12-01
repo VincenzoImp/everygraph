@@ -10,13 +10,16 @@
 //!
 //! The listing is JSON on standard output: generation, version, whether the reader
 //! fell back to an older commit, the graph identity and the column digests the graph's
-//! record gives, the counts of each adjacency's `.stats` section, and every section.
+//! record gives, the counts of each adjacency's `.stats` section, every section, and
+//! every result with its form, its descriptor and the facts of its run.
 //!
 //! The sample has two commits: a small graph (the two sections of a compressed
 //! adjacency and its statistics, a property column with its layout and statistics, a provenance record
 //! that holds their digests, an empty
 //! section, one of a kind no specification defines, and sections of 0 to 70,000 bytes,
-//! so that BLAKE3's tree has one and several chunks), then a result appended with its own record and one section removed — so
+//! so that BLAKE3's tree has one and several chunks), then a result appended in its
+//! stored form (a column with its record, which holds the facts of its run) and one
+//! section removed — so
 //! it also holds a replaced table of contents and bytes no commit refers to.
 //!
 //! ```sh
@@ -38,7 +41,9 @@ use everygraph_format::adjacency::{
     self, AdjacencyIndex, AdjacencyStats, DegreeProfile, ListCounts,
 };
 use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
-use everygraph_format::container::{Container, Input, Kind, Provenance, ResultKey, Writer};
+use everygraph_format::container::{
+    Container, Domain, FACTS, Form, Input, Kind, Provenance, ResultKey, Role, Writer,
+};
 use everygraph_format::identity;
 use everygraph_io::{FileSink, FileSource, persist};
 use support::bytes;
@@ -126,14 +131,28 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     w.commit()?;
-    let key = ResultKey::new(w.graph_identity()?, "pagerank", 1, true)?.with("damping", "0.85")?;
+    let key = ResultKey::new(w.graph_identity()?, "pagerank", 1, true)?
+        .with("damping", "0.85")?
+        .describe(Domain::Nodes, [("pagerank", Role::Value)])?;
     let ranks: Vec<f64> = (0..n).map(|v| f64::from(v + 1) / 500_500.0).collect();
+    let facts = [
+        ("iterations", "38"),
+        ("converged", "true"),
+        ("memory.peak", "9000"),
+    ];
     let about = Provenance {
         operation: String::new(),
-        parameters: BTreeMap::new(),
+        parameters: facts
+            .iter()
+            .map(|(k, v)| (format!("{FACTS}{k}"), (*v).to_owned()))
+            .collect::<BTreeMap<_, _>>(),
         ..record("pagerank")
     };
-    w.add_result(&key, &about, &ranks)?;
+    w.begin_result(&key, &about)?;
+    let spec = ColumnSpec::new("pagerank", ColumnType::Float64, u64::from(n));
+    let mut column = w.result_column(&key, &spec)?;
+    column.write_batch(&[ranks[..].into()], &[])?;
+    column.finish()?;
     w.remove("x.chunk-boundary")?;
     w.commit()?;
     drop(w);
@@ -168,13 +187,14 @@ fn list(path: &Path) -> String {
         }
     }
     let mut out = format!(
-        "{{\"generation\": {}, \"version\": [{}, {}], \"recovered\": {}, \"identity\": {identity}, \"columns\": {{{}}}, \"stats\": {{{}}}, \"sections\": [",
+        "{{\"generation\": {}, \"version\": [{}, {}], \"recovered\": {}, \"identity\": {identity}, \"columns\": {{{}}}, \"stats\": {{{}}}, \"results\": {}, \"sections\": [",
         file.generation(),
         file.version().0,
         file.version().1,
         file.recovered_from().is_some(),
         digests.join(", "),
         stats.join(", "),
+        results_json(&file),
     );
     for (i, e) in file.entries().iter().enumerate() {
         let hash: String = e.hash.iter().map(|b| format!("{b:02x}")).collect();
@@ -194,6 +214,47 @@ fn list(path: &Path) -> String {
     }
     out.push_str("]}\n");
     out
+}
+
+/// Every result of `file`, as JSON: its name, form, domain, the role of each column and
+/// the facts of its run; `null` when the results cannot be listed.
+fn results_json(file: &Container<FileSource>) -> String {
+    let Ok(listed) = file.results() else {
+        return "null".to_owned();
+    };
+    let items: Vec<String> = listed
+        .iter()
+        .map(|r| {
+            let form = match r.form {
+                Form::Columns => "columns",
+                Form::Parts => "parts",
+                Form::Values => "values",
+                Form::Unknown => "unknown",
+                Form::Damaged => "damaged",
+            };
+            let p = &r.provenance.parameters;
+            let domain = p
+                .get("schema.domain")
+                .map_or("null".to_owned(), |d| format!("\"{d}\""));
+            let columns: Vec<String> = p
+                .iter()
+                .filter_map(|(k, v)| Some(format!("\"{}\": \"{v}\"", k.strip_prefix("schema.column.")?)))
+                .collect();
+            let facts: Vec<String> = r
+                .provenance
+                .parameters
+                .iter()
+                .filter_map(|(k, v)| Some(format!("\"{}\": \"{v}\"", k.strip_prefix(FACTS)?)))
+                .collect();
+            format!(
+                "{{\"name\": \"{}\", \"form\": \"{form}\", \"domain\": {domain}, \"columns\": {{{}}}, \"facts\": {{{}}}}}",
+                r.name,
+                columns.join(", "),
+                facts.join(", ")
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
 }
 
 /// The counts of the `.stats` section of adjacency `base`, as JSON; `null` unless the

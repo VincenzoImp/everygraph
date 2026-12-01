@@ -15,7 +15,7 @@ use super::{
     Column, ColumnError, ColumnLayout, ColumnStats, ColumnType, MAX_LAYOUT_BYTES, SectionNames,
 };
 use crate::container::layout::small;
-use crate::container::{ColumnDigest, Container, Kind};
+use crate::container::{ColumnDigest, Container, Kind, RESULTS};
 use crate::identity::{ColumnHasher, digested_column};
 use crate::verify::{AdjacencyFacts, Report};
 
@@ -113,6 +113,16 @@ impl<S: ByteSource> Column<'_, S> {
     }
 }
 
+/// The scope of a column section's name and the rest: `<scope>/…`, where the scope of a
+/// result's column is the result, `results/<operation>/<key>` (`eg-container.md` § 6).
+fn scope_of(name: &str) -> Option<(&str, &str)> {
+    if name.starts_with(RESULTS) {
+        let at = name.match_indices('/').nth(2)?.0;
+        return Some((&name[..at], &name[at + 1..]));
+    }
+    name.split_once('/')
+}
+
 /// Checks one stored value of `ty` and adds it to `stats`.
 fn check_value(
     ty: ColumnType,
@@ -196,8 +206,7 @@ pub(crate) fn verify_columns<S: ByteSource>(
             Kind::COLUMN_STATS => "stats",
             _ => continue,
         };
-        let Some((scope, column)) = name
-            .split_once('/')
+        let Some((scope, column)) = scope_of(name)
             .and_then(|(scope, rest)| Some((scope, rest.strip_prefix(role)?.strip_prefix('/')?)))
             .filter(|(scope, column)| !scope.is_empty() && !column.is_empty())
         else {
@@ -253,7 +262,10 @@ pub(crate) fn verify_columns<S: ByteSource>(
                 Err(e) => report.problem(Some(name), e.to_string()),
             }
         }
-        if let Some((adj, part @ ("pair" | "event"))) = scope.rsplit_once('.') {
+        if let Some((adj, part @ ("pair" | "event"))) = scope
+            .rsplit_once('.')
+            .filter(|_| !scope.starts_with(RESULTS))
+        {
             match adjacencies.iter().find(|a| a.name == adj) {
                 Some(facts) => {
                     let expected = match part {
@@ -283,7 +295,10 @@ pub(crate) fn verify_columns<S: ByteSource>(
     // A column of an in-adjacency holds the values of the same column of its
     // out-adjacency, in another order: the same statistics.
     for ((scope, column), stats) in &checked {
-        let Some((base, part)) = scope.rsplit_once('.') else {
+        let Some((base, part)) = scope
+            .rsplit_once('.')
+            .filter(|_| !scope.starts_with(RESULTS))
+        else {
             continue;
         };
         let Some(base) = base.strip_suffix(".in") else {
