@@ -92,7 +92,7 @@ const BUILDERS: [Builder; 3] = [
 ///
 /// # Panics
 ///
-/// If `rep` has no builder: [`BUILDERS`] lists every representation.
+/// If `rep` has no builder: `BUILDERS` lists every representation.
 #[must_use]
 pub fn builder(rep: Rep) -> &'static Builder {
     BUILDERS
@@ -261,7 +261,7 @@ fn parsed(index: &[u8], data: Vec<u8>, mut held: Reservation) -> Result<Encoded,
 }
 
 /// The in-lists of the directed graph whose out-lists are `out`, transposed and encoded
-/// within `memory` ([`in_lists_work`]). A node's in-list holds the nodes with an entry for
+/// within `memory` (`in_lists_work`). A node's in-list holds the nodes with an entry for
 /// it, in increasing order, as a graph file's in-adjacency does.
 ///
 /// # Errors
@@ -352,7 +352,7 @@ pub fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error>
 }
 
 /// The undirected projection of a directed graph, merged in memory from its out-lists
-/// `out` and its in-lists `inn` ([`projection_work`]).
+/// `out` and its in-lists `inn` (`projection_work`).
 ///
 /// # Errors
 ///
@@ -383,7 +383,7 @@ pub fn projection_degrees(
     Ok(values)
 }
 
-/// The raw copy of `out` ([`raw_work`]).
+/// The raw copy of `out` (`raw_work`).
 ///
 /// # Errors
 ///
