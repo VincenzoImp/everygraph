@@ -9,7 +9,7 @@ labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence
 - Lab findings: a cold 4 KiB read costs about 55–90 µs at queue depth 1; pinning offsets removes one of two reads per neighbour access; prefetching the whole frontier cut an orkut 2-hop from 8.7 to 0.47 ms; under a 3 GiB cgroup on Friendster (15 GB) neighbours stayed at 105 µs p50 (lab, FINDINGS).
 - `mmap` under eviction is 2–20× below direct reads (Crotty et al., CIDR 2022; about 2× with one SSD; review r1 T7).
 - Bound-based pruning (Gem, SIGMOD 2026) is for point-to-point queries only; it moved here from m3-03 (review r1 T10).
-- The block cache (`BlockCache` over a `ReadPool`, PR #178 era) has no product caller and read more bytes than `MADV_RANDOM` for Leiden (ADR 0029, amended). The F0 rework wires it where a gain is shown, or deletes it (REPORT § 6.13). This issue uses whatever survives, and builds no cache of its own.
+- The block cache (`BlockCache` over a `ReadPool`) had no product caller and read more bytes than `MADV_RANDOM` for Leiden at equal memory; {{#f0-06-block-cache}} deleted it (ADR 0029 names the last commit that holds it). This issue uses per-phase `MADV_RANDOM`, and restores a cache only with an interleaved comparison at equal memory that shows fewer bytes read.
 - Shortest path out of core: about 25 ms p50 on 10^8-edge graphs and 0.8 s on Friendster (lab, shared machine).
 
 **Design.** Graph databases keep their index pinned and read records by direct I/O through a buffer pool (Neo4j page cache, Kùzu buffer manager); FlashGraph and Graphene sort the frontier and coalesce reads. Simplest form: offsets pinned in the ledger; a frontier read API on the sealed source that sorts and coalesces; direct reads; Gem-style pruning for point-to-point paths.

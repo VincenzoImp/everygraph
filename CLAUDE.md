@@ -20,7 +20,9 @@ Follow these rules even when a shortcut looks safe.
 - **Existing code has no exemption.** When the design changes, code already written is
   reworked to it, merged or deleted. A large refactor or a rename is welcome when the
   result is clearer; the cost of redoing work is not a reason to keep worse work.
-- **Speed.** Never wait idle; work in parallel only on independent areas (§ 6).
+- **Speed, within the credits.** Agent credits are scarcer than time: waiting on CI is
+  fine, an agent started only to avoid waiting is waste. Work in parallel only on
+  independent areas (§ 6), and remove the causes of repeated slowdowns.
 
 Talk to the owner in Italian, in plain language. Everything in the repository and on
 GitHub is in English, in **Simple Technical English**: short sentences, one idea each,
@@ -65,10 +67,12 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 **Pull requests**
 
 - One issue → one branch named after the issue file (`f1-03-node-array`) → one pull
-  request that says `Closes #N`. Closely related issues may go in one larger pull request
-  that closes them all: the owner prefers big steps, corrected afterwards, to many small
-  ones. A pull request that builds one slice says `Part of #N`, and the issue file then
-  lists what is left.
+  request that says `Closes #N`. The size of a pull request is chosen for the fastest
+  path to a correct merge: closely related low-risk issues may go in one pull request
+  that closes them all; `risk:high` memory, format and `unsafe` work goes in slices of one
+  mechanism each, because a large pull request of that kind costs several review rounds.
+  A pull request that builds one slice says `Part of #N`, and the issue file then lists
+  what is left.
 - The pull request copies the issue's acceptance criteria as a checklist. Tick a box only
   with its evidence beside it: a test name, a result file, or a command and its output.
 - If a criterion cannot be met, do not quietly relax it. Record the measured value and
@@ -181,10 +185,10 @@ that were underspecified. The coordinator itself runs on the session's model.
   Two limits bound the count, and the lower one applies: this machine's CPU (about eight
   agents that run `cargo` at once, each with `CARGO_BUILD_JOBS=6`; reviewers count,
   research does not) and the owner's usage window (about six agents at once).
-- **Never wait idle.** A wait on CI, a build, a test run or a review is filled with other
-  work: start long commands in the background and act on their notification. Keep a
-  queue of ready work that needs no merge (experiments, documents) for the moment when
-  every stream waits.
+- **Waits.** Start long commands in the background and act on their notification; fill
+  a wait with ready work when there is some, but do not start agents only to fill it.
+  Agents do not sit in a pull request waiting for slow external runs (the runner
+  matrix): they open the pull request and the coordinator checks the results.
 - **Cache Rust builds.** A new worktree must not start from a cold build: use a compiler
   cache shared by all worktrees (`sccache` as `RUSTC_WRAPPER`), and keep the CI caches
   working (CONTRIBUTING.md, "CI"). Locally an agent runs the checks of the crates it
@@ -248,8 +252,10 @@ scripts, the oracle's plumbing) may be rough; they are tidied when they get in t
   helper, no leftover branch, worktree, scratch directory or stale reference.
 - **Periodic sweep.** Every few hours of development a sweep agent goes over the
   repository and the GitHub project: drift, contradictions, old material, dead files and
-  code, stale issues, narrating comments in product code. It deletes what has no reader,
-  opens one pull request, and says what kind of drift recurs and why.
+  code, stale issues, narrating comments in product code; and what is behind: CI
+  workflows, tools and checks that are outdated, slow, flaky or no longer cover the code
+  (a crate or tool that CI does not build). It deletes what has no reader, fixes or files
+  what is behind, opens one pull request, and says what kind of drift recurs and why.
 - **Every milestone ends with** its close issue: a **dogfood pass** (an agent uses the
   product as a user would, through the command line and Python, on real datasets and the
   user stories of `docs/api-sketch.md`, and files what is wrong or awkward as issues), a
