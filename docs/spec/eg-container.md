@@ -584,9 +584,11 @@ a sink records every write, length change and sync, and at every step every imag
 sync model allows is checked — everything, nothing, every prefix, every suffix (the
 writes issued first lost, later ones kept), each write alone, each write torn after
 1 byte, half way and all but the last byte (a header write after every one of its 128
-bytes), each write replaced by garbage rather than zeros, random subsets torn by 512-byte
-sector or turned to garbage. Two sequences are checked the same way: a crash, then a
-second update from the crashed image, which crashes at every step; and a commit to a
+bytes), each write replaced by garbage rather than zeros, each pair of writes alone,
+random subsets torn by 512-byte sector or turned to garbage. Two sequences are checked
+the same way: a crash (everything written, nothing, or one pending write whole or torn
+half way), then a second update from the crashed image, which crashes at every step;
+and a commit to a
 file opened at an older commit (a damaged newest table), which crashes at every step and
 must leave the older or the new commit. The writes of one
 unsynced window never overlap, so applying any subset of them in program order covers
@@ -594,6 +596,16 @@ every order in which they could reach the disk. That model is argued, not measur
 hardware. A real `kill -9` of a writing process (`crates/everygraph-io/tests/container.rs`)
 tests process death only: the page cache survives it, so it produces the "everything
 written" image, never a lost or torn write.
+
+**A lost write.** A disk that acknowledges a sync and still loses a write before it is
+outside this model. The reader detects most such losses: a lost table of contents fails
+its hash and the reader falls back (§ 7); a lost section fails its hash in a deep
+verification. One loss is not detected: if the header block write of the newest commit is
+lost after step 4 returned, the other block still holds the previous commit, whole, and
+the file reads as that commit with no sign that a newer one was acknowledged. Detecting
+it would need a record of the newest generation outside the file.
+`crates/everygraph-format/tests/faults.rs` loses each write of a run in turn and checks
+that the file reads as one whole commit or that the reader reports the damage.
 
 ## 9. Compaction
 

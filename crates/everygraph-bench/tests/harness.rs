@@ -23,7 +23,8 @@ use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
 use everygraph_bench::harness::lock::{LOCK_ENV, OfficialLock};
-use everygraph_bench::harness::row::{Row, Status, read_rows};
+use everygraph_bench::harness::row::{Level, Row, Status, read_rows};
+use everygraph_bench::harness::spec::Reduce;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -552,11 +553,30 @@ fn an_exploratory_run_records_every_field() {
         assert_eq!(r.git.revision.len(), 40);
     }
 
+    // Every row that ran has its CPU-seconds and GiB-seconds.
+    for r in rows.iter().filter(|r| r.status != Status::Unavailable) {
+        assert!(r.metric("cpu_seconds").is_some(), "{}", r.case);
+        assert!(
+            r.metric("gib_seconds").is_some_and(|g| g >= 0.0),
+            "{}",
+            r.case
+        );
+    }
+    assert_eq!(
+        echo[0].level("iters"),
+        Some(Level::Iterations(Reduce::Median))
+    );
+    assert_eq!(echo[0].level("seconds"), Some(Level::Process));
+
     // memory.peak and the sampled anonymous peak are read after the command ran.
     let touch = row("touch");
     assert_eq!(touch.status, Status::Ok, "{:?}", touch.error);
     let m = touch.memory.as_ref().expect("memory");
     assert!(m.peak_bytes >= 96 << 20, "peak {}", m.peak_bytes);
+    // 96 MiB held for half a second, the interpreter's start and exit around it.
+    let held = m.gib_seconds.expect("GiB-seconds");
+    assert!((0.04..1.0).contains(&held), "{held} GiB·s");
+    assert!(touch.metric("cpu_seconds").is_some_and(|c| c > 0.0));
     assert!(
         m.anon_peak_bytes >= 64 << 20,
         "anon peak {}",
@@ -623,6 +643,15 @@ fn an_exploratory_run_records_every_field() {
 
     assert!(stdout.contains("**Exploratory run**"), "{stdout}");
     assert!(stdout.contains("### Not run"), "{stdout}");
+    // The report names the level of every metric it prints, and has the resources.
+    for header in [
+        "seconds (per process)",
+        "iters (median of iterations)",
+        "cpu_seconds (per process)",
+        "gib_seconds (per process)",
+    ] {
+        assert!(stdout.contains(header), "{header}: {stdout}");
+    }
     assert!(
         stdout.contains("at most 2.00 s (ux-contract C-4)"),
         "{stdout}"
@@ -644,7 +673,12 @@ fn an_exploratory_run_records_every_field() {
     assert!(report.status.success(), "{}", text(&report.stderr));
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&chart).expect("chart")).expect("json");
-    assert!(v["series"].as_array().is_some_and(|s| !s.is_empty()));
+    let series = v["series"].as_array().expect("series");
+    assert!(!series.is_empty());
+    assert!(
+        series.iter().all(|x| !x["level"].is_null()),
+        "every series names its level"
+    );
 }
 
 /// Each cold repetition reads a copy evicted just before it: three repetitions over two

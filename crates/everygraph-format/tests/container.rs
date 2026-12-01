@@ -897,15 +897,7 @@ fn apply_with(image: &mut Mem, op: &Op, fate: Fate) -> bool {
 /// the crash happens before operation `k`: what was synced is there; of what followed,
 /// any part may be.
 fn crash_images(start: &[u8], ops: &[Op], k: usize, rng: &mut SplitMix64) -> Vec<(Mem, Vec<bool>)> {
-    let synced = ops[..k]
-        .iter()
-        .rposition(|op| matches!(op, Op::Sync))
-        .map_or(0, |s| s + 1);
-    let pending = &ops[synced..k];
-    let mut durable = Mem::new(start.to_vec());
-    for op in &ops[..synced] {
-        apply(&mut durable, op);
-    }
+    let pending = &ops[synced_before(ops, k)..k];
     let mut fates: Vec<Vec<Fate>> = Vec::new();
     let n = pending.len();
     // The process was killed: everything written is there.
@@ -958,6 +950,23 @@ fn crash_images(start: &[u8], ops: &[Op], k: usize, rng: &mut SplitMix64) -> Vec
             }
         }
     }
+    // Every pair of writes alone: most crash bugs need one or two writes of the
+    // unsynced window to reach the disk (LeBlanc et al., EuroSys'23, "Chipmunk").
+    for i in 0..n {
+        for j in i + 1..n {
+            fates.push(
+                (0..n)
+                    .map(|x| {
+                        if x == i || x == j {
+                            Fate::Whole
+                        } else {
+                            Fate::Lost
+                        }
+                    })
+                    .collect(),
+            );
+        }
+    }
     for _ in 0..12 {
         fates.push(
             (0..n)
@@ -972,15 +981,32 @@ fn crash_images(start: &[u8], ops: &[Op], k: usize, rng: &mut SplitMix64) -> Vec
     }
     fates
         .into_iter()
-        .map(|fate| {
-            let mut image = durable.clone();
-            let mut whole = vec![true; synced];
-            for (op, f) in pending.iter().zip(fate) {
-                whole.push(apply_with(&mut image, op, f));
-            }
-            (image, whole)
-        })
+        .map(|fate| crash_image(start, ops, k, &fate))
         .collect()
+}
+
+/// The index after the last sync before operation `k`.
+fn synced_before(ops: &[Op], k: usize) -> usize {
+    ops[..k]
+        .iter()
+        .rposition(|op| matches!(op, Op::Sync))
+        .map_or(0, |s| s + 1)
+}
+
+/// The crash image of `ops` applied to `start`, the crash happening before operation `k`,
+/// each pending operation meeting its `fate`; and whether each operation reached the
+/// disk whole.
+fn crash_image(start: &[u8], ops: &[Op], k: usize, fate: &[Fate]) -> (Mem, Vec<bool>) {
+    let synced = synced_before(ops, k);
+    let mut image = Mem::new(start.to_vec());
+    for op in &ops[..synced] {
+        apply(&mut image, op);
+    }
+    let mut whole = vec![true; synced];
+    for (op, f) in ops[synced..k].iter().zip(fate) {
+        whole.push(apply_with(&mut image, op, *f));
+    }
+    (image, whole)
 }
 
 /// What a file must read as: the sections of each generation, by name.
@@ -1147,18 +1173,32 @@ fn a_crash_while_storing_or_replacing_a_result_leaves_one_whole_state() {
 
 #[test]
 fn crash_recover_commit_crash() {
-    // A first update crashes at every step, as a process kill (its tail stays) or a
-    // power cut (nothing pending survives); the file is then updated again, and that
-    // second update is crash-checked at every step from that image.
+    // A first update crashes at every step, as a process kill (its tail stays), a
+    // power cut that keeps nothing pending, or one that keeps one pending write, whole or
+    // torn half way (most crash bugs need one write of the window to reach the disk,
+    // LeBlanc et al., EuroSys'23); the file is then updated again, and that second update
+    // is crash-checked at every step from that image.
     let start = base_file();
     let mut sink = Recording::new(start.clone());
     add_a_result(&mut Writer::update(&mut sink).unwrap());
     let ops = sink.ops.clone();
-    let mut rng = SplitMix64::new(0xC0FFEE);
-    for k in (0..=ops.len()).step_by(2) {
-        let images = crash_images(&start, &ops, k, &mut rng);
-        // Index 0: everything written; index 1: nothing pending.
-        for (image, _) in images.into_iter().take(2) {
+    for k in 0..=ops.len() {
+        let pending = &ops[synced_before(&ops, k)..k];
+        let n = pending.len();
+        let mut fates = vec![vec![Fate::Whole; n], vec![Fate::Lost; n]];
+        for (i, op) in pending.iter().enumerate() {
+            let half = match op {
+                Op::Write(_, data) => data.len() / 2,
+                _ => 0,
+            };
+            for fate in [Fate::Whole, Fate::Prefix(half)] {
+                let mut one = vec![Fate::Lost; n];
+                one[i] = fate;
+                fates.push(one);
+            }
+        }
+        for fate in fates {
+            let (image, _) = crash_image(&start, &ops, k, &fate);
             check_crashes(image.into_inner(), |w| {
                 w.add_section("second", kind(0x8000_0003), &bytes(15, 3000), None)
                     .unwrap();

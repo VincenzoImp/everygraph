@@ -294,8 +294,9 @@ env = { OMP_NUM_THREADS = "{threads}" }
 conditions = { graph = "orkut", precision = "integer" }   # printed with every number
 when = [{ match = { algo = "pr32" }, conditions = { precision = "f32" } }]
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },                # JSON pointer, last JSON line of stdout
-  { name = "s_per_iter", json = "/iter_seconds", reduce = "median", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },  # JSON pointer, last JSON line of stdout
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
+  { name = "load_seconds", json = "/load_seconds", unit = "s" },
   { name = "rss", json = "/peak_rss_gb", scale = 1073741824, unit = "B" },
   { name = "ms", regex = 'took ([0-9.]+) ms', from = "stderr", optional = true },
 ]
@@ -317,18 +318,31 @@ private copy for cold cache), `{threads}`, `{rep}`, `{benchmark}` and the matrix
 keys; `{{` and `}}` are literal braces. Metric patterns are not templates.
 
 Metrics the harness measures for every row: `wall_seconds`, `user_seconds`,
-`system_seconds`, `memory_peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`,
+`system_seconds`, `cpu_seconds` (user and system), `gib_seconds` (`memory.current` of
+the command's cgroup, sampled with `memory.stat` and integrated over the run: the memory
+held and for how long), `memory_peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`,
 `pgmajfault` and `refaults` (the scope's `memory.stat` at the end: major page faults,
 and file and anonymous pages read again after their eviction), `read_bytes`,
 `write_bytes`, and `stop_seconds` for interrupted runs.
+
+**Levels** (Kalibera and Jones, ISMM'13). Every row is one process. A program that
+times its work several times in one process prints every iteration as an array
+(`seconds_all`), and the spec reduces the array: `reduce = "median"` for the metric and
+`reduce = "min"` for a second one, `seconds_min`. A spec never reads a best-of number
+that the program computed (Georges et al., OOPSLA'07). Each metric has a level, which
+the row records (`levels`) and the report names in every column: `per process` (a
+metric of the harness, or one number the command prints) or `<reduce> of iterations`.
+`check` refuses a best-of metric (`reduce = "min"`, or a value the program calls `best`
+or `min`) whose name does not say so.
 
 ## Rows
 
 One JSON object per line, one line per repetition, written as each finishes. Schema
 version 1 (`schema`); the fields, from `harness::row::Row`. A field added later is read
 with a default from rows written before it, and keeps the version (so far: `warmup` and
-`io.unknown`, #142; `seed`, `round` and `position`, #195; all absent or `null` meaning
-what older rows meant):
+`io.unknown`, #142; `seed`, `round` and `position`, #195; `levels` and
+`memory.gib_seconds`, #286; all absent or `null` meaning what older rows meant, and the
+report says "level not recorded"):
 
 - identity: `run_id`, `spec`, `spec_sha256`, `spec_path`, `official`, `case`,
   `benchmark`, `group`, `vars`, `runner`, `repetition`, `repetitions`, `warmup` (the
@@ -348,10 +362,12 @@ what older rows meant):
   thresholds; reasons; verdict);
 - measured: `time` (wall, user, system), `io` (read, written, and `unknown`: why the
   run's own traffic could not be established, `null` when it was), `memory` (limit and
-  swap limit applied, `peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`, samples),
+  swap limit applied, `peak_bytes`, `anon_peak_bytes`, `file_peak_bytes`, samples,
+  `gib_seconds`),
   `oom` (`max_events`, `oom_events`, `oom_kills`), `exit` (code, signal, timed out),
   `stop`, `left_processes`;
-- read from the output: `metrics`, `units`, `primary`, `references`;
+- read from the output: `metrics`, `units`, `levels` (per metric: `"process"` or
+  `{"iterations": "<reduce>"}`), `primary`, `references`;
 - plans: `estimate`, `actual`, `estimate_error`.
 
 ## Report
@@ -360,12 +376,14 @@ what older rows meant):
 machine, revision) and one table per group: for each case its conditions, threads,
 memory limit and cache state, how many repetitions count and why the others do not,
 the confidence of their median intervals, the repetitions needed for ±2%, then each
-metric as `median [low, high]`, and the reference check. Then the benchmarks
+metric as `median [low, high]` over the processes, under a header that names its level
+(`seconds (median of iterations)`), with `cpu_seconds` and `gib_seconds` always among
+them, and the reference check. Then the benchmarks
 not run (with their reasons), the rows that did not complete, the estimate coverage,
 and the verdict on the references: `k within, j off, m unchecked`. A reference whose
 case has no counted repetition (all disturbed or failed) is unchecked, never a pass;
 the report exits 1 if any reference is off or unchecked. `--json FILE` writes the same
-numbers as chart-ready series (one per case and metric, with conditions, values,
+numbers as chart-ready series (one per case and metric, with conditions, level, values,
 interval, confidence and repetitions needed).
 
 `--compare` gives, for the primary metric, the ratio of medians (case / baseline) with a

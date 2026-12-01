@@ -14,11 +14,15 @@
 //!    [`crate::reference`];
 //! 4. **Python references**: and with each library's answer in `reference.json`
 //!    (NetworkX, python-igraph, scipy), when the corpus has been through `oracle-ref run`;
-//! 5. **invariants**: and checked against [`crate::invariants`], which need no reference.
+//! 5. **invariants**: and checked against [`crate::invariants`], which need no reference;
+//! 6. **relations**: then, for each graph, every metamorphic relation of
+//!    [`crate::relations`] runs the kernel on a transformed graph, under the first
+//!    configuration of each source (storage and regime), and checks the two answers.
 //!
-//! Each of the four families of checks is independent of the others: an invariant knows
-//! nothing of the references, the references know nothing of the configurations. A
-//! [`Finding`] names the check that failed.
+//! Each of the five families of checks is independent of the others: an invariant knows
+//! nothing of the references, the references know nothing of the configurations, a
+//! relation knows only the kernel's own answers. A [`Finding`] names the check that
+//! failed.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -34,6 +38,7 @@ use crate::invariants;
 use crate::kernel::{Kernel, Output};
 use crate::projection::Projection;
 use crate::reference;
+use crate::relations::Relation;
 
 /// How adjacency is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -168,11 +173,14 @@ pub enum Check {
     PythonReference(String),
     /// An invariant does not hold.
     Invariant(String),
+    /// A metamorphic relation does not hold.
+    Relation(String),
 }
 
 impl Check {
     /// The family the check belongs to: `run`, `cross_config`, `reference` (Rust or
-    /// Python) or `invariant`. Two checks of different families are independent.
+    /// Python), `invariant` or `relation`. Two checks of different families are
+    /// independent.
     #[must_use]
     pub const fn family(&self) -> &'static str {
         match self {
@@ -180,6 +188,7 @@ impl Check {
             Self::CrossConfig => "cross_config",
             Self::RustReference | Self::PythonReference(_) => "reference",
             Self::Invariant(_) => "invariant",
+            Self::Relation(_) => "relation",
         }
     }
 }
@@ -192,6 +201,7 @@ impl fmt::Display for Check {
             Self::RustReference => f.write_str("reference:rust"),
             Self::PythonReference(lib) => write!(f, "reference:{lib}"),
             Self::Invariant(name) => write!(f, "invariant:{name}"),
+            Self::Relation(name) => write!(f, "relation:{name}"),
         }
     }
 }
@@ -232,6 +242,8 @@ pub struct Report {
     pub unsupported: usize,
     /// Kernel runs (pairs × configurations).
     pub runs: usize,
+    /// Kernel runs on the transformed graphs of the relations.
+    pub relation_runs: usize,
     /// Comparisons with a Python library's answer that were made.
     pub python_comparisons: usize,
     /// (graph, kernel) pairs without any Python answer although the kernel is one the
@@ -320,6 +332,8 @@ pub const fn python_computes(kernel: &Kernel) -> bool {
 pub struct Options {
     /// Skip the in-process reference (used when the plug-in *is* that reference).
     pub skip_rust_reference: bool,
+    /// Skip the metamorphic relations.
+    pub skip_relations: bool,
     /// Stop collecting findings after this many (0 = no limit).
     pub max_findings: usize,
 }
@@ -345,13 +359,14 @@ pub fn run(plugin: &dyn KernelUnderTest, graphs: &[Prepared], options: Options) 
             projection: &prepared.projection,
             dir: prepared.dir.as_deref(),
         };
+        let mut answers = Vec::new();
         for kernel in &prepared.entry.kernels {
             if !plugin.supports(kernel, &case) {
                 report.unsupported += 1;
                 continue;
             }
             report.checked += 1;
-            check_one(
+            let outputs = check_one(
                 plugin,
                 &case,
                 prepared,
@@ -363,9 +378,119 @@ pub fn run(plugin: &dyn KernelUnderTest, graphs: &[Prepared], options: Options) 
             if options.max_findings > 0 && report.findings.len() >= options.max_findings {
                 return report;
             }
+            answers.push((kernel, outputs));
+        }
+        if !options.skip_relations {
+            check_relations(plugin, prepared, &answers, &configs, &mut report);
+            if options.max_findings > 0 && report.findings.len() >= options.max_findings {
+                return report;
+            }
         }
     }
     report
+}
+
+/// Runs `plugin` and turns an error or a panic into the text of a finding.
+fn run_guarded(
+    plugin: &dyn KernelUnderTest,
+    case: &Case<'_>,
+    kernel: &Kernel,
+    config: &Config,
+) -> Result<Output, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        plugin.run(case, kernel, config)
+    })) {
+        Ok(result) => result,
+        Err(panic) => {
+            let msg = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                .unwrap_or_default();
+            Err(format!("panicked: {msg}"))
+        }
+    }
+}
+
+/// The first configuration of each source (storage and regime), by index.
+fn one_per_source(configs: &[Config]) -> Vec<usize> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for (i, c) in configs.iter().enumerate() {
+        if !seen.contains(&(c.storage, c.regime)) {
+            seen.push((c.storage, c.regime));
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// The relations of [`crate::relations`] on one graph. Each relation derives its case
+/// from the answer of the first source with one, then runs it under every source.
+fn check_relations(
+    plugin: &dyn KernelUnderTest,
+    prepared: &Prepared,
+    answers: &[(&Kernel, Vec<Option<Output>>)],
+    configs: &[Config],
+    report: &mut Report,
+) {
+    let g = &prepared.entry.graph;
+    let sources = one_per_source(configs);
+    for relation in Relation::ALL {
+        // Transformed graphs of this relation, by name: kernels share them.
+        let mut derived_graphs: Vec<Prepared> = Vec::new();
+        for (kernel, outputs) in answers {
+            let Some(out) = sources.iter().find_map(|&i| outputs[i].as_ref()) else {
+                continue;
+            };
+            let Some(mut derived) = relation.derive(g, &prepared.projection, kernel, out) else {
+                continue;
+            };
+            let target = match derived.graph.take() {
+                None => prepared,
+                Some(h) => {
+                    let at = match derived_graphs
+                        .iter()
+                        .position(|d| d.entry.graph.name == h.name)
+                    {
+                        Some(at) => at,
+                        None => {
+                            derived_graphs.push(Prepared::new(Entry {
+                                graph: h,
+                                kernels: Vec::new(),
+                            }));
+                            derived_graphs.len() - 1
+                        }
+                    };
+                    &derived_graphs[at]
+                }
+            };
+            let case = Case {
+                graph: &target.entry.graph,
+                projection: &target.projection,
+                // Transformed graphs exist only in memory: a plug-in that reads the
+                // exchange form from disk does not support them.
+                dir: target.dir.as_deref(),
+            };
+            if !plugin.supports(&derived.kernel, &case) {
+                continue;
+            }
+            for &i in &sources {
+                report.relation_runs += 1;
+                let result = run_guarded(plugin, &case, &derived.kernel, &configs[i])
+                    .and_then(|got| derived.check(&got));
+                if let Err(e) = result {
+                    report.findings.push(Finding {
+                        graph: case.graph.name.clone(),
+                        kernel: derived.kernel.clone(),
+                        config: Some(configs[i]),
+                        check: Check::Relation(relation.name().to_owned()),
+                        detail: e,
+                    });
+                }
+            }
+        }
+    }
 }
 
 fn check_one(
@@ -376,7 +501,7 @@ fn check_one(
     configs: &[Config],
     options: Options,
     report: &mut Report,
-) {
+) -> Vec<Option<Output>> {
     let g = case.graph;
     let finding = |config: Option<Config>, check: Check, detail: String| Finding {
         graph: g.name.clone(),
@@ -390,31 +515,18 @@ fn check_one(
     // a bug that shows in only one configuration is seen by every family, not only by
     // cross-configuration identity; identical results are not checked twice.
     let mut distinct: Vec<(Config, Output)> = Vec::new();
+    let mut outputs = Vec::with_capacity(configs.len());
     for config in configs {
         report.runs += 1;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            plugin.run(case, kernel, config)
-        }));
-        let out = match result {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => {
+        let out = match run_guarded(plugin, case, kernel, config) {
+            Ok(out) => out,
+            Err(e) => {
                 report.findings.push(finding(Some(*config), Check::Run, e));
-                continue;
-            }
-            Err(panic) => {
-                let msg = panic
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                    .unwrap_or_default();
-                report.findings.push(finding(
-                    Some(*config),
-                    Check::Run,
-                    format!("panicked: {msg}"),
-                ));
+                outputs.push(None);
                 continue;
             }
         };
+        outputs.push(Some(out.clone()));
         if let Some((c0, o0)) = distinct.first() {
             if let Err(e) = identical(&out, o0) {
                 report.findings.push(finding(
@@ -429,7 +541,7 @@ fn check_one(
         }
     }
     if distinct.is_empty() {
-        return;
+        return outputs;
     }
     let p = case.projection;
     let want = if options.skip_rust_reference {
@@ -475,6 +587,7 @@ fn check_one(
             ));
         }
     }
+    outputs
 }
 
 /// The in-process reference as a plug-in, so that it can be checked against the Python

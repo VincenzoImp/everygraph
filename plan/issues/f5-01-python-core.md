@@ -26,6 +26,7 @@ labels: type:feature, area:python, P0, risk:medium, size:M
 - `g.communities()` comes from the registry like every operation; its result object is {{#m6-10-communities-python}}. `g.map()` and `.show()` are {{#m8-12-cli-rest}}.
 
 **Acceptance criteria**
+- [ ] The selection API of `docs/api-sketch.md` § 3.8 (`m.select(...)`, `m.region()`, `m.interval()`, `m.match()`, `m.where()`, `m.saved()`, `Selection`, `Clause`) exists, so that the 0.1 viewer's "copy as code" ({{#m5-06-viewer-ux}}) gives code that runs (test: the code copied from each preview state runs against a test map).
 - [ ] For each 0.1 operation, the Python result and the CLI result on the same file and parameters have the same hash (test over the oracle graphs).
 - [ ] `eg.config(memory=...)` sets the process budget for later calls on every graph; a per-call `memory=` limits that call inside it; with neither, `explain()` shows the planner's default. A test under `systemd-run --user --scope -p MemoryMax=…` finds the default derived from the cgroup limit.
 - [ ] Two graphs opened in one process and two calls from two threads share one budget: their reservations together never exceed it (a test reads the ledger).

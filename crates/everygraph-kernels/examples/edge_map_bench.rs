@@ -25,7 +25,7 @@
 //! raw out-lists in the heap, labelled the same way, so the two hashes are equal.
 //!
 //! `run` prints one JSON line: the times and the bytes read (`read_bytes` of
-//! `/proc/self/io`) of every repetition, the best time, the peak resident memory, and a
+//! `/proc/self/io`) of every repetition, the peak resident memory, and a
 //! hash of the result, which is the same for every source and thread count. `wcc` is the lab's
 //! Afforest (first neighbours only, `proof`), `cc` the components of #48 with hybrid
 //! sampling, `cc-one-pass` the same without sampling. Sources: `raw`,
@@ -621,7 +621,6 @@ fn print_run(
     settings: Settings,
     (load, (secs, hash, summary)): (f64, (Vec<f64>, u64, String)),
 ) {
-    let best = secs.iter().copied().fold(f64::INFINITY, f64::min);
     let all: Vec<String> = secs.iter().map(f64::to_string).collect();
     let reads = READS.lock().expect("not poisoned");
     let read: Vec<String> = reads.iter().map(u64::to_string).collect();
@@ -636,7 +635,7 @@ fn print_run(
         "{{\"graph\": \"{}\", \"source\": \"{source}\", \"kernel\": \"{}\", \"threads\": {threads}, \
          \"chunk\": {chunk}, \"batch\": {}, \"window\": {}, \"direct\": {}, \"alternate\": {}, \
          \"load_seconds\": {load}, \"seconds_all\": [{}], \"read_bytes_all\": [{}], \
-         \"seconds_best\": {best}, \"rss_peak_bytes\": {peak}, \"hash\": \"{hash:016x}\", \
+         \"rss_peak_bytes\": {peak}, \"hash\": \"{hash:016x}\", \
          \"result\": {summary}}}",
         graph.file_name().unwrap_or_default().to_string_lossy(),
         a.get("kernel").map_or("pr32", String::as_str),

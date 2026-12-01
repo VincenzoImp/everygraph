@@ -97,6 +97,7 @@ def record(f, entry):  # § 6: the parameters of a provenance record, checked ag
     f.seek(offset)
     data = f.read(length)
     need(len(data) == length and blake3(data) == h and data[:8] == b"EGPROV\0\0", "provenance record")
+    need(len(data) >= 32 and struct.unpack_from("<I", data, 8)[0] == 1, "provenance record version")
     at = 32
 
     def take(n):
@@ -111,9 +112,20 @@ def record(f, entry):  # § 6: the parameters of a provenance record, checked ag
     text(), text()  # engine, operation
     for _ in range(struct.unpack("<I", take(4))[0]):  # inputs
         text(), take(16), text(), take(struct.unpack("<I", take(4))[0])
-    parameters = dict((text(), text()) for _ in range(struct.unpack("<I", take(4))[0]))
+    parameters = {}
+    for _ in range(struct.unpack("<I", take(4))[0]):
+        key = text()
+        need(not parameters or max(parameters) < key, "parameter names in increasing order")
+        parameters[key] = text()
     need(at == len(data), "provenance record length")
     return parameters
+
+
+def parameter(f, by_name, record_name, key):  # a parameter of a record; None if it cannot be read
+    try:
+        return record(f, by_name[record_name]).get(key)
+    except (Bad, struct.error, UnicodeDecodeError):
+        return None
 
 
 def digest(text):  # 64 lowercase hexadecimal digits, or None
@@ -128,14 +140,14 @@ def identity(f, found):  # § 6: the `graph` parameter of the out-adjacency's re
         return blake3(b"EGGRAPH\0" + struct.pack("<QBQQ", 0, 0, 0, 0)).hex()
     if index[6] is None:
         return None
-    return digest(record(f, by_name[index[6]]).get("graph"))
+    return digest(parameter(f, by_name, index[6], "graph"))
 
 
 def column_digests(f, found):  # § 6: `digest.<column section>` in each column's record
     by_name, out = {e[0]: e for e in found}, {}
     for e in found:
         if e[1] == 7 and e[6] is not None:
-            d = digest(record(f, by_name[e[6]]).get("digest." + e[0]))
+            d = digest(parameter(f, by_name, e[6], "digest." + e[0]))
             if d:
                 out[e[0]] = d
     return out

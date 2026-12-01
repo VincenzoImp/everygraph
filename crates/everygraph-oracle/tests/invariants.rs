@@ -348,28 +348,177 @@ fn sssp_edges_relaxed() {
 }
 
 #[test]
-fn sssp_has_tight_parent() {
+fn sssp_tight_tree() {
     let g = weighted_path();
     // d(3) = 2 is reachable by no edge.
     rejects(
         &g,
         &Kernel::Sssp { source: 0 },
         &Output::Reals(vec![Some(0.0), Some(1.0), Some(3.0), Some(2.0)]),
-        "sssp_has_tight_parent",
+        "sssp_tight_tree",
+    );
+}
+
+fn k4() -> Graph {
+    graph(4, &[(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)], false)
+}
+
+#[test]
+fn core_peel_order() {
+    // K4: core 3 everywhere; 2 is too low, and every other check accepts it.
+    let g = k4();
+    good(&g, &Kernel::CoreNumber);
+    rejects(
+        &g,
+        &Kernel::CoreNumber,
+        &Output::Ints(vec![Some(2); 4]),
+        "core_peel_order",
     );
 }
 
 #[test]
-fn core_bounded_by_degree() {
-    let g = sample();
-    let mut c = ints(good(&g, &Kernel::CoreNumber));
-    c[3] = Some(5);
+fn classes_connected() {
+    // {0, 1} and {2, 3} merged into one class: no edge leaves a class.
+    let g = graph(4, &[(0, 1), (2, 3)], false);
+    good(&g, &Kernel::Wcc);
     rejects(
         &g,
-        &Kernel::CoreNumber,
-        &Output::Ints(c),
-        "core_bounded_by_degree",
+        &Kernel::Wcc,
+        &Output::Labels(vec![0, 0, 0, 0]),
+        "classes_connected",
     );
+}
+
+/// Cycle 0 -> 1 -> 0, arc 1 -> 2, cycle 2 -> 3 -> 2: classes {0, 1} and {2, 3}.
+fn two_cycles() -> Graph {
+    graph(4, &[(0, 1), (1, 0), (1, 2), (2, 3), (3, 2)], true)
+}
+
+#[test]
+fn scc_classes_strongly_connected() {
+    let g = two_cycles();
+    good(&g, &Kernel::Scc);
+    // Over-merged: 2 cannot reach 0.
+    rejects(
+        &g,
+        &Kernel::Scc,
+        &Output::Labels(vec![0, 0, 0, 0]),
+        "scc_classes_strongly_connected",
+    );
+}
+
+#[test]
+fn scc_condensation_acyclic() {
+    let g = two_cycles();
+    // Under-merged: {0} and {1} form a cycle of classes.
+    rejects(
+        &g,
+        &Kernel::Scc,
+        &Output::Labels(vec![0, 1, 2, 2]),
+        "scc_condensation_acyclic",
+    );
+}
+
+/// Review 2026-12, r7-trust E3 (`docs/research/review-2026-12/r7-trust/experiments/e3.md`):
+/// the ten wrong outputs that the checks of the time accepted, and its four controls.
+/// Each must be rejected, and the right answer must pass.
+#[test]
+fn the_wrong_outputs_of_r7_e3_are_rejected() {
+    let weighted = |n, edges: &[(u32, u32)], w: &[f64]| {
+        let mut g = graph(n, edges, true);
+        g.weight = Some(w.to_vec());
+        g
+    };
+    let r = |x: &[Option<f64>]| Output::Reals(x.to_vec());
+    let i = |x: &[u64]| Output::Ints(x.iter().map(|&x| Some(x)).collect());
+    // 0 -> 1 (1), cycle 1 <-> 2 of weight w, 2 -> 3 (1).
+    let cycle = |w| weighted(4, &[(0, 1), (1, 2), (2, 1), (2, 3)], &[1.0, w, w, 1.0]);
+    // 0 -> 1 (1), unreachable cycle 2 <-> 3 of weight w.
+    let apart = |w| weighted(4, &[(0, 1), (2, 3), (3, 2)], &[1.0, w, w]);
+    let two = graph(4, &[(0, 1), (2, 3)], false);
+    let pendant = graph(5, &[(0, 1), (1, 2), (2, 0), (2, 3)], false);
+    let (s, w, k) = (Kernel::Sssp { source: 0 }, Kernel::Wcc, Kernel::CoreNumber);
+    let cases = [
+        (
+            "sssp, zero cycle, 0.5 too low",
+            cycle(0.0),
+            &s,
+            r(&[Some(0.0), Some(0.5), Some(0.5), Some(1.5)]),
+        ),
+        (
+            "sssp, zero cycle, 1 too low",
+            cycle(0.0),
+            &s,
+            r(&[Some(0.0), Some(0.0), Some(0.0), Some(1.0)]),
+        ),
+        (
+            "sssp, 1e-13 cycle, 0.5 too low",
+            cycle(1e-13),
+            &s,
+            r(&[Some(0.0), Some(0.5), Some(0.5), Some(1.5)]),
+        ),
+        (
+            "sssp, unreachable zero cycle at 0",
+            apart(0.0),
+            &s,
+            r(&[Some(0.0), Some(1.0), Some(0.0), Some(0.0)]),
+        ),
+        (
+            "sssp, positive cycle, 0.5 too low (control)",
+            cycle(1.0),
+            &s,
+            r(&[Some(0.0), Some(0.5), Some(1.5), Some(2.5)]),
+        ),
+        (
+            "sssp, unreachable positive cycle (control)",
+            apart(1.0),
+            &s,
+            r(&[Some(0.0), Some(1.0), Some(0.0), Some(1.0)]),
+        ),
+        (
+            "wcc, over-merged",
+            two.clone(),
+            &w,
+            Output::Labels(vec![0; 4]),
+        ),
+        (
+            "wcc, over-merged, directed input",
+            graph(4, &[(0, 1), (2, 3)], true),
+            &w,
+            Output::Labels(vec![0; 4]),
+        ),
+        (
+            "wcc, isolated node merged",
+            graph(3, &[(0, 1)], false),
+            &w,
+            Output::Labels(vec![0; 3]),
+        ),
+        (
+            "wcc, under-merged (control)",
+            two,
+            &w,
+            Output::Labels(vec![0, 1, 2, 2]),
+        ),
+        ("cores, all 0", pendant.clone(), &k, i(&[0; 5])),
+        (
+            "cores, triangle 1 too low",
+            pendant.clone(),
+            &k,
+            i(&[1, 1, 1, 1, 0]),
+        ),
+        ("cores, K4 at 2", k4(), &k, i(&[2; 4])),
+        (
+            "cores, too high (control)",
+            pendant,
+            &k,
+            i(&[2, 2, 2, 2, 0]),
+        ),
+    ];
+    for (name, g, kernel, wrong) in cases {
+        assert_ne!(good(&g, kernel), wrong, "{name}: not wrong");
+        let fired = check(kernel, &Projection::new(&g), None, &wrong);
+        assert!(!fired.is_empty(), "{name}: {wrong:?} accepted");
+    }
 }
 
 #[test]
@@ -601,7 +750,7 @@ fn every_invariant_has_a_negative_test() {
         .collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 34, "33 invariants plus `shape`: {names:?}");
+    assert_eq!(names.len(), 37, "36 invariants plus `shape`: {names:?}");
     for name in names {
         assert!(
             this.contains(&format!("fn {name}()")),

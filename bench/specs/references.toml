@@ -203,8 +203,8 @@ record = { tool = "Everygraph", version = "this revision", algorithm = "everygra
 record_json = { hash = "/hash" }
 conditions = { graph = "{graph}", tool = "Everygraph", kernel = "pagerank", precision = "f64", storage = "heap", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -219,8 +219,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap pr --g
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GAP", kernel = "pagerank", precision = "f64 (ScoreT = double; kDamp and 1/n stay f32)", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -235,8 +235,8 @@ command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs pr
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "pagerank", precision = "f64", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 
 [[benchmark]]
@@ -250,8 +250,8 @@ command = ["{pin}", "{cost}", "--graph", "{dataset}", "--kernel", "pr", "--reps"
 record = { tool = "COST", version = "frankmcsherry/COST d5bef75 (bench/references/cost-line)", algorithm = "single-thread PageRank over the edges in CSR order, f64, 20 iterations", options = "median of 5" }
 conditions = { graph = "{graph}", tool = "COST line", kernel = "pagerank", precision = "f64", storage = "heap", placement = "{single}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -265,8 +265,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit 
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "pagerank", precision = "f64", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -290,8 +290,8 @@ record = { tool = "Everygraph", version = "this revision", algorithm = "everygra
 record_json = { hash = "/hash" }
 conditions = { graph = "{graph}", tool = "Everygraph", kernel = "components", storage = "heap", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -306,8 +306,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap cc --g
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GAP", kernel = "components", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -322,8 +322,8 @@ command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs cc
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "components", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 
 [[benchmark]]
@@ -337,8 +337,8 @@ command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs co
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "ConnectIt", kernel = "components", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 
 [[benchmark]]
@@ -352,8 +352,8 @@ command = ["{pin}", "{cost}", "--graph", "{dataset}", "--kernel", "uf", "--reps"
 record = { tool = "COST", version = "frankmcsherry/COST d5bef75 (bench/references/cost-line)", algorithm = "single-thread union-find by rank over the edges in CSR order", options = "median of 5" }
 conditions = { graph = "{graph}", tool = "COST line", kernel = "components", storage = "heap", placement = "{single}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -367,8 +367,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit 
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "components", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -383,8 +383,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} igraph components 
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "python-igraph", kernel = "components", level = "in-process call from Python", storage = "heap", placement = "{single}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -401,8 +401,8 @@ record = { tool = "Everygraph", version = "this revision", algorithm = "everygra
 record_json = { hash = "/hash" }
 conditions = { graph = "{graph}", tool = "Everygraph", kernel = "kcore", storage = "heap", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -417,8 +417,8 @@ command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs kc
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "kcore", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 
 [[benchmark]]
@@ -432,8 +432,8 @@ command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} pkc kco
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "Parallel-KCore", kernel = "kcore", storage = "heap", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 
 [[benchmark]]
@@ -446,8 +446,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit 
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "kcore", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -462,8 +462,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} igraph kcore --gra
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "python-igraph", kernel = "kcore", level = "in-process call from Python", storage = "heap", placement = "{single}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -629,8 +629,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap tc --g
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GAP", kernel = "triangles", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 
@@ -645,8 +645,8 @@ command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs tc
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "triangles", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "triangles", json = "/triangles" },
 ]
 
@@ -661,8 +661,8 @@ command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit 
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "triangles", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
 metric = [
-  { name = "seconds", json = "/seconds", unit = "s" },
-  { name = "seconds_min", json = "/seconds_min", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "triangles", json = "/result/triangles" },
 ]
 

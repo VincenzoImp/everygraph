@@ -111,6 +111,10 @@ pub struct Roots {
     pub data: Option<PathBuf>,
     /// A source whose estimated memory ([`estimate`]) exceeds this is refused.
     pub max_memory: u64,
+    /// Also run the in-process references through the harness, metamorphic relations
+    /// included ([`crate::relations`]), on every graph above
+    /// [`crate::corpus::PYTHON_MAX_NODES`]: the graphs no Python reference checks.
+    pub relations: bool,
 }
 
 impl Roots {
@@ -131,6 +135,7 @@ impl Roots {
                 .unwrap_or_else(|| golden.parent().unwrap_or(golden).join(".cache")),
             data: var("EVERYGRAPH_ORACLE_DATA"),
             max_memory: DEFAULT_MAX_MEMORY,
+            relations: false,
         }
     }
 }
@@ -407,6 +412,11 @@ fn check_file(roots: &Roots, path: &Path) -> GoldenResult {
         Err(e) => return fail(name, e.to_string()),
     };
     let got = compute(&g);
+    let findings = if roots.relations && g.n > crate::corpus::PYTHON_MAX_NODES {
+        relations(g)
+    } else {
+        Vec::new()
+    };
     let mut agreed = 0;
     let mut mismatched = Vec::new();
     for (key, want) in &f.values {
@@ -420,6 +430,7 @@ fn check_file(roots: &Roots, path: &Path) -> GoldenResult {
             None => mismatched.push(format!("{key}: not computed by the Rust check")),
         }
     }
+    mismatched.extend(findings);
     if mismatched.is_empty() {
         GoldenResult {
             name,
@@ -431,6 +442,27 @@ fn check_file(roots: &Roots, path: &Path) -> GoldenResult {
             outcome: Err(mismatched.join("; ")),
         }
     }
+}
+
+/// The in-process references on `g` through the harness: invariants and relations.
+fn relations(g: Graph) -> Vec<String> {
+    let p = crate::projection::Projection::new(&g);
+    let entry = crate::corpus::Entry {
+        kernels: crate::corpus::kernels_for(&g, &p),
+        graph: g,
+    };
+    let prepared = crate::plugin::Prepared {
+        entry,
+        projection: p,
+        dir: None,
+        references: None,
+    };
+    let options = crate::plugin::Options {
+        skip_rust_reference: true,
+        ..crate::plugin::Options::default()
+    };
+    let report = crate::plugin::run(&crate::plugin::RustReference, &[prepared], options);
+    report.findings.iter().map(ToString::to_string).collect()
 }
 
 /// Checks every `*.json` golden file in `roots.golden` (or only those named in `only`).

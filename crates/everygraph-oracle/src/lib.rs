@@ -18,7 +18,8 @@
 //! | [`kernel`] | the kernels that can be asked for and the canonical form of answers |
 //! | [`reference`](mod@reference) | sequential in-process reference kernels |
 //! | [`compare`] | comparators and tolerances |
-//! | [`invariants`] | checks that need no reference |
+//! | [`invariants`] | checks that need no reference: certificates where a kernel has one |
+//! | [`relations`] | metamorphic relations: the kernel's answers on a graph and on a transformed one |
 //! | [`plugin`] | the [`KernelUnderTest`] trait and the harness |
 //! | [`external`] | the protocol for kernels in another process (the lab prototypes) |
 //! | [`toy`] | a toy kernel with seeded bugs, the proof that the checks catch them |
@@ -74,6 +75,7 @@ pub mod ldbc;
 pub mod plugin;
 pub mod projection;
 pub mod reference;
+pub mod relations;
 pub mod rng;
 pub mod strategies;
 pub mod toy;
