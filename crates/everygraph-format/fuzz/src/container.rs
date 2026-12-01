@@ -119,7 +119,10 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
     seen.see(&identity);
     if let Ok(listed) = file.results() {
         for r in &listed {
-            assert!(!r.of_this_graph || identity.is_ok(), "a result of no identity");
+            assert!(
+                !r.of_this_graph || identity.is_ok(),
+                "a result of no identity"
+            );
         }
     }
     if let Ok(copy) = compact(&file, Mem::default()) {
@@ -127,7 +130,11 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
         assert!(copy.verify_all().is_ok());
         assert_eq!(contents(&copy, seen), contents(&file, seen));
         if let Ok(id) = identity {
-            assert_eq!(copy.graph_identity().ok(), Some(id), "compaction keeps the identity");
+            assert_eq!(
+                copy.graph_identity().ok(),
+                Some(id),
+                "compaction keeps the identity"
+            );
         }
     }
 }
@@ -198,7 +205,11 @@ fn graph(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
     }
     let n = u32::from(op[1] % 5) + 1;
     let lists: Vec<Vec<u32>> = (0..n)
-        .map(|v| (0..n).filter(|&t| (u32::from(op[2]) >> ((v + t) % 8)) & 1 == 1).collect())
+        .map(|v| {
+            (0..n)
+                .filter(|&t| (u32::from(op[2]) >> ((v + t) % 8)) & 1 == 1)
+                .collect()
+        })
         .collect();
     let mut offsets = vec![0u64];
     for l in &lists {
@@ -251,11 +262,21 @@ fn damaged(bytes: &[u8], seen: &mut Outcome) {
         let file = Container::open(MemorySource::new(clean.as_slice())).unwrap();
         (file.generation(), contents(&file, seen))
     };
-    let report = verify(&MemorySource::new(clean.as_slice()), Depth::Deep, &Memory::unlimited());
+    let report = verify(
+        &MemorySource::new(clean.as_slice()),
+        Depth::Deep,
+        &Memory::unlimited(),
+    );
     let report = report.unwrap();
-    assert!(report.notes.is_empty(), "a file written without failures has nothing to note");
     assert!(
-        !report.problems.iter().any(|p| p.what.contains("identity") || p.what.contains("digest")),
+        report.notes.is_empty(),
+        "a file written without failures has nothing to note"
+    );
+    assert!(
+        !report
+            .problems
+            .iter()
+            .any(|p| p.what.contains("identity") || p.what.contains("digest")),
         "verify computes the identity and digests the writer recorded: {:?}",
         report.problems
     );

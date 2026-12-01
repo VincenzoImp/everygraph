@@ -84,11 +84,28 @@ fn build(bytes: &[u8]) -> Option<Vec<u8>> {
             .collect(),
         ..Provenance::default()
     };
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index, None)
-        .ok()?;
-    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data, None)
-        .ok()?;
-    identity::seal(&mut w, "provenance/ingest", record, false, &Memory::unlimited()).ok()?;
+    w.add_section(
+        "adjacency.out.index",
+        Kind::ADJACENCY_INDEX,
+        &encoded.index,
+        None,
+    )
+    .ok()?;
+    w.add_section(
+        "adjacency.out.data",
+        Kind::ADJACENCY_DATA,
+        &encoded.data,
+        None,
+    )
+    .ok()?;
+    identity::seal(
+        &mut w,
+        "provenance/ingest",
+        record,
+        false,
+        &Memory::unlimited(),
+    )
+    .ok()?;
     let csr = Csr::new(&offsets, &targets).ok()?;
     let memory = Memory::unlimited();
     let options = Options::default();
