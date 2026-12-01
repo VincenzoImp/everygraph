@@ -3,7 +3,7 @@
 Read this first. It says where the project is now; it is not a journal. At the end of a
 session, replace what is no longer true.
 
-## Where we are (2026-11-30)
+## Where we are (2026-12-01)
 
 - **The repository** is public (`VincenzoImp/everygraph`). The board is
   `users/VincenzoImp/projects/7`. Every commit is signed off; the DCO check runs on every
@@ -34,12 +34,15 @@ session, replace what is no longer true.
 Development runs from F0 and F1, one agent per issue on separate parts of the code, with
 `sccache` as the shared compiler cache:
 
-- #406 `f0-01-sources` (owns the edge-map `Source` trait and the sources);
-- #408 `f0-03-planner-time-model` (owns `planner/` until it merges);
-- #192 `m3-16-metamorphic-oracle` (owns the oracle crate);
-- #432 `f1-15-eg-identity-and-results` (owns `eg-container.md` and the container identity);
-- #24 `m1-10-graph-families` (owns `datasets/`);
-- #414 `f0-09-lab` (owns `lab/`).
+- #406 `f0-01-sources`, PR #510 (owns the edge-map `Source` trait and the sources);
+- #432 `f1-15-eg-identity-and-results`, PR #516 (owns `eg-container.md` and the container
+  identity);
+- #426 `f1-09-validation-matrix`, PR #522 (owns `bench/matrix.toml` and `tools/matrix.py`).
+
+Merged since the plan was published: the lab cleanup (#414), the planner without its time
+model (#408), the graphs of the validation matrix (#24), the M1 records (#428), the oracle
+(#192), flaky tests (#230), fuzzing in CI (#191), the harness records (#286), fault
+injection (#190) and the selection model (#460).
 
 `rs-06-review-batch-c` is done (PRs #397, #403, #404): its Leiden result decides
 `f3-02-leiden-schedule` (option A in local moving only, plus swap prevention, in RAM;
@@ -54,8 +57,7 @@ refinement out of core still needs option B or D).
   a blocker.
 - **REPORT § 10:** renting multi-socket servers for a day (NUMA, many cores); a run script
   on the owner's laptop; a slow drive on this host; the colour rule of the map (preview
-  first); branch protection; RAPL access; a second release-rights holder (D-20); deleting
-  the two stale `lab-m1-*` branches.
+  first); branch protection; RAPL access; a second release-rights holder (D-20).
 
 ## Lessons that still change behaviour
 

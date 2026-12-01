@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(first_word(10, 9), 1);
         assert_eq!(first_word(10, 11), 2);
         // Byte-identical to the lab's zigzag of the 64-bit difference wherever that fits
-        // 32 bits (lab/m1-13-compressed/src/store.rs).
+        // 32 bits (`79446ebc88b2:lab/m1-13-compressed/src/store.rs`).
         let lab = |v: i64, x: i64| u32::try_from(((x - v) << 1) ^ ((x - v) >> 63)).unwrap();
         for (v, x) in [(0i64, 1i64), (100, 3), (1 << 30, 0), (0, (1 << 31) - 1)] {
             let (v32, x32) = (u32::try_from(v).unwrap(), u32::try_from(x).unwrap());
