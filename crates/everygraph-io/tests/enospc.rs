@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A real full disk (issue #190): a commit to a graph file on a 256 KiB `tmpfs` fails
-//! with `ENOSPC`, and the file still reads as its last commit. The test mounts the
-//! `tmpfs` inside an unprivileged user and mount namespace (`unshare`), so it needs no
-//! root; where such namespaces are not allowed (GitHub's Ubuntu 24.04 runners restrict
-//! them), it says so and passes. The same failure at every step is swept in memory by
-//! `everygraph-format`'s `tests/faults.rs`.
+//! with `ENOSPC`, and the file still reads as its last commit. CI mounts the `tmpfs`
+//! with `sudo` and names it in `EVERYGRAPH_TEST_SMALL_DISK` (GitHub's Ubuntu 24.04
+//! runners refuse unprivileged user namespaces). Elsewhere the test mounts it inside an
+//! unprivileged user and mount namespace (`unshare`), so it needs no root; where such
+//! namespaces are not allowed, it says so and passes. The same failure at every step is
+//! swept in memory by `everygraph-format`'s `tests/faults.rs`.
 
 #![forbid(unsafe_code)]
 #![cfg(target_os = "linux")]
@@ -21,6 +22,8 @@ use everygraph_io::{FileSink, FileSource};
 
 /// Set in the child process, to the directory where the `tmpfs` is mounted.
 const CHILD: &str = "EVERYGRAPH_TEST_TMPFS";
+/// Set by CI to an empty `tmpfs` of 256 KiB that this user can write.
+const MOUNTED: &str = "EVERYGRAPH_TEST_SMALL_DISK";
 const TEST: &str = "a_full_disk_fails_the_commit_and_keeps_the_last_one";
 /// The exit status of the child when the mount is refused.
 const NO_MOUNT: i32 = 77;
@@ -29,6 +32,12 @@ const NO_MOUNT: i32 = 77;
 fn a_full_disk_fails_the_commit_and_keeps_the_last_one() {
     if let Some(dir) = std::env::var_os(CHILD) {
         on_a_small_disk(Path::new(&dir));
+        return;
+    }
+    if let Some(dir) = std::env::var_os(MOUNTED) {
+        let dir = Path::new(&dir);
+        on_a_small_disk(dir);
+        std::fs::remove_file(dir.join("graph.eg")).unwrap();
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("enospc-{}", std::process::id()));

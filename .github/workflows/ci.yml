@@ -222,6 +222,13 @@ jobs:
         with:
           name: tests
           path: ${{ runner.temp }}
+      # A small disk for the real ENOSPC test (crates/everygraph-io/tests/enospc.rs):
+      # these runners refuse the unprivileged user namespace the test mounts one in.
+      - name: Mount a 256 KiB tmpfs
+        run: |
+          sudo mkdir -p /mnt/eg-small-disk
+          sudo mount -t tmpfs -o "size=256k,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/eg-small-disk
+          echo "EVERYGRAPH_TEST_SMALL_DISK=/mnt/eg-small-disk" >> "$GITHUB_ENV"
       - name: nextest
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst"
