@@ -2,6 +2,7 @@
 """The tables of bench/specs/references.toml, from its rows and its validation:
 
     python3 tables.py DIR ROWS.jsonl [ROWS.jsonl ...] [--times | --best]
+    python3 tables.py --order CONSECUTIVE.jsonl INTERLEAVED.jsonl
 
 - the validation of every tool's output against Everygraph's (`validation-<graph>.json` in
   DIR, lines of `bench/runners/run.py validate`);
@@ -12,6 +13,10 @@ With `--best` (official rows only): per kernel, graph and thread count, Everygra
 the fastest other tool that passed its validation, with algorithm, precision, storage and
 measurement level of both in the same row, the ratio of the medians, and the cause and
 issue of a gap (`GAPS`).
+
+With `--order`: the order check of #265, the same cases run consecutively and then
+interleaved; per case the median of each run and their ratio with a 95% percentile
+bootstrap interval (each run resampled on its own, 10,000 resamples, seeded).
 
 A row is shown only when its tool passed the last validation of its graph and kernel
 (`passed`): a tool whose output was not checked, or differs, is not reported (#265).
@@ -189,7 +194,35 @@ def best_table(rows, validation):
         print(f"| {kernel} | — | — | {why} | | | | | |")
 
 
+def order_table(consecutive, interleaved):
+    """Interleaved against consecutive order, per case: medians and their ratio."""
+    import random
+
+    def counted(rows):
+        by = defaultdict(list)
+        for r in rows:
+            if r["status"] == "ok" and not r.get("disturbance", {}).get("disturbed"):
+                by[r["case"]].append(r["metrics"][r["primary"]])
+        return by
+
+    a, b = counted(consecutive), counted(interleaved)
+    rng = random.Random(265)
+    print("| case | consecutive s | interleaved s | ratio [95% interval] | n |")
+    print("|---|---|---|---|---|")
+    for case in a:
+        if case not in b or len(a[case]) < 2 or len(b[case]) < 2:
+            continue
+        ratios = sorted(statistics.median(rng.choices(b[case], k=len(b[case])))
+                        / statistics.median(rng.choices(a[case], k=len(a[case]))) for _ in range(10000))
+        ma, mb = statistics.median(a[case]), statistics.median(b[case])
+        print(f"| {case} | {ma:.4g} | {mb:.4g} | {mb / ma:.3f} [{ratios[250]:.3f}, {ratios[9749]:.3f}] | "
+              f"{len(a[case])}, {len(b[case])} |")
+
+
 def main(argv):
+    if argv[:1] == ["--order"]:
+        order_table(*([json.loads(line) for line in open(path)] for path in argv[1:3]))
+        return
     times, best = "--times" in argv, "--best" in argv
     args = [a for a in argv if a not in ("--times", "--best")]
     validation = load_validation(args[0])
