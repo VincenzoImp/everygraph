@@ -27,7 +27,7 @@ use std::ops::Range;
 
 use everygraph_core::{
     ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryKind, NodeId,
-    ReadError, Reservation, par,
+    ReadError, Reservation, Rounding, par,
 };
 
 use crate::adjacency::{
@@ -333,7 +333,8 @@ fn read_part<'f, S: ByteSource>(
 /// read a part at a time (twice its bound), the `.events` section and its parse, the
 /// group starts and leaves, and per task that runs one group's records and one list.
 /// `longest` bounds the longest lists, one per thread, in any order; a list is also at
-/// most `nodes` long. A build checks it before any work, with its other steps.
+/// most `nodes` long. A task's two buffers hold whole pages as `rounding` says. A build
+/// checks it before any work, with its other steps.
 #[must_use]
 pub fn pass_bytes(
     nodes: u64,
@@ -341,6 +342,7 @@ pub fn pass_bytes(
     data_bytes: u64,
     events: Option<u64>,
     longest: &[u64],
+    rounding: Rounding,
 ) -> u64 {
     let index = index_bytes_bound(nodes, entries, data_bytes).unwrap_or(u64::MAX);
     let events = events.map_or(0, |e| {
@@ -356,6 +358,7 @@ pub fn pass_bytes(
         (record_bound(group) + u64::from(GROUP))
             .min(data_bytes)
             .saturating_add(4 * (list + 3))
+            .saturating_add(rounding.most(2))
     };
     let mut longest = longest.to_vec();
     longest.sort_unstable_by(|a, b| b.cmp(a));
@@ -655,25 +658,27 @@ pub(crate) fn whole<'f, S: ByteSource>(
     Ok(Cow::Owned(buf))
 }
 
-/// Makes `buf` `len` long, `held` covering its capacity. A buffer that grows gets exactly
-/// `len`, and while it moves, `held` covers the old block beside the new one: a doubled
-/// capacity, or the old block, would be heap no reservation holds, as large as the
-/// longest list (a hub's).
+/// Makes `buf` `len` long, `held` (its own reservation) covering its capacity in whole
+/// pages. A buffer that grows gets exactly `len`, in a new block made after the old one
+/// is freed: every caller overwrites the whole buffer, so nothing is copied, and the two
+/// blocks are never held together. A doubled capacity would be memory no reservation
+/// holds, as large as the longest list (a hub's).
 fn lengthen<T: Copy + Default, A: Allocator>(
     buf: &mut Vec<T, A>,
     len: usize,
     held: &mut Reservation,
 ) -> Result<(), Stop> {
     if len > buf.capacity() {
-        let size = size_of::<T>() as u64;
-        let (old, new) = (buf.capacity() as u64 * size, len as u64 * size);
+        let new = len as u64 * size_of::<T>() as u64;
         if new > MAX_READ {
             return Err(Stop::TooLarge(new));
         }
-        held.try_resize(held.bytes().max(old + new))
+        let rounding = held.memory().pages().rounding();
+        held.try_resize(held.bytes().max(rounding.block(new)))
             .map_err(Stop::Budget)?;
-        buf.reserve_exact(len - buf.len());
-        held.shrink(held.bytes().saturating_sub(buf.capacity() as u64 * size));
+        buf.clear();
+        buf.shrink_to_fit();
+        buf.reserve_exact(len);
     }
     buf.resize(len, T::default());
     Ok(())

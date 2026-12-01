@@ -22,8 +22,8 @@
 //! makes it for every directed graph unless told not to.
 
 use std::num::NonZeroUsize;
-
 use std::ops::Range;
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
@@ -33,14 +33,14 @@ use everygraph_format::columns::{ColumnLayout, SectionNames};
 use everygraph_format::container::{Container, ContainerError, Entry, Writer};
 
 use super::columns::{Copied, Item, Out, outputs_of};
-use super::lists::{Context, Names, fill_lists, write_lists};
+use super::lists::{Context, Names, fill_lists, fixed_bytes, write_lists};
 use super::rows::{BlockCounts, Items};
 use super::{
     BuildError, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS, OUT_DATA,
-    OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning, read_section,
-    widen,
+    OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning, buffer,
+    read_section, widen,
 };
-use crate::ids::Scratch;
+use crate::ids::{Buf, Scratch};
 
 /// The section names of the in-adjacency.
 pub(super) const IN: Names = Names {
@@ -64,6 +64,43 @@ pub(super) struct Transposed {
 
 /// Rows of a column read at a time.
 const PIECE_ROWS: u64 = 512;
+
+/// The out-lists of the transposition's blocks: what the cut of the out-adjacency
+/// checks for the transposition that follows it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reads {
+    /// Entries of the out-lists a block reads at least (`Tuning::transpose_block`).
+    pub(super) block_entries: u64,
+    /// The stored columns with a value per event, and with a value per pair.
+    pub(super) columns: (u64, u64),
+}
+
+/// The stored columns `columns` with a value per event, and with a value per pair.
+pub(super) fn columns_of(columns: &[Out]) -> (u64, u64) {
+    let per_event = widen(columns.iter().filter(|c| c.per_event()).count());
+    (per_event, widen(columns.len()) - per_event)
+}
+
+/// Bytes one block of out-lists in flight holds, of `entries` entries, `events` events
+/// and `lists` lists, whose records take `read` bytes when the data section is not in
+/// memory: its decoded lists, from the heap, and from the budget's pages its records and
+/// each column's values with the piece they are read through. Returns the bytes in all
+/// and those from the pages.
+pub(super) fn block_bytes(
+    entries: u64,
+    events: u64,
+    lists: u64,
+    read: u64,
+    (per_event, per_pair): (u64, u64),
+) -> (u64, u64) {
+    let values = if per_event + per_pair == 0 {
+        0
+    } else {
+        (events * per_event + entries * per_pair) * 8 + PIECE_ROWS * 8
+    };
+    let pages = read + values;
+    ((entries + 8) * 4 + lists * 16 + pages, pages)
+}
 
 /// A column of the out-adjacency, as the transposition reads it: 8-byte values without
 /// nulls (`docs/spec/eg-columns.md` § 3), batch after batch.
@@ -118,13 +155,13 @@ impl OutColumn {
         })
     }
 
-    /// Appends the values of `rows` to `out`.
+    /// Appends the values of `rows` to `out`, read through `bytes`.
     fn read<R: ByteSource>(
         &self,
         source: &R,
         rows: Range<u64>,
-        out: &mut Vec<u64>,
-        bytes: &mut Vec<u8>,
+        out: &mut Buf<u64>,
+        bytes: &mut Buf<u8>,
     ) -> Result<(), BuildError> {
         let mut row = rows.start;
         while row < rows.end {
@@ -148,6 +185,19 @@ impl OutColumn {
     }
 }
 
+/// What the blocks of out-lists in flight reserve.
+const IN_FLIGHT: &str = "out-lists in flight";
+
+/// Room for one block of out-lists in flight ([`Reversed::room`]).
+struct Room<'r>(&'r Mutex<usize>, &'r Condvar);
+
+impl Drop for Room<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.1.notify_one();
+    }
+}
+
 /// The items of the in-adjacency, read from the out-adjacency.
 struct Reversed<'a, R> {
     index: &'a AdjacencyIndex,
@@ -163,6 +213,11 @@ struct Reversed<'a, R> {
     starts: Vec<u32>,
     /// The buffers of the blocks in flight.
     buffers: Reservation,
+    /// Of [`buffers`](Self::buffers), the bytes from the budget's pages.
+    pages: u64,
+    /// Blocks that may still be read at once: as many as the reservation holds.
+    idle: Mutex<usize>,
+    returned: Condvar,
 }
 
 impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
@@ -174,7 +229,7 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
         data: &Entry,
         columns: Vec<OutColumn>,
         memory: &Memory,
-        threads: usize,
+        (threads, left): (usize, u64),
         block_entries: u64,
     ) -> Result<Self, BuildError> {
         let entry = |v: u32| index.entry_offset(NodeId::new(v)).get();
@@ -193,7 +248,8 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
             widen(columns.iter().filter(|c| c.per_event).count()),
             widen(columns.iter().filter(|c| !c.per_event).count()),
         );
-        let mut most = 0;
+        let rounding = memory.pages().rounding();
+        let (mut most, mut most_pages) = (0, 0);
         for w in starts.windows(2) {
             let (first, last) = (entry(w[0]), entry(w[1]));
             let entries = last - first;
@@ -205,14 +261,24 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
             } else {
                 records.end - records.start
             };
-            // Each column's values, and the piece of bytes they are read through.
-            let values = (events * per_event + entries * per_pair) * 8 + PIECE_ROWS * 8;
-            most = most.max((entries + 8) * 4 + lists * 16 + read + values);
+            let columns = (per_event, per_pair);
+            let (all, pages) = block_bytes(entries, events, lists, read, columns);
+            // Each buffer from the pages holds whole pages: the records, each column's
+            // values and the piece they are read through.
+            let rounded = rounding.most(2 + per_event + per_pair);
+            most = most.max(all + rounded);
+            most_pages = most_pages.max(pages + rounded);
         }
+        // As many blocks at once as the threads, if the budget holds them beside `left`,
+        // else fewer: one at least.
+        let blocks = starts.len() - 1;
+        let room = memory.available().saturating_sub(left);
+        let fit = usize::try_from(room / most.max(1)).unwrap_or(usize::MAX);
+        let sets = threads.min(blocks).min(fit).max(1);
         let buffers = memory.reserve(
-            "out-lists in flight",
+            IN_FLIGHT,
             MemoryKind::Anonymous,
-            most.saturating_mul(widen(threads)),
+            most.saturating_mul(widen(sets)),
         )?;
         Ok(Self {
             index,
@@ -223,7 +289,24 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
             columns,
             starts,
             buffers,
+            pages: most_pages.saturating_mul(widen(sets)),
+            idle: Mutex::new(sets),
+            returned: Condvar::new(),
         })
+    }
+
+    /// Waits for room for one more block in flight; the room is given back when the
+    /// guard is dropped.
+    fn room(&self) -> Room<'_> {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        while *idle == 0 {
+            idle = self
+                .returned
+                .wait(idle)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *idle -= 1;
+        Room(&self.idle, &self.returned)
     }
 
     /// The offset of the first event of out-entry `entry` (`entries` gives `events`).
@@ -306,12 +389,13 @@ impl<R: ByteSource + Sync> Items<u32> for Reversed<'_, R> {
     }
 
     fn items(&self, block: usize, mut f: impl FnMut(u32, u32)) -> Result<BlockCounts, BuildError> {
+        let _room = self.room();
         self.each(block, |t, v, _, _| f(t, v))?;
         Ok(BlockCounts::default())
     }
 
     fn held(&self) -> u64 {
-        self.buffers.bytes()
+        self.pages
     }
 }
 
@@ -321,7 +405,7 @@ impl<R: ByteSource + Sync, const N: usize> Items<Copied<N>> for Reversed<'_, R> 
     }
 
     fn held(&self) -> u64 {
-        self.buffers.bytes()
+        self.pages
     }
 
     fn items(
@@ -333,7 +417,9 @@ impl<R: ByteSource + Sync, const N: usize> Items<Copied<N>> for Reversed<'_, R> 
         let entry = |v: u32| self.index.entry_offset(NodeId::new(v)).get();
         let (entry0, entry1) = (entry(self.starts[block]), entry(self.starts[block + 1]));
         let (event0, event1) = (self.event_of(entry0)?, self.event_of(entry1)?);
-        let mut bytes = Vec::new();
+        let _room = self.room();
+        let memory = self.buffers.memory();
+        let mut bytes = buffer(memory, to_usize(PIECE_ROWS * 8), IN_FLIGHT)?;
         let mut values = Vec::with_capacity(self.columns.len());
         for column in &self.columns {
             let rows = if column.per_event {
@@ -342,7 +428,7 @@ impl<R: ByteSource + Sync, const N: usize> Items<Copied<N>> for Reversed<'_, R> 
                 entry0..entry1
             };
             // Exactly the rows reserved for (`Reversed::new`): it never grows past them.
-            let mut out = Vec::with_capacity(to_usize(rows.end - rows.start));
+            let mut out = buffer(memory, to_usize(rows.end - rows.start), IN_FLIGHT)?;
             column.read(self.source, rows, &mut out, &mut bytes)?;
             values.push(out);
         }
@@ -484,6 +570,12 @@ where
     for<'x> Reversed<'x, K>: Items<T>,
 {
     let filled = {
+        // What the passes need beside the blocks in flight (`fill_lists`): the item
+        // counts, the index builder and the fixed buffers.
+        let nodes = u64::from(out.index.nodes());
+        let left = nodes * (4 + 4 + 8)
+            + cx.memory.pages().rounding().most(3)
+            + fixed_bytes::<T>(cx.threads, cx.tuning, columns.len());
         let items = Reversed::new(
             out.index,
             out.events,
@@ -491,10 +583,10 @@ where
             out.data,
             out.columns,
             cx.memory,
-            cx.threads,
+            (cx.threads, left),
             cx.tuning.transpose_block,
         )?;
-        fill_lists(&items, out.index.nodes(), false, columns.len(), cx)?
+        fill_lists(&items, out.index.nodes(), false, (columns.len(), None), cx)?
     };
     let transposed = Transposed {
         spilled_bytes: filled.spilled_bytes,

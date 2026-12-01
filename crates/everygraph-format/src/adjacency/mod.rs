@@ -69,7 +69,7 @@ use std::fmt;
 use everygraph_core::InsufficientBudget;
 
 pub use decode::{Adjacency, Batch};
-pub use encode::{Encoded, encode};
+pub use encode::{BLOCK_ENTRIES, Encoded, encode};
 pub use events::AdjacencyEvents;
 pub use index::AdjacencyIndex;
 pub use merge::{merge, union_degrees};

@@ -7,12 +7,15 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use everygraph_core::{InsufficientBudget, MemoryError, widen};
-use everygraph_format::adjacency::{events_section_bytes, index_bytes_bound, record_bound};
+use everygraph_core::{InsufficientBudget, MemoryError, Rounding, widen};
+use everygraph_format::adjacency::{
+    BLOCK_ENTRIES, events_section_bytes, index_bytes_bound, record_bound,
+};
 use everygraph_format::identity;
 
 use super::columns::Item;
 use super::fill::record;
+use super::transpose::{Reads, block_bytes};
 use super::{BuildError, Regime, Tuning};
 
 /// Bytes per item, which depend on what an item carries.
@@ -57,8 +60,13 @@ pub(super) struct Work {
     /// While the items are read and sent to their buckets.
     pub(super) reading: u64,
     /// After the reads, when the blocks they hold are given back: the rounds loaded from
-    /// spill files, the index, the `.events` section and the graph identity.
+    /// spill files, the index, the `.events` section, the graph identity, and the
+    /// transposition that follows the out-adjacency.
     pub(super) after: u64,
+    /// The transposition's reads, when the in-adjacency follows.
+    pub(super) transposition: Option<Reads>,
+    /// How the budget's pages round a buffer.
+    pub(super) rounding: Rounding,
 }
 
 /// The cut of the items.
@@ -74,6 +82,8 @@ pub(super) struct Layout {
     pub(super) resident_rounds: usize,
     /// Text blocks per block of the scatter.
     pub(super) group: usize,
+    /// The memory after the reads ([`Work::after`]).
+    pub(super) after: u64,
     /// The first bucket of each window of `2^WINDOW_BITS` nodes.
     windows: Vec<u32>,
     /// Bytes per item.
@@ -105,6 +115,8 @@ impl Layout {
         let Work {
             reading: work,
             after,
+            transposition,
+            rounding,
         } = work;
         let round_bytes = work / 4;
         let per_item = finish_bytes(1 << 20, 0, costs) >> 20;
@@ -177,6 +189,7 @@ impl Layout {
             record_bound(items) + u64::from(nodes),
             events.then_some(items),
             &longest,
+            rounding,
         );
         // The identity pass reads each part of the index and the whole `.events` section
         // into one buffer when the sink is not mapped: only wasm32 limits one.
@@ -185,6 +198,19 @@ impl Layout {
                 "an index or .events section larger than one buffer of this target",
             ));
         }
+        // The transposition parses the index and the `.events` section whole (three times
+        // each, `read_section`) and reads one block of out-lists at least: its entries are
+        // at least `block_entries` and at most one more block of the index, whose
+        // entries are at most `BLOCK_ENTRIES` or one list; its events and lists at most the
+        // graph's, its records at most a byte per list beyond their bound, and its buffers
+        // from the pages (at most six, with four columns) in whole pages.
+        let transposition = transposition.map_or(0, |reads| {
+            let list = longest.iter().max().map_or(0, |&l| l.min(u64::from(nodes)));
+            let entries = items.min(reads.block_entries + BLOCK_ENTRIES.max(list));
+            let read = record_bound(entries) + u64::from(nodes);
+            let (block, _) = block_bytes(entries, items, u64::from(nodes), read, reads.columns);
+            block + rounding.most(6) + 3 * index + events_section / 2 * 3
+        });
         // The largest bucket must be finished on its own, loaded from a spill: after the
         // reads, with nothing resident.
         let largest = (0..buckets)
@@ -199,6 +225,7 @@ impl Layout {
             ("the adjacency index", index),
             ("the .events section", events_section),
             ("the graph identity", identity),
+            ("out-lists in flight", transposition),
         ] {
             if needed > after {
                 return Err(BuildError::Budget(InsufficientBudget::new(
@@ -258,6 +285,7 @@ impl Layout {
             .collect();
         Ok(Self {
             group: scatter_table(blocks, resident).0,
+            after,
             starts,
             offsets,
             rounds,

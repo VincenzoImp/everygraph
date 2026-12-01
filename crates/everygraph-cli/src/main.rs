@@ -71,6 +71,8 @@ Start here
 );
 
 fn main() -> ExitCode {
+    // Before any thread starts: the command line owns its process's allocator.
+    everygraph_io::pin_heap();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let json = args.iter().any(|a| a == "--json");
     let status = match args::parse(&args) {

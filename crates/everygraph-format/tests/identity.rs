@@ -14,7 +14,7 @@ mod support;
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError};
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, Rounding};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
@@ -195,6 +195,7 @@ fn the_pass_holds_at_most_its_bound() {
                 data,
                 (events > entries).then_some(events),
                 &[list],
+                Rounding::NONE,
             );
             assert!(
                 budget.peak() <= bound,
@@ -206,12 +207,37 @@ fn the_pass_holds_at_most_its_bound() {
     }
 }
 
+/// Two hubs in one task: both of its buffers grow once more for the second, and the old
+/// block of each is freed before its new one is made.
+#[test]
+fn growing_hubs_in_one_task_stay_within_the_bound() {
+    let n = 3 * GROUP;
+    let lists: Lists = (0..n)
+        .map(|v| {
+            if v < 2 {
+                (2 - v..n).map(|t| (t, 1)).collect()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    let w = graph(&lists);
+    let budget = Arc::new(Budget::new(u64::MAX));
+    let memory = Memory::from(Arc::clone(&budget));
+    compute(&Unmapped(w.sink()), w.entries(), true, &memory).unwrap();
+    let entries = lists.iter().map(Vec::len).sum::<usize>() as u64;
+    let data = w.get("adjacency.out.data").unwrap().len;
+    let longest = lists.iter().map(Vec::len).max().unwrap() as u64;
+    let bound = pass_bytes(n.into(), entries, data, None, &[longest], Rounding::NONE);
+    assert!(budget.peak() <= bound, "{} above {bound}", budget.peak());
+}
+
 /// The bound adds the longest lists of the tasks that can run at once: no more of them
 /// than the pass has tasks, each list at most the node count, in any order.
 #[test]
 fn the_bound_adds_the_longest_lists_of_the_tasks_that_run() {
     let (nodes, entries, data) = (1 << 20, 1 << 26, 1 << 28);
-    let bound = |longest: &[u64]| pass_bytes(nodes, entries, data, None, longest);
+    let bound = |longest: &[u64]| pass_bytes(nodes, entries, data, None, longest, Rounding::NONE);
     let one = bound(&[1 << 20]) - bound(&[]);
     assert!(one > 0);
     assert_eq!(

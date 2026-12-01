@@ -10,8 +10,9 @@ use super::ef::EliasFano;
 use super::index::AdjacencyIndex;
 use super::{EncodeError, svb};
 
-/// A block closes before a list that would take it past this many entries...
-pub(crate) const BLOCK_ENTRIES: u64 = 1 << 16;
+/// A block of the index closes before a list that would take it past this many
+/// entries: a block holds at most this many, or one longer list alone...
+pub const BLOCK_ENTRIES: u64 = 1 << 16;
 /// ...or when it holds this many nodes (runs of isolated nodes).
 pub(crate) const BLOCK_NODES: usize = 1 << 16;
 /// Nodes per encoding task.

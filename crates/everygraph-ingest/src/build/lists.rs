@@ -18,6 +18,7 @@ use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
 use super::layout::{Costs, Layout, Work};
 use super::rows::{BlockCounts, ItemCounts, Items, each_block};
+use super::transpose::Reads;
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, SLACK_SHIFT, Tuning, widen};
 use crate::ids::Scratch;
 
@@ -103,7 +104,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     items: &I,
     nodes: u32,
     ends: bool,
-    columns: usize,
+    (columns, transposition): (usize, Option<Reads>),
     cx: &Context<'_, Sc>,
 ) -> Result<Filled<T, Sc::Source>, BuildError> {
     let (graph, memory) = (cx.graph, cx.memory);
@@ -128,6 +129,8 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         reading: (available - (available >> SLACK_SHIFT))
             .saturating_sub(fixed_bytes::<T>(cx.threads, tuning, columns)),
         after: (after - (after >> SLACK_SHIFT)).saturating_sub(list_buffers(columns)),
+        transposition,
+        rounding: memory.pages().rounding(),
     };
     let values = counts
         .values()
@@ -204,6 +207,14 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         cx.progress.advance(Phase::Building, 1);
     }
     drop(resident);
+    // What `Layout::new` checked the steps after the reads against is there: the reads,
+    // the resident buckets and the spill writers are given back.
+    debug_assert!(
+        memory.available() >= layout.after,
+        "{} available, {} expected",
+        memory.available(),
+        layout.after
+    );
     for (round, spill) in (layout.resident_rounds..layout.round_count()).zip(&spills) {
         super::go_on(cx.progress)?;
         let mut items = fill::load_round::<T, _>(spill, &layout, round, memory, tuning)?;

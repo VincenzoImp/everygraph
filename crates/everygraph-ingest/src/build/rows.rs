@@ -332,6 +332,9 @@ pub(super) struct InFlight<'r, S> {
     sets: usize,
     /// Bytes reserved for each block.
     bytes: u64,
+    /// Of [`bytes`](Self::bytes), those from the budget's pages: the text and the rows a
+    /// piece maps to.
+    pages: u64,
     pool: Mutex<Pool>,
     returned: Condvar,
 }
@@ -361,11 +364,14 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
         piece_bytes: u64,
     ) -> Self {
         let sets = threads.min(blocks);
+        // Each buffer from the pages holds whole pages.
+        let rounding = memory.pages().rounding().most(2);
         Self {
             reader,
             memory: memory.clone(),
             sets,
-            bytes: reader.block_memory().saturating_add(piece_bytes),
+            bytes: reader.block_memory() + piece_bytes + rounding,
+            pages: widen(reader.text_bytes()) + piece_bytes + rounding,
             pool: Mutex::new(Pool {
                 idle: Vec::with_capacity(sets),
                 made: 0,
@@ -392,9 +398,10 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
         Ok(())
     }
 
-    /// Bytes of the sets made.
+    /// Bytes of the sets made that come from the budget's pages. The rest, the columns
+    /// of a piece's rows, comes from the heap, which may keep it when it is freed.
     fn held(&self) -> u64 {
-        widen(lock(&self.pool).made).saturating_mul(self.bytes)
+        widen(lock(&self.pool).made).saturating_mul(self.pages)
     }
 
     /// Gives back the idle sets, between passes.
@@ -500,7 +507,12 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
         in_flight.fill()?;
         let cache = match cached_rows {
             Some(rows) => {
-                let bytes = rows.saturating_mul(cache_bytes_per_row::<T>());
+                // A map of its own per piece, in whole pages: a piece holds 32 Ki rows
+                // (512 KiB), and the cache at most an eighth of the budget, so the maps
+                // stay below `vm.max_map_count` up to a budget of about 256 GB.
+                let pieces = rows.div_ceil(widen(reader.piece_rows())) + widen(blocks);
+                let bytes = rows.saturating_mul(cache_bytes_per_row::<T>())
+                    + memory.pages().rounding().most(pieces);
                 let reservation = memory.reserve("mapped rows", MemoryKind::Anonymous, bytes)?;
                 Some(((0..blocks).map(|_| OnceLock::new()).collect(), reservation))
             }

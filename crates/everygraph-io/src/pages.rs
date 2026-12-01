@@ -10,7 +10,7 @@
 //! the process keeps of freed blocks is a choice this module makes and a ledger can see.
 //! Smaller blocks go to the global allocator; glibc maps none of them, so the blocks that
 //! come through here never raise its threshold. Blocks that other code takes from the
-//! global allocator directly still can.
+//! global allocator directly still can, unless the program pins it ([`pin_heap`]).
 //!
 //! **Freed blocks are kept for reuse** (`Kept`), at most [`KEPT_BLOCKS`] of them. A
 //! kernel called again, or one that makes and drops its arrays at every level, then gets
@@ -61,6 +61,29 @@ use everygraph_core::{Kept, Pages, Rounding};
 /// arenas, and the 500 M-key dictionary build held 1.08–1.10× its ledger against 0.95×
 /// at 128 KiB (exploratory A/B, PR #219).
 pub const LARGE_BLOCK: usize = 128 << 10;
+
+/// Pins glibc's mmap and trim thresholds at [`LARGE_BLOCK`] (mallopt(3)), so that they no
+/// longer rise when a mapped block is freed. Blocks that code takes from the global
+/// allocator directly then go back to the system when freed, as the blocks of [`PAGES`]
+/// do. Unpinned, a build on 16 threads that freed a 1 MiB block from the heap kept up to
+/// 55 MiB of later, smaller blocks in its threads' arenas, outside every ledger, and was
+/// OOM-killed at a budget it fits (exploratory, PR #576).
+///
+/// For a program that owns its process (the command line): `mallopt` changes the whole
+/// process and is not safe while other threads run, so it is called first thing, before
+/// any thread starts. A library never calls it (`design/DECISIONS.md`, "What the memory
+/// promise covers"). Does nothing but on Linux with glibc.
+pub fn pin_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let at = libc::c_int::try_from(LARGE_BLOCK).unwrap_or(libc::c_int::MAX);
+        for param in [libc::M_MMAP_THRESHOLD, libc::M_TRIM_THRESHOLD] {
+            // SAFETY: the caller has started no thread (this function's contract), so no
+            // other call into the allocator runs while glibc changes its parameters.
+            unsafe { libc::mallopt(param, at) };
+        }
+    }
+}
 
 /// Freed blocks kept for reuse, at most. A kernel makes a few dozen per-node arrays and
 /// per-thread buffers at a time; the kept blocks stay far below `vm.max_map_count`.

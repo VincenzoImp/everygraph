@@ -578,7 +578,8 @@ fn output_does_not_depend_on_threads_or_budget() {
 
 /// What the build reserves after the lists are cut (`Layout::new`), which checks first
 /// that the budget holds each of them.
-const AFTER_THE_CUT: [&str; 6] = [
+const AFTER_THE_CUT: [&str; 7] = [
+    "out-lists in flight",
     "buckets being finished",
     "spilled targets",
     "spilled sources",

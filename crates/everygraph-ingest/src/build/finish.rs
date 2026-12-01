@@ -177,12 +177,22 @@ fn finish_bucket<T: Item>(
     if !repeated {
         out.multiplicities = None;
     }
-    let kept = out.records.capacity()
-        + out.degrees.capacity() * 4
-        + out.record_lens.capacity() * 8
-        + out.multiplicities.as_ref().map_or(0, |m| m.capacity() * 4)
-        + out.columns.iter().map(|c| c.capacity() * 8).sum::<usize>();
-    let _ = held.try_resize(u64::try_from(kept).unwrap_or(u64::MAX));
+    // Each buffer from the pages holds whole pages.
+    let rounding = held.memory().pages().rounding();
+    let block = |bytes: usize| rounding.block(widen(bytes));
+    let kept = block(out.records.capacity())
+        + block(out.degrees.capacity() * 4)
+        + block(out.record_lens.capacity() * 8)
+        + out
+            .multiplicities
+            .as_ref()
+            .map_or(0, |m| block(m.capacity() * 4))
+        + out
+            .columns
+            .iter()
+            .map(|c| block(c.capacity() * 8))
+            .sum::<u64>();
+    let _ = held.try_resize(kept);
     out._held = held;
     Ok(out)
 }

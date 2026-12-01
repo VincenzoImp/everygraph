@@ -80,6 +80,7 @@ use columns::{FromRow, Out, Tagged};
 pub use estimate::{Estimate, Sample, estimate};
 use lists::{Context, Names, Written, fill_lists, write_lists};
 use rows::{InFlight, Rows, TextKeys};
+use transpose::Reads;
 pub use transpose::add_in_adjacency;
 
 pub(crate) const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -880,10 +881,12 @@ where
         rows: keys.counts.rows,
     };
     let layout = reader.layout();
+    let in_adjacency = graph.directed && options.in_adjacency;
+    let out = (&columns[..], in_adjacency);
     let (mut writer, out) = if layout.weight.is_none() && layout.time.is_none() {
-        out_lists::<u32, _, _, _, _>(&input, &columns, &cx, sink)?
+        out_lists::<u32, _, _, _, _>(&input, out, &cx, sink)?
     } else {
-        out_lists::<Tagged, _, _, _, _>(&input, &columns, &cx, sink)?
+        out_lists::<Tagged, _, _, _, _>(&input, out, &cx, sink)?
     };
     let OutLists {
         pass,
@@ -897,7 +900,6 @@ where
         mut spilled_bytes,
     } = out;
     let mut made = buckets;
-    let in_adjacency = graph.directed && options.in_adjacency;
     if in_adjacency {
         let transposed = transpose::transpose_into(&mut writer, &columns, &cx)?;
         spilled_bytes += transposed.spilled_bytes;
@@ -1039,7 +1041,7 @@ struct OutLists {
 /// container in `sink`.
 fn out_lists<T, S, D, Sc, K>(
     input: &Input<'_, '_, S, D>,
-    columns: &[Out],
+    (columns, in_adjacency): (&[Out], bool),
     cx: &Context<'_, Sc>,
     sink: K,
 ) -> Result<(Writer<K>, OutLists), BuildError>
@@ -1066,7 +1068,12 @@ where
         cached_rows,
     )?;
     let nodes = input.dictionary.len();
-    let filled = fill_lists(&rows, nodes, cx.graph.directed, columns.len(), cx)?;
+    let directed = cx.graph.directed;
+    let transposition = (directed && in_adjacency).then(|| Reads {
+        block_entries: cx.tuning.transpose_block,
+        columns: transpose::columns_of(columns),
+    });
+    let filled = fill_lists(&rows, nodes, directed, (columns.len(), transposition), cx)?;
     drop(rows);
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);
     let (regime, buckets) = (filled.layout().regime(), filled.layout().buckets());

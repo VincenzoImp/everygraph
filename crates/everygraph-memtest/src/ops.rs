@@ -40,7 +40,21 @@ pub const THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 /// smallest budget.
 pub const WIDE_INGEST: Op = Op::Ingest {
     threads: NonZeroUsize::new(16).unwrap(),
+    directed: false,
 };
+
+/// The ingests of a directed graph, whose in-adjacency reads blocks of out-lists, one
+/// per thread, after the out-adjacency is written: on [`THREADS`] and on 16 threads.
+pub const DIRECTED_INGESTS: [Op; 2] = [
+    Op::Ingest {
+        threads: THREADS,
+        directed: true,
+    },
+    Op::Ingest {
+        threads: NonZeroUsize::new(16).unwrap(),
+        directed: true,
+    },
+];
 
 /// Rows per chunk of the dictionary's key source.
 const KEY_CHUNK: usize = 1 << 12;
@@ -81,7 +95,7 @@ impl Input {
             &Memory::unlimited(),
             &scratch,
             &dir.join(GRAPH),
-            THREADS,
+            (THREADS, false),
         )
         .expect("the build");
         std::fs::remove_dir(&scratch).expect("an empty scratch directory");
@@ -168,10 +182,14 @@ fn ingest_into<S: ByteSource + Sync>(
     memory: &Memory,
     scratch: &Path,
     out: &Path,
-    threads: NonZeroUsize,
+    (threads, directed): (NonZeroUsize, bool),
 ) -> Result<(), Failure> {
     let reader = TextReader::open(text, &text_options()).map_err(other)?;
-    let options = BuildOptions::new(GraphOptions::default(), threads);
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let options = BuildOptions::new(graph, threads);
     let spec = Spec {
         operation: "memtest",
         output: out.display().to_string(),
@@ -309,10 +327,13 @@ pub enum Kernel {
 /// An operation under test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
-    /// `everygraph ingest`: the edge list to a graph file, checked, on `threads` threads.
+    /// `everygraph ingest`: the edge list to a graph file, checked, on `threads` threads,
+    /// directed or not.
     Ingest {
         /// The threads of the build and of its pool.
         threads: NonZeroUsize,
+        /// Whether the graph is directed, with an in-adjacency.
+        directed: bool,
     },
     /// The identifier dictionary of the edge list's keys (#34).
     Dictionary,
@@ -347,7 +368,10 @@ pub struct Known {
 
 /// The known findings.
 pub const KNOWN: [Known; 1] = [Known {
-    op: Op::Ingest { threads: THREADS },
+    op: Op::Ingest {
+        threads: THREADS,
+        directed: false,
+    },
     // The first pass is the dictionary's read of the text: its phases, the time before
     // its first reservation, and the blocks' digests, which are reserved just before it
     // (`build/rows.rs`, `Fingerprints`). The dictionary alone is checked as
@@ -384,7 +408,10 @@ pub const OPS: [Op; 21] = {
     use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, LeidenFast, PageRank, Sssp, Wcc};
     use Regime::{Mapped, Streamed};
     [
-        Op::Ingest { threads: THREADS },
+        Op::Ingest {
+            threads: THREADS,
+            directed: false,
+        },
         Op::Dictionary,
         Op::Kernel(PageRank, Mapped),
         Op::Kernel(Bfs, Mapped),
@@ -413,8 +440,16 @@ impl Op {
     #[must_use]
     pub fn name(self) -> String {
         match self {
-            Self::Ingest { threads } if threads == THREADS => "ingest".into(),
-            Self::Ingest { threads } => format!("ingest/{threads}-threads"),
+            Self::Ingest { threads, directed } => {
+                let mut name = String::from("ingest");
+                if directed {
+                    name.push_str("/directed");
+                }
+                if threads != THREADS {
+                    name.push_str(&format!("/{threads}-threads"));
+                }
+                name
+            }
             Self::Kernel(k, r) => format!("{k:?}/{r:?}").to_lowercase(),
             other => format!("{other:?}").to_lowercase(),
         }
@@ -425,6 +460,7 @@ impl Op {
     pub fn named(name: &str) -> Option<Self> {
         OPS.into_iter()
             .chain([WIDE_INGEST])
+            .chain(DIRECTED_INGESTS)
             .find(|op| op.name() == name)
     }
 
@@ -432,7 +468,7 @@ impl Op {
     #[must_use]
     pub const fn threads(self) -> NonZeroUsize {
         match self {
-            Self::Ingest { threads } => threads,
+            Self::Ingest { threads, .. } => threads,
             _ => THREADS,
         }
     }
@@ -449,10 +485,14 @@ impl Op {
     #[must_use]
     pub fn declared_minimum(self, input: &Input) -> Option<u64> {
         match self {
-            Self::Ingest { threads } => {
+            Self::Ingest { threads, directed } => {
                 let reader = TextReader::open(&input.text, &text_options()).expect("the edge list");
                 let sample = Sample::of(&reader).expect("a sample")?;
-                let options = BuildOptions::new(GraphOptions::default(), threads);
+                let graph = GraphOptions {
+                    directed,
+                    ..GraphOptions::default()
+                };
+                let options = BuildOptions::new(graph, threads);
                 Some(estimate(&sample, &options, u64::MAX).smallest_budget)
             }
             Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),
@@ -477,9 +517,9 @@ impl Op {
     /// memory.
     pub fn run(self, input: &Input, memory: &Memory, scratch: &Path) -> Result<(), Failure> {
         match self {
-            Self::Ingest { threads } => {
+            Self::Ingest { threads, directed } => {
                 let out = scratch.join(GRAPH);
-                let built = ingest_into(&input.text, memory, scratch, &out, threads);
+                let built = ingest_into(&input.text, memory, scratch, &out, (threads, directed));
                 let _ = std::fs::remove_file(out);
                 built
             }

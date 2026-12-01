@@ -24,7 +24,7 @@ use std::path::Path;
 
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
-use everygraph_memtest::ops::{Input, OPS, Op, WIDE_INGEST, known};
+use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, WIDE_INGEST, known};
 
 /// Most anonymous bytes above the ledger's peak (the "untracked" gap): what the counting
 /// allocator allows (512 KiB in `no_oom.rs`), what the allocator keeps after frees,
@@ -135,7 +135,7 @@ fn the_process_stays_within_its_budget() {
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's
 /// peak and the fixed budgets of issue #53 from 0.5 to 8 GiB, and the ingest of text
-/// identifiers at 16 threads too.
+/// identifiers at 16 threads and directed at 4 and 16 threads too.
 #[test]
 #[ignore = "an hour, gigabytes: cargo test --release -p everygraph-memtest --test cgroup -- --ignored"]
 fn the_process_stays_within_its_budget_nightly() {
@@ -154,9 +154,12 @@ fn the_process_stays_within_its_budget_nightly() {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("everygraph-memtest-cgroup-{}", std::process::id()));
         let input = Input::prepare(&recipe, &dir);
-        // Text identifiers make the largest blocks in flight, one per thread.
-        let wide = recipe.text.then_some(WIDE_INGEST);
-        for op in OPS.into_iter().chain(wide) {
+        // Text identifiers make the largest blocks in flight, one per thread; a directed
+        // graph reads blocks of out-lists too.
+        let more = recipe
+            .text
+            .then_some([WIDE_INGEST, DIRECTED_INGESTS[0], DIRECTED_INGESTS[1]]);
+        for op in OPS.into_iter().chain(more.into_iter().flatten()) {
             failures.extend(matrix(
                 op,
                 &recipe,

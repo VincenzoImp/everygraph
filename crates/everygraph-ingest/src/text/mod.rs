@@ -708,7 +708,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
 
     /// The most bytes [`chunk_lines`](Self::chunk_lines) reads: a chunk and the byte
     /// before it, then the rest of its last line in steps, up to the longest line.
-    const fn text_bytes(&self) -> usize {
+    pub(crate) const fn text_bytes(&self) -> usize {
         self.tuning.chunk + 1 + self.tuning.max_line + self.tuning.step
     }
 
