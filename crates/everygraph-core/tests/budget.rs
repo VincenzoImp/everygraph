@@ -4,6 +4,13 @@
 //! from it, a claim is reserved at once and used first, and a root counts the blocks its
 //! allocator keeps.
 
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
 use std::alloc::Global;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
