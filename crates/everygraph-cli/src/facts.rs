@@ -3,9 +3,9 @@
 //! The facts of a result's run (`everygraph_kernels::result`) as a person reads them and
 //! as the documents of `run` and `info` hold them (`docs/ux-contract.md` P-9).
 
-use everygraph_engine::run::{RunFacts, Table};
-use everygraph_kernels::result::{Fact, FactSpec, regime_name};
-use serde_json::{Value, json};
+use everygraph_engine::run::Table;
+use everygraph_kernels::result::{Fact, FactSpec};
+use serde_json::Value;
 
 use crate::render::{Style, count};
 
@@ -51,58 +51,4 @@ pub(crate) fn summary_json(table: &Table) -> Value {
     } else {
         Value::Object(summary)
     }
-}
-
-/// What the executor measured of the run (`meta.run`), its absent facts left out, with
-/// the error of the memory estimate (P-9).
-pub(crate) fn run_json(run: &RunFacts) -> Value {
-    let mut out = serde_json::Map::new();
-    let mut put = |k: &str, v: Option<Value>| {
-        if let Some(v) = v {
-            out.insert(k.to_owned(), v);
-        }
-    };
-    put("regime", run.regime.map(|r| regime_name(r).into()));
-    put("read_mode", run.read_mode.clone().map(Value::from));
-    put("resident_share", run.resident_share.map(Value::from));
-    put("threads", run.threads.map(Value::from));
-    let reserved: serde_json::Map<String, Value> = run
-        .reserved
-        .iter()
-        .map(|(p, b)| (p.clone(), (*b).into()))
-        .collect();
-    put(
-        "reserved_bytes",
-        (!run.reserved.is_empty()).then(|| reserved.into()),
-    );
-    put("estimate_bytes", run.estimate.map(Value::from));
-    put("peak_memory_bytes", run.peak.map(Value::from));
-    if let (Some(estimate), Some(peak)) = (run.estimate, run.peak) {
-        let absolute = i64::try_from(i128::from(estimate) - i128::from(peak)).ok();
-        put(
-            "estimate_error",
-            Some(json!({"relative": run.estimate_error(), "absolute": absolute})),
-        );
-    }
-    put("passes_counted", run.passes_counted.map(Value::from));
-    put("passes", run.passes.map(Value::from));
-    put("bytes_read", run.bytes_read.map(Value::from));
-    let rates: serde_json::Map<String, Value> = run
-        .rates
-        .iter()
-        .map(|(n, r)| (n.clone(), (*r).into()))
-        .collect();
-    put("rates", (!run.rates.is_empty()).then(|| rates.into()));
-    let adaptations: Vec<Value> = run
-        .adaptations
-        .iter()
-        .map(|a| json!({"pass": a.pass, "what": a.what, "why": a.why}))
-        .collect();
-    put(
-        "adaptations",
-        (!run.adaptations.is_empty()).then(|| adaptations.into()),
-    );
-    put("wall_ns", run.wall_ns.map(Value::from));
-    put("cpu_ns", run.cpu_ns.map(Value::from));
-    Value::Object(out)
 }

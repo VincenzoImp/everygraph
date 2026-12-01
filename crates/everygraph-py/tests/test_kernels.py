@@ -324,7 +324,7 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert not small_budget.fits and small_budget.refusal["error"] == "InsufficientBudget"
     assert "Ways forward:" in repr(small_budget)
     with pytest.raises(ValueError, match="operation"):
-        g.explain("communities")
+        g.explain("triangles")
 
 
 def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate):

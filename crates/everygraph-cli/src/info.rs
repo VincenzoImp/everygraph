@@ -21,7 +21,7 @@ use everygraph_kernels::result::{Fact, FactSpec, RunFacts};
 use serde_json::{Map, Value, json};
 
 use crate::args::Common;
-use crate::facts::{fact_json, phrase, run_json};
+use crate::facts::{fact_json, phrase};
 use crate::failure::Failure;
 use crate::graph;
 use crate::machine::{self, Machine};
@@ -367,7 +367,7 @@ impl Info<'_> {
                     "seconds": seconds(p.started, p.finished),
                     "parameters": key,
                     "facts": declared,
-                    "run": run_json(&run),
+                    "run": everygraph_engine::run::run_json(&run),
                     "stale": stale(r),
                 })
             })

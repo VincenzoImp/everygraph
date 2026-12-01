@@ -14,8 +14,8 @@
 
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::Arc;
 
-use arrow_array::ArrayRef;
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, Reservation};
 use everygraph_engine::hints::Hints;
@@ -26,7 +26,7 @@ use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
 use everygraph_kernels::operation::Rep;
-use everygraph_kernels::result::{Fact, is_valid};
+use everygraph_kernels::result::{Domain, Fact, FactSpec, is_valid};
 
 use crate::error::{self, Failure};
 use crate::graph::{self, Shared};
@@ -34,19 +34,13 @@ use crate::run::{Event, Events};
 use crate::source::Bytes;
 use crate::table;
 
-/// A value the result's `meta` gains.
-pub(crate) enum Extra {
-    Count(u64),
-    Real(f64),
-    Flag(bool),
-}
-
-/// What a call returns: its columns after `node`, the identifier columns after those,
-/// and what its `meta` gains.
+/// What a call returns: its columns in order, its rows when they are not one per node,
+/// the facts its kernel measured, and what the executor measured of its run, as JSON.
 pub(crate) struct Computed {
-    pub(crate) columns: Vec<(&'static str, Vec<ArrayRef>)>,
-    pub(crate) ids: Vec<(&'static str, Vec<u32>)>,
-    pub(crate) extra: Vec<(&'static str, Extra)>,
+    pub(crate) columns: Vec<(&'static str, table::Column)>,
+    pub(crate) rows: Option<usize>,
+    pub(crate) facts: Vec<(FactSpec, Fact)>,
+    pub(crate) run: String,
 }
 
 /// How a call was asked to run (`docs/api-sketch.md` § 2.4): the budget and the most
@@ -364,28 +358,15 @@ fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
     }
 }
 
-/// The table of `output`, its bitmaps of nulls held under `memory`, and what its `meta`
-/// gains: the facts its kernel measured, by their names.
+/// The columns of `output`, their bitmaps held under `memory`, its facts and its run's.
 fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
-    let mut out = Computed {
-        columns: Vec::new(),
-        ids: Vec::new(),
-        extra: output
-            .facts()
-            .map(|(f, v)| {
-                let value = match v {
-                    Fact::Count(c) => Extra::Count(c),
-                    Fact::Real(x) => Extra::Real(x),
-                    Fact::Bool(b) => Extra::Flag(b),
-                };
-                (f.name, value)
-            })
-            .collect(),
-    };
+    let rows = (output.schema().domain != Domain::Nodes).then(|| output.rows());
+    let facts = output.facts().map(|(f, v)| (*f, v)).collect();
+    let run = run::run_json(&output.run).to_string();
+    let mut columns = Vec::new();
     for (spec, column, valid) in output.into_columns() {
-        let name = spec.name;
         let valid = valid.as_ref();
-        match column {
+        let values = match column {
             // An absent node is NULL in either form.
             Column::Node(values) => {
                 let ids = (0..values.len())
@@ -397,33 +378,33 @@ fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
                         }
                     })
                     .collect();
-                out.ids.push((name, ids));
+                table::Column::Ids(table::Ids::Some(Arc::new(ids)))
             }
-            Column::U32(values) => out.columns.push((
-                name,
-                table::lend_valid::<UInt32Type>(values, valid, memory)?,
-            )),
-            Column::U64(values) => out.columns.push((
-                name,
-                table::lend_valid::<UInt64Type>(values, valid, memory)?,
-            )),
-            Column::I64(values) => out
-                .columns
-                .push((name, table::lend_valid::<Int64Type>(values, valid, memory)?)),
-            Column::F64(values) => out.columns.push((
-                name,
-                table::lend_valid::<Float64Type>(values, valid, memory)?,
-            )),
-            Column::F32(values) => out.columns.push((
-                name,
-                table::lend_valid::<Float32Type>(values, valid, memory)?,
-            )),
-            Column::Bool(_) => {
-                return Err(RunError::Unsupported(
-                    "a bool column cannot cross into Python yet",
-                ));
+            Column::U32(values) => {
+                table::Column::Values(table::lend_valid::<UInt32Type>(values, valid, memory)?)
             }
-        }
+            Column::U64(values) => {
+                table::Column::Values(table::lend_valid::<UInt64Type>(values, valid, memory)?)
+            }
+            Column::I64(values) => {
+                table::Column::Values(table::lend_valid::<Int64Type>(values, valid, memory)?)
+            }
+            Column::F64(values) => {
+                table::Column::Values(table::lend_valid::<Float64Type>(values, valid, memory)?)
+            }
+            Column::F32(values) => {
+                table::Column::Values(table::lend_valid::<Float32Type>(values, valid, memory)?)
+            }
+            Column::Bool(values) => {
+                table::Column::Values(table::lend_bool(&values, valid, memory)?)
+            }
+        };
+        columns.push((spec.name, values));
     }
-    Ok(out)
+    Ok(Computed {
+        columns,
+        rows,
+        facts,
+        run,
+    })
 }

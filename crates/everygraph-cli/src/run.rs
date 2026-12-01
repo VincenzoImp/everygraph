@@ -24,7 +24,7 @@ use everygraph_kernels::pagerank::PageRank;
 use serde_json::{Value, json};
 
 use crate::args::{self, Common};
-use crate::facts::{fact_json, facts_text, run_json, summary_json};
+use crate::facts::{fact_json, facts_text, summary_json};
 use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
@@ -593,7 +593,7 @@ impl Done<'_> {
         for (fact, value) in self.output.facts() {
             meta[fact.name] = fact_json(value);
         }
-        meta["run"] = run_json(&self.output.run);
+        meta["run"] = run::run_json(&self.output.run);
         Ok(json!({
             "schema": 1,
             "result": self.op.name(),
