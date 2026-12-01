@@ -68,7 +68,7 @@ only the results that read it.
   public side must not be fixed at u32.
 
 Nothing was measured for the model; it is a schema. For the stored form, an exploratory
-A/B (PR #516, an in-memory file, f64 values, interleaved, a
+A/B (in the pull request of #432, an in-memory file, f64 values, interleaved, a
 loaded machine): reading every value of a result costs 0.78× to 0.93× in the Arrow form
 of what it costs in EGRES from 2^20 to 2^27 values, and a look-up 1.6 to 3 µs more (the
 layout section and the check of the framing). EGRES with a descriptor would need its own
