@@ -939,8 +939,9 @@ metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
 # Before it runs, its input files leave the page cache (`run.py evict`), so every byte it
 # reads is read inside the cgroup and charged to it: the row's read_bytes, file and
 # anonymous peaks, major faults and refaults (memory.stat) show where the data lived.
-# Everygraph is the product at its default budget, which it reads from the cgroup: the
-# planner chooses the regime. The heap tools need the whole graph in memory (GAP and the
+# Everygraph is the product with its budget equal to the limit (`--memory`, no slack: the
+# guarantee as promised), the planner's choice of regime; a refusal is a row with its
+# status (`recorded`). The heap tools need the whole graph in memory (GAP and the
 # COST line: about 15 GiB of arrays); GBBS maps its file.
 #   everygraph-bench run references --only capacity- --data /home/tux/graphlab/data
 
@@ -951,14 +952,16 @@ dataset_path = "com-friendster/com-friendster.eg"
 threads = [16]
 repetitions = 3
 timeout = "30m"
-memory_limit = "{budget}"
-matrix = { budget = ["2G", "4G", "8G", "12G", "16G", "24G"], op = ["pagerank", "wcc"] }
-command = ["{pin}", "sh", "-c", "{run} evict {dataset} && exec {egb} matrix cell {dataset} --op {op} --threads {threads} --repetitions 3"]
-record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph-bench matrix cell --op {op}: the planner's choice at its default budget", options = "PageRank f64, 20 iterations; weak components; median of 3 runs in the process" }
-conditions = { graph = "friendster", tool = "Everygraph", kernel = "{op}", budget = "{budget}", storage = "the .eg file, compressed; the planner's regime", placement = "{unbound}" }
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], op = ["pagerank", "wcc"] }
+command = ["{pin}", "sh", "-c", "{run} evict {dataset} && exec {egb} matrix cell {dataset} --op {op} --threads {threads} --repetitions 3 --memory $(({budget} << 30))"]
+record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph-bench matrix cell --op {op}: the planner's choice at a budget equal to the limit", options = "PageRank f64, 20 iterations; weak components; median of 3 runs in the process" }
+record_json = { status = "/status" }
+conditions = { graph = "friendster", tool = "Everygraph", kernel = "{op}", budget = "{budget} GiB", storage = "the .eg file, compressed; the planner's regime", placement = "{unbound}" }
 metric = [
-  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
-  { name = "ledger_peak", json = "/ledger_peak_bytes", unit = "B" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s", optional = true },
+  { name = "ledger_peak", json = "/ledger_peak_bytes", unit = "B", optional = true },
+  { name = "threads_used", json = "/threads", optional = true },
 ]
 warm_ok = "run.py evict drops the file from the page cache before each run"
 
@@ -970,11 +973,11 @@ dataset_path = "csr/friendster"
 threads = [16]
 repetitions = 3
 timeout = "30m"
-memory_limit = "{budget}"
-matrix = { budget = ["2G", "4G", "8G", "12G", "16G", "24G"], kernel = ["pr", "cc"] }
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], kernel = ["pr", "cc"] }
 command = ["{pin}", "sh", "-c", "{run} evict {refs}/friendster.sg && OMP_NUM_THREADS={threads} exec {run} gap {kernel} --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
-conditions = { graph = "friendster", tool = "GAP", kernel = "{kernel}", budget = "{budget}", storage = "heap", placement = "{bound}" }
+conditions = { graph = "friendster", tool = "GAP", kernel = "{kernel}", budget = "{budget} GiB", storage = "heap", placement = "{bound}" }
 metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
 warm_ok = "run.py evict drops the file from the page cache before each run"
 
@@ -986,11 +989,11 @@ dataset_path = "csr/friendster"
 threads = [16]
 repetitions = 3
 timeout = "30m"
-memory_limit = "{budget}"
-matrix = { budget = ["2G", "4G", "8G", "12G", "16G", "24G"], kernel = ["pr", "cc"] }
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], kernel = ["pr", "cc"] }
 command = ["{pin}", "sh", "-c", "{run} evict {refs}/friendster.adj && PARLAY_NUM_THREADS={threads} exec {run} gbbs {kernel} --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
-conditions = { graph = "friendster", tool = "GBBS", kernel = "{kernel}", budget = "{budget}", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
+conditions = { graph = "friendster", tool = "GBBS", kernel = "{kernel}", budget = "{budget} GiB", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
 metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
 warm_ok = "run.py evict drops the file from the page cache before each run"
 
@@ -1002,10 +1005,10 @@ dataset_path = "csr/friendster"
 threads = [1]
 repetitions = 3
 timeout = "30m"
-memory_limit = "{budget}"
-matrix = { budget = ["2G", "4G", "8G", "12G", "16G", "24G"], kernel = ["pr", "uf"] }
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], kernel = ["pr", "uf"] }
 command = ["{pin}", "sh", "-c", "{run} evict {dataset} && exec {cost} --graph {dataset} --kernel {kernel} --reps 5"]
 record = { tool = "COST", version = "frankmcsherry/COST d5bef75 (bench/references/cost-line)", algorithm = "single-thread {kernel} over the edges in CSR order", options = "median of 5" }
-conditions = { graph = "friendster", tool = "COST line", kernel = "{kernel}", budget = "{budget}", storage = "heap", placement = "{single}" }
+conditions = { graph = "friendster", tool = "COST line", kernel = "{kernel}", budget = "{budget} GiB", storage = "heap", placement = "{single}" }
 metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
 warm_ok = "run.py evict drops the file from the page cache before each run"

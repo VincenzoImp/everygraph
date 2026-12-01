@@ -269,6 +269,52 @@ timeout there. europe-osm, 16 threads, the validated tools:
 | sssp-pasgal/graph=europe-osm/t16 | 3.35 | 3.37 |
 
 
+## -march=native against generic, and the order check (exploratory, a loaded machine)
+
+Both ran once, on orkut at 16 threads, while other work kept the 1-minute load average
+between 11 and 30: they show that the cases run, not a result. The official runs are in
+the window of f2-99-close (the commands are in the header of `bench/specs/references.toml`).
+
+**-march=native** (`results/native-orkut.jsonl`, run 20261201T045507Z-db130c6398f9): each
+tool built both ways (`build.sh native`, `RUSTFLAGS=-C target-cpu=native`), 12 interleaved
+rounds, the paired-round gate (`--compare-by flavour=generic`, δ = 1%, each interval at
+99.6% so that the 13 pairs together hold 95%). The intervals are too wide for a verdict:
+
+| case | rounds | ratio [interval] | verdict |
+|---|---|---|---|
+| gbbs/flavour=native/kernel=kcore | 12 | 1.047 [0.550, 1.852] | no detectable change |
+| gbbs/flavour=native/kernel=pr | 12 | 0.920 [0.392, 2.250] | no detectable change |
+| gap/flavour=native/kernel=pr | 12 | 0.968 [0.462, 1.425] | no detectable change |
+| ucr/flavour=native/kernel=pasgal/bfs | 12 | 1.058 [0.812, 2.213] | no detectable change |
+| eg/flavour=native/kernel=bfs | 12 | 1.013 [0.897, 1.297] | no detectable change |
+| gap/flavour=native/kernel=bfs64 | 12 | 1.019 [0.794, 1.205] | no detectable change |
+| gbbs/flavour=native/kernel=bfs64 | 12 | 1.049 [0.599, 1.301] | no detectable change |
+| eg/flavour=native/kernel=kcore | 12 | 0.872 [0.727, 0.997] | no detectable change |
+| eg/flavour=native/kernel=cc | 12 | 0.813 [0.590, 1.377] | no detectable change |
+| eg/flavour=native/kernel=pr64 | 12 | 0.844 [0.299, 1.031] | no detectable change |
+| ucr/flavour=native/kernel=pkc/kcore | 12 | 0.960 [0.872, 1.355] | no detectable change |
+| gap/flavour=native/kernel=cc | 12 | 0.765 [0.293, 3.930] | no detectable change |
+| gbbs/flavour=native/kernel=cc | 12 | 0.998 [0.633, 2.364] | no detectable change |
+
+0 slower, 0 faster, 13 no detectable change, 0 not comparable.
+
+**Consecutive against interleaved order** (#265; `results/order-consecutive-orkut.jsonl`,
+run 20261201T051816Z-b5d51b8c0cf8, then `results/order-interleaved-orkut.jsonl`, run
+20261201T052112Z-b5d51b8c0cf8): the same 7 cases, 6 repetitions each, first one case after
+the other, then in seeded interleaved rounds. Ratio interleaved / consecutive of the
+medians, 95% percentile bootstrap (`tables.py --order`). Two runs a few minutes apart on
+a loaded machine: the intervals hold the order effect and the load's drift together.
+
+| case | consecutive s | interleaved s | ratio [95% interval] | n |
+|---|---|---|---|---|
+| pagerank-eg/graph=orkut/t16 | 0.5975 | 0.5887 | 0.985 [0.613, 1.195] | 6, 6 |
+| pagerank-gap/graph=orkut/t16 | 0.4991 | 0.5915 | 1.185 [0.849, 1.293] | 6, 6 |
+| pagerank-gbbs/graph=orkut/t16 | 0.7138 | 0.6106 | 0.855 [0.727, 1.043] | 6, 6 |
+| cc-eg/graph=orkut/t16 | 0.02648 | 0.01976 | 0.746 [0.557, 0.979] | 6, 6 |
+| cc-gap/graph=orkut/t16 | 0.01582 | 0.01559 | 0.985 [0.788, 1.907] | 6, 6 |
+| kcore-eg/graph=orkut/t16 | 0.9146 | 0.7632 | 0.834 [0.644, 1.001] | 6, 6 |
+| kcore-pkc/graph=orkut/t16 | 0.5055 | 0.5978 | 1.183 [0.845, 1.313] | 6, 6 |
+
 ## Same-code A/B ratios (exploratory, interleaved)
 
 - **Everygraph's BFS with parents takes about 4.3 times as long as its BFS without

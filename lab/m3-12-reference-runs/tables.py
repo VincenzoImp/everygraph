@@ -3,6 +3,7 @@
 
     python3 tables.py DIR ROWS.jsonl [ROWS.jsonl ...] [--times | --best]
     python3 tables.py --order CONSECUTIVE.jsonl INTERLEAVED.jsonl
+    python3 tables.py --capacity ROWS.jsonl
 
 - the validation of every tool's output against Everygraph's (`validation-<graph>.json` in
   DIR, lines of `bench/runners/run.py validate`);
@@ -17,6 +18,10 @@ issue of a gap (`GAPS`).
 With `--order`: the order check of #265, the same cases run consecutively and then
 interleaved; per case the median of each run and their ratio with a 95% percentile
 bootstrap interval (each run resampled on its own, 10,000 resamples, seeded).
+
+With `--capacity`: the capacity curve of the `capacity` group, per tool, kernel and
+budget: the outcome (seconds, OOM, refusal, timeout) and the counters that show where
+the data lived: anonymous and file peaks, bytes read, major faults (memory.stat).
 
 A row is shown only when its tool passed the last validation of its graph and kernel
 (`passed`): a tool whose output was not checked, or differs, is not reported (#265).
@@ -219,7 +224,34 @@ def order_table(consecutive, interleaved):
               f"{len(a[case])}, {len(b[case])} |")
 
 
+def capacity_table(rows):
+    """The capacity curve: one line per tool, kernel and budget, in budget order."""
+    def outcome(r):
+        if r["status"] == "ok" and (r.get("recorded") or {}).get("status", "ok") != "ok":
+            return r["recorded"]["status"]
+        if r["status"] != "ok":
+            return r["status"]
+        return f"{r['metrics'][r['primary']]:.3g} s"
+
+    lines = []
+    for r in rows:
+        if r["group"] != "capacity":
+            continue
+        v, m, io = r["vars"], r.get("memory") or {}, r.get("io") or {}
+        kernel = v.get("op") or v.get("kernel")
+        lines.append(((r["conditions"]["tool"], kernel, int(v["budget"])), [
+            outcome(r), f"{m.get('anon_peak_bytes', 0) / GIB:.2f}", f"{m.get('file_peak_bytes', 0) / GIB:.2f}",
+            f"{io.get('read_bytes', 0) / GIB:.2f}", str(m.get("major_faults", "—"))]))
+    print("| tool | kernel | budget GiB | outcome | anon peak GiB | file peak GiB | read GiB | major faults |")
+    print("|---|---|---|---|---|---|---|---|")
+    for (tool, kernel, budget), cells in sorted(lines):
+        print(f"| {tool} | {kernel} | {budget} | " + " | ".join(cells) + " |")
+
+
 def main(argv):
+    if argv[:1] == ["--capacity"]:
+        capacity_table([json.loads(line) for path in argv[1:] for line in open(path)])
+        return
     if argv[:1] == ["--order"]:
         order_table(*([json.loads(line) for line in open(path)] for path in argv[1:3]))
         return
