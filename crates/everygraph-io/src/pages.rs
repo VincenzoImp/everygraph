@@ -486,7 +486,14 @@ mod tests {
 
         static FORCED: Forced = Forced;
         let pages = everygraph_core::Pages::new("forced", &FORCED).with_footprint(forced);
-        for (len, bits) in [(1, 10), (3000, 10), (8192, 13), (100_000, 13), (5, 16)] {
+        // Every length up to three segments, at segment sizes below, at and above a page.
+        let shapes = [10, 13, 15].into_iter().flat_map(|bits: u32| {
+            let lens = (0..=3 << bits).step_by((1 << bits) / 16 + 1);
+            lens.chain([1 << bits, (1 << bits) + 1, 3 << bits])
+                .map(move |len| (len, bits))
+        });
+        // Miri interprets every byte written: a few shapes there.
+        for (len, bits) in shapes.take(if cfg!(miri) { 6 } else { usize::MAX }) {
             let budget = Arc::new(Budget::unlimited().with_pages(pages));
             let memory = Memory::from(Arc::clone(&budget));
             let before = HELD.load(Relaxed);

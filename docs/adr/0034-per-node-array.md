@@ -63,8 +63,8 @@ wasm32 with the new type. Eager commit on Windows is tested pass/fail (ADR 0002)
   branded views do. `m9-13-server-cartography` adds interleaved and replicated
   placement and huge pages.
 - The ledger counts each array's bytes rounded up to the pages of the page backend
-  (`Pages::footprint`). The planner's estimate leaves that rounding out, at most one
-  page per array; the registry's counted work adds it when it counts every holder.
+  (`Pages::footprint`). The planner's estimate leaves that rounding out: at most one
+  page per array.
 - Placement is chosen from what the operating system states (memory nodes, page sizes),
   never from a probe of rates (ADR 0031).
 
