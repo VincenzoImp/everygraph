@@ -21,6 +21,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Eager commit on Windows (REPORT § 6.5, open): Windows commits memory when it is reserved, not when it is touched, so a large array counts against the commit limit at once. The page backend reserves and commits by segment there, and the ledger counts committed bytes. Decide it here, with a test on the Windows runner.
 
 **Acceptance criteria**
+- [ ] A build on a file sink that is not memory-mapped writes an index part or an `.events` section above 1 GiB (today it fails with `TooLarge` after the lists are written, about 1.7·10^9 nodes at average degree 2; found by the review of PR #516), and `Layout::new` checks such limits before any work.
 - [ ] `rg 'ONE_SEGMENT|#169|issues/169' crates` finds nothing; `unsupported` has no node-count rule
 - [ ] D-01's case (a multigraph above 2^27 entries, default `pagerank()`) runs under a budget the plan names, in a test on a generated graph
 - [ ] WCC and PageRank on a 2^29-node path and a 2^29-node uniform graph run in memory under the planned budget, peaks within the plan (`systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`); the same cells are in the validation matrix ({{#f1-09-validation-matrix}})
