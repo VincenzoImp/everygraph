@@ -13,9 +13,9 @@
 //! - what it reads of a graph besides its out-lists ([`Needs`]): a set of
 //!   representations ([`Rep`]), each with how it is used ([`Use`]). The engine builds
 //!   what the file lacks;
-//! - what it costs ([`Work`]): the bytes each [`Holder`] of its state takes per node, per
-//!   entry and per worker, with the kind of its [`Bound`], and its [`Pass`]es over the
-//!   lists. These are formulas over the graph's counts ([`Counts`]), never machine
+//! - what it costs ([`Work`]): the bytes each [`Holder`] of its state needs at the least
+//!   and can reach, per node, per entry and per worker, whether it works in less, and its
+//!   [`Pass`]es over the lists. These are formulas over the graph's counts ([`Counts`]), never machine
 //!   constants;
 //! - how it runs ([`Kernel`]), on any source of the framework.
 //!
@@ -671,7 +671,7 @@ pub enum Category {
 pub enum Stability {
     /// Not all of them yet.
     Experimental,
-    /// All of them. Its memory has a bound: no holder of its state is [`Bound::Unknown`].
+    /// All of them. Its memory has a bound: every holder of its state has a `most`.
     Stable,
 }
 
@@ -997,38 +997,25 @@ impl Bytes {
     }
 }
 
-/// The kind of a holder's bound (ADR 0032).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bound {
-    /// The bytes are known before the run.
-    Exact,
-    /// The run stays under them.
-    Upper,
-    /// The bytes are the least the run needs to make progress; it takes up to `most`
-    /// when the budget allows, and writes the rest to scratch, `scratch` bytes at most.
-    Spillable {
-        /// The most it holds in memory.
-        most: Bytes,
-        /// The most it writes to scratch.
-        scratch: Bytes,
-    },
-    /// No bound: the bytes are the least the run holds. A stable entry has none.
-    Unknown,
-}
-
-/// One holder of an operation's state: its bytes and the kind of their bound.
+/// One holder of an operation's state (ADR 0031, step 1): the bytes it needs at the
+/// least, the bytes it can reach, and whether it works in less than those. An exact
+/// holder needs all it reaches: its `least` is its `most`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Holder {
     /// What it holds.
     pub name: &'static str,
-    /// Its bytes; the least, for a spillable or unknown bound.
-    pub bytes: Bytes,
-    /// The kind of the bound.
-    pub bound: Bound,
+    /// The bytes it needs at the least.
+    pub least: Bytes,
+    /// The bytes it can reach; `None` when no bound is known before the run. A stable
+    /// entry has no such holder.
+    pub most: Option<Bytes>,
+    /// When it works in less than `most` (it spills or shrinks), the most it then writes
+    /// to scratch; `None` when it can need all it reaches.
+    pub elastic: Option<Bytes>,
     /// The purposes its reservations are made under. An exact holder's bytes are their
-    /// peaks (`Budget::report`). The reservations of an unknown holder are left out when
-    /// the others are checked; an unknown holder that names none leaves the run
-    /// unchecked: its state is not counted yet.
+    /// peaks (`Budget::report`). The reservations of a holder without a bound are left
+    /// out when the others are checked; one that names none leaves the run unchecked: its
+    /// state is not counted yet.
     pub purposes: &'static [&'static str],
 }
 
@@ -1042,26 +1029,29 @@ impl Holder {
     ) -> Self {
         Self {
             name,
-            bytes,
-            bound: Bound::Exact,
+            least: bytes,
+            most: Some(bytes),
+            elastic: None,
             purposes,
         }
     }
 
-    /// At most `bytes`.
+    /// At most `bytes`; no least is known.
     #[must_use]
     pub const fn upper(name: &'static str, bytes: Bytes) -> Self {
         Self {
             name,
-            bytes,
-            bound: Bound::Upper,
+            least: Bytes::ZERO,
+            most: Some(bytes),
+            elastic: None,
             purposes: &[],
         }
     }
 
-    /// At least `least`, at most `most` in memory and `scratch` on disk.
+    /// At least `least`, at most `most` in memory, and when it has less, at most
+    /// `scratch` on disk.
     #[must_use]
-    pub const fn spillable(
+    pub const fn elastic(
         name: &'static str,
         least: Bytes,
         most: Bytes,
@@ -1070,8 +1060,9 @@ impl Holder {
     ) -> Self {
         Self {
             name,
-            bytes: least,
-            bound: Bound::Spillable { most, scratch },
+            least,
+            most: Some(most),
+            elastic: Some(scratch),
             purposes,
         }
     }
@@ -1081,47 +1072,39 @@ impl Holder {
     pub const fn unknown(name: &'static str, purposes: &'static [&'static str]) -> Self {
         Self {
             name,
-            bytes: Bytes::ZERO,
-            bound: Bound::Unknown,
+            least: Bytes::ZERO,
+            most: None,
+            elastic: None,
             purposes,
         }
     }
 
-    /// Its bytes on a graph of these counts: the least, for a spillable or unknown
-    /// bound.
+    /// The bytes it needs at the least on a graph of these counts.
     #[must_use]
-    pub fn bytes(&self, counts: &Counts) -> u64 {
-        self.bytes.of(counts)
+    pub fn least(&self, counts: &Counts) -> u64 {
+        self.least.of(counts)
     }
 
-    /// The most it holds in memory on a graph of these counts; `None` without a bound.
+    /// The bytes it can reach on a graph of these counts, never below its least; `None`
+    /// without a bound.
     #[must_use]
     pub fn most(&self, counts: &Counts) -> Option<u64> {
-        match self.bound {
-            Bound::Exact | Bound::Upper => Some(self.bytes(counts)),
-            Bound::Spillable { most, .. } => Some(most.of(counts).max(self.bytes(counts))),
-            Bound::Unknown => None,
-        }
+        self.most.map(|m| m.of(counts).max(self.least(counts)))
     }
 
     /// The most blocks of `from` bytes or more it holds on a graph of these counts
     /// ([`Bytes::blocks`]).
     #[must_use]
     pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
-        let least = self.bytes.blocks(counts, from);
-        match self.bound {
-            Bound::Spillable { most, .. } => most.blocks(counts, from).max(least),
-            _ => least,
-        }
+        let least = self.least.blocks(counts, from);
+        self.most
+            .map_or(least, |m| m.blocks(counts, from).max(least))
     }
 
     /// The most it writes to scratch on a graph of these counts.
     #[must_use]
     pub fn scratch(&self, counts: &Counts) -> u64 {
-        match self.bound {
-            Bound::Spillable { scratch, .. } => scratch.of(counts),
-            _ => 0,
-        }
+        self.elastic.map_or(0, |s| s.of(counts))
     }
 }
 

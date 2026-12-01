@@ -3,6 +3,8 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D28
 - **Date:** 2026-11-30
+- **Amended:** 2026-12-01: a holder declares a range `{least, most, elastic}` in place of
+  the kind of its bound (ADR 0031, as amended the same day).
 
 ## Context
 
@@ -58,15 +60,17 @@ A registry entry holds:
   convergence kernels. These are formulas over the graph statistics, never machine
   constants. The planner reads them (ADR 0031), and `explain` writes the passes in the
   unit of ux-contract P-8;
-- **the kind of each holder's bound:** *exact* (the bytes are known before the run, as
-  for PageRank's state), *upper* (a bound the run stays under, as for WCC: 12.54 GiB
-  estimated, 8.53 used at 2^29 nodes, r8 E1), *spillable* (a least working size, a most
-  it holds in memory when the budget allows, and the most it writes to scratch, each a
-  formula; Neo4j GDS returns a range for the same reason, DuckDB and Velox spill), or
-  *unknown* (no bound: SCC's pairs grow with the graph's structure). The planner plans
-  a spillable holder with its least bytes and its scratch, and shows the range. An
-  unknown holder leaves the plan without a bound, and a stable entry may not have one:
-  its plan is refused;
+- **the range of each holder:** the bytes it needs at the least (`least`), the bytes it
+  can reach (`most`, or none when no bound is known before the run: SCC's pairs grow
+  with the graph's structure), and whether it works in less than its `most` (`elastic`:
+  it spills, with the most it then writes to scratch, or it shrinks; Neo4j GDS returns a
+  range for the same reason, DuckDB and Velox spill), each a formula. An exact holder
+  has `least` equal to `most` (PageRank's state); an upper bound is a `most` the run
+  stays under (WCC: 12.54 GiB estimated, 8.53 used at 2^29 nodes, r8 E1). The planner
+  puts each holder in a stage of the run (ADR 0031, step 1), plans an elastic holder
+  with its least bytes and its scratch, and shows the range. A holder without a `most`
+  leaves the plan without a bound, and a stable entry may not have one: its plan is
+  refused;
 - **run:** the call into the kernel.
 
 **One entry per algorithm.** An entry does not dispatch between algorithms by a
@@ -127,7 +131,7 @@ once per call, not per entry).
 - An operation cannot be expressed as an entry without per-operation code in an
   interface (an interactive command, a streaming result): the registry gains the
   missing field, or that operation keeps its own front end, by an amendment.
-- A spillable holder cannot name a smallest working size from the statistics: that
+- An elastic holder cannot name a smallest working size from the statistics: that
   entry declares a bound measured at run time and the planner reserves at pass
   boundaries.
 
