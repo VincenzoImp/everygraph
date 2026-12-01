@@ -340,6 +340,7 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
             Batch::entries_for(to_usize(entries)),
             to_usize(lists.min(DECODE_LISTS.into())),
         );
+        let reserved = batch.capacity();
         let mut read = match self.mapped {
             Some(_) => Vec::new_in(memory.pages().allocator()),
             None => buffer(memory, to_usize(records), IN_FLIGHT)?,
@@ -374,6 +375,7 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
                     .map_err(|_| {
                         FormatError::Invalid("out-adjacency records that do not decode")
                     })?;
+                debug_assert_eq!(batch.capacity(), reserved, "a decode grew the batch");
                 for (v, list) in batch.iter() {
                     let increasing = list.windows(2).all(|w| w[0] < w[1]);
                     if !increasing || list.last().is_some_and(|&t| t >= n) {
