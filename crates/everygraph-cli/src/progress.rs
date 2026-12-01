@@ -47,6 +47,8 @@ pub(crate) fn made(path: &Path, facts: &[String], seconds: f64) {
 pub(crate) struct Lines {
     style: Style,
     started: Mutex<Option<(&'static str, Instant)>>,
+    /// The running phase, its count when known, and how much of it is done.
+    running: Mutex<Option<(&'static str, Option<u64>, u64)>>,
 }
 
 impl Lines {
@@ -54,12 +56,25 @@ impl Lines {
         Self {
             style,
             started: Mutex::new(None),
+            running: Mutex::new(None),
         }
     }
 
     /// Phase `name` begins.
     pub(crate) fn start(&self, name: &'static str) {
         *self.started.lock().unwrap_or_else(PoisonError::into_inner) = Some((name, Instant::now()));
+    }
+
+    /// The phase that began and has not ended, and the part of it done, when its count
+    /// is known.
+    pub(crate) fn running(&self) -> Option<(&'static str, Option<f64>)> {
+        let running = *self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        running.map(|(name, total, done)| {
+            let fraction = total
+                .filter(|&t| t > 0)
+                .map(|t| (crate::render::to_f64(done) / crate::render::to_f64(t)).min(1.0));
+            (name, fraction)
+        })
     }
 
     /// Phase `name` ended with `detail`: prints its line, and returns its time in
@@ -100,11 +115,29 @@ impl Lines {
 }
 
 impl Progress for Lines {
-    fn begin(&self, phase: Phase, _total: Option<u64>) {
+    fn begin(&self, phase: Phase, total: Option<u64>) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((phase.name(), total, 0));
         self.start(phase.name());
     }
 
+    fn advance(&self, _phase: Phase, done: u64) {
+        if let Some(running) = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            running.2 += done;
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        crate::stop::requested().is_some()
+    }
+
     fn end(&self, phase: Phase, done: u64) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let detail = match phase {
             Phase::Reading => counted(done, "row", "rows"),
             Phase::Identifiers => counted(done, "identifier", "identifiers"),

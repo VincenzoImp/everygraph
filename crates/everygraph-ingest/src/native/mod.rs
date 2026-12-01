@@ -1,45 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A build from a file on a native build (feature `native`, which brings in
-//! `everygraph-io`): the job's scratch directory, the name of the graph made from an
-//! input, the identity of an input and whether a file already holds its graph, a plain
-//! copy of a compressed input, and the build written so that no graph file is ever
-//! half-written (`docs/ux-contract.md` § 5.2, C-1).
+//! `everygraph-io`): the job that keeps finished phases in its scratch directory and
+//! continues from them ([`Job`]), the name of the graph made from an input, the
+//! identity of an input and whether a file already holds its graph, and the build
+//! written so that no graph file is ever half-written (`docs/ux-contract.md` § 5).
+
+mod job;
+
+pub use job::{Call, Disk, Found, Job, JobError, Left, Other, Restart, Spec, Store, others};
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, BufWriter, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::container::{Container, Input, Provenance};
-use everygraph_io::{FileSink, FileSource, MmapSource};
+use everygraph_io::{FileSource, MmapSource};
 
-use crate::build::{self, BuildError, BuildOptions, Checked, PROVENANCE, Phase, Progress, Report};
+use crate::build::{
+    self, BuildError, BuildOptions, Checked, Keys, PROVENANCE, Phase, Progress, Report,
+};
 use crate::ids::Scratch;
-use crate::text::{TextError, TextOptions, TextReader};
+use crate::text::TextReader;
 
-/// The scratch directory of one job, `.everygraph-ID` in the scratch root
-/// (`docs/ux-contract.md` § 5.3), removed on drop. On Unix every file in it, the plain
-/// copy of a compressed input included, is unlinked as soon as it is made, so a hard
-/// stop leaves at most the empty directory, which the next run of the same job takes
-/// over.
+/// Spill files in a directory. On Unix every file is unlinked as soon as it is made, so
+/// a hard stop leaves none behind. A [`Job`] spills in its own directory; on its own, a
+/// `JobScratch` is a directory `.everygraph-NAME` removed on drop, for work that keeps
+/// nothing between runs.
 #[derive(Debug)]
 pub struct JobScratch {
     dir: PathBuf,
     next: AtomicU64,
+    remove: bool,
 }
 
 impl JobScratch {
-    /// Creates `.everygraph-JOB` in `root`, or takes over the one a stopped run left.
+    /// Creates `.everygraph-NAME` in `root`, or takes over the one a stopped run left.
     ///
     /// # Errors
     ///
     /// The directory cannot be made.
-    pub fn create(root: &Path, job: &str) -> io::Result<Self> {
-        let dir = root.join(format!(".everygraph-{job}"));
+    pub fn create(root: &Path, name: &str) -> io::Result<Self> {
+        let dir = root.join(format!(".everygraph-{name}"));
         match std::fs::create_dir(&dir) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             other => other?,
@@ -47,7 +53,17 @@ impl JobScratch {
         Ok(Self {
             dir,
             next: AtomicU64::new(0),
+            remove: true,
         })
+    }
+
+    /// Spills in `dir`, a job's directory, which the job removes.
+    fn within(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            next: AtomicU64::new(0),
+            remove: false,
+        }
     }
 
     /// The directory.
@@ -59,7 +75,9 @@ impl JobScratch {
 
 impl Drop for JobScratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if self.remove {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -69,7 +87,7 @@ impl Scratch for JobScratch {
 
     /// A run stopped between making a file and unlinking it leaves the file behind under
     /// a name this run would use again; such a name is skipped, and the directory's
-    /// removal takes the file.
+    /// removal, or the next run of its job, takes the file.
     fn create(&self, purpose: &'static str) -> io::Result<File> {
         loop {
             let i = self.next.fetch_add(1, Ordering::Relaxed);
@@ -98,6 +116,84 @@ impl Scratch for JobScratch {
     }
 }
 
+/// Where a job that writes no file keeps its scratch: a directory of this user only, so
+/// that no other user can name it or plant a link there. The user's cache directory
+/// (`$XDG_CACHE_HOME`, `~/.cache`, or `%LOCALAPPDATA%`) holds `everygraph`; without
+/// one, the system's temporary directory holds `everygraph-UID`, made private.
+///
+/// # Errors
+///
+/// The directory cannot be made, or it is a link, another user's, or (in the temporary
+/// directory) open to others.
+pub fn user_root() -> io::Result<PathBuf> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
+    user_root_in(cache.as_deref(), &std::env::temp_dir())
+}
+
+/// [`user_root`] given the cache directory, if any, and the temporary directory.
+fn user_root_in(cache: Option<&Path>, temp: &Path) -> io::Result<PathBuf> {
+    if let Some(cache) = cache {
+        let dir = cache.join("everygraph");
+        let made = std::fs::create_dir_all(cache).and_then(|()| match Disk.create_dir(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            other => other,
+        });
+        if made.is_ok() && Disk.owned(&dir) {
+            return Ok(dir);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+        let dir = temp.join(format!(
+            "everygraph-{}",
+            rustix::process::geteuid().as_raw()
+        ));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        let private = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.mode() & 0o777 == 0o700);
+        if Disk.owned(&dir) && private {
+            return Ok(dir);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a private directory of this user", dir.display()),
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let dir = temp.join("everygraph");
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+}
+
+/// Whether `e` comes from a full disk, wherever in its chain of causes: then the
+/// finished phases can be used once there is room (`docs/ux-contract.md` C-8).
+#[must_use]
+pub fn disk_full(e: &WriteError) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = match e {
+        WriteError::Build(e) => Some(e),
+        WriteError::Io { error, .. } => Some(error),
+        WriteError::Withdrawn => None,
+    };
+    while let Some(e) = cause {
+        if e.downcast_ref::<io::Error>()
+            .is_some_and(|io| io.kind() == io::ErrorKind::StorageFull)
+        {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
+}
+
 /// `NAME.eg` beside the input, `NAME` being its name without the extensions an edge
 /// list may have (`transfers.csv.gz` → `transfers.eg`; `docs/api-sketch.md` § 2.7).
 #[must_use]
@@ -118,13 +214,20 @@ pub fn default_output(input: &Path) -> PathBuf {
 }
 
 /// The first 16 hexadecimal digits of a job's fingerprint (`docs/ux-contract.md` R-4,
-/// G-19): XXH3-128 of `parts` joined by NUL bytes. The parts are what names the work:
-/// the input, the output and every option that changes the result, never the budget or
-/// the threads.
+/// G-19), [`fingerprint`] of `parts`.
 #[must_use]
 pub fn job_id(parts: &[&str]) -> String {
-    let hash = xxhash_rust::xxh3::xxh3_128(parts.join("\0").as_bytes());
-    format!("{:016x}", hash >> 64)
+    format!("{:016x}", fingerprint(parts) >> 64)
+}
+
+/// A job's fingerprint (`docs/ux-contract.md` R-4): XXH3-128 of `parts` joined by NUL
+/// bytes. The parts are what names the work: the operation, the input, the output and
+/// every option that changes the result, never the budget or the threads. The hash
+/// names scratch directories, so it does not change across releases.
+#[must_use]
+pub fn fingerprint<S: AsRef<str>>(parts: &[S]) -> u128 {
+    let joined: Vec<&str> = parts.iter().map(AsRef::as_ref).collect();
+    xxhash_rust::xxh3::xxh3_128(joined.join("\0").as_bytes())
 }
 
 /// `path` made absolute, with `.` and `..` resolved and links followed: the file's own
@@ -262,31 +365,6 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> WriteError + '_ {
     }
 }
 
-/// A plain copy of the compressed input of `reader`, in `scratch`, read through a map
-/// and opened with `options`. The copy is a scratch file, unlinked before its first
-/// byte is written, so it lives exactly as long as the map.
-///
-/// # Errors
-///
-/// [`WriteError::Build`] when the input cannot be decompressed; [`WriteError::Io`] when
-/// the copy cannot be written.
-pub fn decompress<S: ByteSource + Sync>(
-    reader: &TextReader<S>,
-    scratch: &JobScratch,
-    options: &TextOptions,
-) -> Result<TextReader<MmapSource>, WriteError> {
-    let dir = scratch.dir();
-    let file = scratch.create("plain input").map_err(io_error(dir))?;
-    let mut writer = BufWriter::with_capacity(1 << 20, &file);
-    reader
-        .decompress_into(&mut writer)
-        .map_err(|e| WriteError::Build(BuildError::Text(e)))?;
-    writer.flush().map_err(io_error(dir))?;
-    drop(writer);
-    let copy = scratch.seal(file).map_err(io_error(dir))?;
-    TextReader::open(copy, options).map_err(|e: TextError| WriteError::Build(e.into()))
-}
-
 /// Where [`write()`] puts the graph.
 #[derive(Clone, Copy, Debug)]
 pub enum Output<'a> {
@@ -305,80 +383,111 @@ pub enum Written {
     Memory(Vec<u8>),
 }
 
-/// Removes `PATH.partial` unless the graph was renamed into place.
-struct Partial(Option<PathBuf>);
+/// Removes `PATH.partial` unless the job keeps it.
+struct Partial<'a, F: Store>(&'a F, Option<PathBuf>);
 
-impl Drop for Partial {
+impl<F: Store> Drop for Partial<'_, F> {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
+        if let Some(path) = self.1.take() {
+            let _ = self.0.remove_file(&path);
         }
     }
 }
 
-/// Builds the graph of the plain-text `reader` ([`build::build`]), commits it with
-/// `provenance`, reads it back and checks it ([`build::check`], the phase `checking`),
-/// and puts it at `output`. A file is written as `PATH.partial` and renamed over
-/// `PATH` only once checked and only if `keep()` says so, asked just before; a failure
-/// or a withdrawal at any point removes the partial file, so a file already at `PATH`
-/// is left as it was. What the build spills goes to `scratch`: a [`JobScratch`], or in
-/// a test one that fails on purpose.
+/// Builds the graph of the plain-text `reader` for `job`, from the phases it keeps on:
+/// [`build::keys`] unless `identifiers` is kept, then [`build::lists`] unless `building`
+/// is kept, each kept as it finishes. The graph is committed with `provenance`, read
+/// back and checked ([`build::check`], the phase `checking`), and put at `output`. A
+/// file is written as `PATH.partial` and renamed over `PATH` only once checked and only
+/// if `keep()` says so, asked just before; a failure or a withdrawal at any point leaves
+/// a file already at `PATH` as it was. What the build spills goes to `scratch`: the
+/// job's own, or in a test one that fails on purpose.
+///
+/// The caller ends the job when this fails: [`Job::stop`] for
+/// [`BuildError::Stopped`], [`Job::fail`] otherwise. On success the job's directory is
+/// gone.
 ///
 /// # Errors
 ///
 /// [`WriteError::Build`] for a failure of the build or of the check;
-/// [`WriteError::Withdrawn`] when `keep()` said no; [`WriteError::Io`] when the file
-/// cannot be made or renamed.
+/// [`WriteError::Withdrawn`] when `keep()` said no; [`WriteError::Io`] when a file
+/// cannot be made, kept or renamed.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a build's inputs, its sink and its caller's gate"
+    reason = "a build's inputs, its job, its sink and its caller's gate"
 )]
-pub fn write<S: ByteSource + Sync, Sc: Scratch>(
+pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
     reader: &TextReader<S>,
     options: &BuildOptions,
     memory: &Memory,
     scratch: &Sc,
+    job: &Job<F>,
     output: Output<'_>,
     provenance: Provenance,
     progress: &dyn Progress,
     keep: &dyn Fn() -> bool,
 ) -> Result<(Written, Report, Checked), WriteError> {
-    let checked = |progress: &dyn Progress, source: &dyn Fn() -> Result<Checked, BuildError>| {
+    let checked = |source: &dyn Fn() -> Result<Checked, BuildError>| {
+        build::go_on(progress)?;
         progress.begin(Phase::Checking, None);
         let checked = source()?;
         let sections = u64::try_from(checked.sections).unwrap_or(u64::MAX);
         progress.end(Phase::Checking, sections);
         Ok::<_, WriteError>(checked)
     };
+    let keys = || -> Result<Keys<'_, F::Source>, WriteError> {
+        if !job.kept(Phase::Identifiers) {
+            let keys = build::keys(reader, options, memory, scratch, progress)?;
+            job.keep_keys(&keys, memory)?;
+        }
+        job.keys(memory)
+    };
     match output {
         Output::Memory => {
+            let keys = keys()?;
             let sink = MemorySource::new(Vec::new());
-            let unfinished = build::build(reader, options, memory, scratch, sink, progress)?;
+            let unfinished = build::lists(reader, &keys, options, memory, scratch, sink, progress)?;
+            drop(keys);
             let (sink, report) = unfinished.commit(provenance)?;
             let bytes = sink.into_inner();
-            let done = checked(progress, &|| {
-                build::check(MemorySource::new(&bytes[..]), memory)
-            })?;
+            let done = checked(&|| build::check(MemorySource::new(&bytes[..]), memory, progress))?;
             if !keep() {
                 return Err(WriteError::Withdrawn);
             }
+            job.succeed_in_memory();
             Ok((Written::Memory(bytes), report, done))
         }
         Output::File(path) => {
             let partial_path = PathBuf::from(format!("{}.partial", path.display()));
-            let sink = FileSink::create(&partial_path).map_err(io_error(&partial_path))?;
-            let mut partial = Partial(Some(partial_path.clone()));
-            let unfinished = build::build(reader, options, memory, scratch, sink, progress)?;
-            let (sink, report) = unfinished.commit(provenance)?;
-            drop(sink);
-            let written = MmapSource::open(&partial_path).map_err(io_error(&partial_path))?;
-            let done = checked(progress, &|| build::check(&written, memory))?;
+            let report = match job.kept_graph() {
+                Some(report) => report,
+                None => {
+                    let keys = keys()?;
+                    let store = job.store();
+                    let sink = store
+                        .create(&partial_path)
+                        .map_err(io_error(&partial_path))?;
+                    let mut partial = Partial(store, Some(partial_path.clone()));
+                    let unfinished =
+                        build::lists(reader, &keys, options, memory, scratch, sink, progress)?;
+                    drop(keys);
+                    let (sink, report) = unfinished.commit(provenance)?;
+                    drop(sink);
+                    job.keep_graph(&partial_path, &report)?;
+                    partial.1 = None;
+                    report
+                }
+            };
+            let written = job
+                .store()
+                .open(&partial_path)
+                .map_err(io_error(&partial_path))?;
+            let done = checked(&|| build::check(&written, memory, progress))?;
             drop(written);
             if !keep() {
                 return Err(WriteError::Withdrawn);
             }
-            everygraph_io::persist(&partial_path, path).map_err(io_error(path))?;
-            partial.0 = None;
+            job.succeed(&partial_path, path)?;
             let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
             Ok((Written::File(path.to_path_buf(), bytes), report, done))
         }
@@ -393,6 +502,7 @@ mod tests {
 
     use super::*;
     use crate::build::{GraphOptions, Silent};
+    use crate::text::TextOptions;
 
     /// A directory of its own under the system's temporary directory, removed on drop.
     struct Dir(PathBuf);
@@ -418,6 +528,21 @@ mod tests {
         }
     }
 
+    fn spec(name: &str) -> Spec {
+        Spec {
+            operation: "ingest",
+            input: Input {
+                name: name.into(),
+                ..Input::default()
+            },
+            output: name.into(),
+            parameters: BTreeMap::new(),
+            call: Call::default(),
+            budget_bytes: u64::MAX,
+            threads: 1,
+        }
+    }
+
     fn write_text(
         text: &str,
         dir: &Dir,
@@ -426,14 +551,15 @@ mod tests {
         let source = MemorySource::new(text.as_bytes());
         let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let scratch = JobScratch::create(&dir.0, &job_id(&["test"])).expect("scratch");
+        let job = Job::open(&dir.0, &spec(text), &Silent).expect("a job");
         let memory = Memory::unlimited();
         let provenance = Provenance::default();
         write(
             &reader,
             &options,
             &memory,
-            &scratch,
+            job.scratch(),
+            &job,
             output,
             provenance,
             &Silent,
@@ -456,6 +582,30 @@ mod tests {
             .expect("a new file beside the stale one");
         drop(scratch);
         assert!(dir.names().is_empty(), "{:?}", dir.names());
+    }
+
+    /// A job without an output directory gets a directory of its user only: never a
+    /// link, never one open to others.
+    #[cfg(unix)]
+    #[test]
+    fn the_user_root_is_private_or_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = Dir::new("user-root");
+        let cache = dir.0.join("cache");
+        assert_eq!(
+            user_root_in(Some(&cache), &dir.0).unwrap(),
+            cache.join("everygraph")
+        );
+        let temp = dir.0.join("tmp");
+        std::fs::create_dir(&temp).unwrap();
+        let made = user_root_in(None, &temp).unwrap();
+        let mode = std::fs::metadata(&made).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(user_root_in(None, &temp).is_err(), "open to others");
+        std::fs::remove_dir(&made).unwrap();
+        std::os::unix::fs::symlink(&dir.0, &made).unwrap();
+        assert!(user_root_in(None, &temp).is_err(), "a link");
     }
 
     #[test]
@@ -516,7 +666,7 @@ mod tests {
         let source = MemorySource::new(&b"1 2\n"[..]);
         let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let scratch = JobScratch::create(&dir.0, "w").expect("scratch");
+        let job = Job::open(&dir.0, &spec("w"), &Silent).expect("a job");
         let memory = Memory::unlimited();
         let output = Output::File(&out);
         let provenance = Provenance::default();
@@ -524,7 +674,8 @@ mod tests {
             &reader,
             &options,
             &memory,
-            &scratch,
+            job.scratch(),
+            &job,
             output,
             provenance,
             &Silent,
@@ -534,7 +685,8 @@ mod tests {
             matches!(withdrawn, Err(WriteError::Withdrawn)),
             "{withdrawn:?}"
         );
-        drop(scratch);
+        let _ = job.fail(false);
+        drop(job);
         assert_eq!(std::fs::read(&out).expect("the file"), b"mine");
         assert_eq!(dir.names(), ["g.eg"]);
     }
@@ -564,7 +716,7 @@ mod tests {
         let source = MemorySource::new(&b"1 2\n"[..]);
         let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let scratch = JobScratch::create(&dir.0, "h").expect("scratch");
+        let job = Job::open(&dir.0, &spec("h"), &Silent).expect("a job");
         let provenance = Provenance {
             inputs: vec![identity.clone()],
             ..Provenance::default()
@@ -574,7 +726,8 @@ mod tests {
             &reader,
             &options,
             &memory,
-            &scratch,
+            job.scratch(),
+            &job,
             Output::File(&out),
             provenance,
             &Silent,
@@ -629,25 +782,5 @@ mod tests {
                 .name,
             first.name
         );
-    }
-
-    #[test]
-    fn the_plain_copy_of_a_compressed_input_has_no_name() {
-        use std::io::Write as _;
-        let dir = Dir::new("plain");
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        gz.write_all(b"1 2\n2 3\n").expect("gzip");
-        let packed = gz.finish().expect("gzip");
-        let reader = TextReader::open(MemorySource::new(&packed[..]), &TextOptions::default())
-            .expect("a compressed edge list");
-        let scratch = JobScratch::create(&dir.0, "p").expect("scratch");
-        let plain = decompress(&reader, &scratch, &TextOptions::default()).expect("a copy");
-        assert_eq!(plain.source().len(), 8);
-        let names = std::fs::read_dir(scratch.dir())
-            .expect("the scratch")
-            .count();
-        if cfg!(unix) {
-            assert_eq!(names, 0, "the copy is unlinked");
-        }
     }
 }

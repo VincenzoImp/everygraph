@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Error paths of a build to a file, swept (issue #190): the text reader's spills, the
-//! dictionary build and the CSR build all write to the job's scratch, and every write
-//! and every read of a scratch file is made to fail in turn — a write with `ENOSPC`, a
-//! read with `EIO` or as a short read. For each: the build ends in a typed error, never
-//! in success; the job's scratch directory and the `.partial` file are gone
+//! Error paths of a build to a file, swept (issue #190, #40): the text reader's spills,
+//! the dictionary build and the CSR build all write to the job's scratch; the job writes
+//! its manifest and its kept files, and the partial graph, through its store. Every
+//! write, sync and read of all of them is made to fail in turn — a write with `ENOSPC`,
+//! a sync or a read with `EIO`, a read short. For each: the build ends in a typed error,
+//! never in success; the job's scratch directory and the `.partial` file are gone
 //! (`docs/ux-contract.md` C-8, C-9); and the graph file already at the output reads as
-//! before, intact. The failures of the output file itself are swept by
-//! `everygraph-format`'s `tests/faults.rs`.
+//! before, intact.
 //!
 //! Not run under Miri: the build runs hundreds of times.
 
@@ -22,23 +22,30 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use everygraph_core::Memory;
+use everygraph_format::container::Input;
 use everygraph_format::container::Provenance;
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{BuildOptions, GraphOptions, Silent};
 use everygraph_ingest::ids::Scratch;
-use everygraph_ingest::native::{self, JobScratch, Output, WriteError};
+use everygraph_ingest::native::{
+    self, Call, Disk, Job, JobScratch, Output, Spec, Store, WriteError,
+};
 use everygraph_ingest::text::{TextOptions, TextReader};
-use everygraph_io::faults::{Faults, Faulty, FaultyWriter, Plan};
+use everygraph_io::faults::{Faults, Faulty, FaultyWriter, Op, Plan};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_oracle::rng::SplitMix64;
 
+#[path = "support/stores.rs"]
+mod stores;
+use stores::{Quick, Unsynced};
+
 /// The job's scratch, with every write and read of its files counted in one plan.
-struct FaultyScratch {
-    inner: JobScratch,
+struct FaultyScratch<'a> {
+    inner: &'a JobScratch,
     faults: Arc<Faults>,
 }
 
-impl Scratch for FaultyScratch {
+impl Scratch for FaultyScratch<'_> {
     type Source = Faulty<MmapSource>;
     type Writer = FaultyWriter<File>;
 
@@ -50,6 +57,51 @@ impl Scratch for FaultyScratch {
     fn seal(&self, writer: Self::Writer) -> io::Result<Self::Source> {
         let source = self.inner.seal(writer.into_inner())?;
         Ok(Faulty::sharing(source, Arc::clone(&self.faults)))
+    }
+}
+
+/// The job's directory and the partial graph, counted in the same plan.
+struct FaultyStore(Arc<Faults>);
+
+impl Store for FaultyStore {
+    type File = Faulty<Unsynced>;
+    type Source = Faulty<MmapSource>;
+    type Lock = File;
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        Disk.create_dir(path)
+    }
+
+    fn owned(&self, path: &Path) -> bool {
+        Disk.owned(path)
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
+        Disk.lock(path, mark)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Self::File> {
+        Ok(Faulty::sharing(Quick.create(path)?, Arc::clone(&self.0)))
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Self::Source> {
+        Ok(Faulty::sharing(Disk.open(path)?, Arc::clone(&self.0)))
+    }
+
+    fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
+        Quick.persist(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        Disk.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        Disk.remove_dir(path)
+    }
+
+    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
+        Disk.list(path)
     }
 }
 
@@ -84,8 +136,24 @@ fn build(
     let mut options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(2).unwrap());
     options.in_adjacency = true;
     let faults = Faults::new(plan);
+    let spec = Spec {
+        operation: "ingest",
+        input: Input {
+            name: "faults".into(),
+            ..Input::default()
+        },
+        output: output.display().to_string(),
+        parameters: Default::default(),
+        call: Call::default(),
+        budget_bytes: u64::MAX,
+        threads: 2,
+    };
+    let job = match Job::open_in(FaultyStore(Arc::clone(&faults)), root, &spec, &Silent) {
+        Ok(job) => job,
+        Err(e) => return (Err(e.into()), faults),
+    };
     let scratch = FaultyScratch {
-        inner: JobScratch::create(root, "faults").expect("scratch"),
+        inner: job.scratch(),
         faults: Arc::clone(&faults),
     };
     let outcome = native::write(
@@ -93,11 +161,15 @@ fn build(
         &options,
         &Memory::unlimited(),
         &scratch,
+        &job,
         Output::File(output),
         Provenance::default(),
         &Silent,
         &|| true,
     );
+    if outcome.is_err() {
+        let _ = job.fail(false);
+    }
     (outcome.map(drop), faults)
 }
 
@@ -134,18 +206,35 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     assert!(ops > 10, "the build used the scratch {ops} times");
     let previous = std::fs::read(&output).unwrap();
     let mut paths = BTreeSet::new();
+    let (mut runs, mut reads) = (0, Vec::new());
     for short_read in [false, true] {
-        for k in 0..ops {
+        let ks: Vec<u64> = if short_read {
+            std::mem::take(&mut reads)
+        } else {
+            (0..ops).collect()
+        };
+        for k in ks {
             let plan = Plan {
                 short_read,
                 ..Plan::at(k)
             };
             let (outcome, faults) = build(&text, &root, &output, plan);
+            runs += 1;
             let op = faults.failed().expect("operation k was reached");
-            let error =
-                outcome.expect_err(&format!("k = {k}: {op:?} failed and the build succeeded"));
-            assert!(!matches!(error, WriteError::Withdrawn), "k = {k}");
-            paths.insert(format!("{op:?}: {}", path_of(&error)));
+            if op == Op::Read && !short_read {
+                reads.push(k);
+            }
+            match outcome {
+                Err(error) => {
+                    assert!(!matches!(error, WriteError::Withdrawn), "k = {k}");
+                    paths.insert(format!("{op:?}: {}", path_of(&error)));
+                }
+                // A read the container does without: the other of its two headers.
+                Ok(()) if op == Op::Read => {
+                    paths.insert("Read: tolerated".to_owned());
+                }
+                Ok(()) => panic!("k = {k}: {op:?} failed and the build succeeded"),
+            }
             assert_eq!(
                 names(&root),
                 ["g.eg"],
@@ -166,8 +255,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     )]
     {
         eprintln!(
-            "ingest: {} runs, {} distinct error paths: {paths:?}",
-            2 * ops,
+            "ingest: {runs} runs, {} distinct error paths: {paths:?}",
             paths.len()
         );
     }

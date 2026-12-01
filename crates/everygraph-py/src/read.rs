@@ -13,11 +13,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::{Budget, ByteSource, InsufficientBudget, Memory, MemoryKind};
 use everygraph_format::container::{Input, Provenance};
+use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
     self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Report, Sample, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
-use everygraph_ingest::native::{self, Held, JobScratch, Output, WriteError, Written};
+use everygraph_ingest::native::{self, Call, Held, Output, Spec, WriteError, Written};
 use everygraph_ingest::text::{Column, Compression, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
 use pyo3::prelude::*;
@@ -39,6 +40,8 @@ struct Ask {
     directed: Option<bool>,
     self_loops: SelfLoops,
     duplicates: Duplicates,
+    /// This call, and the command that makes the same job (`docs/ux-contract.md` § 5.4).
+    call: Call,
 }
 
 impl Ask {
@@ -49,7 +52,58 @@ impl Ask {
         directed: Option<bool>,
         [self_loops, duplicates, ids]: [&str; 3],
     ) -> Self {
+        let text = |s: &str| format!("{s:?}");
+        let mut python = vec![text(&path.display().to_string())];
+        let mut command = vec![
+            "everygraph".to_owned(),
+            "ingest".to_owned(),
+            path.display().to_string(),
+        ];
+        for (key, value) in [
+            ("source", source),
+            ("target", target),
+            ("weight", weight),
+            ("time", time),
+        ] {
+            if let Some(value) = value {
+                python.push(format!("{key}={}", text(value)));
+                command.push(format!("--{key} {value}"));
+            }
+        }
+        if let Some(directed) = directed {
+            python.push(format!(
+                "directed={}",
+                if directed { "True" } else { "False" }
+            ));
+            command.push(
+                if directed {
+                    "--directed"
+                } else {
+                    "--undirected"
+                }
+                .into(),
+            );
+        }
+        for (key, value, default) in [
+            ("self_loops", self_loops, "drop"),
+            ("duplicates", duplicates, "events"),
+            ("ids", ids, "auto"),
+        ] {
+            if value != default {
+                python.push(format!("{key}={}", text(value)));
+                command.push(format!("--{} {value}", key.replace('_', "-")));
+            }
+        }
+        if let Some(out) = &out {
+            python.push(format!("out={}", text(&out.display().to_string())));
+            command.push(format!("--out {}", out.display()));
+        }
+        let call = Call {
+            python: format!("eg.read({})", python.join(", ")),
+            command: command.join(" "),
+        };
         Self {
+            call,
             text: TextOptions {
                 source: source.map(Column::from),
                 target: target.map(Column::from),
@@ -99,9 +153,11 @@ struct Opened {
     /// The input's identity (R-6), taken once, now.
     identity: Input,
     target: Target,
-    /// The job's fingerprint (`docs/ux-contract.md` R-4, G-19): the input, the output and
+    /// The job's identifier (`docs/ux-contract.md` R-4, G-19): the input, the output and
     /// every option that changes the graph, never the budget or the threads.
     job: String,
+    /// The output that names the job: the file, or `memory`.
+    output: String,
 }
 
 fn open_input(ask: &Ask) -> Result<Opened, Fail> {
@@ -124,15 +180,20 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
         (None, Compression::None) => Target::File(native::default_output(input)),
         (None, _) => Target::Undecided(native::default_output(input)),
     };
-    let output = match &ask.out {
-        Some(out) => native::canonical(out).display().to_string(),
-        None => "beside the input, or memory".into(),
+    let output = match &target {
+        Target::File(out) | Target::Undecided(out) => native::canonical(out).display().to_string(),
+        Target::Memory => "memory".into(),
     };
-    let mut parts = vec![identity.name.clone(), output];
-    parts.extend(parameters.iter().map(|(k, v)| format!("{k}={v}")));
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let job = native::job_id(&parts);
+    let spec = Spec {
+        operation: "ingest",
+        input: identity.clone(),
+        output: output.clone(),
+        parameters: parameters.clone(),
+        ..Spec::default()
+    };
+    let job = format!("{:016x}", spec.fingerprint() >> 64);
     Ok(Opened {
+        output,
         reader,
         graph,
         from,
@@ -305,21 +366,37 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-        (None, Target::Memory) => std::env::temp_dir(),
+        // Not a shared directory: another user could name the job's scratch there.
+        (None, Target::Memory) => native::user_root()
+            .map_err(|e| Fail::Os(e, std::env::temp_dir().display().to_string()))?,
     };
-    let scratch = JobScratch::create(&root, &opened.job)
-        .map_err(|e| Fail::Os(e, root.display().to_string()))?;
+    let spec = Spec {
+        operation: "ingest",
+        input: opened.identity.clone(),
+        output: opened.output.clone(),
+        parameters: opened.parameters.clone(),
+        call: ask.call.clone(),
+        budget_bytes: limit,
+        threads: run.threads.get(),
+    };
+    let job = native::Job::open(&root, &spec, events).map_err(|e| match e {
+        native::JobError::Busy(_) => Failure::new("EverygraphError")
+            .text("message", "Another run of this job is in progress.")
+            .into(),
+        native::JobError::Io { path, error } => Fail::Os(error, path.display().to_string()),
+        native::JobError::Stopped(_) => stopped(),
+    })?;
     let memory = Memory::from(Arc::clone(&run.budget));
     let mut options = BuildOptions::new(opened.graph, run.threads);
     if opened.parameters["ids"] == "string" {
         options.ids = options.ids.with_kind(KeyKind::Bytes);
     }
-    let job = Job {
+    let build = Build {
         ask,
         run,
         options: &options,
         memory: &memory,
-        scratch: &scratch,
+        job: &job,
         events,
         identity: &opened.identity,
     };
@@ -330,13 +407,14 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
                 Target::File(out) => Output::File(out),
                 _ => Output::Memory,
             };
-            job.build(reader, &sample, target)?
+            build.build(reader, &sample, target)?
         }
         None => {
             // A compressed input is first copied as plain text: part of `reading`.
             events.send(Event::Begin("reading", None));
-            let plain = native::decompress(reader, &scratch, &ask.text)
-                .map_err(|e| error::write(input, limit, e))?;
+            let plain = job
+                .plain(reader, &ask.text, events)
+                .map_err(|e| build.end(e))?;
             if events.stopped() {
                 return Err(stopped());
             }
@@ -364,10 +442,10 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
             let sample = Sample::of(&plain)
                 .map_err(|e| error::text(input, e))?
                 .unwrap_or(Sample::new(0, 0, 0, 0));
-            job.build(&plain, &sample, target)?
+            build.build(&plain, &sample, target)?
         }
     };
-    drop(scratch);
+    drop(job);
     let graph = match written {
         Written::File(path, _) => graph::open_path(&path, Arc::clone(&run.budget))?,
         Written::Memory(bytes) => graph::in_memory(bytes, Arc::clone(&run.budget))?,
@@ -376,17 +454,17 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
 }
 
 /// A build once its options are known.
-struct Job<'a> {
+struct Build<'a> {
     ask: &'a Ask,
     run: &'a Run,
     options: &'a BuildOptions,
     memory: &'a Memory,
-    scratch: &'a JobScratch,
+    job: &'a native::Job,
     events: &'a Events,
     identity: &'a Input,
 }
 
-impl Job<'_> {
+impl Build<'_> {
     /// Refuses, before any work, a budget below the smallest the build can work in;
     /// else builds the graph of the plain text `reader`, sampled as `sample`, into
     /// `target`. A file takes its name only if the call was not stopped.
@@ -396,7 +474,7 @@ impl Job<'_> {
         sample: &Sample,
         target: Output<'_>,
     ) -> Result<(Written, Report), Fail> {
-        let (ask, run) = (self.ask, self.run);
+        let run = self.run;
         let limit = run.budget.limit();
         let mut options = *self.options;
         options.threads = run.threads;
@@ -423,16 +501,31 @@ impl Job<'_> {
             reader,
             self.options,
             self.memory,
-            self.scratch,
+            self.job.scratch(),
+            self.job,
             target,
             provenance,
             self.events,
             &keep,
         );
-        match built {
-            Ok((written, report, _)) => Ok((written, report)),
-            Err(WriteError::Withdrawn) => Err(stopped()),
-            Err(e) => Err(error::write(&ask.path, limit, e)),
+        built
+            .map(|(written, report, _)| (written, report))
+            .map_err(|e| self.end(e))
+    }
+
+    /// Ends the job after `e`: a stop keeps the finished phases for the same call
+    /// again; a failure keeps nothing.
+    fn end(&self, e: WriteError) -> Fail {
+        match e {
+            WriteError::Withdrawn | WriteError::Build(BuildError::Stopped) => {
+                let _ = self.job.stop();
+                stopped()
+            }
+            e => {
+                // A full disk keeps the finished phases for the same call (C-8).
+                let _ = self.job.fail(native::disk_full(&e));
+                error::write(&self.ask.path, self.run.budget.limit(), e)
+            }
         }
     }
 }

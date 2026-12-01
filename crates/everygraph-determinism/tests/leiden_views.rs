@@ -34,7 +34,7 @@ use everygraph_determinism::{Lists, communities, communities_hash, on, planted};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex};
 use everygraph_format::container::{Container, Provenance, Writer, compact};
 use everygraph_ingest::build::{BuildOptions, Duplicates, GraphOptions, SelfLoops, Silent};
-use everygraph_ingest::native::{self, JobScratch, Output, Written};
+use everygraph_ingest::native::{self, Job, Output, Spec, Written};
 use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_kernels::edge_map::{Compressed, Raw, Settings};
 
@@ -244,7 +244,12 @@ fn compact_keeps_the_communities() {
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leiden-views");
     std::fs::create_dir_all(&dir).unwrap();
-    let scratch = JobScratch::create(&dir, &format!("compact-{}", std::process::id())).unwrap();
+    let spec = Spec {
+        operation: "leiden-views",
+        output: format!("compact-{}", std::process::id()),
+        ..Spec::default()
+    };
+    let job = Job::open(&dir, &spec, &Silent).unwrap();
     let memory = Memory::unlimited();
     let about = Provenance {
         engine: "everygraph determinism suite".into(),
@@ -254,7 +259,8 @@ fn compact_keeps_the_communities() {
         &reader,
         &BuildOptions::new(graph, NonZeroUsize::new(2).unwrap()),
         &memory,
-        &scratch,
+        job.scratch(),
+        &job,
         Output::Memory,
         about.clone(),
         &Silent,

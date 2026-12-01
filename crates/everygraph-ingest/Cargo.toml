@@ -26,9 +26,15 @@ xxhash-rust = { version = "0.8.21", default-features = false, features = ["xxh3"
 # Files, maps and the atomic rename, for module `native` only: the crate itself builds
 # for wasm32 without it.
 everygraph-io = { path = "../everygraph-io", optional = true }
+# The manifest of a job's scratch directory (`native::Job`, `docs/ux-contract.md` R-5).
+serde_json = { version = "1", optional = true }
+
+# Who owns a scratch directory: a job takes over only its own user's (`native::Job`).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process"], optional = true }
 
 [features]
-native = ["dep:everygraph-io"]
+native = ["dep:everygraph-io", "dep:serde_json", "dep:rustix"]
 
 [dev-dependencies]
 # The tests and the examples run the parallel facade on threads (and the dictionary's

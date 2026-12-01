@@ -26,7 +26,9 @@ use everygraph_determinism::{
 };
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{BuildOptions, Duplicates, GraphOptions, Regime, SelfLoops, Silent};
-use everygraph_ingest::native::{self, JobScratch, Output, Written};
+use everygraph_ingest::native::{self, Job, Output, Spec, Written};
+
+static JOBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{Plan, Reduce, all};
@@ -153,7 +155,7 @@ fn build<S: ByteSource + Sync>(
     graph: GraphOptions,
     threads: usize,
     memory: &Memory,
-    scratch: &JobScratch,
+    job: &Job,
 ) -> Option<(Vec<u8>, Regime)> {
     let options = BuildOptions::new(graph, NonZeroUsize::new(threads).unwrap());
     let provenance = Provenance {
@@ -164,7 +166,8 @@ fn build<S: ByteSource + Sync>(
         reader,
         &options,
         memory,
-        scratch,
+        job.scratch(),
+        job,
         Output::Memory,
         provenance,
         &Silent,
@@ -186,8 +189,16 @@ fn reader_and_build(
     memory: &Memory,
 ) -> Option<(Vec<u8>, Regime)> {
     let options = TextOptions::default();
-    let job = format!("{input:?}-{threads}-{}", std::process::id());
-    let scratch = JobScratch::create(&dir(), &job).unwrap();
+    let spec = Spec {
+        operation: "determinism",
+        // One job per call: calls run at once on other threads.
+        output: format!(
+            "{}",
+            JOBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ),
+        ..Spec::default()
+    };
+    let scratch = Job::open(&dir(), &spec, &Silent).unwrap();
     let open = |p: &Path| TextReader::open(FileSource::open(p).unwrap(), &options).unwrap();
     match input {
         Input::Memory => {
@@ -205,7 +216,7 @@ fn reader_and_build(
             } else {
                 &paths.zstd
             };
-            let plain = native::decompress(&open(p), &scratch, &options).unwrap();
+            let plain = scratch.plain(&open(p), &options, &Silent).unwrap();
             build(&plain, graph, threads, memory, &scratch)
         }
     }
