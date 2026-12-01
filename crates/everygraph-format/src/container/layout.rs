@@ -79,9 +79,11 @@ pub(crate) struct Header {
 pub(crate) enum Block {
     /// No magic: never written, or not a container.
     Absent,
-    /// The magic, but the block's hash does not match: torn or damaged.
+    /// The magic, but not a valid block: its hash does not match (torn or damaged), or
+    /// it matches over fields no writer writes.
     Torn,
-    /// A container of a byte order or major version this crate does not read.
+    /// A block whose hash matches, of a byte order or major version this crate does
+    /// not read.
     Foreign(ContainerError),
     /// A usable block.
     Valid(Header),
@@ -92,14 +94,18 @@ const BYTE_ORDER_SWAPPED: u32 = 0x0D0C_0B0A;
 
 /// Decodes the first [`HEADER_USED`] bytes of header block `index`.
 ///
-/// A block is foreign only when it says so exactly — the byte-swapped byte order, or a
-/// major version above ours — so that a first commit torn inside bytes 8 to 15 reads as
-/// torn, not as a file of another version.
+/// A block counts only when its own hash matches, and the version is read only from
+/// such a block: a commit torn anywhere in the block leaves the new magic over whatever
+/// the block held before, garbage included, and must read as torn, not as a file of
+/// another version (spec § 2). Bytes 0..16 and the hash keep their place in every
+/// version, so that a foreign block can still be told from a torn one.
 pub(crate) fn decode_header(b: &[u8], index: u32) -> Block {
     if b.len() < HEADER_USED || b[..8] != MAGIC {
         return Block::Absent;
     }
-    // Bytes 0..16 mean the same in every version: magic, byte order, major, minor.
+    if *blake3::hash(&b[..HEADER_HASHED]).as_bytes() != array(b, HEADER_HASHED) {
+        return Block::Torn;
+    }
     let (order, major, minor) = (u32_at(b, 8), u16_at(b, 12), u16_at(b, 14));
     if order == BYTE_ORDER_SWAPPED {
         return Block::Foreign(ContainerError::UnsupportedByteOrder);
@@ -107,10 +113,7 @@ pub(crate) fn decode_header(b: &[u8], index: u32) -> Block {
     if order == BYTE_ORDER && major > MAJOR {
         return Block::Foreign(ContainerError::UnsupportedVersion { major, minor });
     }
-    if order != BYTE_ORDER
-        || major != MAJOR
-        || *blake3::hash(&b[..HEADER_HASHED]).as_bytes() != array(b, HEADER_HASHED)
-    {
+    if order != BYTE_ORDER || major != MAJOR {
         return Block::Torn;
     }
     let generation = u64_at(b, 24);

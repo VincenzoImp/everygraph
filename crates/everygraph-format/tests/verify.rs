@@ -714,6 +714,50 @@ fn a_file_that_reads_as_an_older_commit_names_the_lost_one() {
     assert_eq!(check(&file, Depth::Fast).lost_generation, None);
 }
 
+/// Two crashes in a row (#519): a power cut leaves garbage in header block 1, and the
+/// next commit, which writes that block, is torn after `cut` bytes. Its magic, byte
+/// order and even a major version from the garbage must not make the file foreign: it
+/// opens at generation 1, and a deep check notes the torn block. Once the cut keeps the
+/// pointer to the new table (byte 96), generation 2 is named as lost.
+#[test]
+fn a_commit_torn_over_a_garbage_header_block_reads_as_the_older_commit() {
+    let one = graph(&triangle(), UNDIRECTED);
+    let mut w = Writer::update(Mem::new(one)).unwrap();
+    w.add_section("results/x", Kind::PRIVATE, b"a result", None)
+        .unwrap();
+    w.commit().unwrap();
+    let two = w.into_sink().into_inner();
+    let garbage = support::bytes(519, 128);
+    // Cut after byte 12, the block names a major version that is neither 0 nor 1.
+    let mut over = garbage.clone();
+    over[..12].copy_from_slice(&two[4096..4096 + 12]);
+    assert!(!matches!(u16::from_le_bytes([over[12], over[13]]), 0 | 1));
+    for cut in 0..128 {
+        let mut file = two.clone();
+        file[4096..4096 + 128].copy_from_slice(&garbage);
+        file[4096..4096 + cut].copy_from_slice(&two[4096..4096 + cut]);
+        let opened = Container::open(MemorySource::new(&file[..])).unwrap();
+        assert_eq!(
+            (opened.generation(), opened.recovered_from()),
+            (1, None),
+            "cut {cut}"
+        );
+        let report = check(&file, Depth::Deep);
+        assert!(report.is_intact(), "cut {cut}: {:?}", report.problems);
+        assert_eq!(report.generation, Some(1), "cut {cut}");
+        assert!(
+            report.notes.len() == 1 && report.notes[0].what.starts_with("header block 1 "),
+            "cut {cut}: {:?}",
+            report.notes
+        );
+        assert_eq!(
+            report.lost_generation,
+            (cut >= 96).then_some(2),
+            "cut {cut}"
+        );
+    }
+}
+
 #[test]
 fn what_is_not_a_graph_file_is_a_problem_and_a_failing_source_an_error() {
     let report = check(b"source,target\n1,2\n", Depth::Fast);
