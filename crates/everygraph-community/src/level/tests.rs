@@ -237,7 +237,7 @@ fn greedy_refinement_follows_its_sequential_reference() {
 /// gains at most `tol`. Returns the moves made and the moves cancelled.
 fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64) -> (u64, u64) {
     let (offsets, targets) = random_lists(n, seed);
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options {
         resolution,
@@ -400,7 +400,7 @@ fn weighted_lists(n: u32, pairs: &[(u32, u32, u64)]) -> (Vec<u64>, Vec<u32>, Vec
 
 /// The sub-rounds of local moving in the deterministic mode, as `(sub-round, node)`.
 fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usize, u32)> {
-    let csr = Csr::new(offsets, targets).unwrap();
+    let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options::default();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
