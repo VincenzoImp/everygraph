@@ -101,7 +101,15 @@ fn graph_file(side: &Side, kept: Option<(&Call, &Table)>) -> File {
     if let Some((op, out)) = kept {
         let graph = w.graph_identity().unwrap();
         let memory = Memory::unlimited();
-        run::store(&mut w, op, graph, &Provenance::default(), out, &memory).unwrap();
+        run::store(
+            &mut w,
+            op,
+            (graph, false),
+            &Provenance::default(),
+            out,
+            &memory,
+        )
+        .unwrap();
     }
     w.commit().unwrap();
     Container::open(w.into_sink()).unwrap()
@@ -428,7 +436,7 @@ impl Bits for Table {
         Table::fact(self, name)
     }
     fn values(&self) -> Vec<&Column> {
-        self.columns().map(|(_, c)| c).collect()
+        self.columns().map(|(_, c, _)| c).collect()
     }
 }
 

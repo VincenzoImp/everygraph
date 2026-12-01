@@ -163,6 +163,21 @@ impl Descriptor {
         Ok(Some(Self { domain, columns }))
     }
 
+    /// Whether the descriptor `parameters` hold, if any, is in the vocabulary of this
+    /// version: a known domain, known roles, and no other parameter under `schema.`. A
+    /// result whose descriptor is not is of a later version: listed, never served, and
+    /// not checked (spec § 6).
+    #[must_use]
+    pub fn is_known(parameters: &BTreeMap<String, String>) -> bool {
+        parameters
+            .range(SCHEMA.to_owned()..)
+            .take_while(|(k, _)| k.starts_with(SCHEMA))
+            .all(|(k, v)| match k.strip_prefix(COLUMN) {
+                Some(name) => !name.is_empty() && Role::parse(v).is_some(),
+                None => k == DOMAIN && Domain::parse(v).is_some(),
+            })
+    }
+
     /// Writes the descriptor into `parameters`.
     pub(crate) fn write(&self, parameters: &mut BTreeMap<String, String>) {
         parameters.insert(DOMAIN.to_owned(), self.domain.name().to_owned());
@@ -480,8 +495,31 @@ pub(crate) fn verify_results<S: ByteSource>(
         .iter()
         .find(|a| a.name == super::GRAPH_ADJACENCY)
         .map(|a| u64::from(a.nodes));
-    for listed in listed.iter().filter(|r| r.form == super::Form::Columns) {
+    for listed in &listed {
         let name = listed.name.as_str();
+        match listed.form {
+            super::Form::Columns => {}
+            super::Form::Unknown => {
+                report
+                    .unchecked
+                    .push(format!("{name}: a descriptor of a later version"));
+                continue;
+            }
+            super::Form::Damaged => {
+                report.problem(Some(name), "the record of a result cannot be read");
+                continue;
+            }
+            super::Form::Parts | super::Form::Values => {
+                let columns = format!("{name}/arrow/");
+                if file.entries().iter().any(|e| e.name.starts_with(&columns)) {
+                    report.problem(
+                        Some(name),
+                        "a section of typed values beside the columns of a result",
+                    );
+                }
+                continue;
+            }
+        }
         let result = match file.listed_columns(listed) {
             Ok(r) => r,
             Err(e) => {

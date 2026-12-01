@@ -11,6 +11,7 @@ use crate::operation::{
     FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Rep, Returns, Schema,
     Sheet, Times, Use, Work, kind, settled,
 };
+use crate::result::Validity;
 
 static PARAMS: [Param; 3] = [
     Param::node("source", "the node to search from"),
@@ -127,10 +128,23 @@ impl Kernel for Search {
             reached += 1;
             farthest = farthest.max(d);
         }
+        let parent = settled(parent, memory)?;
+        // The source has no parent; a node not reached has neither.
+        let valid = vec![
+            (
+                "distance",
+                Validity::from_fn(memory, distance.len(), |v| distance[v] != UNREACHED)?,
+            ),
+            (
+                "parent",
+                Validity::from_fn(memory, parent.len(), |v| parent[v] != UNREACHED)?,
+            ),
+        ];
         Ok(Output::columns(vec![
             ("distance", Column::U32(distance)),
-            ("parent", Column::Node(settled(parent, memory)?)),
+            ("parent", Column::Node(parent)),
         ])
+        .with_valid(valid)
         .with_facts(vec![
             ("reached", Fact::Count(reached)),
             ("hops", Fact::Count(u64::from(farthest))),

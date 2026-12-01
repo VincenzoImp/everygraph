@@ -161,34 +161,51 @@ def column_digests(f, found):  # § 6: `digest.<column section>` in each column'
     return out
 
 
-def results(f, found):  # § 6: each result, its form, descriptor and facts; None if a record is unreadable
+DOMAINS, ROLES = ("nodes", "pairs", "levels", "rows", "one"), ("node", "group", "value")
+
+
+def known(params):  # § 6: a descriptor in this version's vocabulary
+    for k, v in params.items():
+        if k.startswith("schema.column."):
+            if k == "schema.column." or v not in ROLES:
+                return False
+        elif k.startswith("schema.") and not (k == "schema.domain" and v in DOMAINS):
+            return False
+    return True
+
+
+def results(f, found):  # § 6: each result, its form, descriptor and facts
     by_name, out = {e[0]: e for e in found}, []
-    try:
-        for e in found:
-            name = e[0][:-len(".provenance")] if e[0].endswith(".provenance") else e[0]
-            if not name.startswith("results/") or name.count("/") != 2:
-                continue
-            if e[1] == 10:  # typed values: with parts (eg-communities.md), or the form before
-                need(e[6] is not None, "a result with its record")
-                params = record(f, by_name[e[6]])
-                form = "parts" if any(n.startswith(name + "/") for n in by_name) else "values"
-            elif e[1] == 1 and name != e[0] and name not in by_name:
-                params = record(f, e)
-                if "schema.domain" not in params:
-                    continue
-                form = "columns"
-            else:
-                continue
-            column = "schema.column."
-            out.append({
-                "name": name,
-                "form": form,
-                "domain": params.get("schema.domain"),
-                "columns": {k[len(column):]: v for k, v in params.items() if k.startswith(column)},
-                "facts": {k[len("run."):]: v for k, v in params.items() if k.startswith("run.")},
-            })
-    except (Bad, struct.error, UnicodeDecodeError):
-        return None
+    for e in found:
+        name = e[0][:-len(".provenance")] if e[0].endswith(".provenance") else e[0]
+        if not name.startswith("results/") or name.count("/") != 2:
+            continue
+        if e[1] == 10:  # typed values: with parts (eg-communities.md), or the form before
+            root = True
+        elif e[1] == 1 and name != e[0] and name not in by_name:
+            root = False
+        else:
+            continue
+        try:
+            need(not root or e[6] is not None, "a result with its record")
+            params = record(f, by_name[e[6]] if root else e)
+        except (Bad, struct.error, UnicodeDecodeError, KeyError):
+            out.append({"name": name, "form": "damaged", "domain": None, "columns": {}, "facts": {}})
+            continue
+        if root:
+            form = "parts" if any(n.startswith(name + "/") for n in by_name) else "values"
+        elif "schema.domain" not in params:
+            continue
+        else:
+            form = "columns" if known(params) else "unknown"
+        column = "schema.column."
+        out.append({
+            "name": name,
+            "form": form,
+            "domain": params.get("schema.domain"),
+            "columns": {k[len(column):]: v for k, v in params.items() if k.startswith(column)},
+            "facts": {k[len("run."):]: v for k, v in params.items() if k.startswith("run.")},
+        })
     return sorted(out, key=lambda r: r["name"])
 
 

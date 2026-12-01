@@ -317,7 +317,8 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
             finished: now_ns(),
             ..Provenance::default()
         };
-        match store(&on.graph, &op, identity, &about, &output, &memory) {
+        let graph = identity.map(|i| (i, directed));
+        match store(&on.graph, &op, graph, &about, &output, &memory) {
             Ok(()) => stored_in = Some(on.graph.display().to_string()),
             Err(why) => failure::warning(
                 &format!("The result could not be kept in {}.", on.graph.display()),
@@ -411,18 +412,18 @@ fn compute(graph: &Graph<MmapSource>, op: &Call, memory: &Memory) -> Result<Tabl
     Ok(Table::new(op.result(shape), output, graph.nodes())?)
 }
 
-/// Commits `output` to the graph file as the result of `op` on the graph `identity`;
-/// the reason it could not. Another process that holds the file is waited for, a
-/// few seconds at most.
+/// Commits `output` to the graph file as the result of `op` on the graph `graph` (its
+/// identity, and whether it is directed); the reason it could not. Another process that
+/// holds the file is waited for, a few seconds at most.
 fn store(
     path: &Path,
     op: &Call,
-    identity: Option<GraphIdentity>,
+    graph: Option<(GraphIdentity, bool)>,
     about: &Provenance,
     output: &Table,
     memory: &Memory,
 ) -> Result<(), String> {
-    let identity = identity.ok_or_else(|| ContainerError::NoIdentity.to_string())?;
+    let (identity, directed) = graph.ok_or_else(|| ContainerError::NoIdentity.to_string())?;
     let mut wait = FIRST_WAIT;
     let mut attempt = 1;
     let sink = loop {
@@ -442,7 +443,8 @@ fn store(
             path.display()
         ));
     }
-    run::store(&mut writer, op, identity, about, output, memory).map_err(|e| e.to_string())?;
+    run::store(&mut writer, op, (identity, directed), about, output, memory)
+        .map_err(|e| e.to_string())?;
     writer.commit().map_err(|e| e.to_string())?;
     Ok(())
 }

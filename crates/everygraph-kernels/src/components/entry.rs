@@ -4,10 +4,8 @@
 
 use everygraph_core::Memory;
 
-use super::{WccOptions, number, wcc};
+use super::{Numbered, WccOptions, number, wcc};
 use crate::edge_map::{Error, Source};
-use everygraph_core::NodeArray;
-
 use crate::operation::{
     Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
     Holder, Kernel, Lanes, Output, Pass, Returns, Schema, Sheet, Times, Work,
@@ -27,17 +25,11 @@ pub(crate) static FACTS: [FactSpec; 2] = [
     .summary(),
 ];
 
-/// The column `component` of `labels`, numbered from 0 by decreasing size, with
-/// [`FACTS`].
-pub(crate) fn numbered(labels: NodeArray<u32>) -> Output {
-    let (mut count, mut largest) = (0, 0);
-    for &c in labels.segments().flatten() {
-        count = count.max(u64::from(c) + 1);
-        largest += u64::from(c == 0);
-    }
-    Output::column("component", Column::U32(labels)).with_facts(vec![
-        ("components", Fact::Count(count)),
-        ("largest", Fact::Count(largest)),
+/// The column `component` of a numbering, with [`FACTS`].
+pub(crate) fn numbered(n: Numbered) -> Output {
+    Output::column("component", Column::U32(n.component)).with_facts(vec![
+        ("components", Fact::Count(n.components)),
+        ("largest", Fact::Count(n.largest)),
     ])
 }
 
@@ -94,8 +86,6 @@ impl Kernel for Components {
             symmetric: !lanes.directed,
             sample: true,
         };
-        Ok(numbered(
-            number(&wcc(lanes.out, memory, options)?, memory)?.component,
-        ))
+        Ok(numbered(number(&wcc(lanes.out, memory, options)?, memory)?))
     }
 }

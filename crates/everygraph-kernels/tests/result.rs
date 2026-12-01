@@ -9,22 +9,20 @@
 use everygraph_core::{Budget, Memory, NodeArray};
 use everygraph_kernels::result::{
     Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, RunFacts, Schema,
-    Table,
+    Table, Validity,
 };
 
 static SCORE: [ColumnSpec; 1] = [ColumnSpec::new("score", ColumnType::U32, "a score").nullable()];
 static FACTS: [FactSpec; 1] = [FactSpec::new("rounds", FactType::Count, "rounds")];
 
-fn table(values: &[u32]) -> Table {
+/// A table of the scores `values`, `None` for a null.
+fn table(values: &[Option<u32>]) -> Table {
     let memory = Memory::unlimited();
-    let v = NodeArray::try_from_fn(&memory, "t", values.len(), |i| values[i]).unwrap();
+    let v = NodeArray::try_from_fn(&memory, "t", values.len(), |i| values[i].unwrap_or(0)).unwrap();
+    let valid = Validity::from_fn(&memory, values.len(), |i| values[i].is_some()).unwrap();
     let n = u32::try_from(values.len()).unwrap();
-    Table::new(
-        Schema::nodes(&SCORE).facts(&FACTS),
-        Output::column("score", Column::U32(v)),
-        n,
-    )
-    .unwrap()
+    let output = Output::column("score", Column::U32(v)).with_valid(vec![("score", valid)]);
+    Table::new(Schema::nodes(&SCORE).facts(&FACTS), output, n).unwrap()
 }
 
 fn top(t: &Table, n: usize, memory: &Memory) -> Vec<u64> {
@@ -34,9 +32,18 @@ fn top(t: &Table, n: usize, memory: &Memory) -> Vec<u64> {
 #[test]
 fn the_top_is_largest_first_ties_in_row_order_nulls_out() {
     let memory = Memory::unlimited();
-    let t = table(&[3, 9, Column::NULL, 9, 1, 3, 0]);
-    assert_eq!(top(&t, 4, &memory), [1, 3, 0, 5]);
-    assert_eq!(top(&t, 100, &memory), [1, 3, 0, 5, 4, 6]);
+    // A null is never a value: the largest `u32` is one.
+    let t = table(&[
+        Some(3),
+        Some(9),
+        None,
+        Some(9),
+        Some(1),
+        Some(u32::MAX),
+        Some(0),
+    ]);
+    assert_eq!(top(&t, 4, &memory), [5, 1, 3, 0]);
+    assert_eq!(top(&t, 100, &memory), [5, 1, 3, 0, 4, 6]);
     assert!(top(&t, 0, &memory).is_empty());
     let small = Memory::from(std::sync::Arc::new(Budget::new(8)));
     assert!(
@@ -57,7 +64,7 @@ fn the_top_agrees_with_a_full_sort() {
             x % 50
         })
         .collect();
-    let t = table(&values);
+    let t = table(&values.iter().copied().map(Some).collect::<Vec<_>>());
     let mut all: Vec<u64> = (0..5000).collect();
     let at = |i: u64| values[usize::try_from(i).unwrap()];
     all.sort_by(|a, b| at(*b).cmp(&at(*a)).then(a.cmp(b)));
@@ -105,7 +112,7 @@ fn an_output_unlike_its_schema_is_refused() {
 /// does not read back as its type is absent, never 0.
 #[test]
 fn the_facts_of_a_run_read_back_from_their_record() {
-    let mut t = table(&[1, 2, 3]);
+    let mut t = table(&[Some(1), Some(2), Some(3)]);
     let mut facts = Output::default().with_facts(vec![("rounds", Fact::Count(7))]);
     let memory = Memory::unlimited();
     facts.columns.push((
@@ -127,11 +134,12 @@ fn the_facts_of_a_run_read_back_from_their_record() {
         ..RunFacts::default()
     };
     let record = t.record();
-    let back = table(&[1, 2, 3]).recorded(record.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let back = table(&[Some(1), Some(2), Some(3)])
+        .recorded(record.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     assert_eq!(back.run, t.run);
     assert_eq!(back.fact("rounds"), Some(Fact::Count(7)));
     assert_eq!(back.run.estimate_error(), Some(0.0));
-    let broken = table(&[1]).recorded([("rounds", "seven"), ("threads", "x")]);
+    let broken = table(&[Some(1)]).recorded([("rounds", "seven"), ("threads", "x")]);
     assert_eq!(broken.fact("rounds"), None);
     assert_eq!(broken.run.threads, None);
     let over = RunFacts {

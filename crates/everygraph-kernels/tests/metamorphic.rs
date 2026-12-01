@@ -131,6 +131,13 @@ fn results(g: &Lists, threads: usize) -> Results {
             };
             let single = wcc(&plan, &memory, one_pass).unwrap();
             let numbered = number(&labels, &memory).unwrap();
+            // The facts of the numbering are those of its column.
+            let counted = sizes(numbered.component.as_slice().unwrap());
+            assert_eq!(numbered.components, counted.len() as u64);
+            assert_eq!(
+                numbered.largest,
+                u64::from(counted.first().copied().unwrap_or(0))
+            );
             let core = kcore(&plan, &memory).unwrap();
             let degree = degrees(&plan, &memory, Loop::Twice).unwrap();
             Results {

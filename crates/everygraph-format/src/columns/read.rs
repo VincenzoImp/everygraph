@@ -230,7 +230,8 @@ impl<S: ByteSource> Column<'_, S> {
     /// Bits `at..at + out.len()` of the bitmap that starts at `start`.
     fn bits(&self, start: u64, at: u64, out: &mut [bool]) -> Result<(), ColumnError> {
         let mut buf = vec![0u8; CHUNK];
-        let per = CHUNK as u64 * 8;
+        // A piece that starts inside a byte spans one byte more than its bits.
+        let per = (CHUNK as u64 - 1) * 8;
         for (k, piece) in out.chunks_mut(small(per)).enumerate() {
             let bit = at + k as u64 * per;
             let (byte, shift) = (bit / 8, bit % 8);

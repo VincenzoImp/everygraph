@@ -42,7 +42,7 @@ use everygraph_format::adjacency::{
 };
 use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
 use everygraph_format::container::{
-    Container, Descriptor, Domain, FACTS, Form, Input, Kind, Provenance, ResultKey, Role, Writer,
+    Container, Domain, FACTS, Form, Input, Kind, Provenance, ResultKey, Role, Writer,
 };
 use everygraph_format::identity;
 use everygraph_io::{FileSink, FileSource, persist};
@@ -229,15 +229,16 @@ fn results_json(file: &Container<FileSource>) -> String {
                 Form::Columns => "columns",
                 Form::Parts => "parts",
                 Form::Values => "values",
+                Form::Unknown => "unknown",
+                Form::Damaged => "damaged",
             };
-            let descriptor = Descriptor::of(&r.provenance.parameters).ok().flatten();
-            let domain = descriptor
-                .as_ref()
-                .map_or("null".to_owned(), |d| format!("\"{}\"", d.domain));
-            let columns: Vec<String> = descriptor
+            let p = &r.provenance.parameters;
+            let domain = p
+                .get("schema.domain")
+                .map_or("null".to_owned(), |d| format!("\"{d}\""));
+            let columns: Vec<String> = p
                 .iter()
-                .flat_map(|d| &d.columns)
-                .map(|(name, role)| format!("\"{name}\": \"{}\"", role.name()))
+                .filter_map(|(k, v)| Some(format!("\"{}\": \"{v}\"", k.strip_prefix("schema.column.")?)))
                 .collect();
             let facts: Vec<String> = r
                 .provenance

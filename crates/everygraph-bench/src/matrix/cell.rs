@@ -187,22 +187,26 @@ fn refusal_json(r: &planner::Refusal) -> Value {
 
 /// SHA-256 of a result: each column's name, then its values as little-endian words.
 fn hash(output: &Table) -> String {
-    fn words<T: Copy>(h: &mut Sha256, values: &NodeArray<T>, le: impl Fn(T) -> Vec<u8>) {
+    fn words<T: Copy, const N: usize>(
+        h: &mut Sha256,
+        values: &NodeArray<T>,
+        le: impl Fn(T) -> [u8; N],
+    ) {
         for s in values.segments() {
             s.iter().for_each(|&v| h.update(le(v)));
         }
     }
     let mut h = Sha256::new();
-    for (spec, column) in output.columns() {
+    for (spec, column, _) in output.columns() {
         h.update(spec.name.as_bytes());
         h.update([0]);
         match column {
-            Column::Node(v) | Column::U32(v) => words(&mut h, v, |x| x.to_le_bytes().to_vec()),
-            Column::U64(v) => words(&mut h, v, |x| x.to_le_bytes().to_vec()),
-            Column::I64(v) => words(&mut h, v, |x| x.to_le_bytes().to_vec()),
-            Column::F64(v) => words(&mut h, v, |x| x.to_bits().to_le_bytes().to_vec()),
-            Column::F32(v) => words(&mut h, v, |x| x.to_bits().to_le_bytes().to_vec()),
-            Column::Bool(v) => words(&mut h, v, |x| vec![u8::from(x)]),
+            Column::Node(v) | Column::U32(v) => words(&mut h, v, u32::to_le_bytes),
+            Column::U64(v) => words(&mut h, v, u64::to_le_bytes),
+            Column::I64(v) => words(&mut h, v, i64::to_le_bytes),
+            Column::F64(v) => words(&mut h, v, |x| x.to_bits().to_le_bytes()),
+            Column::F32(v) => words(&mut h, v, |x| x.to_bits().to_le_bytes()),
+            Column::Bool(v) => words(&mut h, v, |x| [u8::from(x)]),
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()

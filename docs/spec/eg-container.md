@@ -339,7 +339,9 @@ whose digest changed, is gone, or no longer has a digest of its bytes (its recor
 be read, or holds no digest of these bytes); a section whose hash changed or that is
 gone, or a result whose record cannot be read. A result in its stored form is read
 through its columns: a result computed from one names each column section it read. **The check is recursive:** a reader also checks the inputs
-of every result section it names, and of theirs, each record read once. A record need
+of the result of every section it names (a section whose record is a result's record,
+`results/…/<key>.provenance`, whatever its kind: a column, its layout or statistics, a
+part), and of theirs, each record read once. A record need
 not list what the results it read read, and one written by another program cannot hide a
 change below it: a result computed from a result that read a column is stale as soon as
 that column changes. An input of another `algorithm` (a file a build read, `"blake3"`
@@ -405,6 +407,14 @@ of a result has the same number of rows: one per node of the graph, in graph ord
 the domain `nodes`; one for the domain `one`. A column of node ids holds no id at or past
 the graph's node count (its statistics say so). The order of the columns is the
 operation's (its registry entry): the key does not fix it.
+
+A reader knows the domains, the roles and the parameters under `schema.` below. A record
+whose descriptor holds another one is of a later version: a reader lists it and never
+serves it, and `verify` leaves it unchecked; it is not damage. A result whose key a
+reader asks for, and whose columns are not of the types the operation's schema gives (a
+column of node ids aside, `uint32` or `uint64`), is damaged. A result whose record cannot
+be read is listed as damaged, and the other results are listed still. `everygraph verify
+--deep` decodes every provenance record once.
 
 - **The column descriptor** is the Arrow field of each column (name, type, nullable) and,
   in the record's parameters, `schema.domain` — `nodes`, `pairs`, `levels`, `rows` (the

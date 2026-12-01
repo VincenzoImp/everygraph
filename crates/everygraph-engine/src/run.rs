@@ -35,7 +35,9 @@ use everygraph_format::container::{
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, one_segment_mut};
 pub use everygraph_kernels::operation::{Call, Lanes};
 use everygraph_kernels::operation::{Lists as Source, Rep, Shape};
-pub use everygraph_kernels::result::{Column, ColumnSpec, Output, RunFacts, Schema, Table};
+pub use everygraph_kernels::result::{
+    Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
+};
 use everygraph_kernels::result::{ColumnType, Domain};
 
 use crate::planner::{self, Request, Supply, Tier};
@@ -526,11 +528,13 @@ pub fn run<S: Source>(
 
 /// The result of `call` on the graph of `file`, a graph of `nodes` nodes that is
 /// `directed` or not, if the file keeps one: each column checked against its hash and
-/// read into `memory`, with the facts of the run that made it.
+/// read into `memory`, with its validity and the facts of the run that made it. A
+/// column of node ids may be stored as `uint32` or `uint64` (`eg-container.md` § 6).
 ///
 /// # Errors
 ///
-/// [`RunError::Stored`] for a result that is damaged or unlike its schema;
+/// [`RunError::Stored`] for a result that is damaged, or whose columns are not of the
+/// types its key's schema gives (a result the key names is the operation's);
 /// [`RunError::Kernel`] with [`Error::Memory`] when its values do not fit the budget;
 /// [`RunError::Unsupported`] for a graph whose node state is longer than one segment.
 pub fn stored<S: ByteSource>(
@@ -549,7 +553,10 @@ pub fn stored<S: ByteSource>(
     for spec in schema.columns {
         let column = found.column(spec.name)?;
         let layout = column.layout();
-        if layout.ty() != stored_type(spec.ty) || layout.nullable() != spec.nullable {
+        let wide_nodes = spec.ty == ColumnType::Node && layout.ty() == StoredType::UInt64;
+        if (layout.ty() != stored_type(spec.ty) && !wide_nodes)
+            || layout.nullable() != spec.nullable
+        {
             return Err(unlike.into());
         }
         for section in ["arrow", "layout"] {
@@ -559,14 +566,33 @@ pub fn stored<S: ByteSource>(
             .map_err(|_| Error::Invalid("a result longer than the address space"))?;
         let read = column.open()?;
         let values = match spec.ty {
-            ColumnType::Node => Column::Node(read_values(&read, rows, spec.nullable, memory)?),
-            ColumnType::U32 => Column::U32(read_values(&read, rows, spec.nullable, memory)?),
-            ColumnType::U64 => Column::U64(read_values(&read, rows, spec.nullable, memory)?),
-            ColumnType::I64 => Column::I64(read_values(&read, rows, spec.nullable, memory)?),
-            ColumnType::F32 => Column::F32(read_values(&read, rows, spec.nullable, memory)?),
-            ColumnType::F64 => Column::F64(read_values(&read, rows, spec.nullable, memory)?),
+            ColumnType::Node if wide_nodes => {
+                let wide: NodeArray<u64> = read_values(&read, rows, memory)?;
+                // A null row stores 0; every other is a node of the graph.
+                if wide.iter().any(|&v| v >= u64::from(nodes)) && nodes > 0 {
+                    return Err(unlike.into());
+                }
+                let narrow = |v: usize| u32::try_from(wide[v]).unwrap_or(u32::MAX);
+                Column::Node(NodeArray::try_from_fn(
+                    memory,
+                    "stored result",
+                    rows,
+                    narrow,
+                )?)
+            }
+            ColumnType::Node => Column::Node(read_values(&read, rows, memory)?),
+            ColumnType::U32 => Column::U32(read_values(&read, rows, memory)?),
+            ColumnType::U64 => Column::U64(read_values(&read, rows, memory)?),
+            ColumnType::I64 => Column::I64(read_values(&read, rows, memory)?),
+            ColumnType::F32 => Column::F32(read_values(&read, rows, memory)?),
+            ColumnType::F64 => Column::F64(read_values(&read, rows, memory)?),
             ColumnType::Bool => Column::Bool(read_bools(&read, rows, memory)?),
         };
+        if spec.nullable {
+            output
+                .valid
+                .push((spec.name, read_validity(&read, rows, memory)?));
+        }
         output.columns.push((spec.name, values));
     }
     let table = Table::new(schema, output, nodes).map_err(|_| unlike)?;
@@ -576,8 +602,8 @@ pub fn stored<S: ByteSource>(
 /// Rows read at a time for their validity.
 const VALID_ROWS: usize = 1 << 12;
 
-/// The format's type of a column of `ty`: node ids are `uint32` below 2^32 nodes, which
-/// every graph of this version has.
+/// The format's type of a column of `ty`: node ids are written `uint32` below 2^32
+/// nodes, which every graph of this version has.
 fn stored_type(ty: ColumnType) -> StoredType {
     match ty {
         ColumnType::Node | ColumnType::U32 => StoredType::UInt32,
@@ -589,61 +615,16 @@ fn stored_type(ty: ColumnType) -> StoredType {
     }
 }
 
-/// A value of a column in memory: what a null row holds, and the format's slice of it.
-trait Cell: Fixed + Default + Send {
-    /// [`Column::NULL`] and its kin.
-    const NULL: Self;
-    fn values(slice: &[Self]) -> Values<'_>;
-    fn is_null(self) -> bool;
-}
-
-macro_rules! cell {
-    ($($t:ty: $null:expr, $variant:ident, $is:expr;)*) => {
-        $(impl Cell for $t {
-            const NULL: Self = $null;
-            fn values(slice: &[Self]) -> Values<'_> {
-                Values::$variant(slice)
-            }
-            fn is_null(self) -> bool {
-                let is: fn($t) -> bool = $is;
-                is(self)
-            }
-        })*
-    };
-}
-
-cell! {
-    u32: Column::NULL, U32, |v| v == Column::NULL;
-    u64: u64::MAX, U64, |v| v == u64::MAX;
-    i64: i64::MIN, I64, |v| v == i64::MIN;
-    f32: f32::NAN, F32, f32::is_nan;
-    f64: f64::NAN, F64, f64::is_nan;
-}
-
-/// The `rows` values of `column`, a null row as [`Cell::NULL`] when it is `nullable`.
-fn read_values<T: Cell>(
+/// The `rows` values of `column`; a null row reads as the zero it stores.
+fn read_values<T: Fixed + Default + Send>(
     column: &Stored<'_, &Section<'_, impl ByteSource>>,
     rows: usize,
-    nullable: bool,
     memory: &Memory,
 ) -> Result<NodeArray<T>, RunError> {
     let mut values = NodeArray::try_from_fn(memory, "stored result", rows, |_| T::default())?;
-    let mut valid = [true; VALID_ROWS];
     let mut first = 0;
     for segment in values.segments_mut() {
         column.read(first, segment).map_err(stored_error)?;
-        if nullable {
-            for (k, piece) in segment.chunks_mut(VALID_ROWS).enumerate() {
-                let at = first + (k * VALID_ROWS) as u64;
-                let valid = &mut valid[..piece.len()];
-                column.read_valid(at, valid).map_err(stored_error)?;
-                for (v, ok) in piece.iter_mut().zip(valid.iter()) {
-                    if !ok {
-                        *v = T::NULL;
-                    }
-                }
-            }
-        }
         first += segment.len() as u64;
     }
     Ok(values)
@@ -662,6 +643,28 @@ fn read_bools(
         first += segment.len() as u64;
     }
     Ok(values)
+}
+
+/// Which of the `rows` rows of `column` hold a value.
+fn read_validity(
+    column: &Stored<'_, &Section<'_, impl ByteSource>>,
+    rows: usize,
+    memory: &Memory,
+) -> Result<Validity, RunError> {
+    let mut validity = Validity::from_fn(memory, rows, |_| true)?;
+    let mut valid = [true; VALID_ROWS];
+    for first in (0..rows).step_by(VALID_ROWS) {
+        let valid = &mut valid[..VALID_ROWS.min(rows - first)];
+        column
+            .read_valid(first as u64, valid)
+            .map_err(stored_error)?;
+        for (i, &ok) in valid.iter().enumerate() {
+            if !ok {
+                validity.set(first + i, false);
+            }
+        }
+    }
+    Ok(validity)
 }
 
 fn stored_error(e: everygraph_format::columns::ColumnError) -> RunError {
@@ -717,25 +720,32 @@ fn find<'f, S: ByteSource>(
 }
 
 /// Adds `table` to `writer` as the result of `call` on the graph `graph` it was computed
-/// on, with `about` for the engine, the times and the inputs, and the facts of `table`;
-/// [`Writer::commit`] makes it stored. The validity bitmap of one batch of a nullable
-/// column is held in `memory`.
+/// on, a graph that is `directed` or not, with `about` for the engine, the times and the
+/// inputs, and the facts of `table`; [`Writer::commit`] makes it stored. It is keyed as
+/// [`stored`] finds it. The validity bitmap of one batch of a nullable column is held in
+/// `memory`.
 ///
 /// # Errors
 ///
-/// [`RunError::Stored`] with [`ContainerError::InvalidResult`] when the writer's file
-/// holds another graph than `graph` (it was replaced during the run), and the other
-/// errors of [`Writer::begin_result`] and [`Writer::result_column`];
-/// [`RunError::Kernel`] when the bitmap does not fit `memory`.
+/// [`RunError::Stored`] with [`ContainerError::InvalidResult`] when `table` has another
+/// schema than the one the file keeps for `call`, or when the writer's file holds
+/// another graph than `graph` (it was replaced during the run), and the other errors of
+/// [`Writer::begin_result`] and [`Writer::result_column`]; [`RunError::Kernel`] when the
+/// bitmap does not fit `memory`.
 pub fn store<K: ByteSink>(
     writer: &mut Writer<K>,
     call: &Call,
-    graph: GraphIdentity,
+    (graph, directed): (GraphIdentity, bool),
     about: &Provenance,
     table: &Table,
     memory: &Memory,
 ) -> Result<(), RunError> {
-    let key = described(call, graph, table.schema())?;
+    if *table.schema() != kept_schema(call, directed) {
+        return Err(RunError::Stored(ContainerError::InvalidResult(
+            "a result of another schema than the one its file keeps",
+        )));
+    }
+    let key = key(call, graph, directed)?;
     let mut about = about.clone();
     about.parameters.extend(
         table
@@ -744,14 +754,29 @@ pub fn store<K: ByteSink>(
             .map(|(k, v)| (format!("{FACTS}{k}"), v)),
     );
     writer.begin_result(&key, &about)?;
-    for (spec, column) in table.columns() {
+    for (spec, column, valid) in table.columns() {
+        let rows = column.len();
         match column {
-            Column::Node(v) | Column::U32(v) => write_values(writer, &key, spec, v, memory),
-            Column::U64(v) => write_values(writer, &key, spec, v, memory),
-            Column::I64(v) => write_values(writer, &key, spec, v, memory),
-            Column::F32(v) => write_values(writer, &key, spec, v, memory),
-            Column::F64(v) => write_values(writer, &key, spec, v, memory),
-            Column::Bool(v) => write_bools(writer, &key, spec, v),
+            Column::Node(v) | Column::U32(v) => {
+                write_column(writer, &key, spec, rows, valid, memory, |r| {
+                    pieces(v, r).into_iter().map(Values::U32).collect()
+                })
+            }
+            Column::U64(v) => write_column(writer, &key, spec, rows, valid, memory, |r| {
+                pieces(v, r).into_iter().map(Values::U64).collect()
+            }),
+            Column::I64(v) => write_column(writer, &key, spec, rows, valid, memory, |r| {
+                pieces(v, r).into_iter().map(Values::I64).collect()
+            }),
+            Column::F32(v) => write_column(writer, &key, spec, rows, valid, memory, |r| {
+                pieces(v, r).into_iter().map(Values::F32).collect()
+            }),
+            Column::F64(v) => write_column(writer, &key, spec, rows, valid, memory, |r| {
+                pieces(v, r).into_iter().map(Values::F64).collect()
+            }),
+            Column::Bool(v) => write_column(writer, &key, spec, rows, valid, memory, |r| {
+                pieces(v, r).into_iter().map(Values::Bool).collect()
+            }),
         }?;
     }
     Ok(())
@@ -772,26 +797,29 @@ fn pieces<T>(values: &NodeArray<T>, range: std::ops::Range<usize>) -> Vec<&[T]> 
     out
 }
 
-/// Writes `values` as column `spec` of the result of `key`, batch by batch, with a
-/// validity bitmap where a nullable column holds [`Cell::NULL`].
-fn write_values<K: ByteSink, T: Cell>(
+/// Writes column `spec` of `rows` rows, the values of each batch's rows given by
+/// `values`, as column of the result of `key`, batch by batch, with the validity of a
+/// nullable column.
+fn write_column<'v, K: ByteSink>(
     writer: &mut Writer<K>,
     key: &ResultKey,
     spec: &ColumnSpec,
-    values: &NodeArray<T>,
+    rows: usize,
+    valid: Option<&Validity>,
     memory: &Memory,
+    values: impl Fn(std::ops::Range<usize>) -> Vec<Values<'v>>,
 ) -> Result<(), RunError> {
     let stored = StoredSpec {
         nullable: spec.nullable,
-        ..StoredSpec::new(spec.name, stored_type(spec.ty), values.len() as u64)
+        ..StoredSpec::new(spec.name, stored_type(spec.ty), rows as u64)
     };
     let per = usize::try_from(stored.batch_rows)
         .unwrap_or(usize::MAX)
-        .min(values.len());
+        .min(rows);
     let mut bitmap = NodeArray::try_from_fn(
         memory,
         "a validity bitmap",
-        if spec.nullable { per.div_ceil(8) } else { 0 },
+        if valid.is_some() { per.div_ceil(8) } else { 0 },
         |_| 0u8,
     )?;
     let bitmap = bitmap
@@ -799,16 +827,13 @@ fn write_values<K: ByteSink, T: Cell>(
         .ok_or(Error::Invalid("a bitmap of more than one segment"))?;
     let mut column = writer.result_column(key, &stored).map_err(stored_error)?;
     let mut start = 0;
-    while start < values.len() {
-        let end = values.len().min(start + per);
-        let pieces = pieces(values, start..end);
-        let nulls = spec.nullable && pieces.iter().any(|p| p.iter().any(|v| v.is_null()));
-        if nulls {
+    while start < rows {
+        let end = rows.min(start + per);
+        let nulls = valid.is_some_and(|v| (start..end).any(|i| !v.get(i)));
+        if let (true, Some(v)) = (nulls, valid) {
             bitmap.fill(0);
-            for (i, v) in pieces.iter().flat_map(|p| p.iter()).enumerate() {
-                if !v.is_null() {
-                    bitmap[i / 8] |= 1 << (i % 8);
-                }
+            for i in (start..end).filter(|&i| v.get(i)) {
+                bitmap[(i - start) / 8] |= 1 << ((i - start) % 8);
             }
         }
         let validity = [Bits {
@@ -816,34 +841,9 @@ fn write_values<K: ByteSink, T: Cell>(
             offset: 0,
             len: (end - start) as u64,
         }];
-        let values: Vec<Values<'_>> = pieces.iter().map(|p| T::values(p)).collect();
         column
-            .write_batch(&values, if nulls { &validity } else { &[] })
+            .write_batch(&values(start..end), if nulls { &validity } else { &[] })
             .map_err(stored_error)?;
-        start = end;
-    }
-    column.finish().map_err(stored_error)?;
-    Ok(())
-}
-
-/// Writes `values` as the `bool` column `spec` of the result of `key`.
-fn write_bools<K: ByteSink>(
-    writer: &mut Writer<K>,
-    key: &ResultKey,
-    spec: &ColumnSpec,
-    values: &NodeArray<bool>,
-) -> Result<(), RunError> {
-    let stored = StoredSpec::new(spec.name, StoredType::Bool, values.len() as u64);
-    let per = usize::try_from(stored.batch_rows).unwrap_or(usize::MAX);
-    let mut column = writer.result_column(key, &stored).map_err(stored_error)?;
-    let mut start = 0;
-    while start < values.len() {
-        let end = values.len().min(start + per);
-        let pieces: Vec<Values<'_>> = pieces(values, start..end)
-            .into_iter()
-            .map(Values::Bool)
-            .collect();
-        column.write_batch(&pieces, &[]).map_err(stored_error)?;
         start = end;
     }
     column.finish().map_err(stored_error)?;

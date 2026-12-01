@@ -14,15 +14,15 @@
 //!   § 6), and [`Table::record`] and [`Table::recorded`] write and read them.
 //! - Ranking and top-k ([`Table::top`]) are written once, here.
 //!
-//! A column is held in memory as one array of its type, one value per row. A null of a
-//! nullable column is the type's [`Column::NULL`] value in memory, and a cleared
-//! validity bit when it is stored.
+//! A column is held in memory as one array of its type, one value per row. Which rows of
+//! a nullable column hold a value is its [`Validity`], a bitmap, in memory and when it is
+//! stored: no value of a type stands for a null.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use everygraph_core::{
-    InsufficientBudget, Memory, MemoryKind, MemoryReport, NodeArray, Reservation,
+    InsufficientBudget, Memory, MemoryError, MemoryKind, MemoryReport, NodeArray, Reservation,
 };
 pub use everygraph_format::container::{Domain, Role};
 
@@ -263,15 +263,23 @@ impl Schema {
         }
     }
 
-    /// Bytes of its columns on `nodes` nodes, for the domain `nodes`. The rows of
-    /// another domain are not known before the run: its entry counts them in its holders.
+    /// Bytes of its columns on `nodes` nodes, with the validity of each nullable one,
+    /// for the domain `nodes`. The rows of another domain are not known before the run:
+    /// its entry counts them in its holders.
     #[must_use]
     pub fn bytes(&self, nodes: u32) -> u64 {
         match self.domain {
             Domain::Nodes => self
                 .columns
                 .iter()
-                .map(|c| c.ty.bytes() * u64::from(nodes))
+                .map(|c| {
+                    let validity = if c.nullable {
+                        Validity::bytes(nodes as usize)
+                    } else {
+                        0
+                    };
+                    c.ty.bytes() * u64::from(nodes) + validity
+                })
                 .sum(),
             _ => 0,
         }
@@ -297,11 +305,73 @@ pub enum Column {
     Bool(NodeArray<bool>),
 }
 
-impl Column {
-    /// The value of a null row of a nullable column of node ids or `u32`: no node, no
-    /// value. Of `u64`, `u64::MAX`; of `i64`, `i64::MIN`; of a real, NaN.
-    pub const NULL: u32 = u32::MAX;
+/// Which rows of a nullable column hold a value: bit `i % 64` of word `i / 64` is set
+/// when row `i` does.
+#[derive(Debug)]
+pub struct Validity {
+    words: NodeArray<u64>,
+    rows: usize,
+}
 
+impl Validity {
+    /// Bytes of the validity of `rows` rows.
+    #[must_use]
+    pub fn bytes(rows: usize) -> u64 {
+        rows.div_ceil(64) as u64 * 8
+    }
+
+    /// The validity of `rows` rows, row `i` valid when `valid(i)`, in `memory`.
+    ///
+    /// # Errors
+    ///
+    /// The bitmap does not fit the budget.
+    pub fn from_fn(
+        memory: &Memory,
+        rows: usize,
+        valid: impl Fn(usize) -> bool + Sync,
+    ) -> Result<Self, MemoryError> {
+        let words = NodeArray::try_from_fn(memory, "validity", rows.div_ceil(64), |w| {
+            let first = w * 64;
+            (first..rows.min(first + 64))
+                .filter(|&i| valid(i))
+                .fold(0, |word, i| word | 1 << (i - first))
+        })?;
+        Ok(Self { words, rows })
+    }
+
+    /// Whether row `i` holds a value.
+    #[must_use]
+    pub fn get(&self, i: usize) -> bool {
+        self.words[i / 64] >> (i % 64) & 1 == 1
+    }
+
+    /// Sets whether row `i` holds a value.
+    pub fn set(&mut self, i: usize, valid: bool) {
+        let bit = 1 << (i % 64);
+        let word = &mut self.words[i / 64];
+        *word = if valid { *word | bit } else { *word & !bit };
+    }
+
+    /// Its rows.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows
+    }
+
+    /// Whether it has no row.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+}
+
+/// Whether row `i` of a column of validity `valid` (`None`: every row) holds a value.
+#[must_use]
+pub fn is_valid(valid: Option<&Validity>, i: usize) -> bool {
+    valid.is_none_or(|v| v.get(i))
+}
+
+impl Column {
     /// Its type.
     #[must_use]
     pub const fn ty(&self) -> ColumnType {
@@ -335,29 +405,15 @@ impl Column {
         self.len() == 0
     }
 
-    /// Whether row `i` holds the null value of the type (meaningful in a nullable
-    /// column only).
-    #[must_use]
-    pub fn is_null_value(&self, i: usize) -> bool {
-        match self {
-            Self::Node(v) | Self::U32(v) => v[i] == Self::NULL,
-            Self::U64(v) => v[i] == u64::MAX,
-            Self::I64(v) => v[i] == i64::MIN,
-            Self::F32(v) => v[i].is_nan(),
-            Self::F64(v) => v[i].is_nan(),
-            Self::Bool(_) => false,
-        }
-    }
-
     /// Row `i` as a number, for ordering and printing: `None` for a node id and for a
-    /// null of a `nullable` column. A `bool` is 0 or 1.
+    /// row without a value by `valid`. A `bool` is 0 or 1.
     #[must_use]
     #[expect(
         clippy::cast_precision_loss,
         reason = "an order or a printed figure; integers above 2^53 round"
     )]
-    pub fn number(&self, i: usize, nullable: bool) -> Option<f64> {
-        if nullable && self.is_null_value(i) {
+    pub fn number(&self, i: usize, valid: Option<&Validity>) -> Option<f64> {
+        if !is_valid(valid, i) {
             return None;
         }
         match self {
@@ -372,10 +428,10 @@ impl Column {
     }
 
     /// Row `i` of an integer column or of node ids, `None` for a real, a `bool` and a
-    /// null of a `nullable` column.
+    /// row without a value by `valid`.
     #[must_use]
-    pub fn integer(&self, i: usize, nullable: bool) -> Option<i128> {
-        if nullable && self.is_null_value(i) {
+    pub fn integer(&self, i: usize, valid: Option<&Validity>) -> Option<i128> {
+        if !is_valid(valid, i) {
             return None;
         }
         match self {
@@ -387,12 +443,16 @@ impl Column {
     }
 }
 
-/// What a kernel computed: its columns and the facts of its run, by name. A call's
-/// [`Table`] checks them against the entry's [`Schema`].
+/// What a kernel computed: its columns, the validity of those that have rows without a
+/// value, and the facts of its run, by name. A call's [`Table`] checks them against the
+/// entry's [`Schema`].
 #[derive(Debug, Default)]
 pub struct Output {
     /// The columns.
     pub columns: Vec<(&'static str, Column)>,
+    /// The validity of a nullable column; a column not named here has a value in every
+    /// row.
+    pub valid: Vec<(&'static str, Validity)>,
     /// The facts its run measured.
     pub facts: Vec<(&'static str, Fact)>,
 }
@@ -409,8 +469,15 @@ impl Output {
     pub fn columns(columns: Vec<(&'static str, Column)>) -> Self {
         Self {
             columns,
+            valid: Vec::new(),
             facts: Vec::new(),
         }
+    }
+
+    /// The same, with the validity `valid` of its nullable columns.
+    #[must_use]
+    pub fn with_valid(self, valid: Vec<(&'static str, Validity)>) -> Self {
+        Self { valid, ..self }
     }
 
     /// The same, with `facts`.
@@ -623,6 +690,7 @@ pub const fn regime_name(r: Regime) -> &'static str {
 pub struct Table {
     schema: Schema,
     columns: Vec<Column>,
+    valid: Vec<Option<Validity>>,
     facts: Vec<(&'static str, Fact)>,
     /// What the executor measured.
     pub run: RunFacts,
@@ -635,8 +703,9 @@ impl Table {
     ///
     /// [`Error::Invalid`] when the columns are not the schema's, by name, type and
     /// order, with as many rows each (one per node of a `nodes` result of `nodes`
-    /// nodes; one of a `one` result), or a fact is not one of the schema's, of its type.
-    pub fn new(schema: Schema, output: Output, nodes: u32) -> Result<Self, Error> {
+    /// nodes; one of a `one` result); when a validity is not of a nullable column, of
+    /// its rows; or when a fact is not one of the schema's, of its type.
+    pub fn new(schema: Schema, mut output: Output, nodes: u32) -> Result<Self, Error> {
         let names = output.columns.iter().map(|(n, c)| (*n, c.ty()));
         if !names.eq(schema.columns.iter().map(|c| (c.name, c.ty))) {
             return Err(Error::Invalid(
@@ -661,9 +730,26 @@ impl Table {
                 return Err(Error::Invalid("a fact its schema does not declare"));
             }
         }
+        let mut valid = Vec::new();
+        for (spec, (_, column)) in schema.columns.iter().zip(&output.columns) {
+            let at = output.valid.iter().position(|(n, _)| *n == spec.name);
+            let v = at.map(|i| output.valid.swap_remove(i).1);
+            if v.as_ref()
+                .is_some_and(|v| !spec.nullable || v.len() != column.len())
+            {
+                return Err(Error::Invalid(
+                    "a validity of a column that is not nullable, or of other rows",
+                ));
+            }
+            valid.push(v);
+        }
+        if !output.valid.is_empty() {
+            return Err(Error::Invalid("a validity of no column of the result"));
+        }
         Ok(Self {
             schema,
             columns: output.columns.into_iter().map(|(_, c)| c).collect(),
+            valid,
             facts: output.facts,
             run: RunFacts::default(),
         })
@@ -675,19 +761,29 @@ impl Table {
         &self.schema
     }
 
-    /// Each column with its spec, in order.
-    pub fn columns(&self) -> impl ExactSizeIterator<Item = (&ColumnSpec, &Column)> {
-        self.schema.columns.iter().zip(&self.columns)
+    /// Each column with its spec and its validity (`None`: a value in every row), in
+    /// order.
+    pub fn columns(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&ColumnSpec, &Column, Option<&Validity>)> {
+        self.schema
+            .columns
+            .iter()
+            .zip(&self.columns)
+            .zip(&self.valid)
+            .map(|((s, c), v)| (s, c, v.as_ref()))
     }
 
-    /// Its columns, by value, in order.
+    /// Its columns with their validity, by value, in order.
     #[must_use]
-    pub fn into_columns(self) -> Vec<(ColumnSpec, Column)> {
+    pub fn into_columns(self) -> Vec<(ColumnSpec, Column, Option<Validity>)> {
         self.schema
             .columns
             .iter()
             .copied()
             .zip(self.columns)
+            .zip(self.valid)
+            .map(|((s, c), v)| (s, c, v))
             .collect()
     }
 
@@ -755,10 +851,10 @@ impl Table {
     ///
     /// The array of every row does not fit the budget.
     pub fn top(&self, by: usize, n: usize, memory: &Memory) -> Result<Ranked, InsufficientBudget> {
-        let (spec, column) = (&self.schema.columns[by], &self.columns[by]);
+        let (column, valid) = (&self.columns[by], self.valid[by].as_ref());
         let rows = column.len();
         let held = memory.reserve("the rows of a top", MemoryKind::Anonymous, rows as u64 * 8)?;
-        let value = |i: u64| column.number(row(i), spec.nullable);
+        let value = |i: u64| column.number(row(i), valid);
         let mut ids: Vec<u64> = (0..rows as u64).filter(|&i| value(i).is_some()).collect();
         let key = |i: u64| value(i).unwrap_or(f64::NEG_INFINITY);
         let order = |a: &u64, b: &u64| key(*b).total_cmp(&key(*a)).then(a.cmp(b));

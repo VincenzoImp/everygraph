@@ -237,11 +237,12 @@ fn changed_inputs<'e>(
                 },
                 SECTION_INPUT => match get(&input.name) {
                     Some(e) => {
-                        // A result it read: its inputs are checked too.
-                        let result = e.kind == Kind::RESULT
-                            || (e.kind == Kind::COLUMN && e.name.starts_with(RESULTS));
+                        // A section of a result it read, whatever its kind: the result's
+                        // inputs are checked too.
+                        let result =
+                            |r: &&str| r.starts_with(RESULTS) && r.ends_with(".provenance");
                         let mut whole = true;
-                        if let Some(r) = e.provenance.as_deref().filter(|_| result)
+                        if let Some(r) = e.provenance.as_deref().filter(result)
                             && seen.insert(r.to_owned())
                         {
                             match readable(read(r))? {
@@ -749,6 +750,11 @@ pub enum Form {
     /// A section of typed values without parts and a key without a descriptor: the form
     /// a result had before its stored form. It is listed and never served.
     Values,
+    /// Columns under a descriptor of a later version: a domain, a role or a parameter
+    /// under `schema.` this reader does not know. It is listed and never served.
+    Unknown,
+    /// A result whose record cannot be read: damaged. Its provenance is empty.
+    Damaged,
 }
 
 /// A result of the file, as [`Container::results`] lists it.
@@ -779,11 +785,12 @@ impl<S: ByteSource> Container<S> {
     /// a file that records no graph identity, or whose graph record cannot be read, no
     /// result is of this graph.
     ///
+    /// A result whose record cannot be read is listed as [`Form::Damaged`]; one whose
+    /// descriptor is of a later version as [`Form::Unknown`].
+    ///
     /// # Errors
     ///
-    /// [`ContainerError::InvalidResult`] for a section of typed values without a
-    /// record; the errors of [`provenance`](Self::provenance) for a record that is
-    /// damaged.
+    /// [`ContainerError::Read`] when the source fails.
     pub fn results(&self) -> Result<Vec<ListedResult>, ContainerError> {
         // A graph record that cannot be read records no identity either.
         let identity = match self.graph_identity() {
@@ -803,36 +810,51 @@ impl<S: ByteSource> Container<S> {
         };
         let mut listed = Vec::new();
         for e in all {
-            let (name, provenance, root) = match e.kind {
-                Kind::RESULT if !is_part(&e.name) => {
-                    let provenance = self
-                        .provenance(&e.name)?
-                        .ok_or(ContainerError::InvalidResult("a result without its record"))?;
-                    (e.name.to_string(), provenance, Some(e.len))
-                }
-                Kind::PROVENANCE => {
-                    let Some(name) = e.name.strip_suffix(".provenance").filter(|n| {
-                        n.starts_with(RESULTS) && n.split('/').count() == 3 && self.get(n).is_none()
-                    }) else {
-                        continue;
-                    };
-                    let provenance = self.read_provenance(&e.name)?;
-                    if !provenance.parameters.contains_key(DOMAIN) {
-                        continue;
-                    }
-                    (name.to_owned(), provenance, None)
-                }
+            let name = match e.kind {
+                Kind::RESULT if !is_part(&e.name) => e.name.to_string(),
+                Kind::PROVENANCE => match e.name.strip_suffix(".provenance").filter(|n| {
+                    n.starts_with(RESULTS) && n.split('/').count() == 3 && self.get(n).is_none()
+                }) {
+                    Some(name) => name.to_owned(),
+                    None => continue,
+                },
                 _ => continue,
             };
+            let root = (e.kind == Kind::RESULT).then_some(e.len);
+            let read = if root.is_some() {
+                self.provenance(&e.name).and_then(|p| {
+                    p.ok_or(ContainerError::InvalidResult("a result without its record"))
+                })
+            } else {
+                self.read_provenance(&e.name)
+            };
             let under = bytes_under(&format!("{name}/"));
+            let record = self.get(&format!("{name}.provenance")).map_or(0, |r| r.len);
+            let bytes = root.unwrap_or(0) + under + record;
+            let provenance = match read {
+                Ok(p) => p,
+                Err(e @ ContainerError::Read(ReadError::Backend(_))) => return Err(e),
+                Err(_) => {
+                    listed.push(ListedResult {
+                        name,
+                        form: Form::Damaged,
+                        bytes,
+                        provenance: Provenance::default(),
+                        of_this_graph: false,
+                        changed: Vec::new(),
+                    });
+                    continue;
+                }
+            };
             let form = match root {
-                None => Form::Columns,
+                None if !provenance.parameters.contains_key(DOMAIN) => continue,
+                None if Descriptor::is_known(&provenance.parameters) => Form::Columns,
+                None => Form::Unknown,
                 Some(_) if under > 0 => Form::Parts,
                 Some(_) => Form::Values,
             };
-            let record = self.get(&format!("{name}.provenance")).map_or(0, |r| r.len);
             listed.push(ListedResult {
-                bytes: root.unwrap_or(0) + under + record,
+                bytes,
                 form,
                 of_this_graph: identity.is_some()
                     && provenance.parameters.get(GRAPH) == identity.as_ref(),

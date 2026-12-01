@@ -72,8 +72,6 @@ impl Kernel for Strong {
         let inn = lanes
             .inn
             .ok_or(Error::Invalid("strong components without in-lists"))?;
-        Ok(numbered(
-            number(&scc(lanes.out, inn, memory)?, memory)?.component,
-        ))
+        Ok(numbered(number(&scc(lanes.out, inn, memory)?, memory)?))
     }
 }

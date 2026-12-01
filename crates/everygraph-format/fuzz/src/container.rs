@@ -342,7 +342,10 @@ fn result(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
         let (domain, columns): (Domain, &[(&str, Role)]) = match op[1] % 3 {
             0 => (Domain::One, &[("x", Role::Value)]),
             1 => (Domain::Rows, &[("node", Role::Node), ("y", Role::Value)]),
-            _ => (Domain::Pairs, &[("a", Role::Node), ("b", Role::Node), ("f", Role::Value)]),
+            _ => (
+                Domain::Pairs,
+                &[("a", Role::Node), ("b", Role::Node), ("f", Role::Value)],
+            ),
         };
         let key = key.describe(domain, columns.iter().copied())?;
         let mut about = Provenance::default();
@@ -361,21 +364,41 @@ fn result(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
             c.finish().map(drop)
         };
         match op[1] % 3 {
-            0 => column(ColumnSpec::new("x", ColumnType::UInt64, 1), (&[u64::from(op[3])]).into(), &[])?,
+            0 => column(
+                ColumnSpec::new("x", ColumnType::UInt64, 1),
+                (&[u64::from(op[3])]).into(),
+                &[],
+            )?,
             1 => {
-                column(ColumnSpec::new("node", ColumnType::UInt32, 2), (&[0_u32, 0]).into(), &[])?;
+                column(
+                    ColumnSpec::new("node", ColumnType::UInt32, 2),
+                    (&[0_u32, 0]).into(),
+                    &[],
+                )?;
                 let spec = ColumnSpec {
                     nullable: true,
                     ..ColumnSpec::new("y", ColumnType::Float64, 2)
                 };
-                let bits = [Bits { bytes: &[1], offset: 0, len: 2 }];
+                let bits = [Bits {
+                    bytes: &[1],
+                    offset: 0,
+                    len: 2,
+                }];
                 column(spec, (&[f64::from(op[3]), 0.0]).into(), &bits)?;
             }
             _ => {
                 for name in ["a", "b"] {
-                    column(ColumnSpec::new(name, ColumnType::UInt32, 1), (&[0_u32]).into(), &[])?;
+                    column(
+                        ColumnSpec::new(name, ColumnType::UInt32, 1),
+                        (&[0_u32]).into(),
+                        &[],
+                    )?;
                 }
-                column(ColumnSpec::new("f", ColumnType::Bool, 1), Values::Bool(&[op[3] % 2 == 0]), &[])?;
+                column(
+                    ColumnSpec::new("f", ColumnType::Bool, 1),
+                    Values::Bool(&[op[3] % 2 == 0]),
+                    &[],
+                )?;
             }
         }
         Ok(())
@@ -415,7 +438,9 @@ fn damaged(bytes: &[u8], seen: &mut Outcome) {
         !report.problems.iter().any(|p| {
             p.what.contains("identity")
                 || p.what.contains("digest")
-                || p.section.as_deref().is_some_and(|s| s.starts_with("results/"))
+                || p.section
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("results/"))
         }),
         "verify computes the identity and digests the writer recorded, and finds nothing \
          in its results: {:?}",

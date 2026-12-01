@@ -16,7 +16,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 
 use arrow_array::ArrayRef;
-use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt64Type};
+use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, Reservation};
 use everygraph_engine::planner::{self, Machine, Origin, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
@@ -25,7 +25,7 @@ use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
 use everygraph_kernels::operation::Rep;
-use everygraph_kernels::result::Fact;
+use everygraph_kernels::result::{Fact, is_valid};
 
 use crate::error::{self, Failure};
 use crate::graph::Shared;
@@ -284,7 +284,9 @@ fn keep(
         finished: now(),
         ..Provenance::default()
     };
-    run::store(&mut writer, op, graph, &about, output, memory).map_err(|e| e.to_string())?;
+    let directed = g.file().directed();
+    run::store(&mut writer, op, (graph, directed), &about, output, memory)
+        .map_err(|e| e.to_string())?;
     writer.commit().map(drop).map_err(|e| e.to_string())
 }
 
@@ -335,43 +337,42 @@ fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
             })
             .collect(),
     };
-    for (spec, column) in output.into_columns() {
+    for (spec, column, valid) in output.into_columns() {
         let name = spec.name;
-        let plain = || {
-            if spec.nullable {
-                Err(RunError::Unsupported(
-                    "a nullable column of this type cannot cross into Python yet",
-                ))
-            } else {
-                Ok(())
-            }
-        };
+        let valid = valid.as_ref();
         match column {
             // An absent node is NULL in either form.
-            Column::Node(values) => out
-                .ids
-                .push((name, values.segments().flatten().copied().collect())),
-            Column::U32(values) => {
-                let null = spec.nullable.then_some(Column::NULL);
-                out.columns
-                    .push((name, table::lend_u32(values, null, memory)?));
+            Column::Node(values) => {
+                let ids = (0..values.len())
+                    .map(|v| {
+                        if is_valid(valid, v) {
+                            values[v]
+                        } else {
+                            table::NULL
+                        }
+                    })
+                    .collect();
+                out.ids.push((name, ids));
             }
-            Column::U64(values) => {
-                plain()?;
-                out.columns.push((name, table::lend::<UInt64Type>(values)));
-            }
-            Column::I64(values) => {
-                plain()?;
-                out.columns.push((name, table::lend::<Int64Type>(values)));
-            }
-            Column::F64(values) => {
-                plain()?;
-                out.columns.push((name, table::lend::<Float64Type>(values)));
-            }
-            Column::F32(values) => {
-                plain()?;
-                out.columns.push((name, table::lend::<Float32Type>(values)));
-            }
+            Column::U32(values) => out.columns.push((
+                name,
+                table::lend_valid::<UInt32Type>(values, valid, memory)?,
+            )),
+            Column::U64(values) => out.columns.push((
+                name,
+                table::lend_valid::<UInt64Type>(values, valid, memory)?,
+            )),
+            Column::I64(values) => out
+                .columns
+                .push((name, table::lend_valid::<Int64Type>(values, valid, memory)?)),
+            Column::F64(values) => out.columns.push((
+                name,
+                table::lend_valid::<Float64Type>(values, valid, memory)?,
+            )),
+            Column::F32(values) => out.columns.push((
+                name,
+                table::lend_valid::<Float32Type>(values, valid, memory)?,
+            )),
             Column::Bool(_) => {
                 return Err(RunError::Unsupported(
                     "a bool column cannot cross into Python yet",

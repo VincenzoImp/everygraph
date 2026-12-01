@@ -15,10 +15,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, NodeId, Reservation};
-use everygraph_engine::run::{Column, ColumnSpec, Table};
+use everygraph_engine::run::{Column, Table, Validity};
 use everygraph_ingest::ids::{ColumnType, Dictionary, DictionaryError, KeyKind};
 use everygraph_io::table::{Format, TableWriter, Type, Values};
 use everygraph_kernels::result::Ranked;
+use everygraph_kernels::result::is_valid;
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
@@ -150,20 +151,20 @@ fn slice<T>(v: &NodeArray<T>) -> &[T] {
 }
 
 /// Value `i` of a column of integers or nodes, `None` for a null.
-fn integer(spec: &ColumnSpec, column: &Column, i: usize) -> Option<i128> {
-    column.integer(i, spec.nullable)
+fn integer(valid: Option<&Validity>, column: &Column, i: usize) -> Option<i128> {
+    column.integer(i, valid)
 }
 
 /// Value `i` of a measure as `f64`, `None` for a null and for a node: the order of
 /// `--top`.
-fn number(spec: &ColumnSpec, column: &Column, i: usize) -> Option<f64> {
-    column.number(i, spec.nullable)
+fn number(valid: Option<&Validity>, column: &Column, i: usize) -> Option<f64> {
+    column.number(i, valid)
 }
 
 /// The node of value `i` of a column of node ids, `None` for a null.
-fn node(spec: &ColumnSpec, column: &Column, i: usize) -> Option<u32> {
+fn node(valid: Option<&Validity>, column: &Column, i: usize) -> Option<u32> {
     match column {
-        Column::Node(_) => integer(spec, column, i).and_then(|v| u32::try_from(v).ok()),
+        Column::Node(_) => integer(valid, column, i).and_then(|v| u32::try_from(v).ok()),
         _ => None,
     }
 }
@@ -218,7 +219,7 @@ impl Shown<'_> {
     /// The column names, as the result document lists them.
     pub(crate) fn names(&self) -> Vec<&'static str> {
         let mut names = vec!["node"];
-        names.extend(self.table.columns().map(|(s, _)| s.name));
+        names.extend(self.table.columns().map(|(s, _, _)| s.name));
         if self.ranked {
             names.push("rank");
         }
@@ -241,9 +242,9 @@ impl Shown<'_> {
             let columns = self
                 .table
                 .columns()
-                .map(|(s, c)| match c {
+                .map(|(_, c, v)| match c {
                     Column::Node(_) => nodes
-                        .ids(ids.iter().map(|&i| node(s, c, i as usize)))
+                        .ids(ids.iter().map(|&i| node(v, c, i as usize)))
                         .map(Some),
                     _ => Ok(None),
                 })
@@ -266,7 +267,7 @@ impl Shown<'_> {
     fn cells(&self, batch: &Batch, j: usize, human: Option<&[usize]>) -> Vec<String> {
         let id = batch.ids[j] as usize;
         let mut row = vec![batch.nodes.text(j)];
-        for (k, (s, c)) in self.table.columns().enumerate() {
+        for (k, (_, c, s)) in self.table.columns().enumerate() {
             let none = if human.is_some() { "-" } else { "" };
             let floating = matches!(c, Column::F32(_) | Column::F64(_));
             row.push(
@@ -280,12 +281,8 @@ impl Shown<'_> {
                         None => number(s, c, id).map(|x| x.to_string()),
                     },
                     (None, None) => match c {
-                        Column::F64(v) if !c.is_null_value(id) || !s.nullable => {
-                            Some(slice(v)[id].to_string())
-                        }
-                        Column::F32(v) if !c.is_null_value(id) || !s.nullable => {
-                            Some(slice(v)[id].to_string())
-                        }
+                        Column::F64(v) if is_valid(s, id) => Some(slice(v)[id].to_string()),
+                        Column::F32(v) if is_valid(s, id) => Some(slice(v)[id].to_string()),
                         _ => integer(s, c, id)
                             .map(|v| v.to_string())
                             .or_else(|| number(s, c, id).map(|x| x.to_string())),
@@ -320,7 +317,7 @@ impl Shown<'_> {
                 for j in 0..batch.ids.len() {
                     let id = batch.ids[j] as usize;
                     let mut row = vec![batch.nodes.json(j)];
-                    for (k, (s, c)) in self.table.columns().enumerate() {
+                    for (k, (_, c, s)) in self.table.columns().enumerate() {
                         row.push(match (&batch.columns[k], integer(s, c, id)) {
                             (Some(ids), _) => ids.json(j),
                             (None, Some(v)) => i64::try_from(v)
@@ -407,7 +404,7 @@ impl Shown<'_> {
         let decimals: Vec<usize> = self
             .table
             .columns()
-            .map(|(s, c)| decimals(s, c, &ids))
+            .map(|(_, c, v)| decimals(v, c, &ids))
             .collect();
         let mut cells = Vec::new();
         self.batches(
@@ -469,10 +466,10 @@ fn reserve(memory: &Memory) -> Result<Reservation, Failure> {
 
 /// The decimals of a floating-point column among `ids`: three significant digits of
 /// the smallest non-zero value, and more while two different values would print alike.
-fn decimals(spec: &ColumnSpec, column: &Column, ids: &[u32]) -> usize {
+fn decimals(valid: Option<&Validity>, column: &Column, ids: &[u32]) -> usize {
     let values: Vec<f64> = ids
         .iter()
-        .filter_map(|&id| number(spec, column, id as usize))
+        .filter_map(|&id| number(valid, column, id as usize))
         .filter(|x| x.is_finite())
         .collect();
     let mut smallest = values
@@ -560,17 +557,18 @@ pub(crate) fn write_result<S: ByteSource>(
     corrupt: &dyn Fn(DictionaryError) -> Failure,
 ) -> Result<u64, Failure> {
     let mut schema = vec![("node", nodes.file_type(false))];
-    for (s, c) in table.columns() {
+    for (s, c, _) in table.columns() {
         let ty = match c {
             Column::Node(_) => nodes.file_type(s.nullable),
             Column::U32(_) => Type::U32(s.nullable),
             Column::U64(_) => Type::U64(s.nullable),
             Column::I64(_) => Type::I64(s.nullable),
-            Column::F64(_) => Type::F64,
-            Column::F32(_) => Type::F32,
-            Column::Bool(_) => {
+            Column::F64(_) if !s.nullable => Type::F64,
+            Column::F32(_) if !s.nullable => Type::F32,
+            _ => {
                 return Err(failure::internal(
-                    "A bool column cannot be written to a file yet.",
+                    "A bool column, or a nullable column of reals, cannot be written to a \
+                     file yet.",
                 ));
             }
         };
@@ -587,41 +585,36 @@ pub(crate) fn write_result<S: ByteSource>(
             memory,
             |batch| {
                 let range = batch.ids[0] as usize..batch.ids[0] as usize + batch.ids.len();
-                let wide: Vec<Wide> = table
+                let held: Vec<Held> = table
                     .columns()
-                    .map(|(s, c)| match c {
-                        Column::U64(v) => Wide::U64(
+                    .map(|(_, c, v)| match c {
+                        Column::U64(x) => Held::U64(
                             range
                                 .clone()
-                                .map(|i| (!(s.nullable && c.is_null_value(i))).then(|| slice(v)[i]))
+                                .map(|i| is_valid(v, i).then(|| slice(x)[i]))
                                 .collect(),
                         ),
-                        Column::I64(v) => Wide::I64(
+                        Column::I64(x) => Held::I64(
                             range
                                 .clone()
-                                .map(|i| (!(s.nullable && c.is_null_value(i))).then(|| slice(v)[i]))
+                                .map(|i| is_valid(v, i).then(|| slice(x)[i]))
                                 .collect(),
                         ),
-                        _ => Wide::None,
+                        _ => Held::Valid(v.map(|v| range.clone().map(|i| v.get(i)).collect())),
                     })
                     .collect();
                 let mut values = vec![batch.nodes.values()];
-                for (((s, c), ids), wide) in table.columns().zip(&batch.columns).zip(&wide) {
-                    let null = s.nullable.then_some(Column::NULL);
-                    values.push(match (c, ids, wide) {
+                for (((_, c, _), ids), held) in table.columns().zip(&batch.columns).zip(&held) {
+                    values.push(match (c, ids, held) {
                         (_, Some(ids), _) => ids.values(),
-                        (_, None, Wide::U64(v)) => Values::U64(v),
-                        (_, None, Wide::I64(v)) => Values::I64(v),
+                        (_, None, Held::U64(v)) => Values::U64(v),
+                        (_, None, Held::I64(v)) => Values::I64(v),
                         (Column::F64(v), None, _) => Values::F64(&slice(v)[range.clone()]),
                         (Column::F32(v), None, _) => Values::F32(&slice(v)[range.clone()]),
-                        (Column::U32(v) | Column::Node(v), None, _) => {
-                            Values::U32(&slice(v)[range.clone()], null)
+                        (Column::U32(v) | Column::Node(v), None, Held::Valid(valid)) => {
+                            Values::U32(&slice(v)[range.clone()], valid.as_deref())
                         }
-                        (Column::U64(_) | Column::I64(_) | Column::Bool(_), None, _) => {
-                            unreachable!(
-                                "a wide column has its values, and a bool column is refused"
-                            )
-                        }
+                        _ => unreachable!("every type the schema above takes"),
                     });
                 }
                 writer
@@ -633,12 +626,12 @@ pub(crate) fn write_result<S: ByteSource>(
     })
 }
 
-/// The values of a batch of a 64-bit column, with its nulls, as the table writer takes
-/// them.
-enum Wide {
+/// What a batch of a column needs beside its values, as the table writer takes them: a
+/// 64-bit column's values with their nulls, or which rows hold a value.
+enum Held {
     U64(Vec<Option<u64>>),
     I64(Vec<Option<i64>>),
-    None,
+    Valid(Option<Vec<bool>>),
 }
 
 /// The format of `path`'s extension.
@@ -702,8 +695,7 @@ mod tests {
         let memory = Memory::unlimited();
         let values = [0.123_456_7, 0.123_456_8, 0.5];
         let v = NodeArray::try_from_fn(&memory, "t", 3, |i| values[i]).unwrap();
-        let spec = ColumnSpec::new("x", everygraph_kernels::result::ColumnType::F64, "x");
-        assert_eq!(decimals(&spec, &Column::F64(v), &[0, 1, 2]), 7);
+        assert_eq!(decimals(None, &Column::F64(v), &[0, 1, 2]), 7);
     }
 
     #[test]

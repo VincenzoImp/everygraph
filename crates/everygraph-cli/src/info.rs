@@ -92,9 +92,13 @@ fn stale(result: &ListedResult) -> Option<&'static str> {
     if !result.changed.is_empty() {
         return Some("input");
     }
-    // Typed values without parts: the form before the stored form, never served.
-    if result.form == Form::Values {
-        return Some("version");
+    match result.form {
+        // A record that cannot be read vouches for nothing: `verify` names the damage.
+        Form::Damaged => return Some("input"),
+        // Typed values without parts, the form before the stored form, and a descriptor
+        // of a later version: never served.
+        Form::Values | Form::Unknown => return Some("version"),
+        Form::Columns | Form::Parts => {}
     }
     let version = result.provenance.parameters.get("version");
     let parameters = result.provenance.parameters.iter();
@@ -270,6 +274,9 @@ impl Info<'_> {
             }
             match stale(r) {
                 Some("graph") => facts.push("stale: of an earlier graph".into()),
+                Some("input") if r.form == Form::Damaged => {
+                    facts.push("damaged: everygraph verify says more".into());
+                }
                 Some("input") => {
                     facts.push(format!("stale: {} changed since", r.changed.join(", ")));
                 }

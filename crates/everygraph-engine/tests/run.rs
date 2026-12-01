@@ -6,16 +6,23 @@
 
 #![forbid(unsafe_code)]
 
-use everygraph_core::{Memory, MemorySource};
+use everygraph_core::{Memory, MemorySource, NodeArray};
 use everygraph_engine::call;
-use everygraph_engine::run::{Call, Column, Lanes, RunError, Table, key, run, store, stored};
+use everygraph_engine::run::{
+    Call, Column, Lanes, Output, RunError, Table, Validity, key, run, store, stored,
+};
 use everygraph_format::adjacency::encode;
+use everygraph_format::columns::{Bits, ColumnSpec as StoredSpec, ColumnType as StoredType};
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_format::verify::{Depth, verify};
-use everygraph_kernels::edge_map::{Plan, Raw, Settings};
-use everygraph_kernels::operation::{Entry, Regime, Shape, Value};
-use everygraph_kernels::result::{Domain, Fact, RUN_FACTS, RunFacts};
+use everygraph_kernels::edge_map::{Error, Plan, Raw, Settings, Source};
+use everygraph_kernels::operation::{
+    Args, Category, Entry, Kernel, Lanes as KernelLanes, Regime, Returns, Shape, Value, Work,
+};
+use everygraph_kernels::result::{
+    ColumnSpec, ColumnType, Domain, Fact, RUN_FACTS, RunFacts, Schema, is_valid,
+};
 
 fn values(table: &Table) -> &[u32] {
     match table.columns().next().unwrap().1 {
@@ -66,7 +73,7 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
     let refused = store(
         &mut replaced,
         &degrees,
-        graph,
+        (graph, false),
         &Provenance::default(),
         &output,
         &memory,
@@ -95,7 +102,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     store(
         &mut writer,
         &degrees,
-        graph,
+        (graph, false),
         &Provenance::default(),
         &output,
         &memory,
@@ -297,7 +304,7 @@ fn a_stored_result_reads_back_with_the_facts_of_its_run() {
     store(
         &mut w,
         &pagerank,
-        graph,
+        (graph, false),
         &Provenance::default(),
         &table,
         &memory,
@@ -309,7 +316,7 @@ fn a_stored_result_reads_back_with_the_facts_of_its_run() {
     store(
         &mut w,
         &bfs,
-        graph,
+        (graph, false),
         &Provenance::default(),
         &search,
         &memory,
@@ -355,7 +362,15 @@ fn a_new_version_of_one_operation_leaves_the_others_served() {
     let graph = w.graph_identity().unwrap();
     for op in [&pagerank, &kcore] {
         let table = computed(op, &csr, 3).unwrap();
-        store(&mut w, op, graph, &Provenance::default(), &table, &memory).unwrap();
+        store(
+            &mut w,
+            op,
+            (graph, false),
+            &Provenance::default(),
+            &table,
+            &memory,
+        )
+        .unwrap();
     }
     w.commit().unwrap();
     let file = Container::open(w.into_sink()).unwrap();
@@ -375,4 +390,229 @@ fn a_new_version_of_one_operation_leaves_the_others_served() {
             .is_some()
     );
     assert!(stored(&file, &kcore, false, 3, &memory).unwrap().is_some());
+}
+
+/// A stored toy with a nullable column of every kind a null can hide in: a flag, a real
+/// that is NaN where it holds a value, a count that is `u64::MAX`, and a node.
+static MIXED: Entry = Entry::new(
+    "mixed",
+    Category::Structure,
+    "nullable columns",
+    Returns::Fixed(Schema::nodes(&[
+        ColumnSpec::new("flag", ColumnType::Bool, "a flag").nullable(),
+        ColumnSpec::new("real", ColumnType::F64, "a real").nullable(),
+        ColumnSpec::new("count", ColumnType::U64, "a count").nullable(),
+        ColumnSpec::new("node", ColumnType::Node, "a node").nullable(),
+    ])),
+    |_, _| Work {
+        step: "mix",
+        holders: Vec::new(),
+        readers: 0,
+        passes: Vec::new(),
+    },
+    &Mixed,
+);
+
+struct Mixed;
+
+impl Kernel for Mixed {
+    fn run<S: Source>(
+        &self,
+        _: &Args,
+        lanes: &KernelLanes<'_, '_, '_, S>,
+        memory: &Memory,
+    ) -> Result<Output, Error> {
+        let n = lanes.out.nodes() as usize;
+        let valid = |skip: usize| Validity::from_fn(memory, n, move |i| i % 4 != skip);
+        Ok(Output::columns(vec![
+            (
+                "flag",
+                Column::Bool(NodeArray::try_from_fn(memory, "toy", n, |i| i % 2 == 0)?),
+            ),
+            (
+                "real",
+                Column::F64(NodeArray::try_from_fn(memory, "toy", n, |i| {
+                    if i == 0 { f64::NAN } else { 1.5 * i as f64 }
+                })?),
+            ),
+            (
+                "count",
+                Column::U64(NodeArray::try_from_fn(memory, "toy", n, |i| {
+                    u64::MAX - i as u64
+                })?),
+            ),
+            (
+                "node",
+                Column::Node(NodeArray::try_from_fn(memory, "toy", n, |i| {
+                    u32::try_from((i + 1) % n).unwrap()
+                })?),
+            ),
+        ])
+        .with_valid(vec![
+            ("flag", valid(1)?),
+            ("real", valid(2)?),
+            ("count", valid(3)?),
+            ("node", valid(0)?),
+        ]))
+    }
+}
+
+/// A column's rows as text, `-` for a null: what a round trip must keep.
+fn rows_of(table: &Table) -> Vec<Vec<String>> {
+    table
+        .columns()
+        .map(|(_, c, v)| {
+            (0..c.len())
+                .map(|i| match c {
+                    _ if !is_valid(v, i) => "-".to_owned(),
+                    Column::Bool(x) => x[i].to_string(),
+                    Column::F64(x) => format!("{:x}", x[i].to_bits()),
+                    other => other.integer(i, v).unwrap().to_string(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Nulls are bits of a validity, never values: a NaN, the largest `u64` and node 0 that
+/// hold a value read back as values, and a nullable `bool` keeps its nulls. A column of
+/// node ids written as `uint64` by another writer reads as node ids.
+#[test]
+fn nulls_are_a_validity_in_memory_and_on_disk() {
+    let (offsets, targets) = (
+        [0_u64, 1, 3, 5, 7, 9, 10],
+        [1_u32, 0, 2, 1, 3, 2, 4, 3, 5, 4],
+    );
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let mixed = MIXED.call([]).unwrap();
+    let table = computed(&mixed, &csr, 6).unwrap();
+    let expected = rows_of(&table);
+    assert_eq!(
+        expected[1][0],
+        format!("{:x}", f64::NAN.to_bits()),
+        "a NaN is a value"
+    );
+    assert_eq!(expected[2][0], u64::MAX.to_string());
+    let mut w = graph_file(&offsets, &targets);
+    let graph = w.graph_identity().unwrap();
+    store(
+        &mut w,
+        &mixed,
+        (graph, false),
+        &Provenance::default(),
+        &table,
+        &memory,
+    )
+    .unwrap();
+    w.commit().unwrap();
+    let source = w.into_sink();
+    assert!(verify(&source, Depth::Deep, &memory).unwrap().is_intact());
+    let file = Container::open(&source).unwrap();
+    let back = stored(&file, &mixed, false, 6, &memory).unwrap().unwrap();
+    assert_eq!(rows_of(&back), expected);
+
+    // The same result by another writer, its node ids as `uint64`.
+    let mut w = Writer::update(source).unwrap();
+    let key = key(&mixed, graph, false).unwrap();
+    w.begin_result(&key, &Provenance::default()).unwrap();
+    for (spec, column, valid) in table.columns() {
+        let ty = match column {
+            Column::Bool(_) => StoredType::Bool,
+            Column::F64(_) => StoredType::Float64,
+            _ => StoredType::UInt64,
+        };
+        let stored = StoredSpec {
+            nullable: true,
+            ..StoredSpec::new(spec.name, ty, 6)
+        };
+        let bitmap = [(0..6).fold(0u8, |b, i| b | u8::from(is_valid(valid, i)) << i)];
+        let bits = [Bits {
+            bytes: &bitmap,
+            offset: 0,
+            len: 6,
+        }];
+        let mut c = w.result_column(&key, &stored).unwrap();
+        match column {
+            Column::Bool(x) => c.write_batch(&[x.as_slice().unwrap().into()], &bits),
+            Column::F64(x) => c.write_batch(&[x.as_slice().unwrap().into()], &bits),
+            Column::U64(x) => c.write_batch(&[x.as_slice().unwrap().into()], &bits),
+            Column::Node(x) => {
+                let wide: Vec<u64> = x.iter().map(|&v| u64::from(v)).collect();
+                c.write_batch(&[wide[..].into()], &bits)
+            }
+            other => panic!("{other:?}"),
+        }
+        .unwrap();
+        c.finish().unwrap();
+    }
+    w.commit().unwrap();
+    let source = w.into_sink();
+    let file = Container::open(&source).unwrap();
+    let back = stored(&file, &mixed, false, 6, &memory).unwrap().unwrap();
+    assert_eq!(rows_of(&back), expected);
+}
+
+/// A result is stored under the key it is found by, whatever lists its run read: a
+/// result whose schema is not the one the file keeps is refused, not stored unfindable.
+#[test]
+fn a_result_is_kept_under_the_key_it_is_found_by() {
+    // A directed cycle 0 → 1 → 2 → 0 and 2 → 3, and its in-lists.
+    let out: (&[u64], &[u32]) = (&[0, 1, 2, 4, 4], &[1, 2, 0, 3]);
+    let inn: (&[u64], &[u32]) = (&[0, 1, 2, 3, 4], &[2, 0, 1, 2]);
+    let (o, i) = (
+        Raw::new(out.0, out.1).unwrap(),
+        Raw::new(inn.0, inn.1).unwrap(),
+    );
+    let memory = Memory::unlimited();
+    let e = encode(out.0, out.1).unwrap();
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+        .unwrap();
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+        .unwrap();
+    let mut record = Provenance::default();
+    record.parameters.insert("directed".into(), "true".into());
+    identity::seal(&mut w, "p", record, true, &memory).unwrap();
+    let graph = w.graph_identity().unwrap();
+    for (name, stored_ok) in [("pagerank", true), ("degrees", false)] {
+        let op = call(name, []).unwrap();
+        let shape = Shape {
+            directed: true,
+            in_lists: true,
+        };
+        let output = Plan::with_pair(&o, &i, &memory, Settings::default(), |o, i| {
+            let lanes = Lanes {
+                inn: Some(&i),
+                ..Lanes::out(&o, true)
+            };
+            run(&op, &lanes, &memory)
+        })
+        .unwrap()
+        .unwrap();
+        let mut output = output;
+        if name == "degrees" {
+            // The projection's degrees, as the executor adds them.
+            let n = NodeArray::try_from_fn(&memory, "t", 4, |_| 1_u32).unwrap();
+            output.columns.push(("degree", Column::U32(n)));
+        }
+        let table = Table::new(op.result(shape), output, 4).unwrap();
+        let kept = store(
+            &mut w,
+            &op,
+            (graph, true),
+            &Provenance::default(),
+            &table,
+            &memory,
+        );
+        assert_eq!(kept.is_ok(), stored_ok, "{name}: {kept:?}");
+    }
+    w.commit().unwrap();
+    let file = Container::open(w.into_sink()).unwrap();
+    let pagerank = call("pagerank", []).unwrap();
+    assert!(
+        stored(&file, &pagerank, true, 4, &memory)
+            .unwrap()
+            .is_some()
+    );
 }
