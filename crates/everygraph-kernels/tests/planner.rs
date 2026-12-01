@@ -667,6 +667,21 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let (plan, got, _) = planned(&s, &Operation::KCore, PLENTY, one, &mut Session::new());
     let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
     assert_eq!(names, ["merging", "kcore"]);
+    // The merge decodes both lists twice: it counts, then it fills.
+    let g = s.graph();
+    let both = g.data_bytes + g.inn.unwrap().data_bytes;
+    assert_eq!(plan.phases()[0].bytes_read.unwrap().value, 2 * both);
+    // Degrees read the union of both lists once; without in-lists, only the index.
+    let read = |graph: &Graph| {
+        let plan = planner::plan(
+            &Operation::Degrees,
+            graph,
+            &machine(),
+            &request(PLENTY, one),
+        );
+        plan.unwrap().phases()[0].bytes_read.unwrap().value
+    };
+    assert_eq!(read(&g), both);
     assert!(
         got.is_ok()
             && plan
@@ -687,6 +702,7 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     // Without its in-adjacency the file answers what the out-lists answer.
     let mut bare = s.graph();
     bare.inn = None;
+    assert_eq!(read(&bare), 0);
     let plan = planner::plan(&Operation::KCore, &bare, &machine(), &request(PLENTY, one)).unwrap();
     assert_eq!(plan.refusal().map(|r| r.error), Some("Unsupported"));
     let plan = planner::plan(
@@ -1339,7 +1355,7 @@ Plan for components() on test.eg
                     "work":"100 iterations at most"},
                 {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
-                "bytes_read":{"value":2000.0,"low":20.0,"high":2000.0,"basis":"model"}}],
+                "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
                 "peak_memory_bytes":{"value":12752,"low":12752,"high":12752,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},

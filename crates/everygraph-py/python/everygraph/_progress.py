@@ -103,7 +103,9 @@ class Progress:
             self.plan = json.loads(phase)
             self.phases = [p["name"] for p in self.plan["phases"]] or self.phases
             self._send({**self._head("plan"), "plan": self.plan})
-            work = sum(p.get("bytes_read", {}).get("value", 0) for p in self.plan["phases"])
+            # A phase with no bound on its passes (a search) counts one pass over the edges.
+            once = self.plan["regime"]["working_bytes"]
+            work = sum(p["bytes_read"]["value"] if "bytes_read" in p else once for p in self.plan["phases"])
             if self.printing and work >= B_PLAN:
                 print(_plan.block(self.plan), file=sys.stderr, flush=True)
                 self.shown = True

@@ -511,12 +511,15 @@ impl Plan<'_> {
             .phases
             .iter()
             .map(|p| {
-                json!({
+                let mut phase = json!({
                     "name": p.name,
                     "kept": p.kept,
-                    "bytes_read": estimate(p.bytes_read),
                     "regime": regime_name(self.regime),
-                })
+                });
+                if let Some(e) = p.bytes_read {
+                    phase["bytes_read"] = estimate(e);
+                }
+                phase
             })
             .collect();
         let output_path = (self.op.stored(g.directed) && !g.kept)

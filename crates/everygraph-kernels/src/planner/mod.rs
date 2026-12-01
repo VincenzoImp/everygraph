@@ -23,10 +23,9 @@
 //!   counts (`docs/api-sketch.md` § 2.4). A stream reads the out-lists only: an
 //!   operation that reads a directed graph's in-lists too is held or mapped.
 //! - **The decode tier** (ADR 0004, condition 5): a raw copy of the adjacency, decoded
-//!   into the budget, is built only when the caller forces it ([`Force::tier`]); the
-//!   planner chooses it from rates measured during a run once `f1-07-planner-v2` lands.
-//!   A BFS of the whole graph reads a copy the session already holds, when the copy and
-//!   the state fit together with a margin. The copy holds the out-lists only: a directed
+//!   into the budget, is built only when the caller forces it ([`Force::tier`]). A BFS
+//!   of the whole graph reads a copy the session already holds, when the copy and the
+//!   state fit together with a margin. The copy holds the out-lists only: a directed
 //!   graph with in-lists searches on the compressed lists, bottom-up steps included, and
 //!   an operation that reads the in-lists cannot be forced onto it. A copy the session
 //!   holds counts in every later plan; a plan it does not fit beside drops it first.
@@ -69,7 +68,7 @@ pub use cost::advice;
 pub use document::typed;
 
 use crate::edge_map::{CompressedStream, Settings};
-use crate::run::{self, Operation};
+use crate::run::{self, Operation, Weight};
 
 /// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,21 +299,22 @@ pub struct Shortfall {
     pub bytes_each: u64,
 }
 
-/// An estimate: a value, an interval, and its basis (ux-contract P-7).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// An estimate of a count of bytes: a value, an interval, and its basis (ux-contract
+/// P-7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Estimate {
     /// The value.
-    pub value: f64,
+    pub value: u64,
     /// The interval's lower end.
-    pub low: f64,
-    /// The interval's upper end.
-    pub high: f64,
+    pub low: u64,
+    /// The interval's upper end, a bound.
+    pub high: u64,
     /// `exact`, `sampled` or `model`.
     pub basis: &'static str,
 }
 
 impl Estimate {
-    fn exact(value: f64) -> Self {
+    fn exact(value: u64) -> Self {
         Self {
             value,
             low: value,
@@ -333,8 +333,8 @@ pub struct Phase {
     /// Served by a stored result (P-12): it reads no edges.
     pub kept: bool,
     /// The bytes of compressed edges it reads: the counted work of `docs/ux-contract.md`
-    /// § 1, "long operation".
-    pub bytes_read: Estimate,
+    /// § 1, "long operation". `None` for a search, whose passes its levels set.
+    pub bytes_read: Option<Estimate>,
     /// How its reads are advised.
     pub advice: AccessHint,
 }
@@ -533,7 +533,7 @@ fn choose<'a>(
         phases.push(Phase {
             name: "decoding",
             kept: false,
-            bytes_read: Estimate::exact(to_f64(graph.data_bytes)),
+            bytes_read: Some(Estimate::exact(graph.data_bytes)),
             advice: AccessHint::Sequential,
         });
     }
@@ -541,7 +541,8 @@ fn choose<'a>(
         phases.push(Phase {
             name: "merging",
             kept: false,
-            bytes_read: Estimate::exact(to_f64(cost.data)),
+            // `adjacency::merge` decodes both lists twice: it counts, then it fills.
+            bytes_read: Some(Estimate::exact(cost.data.saturating_mul(2))),
             advice,
         });
     }
@@ -549,9 +550,9 @@ fn choose<'a>(
         name: cost.phase,
         kept: graph.kept,
         bytes_read: if graph.kept || tier == Tier::Raw {
-            Estimate::exact(0.0)
+            Some(Estimate::exact(0))
         } else {
-            bytes_read(op, cost.data)
+            bytes_read(op, graph, cost.data)
         },
         advice,
     });
@@ -576,29 +577,48 @@ fn choose<'a>(
     }
 }
 
-/// The edge bytes `op` reads from data parts of `data` bytes: one pass over them for
-/// each pass of [`passes`]. A `PageRank` that may stop early reads them at least once.
-fn bytes_read(op: &Operation<'_>, data: u64) -> Estimate {
-    let all = to_f64(data) * f64::from(passes(op));
-    let low = match op {
-        Operation::PageRank { params, .. } if params.tol > 0.0 => to_f64(data).min(all),
-        _ => all,
+/// The edge bytes `op` on `graph` reads from data parts of `data` bytes, as whole
+/// passes over them; `high` is a bound. `None` for a search: a bottom-up step scans the
+/// lists again at each level, so its levels set its passes.
+fn bytes_read(op: &Operation<'_>, graph: &Graph, data: u64) -> Option<Estimate> {
+    let undirected = u64::from(!graph.directed);
+    let (low, high) = match *op {
+        // An iteration reads the lists once; one may be enough when it may stop early.
+        // The strengths read them unless the graph is directed and counts pairs (its
+        // degrees come from the index), and an undirected graph that counts edges reads
+        // them once more for its loops (`pagerank::pagerank`).
+        Operation::PageRank { params, weight, .. } => {
+            let edges = u64::from(weight == Weight::Edges);
+            let first = if params.tol > 0.0 {
+                1
+            } else {
+                u64::from(params.max_iter)
+            };
+            let all = u64::from(params.max_iter) + (edges | undirected) + edges * undirected;
+            (first + undirected, all)
+        }
+        // A sample of every list when the graph has 3 entries a node, then a scan that
+        // skips the largest component found (`components::wcc`).
+        Operation::Components { strong: false } => (
+            1,
+            1 + u64::from(graph.entries >= 3 * u64::from(graph.nodes)),
+        ),
+        // The degrees, then every list once as its node is peeled (`kcore::peel`).
+        Operation::KCore => (2, 2),
+        // From the index, but for the loops of an undirected graph and the union of a
+        // directed graph's two lists.
+        Operation::Degrees => {
+            let p = u64::from(!graph.directed || graph.has_in());
+            (p, p)
+        }
+        Operation::Components { strong: true } | Operation::Bfs { .. } => return None,
     };
-    Estimate {
-        value: all,
-        low,
-        high: all,
+    Some(Estimate {
+        value: high.saturating_mul(data),
+        low: low.saturating_mul(data),
+        high: high.saturating_mul(data),
         basis: "model",
-    }
-}
-
-fn to_f64(x: u64) -> f64 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "an estimate of a few significant digits"
-    )]
-    let x = x as f64;
-    x
+    })
 }
 
 /// How a filtered view is held (ADR 0010; `edge_map::View`). Either gives the same
