@@ -49,8 +49,19 @@ one repetition of the orkut cases took 32 min of wall time, so the window takes 
   | orkut | social | 3,072,441 | 117,185,083 | 0 |
   | roadnet-ca | road | 1,965,206 | 2,766,607 | 0 |
   | web-google | web | 875,713 | 4,322,051 | 0 |
+  | forest-20 | many components (190,391; the largest 0.9%) | 1,048,576 | 1,263,881 | 0 |
+  | rmat-20-a570 | R-MAT, a = 0.57 | 645,696 | 15,700,585 | 0 |
   | twitter-sym | social | 41,652,230 | 1,202,513,046 | 0 |
+  | uk-2005 | web, crawl order | 39,454,463 | 783,027,125 | 0 (5,462 dropped) |
+  | europe-osm | road | 50,912,018 | 54,054,660 | 0 |
   | friendster | social | 65,608,366 | 1,806,067,135 | 0 |
+
+  forest-20, rmat-20-a570 and uk-2005 were made from the registry's files by g1tool
+  (`docs/research/review-2026-12/r11-architecture/experiments/g1/tools`): `edges` for
+  the two text lists (ids compacted, nodes without edges dropped: rmat-20-a570 keeps
+  645,696 of its 2^20 ids), `bv2csr` and `sym` for uk-2005's BVGraph, whose 5,462
+  isolated nodes were then dropped with the order of the others kept. europe-osm is the
+  CSR of the r11 G1 experiment. Each `meta.json` says how it was made.
 
 - **Same work.**
   - PageRank: f64, damping 0.85, 20 iterations, tolerance 0. GAP's damping and 1/n
@@ -108,53 +119,59 @@ count. A `validate` case fails when a check fails or is skipped (`invalid` and `
 must be 0), and `tables.py` drops every row whose tool did not pass the last
 validation of its graph and kernel (`test_tables.py`). Results:
 `results/validation-<graph>.json` (one line each, as `run.py validate` prints it), from
-the spec's `validate` cases (rows: `results/validate.jsonl`).
+the spec's `validate` cases (rows: `results/validate.jsonl`; forest-20, rmat-20-a570
+and europe-osm: `results/validate-families.jsonl`, exploratory, 16 GiB). uk-2005's
+validation ran out of 16 GiB (the validator's arrays and a tool's graph at once): it runs
+in the official window at the spec's 40 GiB. On forest-20 the first source reaches 7
+nodes: a search there checks little, the components and the core numbers check the
+graph. On europe-osm the BFS has 20,130 levels; the validator computes depths by pointer
+doubling, since one step per level took hours there.
 
-| kernel | tool | lj | orkut | roadnet-ca | web-google | twitter-sym | friendster |
-|---|---|---|---|---|---|---|---|
-| bfs | gap | yes | yes | yes | yes | yes | yes |
-| bfs | gbbs | yes | yes | yes | yes | yes | yes |
-| bfs | igraph | yes | yes | yes | yes | — | — |
-| bfs | networkit | yes | yes | yes | yes | — | — |
-| bfs | pasgal | yes | yes | yes | yes | yes | yes |
-| cc | connectit | yes | yes | yes | yes | yes | yes |
-| cc | cost | yes | yes | yes | yes | yes | yes |
-| cc | gap | yes | yes | yes | yes | yes | yes |
-| cc | gbbs | yes | yes | yes | yes | yes | yes |
-| cc | igraph | yes | yes | yes | yes | — | — |
-| cc | networkit | yes | yes | yes | yes | — | — |
-| kcore | gbbs | yes | yes | yes | yes | yes | yes |
-| kcore | igraph | yes | yes | yes | yes | — | — |
-| kcore | networkit | yes | yes | yes | yes | — | — |
-| kcore | pkc | yes | yes | yes | yes | yes | yes |
-| leiden | gve-f32 | yes | yes | yes | yes | — | — |
-| leiden | gve-f64 | yes | yes | yes | yes | — | — |
-| leiden | igraph | yes | yes | yes | yes | — | — |
-| leiden | lab | yes | yes | yes | yes | — | — |
-| leiden | lab-det | yes | yes | yes | yes | — | — |
-| leiden | networkit-leiden | yes | yes | yes | yes | — | — |
-| leiden | networkit-plm | yes | yes | yes | yes | — | — |
-| pr64 | cost | yes | yes | yes | yes | yes | — |
-| pr64 | gap | yes | yes | yes | yes | yes | — |
-| pr64 | gbbs | yes | yes | yes | yes | yes | — |
-| pr64 | networkit | yes | yes | yes | yes | — | — |
-| sssp | gap | yes | yes | yes | yes | yes | — |
-| sssp | gap-f64 | yes | yes | yes | yes | — | — |
-| sssp | pasgal | yes | yes | yes | yes | yes | — |
-| tc | gap | yes | yes | yes | yes | — | — |
-| tc | gbbs | yes | yes | yes | yes | — | — |
-| tc | networkit | yes | yes | yes | yes | — | — |
+| kernel | tool | lj | orkut | roadnet-ca | web-google | forest-20 | rmat-20-a570 | twitter-sym | europe-osm | friendster |
+|---|---|---|---|---|---|---|---|---|---|---|
+| bfs | gap | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| bfs | gbbs | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| bfs | igraph | yes | yes | yes | yes | yes | yes | — | — | — |
+| bfs | networkit | yes | yes | yes | yes | yes | yes | — | — | — |
+| bfs | pasgal | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| cc | connectit | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| cc | cost | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| cc | gap | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| cc | gbbs | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| cc | igraph | yes | yes | yes | yes | yes | yes | — | — | — |
+| cc | networkit | yes | yes | yes | yes | yes | yes | — | — | — |
+| kcore | gbbs | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| kcore | igraph | yes | yes | yes | yes | yes | yes | — | — | — |
+| kcore | networkit | yes | yes | yes | yes | yes | yes | — | — | — |
+| kcore | pkc | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| leiden | gve-f32 | yes | yes | yes | yes | yes | yes | — | — | — |
+| leiden | gve-f64 | yes | yes | yes | yes | yes | yes | — | — | — |
+| leiden | igraph | yes | yes | yes | yes | yes | yes | — | — | — |
+| leiden | lab | yes | yes | yes | yes | yes | yes | — | — | — |
+| leiden | lab-det | yes | yes | yes | yes | yes | yes | — | — | — |
+| leiden | networkit-leiden | yes | yes | yes | yes | yes | yes | — | — | — |
+| leiden | networkit-plm | yes | yes | yes | yes | yes | yes | — | — | — |
+| pr64 | cost | yes | yes | yes | yes | yes | yes | yes | yes | — |
+| pr64 | gap | yes | yes | yes | yes | yes | yes | yes | yes | — |
+| pr64 | gbbs | yes | yes | yes | yes | yes | yes | yes | yes | — |
+| pr64 | networkit | yes | yes | yes | yes | yes | yes | — | — | — |
+| sssp | gap | yes | yes | yes | yes | yes | yes | yes | yes | — |
+| sssp | gap-f64 | yes | yes | yes | yes | yes | yes | — | — | — |
+| sssp | pasgal | yes | yes | yes | yes | yes | yes | yes | yes | — |
+| tc | gap | yes | yes | yes | yes | yes | yes | — | — | — |
+| tc | gbbs | yes | yes | yes | yes | yes | yes | — | — | — |
+| tc | networkit | yes | yes | yes | yes | yes | yes | — | — | — |
 
-| kernel | lj | orkut | roadnet-ca | web-google | twitter-sym | friendster |
-|---|---|---|---|---|---|---|
-| cc | 1 components | 1 components | 2638 components | 2746 components | 1 components | 1 components |
-| kcore | max core 360 | max core 253 | max core 3 | max core 44 | max core 2488 | max core 304 |
-| bfs | 3997962 reached, max distance 14 | 3072441 reached, max distance 8 | 1957027 reached, max distance 794 | 855802 reached, max distance 15 | 41652230 reached, max distance 15 | 65608366 reached, max distance 22 |
-| sssp | 3997962 reached, max distance 1156 | 3072441 reached, max distance 600 | 1957027 reached, max distance 91320 | 855802 reached, max distance 1556 | 41652230 reached, max distance 1256 | — |
-| tc | 177820130 triangles | 627584181 triangles | 120676 triangles | 13391903 triangles | — | — |
+| kernel | lj | orkut | roadnet-ca | web-google | forest-20 | rmat-20-a570 | twitter-sym | europe-osm | friendster |
+|---|---|---|---|---|---|---|---|---|---|
+| cc | 1 components | 1 components | 2638 components | 2746 components | 190391 components | 208 components | 1 components | 1 components | 1 components |
+| kcore | max core 360 | max core 253 | max core 3 | max core 44 | max core 3 | max core 613 | max core 2488 | max core 3 | max core 304 |
+| bfs | 3997962 reached, max distance 14 | 3072441 reached, max distance 8 | 1957027 reached, max distance 794 | 855802 reached, max distance 15 | 7 reached, max distance 3 | 645282 reached, max distance 6 | 41652230 reached, max distance 15 | 50912018 reached, max distance 20130 | 65608366 reached, max distance 22 |
+| sssp | 3997962 reached, max distance 1156 | 3072441 reached, max distance 600 | 1957027 reached, max distance 91320 | 855802 reached, max distance 1556 | 7 reached, max distance 344 | 645282 reached, max distance 515 | 41652230 reached, max distance 1256 | 50912018 reached, max distance 2.5447e+06 | — |
+| tc | 177820130 triangles | 627584181 triangles | 120676 triangles | 13391903 triangles | 180626 triangles | 423865535 triangles | — | — | — |
 
-"—": not run there. NetworKit and igraph run only on the four small graphs. Triangles
-and Leiden do not run on the big two. Friendster runs components, k-core and BFS only.
+"—": not run there. NetworKit and igraph run only on the medium graphs. Triangles
+and Leiden do not run on the big ones. Friendster runs components, k-core and BFS only.
 The second table gives Everygraph's values, which every tool above matches.
 
 GBBS's PageRank is validated after a one-line patch (`build.sh`): it zeroes `p_curr`
