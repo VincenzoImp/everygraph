@@ -19,7 +19,7 @@ scopes (`bench/README.md`). The official commands are at the end.
 | `hier.json`, `hier_b2.json` | the Friendster hierarchy the layout read (b2 Louvain, map-shaped) |
 | `../cgprobe.py` | runs inside the scope; records `memory.stat` (kernel terms, refaults, faults) and the command's bytes read |
 | `../summarize.py` | prints the rows and the per-pass B/A ratios |
-| `bench/specs/mmap-hints.toml` | the spec of every row |
+| `79446ebc88b2:bench/specs/mmap-hints.toml` | the spec of every row |
 
 Code used: `lab/e-map/gmap` (`GMAP_MADV`), `lab/f1-query` `pq` (bytes per query),
 `lab/b2-leiden` (`--no-quot`), `lab/m1-02-ooc-leiden` (`--advise random-lm`,
@@ -315,7 +315,7 @@ cargo build --release -p everygraph-bench
 ./target/release/everygraph-bench run mmap-hints --official --only leiden-friendster-cache
 ./target/release/everygraph-bench run mmap-hints --official --only leiden-friendster-inram
 ./target/release/everygraph-bench run mmap-hints --official --only pq-friendster-cold
-for f in bench/results/mmap-hints/*.jsonl; do python3 -I lab/m1-15-mmap-hints-block-cache/summarize.py $f; done
+for f in bench/results/mmap-hints/*.jsonl; do python3 -I 79446ebc88b2:lab/m1-15-mmap-hints-block-cache/summarize.py $f; done
 ```
 
 The first run also builds the hierarchy (prepare step, about 2.5 minutes under 40G).

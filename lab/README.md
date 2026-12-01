@@ -5,58 +5,59 @@ Research code written to answer specific questions. It is the evidence behind
 lab-only build flags (`target-cpu=native`), lightly tested options and `unsafe`
 shared-memory code that has not been through Miri or ThreadSanitizer.
 
-**Frozen.** A prototype is frozen once its production counterpart lands (CLAUDE.md § 6),
-and an experiment is frozen once its issue closes: it is not extended, and bugs in it are
-not fixed. The "Frozen" column says which parts are frozen. Some binaries stay in use as
-the A/B reference of a benchmark spec (`bench/specs/*.toml`, the "Reference in" column),
-so they must keep building.
+**What stays.** Each directory has one of three outcomes:
 
-The first lab (a few hours per experiment):
+- **kept**: an open issue still needs the code, or a benchmark spec runs it as a
+  reference or as the harness of product code. Kept code is frozen: it is not extended,
+  and bugs in it are not fixed.
+- **code deleted**: the product does the work and no spec runs the code. The README and
+  the cited results stay. The code is in git at commit `79446ebc88b2`: a citation of it
+  is written `79446ebc88b2:lab/<dir>/<file>` (git's revision syntax,
+  `git show 79446ebc88b2:lab/<dir>/<file>`).
+- **results only**: the directory never held code.
 
-| Directory | Question | FINDINGS | Production counterpart | Frozen | Reference in |
-|---|---|---|---|---|---|
-| `a-baselines` | What do NetworKit, igraph, GVE and DuckDB do on this machine? | § B1, § B2, § Idle-machine re-runs | none (reference tools) | yes | `baselines.toml` |
-| `b1-core` | Ingest, kernels, larger-than-RAM execution | § B1 | text reader #32, I/O #29, the build #35, PageRank, BFS and SSSP (#47, #49), components, core numbers and degrees (#48, #50) | yes, except triangles (#51) and centralities (#52) | `headline.toml`, `tracer.toml`, `kernels.toml`, `edge-map.toml`, `components-kcore.toml` |
-| `b2-leiden` | Parallel and deterministic Louvain/Leiden, hierarchy | § B2 | Leiden #57, weights #58, parallel aggregation #59 | yes, except the hierarchy (#62, #63) | `tracer.toml`, `leiden.toml`, `det-leiden.toml`, `hierarchy-order.toml`, `mmap-hints.toml`, `references.toml` |
-| `c-compression` | Adjacency codecs, ordering, cold scans | § C | codec #30 | yes, except node ordering (#179) | — |
-| `e-map` | Layout, tile pyramid, PMTiles container, WebGL2 viewer | § E | the `.egmap` format #68 | no: layout, tiles and viewer (#67, #69–#71) | `tracer.toml`, `mmap-hints.toml`, `hierarchy-shaping.toml` |
-| `f1-query` | Id dictionary, point queries, properties, views | § F1 | dictionary #34, property columns #37, point queries #90, filtered views (#93) | yes | `id-dictionary.toml`, `mmap-hints.toml` |
-| `f2-python` | Query-engine comparison, PyO3 binding, NetworkX backend | § F2 | the first slice of the Python package (part of #81) | no: the Python API (#81) and the NetworkX backend (#86) | `engines.toml` |
-| `g-wasm` | The same core in the browser | § G | none yet | no: the browser tier (#108) | — |
+A result file stays only while a document cites it or its directory: `docs/FINDINGS.md`,
+an ADR, `docs/DESIGN.md`, a specification, an issue, a benchmark spec, a README of the
+same directory, or product code. Development runs, logs and screenshots that nothing
+cites are deleted; git keeps them.
 
-Second-round experiments and measurements of production code. Every one is frozen, as its
-issue is closed, except `m3-12-reference-runs`, whose issues are open:
+| Directory | Question | Record | Outcome | Why |
+|---|---|---|---|---|
+| `a-baselines` | What do NetworKit, igraph, GVE and DuckDB do on this machine? | FINDINGS § B1, § B2, § Idle-machine re-runs | kept | reference tools, not ours; `baselines.toml` |
+| `b1-core` | Ingest, kernels, larger-than-RAM execution | FINDINGS § B1 | kept: only `glab ingest`, `glab verify` and `glab evict` | they write the `glab-csr-v0` directories (below) that most specs and `bench/runners` read; the kernels, the semi-external runs, the oracle adapter and the scripts are deleted (product: #47–#50, #46) |
+| `b2-leiden` | Parallel and deterministic Louvain/Leiden, hierarchy | FINDINGS § B2 | kept | reference arm of `leiden.toml` and `references.toml`: production Leiden is slower than it (#259) |
+| `c-compression` | Adjacency codecs, ordering, cold scans | FINDINGS § C | code deleted | codec #30 is in `everygraph-format` |
+| `e-map` | Layout, tile pyramid, PMTiles container, WebGL2 viewer | `REPORT.md`, FINDINGS § E | kept | layout, tiles and viewer are not in the product yet (#67, #69, #71); #280 runs `gmap layout` |
+| `f1-query` | Id dictionary, point queries, properties, views | FINDINGS § F1 | code deleted | dictionary #34, property columns #37, point queries #90, views #93; its spec `mmap-hints` is retired |
+| `f2-python` | Query-engine comparison, PyO3 binding, NetworkX backend | FINDINGS § F2 | kept | NetworkX backend and dispatch (#86, #176) |
+| `g-wasm` | The same core in the browser | FINDINGS § G | kept | the browser tier is not built (#108) |
+| `m1-01-tracer` | #15, Friendster from text to a map | FINDINGS § M1-01 | code deleted | its spec `tracer` is retired; the product map pipeline is F4 (#458) |
+| `m1-02-ooc-leiden` | #16, out-of-core Leiden | FINDINGS § M1-02 | kept | #60 ports its bucket aggregation, reservations and fault tests |
+| `m1-03-louvain-collapse` | #17, the async Louvain collapse on Friendster | `README.md`, FINDINGS § M1-03 | code deleted | the heavy-vertex guard is in `everygraph-community` |
+| `m1-04-det-leiden-scaling` | #18, the sub-round rule of deterministic Leiden | `README.md` (exploratory) | code deleted | the rule is in `everygraph-community`; its spec `det-leiden` is retired |
+| `m1-05-hierarchy-shaping` | #19, a hierarchy the map can use | FINDINGS § M1-05 | code deleted | the map hierarchy is in the product (#62); its spec `hierarchy-shaping` is retired |
+| `m1-06-edge-rendering` | #20, connections without a selection | `design/DECISIONS.md` (2026-11-26), `results/` (exploratory) | kept | the viewer (#71) and the coupling matrix (#504) are not built |
+| `m1-07-layout-area` | #21, layout area and the gap between top regions | `results/README.md` | kept | the layout engine (#67) |
+| `m1-09-hierarchy-order` | #23, node orders against our codec and kernels | `results/README.md` (exploratory) | kept | BP ordering (#179) |
+| `m1-12-viewer-no-gpu` | #26, the lab viewer without a discrete GPU | `results/` (exploratory) | kept | #77 runs `measure_viewer.mjs` on the product viewer |
+| `m1-13-compressed` | #118, the default storage end to end | FINDINGS § M1-13 | code deleted | compressed storage is the product default (ADR 0004) |
+| `m1-15-mmap-hints-block-cache` | #172, mmap hints and a budgeted block cache | ADR 0029, `results/README.md` | code deleted | its spec `mmap-hints` is retired |
+| `m1-18-layout-baseline` | #175, our map layout against published large-graph layouts | FINDINGS § M1-18, `results/README.md` | kept | #67 measures the product layout with its metrics |
+| `m1-20-ldbc-graphalytics` | #177, LDBC Graphalytics as oracle and workload | FINDINGS § M1-20 | code deleted | `everygraph-oracle ldbc` checks the product |
+| `m2-03-codec` | #30, the production codec measured | `docs/spec/eg-adjacency.md` § 7, § 8 | kept | harness of `codec.toml`; the measured code is `everygraph-format` |
+| `m2-04-segvec` | #31, segmented arrays against `Vec` | ADR 0002 | kept | harness of `segvec.toml`; the measured code is `everygraph-core` |
+| `m2-08-build` | #35, the size of `.events` on a temporal graph | `docs/spec/eg-adjacency.md` § 7 | results only | — |
+| `m2-28-par-scatter` | #189, safe scattered writes, A/B | `plan/issues/m2-28-par-scatter.md` | code deleted | the scatter helper is in `everygraph-core` |
+| `m2-35-random-read-probe` | #263, random-read rate by size and queue depth | `README.md` (exploratory) | code deleted | measurement only |
+| `m3-12-reference-runs` | #55 and #265, production kernels against the best-known codes | `README.md` | kept | `tables.py` reads the `references.toml` rows (#55) |
+| `m3-27-frontier-counters` | #266, frontier driver and decode counters | `README.md` | code deleted | the counters are the `frontier-counters` feature of `everygraph-kernels` |
+| `m5-02-tile-format` | #68, the tile payload against MapLibre Tile and Arrow IPC | `docs/spec/egmap.md` § 10, `README.md` (exploratory) | code deleted | the `.egmap` format is in `everygraph-map` |
 
-| Directory | Issue | FINDINGS | Reference in |
-|---|---|---|---|
-| `m1-01-tracer` | #15, Friendster from text to a map | § M1-01 | `tracer.toml`, `mmap-hints.toml` |
-| `m1-02-ooc-leiden` | #16, out-of-core Leiden | § M1-02 | `ooc-leiden.toml`, `det-leiden.toml`, `hierarchy-shaping.toml`, `mmap-hints.toml` |
-| `m1-03-louvain-collapse` | #17, the async Louvain collapse on Friendster | § M1-03, its own `README.md` | — |
-| `m1-04-det-leiden-scaling` | #18, the sub-round rule of deterministic Leiden, A/B | its own `README.md` (exploratory) | `det-leiden.toml`, `leiden.toml` |
-| `m1-05-hierarchy-shaping` | #19, a hierarchy the map can use | § M1-05 | `hierarchy-shaping.toml` |
-| `m1-06-edge-rendering` | #20, connections without a selection (the preview `design/preview/style/overview.html`); popping in the lab tiles | `design/DECISIONS.md` (2026-11-26), `results/` (exploratory) | — |
-| `m1-07-layout-area` | #21, layout area and the gap between top regions | its own `results/README.md` | — |
-| `m1-09-hierarchy-order` | #23, node orders against our codec and kernels | its own `results/README.md` (exploratory) | `hierarchy-order.toml` |
-| `m1-12-viewer-no-gpu` | #26, the lab viewer without a discrete GPU: entities against pixels, drawing modes in `e-map/viewer` | `results/` (exploratory) | — |
-| `m1-13-compressed` | #118, the default storage end to end | § M1-13 | — |
-| `m1-15-mmap-hints-block-cache` | #172, mmap hints and a budgeted block cache | ADR 0029, its own `results/README.md` | `mmap-hints.toml` |
-| `m1-18-layout-baseline` | #175, our map layout against published large-graph layouts | § M1-18, its own `results/README.md` | — |
-| `m1-20-ldbc-graphalytics` | #177, LDBC Graphalytics as oracle and workload | § M1-20 | — |
-| `m2-03-codec` | #30, the production codec measured | `docs/spec/eg-adjacency.md` § 7, § 8 | `codec.toml` |
-| `m2-04-segvec` | #31, segmented arrays against `Vec` | ADR 0002 | `segvec.toml` |
-| `m2-08-build` | #35, the size of `.events` on a temporal graph (results only) | `docs/spec/eg-adjacency.md` § 7 | — |
-| `m2-28-par-scatter` | #189, safe scattered writes, A/B | `plan/issues/m2-28-par-scatter.md` | — |
-| `m2-35-random-read-probe` | #263, random-read rate by size and queue depth, `pread` pool against io_uring | its own `README.md` (exploratory) | — |
-| `m3-12-reference-runs` | #55 and #265 (open), production kernels against the best-known kernel codes | its own `README.md` | `references.toml` |
-| `m3-27-frontier-counters` | #266, frontier driver and decode counters | its own `README.md` | — |
-| `m5-02-tile-format` | #68, the tile payload against MapLibre Tile and Arrow IPC on the lab tiles (bytes only) | `docs/spec/egmap.md` § 10, its own `README.md` (exploratory) | — |
+Benchmark specs that measured a lab prototype as the product are retired
+(`bench/README.md`, "Retired specs").
 
-Raw result files are under each `results/` directory; datasets and build outputs are not
-included. The first lab's prototypes read graphs in a format of their own, `glab-csr-v0`,
-one directory per graph under `$EVERYGRAPH_DATA/csr/`: `meta.json` (n, edges, flags),
-`offsets.u64` (n + 1 little-endian values), `targets.u32` (symmetric, sorted per node, no
-duplicates, no self-loops) and `ids.u64` (the input id of each dense id).
-
-Of the first lab, only `e-map` has a report of its own (`REPORT.md`); the others are
-reported in `docs/FINDINGS.md`. Source headers that say "see REPORT.md" mean the FINDINGS
-section of the first table.
+**The `glab-csr-v0` format.** `lab/b1-core` (`glab ingest`) writes one directory per
+graph under `$EVERYGRAPH_DATA/csr/`: `meta.json` (n, edges, flags), `offsets.u64`
+(n + 1 little-endian values), `targets.u32` (symmetric, sorted per node, no duplicates,
+no self-loops) and `ids.u64` (the input id of each dense id). `glab verify` checks one.
+Datasets and build outputs are not in the repository.

@@ -45,7 +45,7 @@ scale.
 mainly on graphs with very high-degree hubs and small diameter (Fig. 4).
 
 **Takeaways for Everygraph** (m7-07).
-- Our lab bidirectional BFS (`lab/m1-13-compressed/src/pq.rs`, `bibfs`) is already
+- Our lab bidirectional BFS (`79446ebc88b2:lab/m1-13-compressed/src/pq.rs`, `bibfs`) is already
   level-synchronous and expands the side with the smaller degree sum, so the "optimized
   BFS" gain is in; it finishes the level before stopping, which is still exact.
 - The remaining gain is the landmark bound and the search on G \ R: the same query shape

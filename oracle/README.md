@@ -56,7 +56,7 @@ then seen by every family, not only by cross-configuration identity.
 oracle/run-ci.sh          # what CI runs on every pull request (budget: 10 minutes)
 # Both under a memory limit on a shared machine:
 #   systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 oracle/run-ci.sh
-oracle/run-nightly.sh     # larger corpus, 2,000 proptest cases, all golden files, lab prototype
+oracle/run-nightly.sh     # larger corpus, 2,000 proptest cases, all golden files
 ```
 
 Or step by step:
@@ -91,8 +91,7 @@ target/release/everygraph-oracle golden --dir oracle/golden --data-root ROOT   #
 - **Nightly**, `run-nightly.sh` (not scheduled yet; run by hand or by the benchmark
   machine):
   - the nightly corpus: 1,576 graphs, up to 100,000 rows, hubs with 2^16 neighbours, and
-    sparse ids up to n = 2^24. It gets the same checks as CI, plus the lab prototype
-    through its adapter;
+    sparse ids up to n = 2^24. It gets the same checks as CI;
   - 2,000 cases per property;
   - all 17 tier-1 edge-list datasets of the registry and the three extra SNAP graphs,
     fetched and verified, with all 21 golden files checked;
@@ -170,8 +169,7 @@ Python and by external kernels (`exchange.rs`, `graph.py`):
 
 **External kernels** (`external.rs`) are programs run once per (graph, kernel,
 configuration) as `<program> [args] --graph DIR --kernel '<json>' --config '<json>'`.
-They print one output as JSON. This is how the lab prototype is checked today
-(`lab/b1-core/crates/glab-oracle`), and how the Python binding can be checked from M2.
+They print one output as JSON. This is how the Python binding can be checked.
 
 ## Semantics
 
@@ -330,10 +328,8 @@ everygraph-oracle ldbc --graphs DIR --expect oracle/ldbc-expected.json [--json O
 
 `DIR` holds one unpacked data set per subdirectory. `spec` must always match. The other
 outcomes, mismatches included, are pinned in `oracle/ldbc-expected.json` with their
-causes, so a change either way fails the run. Kernels of other crates and the lab
-prototypes are checked by calling `ldbc::run::row` on their result (the proof kernels:
-`crates/everygraph-kernels/tests/ldbc.rs`, run by both scripts;
-the lab: `lab/m1-20-ldbc-graphalytics`). Results checked this way are **not LDBC Benchmark
+causes, so a change either way fails the run. Kernels of other crates are checked by calling `ldbc::run::row` on their result (the proof
+kernels: `crates/everygraph-kernels/tests/ldbc.rs`, run by both scripts). Results checked this way are **not LDBC Benchmark
 Results**; the name is reserved for audited runs.
 
 ## Plugging in a kernel (issue #45 onwards)
@@ -369,9 +365,3 @@ a different rounding when the chunk size changes, and with it when the storage b
 changes. The toy's first version did this, and the harness flagged it at once. The fixed
 version reduces over blocks of a constant number of nodes. Production kernels will meet
 the same trap whenever raw and compressed storage cut lists differently.
-
-The lab prototype falls into it too. On the nightly tier its PageRank differs bit-wise
-between chunk sizes 64 and 65,536 on 56 graphs with isolated nodes: its dangling-mass
-sum follows the chunks. Threads and regimes do not change it, and every other lab kernel
-is bit-identical in every configuration. `run-nightly.sh` reports the prototype's
-findings without failing on them.

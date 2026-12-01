@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The acceptance numbers of the edge-map framework (issue #44, plan/issues/m3-01-edge-map.md),
-# on orkut, kernel time inside the process (best of 5 repetitions in one process, the way
-# the lab's `glab run` times; loading is reported apart):
+# on orkut, kernel time inside the process (best of 5 repetitions in one process; loading
+# is reported apart):
 #
-# - `lab`: the hand-written lab kernels, lab/b1-core (`glab run`), built here with the
-#   workspace's flags, i.e. without the lab's `target-cpu=native`, so that both sides
-#   are the same build (exploratory: the native build was within 4% either way); graph
-#   read into anonymous memory (`--load heap`).
-# - `edge-map`: the same algorithms written once on the framework
+# - `edge-map`: the kernels written once on the framework
 #   (crates/everygraph-kernels: `pagerank` (#47), `traversal::bfs` (#49) and the
 #   `proof` WCC), through the example `edge_map_bench`: raw CSR
 #   arrays read into the heap (`raw`), and the compressed format of #30 with its data
@@ -22,8 +18,9 @@
 # Afforest (`wcc`), direction-optimizing BFS from the highest-degree node (`bfs`).
 #
 # Acceptance (#44), computed from the medians of the rows:
-# - framework / lab ≤ 1.05 for each kernel on `raw`, at 1 and 16 threads;
 # - `pr32` at 16 threads: compressed / raw ≤ 1.0 (lab #118: 0.73).
+# The rows of the first lab's hand-written loops (framework / lab ≤ 1.05) are in
+# bench/results/edge-map/; the comparison with the best known codes is references.toml.
 #
 # Run (about 15 minutes, an estimate: the exploratory run with one repetition took
 # 6.6 minutes of command time on a loaded machine, and an official run has four processes
@@ -33,9 +30,9 @@
 
 schema = 1
 name = "edge-map"
-description = "Issue #44: the kernels on the edge-map framework against the lab's hand-written loops, raw and compressed"
+description = "Issue #44: the kernels on the edge-map framework, raw and compressed"
 reference = "plan/issues/m3-01-edge-map.md; docs/FINDINGS.md § B1, § M1-13"
-binaries = ["{bench}", "{glab}"]
+binaries = ["{bench}"]
 
 [defaults]
 memory_limit = "8G"
@@ -46,7 +43,6 @@ timeout = "15m"
 
 [vars]
 bench = "{repo}/target/release/examples/edge_map_bench"
-glab = "{work}/lab-b1/release/glab"
 # Under this spec's own directory: `{work}` is shared by every spec, and codec.toml keeps
 # a store of another layout at {work}/stores/orkut.
 store = "{work}/{spec}/store-orkut"
@@ -58,31 +54,10 @@ command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everyg
 needed_by = ["edge-map", "edge-map-sources", "planner-kernels", "planner-decode"]
 
 [[prepare]]
-name = "build-lab"
-cwd = "{repo}/lab/b1-core"
-# An empty RUSTFLAGS replaces the lab's `.cargo/config.toml` (`target-cpu=native`).
-shell = "RUSTFLAGS= CARGO_TARGET_DIR={work}/lab-b1 cargo build --release --offline --locked"
-needed_by = ["lab"]
-
-[[prepare]]
 name = "store-orkut"
 shell = "rm -rf {store}.part {store} && {bench} encode --graph {data}/csr/orkut --out {store}.part > /dev/null && mv {store}.part {store}"
 creates = "{store}/adjacency.data"
 needed_by = ["edge-map", "edge-map-sources", "planner-kernels", "planner-decode"]
-
-[[benchmark]]
-name = "lab"
-group = "kernels"
-description = "lab/b1-core hand-written kernels (glab run), graph in anonymous memory"
-dataset_path = "csr/orkut"
-matrix = { kernel = ["pr32", "pr64", "wcc", "bfs"] }
-command = ["{glab}", "run", "--graph", "{dataset}", "--algo", "{kernel}", "--threads", "{threads}", "--reps", "5", "--load", "heap"]
-conditions = { graph = "orkut", code = "lab/b1-core, hand-written", kernel = "{kernel}", storage = "raw CSR in anonymous memory", level = "in-process kernel time, best of 5", build = "release, fat LTO, no target-cpu=native" }
-metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
-  { name = "load_seconds", json = "/load_seconds", unit = "s" },
-]
-primary = "seconds"
 
 [[benchmark]]
 name = "edge-map"
