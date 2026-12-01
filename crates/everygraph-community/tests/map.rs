@@ -32,7 +32,9 @@ use std::sync::Arc;
 
 use everygraph_community::map::{self, Kind, MapOptions, MapTree, StoredMap, SuperLevel};
 use everygraph_community::{Options, leiden};
-use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemorySource, par};
+use everygraph_core::{
+    Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, Reservation, par,
+};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::container::{
     Container, Kind as Section, ResultKey, Value, ValueType, Writer,
@@ -753,9 +755,10 @@ fn stored_siblings(m: &StoredMap<'_, MemorySource<&[u8]>>) -> BTreeMap<(u32, u32
     let events = s.events().unwrap();
     let mut out = BTreeMap::new();
     let (mut buf, mut entry) = (Vec::new(), 0);
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     for a in 0..m.regions() {
         for &b in adjacency
-            .neighbors(everygraph_core::NodeId::new(a), &mut buf)
+            .neighbors(everygraph_core::NodeId::new(a), &mut buf, &mut held)
             .unwrap()
         {
             let w = events.map_or(1, |e| {

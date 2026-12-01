@@ -79,6 +79,7 @@ use cost::Supplies;
 pub use cost::advice;
 pub use document::typed;
 
+use crate::hints::Hints;
 use crate::represent;
 use crate::run;
 
@@ -152,6 +153,9 @@ pub struct Graph {
     pub opened: u64,
     /// The in-adjacency of a directed graph, when the file holds one.
     pub inn: Option<InLists>,
+    /// What the file's kept results say of the graph ([`Hints::of`]); unknown when the
+    /// caller does not read them.
+    pub hints: Hints,
 }
 
 /// What the index of a directed graph's in-adjacency says; it has the out-adjacency's
@@ -184,6 +188,7 @@ impl Graph {
             held: u64::try_from(index.heap_bytes()).unwrap_or(u64::MAX),
             opened: 0,
             inn: None,
+            hints: Hints::default(),
         }
     }
 

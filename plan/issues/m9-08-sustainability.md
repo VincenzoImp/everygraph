@@ -7,7 +7,7 @@ labels: type:decision, area:launch, P1, risk:high, size:M
 
 **Context**
 - The largest non-technical risk is a single maintainer on a multi-year project; comparable projects stalled from it, or from single-company control.
-- GOVERNANCE.md makes a second release-rights holder a condition of 0.1; the plan put it after (D-20; `GOVERNANCE.md:90-91, 113-114`). REPORT § 10 item 9 recommends amending GOVERNANCE to "after 0.1" and keeping up the search. The owner decides; {{#m8-08-release}} records the decision. If the owner keeps GOVERNANCE's condition, this issue moves before the release.
+- GOVERNANCE.md makes a second release-rights holder a condition of 0.1; the plan put it after (D-20; `GOVERNANCE.md`, "When there are more maintainers" and "Bus factor"). REPORT § 10 item 9 recommends amending GOVERNANCE to "after 0.1" and keeping up the search. The owner decides; {{#m8-08-release}} records the decision. If the owner keeps GOVERNANCE's condition, this issue moves before the release.
 - No review area covered funding and governance (audit `issues.md` § 2).
 
 **Design**

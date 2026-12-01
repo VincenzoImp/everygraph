@@ -246,7 +246,9 @@ fn build(input: &Path, budget_bytes: u64, e: BuildError) -> Fail {
             )
             .count("invalid_rows", keys.count)
             .into(),
-        BuildError::Scratch(e) => Fail::Os(e, "the scratch files".into()),
+        BuildError::Scratch(e) | BuildError::ScratchRead(e) => {
+            Fail::Os(e, "the scratch files".into())
+        }
         BuildError::ColumnClash(name) => Failure::new("InvalidInput")
             .text("file", input.display())
             .text(

@@ -36,18 +36,23 @@ run = "{py} {repo}/bench/runners/run.py"
 edges = "{work}/inputs/lj.edges"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "lj"]
+
+[[prepare]]
 name = "runners"
 command = ["uv", "sync", "--frozen", "--project", "{repo}/bench/runners"]
 
 [[prepare]]
 name = "edges"
-command = ["sh", "-c", "{run} convert edges --graph {data}/csr/lj --out {edges}"]
+command = ["sh", "-c", "{run} convert edges --graph {data}/export/lj --out {edges}"]
 creates = "{edges}"
 
 [[benchmark]]
 name = "queries"
 group = "queries"
-dataset_path = "csr/lj"
+dataset_path = "export/lj"
 matrix = { engine = ["igraph", "rustworkx", "ladybug", "gfql"] }
 runner = "f2-engines"
 env = { OMP_NUM_THREADS = "{threads}", POLARS_MAX_THREADS = "{threads}", RAYON_NUM_THREADS = "{threads}" }
@@ -67,7 +72,7 @@ primary = "hop2_ms"
 name = "igraph-pagerank"
 group = "queries"
 runner = "igraph"
-dataset_path = "csr/lj"
+dataset_path = "export/lj"
 threads = [1]
 env = { OMP_NUM_THREADS = "{threads}" }
 command = ["sh", "-c", "exec taskset -c 0 {run} igraph pagerank --graph {dataset} --edges {edges} --threads {threads}"]
@@ -78,13 +83,13 @@ metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
 [[benchmark]]
 name = "duckpgq"
 group = "queries"
-dataset_path = "csr/lj"
+dataset_path = "export/lj"
 command = ["true"]
 unavailable = "DuckPGQ parses only on DuckDB 1.3.2 (parser error on 2.0.1, FINDINGS § F2), while bench/runners pins DuckDB 2.0.1 for the ingest bar of § B1; one uv project cannot hold both. It also downloads its extension from the community repository at run time. Needs a second locked project (follow-up)."
 
 [[benchmark]]
 name = "neo4j"
 group = "queries"
-dataset_path = "csr/lj"
+dataset_path = "export/lj"
 command = ["true"]
 unavailable = "Neo4j 5.26 Community + GDS is a server, not a library: Java 21 is installed, but the runner would have to download the server tarball and the GDS plugin, run an offline import, start the server bound to 127.0.0.1, query it over Bolt and stop it by its PID, all inside one measured process. Not written in this pull request (follow-up)."

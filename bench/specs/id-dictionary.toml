@@ -39,7 +39,7 @@
 
 schema = 1
 name = "id-dictionary"
-description = "issue #34: identifier dictionary build, look-ups and mapping; split and slot-ordered layouts"
+description = "Identifier dictionary build, look-ups and mapping; split and slot-ordered layouts"
 reference = "docs/FINDINGS.md § F1; lab/f1-query/results/dict_mphf_*"
 
 binaries = ["{bin}"]

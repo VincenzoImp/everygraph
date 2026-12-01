@@ -712,15 +712,13 @@ impl Schedule {
         let n = u32::try_from(ranks.k.len()).expect("a node count");
         let mut ids = array(memory, "schedule", n as usize, |_| 0_u32)?;
         let whole = n / ORDER_BLOCK;
-        let mut blocks: Vec<(u64, u32)> = (0..whole)
-            .map(|b| {
-                (
-                    draw(ctx.options.seed, Purpose::LEIDEN_ORDER, ctx.counter(b)),
-                    b,
-                )
-            })
-            .collect();
-        blocks.sort_unstable();
+        let mut blocks = array(memory, "schedule order", whole as usize, |b| {
+            let b = u32::try_from(b).expect("below the node count");
+            let key = draw(ctx.options.seed, Purpose::LEIDEN_ORDER, ctx.counter(b));
+            (key, b)
+        })?;
+        blocks.whole_mut().sort_unstable();
+        let blocks = blocks.whole();
         par::for_each_chunk_mut(ids.whole_mut(), GRAIN, |first, chunk| {
             for (i, id) in (first..).zip(chunk) {
                 let (b, at) = (i / ORDER_BLOCK as usize, i % ORDER_BLOCK as usize);

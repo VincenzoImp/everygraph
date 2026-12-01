@@ -392,8 +392,10 @@ pub enum BuildError {
     InputChanged,
     /// The graph exceeds a limit of the format.
     TooLarge(&'static str),
-    /// The scratch storage failed.
+    /// The scratch storage could not be made or written.
     Scratch(io::Error),
+    /// The scratch storage could not be read back, or does not hold what was written.
+    ScratchRead(io::Error),
     /// The output container failed.
     Container(ContainerError),
     /// The encoder refused its input (an internal error).
@@ -431,6 +433,7 @@ impl fmt::Display for BuildError {
             Self::InputChanged => f.write_str("the input changed while it was read"),
             Self::TooLarge(what) => write!(f, "the graph is too large: {what}"),
             Self::Scratch(e) => write!(f, "temporary storage failed: {e}"),
+            Self::ScratchRead(e) => write!(f, "temporary storage could not be read: {e}"),
             Self::Container(e) => e.fmt(f),
             Self::Encode(e) => e.fmt(f),
             Self::Format(e) => e.fmt(f),
@@ -450,7 +453,7 @@ impl Error for BuildError {
             Self::Dictionary(e) => Some(e),
             Self::Budget(e) => Some(e),
             Self::Memory(e) => Some(e),
-            Self::Scratch(e) => Some(e),
+            Self::Scratch(e) | Self::ScratchRead(e) => Some(e),
             Self::Container(e) => Some(e),
             Self::Encode(e) => Some(e),
             Self::Format(e) => Some(e),
@@ -537,6 +540,26 @@ impl From<ColumnError> for BuildError {
     }
 }
 
+impl BuildError {
+    /// A read of the scratch that failed: spill files and the dictionary's sections. The
+    /// kind of a system error is kept, so that callers can tell, say, a missing file.
+    pub(crate) fn scratch_read(e: everygraph_core::ReadError) -> Self {
+        let kind = match &e {
+            everygraph_core::ReadError::Backend(cause) => cause
+                .downcast_ref::<io::Error>()
+                .map_or(io::ErrorKind::Other, io::Error::kind),
+            everygraph_core::ReadError::OutOfBounds { .. } => io::ErrorKind::UnexpectedEof,
+            _ => io::ErrorKind::Other,
+        };
+        Self::ScratchRead(io::Error::new(kind, e))
+    }
+
+    /// Scratch bytes read back that are not what was written.
+    pub(crate) fn scratch_damaged(what: &'static str) -> Self {
+        Self::ScratchRead(io::Error::new(io::ErrorKind::InvalidData, what))
+    }
+}
+
 impl From<DigestError> for BuildError {
     fn from(e: DigestError) -> Self {
         match e {
@@ -548,12 +571,6 @@ impl From<DigestError> for BuildError {
             }),
             other => Self::Digest(other),
         }
-    }
-}
-
-impl From<everygraph_core::ReadError> for BuildError {
-    fn from(e: everygraph_core::ReadError) -> Self {
-        Self::Text(TextError::Read(e))
     }
 }
 
@@ -1108,7 +1125,9 @@ fn copy_dictionary<D: ByteSource, K: ByteSink>(
         let mut at = 0;
         while at < source.len() {
             let n = usize::try_from((source.len() - at).min(widen(PIECE))).expect("below PIECE");
-            source.read_at(at, &mut buf[..n])?;
+            source
+                .read_at(at, &mut buf[..n])
+                .map_err(BuildError::scratch_read)?;
             section.write(&buf[..n])?;
             at += widen(n);
         }

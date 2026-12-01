@@ -35,13 +35,42 @@ were deleted together, the last commit that holds them is
 
 | Spec | What it measured | Where the question went |
 |---|---|---|
-| `headline` | the first lab's `glab` (`lab/b1-core`): ingest, in-RAM kernels, larger than RAM | `build`, `kernels`, `components-kcore`, `semi-external` and `references` measure the product |
+| `headline` | the first lab's `glab` (`79446ebc88b2:lab/b1-core`): ingest, in-RAM kernels, larger than RAM | `build`, `kernels`, `components-kcore`, `semi-external` and `references` measure the product |
 | `tracer` | text to a map on Friendster through `glab`, `b2` and `gmap` (#15) | the map pipeline in the product is F4 (#458) |
 | `det-leiden` | the sub-round rule of deterministic Leiden on `b2` and `m102` (#18) | the rule is in the product; `leiden` measures it |
 | `ooc-leiden` | out-of-core Leiden in `lab/m1-02-ooc-leiden` (#16) | the product version is #60 |
 | `mmap-hints` | madvise hints on `gmap`, `pq`, `b2` and `m102` (#172) | ADR 0029; the product reads with `MADV_RANDOM` |
 | `hierarchy-order` | node orders against `b2` and the lab codec (#23) | BP ordering is #179 |
 | `hierarchy-shaping` | the map hierarchy in `m102` and `gmap` (#19) | the product's map hierarchy (#62); its Friendster run is #280 |
+
+## Inputs
+
+A spec reads a graph file (`<data>/<dataset>/<dataset>.eg`, which `everygraph ingest`
+makes with the options of `matrix.toml`), or the raw CSR that `everygraph-bench export`
+writes from one with the product's reader. Reference tools and lab harnesses that need
+another format convert the export (`runners/run.py convert`), as LDBC Graphalytics and GAP
+prepare every tool's input from one store.
+
+```sh
+everygraph-bench export lj orkut     # <data>/export/lj, <data>/export/orkut
+```
+
+An export is a directory: `offsets.u64` (n + 1 little-endian u64), `targets.u32` (the
+lists, each strictly increasing, without self-loops) and `meta.json`, written last
+(`format = "everygraph-bench-csr"`, `n`, `entries`, `directed`, `symmetric`, the lists it
+holds, the self-loops and isolated nodes it dropped, and `adjacency_sha256`, a digest of
+the graph file's adjacency sections). Node ids are the graph file's. An export made from
+the same adjacency is kept; another one replaces it. Each name maps to one graph file
+and one choice of lists (`crates/everygraph-bench/src/export.rs`, `NAMED`):
+
+| Lists | Exports |
+|---|---|
+| out-lists (symmetric for an undirected graph) | `lj`, `orkut`, `friendster`, `roadnet-ca`, `forest-20`, `rmat-20-a570`, `europe-osm`; `twitter-dir` (twitter-2010) |
+| in-lists | `twitter-dir-in` (twitter-2010) |
+| union of out- and in-lists | `twitter-sym` (twitter-2010), `web-google`; `uk-2005`, without the nodes left without an entry (the others keep their order) |
+
+Each spec that reads an export makes it in its first preparation step:
+`{everygraph_bench} --data {data} export NAME…`.
 
 ## Running
 
@@ -62,7 +91,7 @@ its dataset unless it is cold (`cache = "cold"`): warm, the page cache may hold 
 and nothing is read from storage, so the case is not out of core (#265). A benchmark
 that is right warm says why in `warm_ok` (it reads with `O_DIRECT`, or reads other files
 than its dataset). A dataset absent from the machine is checked with the size the
-registry implies (its files, or for `csr/<graph>` the arrays its counts imply), so the lint
+registry implies (its files, or for `export/<name>` the arrays its counts imply), so the lint
 also runs in CI. A dataset in the work directory (`{work}/…`) is checked to exist after the
 preparation steps, which make it.
 
@@ -285,7 +314,7 @@ needed_by = ["k"]          # skipped unless a selected case belongs to these ben
 [[benchmark]]
 name = "k"
 group = "kernels"          # one report table per group
-dataset_path = "csr/orkut" # under the data root, or absolute, or "{work}/…"; or dataset = "<registry name>"
+dataset_path = "export/orkut" # under the data root, or absolute, or "{work}/…"; or dataset = "<registry name>"
 matrix = { algo = ["pr32", "wcc"] }          # cartesian product, with threads
 exclude = [{ algo = "wcc", threads = 1 }]
 memory_limit = "{algo}"    # limits and dataset names may use matrix values
@@ -314,7 +343,8 @@ unavailable = "why it cannot run here"   # recorded as a skipped row, never drop
 warm_ok = "why warm is right"            # silences the out-of-core lint (above)
 ```
 
-Placeholders: `{repo}`, `{data}`, `{work}`, `{spec}` everywhere; in benchmarks also
+Placeholders: `{repo}`, `{data}`, `{work}`, `{spec}` and `{everygraph_bench}` (the
+harness's own executable) everywhere; in benchmarks also
 `{case_work}` (emptied before each repetition), `{dataset}` (the resolved path, the
 private copy for cold cache), `{threads}`, `{rep}`, `{benchmark}` and the matrix
 keys; `{{` and `}}` are literal braces. Metric patterns are not templates.

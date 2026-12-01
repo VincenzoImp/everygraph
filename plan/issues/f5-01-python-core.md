@@ -10,7 +10,7 @@ labels: type:feature, area:python, P0, risk:medium, size:M
 - The `Graph` methods, their stubs and the generic binding come from the registry ({{#f1-14-python-from-registry}}). This issue adds what the registry does not derive.
 - Gaps the review found (the defect D-25, `to_arrow()` without `pyarrow`, is fixed in {{#f1-10-defects}}):
   - No cancellation from another thread: Python can stop a call only through a progress function that raises (r12 T10). DuckDB has `con.interrupt()`.
-  - `eg.Graph("x.eg")` fails with a `TypeError` about internal keyword arguments (`crates/everygraph-py/python/everygraph/_graph.py:287-294`). Users try a constructor first (r12 § 2.1, `ellis-2007-factory`).
+  - `eg.Graph("x.eg")` fails with a `TypeError` about internal keyword arguments (`Graph.__init__` in `crates/everygraph-py/python/everygraph/_graph.py`). Users try a constructor first (r12 § 2.1, `ellis-2007-factory`).
   - Agents and people guess names from other libraries and give up early (r12 T14, `orlanski-2026-librarydesign`): an unknown name needs a "did you mean".
 - The budget: planner v2 ({{#f1-07-planner-v2}}, ADR 0031) sets the default as the smaller of a share of the memory the process may use and the memory available at run start, minus a reserve (on Windows, at most the commit charge available). One ledger serves the whole process ({{#m2-19-allocator-policy}}): every graph object and every concurrent call reserve from it. Promise 2 bounds the engine's memory, not the Python session's own objects. No probe, no seconds.
 

@@ -6,7 +6,7 @@ labels: type:feature, area:format, P1, risk:medium, size:M
 **Goal.** The build writes the index and the `.events` section of an adjacency, and checks them, without one heap allocation of the whole section. Graphs at Graphalytics scale (graph500-30, about 2^30 nodes) build and verify under a budget.
 
 **Context**
-- Three things are one contiguous heap allocation each (review of PR #215): the index (`IndexBuilder::finish` builds both Elias–Fano sequences and `AdjacencyIndex::write()` returns one `Vec<u8>`, `crates/everygraph-format/src/adjacency/index.rs` l. 91); the `.events` section (`encode_events` returns one vector); and `build::check`, which reads the whole index and `.events` into memory.
+- Three things are one contiguous heap allocation each (review of PR #215): the index (`IndexBuilder::finish` builds both Elias–Fano sequences and `AdjacencyIndex::write()` returns one `Vec<u8>`, `crates/everygraph-format/src/adjacency/index.rs`); the `.events` section (`encode_events` returns one vector); and `build::check`, which reads the whole index and `.events` into memory.
 - The index passes 1 GiB at about 0.57 B nodes (D-22, arithmetic: about 15 bits per node over both sequences). The old text of this issue used 2 GiB; the limit that applied was D2's 1 GiB.
 - With the segment rule of ADR 0002 as amended with the review (one segment as large as needed on 64-bit native targets, 1 GiB segments on wasm32; {{#f0-02-one-node-array}}, {{#f1-03-node-array}}), a large array is allowed on 64-bit native targets, but it must come from the page backend and be reserved in the ledger, not from a `Vec` on the heap.
 - Graphalytics needs graph500-30 (REPORT § 9.2).
