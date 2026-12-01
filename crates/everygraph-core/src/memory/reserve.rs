@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The reserve: the memory a process holds that no ledger counts (`docs/ux-contract.md`,
+//! P-21). A budget is the process's; its ledger gets the budget less the reserve. The
+//! measurements are in PR #546 and its result files.
+
+/// The process before any work: the runtime's data, the main thread's stack, the
+/// allocator's first arena, and what the kernel holds for the process. A process holds
+/// it once, whatever number of calls it makes at a time.
+pub const PROCESS_RESERVE: u64 = 16 << 20;
+
+/// Each thread of a call: the touched pages of its stack, its kernel stack (16 KiB on
+/// Linux) and the blocks below the page backend's size that the allocator keeps for it.
+/// The validation matrix checks it, with no kill and no anonymous peak above the budget,
+/// at 1 to 16 threads on one host and 1 to 4 threads on the GitHub runners, every graph
+/// read through the page cache (PR #546): above 4 threads it rests on one host.
+const PER_THREAD: u64 = 2 << 20;
+
+/// Bytes of memory per byte of page table: an 8-byte entry for each 4 KiB page, of a
+/// mapped file or of anonymous memory. Larger pages need fewer.
+const PAGE_TABLE_SHARE: u64 = 512;
+
+/// The reserve of a call on `threads` threads that maps `mapped` bytes of files and
+/// holds `ledger` bytes in its ledger: the process, the threads, and the page tables of
+/// both.
+///
+/// ```
+/// use everygraph_core::{PROCESS_RESERVE, reserve};
+///
+/// assert!(reserve(1, 0, 0) < reserve(16, 0, 0));
+/// assert_eq!(reserve(1, 1 << 30, 1 << 30) - reserve(1, 0, 0), 4 << 20);
+/// assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
+/// ```
+#[must_use]
+pub fn reserve(threads: usize, mapped: u64, ledger: u64) -> u64 {
+    PROCESS_RESERVE
+        .saturating_add(crate::widen(threads).saturating_mul(PER_THREAD))
+        .saturating_add(mapped.saturating_add(ledger).div_ceil(PAGE_TABLE_SHARE))
+}
+
+/// The most a ledger can hold within `budget`, beside the reserve of a call on `threads`
+/// threads that maps `mapped` bytes: the largest `ledger` with
+/// `ledger + reserve(threads, mapped, ledger) <= budget`, or 0.
+///
+/// ```
+/// use everygraph_core::{ledger_within, reserve};
+///
+/// let budget = 1 << 30;
+/// let ledger = ledger_within(budget, 4, 1 << 28);
+/// assert!(ledger + reserve(4, 1 << 28, ledger) <= budget);
+/// assert!(ledger + 1 + reserve(4, 1 << 28, ledger + 1) > budget);
+/// assert_eq!(ledger_within(1 << 20, 4, 0), 0);
+/// ```
+#[must_use]
+pub fn ledger_within(budget: u64, threads: usize, mapped: u64) -> u64 {
+    let fits = |ledger: u64| ledger.saturating_add(reserve(threads, mapped, ledger)) <= budget;
+    if !fits(0) {
+        return 0;
+    }
+    // `ledger × 513 / 512` is about what the ledger and its page tables take: start just
+    // above the answer and step down; the rounding of `div_ceil` moves it by a few bytes.
+    let room = budget - reserve(threads, mapped, 0);
+    let mut ledger = u64::try_from(u128::from(room) * 512 / 513).unwrap_or(u64::MAX) + 2;
+    while ledger > 0 && !fits(ledger) {
+        ledger -= 1;
+    }
+    ledger
+}

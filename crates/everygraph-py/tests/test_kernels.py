@@ -575,3 +575,116 @@ def test_calls_from_two_threads_share_the_session_in_turn(small):
     for w in workers:
         w.join(timeout=60)
     assert not failed and len(got) == 40 and all(t.equals(want) for t in got)
+
+
+_ONE_LEDGER = """
+import sys
+import threading
+
+import everygraph as eg
+
+g1, g2 = eg.open(sys.argv[1]), eg.open(sys.argv[2])
+case = sys.argv[3]
+seen = []
+
+
+def refused(call):
+    try:
+        call()
+    except eg.InsufficientBudget as e:
+        return e
+    return None
+
+
+if case == "planned":
+    # The second call is made while the first runs, its plan claimed: refused when it
+    # plans.
+    def progress(event):
+        if event["event"] == "phase" and event["state"] == "running" and not seen:
+            seen.append(refused(lambda: g2.pagerank(threads=1, progress=False)))
+
+    first = g1.pagerank(threads=1, progress=progress)
+else:
+    # The second call's plan fits; before it claims, the first call claims the same
+    # memory on another thread: the second is refused when it claims, before any work.
+    claimed, done = threading.Event(), threading.Event()
+
+    def hold(event):
+        if event["event"] == "phase" and event["state"] == "running":
+            claimed.set()
+            done.wait(60)
+
+    def other():
+        seen.append(g1.pagerank(threads=1, progress=hold))
+
+    def progress(event):
+        if event["event"] == "plan":
+            threading.Thread(target=other).start()
+            claimed.wait(60)
+
+    seen.append(refused(lambda: g2.pagerank(threads=1, progress=progress)))
+    done.set()
+assert isinstance(seen[0], eg.InsufficientBudget), seen
+print(seen[0])
+# What the first call claimed beyond its result is given back when it ends.
+for g in (g1, g2):
+    g.pagerank(threads=1, progress=False)
+"""
+
+
+@pytest.mark.parametrize("case", ["planned", "claimed"])
+def test_graphs_and_calls_of_a_process_share_one_ledger(tmp_path, case):
+    """Two graphs and two calls at once in one process reserve from the one ledger of the
+    process (ADR 0031, "Promise 2"). With a process budget that holds one call's plan and
+    not two, the second call is refused before any work, whether the first holds the
+    memory when the second plans (`planned`) or takes it between the second's plan and
+    its claim (`claimed`), and the refusal says what the others hold."""
+    import os
+    import subprocess
+
+    n = 200_000
+    edges = [(i, (i * 7919 + 1) % n) for i in range(n)] + [(i, i + 1) for i in range(n - 1)]
+    paths = []
+    for name in ("one", "two"):
+        g = eg.read(write_edges(tmp_path / f"{name}.csv", edges), out=tmp_path / f"{name}.eg", progress=False)
+        paths.append(str(g.file))
+    plan = eg.open(paths[0]).pagerank(threads=1, dry_run=True, progress=False)
+    peak = plan.estimate["peak_memory_bytes"]["value"]
+    # The process holds its own part of the reserve once; each call needs the rest.
+    process = 16 << 20
+    call = peak - process
+    assert call > 4 << 20, "the graph's state, not the reserve, must make the plan"
+    env = {**os.environ, "EVERYGRAPH_MEMORY": str(process + call * 3 // 2)}
+    done = subprocess.run(
+        [sys.executable, "-c", _ONE_LEDGER, *paths, case], env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    words = r"Other\s+graphs\s+and\s+calls\s+of\s+this\s+process\s+hold\s+(\S+)\s+(\S+)\s+of\s+its\s+budget"
+    held = re.search(words, done.stdout)
+    assert held, done.stdout
+    # What the first call holds: its graph and its claim, shown rounded.
+    from everygraph import _text
+
+    assert _text.parse_size(held[1] + held[2]) >= call * 0.9, (held[0], call)
+
+
+def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
+    """The process holds 16 MiB of its own beside every call (P-21): a smaller process
+    budget is refused before any work, with the smallest that works."""
+    import os
+    import subprocess
+
+    script = (
+        "import sys, everygraph as eg\n"
+        "try:\n"
+        "    eg.read(sys.argv[1], progress=False)\n"
+        "except eg.InsufficientBudget as e:\n"
+        "    print(e.smallest_budget_bytes); print(e)\n"
+    )
+    path = write_edges(tmp_path / "e.csv", [(0, 1), (1, 2)])
+    env = {**os.environ, "EVERYGRAPH_MEMORY": "8MB"}
+    done = subprocess.run([sys.executable, "-c", script, str(path)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    smallest, text = done.stdout.split("\n", 1)
+    assert int(smallest) == 16 << 20, done.stdout
+    assert "EVERYGRAPH_MEMORY=" in text, text

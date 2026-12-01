@@ -38,10 +38,7 @@ mod bench {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Instant;
 
-    use everygraph_core::{
-        ByteSource, InsufficientBudget, MemoryAccountant, MemoryKind, MemorySource, NodeId, Pages,
-        ReadError, par,
-    };
+    use everygraph_core::{Budget, ByteSource, MemorySource, NodeId, Pages, ReadError, par};
     use everygraph_ingest::ids::{
         BuildOptions, Collector, ColumnType, Dictionary, DictionaryError, IdOrder, Key, KeyKind,
         Layout, MemoryScratch, SAMPLE_SIZE, Scratch,
@@ -237,59 +234,6 @@ mod bench {
         Ok(keys)
     }
 
-    /// The test accountant of the benchmark: a fixed budget with its peak.
-    struct Budget {
-        total: u64,
-        used: AtomicU64,
-        peak: AtomicU64,
-        pages: Pages,
-    }
-
-    impl MemoryAccountant for Budget {
-        fn try_reserve(
-            &self,
-            purpose: &'static str,
-            kind: MemoryKind,
-            bytes: u64,
-        ) -> Result<(), InsufficientBudget> {
-            if kind != MemoryKind::Anonymous {
-                return Ok(());
-            }
-            let mut used = self.used.load(Ordering::Relaxed);
-            loop {
-                let Some(after) = used.checked_add(bytes).filter(|a| *a <= self.total) else {
-                    return Err(InsufficientBudget::new(purpose, bytes, self.total - used));
-                };
-                match self.used.compare_exchange_weak(
-                    used,
-                    after,
-                    Ordering::Relaxed,
-                    Ordering::Relaxed,
-                ) {
-                    Ok(_) => {
-                        self.peak.fetch_max(after, Ordering::Relaxed);
-                        return Ok(());
-                    }
-                    Err(now) => used = now,
-                }
-            }
-        }
-
-        fn release(&self, _: &'static str, kind: MemoryKind, bytes: u64) {
-            if kind == MemoryKind::Anonymous {
-                self.used.fetch_sub(bytes, Ordering::Relaxed);
-            }
-        }
-
-        fn available(&self) -> u64 {
-            self.total - self.used.load(Ordering::Relaxed)
-        }
-
-        fn pages(&self) -> Pages {
-            self.pages
-        }
-    }
-
     /// Scratch files in a directory, deleted when their source is dropped. Writers have
     /// no buffer of their own (see [`Scratch`]).
     struct DirScratch {
@@ -471,12 +415,9 @@ mod bench {
             args.stream = args.n;
         }
         let column = keys.column();
-        let budget = Budget {
-            total: args.budget,
-            used: AtomicU64::new(0),
-            peak: AtomicU64::new(0),
-            pages: args.pages,
-        };
+        // A root ledger, as the command line makes: it counts the blocks the page
+        // backend keeps for reuse.
+        let budget = Budget::new(args.budget).with_pages(args.pages);
         let dir_scratch;
         let result = if let Some(dir) = args.scratch.strip_prefix("dir:") {
             std::fs::create_dir_all(dir)?;
@@ -556,7 +497,7 @@ mod bench {
         let dict = distinct.build()?;
         let phases_s = t1.elapsed().as_secs_f64();
         let build_s = t0.elapsed().as_secs_f64();
-        let peak_reserved = budget.peak.load(Ordering::Relaxed);
+        let peak_reserved = budget.peak();
         let n = u64::from(dict.len());
         let section_bytes: Vec<(String, u64)> = dict
             .sections()
