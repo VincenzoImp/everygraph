@@ -94,7 +94,7 @@ a kernel input, graph without a giant component, slow drive, NUMA machine or gra
 
 ## Consequences
 
-- The matrix harness is `f1-09-validation-matrix`: datasets (#24), generators, budget
+- The matrix harness is `f1-09-validation-matrix`: datasets (`datasets/datasets.toml`), generators, budget
   sweeps, regret and step metrics, scheduled workflows on free GitHub runners within the
   free quota (no self-hosted runner: the repository is public).
 - Issue acceptance criteria are guarantees and recorded comparisons, each checkable by a
@@ -116,5 +116,5 @@ a kernel input, graph without a giant component, slow drive, NUMA machine or gra
 
 ## Closed by
 
-#24 (the datasets of the matrix); `f1-09-validation-matrix` (the harness and the
+`f1-09-validation-matrix` (the harness and the
 scheduled workflows); #55 (the paired-round gate).
