@@ -100,25 +100,18 @@ impl Sampler {
     }
 }
 
-/// What a peel computed.
-#[derive(Debug)]
-pub struct Peeled {
-    /// The core numbers, as the atomics they were computed in.
-    pub core: NodeArray<AtomicU32>,
-    /// The subrounds of the peel that finished: each read the lists of the nodes it
-    /// peeled. Their number depends on the schedule, through the local queues.
-    pub subrounds: u64,
-}
-
 /// Core numbers of the undirected graph whose lists `plan` reads: `core[v]` is the
 /// largest `k` such that `v` is in the largest induced subgraph whose nodes all have at
-/// least `k` neighbours in it.
+/// least `k` neighbours in it. Returned as the atomics they were computed in.
 ///
 /// # Errors
 ///
 /// From the plan's source, or the state does not fit in the budget (about 16 bytes per
 /// node, 8 without hubs, plus the buckets).
-pub fn kcore<S: Source>(plan: &Plan<'_, '_, S>, memory: &Memory) -> Result<Peeled, Error> {
+pub fn kcore<S: Source>(
+    plan: &Plan<'_, '_, S>,
+    memory: &Memory,
+) -> Result<NodeArray<AtomicU32>, Error> {
     decompose(plan, memory, Some(Sampler::for_nodes(plan.nodes())))
 }
 
@@ -127,9 +120,9 @@ fn decompose<S: Source>(
     plan: &Plan<'_, '_, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
-) -> Result<Peeled, Error> {
+) -> Result<NodeArray<AtomicU32>, Error> {
     match peel(plan, memory, sampler)? {
-        Some(peeled) => Ok(peeled),
+        Some(core) => Ok(core),
         None => {
             #[cfg(feature = "frontier-counters")]
             crate::edge_map::counters::restart();
@@ -320,7 +313,7 @@ fn peel<'g, S: Source>(
     plan: &Plan<'_, 'g, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
-) -> Result<Option<Peeled>, Error> {
+) -> Result<Option<NodeArray<AtomicU32>>, Error> {
     let n = ix(plan.nodes().into());
     let atomics = |purpose, value: u32| -> Result<NodeArray<AtomicU32>, Error> {
         Ok(NodeArray::try_from_fn(memory, purpose, n, |_| {
@@ -391,7 +384,6 @@ fn peel<'g, S: Source>(
     // The smallest round not finished: every node not peeled has at least `floor`
     // neighbours not peeled before round `floor`.
     let mut floor = 0_u32;
-    let mut subrounds = 0_u64;
     loop {
         // The round: the smallest key, once no node in sample mode may be below it.
         let k = loop {
@@ -414,7 +406,6 @@ fn peel<'g, S: Source>(
         buckets.pop(|v| p.key(v), &mut frontier)?;
         loop {
             frontier.rounds(|nodes, next| {
-                subrounds += 1;
                 p.subround(&buckets, nodes, next, k)?;
                 p.recount.drain_into(&mut counted)?;
                 p.exact(&buckets, counted.as_slice()?, next, k, k, true)?;
@@ -443,7 +434,7 @@ fn peel<'g, S: Source>(
         }
         floor = k + 1;
     }
-    Ok(Some(Peeled { core, subrounds }))
+    Ok(Some(core))
 }
 
 #[cfg(test)]

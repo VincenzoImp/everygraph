@@ -23,17 +23,13 @@ pub(crate) static ENTRY: Entry = Entry::new(
             ColumnType::U32,
             "the core number of the node",
         )])
-        .facts(&[
-            FactSpec::new("largest_core", FactType::Count, "the largest core number")
-                .phrase("largest core number {}", "largest core number {}")
-                .summary(),
-            FactSpec::new(
-                "subrounds",
-                FactType::Count,
-                "the subrounds of the peel, each a read of the lists of the nodes it peeled",
-            )
-            .phrase("{} subround", "{} subrounds"),
-        ]),
+        .facts(&[FactSpec::new(
+            "largest_core",
+            FactType::Count,
+            "the largest core number",
+        )
+        .phrase("largest core number {}", "largest core number {}")
+        .summary()]),
     ),
     work,
     &Cores,
@@ -78,12 +74,9 @@ impl Kernel for Cores {
         lanes: &Lanes<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
-        let peeled = kcore(lanes.out, memory)?;
-        let core = settled(&peeled.core, memory)?;
+        let core = settled(&kcore(lanes.out, memory)?, memory)?;
         let largest = core.segments().flatten().copied().max().unwrap_or(0);
-        Ok(Output::column("core", Column::U32(core)).with_facts(vec![
-            ("largest_core", Fact::Count(u64::from(largest))),
-            ("subrounds", Fact::Count(peeled.subrounds)),
-        ]))
+        Ok(Output::column("core", Column::U32(core))
+            .with_facts(vec![("largest_core", Fact::Count(u64::from(largest)))]))
     }
 }
