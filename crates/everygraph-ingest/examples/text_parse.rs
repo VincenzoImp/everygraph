@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Parses a text edge list with the text reader and prints one JSON line: what was
-//! read, the best and median wall time of `--repeat` passes, and the parse rate.
+//! read, and the wall time and parse rate of each of `--repeat` passes.
 //! Run by `bench/specs/text-reader.toml`; threads come from `RAYON_NUM_THREADS`.
 //!
 //! ```sh
@@ -103,21 +103,23 @@ fn main() {
         summary = Some(out.summary);
     }
     let summary = summary.expect("at least one pass");
-    seconds.sort_by(f64::total_cmp);
-    let best = seconds[0];
-    let median = seconds[seconds.len() / 2];
     let layout = reader.layout();
     // The plain-text size is the parsed bytes; for a compressed input it is the file.
     #[allow(clippy::cast_precision_loss)]
-    let gb_per_s = len as f64 / best / 1e9;
+    let rates: Vec<String> = seconds
+        .iter()
+        .map(|s| format!("{:.4}", len as f64 / s / 1e9))
+        .collect();
+    let seconds: Vec<String> = seconds.iter().map(|s| format!("{s:.6}")).collect();
     println!(
-        "{{\"input_bytes\":{len},\"compression\":\"{}\",\"ids\":\"{:?}\",\"lines\":{},\"rows\":{},\"invalid_rows\":{},\"repeat\":{},\"seconds_best\":{best:.6},\"seconds_median\":{median:.6},\"input_gb_per_s\":{gb_per_s:.4},\"digest\":{}}}",
+        "{{\"input_bytes\":{len},\"compression\":\"{}\",\"ids\":\"{:?}\",\"lines\":{},\"rows\":{},\"invalid_rows\":{},\"seconds_all\":[{}],\"input_gb_per_s_all\":[{}],\"digest\":{}}}",
         layout.compression,
         layout.ids,
         summary.lines,
         summary.rows,
         summary.invalid_rows,
-        seconds.len(),
+        seconds.join(","),
+        rates.join(","),
         if with_digest {
             combined.to_string()
         } else {

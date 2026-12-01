@@ -2,8 +2,8 @@
 #
 # Strong components (#223, plan/issues/m3-20-scc.md): BGSS on the edge-map framework
 # against a sequential Tarjan, kernel time inside the process (`scc` on twitter-2010 one
-# run per process; the other rows, `tarjan` on twitter-2010 too, the best of 3 in one
-# process; loading is reported apart), both through the example `edge_map_bench` on raw
+# run per process; the other rows, `tarjan` on twitter-2010 too, 3 iterations in one
+# process, their median and minimum; loading is reported apart), both through the example `edge_map_bench` on raw
 # CSR in the heap:
 #
 # - `engine-scc`: `scc`, on the out-lists and the in-lists (`csr/twitter-dir-in`; the
@@ -49,7 +49,7 @@ command = ["{bench}", "run", "--graph", "{dataset}", "--in", "{data}/csr/twitter
 conditions = { graph = "twitter-2010", code = "everygraph-kernels", kernel = "scc (BGSS)", storage = "raw CSR in the heap, out and in", level = "in-process kernel time, one per process" }
 record_json = { hash = "/hash", components = "/result/components" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 primary = "seconds"
@@ -60,10 +60,11 @@ group = "scc"
 description = "scc on roadNet-CA, its symmetric lists as out- and in-lists"
 dataset_path = "csr/roadnet-ca"
 command = ["{bench}", "run", "--graph", "{dataset}", "--in", "same", "--source", "raw", "--kernel", "scc", "--threads", "{threads}", "--reps", "3"]
-conditions = { graph = "roadnet-ca", code = "everygraph-kernels", kernel = "scc (BGSS)", storage = "raw CSR in the heap", level = "in-process kernel time, best of 3" }
+conditions = { graph = "roadnet-ca", code = "everygraph-kernels", kernel = "scc (BGSS)", storage = "raw CSR in the heap", level = "in-process kernel time, 3 iterations" }
 record_json = { hash = "/hash", components = "/result/components" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 primary = "seconds"
@@ -76,10 +77,11 @@ dataset_path = "csr/{graph}"
 matrix = { graph = ["twitter-dir", "roadnet-ca"] }
 threads = [1]
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "tarjan", "--threads", "1", "--reps", "3"]
-conditions = { graph = "{graph}", code = "edge_map_bench, hand-written", kernel = "scc (Tarjan, iterative)", storage = "raw CSR in the heap, out only", level = "in-process kernel time, best of 3" }
+conditions = { graph = "{graph}", code = "edge_map_bench, hand-written", kernel = "scc (Tarjan, iterative)", storage = "raw CSR in the heap, out only", level = "in-process kernel time, 3 iterations" }
 record_json = { hash = "/hash", components = "/result/components" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 primary = "seconds"

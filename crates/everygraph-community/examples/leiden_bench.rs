@@ -361,12 +361,10 @@ fn time_in<S: Source>(source: &S, a: &Args, settings: Settings, budget: &Arc<Bud
         )
     });
     let all: Vec<String> = secs.iter().map(f64::to_string).collect();
-    let best = secs.iter().copied().fold(f64::INFINITY, f64::min);
     format!(
         "\"mode\": \"{:?}\", \"iterations\": \"{:?}\", \"iterations_run\": {}, \"seed\": {}, \
          \"refinement\": \"{:?}\", \"prolong\": {}, \"split\": \"{:?}\", \
-         \"seconds_all\": [{}], \
-         \"seconds_best\": {best}, \"modularity\": {}, \"quality\": {}, \"weight_scale\": {}, \
+         \"seconds_all\": [{}], \"modularity\": {}, \"quality\": {}, \"weight_scale\": {}, \
          \"communities\": {}, \"level_sizes\": [{}], \
          \"hash_levels\": \"{levels:016x}\", \"hash_levels_low53\": {}, \"hash_membership\": \
          \"{flat:016x}\", \"read_bytes\": {read}, \"peak_reserved\": {}, \"rss_peak\": {}, \

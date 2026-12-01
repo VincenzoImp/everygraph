@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # Components (#48, plan/issues/m3-05-components.md) and core numbers (#50,
-# plan/issues/m3-07-kcore-degrees.md), kernel time inside the process (best of 5
-# repetitions in one process; loading is reported apart). The comparison with the best
+# plan/issues/m3-07-kcore-degrees.md), kernel time inside the process (5
+# iterations in one process, their median and minimum; loading is reported apart). The comparison with the best
 # known codes (ConnectIt, Parallel-KCore) is in references.toml.
 #
 # - `engine-*`: crates/everygraph-kernels through the example `edge_map_bench`, raw
@@ -66,10 +66,11 @@ description = "components on the edge-map framework: hybrid sampling, one pass, 
 dataset_path = "csr/{graph}"
 matrix = { graph = ["lj", "orkut"], kernel = ["cc", "cc-one-pass", "wcc"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, best of 5" }
+conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 primary = "seconds"
@@ -82,10 +83,11 @@ dataset_path = "csr/{graph}"
 matrix = { graph = ["twitter-sym", "friendster"], kernel = ["cc", "cc-one-pass", "wcc"] }
 memory_limit = "40G"
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, best of 5" }
+conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "{kernel}", storage = "raw CSR in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 primary = "seconds"
@@ -97,10 +99,11 @@ description = "cc on the compressed format in the heap (raw is engine-wcc)"
 dataset_path = "csr/{graph}"
 matrix = { graph = ["lj", "orkut"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/{graph}", "--source", "compressed", "--kernel", "cc", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "cc", storage = "compressed, data part in the heap", level = "in-process kernel time, best of 5" }
+conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "cc", storage = "compressed, data part in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 primary = "seconds"
 
@@ -112,10 +115,11 @@ dataset_path = "csr/{graph}"
 matrix = { graph = ["twitter-sym", "friendster"] }
 memory_limit = "40G"
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/{graph}", "--source", "compressed", "--kernel", "cc", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "cc", storage = "compressed, data part in the heap", level = "in-process kernel time, best of 5" }
+conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "cc", storage = "compressed, data part in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 primary = "seconds"
 
@@ -127,10 +131,11 @@ dataset_path = "csr/{graph}"
 matrix = { graph = ["lj", "orkut"] }
 threads = [1, 8, 16, 32]
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "kcore", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "kcore", storage = "raw CSR in the heap", level = "in-process kernel time, best of 5" }
+conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "kcore", storage = "raw CSR in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash", max_core = "/result/max_core" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 primary = "seconds"
 
@@ -143,9 +148,10 @@ matrix = { graph = ["twitter-sym", "friendster"] }
 threads = [8, 16, 32]
 memory_limit = "40G"
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "kcore", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "kcore", storage = "raw CSR in the heap", level = "in-process kernel time, best of 5" }
+conditions = { graph = "{graph}", code = "everygraph-kernels", kernel = "kcore", storage = "raw CSR in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash", max_core = "/result/max_core" }
 metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
+  { name = "seconds_min", json = "/seconds_all", reduce = "min", unit = "s" },
 ]
 primary = "seconds"

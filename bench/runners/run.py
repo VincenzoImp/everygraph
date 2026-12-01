@@ -572,8 +572,9 @@ def convert(csr, kind, out):
 
 
 # GAP tasks: (binary, graph kind, arguments, how the trial times reduce, algorithm).
-# `bfs` and `sssp` start from the hub, best of 5 (bench/specs/kernels.toml). The others
-# are those of bench/specs/references.toml: whole-graph kernels 5 trials, their median;
+# `bfs` and `sssp` start from the hub, 5 trials, their median (bench/specs/kernels.toml).
+# The others are those of bench/specs/references.toml: whole-graph kernels 5 trials, their
+# median;
 # `bfs64` and `sssp64` from GAP's own 64 seeded non-zero-degree sources (no -r:
 # SourcePicker, the list that bench/references/gap_sources.cc prints), one trial each,
 # their mean, on the pair costs (`<g>-sym.wsg`). `pr` is pr_spmv.cc (Jacobi) with ScoreT
@@ -581,8 +582,9 @@ def convert(csr, kind, out):
 # float; `sssp64-f64` is sssp.cc with WeightT changed from int32 to double, on the same
 # costs (the references spec builds both).
 GAP_TASKS = {
-    "bfs": ("bfs", "sg", lambda c: ["-r", str(c.hub()), "-n", "5"], min, "bfs.cc direction-optimizing, from the hub"),
-    "sssp": ("sssp", "wsg", lambda c: ["-r", str(c.hub()), "-n", "5", "-d", "2"], min,
+    "bfs": ("bfs", "sg", lambda c: ["-r", str(c.hub()), "-n", "5"], statistics.median,
+            "bfs.cc direction-optimizing, from the hub"),
+    "sssp": ("sssp", "wsg", lambda c: ["-r", str(c.hub()), "-n", "5", "-d", "2"], statistics.median,
              "sssp.cc delta-stepping, -d 2, from the hub"),
     "bfs64": ("bfs", "sg", lambda c: ["-n", "64"], statistics.mean,
               "bfs.cc direction-optimizing, parents, 64 sources of SourcePicker, mean per source"),

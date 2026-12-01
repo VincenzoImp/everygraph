@@ -382,6 +382,18 @@ impl Cgroup {
         parse_limit(&self.read("memory.peak")?)?.ok_or_else(|| "memory.peak says max".into())
     }
 
+    /// `memory.current`: anonymous, file-backed and kernel memory charged now.
+    ///
+    /// # Errors
+    ///
+    /// Unreadable or malformed.
+    pub fn memory_current(&self) -> Result<u64, String> {
+        let text = self.read("memory.current")?;
+        text.trim()
+            .parse()
+            .map_err(|_| format!("memory.current: {text:?} is not a number"))
+    }
+
     /// `memory.events`: `low`, `high`, `max`, `oom`, `oom_kill`, `oom_group_kill`.
     ///
     /// # Errors
