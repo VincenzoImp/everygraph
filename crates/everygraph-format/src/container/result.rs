@@ -8,11 +8,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use everygraph_core::{ByteSink, ByteSource};
+use everygraph_core::{ByteSink, ByteSource, ReadError};
 
 use super::read::{Container, Section, read_record};
+use super::stored::{DOMAIN, Descriptor, Domain, FACTS, Role, SCHEMA};
 use super::write::Writer;
-use super::{ContainerError, Entry, GRAPH_ADJACENCY, Input, Kind, Provenance};
+use super::{ContainerError, Entry, GRAPH_ADJACENCY, Input, Kind, Provenance, RESULTS};
 use crate::identity::sections_hash;
 
 const MAGIC: [u8; 8] = *b"EGRES\0\0\0";
@@ -206,14 +207,20 @@ fn parse_hex(text: &str) -> Option<[u8; 32]> {
 }
 
 /// The inputs of `record`, and of every result it read, recursively, that the file no
-/// longer holds as they were (spec § 6, "Lineage"): a column whose digest changed or
-/// that is gone, a section of the file whose bytes changed or that is gone. An input
-/// that names a file outside (`blake3`) is not checked. Each record is read once.
+/// longer holds as they were (spec § 6, "Lineage"): a column whose digest changed, that
+/// is gone, or whose record cannot be read; a section of the file whose bytes changed,
+/// that is gone, or a result whose record cannot be read. An input that names a file
+/// outside (`blake3`) is not checked. Each record is read once.
 fn changed_inputs<'e>(
     record: &Provenance,
     get: impl Fn(&str) -> Option<&'e Entry>,
     read: impl Fn(&str) -> Result<Provenance, ContainerError>,
 ) -> Result<Vec<String>, ContainerError> {
+    // A record that cannot be read vouches for nothing; a source that fails is an error.
+    let readable = |r: Result<Provenance, ContainerError>| match r {
+        Err(e @ ContainerError::Read(ReadError::Backend(_))) => Err(e),
+        other => Ok(other.ok()),
+    };
     let mut changed = Vec::new();
     let mut seen = BTreeSet::new();
     let mut below: Vec<Provenance> = Vec::new();
@@ -221,17 +228,29 @@ fn changed_inputs<'e>(
     while let Some(record) = next.take().or_else(|| below.pop()) {
         for input in &record.inputs {
             let same = match input.algorithm.as_str() {
-                COLUMN_INPUT => recorded_digest(get(&input.name), &input.name, &read)?
-                    .is_some_and(|d| d.0[..] == input.digest[..]),
+                COLUMN_INPUT => match recorded_digest(get(&input.name), &input.name, &read) {
+                    Err(e @ ContainerError::Read(ReadError::Backend(_))) => return Err(e),
+                    digest => digest
+                        .ok()
+                        .flatten()
+                        .is_some_and(|d| d.0[..] == input.digest[..]),
+                },
                 SECTION_INPUT => match get(&input.name) {
                     Some(e) => {
-                        // A result it read: its inputs are checked too.
-                        if let Some(r) = e.provenance.as_deref().filter(|_| e.kind == Kind::RESULT)
+                        // A section of a result it read, whatever its kind: the result's
+                        // inputs are checked too.
+                        let result =
+                            |r: &&str| r.starts_with(RESULTS) && r.ends_with(".provenance");
+                        let mut whole = true;
+                        if let Some(r) = e.provenance.as_deref().filter(result)
                             && seen.insert(r.to_owned())
                         {
-                            below.push(read(r)?);
+                            match readable(read(r))? {
+                                Some(p) => below.push(p),
+                                None => whole = false,
+                            }
                         }
-                        e.hash[..] == input.digest[..]
+                        whole && e.hash[..] == input.digest[..]
                     }
                     None => false,
                 },
@@ -300,9 +319,16 @@ impl ResultKey {
     /// # Errors
     ///
     /// [`ContainerError::InvalidResult`] for `deterministic`, `graph` and `version`,
-    /// which [`new`](Self::new) sets, and for `memory`, `threads`, `temp_dir` and
-    /// `progress`, which cannot change a result.
+    /// which [`new`](Self::new) sets; for a name under `schema.`, which
+    /// [`describe`](Self::describe) sets, or under `run.`, which holds the facts of a
+    /// run; and for `memory`, `threads`, `temp_dir` and `progress`, which cannot change a
+    /// result.
     pub fn with(mut self, name: &str, value: &str) -> Result<Self, ContainerError> {
+        if name.starts_with(SCHEMA) || name.starts_with(FACTS) {
+            return Err(ContainerError::InvalidResult(
+                "schema. is the descriptor's and run. the facts', not a key's parameter",
+            ));
+        }
         if RESERVED.contains(&name) {
             return Err(ContainerError::InvalidResult(
                 "deterministic, graph and version are set by ResultKey::new",
@@ -315,6 +341,46 @@ impl ResultKey {
         }
         self.parameters.insert(name.to_owned(), value.to_owned());
         Ok(self)
+    }
+
+    /// The same key, for a result of `domain` whose columns have these names and roles
+    /// (spec § 6, "The stored form of a result").
+    ///
+    /// # Errors
+    ///
+    /// [`ContainerError::InvalidResult`] when the key has a descriptor already, for two
+    /// columns of one name, and as [`Descriptor::of`].
+    pub fn describe<'c>(
+        mut self,
+        domain: Domain,
+        columns: impl IntoIterator<Item = (&'c str, Role)>,
+    ) -> Result<Self, ContainerError> {
+        if self.parameters.keys().any(|k| k.starts_with(SCHEMA)) {
+            return Err(ContainerError::InvalidResult("a key described twice"));
+        }
+        let mut described = Descriptor {
+            domain,
+            columns: Vec::new(),
+        };
+        for (name, role) in columns {
+            if described.role(name).is_some() {
+                return Err(ContainerError::InvalidResult("two columns of one name"));
+            }
+            described.columns.push((name.to_owned(), role));
+        }
+        described.columns.sort_by(|a, b| a.0.cmp(&b.0));
+        described.write(&mut self.parameters);
+        Descriptor::of(&self.parameters)?;
+        Ok(self)
+    }
+
+    /// Its descriptor, `None` for a key of a result with parts (spec § 6).
+    ///
+    /// # Errors
+    ///
+    /// As [`Descriptor::of`].
+    pub fn descriptor(&self) -> Result<Option<Descriptor>, ContainerError> {
+        Descriptor::of(&self.parameters)
     }
 
     /// The graph the result is of.
@@ -358,8 +424,15 @@ impl ResultKey {
         Ok(format!("results/{}/{digits}", self.operation))
     }
 
-    fn matches(&self, record: &Provenance) -> bool {
-        record.operation == self.operation && record.parameters == self.parameters
+    /// Whether `record` is a record of this key: the facts of its run aside, its
+    /// operation and parameters are the key's.
+    pub(crate) fn matches(&self, record: &Provenance) -> bool {
+        record.operation == self.operation
+            && record
+                .parameters
+                .iter()
+                .filter(|(k, _)| !k.starts_with(FACTS))
+                .eq(self.parameters.iter())
     }
 }
 
@@ -557,7 +630,10 @@ impl<S: ByteSource> Container<S> {
 
     /// The inputs of `record` that this file no longer holds as they were: see
     /// [`ListedResult::changed`].
-    fn changed_inputs(&self, record: &Provenance) -> Result<Vec<String>, ContainerError> {
+    pub(crate) fn changed_inputs(
+        &self,
+        record: &Provenance,
+    ) -> Result<Vec<String>, ContainerError> {
         changed_inputs(record, |n| self.get(n), |r| self.read_provenance(r))
     }
 
@@ -663,12 +739,32 @@ impl<S: ByteSource> Container<S> {
     }
 }
 
-/// A result section of the file, as [`Container::results`] lists it.
+/// How a result is stored (spec § 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// Its columns, under the descriptor of its key: [`Container::find_columns`].
+    Columns,
+    /// A section of typed values with parts (`docs/spec/eg-communities.md`):
+    /// [`Container::find_result`].
+    Parts,
+    /// A section of typed values without parts and a key without a descriptor: the form
+    /// a result had before its stored form. It is listed and never served.
+    Values,
+    /// Columns under a descriptor of a later version: a domain, a role or a parameter
+    /// under `schema.` this reader does not know. It is listed and never served.
+    Unknown,
+    /// A result whose record cannot be read: damaged. Its provenance is empty.
+    Damaged,
+}
+
+/// A result of the file, as [`Container::results`] lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedResult {
-    /// The section's name.
+    /// Its name, `results/<operation>/<key>`.
     pub name: String,
-    /// Its length in bytes, with its parts.
+    /// How it is stored.
+    pub form: Form,
+    /// Its length in bytes: its columns or parts with its section, and its record.
     pub bytes: u64,
     /// Its record: the operation, the key's parameters, the engine and the times.
     pub provenance: Provenance,
@@ -682,48 +778,93 @@ pub struct ListedResult {
 }
 
 impl<S: ByteSource> Container<S> {
-    /// Every result with its record, in name order, for listing (`everygraph info`);
-    /// its parts are counted in its bytes, not listed. Reads each record and those of
-    /// the columns it read, not the values. In a file that records no graph identity,
-    /// no result is of this graph.
+    /// Every result with its record, in name order, for listing (`everygraph info`): the
+    /// records named `results/<operation>/<key>.provenance`, and the sections of typed
+    /// values they describe. The columns or parts of a result are counted in its bytes,
+    /// not listed. Reads each record and those of the columns it read, not the values. In
+    /// a file that records no graph identity, or whose graph record cannot be read, no
+    /// result is of this graph.
+    ///
+    /// A result whose record cannot be read is listed as [`Form::Damaged`]; one whose
+    /// descriptor is of a later version as [`Form::Unknown`].
     ///
     /// # Errors
     ///
-    /// [`ContainerError::InvalidResult`] for a result without a record; the errors of
-    /// [`provenance`](Self::provenance) for one whose record is damaged.
+    /// [`ContainerError::Read`] when the source fails.
     pub fn results(&self) -> Result<Vec<ListedResult>, ContainerError> {
+        // A graph record that cannot be read records no identity either.
         let identity = match self.graph_identity() {
             Ok(id) => Some(id.to_string()),
-            Err(ContainerError::NoIdentity) => None,
-            Err(e) => return Err(e),
+            Err(e @ ContainerError::Read(ReadError::Backend(_))) => return Err(e),
+            Err(_) => None,
         };
-        self.entries()
-            .iter()
-            .filter(|e| e.kind == Kind::RESULT && !is_part(&e.name))
-            .map(|e| {
-                // Entries are in name order, so the parts follow the first name above
-                // the prefix.
-                let parts = format!("{}/", e.name);
-                let all = self.entries();
-                let from = all.partition_point(|p| *p.name < *parts);
-                let bytes = all[from..]
-                    .iter()
-                    .take_while(|p| p.name.starts_with(&parts))
-                    .map(|p| p.len)
-                    .sum::<u64>();
-                let provenance = self
-                    .provenance(&e.name)?
-                    .ok_or(ContainerError::InvalidResult("a result without its record"))?;
-                Ok(ListedResult {
-                    name: e.name.to_string(),
-                    bytes: e.len + bytes,
-                    of_this_graph: identity.is_some()
-                        && provenance.parameters.get(GRAPH) == identity.as_ref(),
-                    changed: self.changed_inputs(&provenance)?,
-                    provenance,
+        let all = self.entries();
+        let bytes_under = |prefix: &str| {
+            // Entries are in name order, so what lies under a name follows it.
+            let from = all.partition_point(|p| *p.name < *prefix);
+            all[from..]
+                .iter()
+                .take_while(|p| p.name.starts_with(prefix))
+                .map(|p| p.len)
+                .sum::<u64>()
+        };
+        let mut listed = Vec::new();
+        for e in all {
+            let name = match e.kind {
+                Kind::RESULT if !is_part(&e.name) => e.name.to_string(),
+                Kind::PROVENANCE => match e.name.strip_suffix(".provenance").filter(|n| {
+                    n.starts_with(RESULTS) && n.split('/').count() == 3 && self.get(n).is_none()
+                }) {
+                    Some(name) => name.to_owned(),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let root = (e.kind == Kind::RESULT).then_some(e.len);
+            let read = if root.is_some() {
+                self.provenance(&e.name).and_then(|p| {
+                    p.ok_or(ContainerError::InvalidResult("a result without its record"))
                 })
-            })
-            .collect()
+            } else {
+                self.read_provenance(&e.name)
+            };
+            let under = bytes_under(&format!("{name}/"));
+            let record = self.get(&format!("{name}.provenance")).map_or(0, |r| r.len);
+            let bytes = root.unwrap_or(0) + under + record;
+            let provenance = match read {
+                Ok(p) => p,
+                Err(e @ ContainerError::Read(ReadError::Backend(_))) => return Err(e),
+                Err(_) => {
+                    listed.push(ListedResult {
+                        name,
+                        form: Form::Damaged,
+                        bytes,
+                        provenance: Provenance::default(),
+                        of_this_graph: false,
+                        changed: Vec::new(),
+                    });
+                    continue;
+                }
+            };
+            let form = match root {
+                None if !provenance.parameters.contains_key(DOMAIN) => continue,
+                None if Descriptor::is_known(&provenance.parameters) => Form::Columns,
+                None => Form::Unknown,
+                Some(_) if under > 0 => Form::Parts,
+                Some(_) => Form::Values,
+            };
+            listed.push(ListedResult {
+                bytes,
+                form,
+                of_this_graph: identity.is_some()
+                    && provenance.parameters.get(GRAPH) == identity.as_ref(),
+                changed: self.changed_inputs(&provenance)?,
+                name,
+                provenance,
+            });
+        }
+        listed.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(listed)
     }
 
     /// The values of a result that [`results`](Self::results) listed, for a check of
@@ -781,17 +922,18 @@ impl<S: ByteSink> Writer<S> {
         read_record(self.sink(), entry)
     }
 
-    /// Appends `values` as the result of `key`, with a provenance record of its own; a
-    /// result already stored under `key` is replaced, with its parts. `about` gives the
-    /// engine, the times and the inputs of the record; the operation and the parameters
-    /// come from the key. Nothing is a stored result until [`commit`](Self::commit).
+    /// Appends `values` as the section of a result with parts (spec § 6, "Parts of a
+    /// result"), with a provenance record of its own; a result already stored under
+    /// `key` is replaced, with its parts. `about` gives the engine, the times, the inputs
+    /// and the facts of the record; the operation and the key's parameters come from the
+    /// key. Nothing is a stored result until [`commit`](Self::commit).
     ///
     /// # Errors
     ///
     /// [`ContainerError::InvalidResult`] when `key` is of another graph than the one
     /// the next commit holds, when an input of `about` (a column it read, a result it
     /// was computed from) is not the one the next commit holds, or when `about` names
-    /// an operation or parameters; the errors of
+    /// an operation or a parameter that is not a fact (`run.`); the errors of
     /// [`graph_identity`](Self::graph_identity),
     /// [`add_provenance`](Self::add_provenance) and
     /// [`SectionWriter::write`](super::SectionWriter::write).
@@ -801,6 +943,19 @@ impl<S: ByteSink> Writer<S> {
         about: &Provenance,
         values: &[T],
     ) -> Result<Entry, ContainerError> {
+        let (name, record) = self.replace_result(key, about)?;
+        let section = self.begin_section(&name, Kind::RESULT, Some(&record))?;
+        write_values(section, values.iter().copied())
+    }
+
+    /// Removes the result of `key`, in either form, and adds its new record: the key's
+    /// operation and parameters with `about`'s engine, times, inputs and facts. Returns
+    /// the result's name and its record's.
+    pub(crate) fn replace_result(
+        &mut self,
+        key: &ResultKey,
+        about: &Provenance,
+    ) -> Result<(String, String), ContainerError> {
         if key.graph != self.graph_identity()? {
             return Err(ContainerError::InvalidResult(
                 "the key is of another graph than this file's",
@@ -811,9 +966,10 @@ impl<S: ByteSink> Writer<S> {
                 "an input of the result is not the one this file holds",
             ));
         }
-        if !about.operation.is_empty() || !about.parameters.is_empty() {
+        if !about.operation.is_empty() || about.parameters.keys().any(|k| !k.starts_with(FACTS)) {
             return Err(ContainerError::InvalidResult(
-                "the operation and parameters of a result come from its key",
+                "the operation and parameters of a result come from its key; its record adds \
+                 only facts",
             ));
         }
         let name = key.section_name()?;
@@ -830,14 +986,15 @@ impl<S: ByteSink> Writer<S> {
                 self.remove(old)?;
             }
         }
+        let mut parameters = key.parameters.clone();
+        parameters.extend(about.parameters.clone());
         let provenance = Provenance {
             operation: key.operation.clone(),
-            parameters: key.parameters.clone(),
+            parameters,
             ..about.clone()
         };
         self.add_provenance(&record, &provenance)?;
-        let section = self.begin_section(&name, Kind::RESULT, Some(&record))?;
-        write_values(section, values.iter().copied())
+        Ok((name, record))
     }
 
     /// Starts part `part` of the result of `key`, added before by

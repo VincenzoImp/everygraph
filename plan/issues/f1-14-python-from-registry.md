@@ -9,6 +9,7 @@ labels: type:feature, area:python, P0, risk:medium, size:M
 - Each operation is written by hand in `crates/everygraph-py/src/{graph,kernels}.rs` and the Python package. 11 algorithms exist; 5 reach Python (REPORT § 1 item 4; r11 synthesis § 3.1 facts 2 and 3).
 - GDAL derives one generic binding from arguments declared once (r11 § 3.2 table); DataFusion and DuckDB register an operation in a few lines (r12 T9, r11 T6).
 - The registry and its listing are {{#f1-01-engine-registry}}'s; the result type, from which Python's `Table` is built, is {{#f1-02-result-model}}'s. The CLI is derived the same way by {{#f1-08-cli-planner}}; the two run side by side, and the one that lands second adds the CLI-against-Python check below.
+- The result type ({{#f1-02-result-model}}) holds columns of node ids, `u32`, `u64`, `i64`, `f32`, `f64` and `bool`, nullable or not, over five domains, with the facts of the kernel and of the executor (`RunFacts`). The binding today lends `u32` columns with their nulls, node ids, and the other numeric columns without nulls, and adds the kernel's facts to `meta` by name; a `bool` column and a nullable column of another type are refused, and the executor's facts are not in `meta` (the CLI's `meta.run` has them). The generated binding lends every column type and domain, and adds `meta["run"]`.
 - What stays for the Python 0.1 core ({{#f5-01-python-core}}): `eg.config`, cancellation, "did you mean", the `eg.Graph(...)` message, the `plan` and `result` events of `eg.read`.
 
 **Design.**

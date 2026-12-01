@@ -284,12 +284,27 @@ impl<'w, S: ByteSink> ColumnWriter<'w, S> {
         if scope.is_empty() || scope.contains('/') {
             return Err(ColumnError::Input("a scope is not empty and holds no '/'"));
         }
+        Self::begin_named(
+            writer,
+            SectionNames::new(scope, spec.name),
+            spec,
+            provenance,
+        )
+    }
+
+    /// [`begin`](Self::begin) under the section names `names`: those of a property column,
+    /// or of a column of a result (`docs/spec/eg-container.md` § 6).
+    pub(crate) fn begin_named(
+        writer: &'w mut Writer<S>,
+        names: SectionNames,
+        spec: &ColumnSpec<'_>,
+        provenance: Option<&str>,
+    ) -> Result<Self, ColumnError> {
         let shape = spec.shape();
         layout::check(&shape)?;
         if let Some(d) = &spec.dictionary {
             d.check()?;
         }
-        let names = SectionNames::new(scope, spec.name);
         for name in [&names.column, &names.layout, &names.stats] {
             if name.len() > MAX_NAME_BYTES {
                 return Err(ContainerError::InvalidName.into());

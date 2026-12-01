@@ -10,14 +10,17 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::ByteSource;
-use everygraph_format::container::{Kind, ListedResult, Provenance};
+use everygraph_format::container::{FACTS, Form, Kind, ListedResult, Provenance};
 use everygraph_ingest::build::PROVENANCE;
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::KeyKind;
 use everygraph_io::MmapSource;
+use everygraph_kernels::operation::Shape;
+use everygraph_kernels::result::{Fact, FactSpec, RunFacts};
 use serde_json::{Map, Value, json};
 
 use crate::args::Common;
+use crate::facts::{fact_json, phrase, run_json};
 use crate::failure::Failure;
 use crate::graph;
 use crate::machine::{self, Machine};
@@ -89,6 +92,14 @@ fn stale(result: &ListedResult) -> Option<&'static str> {
     if !result.changed.is_empty() {
         return Some("input");
     }
+    match result.form {
+        // A record that cannot be read vouches for nothing: `verify` names the damage.
+        Form::Damaged => return Some("input"),
+        // Typed values without parts, the form before the stored form, and a descriptor
+        // of a later version: never served.
+        Form::Values | Form::Unknown => return Some("version"),
+        Form::Columns | Form::Parts => {}
+    }
     let version = result.provenance.parameters.get("version");
     let parameters = result.provenance.parameters.iter();
     let current = everygraph_engine::operation(
@@ -97,6 +108,41 @@ fn stale(result: &ListedResult) -> Option<&'static str> {
     )
     .map(|e| e.version.to_string());
     (version != current.as_ref()).then_some("version")
+}
+
+/// The facts of the run of `result`, as its record holds them: those its operation's
+/// entry declares, by name and typed, and those the executor measured.
+fn facts(result: &ListedResult) -> (Vec<(FactSpec, Fact)>, RunFacts) {
+    let p = &result.provenance;
+    let recorded: Vec<(&str, &str)> = p
+        .parameters
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix(FACTS)?, v.as_str())))
+        .collect();
+    let entry = everygraph_engine::operation(
+        &p.operation,
+        p.parameters.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+    let shape = Shape {
+        directed: false,
+        in_lists: false,
+    };
+    let mut specs: Vec<FactSpec> = Vec::new();
+    for call in entry.map(|e| e.variants(0)).unwrap_or_default() {
+        for f in call.result(shape).facts {
+            if !specs.iter().any(|s| s.name == f.name) {
+                specs.push(*f);
+            }
+        }
+    }
+    let declared = specs
+        .into_iter()
+        .filter_map(|s| {
+            let (_, text) = recorded.iter().find(|(n, _)| *n == s.name)?;
+            Some((s, Fact::parse(s.ty, text)?))
+        })
+        .collect();
+    (declared, RunFacts::recorded(recorded))
 }
 
 /// The seconds a record's run took, when it says.
@@ -216,6 +262,8 @@ impl Info<'_> {
         for (r, label) in self.results.iter().zip(&labels) {
             let p = &r.provenance;
             let mut facts = vec![size(r.bytes)];
+            // The first fact the entry phrases: a line holds 80 columns (W-4).
+            facts.extend(self::facts(r).0.iter().find_map(|(s, v)| phrase(s, *v)));
             facts.extend(seconds(p.started, p.finished).map(duration));
             if let Some(finished) = p.finished {
                 facts.push(date(finished));
@@ -226,6 +274,9 @@ impl Info<'_> {
             }
             match stale(r) {
                 Some("graph") => facts.push("stale: of an earlier graph".into()),
+                Some("input") if r.form == Form::Damaged => {
+                    facts.push("damaged: everygraph verify says more".into());
+                }
                 Some("input") => {
                     facts.push(format!("stale: {} changed since", r.changed.join(", ")));
                 }
@@ -255,6 +306,7 @@ impl Info<'_> {
             .iter()
             .filter(|(k, v)| {
                 k.as_str() != "graph"
+                    && !k.starts_with(FACTS)
                     && others
                         .iter()
                         .any(|o| o.provenance.parameters.get(k.as_str()) != Some(v))
@@ -294,6 +346,17 @@ impl Info<'_> {
             .iter()
             .map(|r| {
                 let p = &r.provenance;
+                let (declared, run) = facts(r);
+                let declared: Map<String, Value> = declared
+                    .iter()
+                    .map(|(s, v)| (s.name.to_owned(), fact_json(*v)))
+                    .collect();
+                let key: Map<String, Value> = p
+                    .parameters
+                    .iter()
+                    .filter(|(k, _)| !k.starts_with(FACTS))
+                    .map(|(k, v)| (k.clone(), v.clone().into()))
+                    .collect();
                 json!({
                     "operation": p.operation,
                     "section": r.name,
@@ -301,7 +364,9 @@ impl Info<'_> {
                     "engine": p.engine,
                     "finished": p.finished.map(timestamp),
                     "seconds": seconds(p.started, p.finished),
-                    "parameters": p.parameters,
+                    "parameters": key,
+                    "facts": declared,
+                    "run": run_json(&run),
                     "stale": stale(r),
                 })
             })
@@ -360,7 +425,7 @@ fn kind_name(kind: Kind) -> String {
 
 #[cfg(test)]
 mod tests {
-    use everygraph_format::container::{ListedResult, Provenance};
+    use everygraph_format::container::{Form, ListedResult, Provenance};
 
     use super::stale;
 
@@ -368,6 +433,7 @@ mod tests {
     fn a_result_is_stale_for_its_graph_then_its_inputs_then_its_version() {
         let mut r = ListedResult {
             name: "results/pagerank/0".into(),
+            form: Form::Columns,
             bytes: 1,
             provenance: Provenance {
                 operation: "unknown".into(),

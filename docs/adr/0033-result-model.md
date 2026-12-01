@@ -77,9 +77,11 @@ would read it.
 
 ## Consequences
 
-- `f1-02-result-model` builds it, takes #248's run facts, and moves every existing
-  result to it, in the stored form of `eg-container.md` § 6; the `.eg` freeze (#273, in
-  F5) fixes it and removes the EGRES form (kind 10).
+- `f1-02-result-model` builds it, takes #248's run facts, and moves every result of the
+  registry to it, in the stored form of `eg-container.md` § 6; a result written before
+  is listed and never served. Results with parts (the hierarchy and the map of
+  `eg-communities.md`) keep typed values (kind 10) until the `.eg` freeze (#273, in F5)
+  fixes the stored form and decides whether they move to columns.
 - `docs/api-sketch.md` describes results by domain and schema; the Python `Table` and the
   CLI's table output read the schema from the registry.
 - A derived result names the results it was computed from, by key and section hash

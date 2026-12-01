@@ -10,8 +10,9 @@ use std::num::NonZeroU32;
 use everygraph_core::Memory;
 use everygraph_kernels::edge_map::{Error, Source};
 use everygraph_kernels::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs,
-    Output, Param, Pass, Range, Rep, Returns, Schema, Times, Use, Work, kind,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, Lanes, Needs, Output, Param, Pass, Range, Rep, Returns, Schema,
+    Times, Use, Work, kind,
 };
 
 use crate::leiden::{Iterations, Options, leiden};
@@ -33,7 +34,18 @@ pub(crate) static ENTRY: Entry = Entry::new(
     "the community of each node, by Leiden",
     // The communities of a graph file are kept as its hierarchy
     // (`docs/spec/eg-communities.md`), not as a column.
-    Returns::Fixed(Schema::unstored(&[ColumnSpec::u32("community")])),
+    Returns::Fixed(
+        Schema::nodes(&[ColumnSpec::new(
+            "community",
+            ColumnType::U32,
+            "the number of the node's community",
+        )])
+        .facts(&[
+            FactSpec::new("iterations", FactType::Count, "the iterations run")
+                .phrase("{} iteration", "{} iterations"),
+        ])
+        .unstored(),
+    ),
     work,
     &Communities,
 )
@@ -74,9 +86,11 @@ impl Kernel for Communities {
             ..Options::default()
         };
         let found = leiden(lanes.out.source(), memory, lanes.settings, &options)?;
-        Ok(Output {
-            iterations: Some(found.iterations),
-            ..Output::column("community", Column::labels(found.membership))
-        })
+        Ok(
+            Output::column("community", Column::U32(found.membership)).with_facts(vec![(
+                "iterations",
+                Fact::Count(u64::from(found.iterations)),
+            )]),
+        )
     }
 }

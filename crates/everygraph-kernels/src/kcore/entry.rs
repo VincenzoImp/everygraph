@@ -7,8 +7,9 @@ use everygraph_core::Memory;
 use super::{Sampler, kcore};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs, Output,
-    Pass, Rep, Returns, Schema, Sheet, Times, Use, Work, settled,
+    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
+    Holder, Kernel, Lanes, Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
+    settled,
 };
 
 /// Core numbers. A directed graph's core numbers are those of its undirected projection.
@@ -16,7 +17,20 @@ pub(crate) static ENTRY: Entry = Entry::new(
     "kcore",
     Category::Structure,
     "the core number of each node",
-    Returns::Fixed(Schema::stored(&[ColumnSpec::u32("core")])),
+    Returns::Fixed(
+        Schema::nodes(&[ColumnSpec::new(
+            "core",
+            ColumnType::U32,
+            "the core number of the node",
+        )])
+        .facts(&[FactSpec::new(
+            "largest_core",
+            FactType::Count,
+            "the largest core number",
+        )
+        .phrase("largest core number {}", "largest core number {}")
+        .summary()]),
+    ),
     work,
     &Cores,
 )
@@ -60,10 +74,9 @@ impl Kernel for Cores {
         lanes: &Lanes<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
-        let core = kcore(lanes.out, memory)?;
-        Ok(Output::column(
-            "core",
-            Column::labels(settled(&core, memory)?),
-        ))
+        let core = settled(&kcore(lanes.out, memory)?, memory)?;
+        let largest = core.segments().flatten().copied().max().unwrap_or(0);
+        Ok(Output::column("core", Column::U32(core))
+            .with_facts(vec![("largest_core", Fact::Count(u64::from(largest)))]))
     }
 }
