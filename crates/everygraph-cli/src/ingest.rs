@@ -737,7 +737,9 @@ fn file_document(
 mod tests {
     use super::*;
 
-    /// The worked example of § 6.2, and the count past three.
+    /// The worked example of § 6.2, and the count past three. The example's text is
+    /// written with Unix paths; Windows renders the same directory with a drive letter.
+    #[cfg(unix)]
     #[test]
     fn other_scratch_is_named_with_its_command_and_counted_past_three() {
         let style = Style {
