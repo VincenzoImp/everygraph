@@ -19,6 +19,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows and `--out` read it, the summary and `meta` are its facts, and `meta.run` its run facts. Today the table prints the domain `nodes` only and `--out` refuses a `bool` column (the table writer has no `bool` type); the derived CLI prints every domain and type, and takes the run facts the planner fills (`f1-07-planner-v2`) after a planned run.
 
 **Acceptance criteria**
+- [ ] The `degrees` entry declares `weight` (with D-17) and a row selection by nodes, so Python's `degrees` override in `_graph.py` and the `rows=` argument of `Graph.run` go (left by PR #568).
 - [ ] `everygraph run communities GRAPH` runs Leiden from its registry entry ({{#f3-01-leiden-registry}}, PR #562), with the entry's parameters and facts, and no code for it in `crates/everygraph-cli`.
 - [ ] `rg 'Compressed::mapped|Operation::' crates/everygraph-cli/src` finds nothing; the CLI has no code per operation
 - [ ] A toy operation registered in a test appears in `everygraph run --help`, the completions and the JSON usage with no CLI code (a test)
