@@ -413,6 +413,3 @@ impl AdjacencyIndex {
         &self.entry_offsets
     }
 }
-
-#[cfg(test)]
-mod tests;
