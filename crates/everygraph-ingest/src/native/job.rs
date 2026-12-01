@@ -235,7 +235,7 @@ impl Store for Disk {
 pub struct Spec {
     /// `ingest`.
     pub operation: &'static str,
-    /// The input's identity ([`super::identity`]); its name is the canonical path.
+    /// The input's identity ([`super::open_input`]); its name is the canonical path.
     pub input: Input,
     /// The destination: a canonical path, or the words a caller uses when it decides
     /// later.
