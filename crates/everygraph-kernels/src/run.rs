@@ -28,7 +28,7 @@ use std::fmt;
 use std::sync::atomic::AtomicU32;
 
 use everygraph_core::par::{self, ThreadsError};
-use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, SegVec};
+use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, SegVec};
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyEvents, AdjacencyIndex, EncodeError, merge, union_degrees,
 };
@@ -281,16 +281,16 @@ pub enum Column {
     /// reached).
     U32 {
         /// The values.
-        values: SegVec<u32>,
+        values: NodeArray<u32>,
         /// The value that means null, if any.
         null: Option<u32>,
         /// Whether the values are nodes, by their number (`bfs`'s `parent`).
         nodes: bool,
     },
     /// f64 values.
-    F64(SegVec<f64>),
+    F64(NodeArray<f64>),
     /// f32 values.
-    F32(SegVec<f32>),
+    F32(NodeArray<f32>),
 }
 
 /// What an operation computed.
@@ -664,7 +664,7 @@ fn union<S: ByteSource>(
     memory: &Memory,
 ) -> Result<Column, Error> {
     let n = everygraph_core::usize_of(lists.index.nodes());
-    let mut values = SegVec::try_with_len(memory, "degrees", n, 0_u32)?;
+    let mut values = NodeArray::try_from_fn(memory, "degrees", n, |_| 0_u32)?;
     union_degrees(
         &adjacency(lists.index, lists.data)?,
         &adjacency(index, data)?,
@@ -810,7 +810,7 @@ pub fn run<S: Source>(
             })
         }
         Operation::Components { strong } => {
-            let (found, _held) = match inn {
+            let found = match inn {
                 Some(inn) if strong => scc::scc(out, inn, memory)?,
                 _ => {
                     let options = WccOptions {
@@ -825,7 +825,7 @@ pub fn run<S: Source>(
         }
         Operation::KCore if directed => Err(RunError::Unsupported(NEEDS_PROJECTION)),
         Operation::KCore => {
-            let (core, _held) = kcore::kcore(out, memory)?;
+            let core = kcore::kcore(out, memory)?;
             Ok(plain("core", labels(to_column(&core, memory)?)))
         }
         Operation::Degrees => {
@@ -975,12 +975,12 @@ fn find<'f, S: ByteSource>(
     }))
 }
 
-fn read<S: ByteSource, T: Value + Default>(
+fn read<S: ByteSource, T: Value + Default + Send>(
     found: &StoredResult<'_, S>,
     len: usize,
     memory: &Memory,
-) -> Result<SegVec<T>, RunError> {
-    let mut values = SegVec::try_with_len(memory, "stored result", len, T::default())?;
+) -> Result<NodeArray<T>, RunError> {
+    let mut values = NodeArray::try_from_fn(memory, "stored result", len, |_| T::default())?;
     let mut first = 0;
     for segment in values.segments_mut() {
         found.read(first, segment)?;
@@ -1024,10 +1024,11 @@ pub fn store<K: ByteSink>(
 }
 
 /// The values of `atomics`, in a column of the budget.
-fn to_column(atomics: &[AtomicU32], memory: &Memory) -> Result<SegVec<u32>, RunError> {
-    let mut out = SegVec::try_with_len(memory, "result column", atomics.len(), 0_u32)?;
-    for (slot, a) in out.segments_mut().flatten().zip(atomics) {
-        *slot = a.load(std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(out)
+fn to_column(atomics: &NodeArray<AtomicU32>, memory: &Memory) -> Result<NodeArray<u32>, RunError> {
+    Ok(NodeArray::try_from_fn(
+        memory,
+        "result column",
+        atomics.len(),
+        |i| atomics[i].load(std::sync::atomic::Ordering::Relaxed),
+    )?)
 }

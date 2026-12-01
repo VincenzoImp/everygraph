@@ -3,7 +3,7 @@ title: Past 2^27 nodes: lift the segment limits, a u64-capable index, Windows co
 milestone: F1 · Foundations
 labels: type:feature, area:engine, P0, risk:medium, size:M
 ---
-**Goal.** Every operation runs on graphs of more than 2^27 nodes. The per-node array type of {{#f0-02-one-node-array}} gains an index that can widen to u64 and a place for a placement setting, with first touch as the only placement for now. The default `pagerank()` on a large multigraph runs instead of failing after a plan that said "fits".
+**Goal.** Every operation runs on graphs of more than 2^27 nodes. The per-node array type of {{#f0-02-one-node-array}} (`NodeArray`: one segment on 64-bit targets, a `usize` index, first-touch `Placement`) carries the state of every operation past that size. The default `pagerank()` on a large multigraph runs instead of failing after a plan that said "fits".
 
 **Context**
 - Every operation is refused above 134,217,728 nodes: `run.rs` l. 356–388 (`ONE_SEGMENT`), with the same limit noted at `edge_map/view.rs` l. 149, `edge_map/node.rs` l. 404 and 529, `edge_map/mod.rs` l. 245 and 254, `kcore.rs` l. 109 (audit C1). The refusal says "#169 lifts this limit", but #169 only measured (D-03).
@@ -16,8 +16,8 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 **Design.**
 - Remove every 2^27-node refusal and cap; the per-node array type and the raw copy follow the segment rule (one segment on 64-bit native targets, 1 GiB segments on wasm32).
 - D-01: the lift alone fixes it, because the weight column no longer meets a segment cap (r8 E1 ran D-01's case). The planner's feasibility check of today keeps working; the registry's counted work ({{#f1-01-engine-registry}}) later counts every holder from one place.
-- Placement: a field of the array with one value, first touch. {{#m9-13-server-cartography}} adds interleaved and replicated read-only placement and huge pages. The ledger counts the rounding of whatever pages the page backend gives (transparent huge pages included, as the system sets them).
-- The index type of the array can widen to u64; node ids inside kernels stay u32 until {{#m9-07-u64-ids-server-scale}}.
+- Placement: the array's `Placement`, with one value, first touch ({{#f0-02-one-node-array}}). {{#m9-13-server-cartography}} adds interleaved and replicated read-only placement and huge pages. The ledger counts the rounding of whatever pages the page backend gives (transparent huge pages included, as the system sets them).
+- The array is indexed by `usize`, so it needs no change for u64 ids; node ids inside kernels stay u32 until {{#m9-07-u64-ids-server-scale}}.
 - Eager commit on Windows (REPORT § 6.5, open): Windows commits memory when it is reserved, not when it is touched, so a large array counts against the commit limit at once. The page backend reserves and commits by segment there, and the ledger counts committed bytes. Decide it here, with a test on the Windows runner.
 
 **Acceptance criteria**

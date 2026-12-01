@@ -21,8 +21,9 @@
 //! range of its nodes. So the id of a `Node<'g>` is below the plan's node count `n`.
 //!
 //! - A `PerNode<'_, 'g, T>` holds at least `n` values.
-//! - A `NodeCells<'g>` holds exactly `n` cells, and each cell holds a `Node<'g>`.
-//! - A `NodeSet<'g>` has a bit for each of the `n` nodes.
+//! - A `NodeCells<'g>` holds exactly `n` cells in one segment, and each cell holds a
+//!   `Node<'g>`.
+//! - A `NodeSet<'g>` has a bit for each of the `n` nodes, in one segment.
 //!
 //! So indexing one of them with a `Node<'g>` is in bounds. A node of another plan has
 //! another brand, and the code does not compile.
@@ -33,7 +34,7 @@ use std::num::NonZeroUsize;
 use std::ops::{Index, Range};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use everygraph_core::{Memory, MemoryKind, Reservation, SegVec, par};
+use everygraph_core::{Memory, NodeArray, SegVec, par};
 
 use super::{Error, SEGMENTS, Split, ix};
 
@@ -175,10 +176,11 @@ impl<'g, T> Index<Node<'g>> for PerNode<'_, 'g, T> {
 
 /// One atomic cell per node of the plan of brand `'g`, each holding a node of that
 /// plan: parents of a union-find, for example. Loading a cell gives a [`Node`], so the
-/// value can index again without a check.
+/// value can index again without a check. A view over a [`NodeArray`], which holds the
+/// cells and their reservation.
 pub struct NodeCells<'g> {
-    cells: Vec<AtomicU32>,
-    _reservation: Reservation,
+    /// One atomic per node, in one segment (`identity`). Every value is a `Node<'g>`.
+    cells: NodeArray<AtomicU32>,
     brand: Brand<'g>,
 }
 
@@ -194,23 +196,24 @@ impl<'g> NodeCells<'g> {
     /// Cell `v` holding `v`, for the `n` nodes of the plan of brand `'g`, made in
     /// parallel and reserved against `memory`. Callers pass the plan's own count.
     pub(crate) fn identity(memory: &Memory, n: u32) -> Result<Self, Error> {
-        let reservation = memory.reserve("node cells", MemoryKind::Anonymous, u64::from(n) * 4)?;
-        let cells = par::collect(ix(n.into()), GRAIN, |i| {
+        let cells = NodeArray::try_from_fn(memory, "node cells", ix(n.into()), |i| {
             AtomicU32::new(u32::try_from(i).expect("below n"))
-        });
+        })?;
         assert_eq!(cells.len(), ix(n.into()), "one cell per node");
+        cells.as_slice().ok_or(SEGMENTS)?;
         Ok(Self {
             cells,
-            _reservation: reservation,
             brand: PhantomData,
         })
     }
 
     #[inline]
     fn cell(&self, v: Node<'g>) -> &AtomicU32 {
+        // SAFETY: the cells are one segment (`identity`), and they do not change after.
+        let cells = unsafe { self.cells.as_slice().unwrap_unchecked() };
         // SAFETY: `v` is below the plan's node count (`Node`'s invariant), the number of
         // cells (`identity`).
-        unsafe { self.cells.get_unchecked(v.index()) }
+        unsafe { cells.get_unchecked(v.index()) }
     }
 
     /// The node in cell `v`.
@@ -271,9 +274,10 @@ impl<'g> NodeCells<'g> {
         });
     }
 
-    /// The ids in the cells, and the reservation that holds them.
-    pub fn into_ids(self) -> (Vec<AtomicU32>, Reservation) {
-        (self.cells, self._reservation)
+    /// The ids in the cells.
+    #[must_use]
+    pub fn into_ids(self) -> NodeArray<AtomicU32> {
+        self.cells
     }
 }
 
@@ -287,12 +291,12 @@ impl<'g> NodeCells<'g> {
 /// calling thread. Above that, one parallel pass goes over every word. So a small
 /// frontier costs no pass over `n / 64` words and no fork-join.
 pub struct NodeSet<'g> {
-    /// One bit per node; bits from the node count up are never set.
-    words: Vec<AtomicU64>,
+    /// One bit per node, in one segment (`empty`); bits from the node count up are
+    /// never set.
+    words: NodeArray<AtomicU64>,
     /// One bit per word of `words`: set once that word may hold a node. A word with a
     /// node always has its bit set.
-    summary: Vec<AtomicU64>,
-    _reservation: Reservation,
+    summary: NodeArray<AtomicU64>,
     brand: Brand<'g>,
 }
 
@@ -312,22 +316,23 @@ impl<'g> NodeSet<'g> {
     /// `memory`. Callers pass the plan's own count.
     pub(crate) fn empty(memory: &Memory, n: u32) -> Result<Self, Error> {
         let len = ix(n.div_ceil(64).into());
+        let words = NodeArray::try_from_fn(memory, "node set", len, |_| AtomicU64::new(0))?;
+        words.as_slice().ok_or(SEGMENTS)?;
         let summary = len.div_ceil(64);
-        let bytes = (len + summary) as u64 * 8;
-        let reservation = memory.reserve("node set", MemoryKind::Anonymous, bytes)?;
         Ok(Self {
-            words: par::collect(len, GRAIN, |_| AtomicU64::new(0)),
-            summary: par::collect(summary, GRAIN, |_| AtomicU64::new(0)),
-            _reservation: reservation,
+            words,
+            summary: NodeArray::try_from_fn(memory, "node set", summary, |_| AtomicU64::new(0))?,
             brand: PhantomData,
         })
     }
 
     #[inline]
     fn word(&self, v: Node<'g>) -> &AtomicU64 {
+        // SAFETY: the words are one segment (`empty`), and they do not change after.
+        let words = unsafe { self.words.as_slice().unwrap_unchecked() };
         // SAFETY: `v` is below the node count `n` (`Node`'s invariant), so `v / 64` is
         // below `ceil(n / 64)`, the number of words (`empty`).
-        unsafe { self.words.get_unchecked(ix((v.get() >> 6).into())) }
+        unsafe { words.get_unchecked(ix((v.get() >> 6).into())) }
     }
 
     /// Adds `v`; true if it was not in the set.
@@ -385,13 +390,17 @@ impl<'g> NodeSet<'g> {
                     *self.words[w].get_mut() = 0;
                 }
             }
-            None => par::for_each_chunk_mut(&mut self.words, GRAIN, |_, words| {
-                for w in words {
-                    *w.get_mut() = 0;
+            None => {
+                for segment in self.words.segments_mut() {
+                    par::for_each_chunk_mut(segment, GRAIN, |_, words| {
+                        for w in words {
+                            *w.get_mut() = 0;
+                        }
+                    });
                 }
-            }),
+            }
         }
-        for s in &mut self.summary {
+        for s in self.summary.segments_mut().flatten() {
             *s.get_mut() = 0;
         }
     }
@@ -407,7 +416,7 @@ impl<'g> NodeSet<'g> {
     ///
     /// Never: every bit set is a node id.
     pub fn list_into(&self, out: &mut NodeList<'g>) -> Result<(), Error> {
-        let words = &self.words;
+        let words = self.words.as_slice().ok_or(SEGMENTS)?;
         let ids = &mut out.ids;
         ids.clear();
         // The nodes of word `w`, holding `x`, in order.
@@ -568,7 +577,7 @@ mod tests {
             cells.compare_exchange(list[0], list[1], list[2], Relaxed),
             Err(list[2])
         );
-        let (ids, _) = cells.into_ids();
+        let ids = cells.into_ids();
         assert_eq!(ids[4].load(Relaxed), 2);
 
         let mut set = NodeSet::empty(&memory, 5).unwrap();

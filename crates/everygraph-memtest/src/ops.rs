@@ -612,9 +612,9 @@ impl Kernel {
                     symmetric: true,
                     sample: true,
                 };
-                let (labels, held) = components::wcc(&plan, memory, options)?;
+                let labels = components::wcc(&plan, memory, options)?;
                 let numbered = components::number(&labels, memory)?;
-                drop((labels, held, numbered));
+                drop((labels, numbered));
                 Ok(())
             }
             Self::KCore => kcore::kcore(&plan, memory).map(drop),

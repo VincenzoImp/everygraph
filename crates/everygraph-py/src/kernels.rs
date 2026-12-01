@@ -17,7 +17,7 @@ use std::path::Path;
 
 use arrow_array::ArrayRef;
 use arrow_array::types::{Float32Type, Float64Type};
-use everygraph_core::{ByteSource, Memory, MemoryError, MemoryProbe, Reservation, SegVec};
+use everygraph_core::{ByteSource, Memory, MemoryError, MemoryProbe, NodeArray, Reservation};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
@@ -318,7 +318,7 @@ fn failure(op: &Operation<'_>, e: RunError, budget: u64) -> Failure {
 }
 
 /// The largest value of `values` that is not `null`.
-fn largest(values: &SegVec<u32>, null: Option<u32>) -> Option<u32> {
+fn largest(values: &NodeArray<u32>, null: Option<u32>) -> Option<u32> {
     values
         .segments()
         .flatten()

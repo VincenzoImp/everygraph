@@ -70,10 +70,6 @@
     clippy::disallowed_macros
 )]
 
-use std::sync::atomic::AtomicU32;
-
-use everygraph_core::Reservation;
-
 pub mod components;
 pub mod degrees;
 pub mod edge_map;
@@ -86,7 +82,3 @@ pub mod scc;
 pub mod sssp;
 pub mod traversal;
 mod weights;
-
-/// Per-node values in atomics, as a kernel computed them, and the reservation that
-/// holds them.
-pub type Atomics = (Vec<AtomicU32>, Reservation);

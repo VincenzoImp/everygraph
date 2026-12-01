@@ -14,7 +14,9 @@
 //! [`MemoryAccountant::release`] themselves. They hold memory through types that own
 //! both the buffer and its reservation, so that the two cannot drift apart:
 //!
-//! - [`SegVec`](crate::SegVec) for arrays: every byte of capacity it allocates is
+//! - [`NodeArray`](crate::NodeArray) for fixed-length per-node or per-entry state:
+//!   reserved whole before it is allocated, made once, released on drop.
+//! - [`SegVec`](crate::SegVec) for vectors that grow: every byte of capacity it allocates is
 //!   reserved first, growth reserves before it reallocates (including the moment when
 //!   the old and the new buffer both exist), a clone is
 //!   [`try_clone`](crate::SegVec::try_clone), and dropping it releases the reservation.
@@ -230,16 +232,16 @@ impl Error for MemoryError {
 }
 
 /// A shared handle on an accountant: what kernels receive, and what every
-/// [`Reservation`], [`SegVec`](crate::SegVec) and [`ScratchPool`](crate::ScratchPool)
-/// keeps so that it can give its memory back when dropped. Cloning it is cheap.
+/// [`Reservation`], [`NodeArray`](crate::NodeArray), [`SegVec`](crate::SegVec) and
+/// [`ScratchPool`](crate::ScratchPool) keeps so that it can give its memory back when dropped. Cloning it is cheap.
 ///
 /// ```
 /// use std::sync::Arc;
-/// use everygraph_core::{Budget, Memory, SegVec};
+/// use everygraph_core::{Budget, Memory, NodeArray};
 ///
 /// let budget = Arc::new(Budget::new(1 << 20));
 /// let memory = Memory::from(Arc::clone(&budget));
-/// let ranks = SegVec::try_with_len(&memory, "ranks", 1000, 0.0_f32).unwrap();
+/// let ranks = NodeArray::try_from_fn(&memory, "ranks", 1000, |_| 0.0_f32).unwrap();
 /// assert_eq!(budget.used(), 4000);
 /// drop(ranks);
 /// assert_eq!(budget.used(), 0);

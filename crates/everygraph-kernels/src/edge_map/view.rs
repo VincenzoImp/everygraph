@@ -22,7 +22,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use everygraph_core::{Memory, MemoryKind, Reservation, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use super::source::in_range;
 use super::{Error, Plan, Raw, Settings, Source, ix, one_segment_mut};
@@ -490,17 +490,16 @@ impl Nodes {
 
 /// Nodes that have a kept entry, set from many tasks at once.
 struct Touched {
-    words: Vec<AtomicU64>,
-    _held: Reservation,
+    words: NodeArray<AtomicU64>,
 }
 
 impl Touched {
     fn new(memory: &Memory, n: u32) -> Result<Self, Error> {
         let len = ix(u64::from(n).div_ceil(64));
-        let held = memory.reserve("view touched nodes", MemoryKind::Anonymous, 8 * len as u64)?;
         Ok(Self {
-            words: par::collect(len, GRAIN, |_| AtomicU64::new(0)),
-            _held: held,
+            words: NodeArray::try_from_fn(memory, "view touched nodes", len, |_| {
+                AtomicU64::new(0)
+            })?,
         })
     }
 

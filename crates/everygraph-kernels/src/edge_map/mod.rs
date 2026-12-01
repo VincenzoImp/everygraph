@@ -126,8 +126,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{
-    ExactSum, InsufficientBudget, Memory, MemoryError, MemoryKind, ReadError, Reservation, SegVec,
-    par,
+    ExactSum, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
+    Reservation, SegVec, par,
 };
 use everygraph_format::adjacency::{DecodeError, FormatError};
 
@@ -238,13 +238,44 @@ pub(super) const SEGMENTS: Error = Error::Invalid(
      https://github.com/VincenzoImp/everygraph/issues/169 lifts this limit",
 );
 
-/// The values of `v` as one slice, as the drivers take per-node state.
+/// An array whose values may be in one segment: a [`NodeArray`], or a [`SegVec`].
+pub trait Segmented {
+    /// The values.
+    type Item;
+    /// The values as one slice, if they are in one segment.
+    fn whole(&self) -> Option<&[Self::Item]>;
+    /// The values as one mutable slice, if they are in one segment.
+    fn whole_mut(&mut self) -> Option<&mut [Self::Item]>;
+}
+
+impl<T> Segmented for NodeArray<T> {
+    type Item = T;
+    fn whole(&self) -> Option<&[T]> {
+        self.as_slice()
+    }
+    fn whole_mut(&mut self) -> Option<&mut [T]> {
+        self.as_mut_slice()
+    }
+}
+
+impl<T: Copy> Segmented for SegVec<T> {
+    type Item = T;
+    fn whole(&self) -> Option<&[T]> {
+        self.as_slice()
+    }
+    fn whole_mut(&mut self) -> Option<&mut [T]> {
+        self.as_mut_slice()
+    }
+}
+
+/// The values of `v` as one slice, as the drivers take per-node state. A [`NodeArray`]
+/// made by `NodeArray::try_from_fn` is always one slice on 64-bit targets.
 ///
 /// # Errors
 ///
 /// [`Error::Invalid`] if `v` has more than one segment (#169).
-pub fn one_segment<T: Copy>(v: &SegVec<T>) -> Result<&[T], Error> {
-    v.as_slice().ok_or(SEGMENTS)
+pub fn one_segment<V: Segmented>(v: &V) -> Result<&[V::Item], Error> {
+    v.whole().ok_or(SEGMENTS)
 }
 
 /// As [`one_segment`], mutable.
@@ -252,8 +283,8 @@ pub fn one_segment<T: Copy>(v: &SegVec<T>) -> Result<&[T], Error> {
 /// # Errors
 ///
 /// [`Error::Invalid`] if `v` has more than one segment (#169).
-pub fn one_segment_mut<T: Copy>(v: &mut SegVec<T>) -> Result<&mut [T], Error> {
-    v.as_mut_slice().ok_or(SEGMENTS)
+pub fn one_segment_mut<V: Segmented>(v: &mut V) -> Result<&mut [V::Item], Error> {
+    v.whole_mut().ok_or(SEGMENTS)
 }
 
 /// Why a driver failed.

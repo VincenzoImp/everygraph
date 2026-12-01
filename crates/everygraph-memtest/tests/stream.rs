@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::{Budget, Memory, MemorySource};
+use everygraph_core::{Budget, Memory, MemorySource, NodeArray};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Plan, Settings, Source};
@@ -64,7 +64,7 @@ fn kernels<S: Source>(source: &S, memory: &Memory, settings: Settings) -> [u64; 
     use everygraph_kernels::kcore::kcore;
     use everygraph_kernels::pagerank::{self, Graph, PageRank};
     use everygraph_kernels::traversal::{Bfs, bfs};
-    let load = |a: &[AtomicU32]| hash(a.iter().map(|x| x.load(Relaxed)));
+    let load = |a: &NodeArray<AtomicU32>| hash(a.iter().map(|x| x.load(Relaxed)));
     Plan::with(source, memory, settings, |plan| {
         let s = pagerank::strength(&plan, None, false, memory).unwrap();
         let g = Graph {
@@ -84,13 +84,13 @@ fn kernels<S: Source>(source: &S, memory: &Memory, settings: Settings) -> [u64; 
             sample: false,
             ..WccOptions::default()
         };
-        let labels = load(&wcc(&plan, memory, options).unwrap().0);
+        let labels = load(&wcc(&plan, memory, options).unwrap());
         let depth = load(
             &bfs(&plan, Some(&plan), 1, &Bfs::default(), memory)
                 .unwrap()
                 .distance,
         );
-        let core = load(&kcore(&plan, memory).unwrap().0);
+        let core = load(&kcore(&plan, memory).unwrap());
         let degree = hash(degrees(&plan, memory, Loop::Once).unwrap().iter().copied());
         [rank, labels, depth, core, degree]
     })

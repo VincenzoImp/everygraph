@@ -37,7 +37,7 @@ use std::cmp::Ordering::{self, Equal, Greater, Less};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{ExactSum, Memory, SegVec, par};
+use everygraph_core::{ExactSum, Memory, NodeArray, SegVec, par};
 use everygraph_kernels::edge_map::{Error, Settings, Source, View};
 use everygraph_kernels::planner::{self, ViewForm};
 
@@ -559,7 +559,7 @@ impl<'a> ViewSpec<'a> {
 
 /// Clears the bits of `words` (one per node of `n`) of the nodes outside `ids`.
 fn and_set(memory: &Memory, n: u32, ids: &[u32], words: &mut [u64]) -> Result<(), Error> {
-    let mut set = SegVec::try_with_len(memory, "view node set", words.len(), 0_u64)?;
+    let mut set = NodeArray::try_from_fn(memory, "view node set", words.len(), |_| 0_u64)?;
     let s = set.as_mut_slice().ok_or(SEGMENT)?;
     for &v in ids {
         if v >= n {

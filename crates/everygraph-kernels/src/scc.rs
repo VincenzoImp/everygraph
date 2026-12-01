@@ -28,14 +28,11 @@
 //! labels and the work do not depend on the threads, the chunking or the source.
 
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::rng::{Purpose, below, draw};
-use everygraph_core::{
-    MAX_ALLOCATION_BYTES, Memory, MemoryError, MemoryKind, Reservation, SegVec, par, usize_of,
-};
+use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par, usize_of};
 
-use crate::Atomics;
 use crate::components::unite;
 use crate::edge_map::{
     Error, FRONTIER_GRAIN, Node, NodeCells, NodeList, NodeSet, Plan, Reduce, Source, ix,
@@ -82,42 +79,6 @@ fn spread(s: u32, forward: bool) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Bytes per piece of [`Pieces`]: the largest single allocation (DESIGN D2), or 4 KiB in
-/// this crate's unit tests, so that they cross pieces.
-const PIECE_BYTES: u64 = if cfg!(test) {
-    1 << 12
-} else {
-    MAX_ALLOCATION_BYTES
-};
-
-/// Atomics in pieces of at most [`PIECE_BYTES`], each one allocation. The caller reserves
-/// them.
-struct Pieces<T> {
-    pieces: Vec<Vec<T>>,
-    /// Log2 of the items per piece.
-    bits: u32,
-    len: usize,
-}
-
-impl<T: Send> Pieces<T> {
-    fn new(len: usize, zero: impl Fn() -> T + Sync) -> Self {
-        let per = ix(PIECE_BYTES) / size_of::<T>();
-        let pieces = (0..len.div_ceil(per))
-            .map(|p| par::collect((len - p * per).min(per), GRAIN, |_| zero()))
-            .collect();
-        Self {
-            pieces,
-            bits: per.trailing_zeros(),
-            len,
-        }
-    }
-
-    #[inline]
-    fn at(&self, i: usize) -> &T {
-        &self.pieces[i >> self.bits][i & ((1 << self.bits) - 1)]
-    }
-}
-
 /// The error of a set of pairs larger than any budget.
 const TOO_MANY: Error = Error::Memory(MemoryError::AllocationFailed {
     purpose: PAIRS,
@@ -131,14 +92,13 @@ const PAIRS: &str = "strong components: pairs";
 /// between calls of the drivers.
 struct Pairs {
     /// 0 for an empty slot, else [`pack`] of the pair.
-    slots: Pieces<AtomicU64>,
+    slots: NodeArray<AtomicU64>,
     /// When each pair was found: [`OLD`], or the [`mark`] of its step.
-    marks: Pieces<AtomicU8>,
+    marks: NodeArray<AtomicU8>,
     len: u64,
     /// The pairs there can be at most: nodes times sources.
     most: u64,
     shift: u32,
-    _held: Reservation,
 }
 
 impl Pairs {
@@ -148,21 +108,18 @@ impl Pairs {
             .max(MIN_SLOTS)
             .checked_next_power_of_two()
             .ok_or(TOO_MANY)?;
-        let bytes = (slots as u64).checked_mul(9).ok_or(TOO_MANY)?;
-        let held = memory.reserve(PAIRS, MemoryKind::Anonymous, bytes)?;
         Ok(Self {
-            slots: Pieces::new(slots, || AtomicU64::new(0)),
-            marks: Pieces::new(slots, || AtomicU8::new(OLD)),
+            slots: NodeArray::try_from_fn(memory, PAIRS, slots, |_| AtomicU64::new(0))?,
+            marks: NodeArray::try_from_fn(memory, PAIRS, slots, |_| AtomicU8::new(OLD))?,
             len: 0,
             most,
             shift: 64 - slots.trailing_zeros(),
-            _held: held,
         })
     }
 
     /// Pairs that fit below the load of one half.
     fn room(&self) -> u64 {
-        (self.slots.len as u64 / 2).saturating_sub(self.len)
+        (self.slots.len() as u64 / 2).saturating_sub(self.len)
     }
 
     /// The slot where the pairs of `v` start: Fibonacci hashing.
@@ -171,13 +128,13 @@ impl Pairs {
     }
 
     fn pair(&self, slot: usize) -> Option<(u32, u32)> {
-        let key = self.slots.at(slot).load(Relaxed);
+        let key = self.slots[slot].load(Relaxed);
         (key != 0).then(|| unpack(key))
     }
 
     /// The pairs of `v`: their slots and sources.
     fn of(&self, v: u32) -> impl Iterator<Item = (usize, u32)> + '_ {
-        let mask = self.slots.len - 1;
+        let mask = self.slots.len() - 1;
         let mut i = self.home(v);
         std::iter::from_fn(move || {
             loop {
@@ -194,7 +151,7 @@ impl Pairs {
     /// The sources of the pairs of `v` with `mark`.
     fn sources(&self, v: u32, mark: u8) -> impl Iterator<Item = u32> + '_ {
         self.of(v)
-            .filter(move |&(i, _)| self.marks.at(i).load(Relaxed) == mark)
+            .filter(move |&(i, _)| self.marks[i].load(Relaxed) == mark)
             .map(|(_, s)| s)
     }
 
@@ -206,15 +163,15 @@ impl Pairs {
     /// load at most one half, so an empty slot is always ahead.
     fn insert(&self, v: u32, s: u32, mark: u8) -> bool {
         let key = pack(v, s);
-        let mask = self.slots.len - 1;
+        let mask = self.slots.len() - 1;
         let mut i = self.home(v);
         loop {
-            let slot = self.slots.at(i);
+            let slot = &self.slots[i];
             match slot.load(Relaxed) {
                 k if k == key => return false,
                 0 => match slot.compare_exchange(0, key, Relaxed, Relaxed) {
                     Ok(_) => {
-                        self.marks.at(i).store(mark, Relaxed);
+                        self.marks[i].store(mark, Relaxed);
                         return true;
                     }
                     Err(k) if k == key => return false,
@@ -228,7 +185,7 @@ impl Pairs {
     /// Marks the pairs of `v` with `mark` [`OLD`].
     fn age(&self, v: u32, mark: u8) {
         for (i, _) in self.of(v) {
-            let m = self.marks.at(i);
+            let m = &self.marks[i];
             if m.load(Relaxed) == mark {
                 m.store(OLD, Relaxed);
             }
@@ -238,18 +195,18 @@ impl Pairs {
     /// Grows until `more` pairs fit, or as many as there can still be.
     fn make_room(&mut self, more: u64, memory: &Memory) -> Result<(), Error> {
         let more = more.min(self.most.saturating_sub(self.len));
-        let mut slots = self.slots.len;
+        let mut slots = self.slots.len();
         while (slots as u64 / 2).saturating_sub(self.len) < more {
             slots = slots.checked_mul(2).ok_or(TOO_MANY)?;
         }
-        if slots == self.slots.len {
+        if slots == self.slots.len() {
             return Ok(());
         }
         let mut bigger = Self::new(memory, slots, self.most)?;
-        par::for_each_range(self.slots.len, GRAIN, |r| {
+        par::for_each_range(self.slots.len(), GRAIN, |r| {
             for i in r {
                 if let Some((v, s)) = self.pair(i) {
-                    bigger.insert(v, s, self.marks.at(i).load(Relaxed));
+                    bigger.insert(v, s, self.marks[i].load(Relaxed));
                 }
             }
         });
@@ -262,7 +219,7 @@ impl Pairs {
 /// What the rounds change, per node.
 struct State<'g> {
     /// The part of each node.
-    part: Pieces<AtomicU64>,
+    part: NodeArray<AtomicU64>,
     /// The nodes whose component is found.
     done: NodeSet<'g>,
     /// A union-find of the components found.
@@ -272,9 +229,7 @@ struct State<'g> {
 impl<'g> State<'g> {
     /// Source `s` reaches `v` (`forward`), or `v` reaches `s`.
     fn found(&self, v: Node<'g>, s: Node<'g>, forward: bool) {
-        self.part
-            .at(v.index())
-            .fetch_add(spread(s.get(), forward), Relaxed);
+        self.part[v.index()].fetch_add(spread(s.get(), forward), Relaxed);
     }
 
     /// `v` is in the component of source `s`.
@@ -301,8 +256,7 @@ impl Reduce for First {
 
 /// Strongly connected components of the directed graph whose out-lists `out` reads and
 /// whose in-lists `inn` reads: `labels[v]` is the smallest node of the component of
-/// `v`. Returned as the atomics they were computed in, with the reservation that holds
-/// them.
+/// `v`. Returned as the atomics they were computed in.
 ///
 /// Lists may hold the node itself (a kept loop), which changes nothing.
 ///
@@ -315,20 +269,17 @@ pub fn scc<'g, S: Source>(
     out: &Plan<'_, 'g, S>,
     inn: &Plan<'_, 'g, S>,
     memory: &Memory,
-) -> Result<Atomics, Error> {
+) -> Result<NodeArray<AtomicU32>, Error> {
     if inn.source().entries() != out.source().entries() {
         return Err(Error::Invalid(
             "strong components: in-lists with another number of entries",
         ));
     }
     let n = out.nodes();
-    let _parts = memory.reserve(
-        "strong components: parts",
-        MemoryKind::Anonymous,
-        u64::from(n) * 8,
-    )?;
     let state = State {
-        part: Pieces::new(usize_of(n), || AtomicU64::new(0)),
+        part: NodeArray::try_from_fn(memory, "strong components: parts", usize_of(n), |_| {
+            AtomicU64::new(0)
+        })?,
         done: out.node_set(memory)?,
         parent: out.node_cells(memory)?,
     };
@@ -341,7 +292,7 @@ pub fn scc<'g, S: Source>(
     }
     // Batch `b` holds the nodes whose place in the order, out of `n`, has `b` bits.
     let mut batch_of =
-        SegVec::try_with_len(memory, "strong components: batches", usize_of(n), 0_u8)?;
+        NodeArray::try_from_fn(memory, "strong components: batches", usize_of(n), |_| 0_u8)?;
     let first = out.vertices(
         one_segment_mut(&mut batch_of)?,
         |first: &mut First, batch_of, i, v, _| {
@@ -359,8 +310,8 @@ pub fn scc<'g, S: Source>(
         let ahead = traversal::bfs(out, Some(inn), first.get(), &Bfs::default(), memory)?;
         let back = traversal::bfs(inn, Some(out), first.get(), &Bfs::default(), memory)?;
         let (ahead, back) = (
-            out.per_node(&ahead.distance)?,
-            out.per_node(&back.distance)?,
+            out.per_node(one_segment(&ahead.distance)?)?,
+            out.per_node(one_segment(&back.distance)?)?,
         );
         out.vertices((), |(): &mut (), (), _, v, _| {
             let f = ahead[v].load(Relaxed) != UNREACHED;
@@ -401,7 +352,7 @@ pub fn scc<'g, S: Source>(
         let ahead = reach(out, &state, sources.as_slice()?, most, memory)?;
         let back = reach(inn, &state, sources.as_slice()?, most, memory)?;
         for (pairs, forward) in [(&ahead, true), (&back, false)] {
-            par::for_each_range(pairs.slots.len, GRAIN, |r| {
+            par::for_each_range(pairs.slots.len(), GRAIN, |r| {
                 for i in r {
                     let Some((v, s)) = pairs.pair(i) else {
                         continue;
@@ -444,7 +395,7 @@ fn reach<'g, S: Source>(
     while !frontier.is_empty() {
         let (now, then) = (mark(step), mark(step + 1));
         let nodes = frontier.as_slice()?;
-        let home = |v: Node<'g>| state.part.at(v.index()).load(Relaxed);
+        let home = |v: Node<'g>| state.part[v.index()].load(Relaxed);
         let open = |v: Node<'g>, u: Node<'g>| !state.done.contains(u) && home(u) == home(v);
         // New sources times degree bound what the step adds, from the index alone. The
         // set grows by that bound while it is at most the nodes or the pairs already
@@ -507,7 +458,7 @@ fn reach<'g, S: Source>(
             })?;
             pairs.len += added;
             debug_assert!(
-                pairs.len <= pairs.slots.len as u64 / 2,
+                pairs.len <= pairs.slots.len() as u64 / 2,
                 "load above one half"
             );
             at = end;
@@ -537,7 +488,7 @@ mod tests {
                 pairs.make_room(2, &memory).unwrap();
             }
         }
-        assert!(pairs.slots.len >= 2 * 6000 && pairs.slots.pieces.len() > 1);
+        assert!(pairs.slots.len() >= 2 * 6000);
         let mut out: Vec<u32> = pairs.sources(7, mark(1)).collect();
         out.sort_unstable();
         assert_eq!(out, [7, 8]);

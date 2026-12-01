@@ -20,9 +20,9 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_io::FileSource;
 use everygraph_kernels::components::{WccOptions, wcc};
@@ -50,11 +50,11 @@ fn run_on<S: Source>(
     let memory = Memory::unlimited();
     let settings = Settings::default();
     let e = |e: everygraph_kernels::edge_map::Error| e.to_string();
-    let ids = |labels: Vec<AtomicU32>| {
+    let ids = |labels: NodeArray<AtomicU32>| {
         Values::Ints(
             labels
-                .into_iter()
-                .map(|l| g.ids.ids[usize::try_from(l.into_inner()).expect("u32 fits")])
+                .iter()
+                .map(|l| g.ids.ids[usize::try_from(l.load(Relaxed)).expect("u32 fits")])
                 .collect(),
         )
     };
@@ -72,8 +72,8 @@ fn run_on<S: Source>(
                 let hops = bfs(&po, Some(&pi), source()?, &Bfs::default(), &memory).map_err(e)?;
                 Ok(Values::Ints(
                     hops.distance
-                        .into_iter()
-                        .map(|d| match d.into_inner() {
+                        .iter()
+                        .map(|d| match d.load(Relaxed) {
                             UNREACHED => UNREACHABLE,
                             d => d.into(),
                         })
@@ -85,7 +85,7 @@ fn run_on<S: Source>(
                     symmetric: true,
                     sample,
                 };
-                wcc(&po, &memory, options).map(|(l, _)| ids(l)).map_err(e)
+                wcc(&po, &memory, options).map(ids).map_err(e)
             }
             Algorithm::Pr => {
                 let s = strength(&po, None, directed, &memory).map_err(e)?;

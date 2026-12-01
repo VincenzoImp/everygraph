@@ -31,11 +31,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{Memory, MemoryKind, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
-use crate::Atomics;
 use crate::edge_map::{
     Buckets, Error, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Plan, Source, all, ix,
+    one_segment, one_segment_mut,
 };
 
 /// A node without a core number yet.
@@ -99,15 +99,16 @@ impl Sampler {
 
 /// Core numbers of the undirected graph whose lists `plan` reads: `core[v]` is the
 /// largest `k` such that `v` is in the largest induced subgraph whose nodes all have at
-/// least `k` neighbours in it. Returned as the atomics they were computed in, with the
-/// reservation that holds them.
+/// least `k` neighbours in it. Returned as the atomics they were computed in.
 ///
 /// # Errors
 ///
 /// From the plan's source, or the state does not fit in the budget (about 16 bytes per
-/// node, 8 without hubs, plus the buckets). Each per-node array is one allocation, so a
-/// graph of more than 2^29 nodes needs #169, as the framework's `NodeCells` do.
-pub fn kcore<S: Source>(plan: &Plan<'_, '_, S>, memory: &Memory) -> Result<Atomics, Error> {
+/// node, 8 without hubs, plus the buckets).
+pub fn kcore<S: Source>(
+    plan: &Plan<'_, '_, S>,
+    memory: &Memory,
+) -> Result<NodeArray<AtomicU32>, Error> {
     decompose(plan, memory, Some(Sampler::for_nodes(plan.nodes())))
 }
 
@@ -116,7 +117,7 @@ fn decompose<S: Source>(
     plan: &Plan<'_, '_, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
-) -> Result<Atomics, Error> {
+) -> Result<NodeArray<AtomicU32>, Error> {
     match peel(plan, memory, sampler)? {
         Some(core) => Ok(core),
         None => {
@@ -311,19 +312,25 @@ fn peel<'g, S: Source>(
     plan: &Plan<'_, 'g, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
-) -> Result<Option<Atomics>, Error> {
+) -> Result<Option<NodeArray<AtomicU32>>, Error> {
     let n = ix(plan.nodes().into());
-    let atomics = |purpose, value: u32| -> Result<Atomics, Error> {
-        let held = memory.reserve(purpose, MemoryKind::Anonymous, n as u64 * 4)?;
-        Ok((par::collect(n, GRAIN, |_| AtomicU32::new(value)), held))
+    let atomics = |purpose, value: u32| -> Result<NodeArray<AtomicU32>, Error> {
+        Ok(NodeArray::try_from_fn(memory, purpose, n, |_| {
+            AtomicU32::new(value)
+        })?)
     };
-    let (mut degree, _d) = atomics("k-core degrees", 0)?;
-    plan.scan(&mut degree[..], all, |(): &mut (), out, i, row, _| {
-        let own = row.list.iter().filter(|&&u| u == row.node).count();
-        *out[i].get_mut() = u32::try_from(row.list.len() - own).expect("a degree below 2^32");
-    })?;
+    let mut degree = atomics("k-core degrees", 0)?;
+    plan.scan(
+        one_segment_mut(&mut degree)?,
+        all,
+        |(): &mut (), out, i, row, _| {
+            let own = row.list.iter().filter(|&&u| u == row.node).count();
+            *out[i].get_mut() = u32::try_from(row.list.len() - own).expect("a degree below 2^32");
+        },
+    )?;
+    let degrees = one_segment(&degree)?;
     let max = par::map_ranges(n, GRAIN, |r| {
-        degree[r].iter().map(|d| d.load(Relaxed)).max()
+        degrees[r].iter().map(|d| d.load(Relaxed)).max()
     })
     .into_iter()
     .flatten()
@@ -341,15 +348,15 @@ fn peel<'g, S: Source>(
     let samples = match (sampler, &sampling) {
         (Some(sampler), Some((rate, taken))) => Some(Samples {
             sampler,
-            rate: plan.per_node(&rate.0)?,
-            taken: plan.per_node(&taken.0)?,
+            rate: plan.per_node(one_segment(rate)?)?,
+            taken: plan.per_node(one_segment(taken)?)?,
         }),
         _ => None,
     };
     let mut p = Peel {
         plan,
-        degree: plan.per_node(&degree)?,
-        core: plan.per_node(&core.0)?,
+        degree: plan.per_node(degrees)?,
+        core: plan.per_node(one_segment(&core)?)?,
         samples,
         next: plan.node_set(memory)?,
         recount: plan.node_set(memory)?,
@@ -438,7 +445,7 @@ fn peel<'g, S: Source>(
 /// # Panics
 ///
 /// Never: the counts go up to the largest core number.
-pub fn shells(core: &[AtomicU32], memory: &Memory) -> Result<SegVec<u64>, Error> {
+pub fn shells(core: &NodeArray<AtomicU32>, memory: &Memory) -> Result<SegVec<u64>, Error> {
     const SHELL_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 16).expect("non-zero");
     let n = core.len();
     let value = |v: usize| ix(core[v].load(Relaxed).into());

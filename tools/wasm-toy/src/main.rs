@@ -24,6 +24,8 @@ fn main() -> ExitCode {
     println!("degree-hash nodes={nodes} edges={edges} seed={seed} hash={hash:016x}");
     let hash = everygraph_wasm_toy::kernels_hash(nodes, edges, seed);
     println!("kernels-hash nodes={nodes} edges={edges} seed={seed} hash={hash:016x}");
+    let (segments, hash) = everygraph_wasm_toy::node_array_hash(nodes, seed);
+    println!("node-array len={nodes} seed={seed} segments={segments} hash={hash:016x}");
     let digests = everygraph_wasm_toy::golden::digests();
     for (name, digest) in digests {
         println!("golden {name}={digest:016x}");

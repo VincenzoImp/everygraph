@@ -143,7 +143,7 @@ fn run(
                 } else {
                     peel(&plan, &memory, sampler).unwrap()
                 };
-                core.map(|(c, _)| c.into_iter().map(AtomicU32::into_inner).collect())
+                core.map(|c| c.iter().map(|a| a.load(Relaxed)).collect())
             },
         )
     })

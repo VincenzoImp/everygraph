@@ -14,7 +14,9 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, NodeId, ReadError, par};
+use everygraph_core::{
+    Budget, ByteSource, Memory, MemorySource, NodeArray, NodeId, ReadError, par,
+};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::edge_map::{Compressed, FRONTIER_GRAIN, Node, Plan, Settings, Source};
@@ -185,13 +187,13 @@ fn a_sparse_filter_reads_only_the_records_of_the_nodes_that_pass() {
 fn components_read_one_pass_and_the_small_components() {
     let (encoded, index) = encoded(20_000);
     let memory = Memory::unlimited();
-    let load = |cells: Vec<AtomicU32>| -> Vec<u32> {
-        cells.into_iter().map(AtomicU32::into_inner).collect()
+    let load = |cells: NodeArray<AtomicU32>| -> Vec<u32> {
+        cells.iter().map(|a| a.load(Relaxed)).collect()
     };
     let options = WccOptions::default();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     let expected = Plan::with(&heap, &memory, Settings::default(), |plan| {
-        load(wcc(&plan, &memory, options).unwrap().0)
+        load(wcc(&plan, &memory, options).unwrap())
     });
     assert!(expected.iter().zip(0..).filter(|&(&l, v)| l == v).count() > 100);
     let data = Counted::new(&encoded.data);
@@ -201,7 +203,7 @@ fn components_read_one_pass_and_the_small_components() {
         data.take();
         let labels = Plan::with(&stream, &memory, stream.settings(), |plan| {
             par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-                load(wcc(&plan, &memory, options).unwrap().0)
+                load(wcc(&plan, &memory, options).unwrap())
             })
             .unwrap()
         });
@@ -223,11 +225,8 @@ fn a_stream_of_bytes_in_memory_reads_nothing() {
     let options = WccOptions::default();
     let components = |source: &Compressed<'_>, settings| {
         Plan::with(source, &memory, settings, |plan| {
-            let labels = wcc(&plan, &memory, options).unwrap().0;
-            labels
-                .into_iter()
-                .map(AtomicU32::into_inner)
-                .collect::<Vec<u32>>()
+            let labels = wcc(&plan, &memory, options).unwrap();
+            labels.iter().map(|l| l.load(Relaxed)).collect::<Vec<u32>>()
         })
     };
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
