@@ -228,6 +228,13 @@ impl<'g> Step<'_, 'g> {
     /// round; any other node waits in its bucket. A node of a later bucket that had a
     /// distance was told to the buckets when it got it, as every node of a later bucket
     /// is: its key went down.
+    ///
+    /// Inlined into the body: a call takes the row through a copy, which the body makes
+    /// with 16-byte loads of a row that the driver wrote with 8-byte stores. The core
+    /// cannot forward such a load, so each row waits until the rows before it retire,
+    /// and their misses no longer overlap (#553: twice the store-to-load conflicts and
+    /// about 1.35× the time on web-google at one thread).
+    #[inline(always)]
     fn relax(&self, row: Row<'_, 'g>, queue: &mut VecDeque<Node<'g>>) {
         let d = f64::from_bits(self.dist[row.node].load(Relaxed));
         for (&v, &c) in row.list.iter().zip(&self.costs[row.entries()]) {
