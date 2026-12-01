@@ -31,7 +31,7 @@ const USAGE: &str = "usage:
         [--require-python] [--max-findings N] [--show N]
   everygraph-oracle seeded-bugs [--corpus DIR]
   everygraph-oracle golden --dir DIR [--data-root ROOT] [--cache DIR] [--only NAME]... [--require-all]
-        [--max-memory GIB]
+        [--relations] [--max-memory GIB]
   everygraph-oracle ldbc --graphs DIR [--only NAME]... [--algorithms bfs,pr,...]
         [--implementations spec,first-seen,oracle] [--expect FILE] [--json FILE]
         [--max-memory GIB]
@@ -199,11 +199,12 @@ fn regime(s: &str) -> Result<Regime, String> {
 
 fn summarize(name: &str, report: &plugin::Report, show: usize, seconds: f64) {
     println!(
-        "{name}: {} graphs, {} graph-kernel pairs checked ({} unsupported), {} runs, {} Python comparisons, {} pairs without a Python answer, {} findings, {seconds:.1} s",
+        "{name}: {} graphs, {} graph-kernel pairs checked ({} unsupported), {} runs, {} runs for relations, {} Python comparisons, {} pairs without a Python answer, {} findings, {seconds:.1} s",
         report.graphs,
         report.checked,
         report.unsupported,
         report.runs,
+        report.relation_runs,
         report.python_comparisons,
         report.python_missing,
         report.findings.len()
@@ -289,6 +290,7 @@ fn cmd_check(a: &mut Args) -> Result<bool, String> {
     let options = Options {
         skip_rust_reference: which == "reference",
         max_findings,
+        ..Options::default()
     };
     let t = Instant::now();
     let report = plugin::run(plugin.as_ref(), &graphs, options);
@@ -369,6 +371,7 @@ fn cmd_golden(a: &mut Args) -> Result<bool, String> {
     if let Some(m) = a.value("--max-memory") {
         roots.max_memory = gib(&m)?;
     }
+    roots.relations = a.flag("--relations");
     let only = a.values("--only");
     let require = a.flag("--require-all");
     a.finish()?;

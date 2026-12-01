@@ -126,3 +126,8 @@ fn undirected_loop_counted_once_in_pagerank_is_caught_by_two_families() {
     assert_eq!(Bug::UndirectedLoopOnceInPageRank.required().1, 2);
     caught(Bug::UndirectedLoopOnceInPageRank);
 }
+
+#[test]
+fn components_merged_across_chunks_are_caught_by_the_certificate() {
+    caught(Bug::MergesAcrossChunks);
+}
