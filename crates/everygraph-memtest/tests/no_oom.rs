@@ -20,13 +20,16 @@
     reason = "the measured values are the tests' report"
 )]
 
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+
+use everygraph_core::par;
 
 use everygraph_memtest::counting::Counting;
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
 use everygraph_memtest::ops::{Input, Kernel, OPS, Op, Regime, known};
 use everygraph_memtest::probe::{
-    Boundary, Declared, Outcome, Run, alone, measure, refuse_each, top_slope,
+    Boundary, Declared, Outcome, Run, alone, measure, refuse_each, top_slope, warm_up,
 };
 use everygraph_memtest::search::{climb, growth};
 
@@ -307,6 +310,45 @@ fn search(sizes: &[u32], measure_start: bool, steps: usize, dir: &Path) {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A graph the search found on CI, where SSSP's workers held a hub's list whole and
+/// their fusion queues outside the budget: it took more than [`THREADS`] workers to show
+/// on this graph, so it is measured at more.
+#[test]
+fn sssp_holds_no_untracked_heap_that_grows_at_more_threads() {
+    let recipe = Recipe {
+        name: "sssp hubs",
+        n: 1024,
+        degree16: 16,
+        hubs: 4,
+        hub_share: 512,
+        chain_share: 0,
+        component: 0,
+        repeats: 1,
+        isolated_share: 512,
+        stride: 1,
+        text: false,
+        seed: 1,
+    };
+    let op = Op::Kernel(Kernel::Sssp, Regime::Streamed);
+    alone(|| {
+        let dir = Dir::new("sssp-threads");
+        for threads in [8, 16] {
+            let threads = NonZeroUsize::new(threads).expect("non-zero");
+            let g = par::with_threads(threads, || {
+                warm_up(threads.get());
+                growth(&[op], &recipe, &SIZES, &dir.0)
+            })
+            .expect("a pool of threads");
+            let s = top_slope(&g[0].points);
+            eprintln!(
+                "{threads} threads: {s:.3} B/node by phase {:?}",
+                g[0].phases
+            );
+            assert!(s <= SLOPE_LIMIT, "{threads} threads: {s:.3} B/node");
+        }
+    });
 }
 
 /// The nightly sizes: up to 2^18 nodes, where reduction blocks stop growing in number.
