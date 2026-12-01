@@ -36,6 +36,12 @@ use crate::graphs::Recipe;
 /// Threads of every operation, so that per-thread buffers are the same at every size.
 pub const THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
+/// An ingest on 16 threads: its blocks in flight, one per thread, are most of its
+/// smallest budget.
+pub const WIDE_INGEST: Op = Op::Ingest {
+    threads: NonZeroUsize::new(16).unwrap(),
+};
+
 /// Rows per chunk of the dictionary's key source.
 const KEY_CHUNK: usize = 1 << 12;
 
@@ -70,7 +76,14 @@ impl Input {
         let text = MmapSource::open(dir.join(EDGES)).expect("the edge list");
         let scratch = dir.join("scratch");
         std::fs::create_dir_all(&scratch).expect("the scratch directory");
-        ingest_into(&text, &Memory::unlimited(), &scratch, &dir.join(GRAPH)).expect("the build");
+        ingest_into(
+            &text,
+            &Memory::unlimited(),
+            &scratch,
+            &dir.join(GRAPH),
+            THREADS,
+        )
+        .expect("the build");
         std::fs::remove_dir(&scratch).expect("an empty scratch directory");
         Self::reopen(dir)
     }
@@ -99,21 +112,21 @@ impl Input {
         }
     }
 
-    /// The budget in which an operation on this input has `ledger` bytes for its ledger,
-    /// beside its reserve (`docs/ux-contract.md` P-21).
+    /// The budget in which an operation on this input on `threads` threads has `ledger`
+    /// bytes for its ledger, beside its reserve (`docs/ux-contract.md` P-21).
     #[must_use]
-    pub fn budget_for(&self, ledger: u64) -> u64 {
+    pub fn budget_for(&self, ledger: u64, threads: NonZeroUsize) -> u64 {
         ledger.saturating_add(everygraph_core::reserve(
-            THREADS.get(),
+            threads.get(),
             self.graph.len(),
             ledger,
         ))
     }
 
-    /// The ledger of an operation on this input within `budget`.
+    /// The ledger of an operation on this input on `threads` threads within `budget`.
     #[must_use]
-    pub fn ledger_within(&self, budget: u64) -> u64 {
-        everygraph_core::ledger_within(budget, THREADS.get(), self.graph.len())
+    pub fn ledger_within(&self, budget: u64, threads: NonZeroUsize) -> u64 {
+        everygraph_core::ledger_within(budget, threads.get(), self.graph.len())
     }
 
     /// Heap bytes the input holds: what a child process holds before the operation.
@@ -155,9 +168,10 @@ fn ingest_into<S: ByteSource + Sync>(
     memory: &Memory,
     scratch: &Path,
     out: &Path,
+    threads: NonZeroUsize,
 ) -> Result<(), Failure> {
     let reader = TextReader::open(text, &text_options()).map_err(other)?;
-    let options = BuildOptions::new(GraphOptions::default(), THREADS);
+    let options = BuildOptions::new(GraphOptions::default(), threads);
     let spec = Spec {
         operation: "memtest",
         output: out.display().to_string(),
@@ -295,8 +309,11 @@ pub enum Kernel {
 /// An operation under test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
-    /// `everygraph ingest`: the edge list to a graph file, checked.
-    Ingest,
+    /// `everygraph ingest`: the edge list to a graph file, checked, on `threads` threads.
+    Ingest {
+        /// The threads of the build and of its pool.
+        threads: NonZeroUsize,
+    },
     /// The identifier dictionary of the edge list's keys (#34).
     Dictionary,
     /// A kernel over the graph file.
@@ -330,7 +347,7 @@ pub struct Known {
 
 /// The known findings.
 pub const KNOWN: [Known; 1] = [Known {
-    op: Op::Ingest,
+    op: Op::Ingest { threads: THREADS },
     // The first pass is the dictionary's read of the text: its phases, the time before
     // its first reservation, and the blocks' digests, which are reserved just before it
     // (`build/rows.rs`, `Fingerprints`). The dictionary alone is checked as
@@ -356,7 +373,10 @@ pub const KNOWN: [Known; 1] = [Known {
 /// The known finding of `op`, if there is one.
 #[must_use]
 pub fn known(op: Op) -> Option<&'static Known> {
-    KNOWN.iter().find(|k| k.op == op)
+    let ingest = |op| matches!(op, Op::Ingest { .. });
+    KNOWN
+        .iter()
+        .find(|k| k.op == op || (ingest(k.op) && ingest(op)))
 }
 
 /// Every operation, each kernel in both regimes.
@@ -364,7 +384,7 @@ pub const OPS: [Op; 21] = {
     use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, LeidenFast, PageRank, Sssp, Wcc};
     use Regime::{Mapped, Streamed};
     [
-        Op::Ingest,
+        Op::Ingest { threads: THREADS },
         Op::Dictionary,
         Op::Kernel(PageRank, Mapped),
         Op::Kernel(Bfs, Mapped),
@@ -393,6 +413,8 @@ impl Op {
     #[must_use]
     pub fn name(self) -> String {
         match self {
+            Self::Ingest { threads } if threads == THREADS => "ingest".into(),
+            Self::Ingest { threads } => format!("ingest/{threads}-threads"),
             Self::Kernel(k, r) => format!("{k:?}/{r:?}").to_lowercase(),
             other => format!("{other:?}").to_lowercase(),
         }
@@ -401,7 +423,18 @@ impl Op {
     /// The operation of [`name`](Self::name).
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        OPS.into_iter().find(|op| op.name() == name)
+        OPS.into_iter()
+            .chain([WIDE_INGEST])
+            .find(|op| op.name() == name)
+    }
+
+    /// The threads the operation runs on.
+    #[must_use]
+    pub const fn threads(self) -> NonZeroUsize {
+        match self {
+            Self::Ingest { threads } => threads,
+            _ => THREADS,
+        }
     }
 
     /// The smallest budget the engine declares for the operation on `input` before it
@@ -416,10 +449,10 @@ impl Op {
     #[must_use]
     pub fn declared_minimum(self, input: &Input) -> Option<u64> {
         match self {
-            Self::Ingest => {
+            Self::Ingest { threads } => {
                 let reader = TextReader::open(&input.text, &text_options()).expect("the edge list");
                 let sample = Sample::of(&reader).expect("a sample")?;
-                let options = BuildOptions::new(GraphOptions::default(), THREADS);
+                let options = BuildOptions::new(GraphOptions::default(), threads);
                 Some(estimate(&sample, &options, u64::MAX).smallest_budget)
             }
             Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),
@@ -444,9 +477,9 @@ impl Op {
     /// memory.
     pub fn run(self, input: &Input, memory: &Memory, scratch: &Path) -> Result<(), Failure> {
         match self {
-            Self::Ingest => {
+            Self::Ingest { threads } => {
                 let out = scratch.join(GRAPH);
-                let built = ingest_into(&input.text, memory, scratch, &out);
+                let built = ingest_into(&input.text, memory, scratch, &out, threads);
                 let _ = std::fs::remove_file(out);
                 built
             }
@@ -466,7 +499,7 @@ impl Op {
                 // refused before any work. The budget is what is left, what the open
                 // file holds, and the reserve, which the ledger leaves out.
                 let held = u64::try_from(g.index().heap_bytes()).unwrap_or(u64::MAX);
-                let budget = input.budget_for(memory.available().saturating_add(held));
+                let budget = input.budget_for(memory.available().saturating_add(held), THREADS);
                 if let Some(r) = kernel
                     .plan(&g, input, budget, 0)
                     .and_then(|p| p.refusal().cloned())

@@ -61,14 +61,17 @@ mod detect;
 mod parse;
 mod time;
 
+use std::alloc::Allocator;
 use std::fmt;
 use std::io::Read;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{ByteSource, ReadError, par, widen};
+use everygraph_core::{ByteSource, Pages, ReadError, par, widen};
 
 pub use parse::{Ids, Strings};
+
+use crate::ids::Buf;
 
 /// How fields are separated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -691,10 +694,10 @@ impl<S: ByteSource + Sync> TextReader<S> {
 
     /// Reads the text of chunk `block` into `buf`, as [`chunk_lines`](Self::chunk_lines)
     /// does.
-    fn block_text(
+    fn block_text<A: Allocator>(
         &self,
         block: usize,
-        buf: &mut Vec<u8>,
+        buf: &mut Vec<u8, A>,
     ) -> Result<(Range<usize>, Option<Range<usize>>), ReadError> {
         let (len, chunk) = (self.source.len(), widen(self.tuning.chunk));
         let k = self.data_start / chunk + widen(block);
@@ -709,12 +712,15 @@ impl<S: ByteSource + Sync> TextReader<S> {
         self.tuning.chunk + 1 + self.tuning.max_line + self.tuning.step
     }
 
-    /// Buffers to read blocks in with [`read_block_into`](Self::read_block_into).
+    /// Buffers to read blocks in with [`read_block_into`](Self::read_block_into), the
+    /// text's from `pages`.
     #[must_use]
-    pub fn block_buffers(&self) -> BlockBuffers {
+    pub fn block_buffers(&self, pages: Pages) -> BlockBuffers {
         let rows = self.tuning.piece_rows;
+        let mut text = Vec::new_in(pages.allocator());
+        text.reserve_exact(self.text_bytes());
         BlockBuffers {
-            text: Vec::with_capacity(self.text_bytes()),
+            text,
             part: parse::Partial::new(self.plan.empty_batch(rows, self.tuning.max_line), rows),
         }
     }
@@ -863,11 +869,11 @@ impl<S: ByteSource + Sync> TextReader<S> {
 
     /// Reads the lines that start in `start..end` into `buf`. Returns the range of
     /// `buf` holding whole lines, and the start of a last line too long to read whole.
-    fn chunk_lines(
+    fn chunk_lines<A: Allocator>(
         &self,
         start: u64,
         end: u64,
-        buf: &mut Vec<u8>,
+        buf: &mut Vec<u8, A>,
     ) -> Result<(Range<usize>, Option<Range<usize>>), ReadError> {
         let len = self.source.len();
         let lead = u64::from(start > self.data_start);
@@ -996,7 +1002,7 @@ fn split_lines(text: &[u8], size: usize) -> Vec<usize> {
 /// block, it holds [`TextReader::block_memory`] bytes and never grows.
 #[derive(Debug)]
 pub struct BlockBuffers {
-    text: Vec<u8>,
+    text: Buf<u8>,
     part: parse::Partial,
 }
 
@@ -1137,11 +1143,11 @@ fn oversized(len: u64) -> ReadError {
 }
 
 /// Replaces the contents of `buf` with the bytes `start..end` of `source`.
-fn read_into(
+fn read_into<A: Allocator>(
     source: &impl ByteSource,
     start: u64,
     end: u64,
-    buf: &mut Vec<u8>,
+    buf: &mut Vec<u8, A>,
 ) -> Result<(), ReadError> {
     let n = usize::try_from(end - start).map_err(|_| oversized(end - start))?;
     // Resized, not cleared: the bytes are overwritten, so only growth is zeroed.
@@ -1149,11 +1155,11 @@ fn read_into(
     source.read_at(start, buf)
 }
 
-fn extend_from(
+fn extend_from<A: Allocator>(
     source: &impl ByteSource,
     start: u64,
     end: u64,
-    buf: &mut Vec<u8>,
+    buf: &mut Vec<u8, A>,
 ) -> Result<(), ReadError> {
     let n = usize::try_from(end - start).map_err(|_| oversized(end - start))?;
     let old = buf.len();

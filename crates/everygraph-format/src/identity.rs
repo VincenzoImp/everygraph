@@ -17,6 +17,7 @@
 //! [`GROUP`] nodes and, but for one long list, about [`GROUP`] entries; the groups are
 //! a function of the degrees alone, and are hashed in parallel.
 
+use std::alloc::Allocator;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -328,36 +329,47 @@ fn read_part<'f, S: ByteSource>(
 
 /// The most memory [`compute`] reserves for the lists of a graph of `nodes` nodes and
 /// `entries` entries, whose records take `data_bytes`, with `events` stored events when
-/// it has a `.events` section, whose longest list has `longest` entries, on `threads`
-/// threads: the index read a part at a time (twice its bound), the `.events` section and
-/// its parse, the group starts and leaves, and per thread one group's records and one
-/// list. A build checks it before any work, with its other steps.
+/// it has a `.events` section, on as many threads as `longest` has lengths: the index
+/// read a part at a time (twice its bound), the `.events` section and its parse, the
+/// group starts and leaves, and per task that runs one group's records and one list.
+/// `longest` bounds the longest lists, one per thread, in any order; a list is also at
+/// most `nodes` long. A build checks it before any work, with its other steps.
 #[must_use]
 pub fn pass_bytes(
     nodes: u64,
     entries: u64,
     data_bytes: u64,
     events: Option<u64>,
-    longest: u64,
-    threads: usize,
+    longest: &[u64],
 ) -> u64 {
     let index = index_bytes_bound(nodes, entries, data_bytes).unwrap_or(u64::MAX);
     let events = events.map_or(0, |e| {
         events_section_bytes(entries, e).map_or(u64::MAX, |b| b.saturating_mul(3))
     });
     let groups = nodes / u64::from(GROUP) + entries / u64::from(GROUP) + 2;
-    // A group's records: at most a run of GROUP entries and one long list, and no more
-    // than the data.
-    let group = (u64::from(GROUP) + longest).min(entries);
-    let per_task = (record_bound(group) + u64::from(GROUP))
-        .min(data_bytes)
-        .saturating_add(4 * (longest + 3));
-    let tasks = (threads as u64).min(groups.div_ceil(GROUPS_PER_TASK.get() as u64));
+    // A task's buffers grow to its largest group and its longest list. A group's records
+    // are at most a run of GROUP entries and one long list, and no more than the data.
+    // The tasks that run at once hold different lists, so the longest lists bound them.
+    let per_task = |list: u64| {
+        let list = list.min(nodes);
+        let group = (u64::from(GROUP) + list).min(entries);
+        (record_bound(group) + u64::from(GROUP))
+            .min(data_bytes)
+            .saturating_add(4 * (list + 3))
+    };
+    let mut longest = longest.to_vec();
+    longest.sort_unstable_by(|a, b| b.cmp(a));
+    let tasks =
+        usize::try_from(groups.div_ceil(GROUPS_PER_TASK.get() as u64)).unwrap_or(usize::MAX);
+    let lists = longest
+        .into_iter()
+        .take(tasks)
+        .fold(0, |sum: u64, list| sum.saturating_add(per_task(list)));
     index
         .saturating_mul(2)
         .saturating_add(events)
         .saturating_add(groups * 36)
-        .saturating_add(per_task.saturating_mul(tasks))
+        .saturating_add(lists)
 }
 
 /// Records what a build records (spec § 6): adds `record`, with the graph identity and
@@ -606,11 +618,11 @@ impl<'f, S: ByteSource> Bytes<'f, S> {
     }
 
     /// Bytes `range` of the section, borrowed or read into `buf` (reserved in `held`).
-    pub(crate) fn get<'b>(
+    pub(crate) fn get<'b, A: Allocator>(
         &self,
         start: u64,
         end: u64,
-        buf: &'b mut Vec<u8>,
+        buf: &'b mut Vec<u8, A>,
         held: &mut Reservation,
     ) -> Result<&'b [u8], Stop>
     where
@@ -647,8 +659,8 @@ pub(crate) fn whole<'f, S: ByteSource>(
 /// `len`, and while it moves, `held` covers the old block beside the new one: a doubled
 /// capacity, or the old block, would be heap no reservation holds, as large as the
 /// longest list (a hub's).
-fn lengthen<T: Copy + Default>(
-    buf: &mut Vec<T>,
+fn lengthen<T: Copy + Default, A: Allocator>(
+    buf: &mut Vec<T, A>,
     len: usize,
     held: &mut Reservation,
 ) -> Result<(), Stop> {
@@ -718,7 +730,10 @@ pub(crate) fn scan<S: ByteSource + Sync>(
     let starts = group_starts(index);
     let decoder = Decoder::best();
     let per_task = par::map_ranges(starts.len() - 1, GROUPS_PER_TASK, |groups| {
-        let (mut piece, mut list) = (Vec::new(), Vec::new());
+        // From the budget's pages: a buffer as long as a hub's list goes back to the
+        // system when the task ends, not to its thread's heap.
+        let pages = memory.pages().allocator();
+        let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
         let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
         let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
         let mut found = Scan::default();

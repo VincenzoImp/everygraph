@@ -16,7 +16,7 @@ use everygraph_format::container::{Kind, Writer};
 use super::columns::{self, Item, Out, Stored};
 use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
-use super::layout::{Costs, Layout};
+use super::layout::{Costs, Layout, Work};
 use super::rows::{BlockCounts, ItemCounts, Items, each_block};
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, SLACK_SHIFT, Tuning, widen};
 use crate::ids::Scratch;
@@ -74,9 +74,16 @@ pub(super) struct Written {
 pub(super) fn fixed_bytes<T: Item>(threads: usize, tuning: &Tuning, columns: usize) -> u64 {
     widen(threads) * widen(tuning.spill_batch) * widen(size_of::<(u32, T)>())
         + 8 * fill::SPILL_BUFFER
-        + widen(super::finish::MULTIPLICITY_BUFFER)
+        + list_buffers(columns)
+}
+
+/// The buffers of [`fixed_bytes`] still held after the items are read: the
+/// multiplicities, the column files, the statistics, and the reader of a spill file.
+fn list_buffers(columns: usize) -> u64 {
+    widen(super::finish::MULTIPLICITY_BUFFER)
         + widen(columns * columns::COLUMN_BUFFER)
         + widen(STATS_HEAP_BYTES)
+        + widen(fill::READ_BUFFER)
 }
 
 /// `tuning` for items `T`: a segment of the bucket columns is one allocation.
@@ -115,8 +122,13 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
 
     let events = graph.duplicates == Duplicates::Events;
     let available = memory.available() + counts.bytes();
-    let fixed = fixed_bytes::<T>(cx.threads, tuning, columns);
-    let work = (available - (available >> SLACK_SHIFT)).saturating_sub(fixed);
+    // What the reads hold is given back before the lists are finished.
+    let after = available.saturating_add(items.held());
+    let work = Work {
+        reading: (available - (available >> SLACK_SHIFT))
+            .saturating_sub(fixed_bytes::<T>(cx.threads, tuning, columns)),
+        after: (after - (after >> SLACK_SHIFT)).saturating_sub(list_buffers(columns)),
+    };
     let values = counts
         .values()
         .ok_or(BuildError::TooLarge("a node with 2^32 items or more"))?;

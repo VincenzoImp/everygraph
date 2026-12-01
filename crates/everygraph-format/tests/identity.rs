@@ -12,7 +12,9 @@
 
 mod support;
 
-use everygraph_core::{Memory, MemorySource};
+use std::sync::Arc;
+
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
@@ -20,7 +22,7 @@ use everygraph_format::columns::{
 use everygraph_format::container::{
     ColumnDigest, Container, GraphIdentity, Kind, Provenance, Writer, compact,
 };
-use everygraph_format::identity::{Digests, GROUP, compute, seal};
+use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
 
@@ -144,6 +146,86 @@ fn the_identity_is_the_spec_digest_of_the_lists() {
         }
     }
     assert_eq!(identity(&Vec::new(), false), GraphIdentity::of_no_graph());
+}
+
+/// A source read only by copies, as a file being written is: the pass reads each
+/// group's records into a buffer.
+struct Unmapped<'a>(&'a Mem);
+
+impl ByteSource for Unmapped<'_> {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.0.read_at(offset, buf)
+    }
+}
+
+/// The pass holds at most [`pass_bytes`] for the longest list, whether that is given as
+/// its length or as a build counts it, by items (at least its entries, and beyond the
+/// node count on a multigraph). The tests run on one thread: one task at a time.
+#[test]
+fn the_pass_holds_at_most_its_bound() {
+    // Hubs, each with a list of more than a group, and a multigraph whose lists have
+    // more events than the graph has nodes.
+    let hubs: Lists = (0..3 * GROUP)
+        .map(|v| match v {
+            0..3 => (3..3 * GROUP).map(|t| (t, 1)).collect(),
+            _ => (0..3).map(|t| (t, 1)).collect(),
+        })
+        .collect();
+    let mut cases = families();
+    cases.push(("hubs", hubs));
+    cases.push(("heavy multigraph", random(3, 40, 30, 9)));
+    for (family, lists) in cases {
+        let w = graph(&lists);
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        compute(&Unmapped(w.sink()), w.entries(), true, &memory).unwrap();
+        let entries = lists.iter().map(Vec::len).sum::<usize>() as u64;
+        let events: u64 = lists.iter().flatten().map(|&(_, m)| m).sum();
+        let data = w.get("adjacency.out.data").unwrap().len;
+        let longest = lists.iter().map(Vec::len).max().unwrap_or(0) as u64;
+        let items = lists.iter().map(|l| l.iter().map(|&(_, m)| m).sum()).max();
+        for list in [longest, items.unwrap_or(0)] {
+            let bound = pass_bytes(
+                lists.len() as u64,
+                entries,
+                data,
+                (events > entries).then_some(events),
+                &[list],
+            );
+            assert!(
+                budget.peak() <= bound,
+                "{family}: {} above {bound}",
+                budget.peak()
+            );
+        }
+        assert_eq!(budget.used(), 0, "{family}");
+    }
+}
+
+/// The bound adds the longest lists of the tasks that can run at once: no more of them
+/// than the pass has tasks, each list at most the node count, in any order.
+#[test]
+fn the_bound_adds_the_longest_lists_of_the_tasks_that_run() {
+    let (nodes, entries, data) = (1 << 20, 1 << 26, 1 << 28);
+    let bound = |longest: &[u64]| pass_bytes(nodes, entries, data, None, longest);
+    let one = bound(&[1 << 20]) - bound(&[]);
+    assert!(one > 0);
+    assert_eq!(
+        bound(&[1 << 22]),
+        bound(&[1 << 20]),
+        "a list is at most `nodes`"
+    );
+    assert_eq!(bound(&[5, 1 << 20, 7]), bound(&[1 << 20, 7, 5]));
+    assert!(bound(&[1 << 20, 1 << 20]) - bound(&[]) == 2 * one);
+    // 2^20 nodes and 2^26 entries make 1,042 groups, 131 tasks of 8: a 132nd list adds
+    // nothing.
+    let lists = vec![1 << 20; 200];
+    assert_eq!(bound(&lists), bound(&lists[..131]));
+    assert!(bound(&lists[..130]) < bound(&lists[..131]));
 }
 
 proptest! {

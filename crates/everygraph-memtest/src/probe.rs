@@ -96,7 +96,17 @@ fn signed(bytes: u64) -> i64 {
 
 static ONE: Mutex<()> = Mutex::new(());
 
-/// Runs a test's work `f` alone, on a pool of [`THREADS`] threads that have all started.
+/// Runs a test's work `f` alone, on a pool of [`THREADS`] threads that have all started
+/// ([`alone_on`]).
+///
+/// # Panics
+///
+/// If the pool cannot be made.
+pub fn alone<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    alone_on(THREADS, f)
+}
+
+/// Runs a test's work `f` alone, on a pool of `threads` threads that have all started.
 ///
 /// Alone: the counters are global, so nothing else may allocate while a run is
 /// measured, and the tests of a binary run on several threads under `cargo test`.
@@ -107,10 +117,10 @@ static ONE: Mutex<()> = Mutex::new(());
 /// # Panics
 ///
 /// If the pool cannot be made.
-pub fn alone<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+pub fn alone_on<R: Send>(threads: NonZeroUsize, f: impl FnOnce() -> R + Send) -> R {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    par::with_threads(THREADS, || {
-        warm_up(THREADS.get());
+    par::with_threads(threads, || {
+        warm_up(threads.get());
         f()
     })
     .expect("a pool of threads")

@@ -24,7 +24,7 @@ use std::path::Path;
 
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
-use everygraph_memtest::ops::{Input, OPS, Op, known};
+use everygraph_memtest::ops::{Input, OPS, Op, WIDE_INGEST, known};
 
 /// Most anonymous bytes above the ledger's peak (the "untracked" gap): what the counting
 /// allocator allows (512 KiB in `no_oom.rs`), what the allocator keeps after frees,
@@ -106,7 +106,9 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
     };
     let peak = unlimited.ledger_peak.max(1);
     for &f in fractions {
-        one(Some(input.budget_for((peak as f64 * f) as u64)));
+        one(Some(
+            input.budget_for((peak as f64 * f) as u64, op.threads()),
+        ));
     }
     for &b in extra {
         one(Some(b));
@@ -131,8 +133,9 @@ fn the_process_stays_within_its_budget() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The nightly matrix: larger graphs of two families, budgets across each operation's
-/// peak and the fixed budgets of issue #53 from 0.5 to 8 GiB.
+/// The nightly matrix: larger graphs of four families, budgets across each operation's
+/// peak and the fixed budgets of issue #53 from 0.5 to 8 GiB, and the ingest of text
+/// identifiers at 16 threads too.
 #[test]
 #[ignore = "an hour, gigabytes: cargo test --release -p everygraph-memtest --test cgroup -- --ignored"]
 fn the_process_stays_within_its_budget_nightly() {
@@ -151,7 +154,9 @@ fn the_process_stays_within_its_budget_nightly() {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("everygraph-memtest-cgroup-{}", std::process::id()));
         let input = Input::prepare(&recipe, &dir);
-        for op in OPS {
+        // Text identifiers make the largest blocks in flight, one per thread.
+        let wide = recipe.text.then_some(WIDE_INGEST);
+        for op in OPS.into_iter().chain(wide) {
             failures.extend(matrix(
                 op,
                 &recipe,

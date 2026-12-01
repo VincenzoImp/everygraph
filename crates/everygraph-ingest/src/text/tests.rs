@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use everygraph_core::MemorySource;
+use everygraph_core::{MemorySource, Pages};
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
 use super::*;
@@ -70,7 +70,7 @@ fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
     let reader = TextReader::open_tuned(MemorySource::new(bytes), options, tuning)
         .map_err(|e| e.to_string())?;
     let blocks = reader.blocks().unwrap().expect("plain text");
-    let mut buffers = reader.block_buffers();
+    let mut buffers = reader.block_buffers(Pages::HEAP);
     let held = |b: &BlockBuffers| widen(b.text.capacity()) + parse::heap_bytes(&b.part.batch);
     assert_eq!(held(&buffers), reader.block_memory());
     let mut rows = Vec::new();

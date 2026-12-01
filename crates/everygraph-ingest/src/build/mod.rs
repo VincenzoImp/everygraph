@@ -72,7 +72,7 @@ use everygraph_format::container::{Container, ContainerError, Entry, Kind, Prove
 use everygraph_format::identity::{self, DigestError};
 
 use crate::ids::{
-    self, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
+    self, Buf, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
 };
 use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
@@ -985,6 +985,24 @@ impl<S: ByteSource> ByteSource for Stoppable<'_, S> {
         }
         self.source.read_at(offset, buf)
     }
+}
+
+/// An empty buffer with room for `len` elements, from the pages of `memory`: a large one
+/// goes back to the system when it is dropped, so that no thread's heap keeps it
+/// (`design/DECISIONS.md`, "Large buffers get pages of their own"). The caller has
+/// reserved it as `purpose`.
+pub(crate) fn buffer<T>(
+    memory: &Memory,
+    len: usize,
+    purpose: &'static str,
+) -> Result<Buf<T>, BuildError> {
+    ids::buf(memory.pages(), len).map_err(|e| {
+        MemoryError::AllocationFailed {
+            purpose,
+            bytes: e.bytes,
+        }
+        .into()
+    })
 }
 
 /// [`BuildError::Stopped`] if `progress` asked to stop: checked at the start of each

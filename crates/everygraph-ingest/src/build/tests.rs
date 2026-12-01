@@ -576,16 +576,34 @@ fn output_does_not_depend_on_threads_or_budget() {
     assert!(digests.windows(2).all(|w| w[0] == w[1]), "{digests:?}");
 }
 
+/// What the build reserves after the lists are cut (`Layout::new`), which checks first
+/// that the budget holds each of them.
+const AFTER_THE_CUT: [&str; 6] = [
+    "buckets being finished",
+    "spilled targets",
+    "spilled sources",
+    "spill reader",
+    "events section",
+    "graph digest",
+];
+
 /// Every budget either gives the same bytes or is refused with `Budget`, never a panic
-/// or another error; a refused build leaves no commit in its sink. Integer keys at
-/// budgets below their dictionary's bitmap are refused, never given the hashed form.
+/// or another error; a refused build leaves no commit in its sink. A refusal comes no
+/// later than the cut of the lists, at any number of threads. Integer keys at budgets
+/// below their dictionary's bitmap are refused, never given the hashed form.
 #[test]
 fn every_budget_gives_the_same_bytes_or_a_refusal() {
-    let text = mixed_text(3_000, 0);
-    for (ids, directed) in [
-        (IdType::Integer, false),
-        (IdType::String, false),
-        (IdType::Integer, true),
+    // And a hub, whose bucket is the largest step after the reads at some budgets; its
+    // items stay within a segment of `SMALL`.
+    let mut text = mixed_text(3_000, 0);
+    for v in 1..3_000 {
+        text.extend_from_slice(format!("10000\t{}\n", 10_000 + v * 3).as_bytes());
+    }
+    for (ids, directed, threads) in [
+        (IdType::Integer, false, 4),
+        (IdType::String, false, 1),
+        (IdType::String, false, 16),
+        (IdType::Integer, true, 16),
     ] {
         let graph = GraphOptions {
             directed,
@@ -594,7 +612,7 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
         let large = Run {
             ids,
             chunk: 1024,
-            threads: 4,
+            threads,
             ..Run::new(graph)
         };
         let (reference, _) = large.bytes(&text).unwrap();
@@ -615,6 +633,10 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
                 Err(BuildError::Budget(refusal)) => {
                     refused += 1;
                     assert!(Container::open(sink).is_err(), "budget {budget}");
+                    assert!(
+                        !AFTER_THE_CUT.contains(&refusal.purpose),
+                        "{ids:?}, {threads} threads, budget {budget}: {refusal:?}"
+                    );
                     // A refused bitmap names its whole bound, so that the budget it
                     // suggests is enough: at least its table, never one segment.
                     if refusal.purpose == "id dictionary dense bitmap" {

@@ -162,7 +162,7 @@ struct Reversed<'a, R> {
     /// First node of each block, then the node count.
     starts: Vec<u32>,
     /// The buffers of the blocks in flight.
-    _buffers: Reservation,
+    buffers: Reservation,
 }
 
 impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
@@ -222,7 +222,7 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
             mapped,
             columns,
             starts,
-            _buffers: buffers,
+            buffers,
         })
     }
 
@@ -240,7 +240,7 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
     fn each(&self, block: usize, mut f: impl FnMut(u32, u32, u64, u64)) -> Result<(), BuildError> {
         let nodes = self.starts[block]..self.starts[block + 1];
         let range = self.index.data_range(nodes.clone());
-        let mut read = Vec::new();
+        let mut read = Vec::new_in(self.buffers.memory().pages().allocator());
         let records = match self.mapped {
             Some(all) => &all[to_usize(range.start)..to_usize(range.end)],
             None => {
@@ -309,11 +309,19 @@ impl<R: ByteSource + Sync> Items<u32> for Reversed<'_, R> {
         self.each(block, |t, v, _, _| f(t, v))?;
         Ok(BlockCounts::default())
     }
+
+    fn held(&self) -> u64 {
+        self.buffers.bytes()
+    }
 }
 
 impl<R: ByteSource + Sync, const N: usize> Items<Copied<N>> for Reversed<'_, R> {
     fn blocks(&self) -> usize {
         self.starts.len() - 1
+    }
+
+    fn held(&self) -> u64 {
+        self.buffers.bytes()
     }
 
     fn items(
