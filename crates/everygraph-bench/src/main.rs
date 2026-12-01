@@ -14,7 +14,6 @@
     reason = "doc comments on the clap types are the --help text, where backticks would print as such"
 )]
 
-use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -283,10 +282,14 @@ struct RunArgs {
     /// The seed of --interleave (default: from the clock; the rows record it).
     #[arg(long, value_name = "S", requires = "interleave")]
     seed: Option<u64>,
-    /// After the run, compare the cases with VAR=VALUE against those that differ from
-    /// them only in VAR: ratios with 95% intervals (an A/B in one command).
-    #[arg(long, value_name = "VAR=VALUE", value_parser = var_value)]
+    /// After the run, the regression gate: the cases with VAR=VALUE against those that
+    /// differ from them only in VAR, round by round; exit status 1 when one is slower or
+    /// not comparable. Needs --interleave.
+    #[arg(long, value_name = "VAR=VALUE", value_parser = var_value, requires = "interleave")]
     compare_by: Option<(String, String)>,
+    /// δ of --compare-by: a verdict reports a relative change beyond it.
+    #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare_by")]
+    delta: f64,
     #[command(flatten)]
     place: Where,
 }
@@ -327,30 +330,14 @@ struct ReportArgs {
     /// The relative half-width that the "repetitions needed" column aims at.
     #[arg(long, value_name = "FRACTION", default_value_t = report::TARGET_HALF_WIDTH)]
     target: f64,
-    /// Compare primary metrics instead, as ratios of medians with 95% intervals: each
-    /// later run against the first, or within each run with --by. Exit status 1 when an
-    /// interval leaves 1 ± δ.
-    #[arg(long)]
-    compare: bool,
-    /// δ of every case without one in --deltas.
-    #[arg(
-        long,
-        value_name = "FRACTION",
-        default_value_t = 0.05,
-        requires = "compare"
-    )]
-    max_diff: f64,
-    /// Compare within each run: cases with VAR=VALUE against those that differ from
-    /// them only in VAR.
-    #[arg(long, value_name = "VAR=VALUE", value_parser = var_value, requires = "compare")]
-    by: Option<(String, String)>,
-    /// δ by case id: a JSON object written by --write-deltas from an A/A comparison.
-    #[arg(long, value_name = "FILE", requires = "compare")]
-    deltas: Option<PathBuf>,
-    /// Write the smallest δ each case's interval meets, as JSON: run it on an A/A
-    /// comparison (two runs of one revision) to calibrate δ.
-    #[arg(long, value_name = "FILE", value_parser = non_empty_path, requires = "compare")]
-    write_deltas: Option<PathBuf>,
+    /// The regression gate instead of the report: within each interleaved run, the cases
+    /// with VAR=VALUE against those that differ from them only in VAR, round by round.
+    /// Exit status 1 when one is slower or not comparable.
+    #[arg(long, value_name = "VAR=VALUE", value_parser = var_value)]
+    compare: Option<(String, String)>,
+    /// δ of --compare: a verdict reports a relative change beyond it.
+    #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare")]
+    delta: f64,
 }
 
 #[derive(Args, Debug)]
@@ -684,12 +671,14 @@ fn run_spec(registry: Registry, data: DataRoot, args: &RunArgs) -> Result<ExitCo
                     let c = compare::compare(
                         &rows,
                         &CompareOptions {
-                            max_diff: 0.05,
-                            by: Some(by.clone()),
-                            ..CompareOptions::default()
+                            by: by.clone(),
+                            delta: args.delta,
                         },
                     );
                     out!("\n{}", c.text.trim_end());
+                    if !c.passed() {
+                        return Ok(ExitCode::FAILURE);
+                    }
                 }
             }
             Ok(if outcome.failed > 0 {
@@ -895,28 +884,16 @@ fn report_files(args: &ReportArgs) -> Result<ExitCode, String> {
         std::fs::write(path, text + "\n")
             .map_err(|e| format!("writing {}: {e}", path.display()))?;
     }
-    if args.compare {
-        let deltas = match &args.deltas {
-            Some(p) => serde_json::from_str(
-                &std::fs::read_to_string(p).map_err(|e| format!("reading {}: {e}", p.display()))?,
-            )
-            .map_err(|e| format!("{}: not a JSON object of case ids and δ: {e}", p.display()))?,
-            None => BTreeMap::new(),
-        };
+    if let Some(by) = &args.compare {
         let c = compare::compare(
             &rows,
             &CompareOptions {
-                max_diff: args.max_diff,
-                deltas,
-                by: args.by.clone(),
+                by: by.clone(),
+                delta: args.delta,
             },
         );
-        if let Some(p) = &args.write_deltas {
-            let text = serde_json::to_string_pretty(&c.calibrated).map_err(|e| e.to_string())?;
-            std::fs::write(p, text + "\n").map_err(|e| format!("writing {}: {e}", p.display()))?;
-        }
         out!("{}", c.text.trim_end());
-        return Ok(if c.passed {
+        return Ok(if c.passed() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE

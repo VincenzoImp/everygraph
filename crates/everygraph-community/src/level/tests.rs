@@ -99,7 +99,7 @@ fn ranks_count_the_nodes_with_an_entry_across_blocks() {
         .column(&Memory::unlimited(), "ranks", |r| r + 1)
         .unwrap();
     let plus_one: Vec<u32> = expected.iter().map(|r| r.map_or(0, |r| r + 1)).collect();
-    assert_eq!(column[..], plus_one[..]);
+    assert_eq!(column.whole(), plus_one);
 }
 
 /// Sorted lists of a random graph of `n` nodes and about `3n` pairs, loops dropped.
@@ -148,7 +148,7 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
             stage: 0,
             coarsening: crate::leiden::Coarsening::USUAL,
         };
-        let ranks = Ranks::new(&k.of);
+        let ranks = Ranks::new(k.of.whole());
         let one: Vec<u32> = (0..n).map(|_| 0).collect();
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(&one), &ctx).unwrap();
         let schedule = Schedule::refining(&ranks, &memory, &ctx).unwrap();
@@ -169,7 +169,7 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
         let mut rcomm: Vec<u32> = (0..n).collect();
         let mut rsigma: Vec<u64> = k.of.iter().copied().collect();
         for w in starts.windows(2) {
-            let picks: Vec<(u32, u32)> = ids[w[0]..w[1]]
+            let picks: Vec<(u32, u32)> = ids.whole()[w[0]..w[1]]
                 .iter()
                 .filter_map(|&u| {
                     let ku = k.of[u as usize];
@@ -186,7 +186,8 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
                         let value = kud as f64 - f * rsigma[d as usize] as f64;
                         let better = best.is_none_or(|(b, bd)| {
                             value > b
-                                || (value == b && before(&st.salt, st.salt[u as usize], d, bd))
+                                || (value == b
+                                    && before(st.salt.whole(), st.salt[u as usize], d, bd))
                         });
                         if value > 0.0 && d != u && better {
                             best = Some((value, d));
@@ -256,7 +257,7 @@ fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64
             stage: 0,
             coarsening: crate::leiden::Coarsening::USUAL,
         };
-        let ranks = Ranks::new(&k.of);
+        let ranks = Ranks::new(k.of.whole());
         let st = Moving::new(&plan, &memory, &k, &ranks, None, &ctx).unwrap();
         let g = Graph::new(&plan, Weights::Unit, &k);
         let schedule = Schedule::moving(g, &ranks, &memory, &ctx).unwrap();
@@ -316,7 +317,7 @@ fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64
                     for (&d, &kud) in &sums {
                         let x = value(kud, d);
                         let better = best.is_none_or(|(y, bd)| {
-                            x > y || (x == y && before(&st.salt, st.salt[u as usize], d, bd))
+                            x > y || (x == y && before(st.salt.whole(), st.salt[u as usize], d, bd))
                         });
                         if d != c && better {
                             best = Some((x, d));
@@ -426,7 +427,7 @@ fn commit_case(bound: &[u32], moves: &[(u32, u32, u32, u64)]) -> (Vec<u32>, Vec<
             stage: 0,
             coarsening: crate::leiden::Coarsening::USUAL,
         };
-        let ranks = Ranks::new(&k.of);
+        let ranks = Ranks::new(k.of.whole());
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(bound), &ctx).unwrap();
         for a in st.active.iter() {
             a.store(false, Relaxed);
@@ -507,7 +508,7 @@ fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usiz
             stage: 0,
             coarsening: crate::leiden::Coarsening::USUAL,
         };
-        let ranks = Ranks::new(&k.of);
+        let ranks = Ranks::new(k.of.whole());
         let g = Graph::new(&plan, w, &k);
         let Schedule::Rounds { ids, starts } = Schedule::moving(g, &ranks, &memory, &ctx).unwrap()
         else {
@@ -516,7 +517,7 @@ fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usiz
         starts
             .windows(2)
             .enumerate()
-            .flat_map(|(r, w)| ids[w[0]..w[1]].iter().map(move |&v| (r, v)))
+            .flat_map(|(r, w)| ids.whole()[w[0]..w[1]].iter().map(move |&v| (r, v)))
             .collect()
     })
 }
@@ -622,7 +623,7 @@ fn local_moving_skips_a_candidate_with_no_weight() {
             stage: 0,
             coarsening: crate::leiden::Coarsening::USUAL,
         };
-        let ranks = Ranks::new(&k.of);
+        let ranks = Ranks::new(k.of.whole());
         let bound = [0, 0, 0, 0, 0, 0, 6];
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(&bound), &ctx).unwrap();
         let g = Graph::new(&plan, w, &k);

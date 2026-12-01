@@ -5,8 +5,9 @@
 //! build ([`build`], issue #35), which writes the sections of a `.eg` graph: each
 //! adjacency as pairs and, when some pair repeats, its `.events` section (ADR 0028).
 //! [`graph`] opens what the build wrote. With the feature `native`, `native` makes a
-//! graph file from a file: scratch directory, output name, and a file never left
-//! half-written. Still to come: the Parquet reader (#33).
+//! graph file from a file: a job that keeps its finished phases in its scratch
+//! directory and continues from them after a stop, the output's name, and a file never
+//! left half-written. Still to come: the Parquet reader (#33).
 
 #![forbid(unsafe_code)]
 

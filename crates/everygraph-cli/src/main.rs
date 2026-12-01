@@ -26,6 +26,7 @@ mod plan;
 mod progress;
 mod render;
 mod run;
+mod stop;
 mod table;
 mod verify;
 

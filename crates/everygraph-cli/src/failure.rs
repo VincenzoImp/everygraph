@@ -44,6 +44,10 @@ struct Inner {
     /// The last line: `Nothing was written.` when a new file was to be made, `Nothing
     /// was changed.` when an existing one was involved (M-1).
     changed_file: bool,
+    /// A last line that says what was kept instead (C-8).
+    left: Option<String>,
+    /// A clean stop: its block is printed already, and it is not an error (§ 5.4).
+    stopped: bool,
 }
 
 impl Failure {
@@ -56,7 +60,23 @@ impl Failure {
             status,
             keys: Map::new(),
             changed_file: false,
+            left: None,
+            stopped: false,
         }))
+    }
+
+    /// A clean stop, whose block is printed already: nothing more is printed, and the
+    /// exit status is `status` (C-7).
+    pub(crate) fn stopped(status: u8) -> Self {
+        let mut stop = Self::new("Stopped", String::new(), status);
+        stop.0.stopped = true;
+        stop
+    }
+
+    /// The last line says what was kept, instead of `Nothing was written.` (C-8).
+    pub(crate) fn left(mut self, line: String) -> Self {
+        self.0.left = Some(line);
+        self
     }
 
     /// The lines that say why.
@@ -90,6 +110,9 @@ impl Failure {
 
     /// Prints the error, and with `json` its document, and returns the exit status.
     pub(crate) fn report(&self, json: bool) -> u8 {
+        if self.0.stopped {
+            return self.0.status;
+        }
         self.print_text();
         if json {
             let _ = writeln!(io::stdout(), "{}", self.document());
@@ -108,10 +131,10 @@ impl Failure {
             }
         }
         text.push_str(&ways_text(style, &self.0.ways));
-        let left = if self.0.changed_file {
-            "Nothing was changed."
-        } else {
-            "Nothing was written."
+        let left = match &self.0.left {
+            Some(left) => left.as_str(),
+            None if self.0.changed_file => "Nothing was changed.",
+            None => "Nothing was written.",
         };
         let _ = writeln!(text, "\n{left}");
         let _ = io::stderr().write_all(style.symbols(&text).as_bytes());

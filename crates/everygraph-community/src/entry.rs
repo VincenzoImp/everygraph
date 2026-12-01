@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU32;
 
-use everygraph_core::{Memory, NodeArray};
+use everygraph_core::Memory;
 use everygraph_kernels::edge_map::{Error, Source};
 use everygraph_kernels::operation::{
     Access, Args, Bound, Class, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Key,
@@ -85,7 +85,7 @@ fn work(_: &Args, c: &Counts) -> Work {
                 per_entry: 0,
                 fixed: 0,
                 bound: Bound::Exact,
-                purposes: &["result column"],
+                purposes: &["membership"],
             },
             Holder {
                 name: "levels and quotients",
@@ -121,12 +121,9 @@ impl Kernel for Communities {
             ..Options::default()
         };
         let found = leiden(lanes.out.source(), memory, lanes.settings, &options)?;
-        let membership = &found.membership;
-        let n = membership.len();
-        let values = NodeArray::try_from_fn(memory, "result column", n, |i| membership[i])?;
         Ok(Output {
             iterations: Some(found.iterations),
-            ..Output::column("community", Column::labels(values))
+            ..Output::column("community", Column::labels(found.membership))
         })
     }
 }

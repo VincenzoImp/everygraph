@@ -145,7 +145,9 @@ fn run(lists: &Lists, o: &Options) -> Vec<u32> {
     leiden(&lists.csr(), &Memory::unlimited(), Settings::default(), o)
         .unwrap()
         .membership
-        .to_vec()
+        .iter()
+        .copied()
+        .collect::<Vec<_>>()
 }
 
 /// Every rule of the tree of `partition` on `lists`, by code independent of the
@@ -316,7 +318,7 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
         let memory = Memory::unlimited();
         let found =
             map::coarse_leiden(&lists.csr(), &memory, Settings::default(), &o.leiden, gamma);
-        let mut groups = vote(partition, &found.unwrap().membership);
+        let mut groups = vote(partition, found.unwrap().membership.as_slice().unwrap());
         groups.retain(|c, _| region_of.contains_key(c));
         let mut nodes: HashMap<u32, u64> = HashMap::new();
         for (c, g) in &groups {
@@ -613,8 +615,18 @@ struct Read {
 impl Read {
     fn of(m: &StoredMap<'_, MemorySource<&[u8]>>) -> Self {
         let memory = Memory::unlimited();
-        let parent = m.parents(&memory).unwrap().to_vec();
-        let kind = m.kinds(&memory).unwrap().to_vec();
+        let parent = m
+            .parents(&memory)
+            .unwrap()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+        let kind = m
+            .kinds(&memory)
+            .unwrap()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
         let mut members = vec![Vec::new(); parent.len()];
         for (v, &l) in m.membership(&memory).unwrap().iter().enumerate() {
             for x in Self::path(&parent, l) {
@@ -720,8 +732,16 @@ fn a_stored_map_reads_back_the_tree_its_counts_and_its_siblings_and_verifies() {
             }
         }
         let table = m.table(&memory).unwrap();
-        assert_eq!(table.internal.to_vec(), internal, "{name}: internal");
-        assert_eq!(table.volume.to_vec(), volume, "{name}: volume");
+        assert_eq!(
+            table.internal.iter().copied().collect::<Vec<_>>(),
+            internal,
+            "{name}: internal"
+        );
+        assert_eq!(
+            table.volume.iter().copied().collect::<Vec<_>>(),
+            volume,
+            "{name}: volume"
+        );
         assert_eq!(stored_siblings(&m), siblings, "{name}: siblings");
     }
 }
@@ -858,13 +878,18 @@ fn check_finds_a_stored_map_that_breaks_its_rules() {
     let mut swapped = parents.clone();
     swapped[r - 1] = 0;
     let table = m.table(&memory).unwrap();
-    let mut internal = table.internal.to_vec();
+    let mut internal = table.internal.iter().copied().collect::<Vec<_>>();
     internal[wide] += 1;
-    let mut volume = table.volume.to_vec();
+    let mut volume = table.volume.iter().copied().collect::<Vec<_>>();
     volume[low] += 2;
-    let mut nodes = table.nodes.to_vec();
+    let mut nodes = table.nodes.iter().copied().collect::<Vec<_>>();
     nodes[low] += 1;
-    let mut membership = m.membership(&memory).unwrap().to_vec();
+    let mut membership = m
+        .membership(&memory)
+        .unwrap()
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
     let other = membership.iter().position(|&l| l != membership[0]).unwrap();
     membership.swap(0, other);
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
@@ -994,10 +1019,15 @@ impl Parts {
             head,
             parent: read.parent,
             kind: read.kind.iter().map(|&k| code(k)).collect(),
-            nodes: table.nodes.to_vec(),
-            internal: table.internal.to_vec(),
-            volume: table.volume.to_vec(),
-            membership: m.membership(&memory).unwrap().to_vec(),
+            nodes: table.nodes.iter().copied().collect::<Vec<_>>(),
+            internal: table.internal.iter().copied().collect::<Vec<_>>(),
+            volume: table.volume.iter().copied().collect::<Vec<_>>(),
+            membership: m
+                .membership(&memory)
+                .unwrap()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
             siblings: stored_siblings(m),
         }
     }

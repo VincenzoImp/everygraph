@@ -1,0 +1,951 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! A job that stops and continues (`docs/ux-contract.md` § 5, the tests of § 8 that it
+//! assigns to #40): a stop at each phase, then the same job under another thread count
+//! and a smaller budget, gives the bytes of an uninterrupted build, on every graph of
+//! the oracle's CI corpus; the fingerprint (R-4); each row of the checks of R-7; the
+//! warning about other scratch (R-10); and what is left after a success, a failure or a
+//! stop (C-3, C-8, C-9, R-9).
+
+#![cfg(all(feature = "native", not(miri)))]
+#![forbid(unsafe_code)]
+
+use std::io;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use everygraph_core::{Budget, Memory, MemorySource};
+use everygraph_format::container::{Input, Provenance};
+use everygraph_format::verify::{Depth, verify};
+use everygraph_ingest::build::{
+    self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
+};
+use everygraph_ingest::native::{
+    self, Disk, Job, JobError, Output, Restart, Spec, Store, WriteError, others,
+};
+use everygraph_ingest::text::{TextOptions, TextReader};
+use everygraph_io::FileSource;
+use everygraph_oracle::corpus::{Tier, specs};
+use everygraph_oracle::generators::generate;
+
+#[path = "support/stores.rs"]
+mod stores;
+use stores::{Quick, Unsynced};
+
+/// A fresh directory for one test.
+fn dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("resume")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The job of building `text` with `graph` into `out`.
+fn spec(text: &[u8], graph: GraphOptions, out: &Path, budget: u64, threads: usize) -> Spec {
+    let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
+    Spec {
+        operation: "ingest",
+        input: Input {
+            name: "edges".into(),
+            bytes: u64::try_from(text.len()).unwrap(),
+            algorithm: "xxh3-128".into(),
+            digest: xxhash_rust::xxh3::xxh3_128(text).to_le_bytes().to_vec(),
+            ..Input::default()
+        },
+        output: out.display().to_string(),
+        parameters: build::parameters(&graph, reader.layout()),
+        budget_bytes: budget,
+        threads,
+        ..Spec::default()
+    }
+}
+
+/// Stops the build once phase `at` has begun: at its first check.
+struct StopAt {
+    at: Option<Phase>,
+    asked: AtomicBool,
+}
+
+impl StopAt {
+    fn new(at: Option<Phase>) -> Self {
+        Self {
+            asked: AtomicBool::new(at == Some(Phase::Reading)),
+            at,
+        }
+    }
+}
+
+impl Progress for StopAt {
+    fn end(&self, phase: Phase, _: u64) {
+        let next = match phase {
+            Phase::Reading => Phase::Identifiers,
+            Phase::Identifiers => Phase::Building,
+            _ => Phase::Checking,
+        };
+        if self.at == Some(next) {
+            self.asked.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
+/// What one run made, or why it did not; and the phases it found kept.
+type Ran = (Result<(Vec<u8>, Report), WriteError>, Option<Vec<Phase>>);
+
+/// One run of the job: the file's bytes and the report, or the error.
+fn run_on<F: Store>(
+    store: F,
+    text: &[u8],
+    graph: GraphOptions,
+    root: &Path,
+    (budget, threads): (u64, usize),
+    progress: &dyn Progress,
+) -> Ran {
+    let out = root.join("g.eg");
+    let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
+    let job = match Job::open_in(
+        store,
+        root,
+        &spec(text, graph, &out, budget, threads),
+        progress,
+    ) {
+        Ok(job) => job,
+        Err(e) => return (Err(e.into()), None),
+    };
+    let kept = job.found().kept.clone();
+    let memory = Memory::from(Arc::new(Budget::new(budget)));
+    let options = BuildOptions::new(graph, NonZeroUsize::new(threads).unwrap());
+    let written = native::write(
+        &reader,
+        &options,
+        &memory,
+        job.scratch(),
+        &job,
+        Output::File(&out),
+        Provenance::default(),
+        progress,
+        &|| true,
+    );
+    match written {
+        Ok((_, report, _)) => (Ok((std::fs::read(&out).unwrap(), report)), Some(kept)),
+        Err(e) => {
+            if matches!(e, WriteError::Build(BuildError::Stopped)) {
+                let _ = job.stop();
+            } else {
+                let _ = job.fail(false);
+            }
+            (Err(e), Some(kept))
+        }
+    }
+}
+
+fn text_of(g: &everygraph_oracle::graph::Graph) -> Vec<u8> {
+    let mut text = Vec::new();
+    for (u, v) in g.src.iter().zip(&g.dst) {
+        text.extend_from_slice(format!("{u}\t{v}\n").as_bytes());
+    }
+    text
+}
+
+const PHASES: [Phase; 4] = [
+    Phase::Reading,
+    Phase::Identifiers,
+    Phase::Building,
+    Phase::Checking,
+];
+
+/// R-1 – R-3, R-8, C-3 and the identities of `docs/spec/graph-semantics.md` § 2.8: on
+/// every graph of the CI corpus, a stop at each phase keeps the phases before it, and
+/// the same job under a smaller budget and another thread count continues to the bytes
+/// of an uninterrupted build, which the strictest reader finds intact.
+#[test]
+fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
+    let root = dir("corpus");
+    let budgets = [(96 << 20, 4), (32 << 20, 2)];
+    for (g_at, spec) in specs(Tier::Ci).into_iter().enumerate() {
+        let g = generate(&spec);
+        let text = text_of(&g);
+        for (p_at, at) in PHASES.into_iter().enumerate() {
+            let options = [SelfLoops::Drop, SelfLoops::Keep]
+                .into_iter()
+                .flat_map(|self_loops| {
+                    [Duplicates::Events, Duplicates::Collapse, Duplicates::Sum].map(|duplicates| {
+                        GraphOptions {
+                            directed: g.directed,
+                            self_loops,
+                            duplicates,
+                        }
+                    })
+                })
+                .nth((g_at + p_at) % 6)
+                .unwrap();
+            let case = format!("{} {options:?}, stopped in {}", g.name, at.name());
+            let (reference, _) =
+                run_on(Quick, &text, options, &root, budgets[0], &StopAt::new(None));
+            let (reference, report) = reference.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert_eq!(names(&root), ["g.eg"], "{case}");
+            std::fs::remove_file(root.join("g.eg")).unwrap();
+
+            let (stopped, _) = run_on(
+                Quick,
+                &text,
+                options,
+                &root,
+                budgets[0],
+                &StopAt::new(Some(at)),
+            );
+            assert!(
+                matches!(stopped, Err(WriteError::Build(BuildError::Stopped))),
+                "{case}: {stopped:?}"
+            );
+            let (again, kept) =
+                run_on(Quick, &text, options, &root, budgets[1], &StopAt::new(None));
+            let expected = match at {
+                Phase::Reading | Phase::Identifiers => vec![],
+                Phase::Building => vec![Phase::Reading, Phase::Identifiers],
+                Phase::Checking => vec![Phase::Reading, Phase::Identifiers, Phase::Building],
+            };
+            assert_eq!(kept, Some(expected), "{case}");
+            let (bytes, again) = again.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(bytes == reference, "{case}: other bytes");
+            assert_eq!(again, report, "{case}");
+            assert_eq!(
+                report.rows,
+                report.rejected
+                    + report.dropped_self_loops
+                    + report.dropped_duplicates
+                    + report.merged
+                    + report.edges,
+                "{case}"
+            );
+            assert_eq!(report.edges, report.pairs + report.repeated, "{case}");
+            let file = FileSource::open(root.join("g.eg")).unwrap();
+            let deep = verify(&file, Depth::Deep, &Memory::unlimited()).unwrap();
+            assert!(deep.is_intact(), "{case}");
+            assert_eq!(names(&root), ["g.eg"], "{case}");
+            std::fs::remove_file(root.join("g.eg")).unwrap();
+        }
+    }
+}
+
+fn small() -> Vec<u8> {
+    b"a b\nb c\nc a\nhub a\nhub b\na b\n".to_vec()
+}
+
+/// The directory of the only job in `root`.
+fn job_dir(root: &Path) -> PathBuf {
+    let found: Vec<PathBuf> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".everygraph-")
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found[0].clone()
+}
+
+/// Stops `small()` in `building`, leaving `reading` and `identifiers` kept in `root`.
+fn stopped_in_building(root: &Path) {
+    let (stopped, _) = run_on(
+        Quick,
+        &small(),
+        GraphOptions::default(),
+        root,
+        (64 << 20, 1),
+        &StopAt::new(Some(Phase::Building)),
+    );
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+}
+
+/// R-4: what changes the job's fingerprint, and what does not.
+#[test]
+fn the_fingerprint_names_the_work_and_nothing_else() {
+    let out = Path::new("/data/g.eg");
+    let base = spec(&small(), GraphOptions::default(), out, 1 << 30, 4);
+    let same = [
+        Spec {
+            budget_bytes: 1 << 20,
+            ..base.clone()
+        },
+        Spec {
+            threads: 1,
+            ..base.clone()
+        },
+        Spec {
+            input: Input {
+                bytes: 7,
+                modified: Some(1),
+                digest: vec![1],
+                ..base.input.clone()
+            },
+            ..base.clone()
+        },
+        Spec {
+            call: native::Call {
+                python: "eg.read(\"edges\")".into(),
+                command: "everygraph ingest edges".into(),
+            },
+            ..base.clone()
+        },
+    ];
+    for other in same {
+        assert_eq!(other.fingerprint(), base.fingerprint(), "{other:?}");
+    }
+    let mut parameter = base.parameters.clone();
+    parameter.insert("duplicates".into(), "sum".into());
+    let differ = [
+        Spec {
+            operation: "map",
+            ..base.clone()
+        },
+        Spec {
+            input: Input {
+                name: "other".into(),
+                ..base.input.clone()
+            },
+            ..base.clone()
+        },
+        Spec {
+            output: "/data/h.eg".into(),
+            ..base.clone()
+        },
+        Spec {
+            parameters: parameter,
+            ..base.clone()
+        },
+    ];
+    for other in differ {
+        assert_ne!(other.fingerprint(), base.fingerprint(), "{other:?}");
+    }
+}
+
+/// R-7, one row at a time: what the next run finds, in the order of the table.
+#[test]
+fn each_check_of_r7_decides_what_is_kept() {
+    let graph = GraphOptions::default();
+    let out = |root: &Path| root.join("g.eg");
+    let open = |root: &Path, text: &[u8], budget: u64| {
+        Job::open_in(
+            Quick,
+            root,
+            &spec(text, graph, &out(root), budget, 2),
+            &StopAt::new(None),
+        )
+    };
+
+    // No directory: a new run, nothing said.
+    let root = dir("r7-new");
+    let job = open(&root, &small(), 1 << 30).unwrap();
+    assert_eq!((job.found().kept.len(), job.found().restarts.len()), (0, 0));
+    assert_eq!(job.found().stopped, None);
+
+    // A live run holds the directory: refused, nothing touched.
+    let busy = open(&root, &small(), 1 << 30);
+    assert!(matches!(busy, Err(JobError::Busy(_))), "{busy:?}");
+    drop(job);
+    assert!(names(&root).is_empty(), "{:?}", names(&root));
+
+    // Kept, and used.
+    let root = dir("r7-kept");
+    stopped_in_building(&root);
+    let job = open(&root, &small(), 1 << 20).unwrap();
+    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    assert!(job.found().restarts.is_empty() && job.found().stopped.is_some());
+    let _ = job.stop();
+
+    // The input changed: the kept files are gone, the run starts from the first phase.
+    let changed = b"a b\nb c\nc a\nhub a\nhub b\na c\n";
+    let job = open(&root, changed, 1 << 30);
+    let job = job.unwrap();
+    assert_eq!(job.found().restarts, [Restart::InputChanged]);
+    assert!(job.found().kept.is_empty());
+    assert_eq!(names(job.dir()), ["lock", "manifest.json"]);
+    drop(job);
+
+    // A phase's version, its layout, a kept file: each makes that checkpoint again.
+    let edit = |root: &Path, f: &dyn Fn(&mut serde_json::Value)| {
+        let path = job_dir(root).join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        f(&mut manifest);
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    };
+    type Damage<'a> = &'a dyn Fn(&Path);
+    let cases: [(&str, Damage<'_>, Restart); 3] = [
+        (
+            "version",
+            &|root| edit(root, &|m| m["phase_versions"]["identifiers"] = 0.into()),
+            Restart::Version(Phase::Reading),
+        ),
+        (
+            "layout",
+            &|root| {
+                edit(root, &|m| {
+                    m["phases"][1]["layout"]["memory_bytes"] = (1_u64 << 40).into();
+                });
+            },
+            Restart::Layout(Phase::Reading),
+        ),
+        (
+            "missing",
+            &|root| std::fs::remove_file(job_dir(root).join("blocks")).unwrap(),
+            Restart::Missing(Phase::Reading),
+        ),
+    ];
+    for (name, damage, restart) in cases {
+        let root = dir(&format!("r7-{name}"));
+        stopped_in_building(&root);
+        damage(&root);
+        let job = open(&root, &small(), 1 << 30).unwrap();
+        assert_eq!(job.found().restarts, [restart], "{name}");
+        assert!(job.found().kept.is_empty(), "{name}");
+        drop(job);
+        assert!(names(&root).is_empty(), "{name}: {:?}", names(&root));
+    }
+
+    // A damaged partial graph: `building` again, the dictionary kept.
+    let root = dir("r7-partial");
+    let (stopped, _) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(Some(Phase::Checking)),
+    );
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+    let partial = root.join("g.eg.partial");
+    let len = std::fs::metadata(&partial).unwrap().len();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&partial)
+        .unwrap()
+        .set_len(len - 1)
+        .unwrap();
+    let job = open(&root, &small(), 1 << 30).unwrap();
+    assert_eq!(job.found().restarts, [Restart::Missing(Phase::Building)]);
+    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+}
+
+/// R-10 and R-9: other scratch with no live owner is listed and never removed, by any
+/// run; a live run's is not listed.
+#[test]
+fn other_scratch_is_reported_and_left_alone() {
+    let root = dir("others");
+    stopped_in_building(&root);
+    let stopped = job_dir(&root);
+    let old = root.join(".everygraph-dead");
+    Disk.create_dir(&old).unwrap();
+    std::fs::write(old.join("x"), b"12345").unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(old.join("x"))
+        .unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+        .unwrap();
+
+    let text = b"x y\n".to_vec();
+    let live = Job::open_in(
+        Quick,
+        &root,
+        &spec(
+            &text,
+            GraphOptions::default(),
+            &root.join("h.eg"),
+            1 << 30,
+            1,
+        ),
+        &StopAt::new(None),
+    )
+    .unwrap();
+    let listed = others(&root, live.dir());
+    let dirs: Vec<&Path> = listed.iter().map(|o| o.dir.as_path()).collect();
+    let mut expected = [old.as_path(), stopped.as_path()];
+    expected.sort();
+    assert_eq!(dirs, expected);
+    let dead = listed.iter().find(|o| o.dir == old).unwrap();
+    assert_eq!((dead.bytes, dead.call.is_none()), (5, true));
+    assert!(
+        listed
+            .iter()
+            .find(|o| o.dir == stopped)
+            .unwrap()
+            .call
+            .is_some()
+    );
+    assert!(others(&root, &stopped).iter().all(|o| o.dir != live.dir()));
+    let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
+    native::write(
+        &reader,
+        &BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN),
+        &Memory::unlimited(),
+        live.scratch(),
+        &live,
+        Output::File(&root.join("h.eg")),
+        Provenance::default(),
+        &StopAt::new(None),
+        &|| true,
+    )
+    .unwrap();
+    assert!(old.join("x").exists() && stopped.join("manifest.json").exists());
+}
+
+/// A store whose disk fills up while the partial graph is written: its writes fail
+/// with `ENOSPC`.
+struct FullDisk;
+
+/// A file of [`FullDisk`].
+struct Filling(Unsynced, bool);
+
+impl everygraph_core::ByteSource for Filling {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), everygraph_core::ReadError> {
+        self.0.read_at(offset, buf)
+    }
+}
+
+impl everygraph_core::ByteSink for Filling {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), everygraph_core::WriteError> {
+        if self.1 {
+            let full = io::Error::from(io::ErrorKind::StorageFull);
+            return Err(everygraph_core::WriteError::Backend(Box::new(full)));
+        }
+        self.0.write_at(offset, data)
+    }
+
+    fn set_len(&mut self, len: u64) -> Result<(), everygraph_core::WriteError> {
+        self.0.set_len(len)
+    }
+
+    fn sync(&mut self) -> Result<(), everygraph_core::WriteError> {
+        self.0.sync()
+    }
+}
+
+impl Store for FullDisk {
+    type File = Filling;
+    type Source = everygraph_io::MmapSource;
+    type Lock = std::fs::File;
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        Quick.create_dir(path)
+    }
+
+    fn owned(&self, path: &Path) -> bool {
+        Quick.owned(path)
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<std::fs::File>> {
+        Quick.lock(path, mark)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Filling> {
+        let partial = path.to_string_lossy().ends_with(".partial");
+        Ok(Filling(Quick.create(path)?, partial))
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open(path)
+    }
+
+    fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
+        Quick.persist(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        Quick.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        Quick.remove_dir(path)
+    }
+
+    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
+        Quick.list(path)
+    }
+}
+
+/// C-8, C-9: a success leaves no scratch; a failure in each phase leaves none, or,
+/// when the disk filled up and the caller keeps them, exactly the finished phases,
+/// which the next run uses.
+#[test]
+fn what_success_failure_and_a_full_disk_leave() {
+    let root = dir("cleanup");
+    let graph = GraphOptions::default();
+    let (built, _) = run_on(
+        Disk,
+        &small(),
+        graph,
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    built.unwrap();
+    assert_eq!(names(&root), ["g.eg"]);
+    std::fs::remove_file(root.join("g.eg")).unwrap();
+
+    // An invalid row, in `reading`.
+    let (failed, _) = run_on(
+        Quick,
+        b"a b\nc\n",
+        graph,
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    assert!(
+        matches!(failed, Err(WriteError::Build(BuildError::Text(_)))),
+        "{failed:?}"
+    );
+    assert!(names(&root).is_empty(), "{:?}", names(&root));
+
+    // A budget that cannot hold the build.
+    let (failed, _) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &root,
+        (4 << 10, 1),
+        &StopAt::new(None),
+    );
+    assert!(
+        matches!(failed, Err(WriteError::Build(BuildError::Budget(_)))),
+        "{failed:?}"
+    );
+    assert!(names(&root).is_empty(), "{:?}", names(&root));
+
+    // The disk fills up in `building`: kept, and used by the next run.
+    let out = root.join("g.eg");
+    let job = Job::open_in(
+        FullDisk,
+        &root,
+        &spec(&small(), graph, &out, 1 << 30, 1),
+        &StopAt::new(None),
+    )
+    .unwrap();
+    let text = small();
+    let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
+    let memory = Memory::unlimited();
+    let failed = native::write(
+        &reader,
+        &BuildOptions::new(graph, NonZeroUsize::MIN),
+        &memory,
+        job.scratch(),
+        &job,
+        Output::File(&out),
+        Provenance::default(),
+        &StopAt::new(None),
+        &|| true,
+    );
+    // Deep in the container's error, where the command and Python find it.
+    let failed = failed.unwrap_err();
+    assert!(
+        matches!(&failed, WriteError::Build(BuildError::Container(_))),
+        "{failed:?}"
+    );
+    assert!(native::disk_full(&failed), "{failed:?}");
+    let left = job.fail(native::disk_full(&failed));
+    assert_eq!(left.kept, [Phase::Reading, Phase::Identifiers]);
+    drop(job);
+    let mut kept = names(&job_dir(&root));
+    kept.retain(|n| n.starts_with("ids.") || n == "blocks");
+    assert!(!kept.is_empty());
+    let (built, found) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    built.unwrap();
+    assert_eq!(found, Some(vec![Phase::Reading, Phase::Identifiers]));
+    assert_eq!(names(&root), ["g.eg"]);
+}
+
+/// The job's scratch directory name in `root` with `digits` hexadecimal digits.
+fn named(root: &Path, spec: &Spec, digits: usize) -> PathBuf {
+    let full = format!("{:032x}", spec.fingerprint());
+    root.join(format!(".everygraph-{}", &full[..digits]))
+}
+
+/// A store that sees every directory as another user's.
+struct Foreign;
+
+impl Store for Foreign {
+    type File = Unsynced;
+    type Source = everygraph_io::MmapSource;
+    type Lock = std::fs::File;
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        Quick.create_dir(path)
+    }
+
+    fn owned(&self, _: &Path) -> bool {
+        false
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<std::fs::File>> {
+        Quick.lock(path, mark)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Unsynced> {
+        Quick.create(path)
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open(path)
+    }
+
+    fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
+        Quick.persist(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        Quick.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        Quick.remove_dir(path)
+    }
+
+    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
+        Quick.list(path)
+    }
+}
+
+/// A job never takes over, empties or removes a directory that is a link (planted by
+/// another user in a shared directory) or another user's: it passes over the name.
+#[test]
+fn a_planted_link_or_another_users_directory_is_passed_over() {
+    let root = dir("planted");
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        1 << 30,
+        1,
+    );
+    let victim = root.join("victim");
+    std::fs::create_dir(&victim).unwrap();
+    std::fs::write(victim.join("thesis.tex"), b"mine").unwrap();
+    std::fs::write(victim.join("manifest.json"), b"{}").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&victim, named(&root, &spec, 4)).unwrap();
+        let job = Job::open(&root, &spec, &StopAt::new(None)).unwrap();
+        assert_eq!(job.dir(), named(&root, &spec, 5));
+        drop(job);
+        assert_eq!(names(&victim), ["manifest.json", "thesis.tex"]);
+        assert!(
+            std::fs::symlink_metadata(named(&root, &spec, 4))
+                .unwrap()
+                .is_symlink()
+        );
+        std::fs::remove_file(named(&root, &spec, 4)).unwrap();
+    }
+    // Another user's directory (the store says so): left as it is.
+    let theirs = named(&root, &spec, 4);
+    std::fs::create_dir(&theirs).unwrap();
+    std::fs::write(theirs.join("x"), b"theirs").unwrap();
+    let job = Job::open_in(Foreign, &root, &spec, &StopAt::new(None)).unwrap();
+    assert_eq!(job.dir(), named(&root, &spec, 5));
+    drop(job);
+    assert_eq!(names(&theirs), ["x"]);
+}
+
+/// R-7 row 2: a second run of the job is refused, also when the first holds the lock
+/// and has not yet written its manifest; a live run of another job is passed over.
+#[test]
+fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
+    let root = dir("second");
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        1 << 30,
+        1,
+    );
+    let first = named(&root, &spec, 4);
+    Disk.create_dir(&first).unwrap();
+    let full = format!("{:032x}", spec.fingerprint());
+    let held = Disk.lock(&first.join("lock"), &full).unwrap().unwrap();
+    let second = Job::open(&root, &spec, &StopAt::new(None));
+    assert!(matches!(second, Err(JobError::Busy(_))), "{second:?}");
+    drop(held);
+    let other = Disk
+        .lock(&first.join("lock"), "another job")
+        .unwrap()
+        .unwrap();
+    let job = Job::open(&root, &spec, &StopAt::new(None)).unwrap();
+    assert_eq!(job.dir(), named(&root, &spec, 5));
+    drop((job, other));
+}
+
+/// C-3: a kept partial graph that the next run does not use is removed with the kept
+/// work it belonged to.
+#[test]
+fn an_unused_kept_partial_graph_is_removed() {
+    let root = dir("unused-partial");
+    let graph = GraphOptions::default();
+    let at_checking = StopAt::new(Some(Phase::Checking));
+    let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+    assert!(root.join("g.eg.partial").exists());
+    let changed = b"a b\nb c\nc d\n";
+    let job = Job::open_in(
+        Quick,
+        &root,
+        &spec(changed, graph, &root.join("g.eg"), 1 << 30, 1),
+        &StopAt::new(None),
+    )
+    .unwrap();
+    assert_eq!(job.found().restarts, [Restart::InputChanged]);
+    assert!(!root.join("g.eg.partial").exists());
+}
+
+/// R-7 row 6 for the kept graph: a damaged section is found before any work, and
+/// `building` runs again while the identifiers stay kept.
+#[test]
+fn a_damaged_section_of_the_kept_graph_makes_building_again() {
+    let root = dir("damaged-section");
+    let graph = GraphOptions::default();
+    let at_checking = StopAt::new(Some(Phase::Checking));
+    let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+    let partial = root.join("g.eg.partial");
+    let data = {
+        let file =
+            everygraph_format::container::Container::open(FileSource::open(&partial).unwrap())
+                .unwrap();
+        file.get(build::OUT_DATA).unwrap().offset
+    };
+    let mut bytes = std::fs::read(&partial).unwrap();
+    bytes[usize::try_from(data).unwrap()] ^= 1;
+    std::fs::write(&partial, bytes).unwrap();
+    let (again, kept) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    assert_eq!(kept, Some(vec![Phase::Reading, Phase::Identifiers]));
+    let (reference, _) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &dir("damaged-reference"),
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    assert_eq!(again.unwrap().0, reference.unwrap().0);
+}
+
+/// C-4: a stop while the kept work is checked changes nothing; a stop while a
+/// compressed input is copied keeps nothing.
+#[test]
+fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
+    let root = dir("stop-checks");
+    stopped_in_building(&root);
+    let before = names(&job_dir(&root));
+    let manifest = std::fs::read(job_dir(&root).join("manifest.json")).unwrap();
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        1 << 30,
+        1,
+    );
+    let stopped = Job::open_in(Quick, &root, &spec, &StopAt::new(Some(Phase::Reading)));
+    let Err(JobError::Stopped(left)) = stopped else {
+        panic!("{stopped:?}")
+    };
+    assert_eq!(left.kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(names(&job_dir(&root)), before);
+    assert_eq!(
+        std::fs::read(job_dir(&root).join("manifest.json")).unwrap(),
+        manifest
+    );
+
+    let root = dir("stop-copy");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut gz, &small()).unwrap();
+    let packed = gz.finish().unwrap();
+    let reader = TextReader::open(MemorySource::new(&packed[..]), &TextOptions::default()).unwrap();
+    let job = Job::open_in(Quick, &root, &spec, &StopAt::new(None)).unwrap();
+    let copied = job.plain(
+        &reader,
+        &TextOptions::default(),
+        &StopAt::new(Some(Phase::Reading)),
+    );
+    assert!(
+        matches!(copied, Err(WriteError::Build(BuildError::Stopped))),
+        "{:?}",
+        copied.err()
+    );
+    let left = job.stop();
+    assert!(left.kept.is_empty() && left.scratch.is_none());
+    drop(job);
+    assert!(names(&root).is_empty(), "{:?}", names(&root));
+}
+
+/// The close race: a run that ends removes its lock file while it holds it, then lets
+/// go. A run that arrives meanwhile takes the lock on the file now at the name, never
+/// on the removed one, so two runs never both hold the job.
+#[cfg(unix)]
+#[test]
+fn a_lock_taken_on_a_removed_file_is_taken_again() {
+    let root = dir("lock-race");
+    let path = root.join("lock");
+    let ending = Disk.lock(&path, "a").unwrap().unwrap();
+    // The arriving run opened the file before the ending run removed it.
+    let stale = std::fs::File::open(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    drop(ending);
+    assert!(stale.try_lock().is_ok(), "the removed file is free to lock");
+    stale.unlock().unwrap();
+    let arriving = Disk
+        .lock(&path, "b")
+        .unwrap()
+        .expect("the lock on the file at the name");
+    assert_eq!(std::fs::read(&path).unwrap(), b"b");
+    assert!(Disk.lock(&path, "c").unwrap().is_none(), "held");
+    drop((arriving, stale));
+}

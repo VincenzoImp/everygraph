@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{ByteSource, Memory};
+use everygraph_core::{ByteSource, Memory, NodeArray};
 use everygraph_format::adjacency::Adjacency;
 use everygraph_format::container::{Container, Provenance, StoredResult};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
@@ -15,7 +15,7 @@ use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, al
 use super::Kind;
 use super::read::StoredMap;
 use super::store::{children_of, conserved, invalid};
-use crate::column::Column;
+use crate::array::{Whole, array};
 use crate::hierarchy::HierarchyError;
 use crate::hierarchy::check::{PRIME, add, undirected};
 use crate::level::Weights;
@@ -56,11 +56,11 @@ pub(crate) fn check<S: ByteSource>(
             "regions not numbered breadth first, children together",
         ));
     }
-    let children = children_of(memory, &parent)?;
+    let children = children_of(memory, parent.whole())?;
     if children.iter().any(|&c| c > fan_out) {
         return Err(invalid("a region with more children than the fan-out"));
     }
-    let mut under = Column::new(memory, "map check", r, |_| false)?;
+    let mut under = array(memory, "map check", r, |_| false)?;
     if kind[0] != Kind::Root {
         return Err(invalid("kinds out of order"));
     }
@@ -70,8 +70,8 @@ pub(crate) fn check<S: ByteSource>(
     }
     let table = m.table(memory)?;
     let membership = m.membership(memory)?;
-    let mut count = Column::new(memory, "map check", r, |_| 0_u32)?;
-    let mut first = Column::new(memory, "map check", r, |_| u32::MAX)?;
+    let mut count = array(memory, "map check", r, |_| 0_u32)?;
+    let mut first = array(memory, "map check", r, |_| u32::MAX)?;
     for (v, &l) in membership.iter().enumerate() {
         let l = l as usize;
         if children[l] > 0 || !under[l] {
@@ -89,7 +89,7 @@ pub(crate) fn check<S: ByteSource>(
     }
     if count
         .iter()
-        .zip(&table.nodes[..])
+        .zip(table.nodes.whole())
         .any(|(&c, &t)| c != t || t == 0 && r > 1)
     {
         return Err(invalid("node counts that do not add up"));
@@ -108,10 +108,10 @@ pub(crate) fn check<S: ByteSource>(
     let adjacency = s.adjacency()?;
     let events = s.events()?;
     let h = weights(memory, m.regions())?;
-    let mut stored_h = Column::new(memory, "map check", r, |_| 0_u64)?;
+    let mut stored_h = array(memory, "map check", r, |_| 0_u64)?;
     let mut buf = Vec::new();
     let mut entry = 0_u64;
-    let mut sibling = Column::new(memory, "map check", r, |_| 0_u64)?;
+    let mut sibling = array(memory, "map check", r, |_| 0_u64)?;
     for a in 0..m.regions() {
         let row = adjacency
             .neighbors(everygraph_core::NodeId::new(a), &mut buf)
@@ -141,11 +141,11 @@ pub(crate) fn check<S: ByteSource>(
     let mut made = m.table(memory)?;
     let conserved = conserved(
         memory,
-        &parent,
-        &mut made.internal,
-        &mut made.volume,
-        &children,
-        &sibling,
+        parent.whole(),
+        made.internal.whole_mut(),
+        made.volume.whole_mut(),
+        children.whole(),
+        sibling.whole(),
     )?;
     if conserved.is_some()
         || made.internal[0] != table.internal[0]
@@ -163,7 +163,7 @@ pub(crate) fn check<S: ByteSource>(
     if source.nodes() != m.nodes() {
         return Err(invalid("a membership of another length than the graph"));
     }
-    let mut depth = Column::new(memory, "map check", r, |_| 0_u32)?;
+    let mut depth = array(memory, "map check", r, |_| 0_u32)?;
     for x in 1..r {
         depth[x] = depth[parent[x] as usize] + 1;
     }
@@ -180,7 +180,7 @@ pub(crate) fn check<S: ByteSource>(
         }
         (a, b)
     };
-    let made_h = Column::new(memory, "map check", r, |_| AtomicU64::new(0))?;
+    let made_h = array(memory, "map check", r, |_| AtomicU64::new(0))?;
     let leaves = Plan::with(&source, memory, Settings::default(), |plan| {
         plan.scan((), all, |(): &mut (), (), _, row, _| {
             let lu = membership[row.node.index()];
@@ -199,7 +199,7 @@ pub(crate) fn check<S: ByteSource>(
             Weights::Unit,
             None,
             None,
-            &membership,
+            membership.whole(),
             m.regions(),
         )
     })?;
@@ -219,14 +219,9 @@ pub(crate) fn check<S: ByteSource>(
 }
 
 /// The random weight of each region for the check of the sibling graph.
-fn weights(memory: &Memory, regions: u32) -> Result<Column<u64>, HierarchyError> {
-    Ok(Column::new(
-        memory,
-        "check weights",
-        regions as usize,
-        |x| {
-            let x = u32::try_from(x).unwrap_or(u32::MAX);
-            draw(0, Purpose::HIERARCHY_CHECK, [x, 0, 0, 1]) % PRIME
-        },
-    )?)
+fn weights(memory: &Memory, regions: u32) -> Result<NodeArray<u64>, HierarchyError> {
+    Ok(array(memory, "check weights", regions as usize, |x| {
+        let x = u32::try_from(x).unwrap_or(u32::MAX);
+        draw(0, Purpose::HIERARCHY_CHECK, [x, 0, 0, 1]) % PRIME
+    })?)
 }

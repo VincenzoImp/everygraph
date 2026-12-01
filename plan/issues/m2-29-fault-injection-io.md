@@ -18,7 +18,7 @@ labels: type:infra, area:engine, P1, risk:low, size:S
 
 **Left after PR #212 (2026-11-26).** PR #212 built `everygraph_io::faults` (feature `faults`), swept the container writer, `compact` and the reader over every k (`crates/everygraph-format/tests/faults.rs`), and added a real ENOSPC test on a small tmpfs (`crates/everygraph-io/tests/enospc.rs`). Still open, each with `everygraph_io::faults`:
 - [x] The spills of ingest and of the CSR build ({{#m2-05-text-reader}}, {{#m2-08-csr-build}}) and the dictionary build ({{#m2-07-id-mapping}}), with the check that no scratch file is left behind: `crates/everygraph-ingest/tests/faults.rs`, on real scratch files (the plain copy of a compressed input is not swept)
-- [x] The `.partial` file of a build: removed after every swept failure (`crates/everygraph-ingest/tests/faults.rs`). The resume manifests and the rename of `persist` moved to {{#m2-13-preflight-resume}}, which builds the manifest
+- [x] The `.partial` file of a build: removed after every swept failure (`crates/everygraph-ingest/tests/faults.rs`). The resume manifests and the partial graph are swept by the same test since {{#m2-13-preflight-resume}}, through the job's store
 - [x] The `sudo mount -t tmpfs` variant of the ENOSPC test on GitHub-hosted runners, where user namespaces are refused
 
 **Added by the review of 2026-12** (r7 § 4.5, `docs/research/review-2026-12/r7-trust/synthesis.md`; r5 T17, `…/r5-storage/synthesis.md`). Each is a fate the wrapper can produce and a test that sweeps it:
@@ -26,7 +26,7 @@ labels: type:infra, area:engine, P1, risk:low, size:S
 - [x] **A lost header write after an acknowledged flush** (r5 T17): today undetected; the test shows what the reader does, and the container specification states it
 - [x] **All pairs of pending writes** replayed in `crash_images`, and the double-crash test widened (10 of 11 mid-call bugs needed one replayed write, leblanc-2023-chipmunk)
 - [x] **Continuing after a failed sync:** Linux marks the failed pages clean and never writes them (rebello-2020-fsync); `Faulty::sync` must not treat data as durable after a later successful sync
-- [x] **An ALICE-style multi-file model** for `persist` and the resume manifests: moved to {{#m2-13-preflight-resume}} (no manifest exists yet); `everygraph_io::faults::Faults` shares one count over several files
+- [x] **An ALICE-style multi-file model** for `persist` and the resume manifests: built by {{#m2-13-preflight-resume}} (`crates/everygraph-ingest/src/native/crash_tests.rs`); `everygraph_io::faults::Faults` shares one count over several files
 
 **Feeds.** {{#m2-13-preflight-resume}}, {{#m2-04-arrays-accountant}} (the k-th reservation failure of {{#m3-10-no-oom-ci}} is the same pattern for memory), #28, {{#m8-12-cli-rest}} (C-8).
 

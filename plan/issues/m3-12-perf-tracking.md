@@ -22,4 +22,6 @@ labels: type:infra, area:bench, P0, risk:medium, size:M, lab-evidence
 - [ ] Per 0.1 kernel, a table row: ours against the best known, with algorithm, precision, threads, measurement level and storage in the same row; each gap names its cause and issue.
 - [ ] The S9 capacity curve under `MemoryMax` (time or OOM per budget, for us and the references, data residence proven by `memory.stat` counters) for PageRank and components on Friendster.
 
+**Status (2026-12-01, PR #529).** Built: the paired-round gate (`crates/everygraph-bench/src/harness/compare.rs`, `bench/specs/gate.toml`, `.github/workflows/gate.yml`); the reference spec on every family with validation, the `-march=native` and capacity groups (`bench/specs/references.toml`); the per-kernel table (`lab/m3-12-reference-runs/tables.py --best`). Their official runs (every family, native, the order check, the capacity curve) are in the window of {{#f2-99-close}}.
+
 **Depends on** {{#m3-33-harness-iteration-level}}

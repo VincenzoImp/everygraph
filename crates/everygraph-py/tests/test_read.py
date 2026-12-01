@@ -288,6 +288,10 @@ def test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file(tmp_path):
     with pytest.raises(KeyboardInterrupt):
         eg.read(path, out=tmp_path / "big.eg", progress=lambda e: started.set())
     assert not (tmp_path / "big.eg").exists()
+    # What finished phases kept stays for the same call, which continues from it and
+    # leaves nothing (docs/ux-contract.md § 5.1, C-3, C-9).
+    g = eg.read(path, out=tmp_path / "big.eg", progress=False)
+    assert g.num_edges == 400_000 - 2  # rows 0 and 100,000 are loops
     assert not list(tmp_path.glob("*.partial")) and not list(tmp_path.glob(".everygraph-*"))
 
 

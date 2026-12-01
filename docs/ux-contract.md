@@ -1555,8 +1555,8 @@ The continued ingest of § 5.4, with `--json`:
   "made": {"path": "transfers.eg", "kind": "graph", "bytes": 9300000000},
   "counts": {"nodes": 212418907, "edges": 1830397917},
   "dropped": {"self_loops": 4201},
-  "kept": ["reading"],
-  "elapsed_seconds": 109
+  "kept": ["reading", "identifiers"],
+  "elapsed_seconds": 71
 }
 ```
 
@@ -1623,10 +1623,14 @@ every phase in it and the time of the opening.
 
 | Operation | Checkpoint after | Kept where | Notes |
 |---|---|---|---|
-| `ingest`, `eg.read` of a file | `reading`, `identifiers`, `building` | the job's scratch directory; the unfinished output as `NAME.eg.partial` beside its destination | #40 |
+| `ingest`, `eg.read` of a file | `identifiers` (with `reading`), `building` | the job's scratch directory: the identifier dictionary, a digest of each block's identifiers, and the plain copy of a compressed input; the unfinished output as `NAME.eg.partial` beside its destination | #40 |
 | `map`, `g.map()` | `communities`, `hierarchy`, `layout` | committed to the graph file as cached results when each phase finishes (#39, by the protocol of C-1): a later run finds them like any cached result | `tiles` writes `NAME.egmap.partial`, removed if interrupted; the phase starts again |
 | a whole-graph algorithm (one phase) | — | nothing | The result is stored when the phase ends, or not at all. |
 | point queries, `info`, `doctor`, `verify` | — | nothing | They write nothing. |
+
+What `reading` makes is the identifier dictionary's input, which only the dictionary
+keeps: `reading` is kept together with `identifiers`, and a stop during `identifiers`
+keeps nothing.
 
 - **R-3** Only work that will be asked for again in the same form is kept. A phase's
   kept output is valid for any number of threads. Where the layout of a phase's kept
@@ -1694,7 +1698,14 @@ directory. `ID` is the first four
 hexadecimal digits of the job's fingerprint (more digits if that name is taken by a
 different job, which the manifest's full fingerprint shows). The leading dot hides it
 on Unix; on Windows the directory is given the hidden attribute. "The same command
-again" finds it by computing the same fingerprint: there is no registry.
+again" finds it by computing the same fingerprint: there is no registry. A job that
+writes no file (a graph kept in memory) keeps its scratch in a directory of its user
+only: `everygraph` in the user's cache directory, else `everygraph-UID` in the system
+temporary directory, private to the user. A name that is a link or another user's
+directory is passed over like a name taken by another job: a run never empties or
+removes what it does not own. On Unix a job directory is made private (0700); on
+Windows the owner is not checked, so a scratch root in a folder other users can write
+is the user's choice.
 
 - **R-4** The fingerprint is a hash of: the operation; every parameter that changes what
   a phase writes, the input's path included (so not the memory budget, not the thread
@@ -1757,12 +1768,13 @@ symbol.
 
 ```console
   reading      ████████████████  1,830,402,118 rows                 1 min 41 s
-  identifiers  █████████░░░░░░░  61% · 5.6 M/s · about 15 s left          23 s
+  identifiers  ████████████████  212,418,907 addresses                    38 s
+  building     █████████░░░░░░░  61% · 3 of 5 rounds · about 40 s left    36 s
 ^C
-Stopped at your request, during identifiers.
+Stopped at your request, during building.
 
-  kept      reading · 31 GB of scratch in .everygraph-7c1e
-  dropped   identifiers at 61% — that phase starts again from its beginning
+  kept      reading, identifiers · 31 GB of scratch in .everygraph-7c1e
+  dropped   building at 61% — that phase starts again from its beginning
   written   nothing: there is no transfers.eg yet
 
   continue:  run the same command again
@@ -1833,10 +1845,10 @@ are the whole call and the whole command):
   "operation": "ingest",
   "stopped": {
     "reason": "interrupt",
-    "during": "identifiers",
+    "during": "building",
     "fraction": 0.61,
-    "kept": ["reading"],
-    "dropped": ["identifiers"],
+    "kept": ["reading", "identifiers"],
+    "dropped": ["building"],
     "scratch": {"path": ".everygraph-7c1e", "bytes": 31000000000},
     "partial": null,
     "written": [],
@@ -1886,11 +1898,11 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   Continuing the run stopped 6 min ago: the file has not changed since.
 
   reading      ████████████████  1,830,402,118 rows                       kept
-  identifiers  ████████████████  212,418,907 addresses                    38 s
+  identifiers  ████████████████  212,418,907 addresses                    kept
   building     ████████████████  2,048 parts                              59 s
   checking     ████████████████  sorted · symmetric counts                12 s
 
-✓ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 1 min 49 s
+✓ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 1 min 11 s
   dropped: 4,201 self-loops
   next: everygraph map transfers.eg
 ```
