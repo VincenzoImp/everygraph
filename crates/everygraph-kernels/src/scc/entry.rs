@@ -6,11 +6,12 @@
 use everygraph_core::Memory;
 
 use super::{PAIRS, scc};
+use crate::components::entry::{FACTS, numbered};
 use crate::components::number;
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs, Output,
-    Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
+    Args, Bytes, Category, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes, Needs,
+    Output, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
 };
 
 /// Strongly connected components, numbered by decreasing size. Experimental: the pairs
@@ -20,7 +21,14 @@ pub(crate) static ENTRY: Entry = Entry::new(
     Category::Structure,
     "the strongly connected component of each node of a directed graph, numbered from 0 \
      by decreasing size",
-    Returns::Fixed(Schema::stored(&[ColumnSpec::u32("component")])),
+    Returns::Fixed(
+        Schema::nodes(&[ColumnSpec::new(
+            "component",
+            ColumnType::U32,
+            "the number of the node's strong component, from 0 by decreasing size",
+        )])
+        .facts(&FACTS),
+    ),
     work,
     &Strong,
 )
@@ -64,10 +72,8 @@ impl Kernel for Strong {
         let inn = lanes
             .inn
             .ok_or(Error::Invalid("strong components without in-lists"))?;
-        let numbered = number(&scc(lanes.out, inn, memory)?, memory)?;
-        Ok(Output::column(
-            "component",
-            Column::labels(numbered.component),
+        Ok(numbered(
+            number(&scc(lanes.out, inn, memory)?, memory)?.component,
         ))
     }
 }

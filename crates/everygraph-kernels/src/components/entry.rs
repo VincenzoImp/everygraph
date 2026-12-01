@@ -6,17 +6,54 @@ use everygraph_core::Memory;
 
 use super::{WccOptions, number, wcc};
 use crate::edge_map::{Error, Source};
+use everygraph_core::NodeArray;
+
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Output, Pass,
-    Returns, Schema, Sheet, Times, Work,
+    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
+    Holder, Kernel, Lanes, Output, Pass, Returns, Schema, Sheet, Times, Work,
 };
+
+/// The facts of a numbering of components, which the strong components share.
+pub(crate) static FACTS: [FactSpec; 2] = [
+    FactSpec::new("components", FactType::Count, "the number of components")
+        .phrase("{} component", "{} components")
+        .summary(),
+    FactSpec::new(
+        "largest",
+        FactType::Count,
+        "the nodes of the largest component",
+    )
+    .phrase("the largest has {} node", "the largest has {} nodes")
+    .summary(),
+];
+
+/// The column `component` of `labels`, numbered from 0 by decreasing size, with
+/// [`FACTS`].
+pub(crate) fn numbered(labels: NodeArray<u32>) -> Output {
+    let (mut count, mut largest) = (0, 0);
+    for &c in labels.segments().flatten() {
+        count = count.max(u64::from(c) + 1);
+        largest += u64::from(c == 0);
+    }
+    Output::column("component", Column::U32(labels)).with_facts(vec![
+        ("components", Fact::Count(count)),
+        ("largest", Fact::Count(largest)),
+    ])
+}
 
 /// Weakly connected components, numbered by decreasing size.
 pub(crate) static ENTRY: Entry = Entry::new(
     "components",
     Category::Structure,
     "the connected component of each node, numbered from 0 by decreasing size",
-    Returns::Fixed(Schema::stored(&[ColumnSpec::u32("component")])),
+    Returns::Fixed(
+        Schema::nodes(&[ColumnSpec::new(
+            "component",
+            ColumnType::U32,
+            "the number of the node's component, from 0 by decreasing size",
+        )])
+        .facts(&FACTS),
+    ),
     work,
     &Components,
 )
@@ -57,10 +94,8 @@ impl Kernel for Components {
             symmetric: !lanes.directed,
             sample: true,
         };
-        let numbered = number(&wcc(lanes.out, memory, options)?, memory)?;
-        Ok(Output::column(
-            "component",
-            Column::labels(numbered.component),
+        Ok(numbered(
+            number(&wcc(lanes.out, memory, options)?, memory)?.component,
         ))
     }
 }

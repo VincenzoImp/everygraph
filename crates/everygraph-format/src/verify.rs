@@ -174,6 +174,7 @@ pub fn verify<S: ByteSource + Sync>(
         check_adjacencies(&file, memory, &mut report)?;
         let adjacencies = std::mem::take(&mut report.adjacencies);
         crate::columns::verify_columns(&file, &adjacencies, memory, &mut report)?;
+        crate::container::verify_results(&file, &adjacencies, &mut report)?;
         report.adjacencies = adjacencies;
     }
     Ok(report)

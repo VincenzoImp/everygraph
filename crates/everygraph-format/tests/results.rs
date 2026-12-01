@@ -786,10 +786,16 @@ fn a_result_keeps_its_parts_and_is_replaced_with_them() {
     ));
     let data = file.result_part_entry(&root, "1/quotient.data").unwrap();
     assert_eq!(data.kind, Kind::RESULT_ADJACENCY_DATA);
-    // Listed once, with the bytes of its parts; the parts are not results of their own.
+    // Listed once, with the bytes of its parts and its record; the parts are not results
+    // of their own.
     let listed = file.results().unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].bytes, 16 + 16 + 16 + 4 * 5000 + 70);
+    let record = file
+        .get(&format!("{}.provenance", listed[0].name))
+        .unwrap()
+        .len;
+    assert_eq!(listed[0].bytes, 16 + 16 + 16 + 4 * 5000 + 70 + record);
+    assert_eq!(listed[0].form, everygraph_format::container::Form::Parts);
     assert_eq!(file.listed_result(&listed[0]).unwrap().len(), 2);
     // Storing again replaces the parts too.
     let mut w = Writer::update(file.into_source()).unwrap();

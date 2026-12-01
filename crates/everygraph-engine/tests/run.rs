@@ -1,24 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Operations by name (`run`): a result is stored under the graph it was computed on,
-//! and served only under its own operation and with one value per node.
+//! Operations by name (`run`): a result has the schema its entry declares before the
+//! run; it is stored under the graph it was computed on, with the facts of its run, and
+//! served only under its own operation and version, with one value per node.
 
 #![forbid(unsafe_code)]
 
 use everygraph_core::{Memory, MemorySource};
 use everygraph_engine::call;
-use everygraph_engine::run::{Column, Lanes, Output, key, run, store, stored};
+use everygraph_engine::run::{Call, Column, Lanes, RunError, Table, key, run, store, stored};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
 use everygraph_format::identity;
+use everygraph_format::verify::{Depth, verify};
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
-use everygraph_kernels::operation::{Shape, Value};
+use everygraph_kernels::operation::{Entry, Regime, Shape, Value};
+use everygraph_kernels::result::{Domain, Fact, RUN_FACTS, RunFacts};
 
-fn values(output: &Output) -> &[u32] {
-    match &output.columns[0].1 {
-        Column::U32 { values, .. } => values.as_slice().unwrap(),
+fn values(table: &Table) -> &[u32] {
+    match table.columns().next().unwrap().1 {
+        Column::U32(values) => values.as_slice().unwrap(),
         other => panic!("{other:?}"),
     }
+}
+
+const UNDIRECTED: Shape = Shape {
+    directed: false,
+    in_lists: false,
+};
+
+/// The result of `call` on the undirected lists `csr` of `n` nodes.
+fn computed(call: &Call, csr: &Raw<'_>, n: u32) -> Result<Table, RunError> {
+    let memory = Memory::unlimited();
+    let output = Plan::with(csr, &memory, Settings::default(), |plan| {
+        run(call, &Lanes::out(&plan, false), &memory)
+    })?;
+    Ok(Table::new(call.result(UNDIRECTED), output, n)?)
+}
+
+/// A graph file of the undirected lists `offsets`, `targets`, with the identity the build
+/// records.
+fn graph_file(offsets: &[u64], targets: &[u32]) -> Writer<MemorySource<Vec<u8>>> {
+    let e = encode(offsets, targets).unwrap();
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+        .unwrap();
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+        .unwrap();
+    let mut record = Provenance::default();
+    record.parameters.insert("directed".into(), "false".into());
+    identity::seal(&mut w, "p", record, false, &Memory::unlimited()).unwrap();
+    w
 }
 
 #[test]
@@ -27,34 +59,23 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let degrees = call("degrees", []).unwrap();
-    let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
-        run(&degrees, &Lanes::out(&plan, false), &memory)
-    })
-    .unwrap();
-    // A graph file of the lists `targets`, with the identity the build records.
-    let file = |targets: &[u32]| {
-        let e = encode(&[0, 1, 2], targets).unwrap();
-        let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
-            .unwrap();
-        w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
-            .unwrap();
-        let record = Provenance::default();
-        identity::seal(&mut w, "p", record, true, &Memory::unlimited()).unwrap();
-        w
-    };
-    let graph = file(&[1, 0]).graph_identity().unwrap();
+    let output = computed(&degrees, &csr, 2).unwrap();
+    let graph = graph_file(&[0, 1, 2], &[1, 0]).graph_identity().unwrap();
     // The file was replaced while the run computed: it now holds another graph.
-    let mut replaced = file(&[1, 1]);
+    let mut replaced = graph_file(&[0, 1, 2], &[1, 1]);
     let refused = store(
         &mut replaced,
         &degrees,
         graph,
         &Provenance::default(),
         &output,
+        &memory,
     );
     assert!(
-        matches!(refused, Err(ContainerError::InvalidResult(_))),
+        matches!(
+            refused,
+            Err(RunError::Stored(ContainerError::InvalidResult(_)))
+        ),
         "{refused:?}"
     );
 }
@@ -66,10 +87,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let degrees = call("degrees", []).unwrap();
-    let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
-        run(&degrees, &Lanes::out(&plan, false), &memory)
-    })
-    .unwrap();
+    let output = computed(&degrees, &csr, 4).unwrap();
     assert_eq!(values(&output), [2, 2, 3, 1]);
 
     let mut writer = Writer::create(MemorySource::new(Vec::new())).unwrap();
@@ -80,6 +98,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
         graph,
         &Provenance::default(),
         &output,
+        &memory,
     )
     .unwrap();
     writer.commit().unwrap();
@@ -91,7 +110,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
             .is_none()
     );
     let found = stored(&file, &degrees, false, 4, &memory).unwrap().unwrap();
-    assert_eq!(found.columns[0].0, "degree");
+    assert_eq!(found.columns().next().unwrap().0.name, "degree");
     assert_eq!(values(&found), [2, 2, 3, 1]);
     for other in [
         call("kcore", []).unwrap(),
@@ -107,7 +126,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
         call("pagerank", given).unwrap()
     };
     let graph = file.graph_identity().unwrap();
-    let key = |c: everygraph_engine::run::Call| key(&c, graph).unwrap();
+    let key = |c: everygraph_engine::run::Call| key(&c, graph, false).unwrap();
     assert_ne!(key(damped(0.85, "pairs")), key(damped(0.5, "pairs")));
     // Counted edges give other ranks; pairs keep the key every earlier version wrote.
     assert_ne!(key(damped(0.85, "edges")), key(damped(0.85, "pairs")));
@@ -161,4 +180,199 @@ fn a_value_outside_its_range_is_refused_with_the_range() {
     );
     assert!(call("pagerank", [("damping", Value::Real(1.0))]).is_ok());
     assert!(call("components", [("strong", Value::Count(1))]).is_err());
+}
+
+/// For every entry, the schema it declares before the run is the schema of its result:
+/// the same columns, of the same types, in the same order, one row per node; facts of
+/// the declared types under names the executor's facts do not take. Each column and fact
+/// has a doc line. On the lists of a path, a star and a triangle, undirected, and on
+/// directed lists with their in-lists.
+#[test]
+fn the_schema_before_the_run_is_the_schema_of_the_result() {
+    let graphs: [(&[u64], &[u32]); 3] = [
+        (&[0, 1, 3, 5, 6], &[1, 0, 2, 1, 3, 2]),
+        (&[0, 3, 4, 5, 6], &[1, 2, 3, 0, 0, 0]),
+        (&[0, 2, 4, 6], &[1, 2, 0, 2, 0, 1]),
+    ];
+    // A directed cycle 0 → 1 → 2 → 0 and 2 → 3, and its in-lists.
+    let out: (&[u64], &[u32]) = (&[0, 1, 2, 4, 4], &[1, 2, 0, 3]);
+    let inn: (&[u64], &[u32]) = (&[0, 1, 2, 3, 4], &[2, 0, 1, 2]);
+    let memory = Memory::unlimited();
+    let mut checked = 0;
+    for entry in everygraph_engine::operations() {
+        let schema = entry.variants(0).into_iter().map(|c| c.result(UNDIRECTED));
+        for s in schema {
+            assert!(
+                s.columns.iter().all(|c| !c.doc.is_empty()),
+                "{}",
+                entry.name
+            );
+            assert!(s.facts.iter().all(|f| !f.doc.is_empty()), "{}", entry.name);
+            assert!(
+                s.facts.iter().all(|f| !RUN_FACTS.contains(&f.name)),
+                "{}: a fact under a name of the executor's",
+                entry.name
+            );
+            assert!(s.domain != Domain::Nodes || s.columns.iter().all(|c| !c.group));
+        }
+        for call in entry.variants(0) {
+            for (offsets, targets) in graphs {
+                let csr = Raw::new(offsets, targets).unwrap();
+                let n = u32::try_from(offsets.len() - 1).unwrap();
+                match computed(&call, &csr, n) {
+                    Ok(table) => {
+                        assert_eq!(table.rows(), n as usize, "{}", call.name());
+                        checked += 1;
+                    }
+                    Err(RunError::Unsupported(_)) => {}
+                    Err(e) => panic!("{} {:?}: {e}", call.name(), call.parameters()),
+                }
+            }
+            let (o, i) = (
+                Raw::new(out.0, out.1).unwrap(),
+                Raw::new(inn.0, inn.1).unwrap(),
+            );
+            let result = Plan::with_pair(&o, &i, &memory, Settings::default(), |o, i| {
+                let lanes = Lanes {
+                    inn: Some(&i),
+                    ..Lanes::out(&o, true)
+                };
+                run(&call, &lanes, &memory)
+            })
+            .unwrap();
+            let shape = Shape {
+                directed: true,
+                in_lists: true,
+            };
+            match result {
+                // The projection's degrees are the executor's column.
+                Ok(output)
+                    if !call
+                        .needs(true)
+                        .unwrap()
+                        .reads(everygraph_kernels::operation::Rep::Degrees) =>
+                {
+                    Table::new(call.result(shape), output, 4)
+                        .unwrap_or_else(|e| panic!("{} directed: {e}", call.name()));
+                    checked += 1;
+                }
+                Ok(_) | Err(RunError::Unsupported(_)) => {}
+                Err(e) => panic!("{} directed: {e}", call.name()),
+            }
+        }
+    }
+    assert!(checked > 20, "{checked}");
+}
+
+/// A result stored and read back has the same columns, the same facts of its kernel and
+/// the same facts of its run, P-9's error among them; `verify --deep` accepts the file.
+/// A nullable column keeps its nulls.
+#[test]
+fn a_stored_result_reads_back_with_the_facts_of_its_run() {
+    let (offsets, targets) = ([0_u64, 2, 4, 7, 8, 8], [1_u32, 2, 0, 2, 0, 1, 3, 2]);
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let pagerank = call("pagerank", []).unwrap();
+    let mut table = computed(&pagerank, &csr, 5).unwrap();
+    assert!(matches!(table.fact("iterations"), Some(Fact::Count(i)) if i > 0));
+    assert_eq!(table.fact("converged"), Some(Fact::Bool(true)));
+    table.run = RunFacts {
+        regime: Some(Regime::Mapped),
+        threads: Some(3),
+        estimate: Some(1000),
+        peak: Some(800),
+        reserved: vec![("a, b".into(), 7), ("ranks".into(), 600)],
+        wall_ns: Some(12_345),
+        adaptations: vec![everygraph_kernels::result::Adaptation {
+            pass: 2,
+            what: "regime mapped".into(),
+            why: "resident".into(),
+        }],
+        rates: vec![("decode".into(), 1.5e9)],
+        ..RunFacts::default()
+    };
+    assert_eq!(table.run.estimate_error(), Some(-0.25));
+    let mut w = graph_file(&offsets, &targets);
+    let graph = w.graph_identity().unwrap();
+    store(
+        &mut w,
+        &pagerank,
+        graph,
+        &Provenance::default(),
+        &table,
+        &memory,
+    )
+    .unwrap();
+    // A search's columns are nullable: an isolated node has no distance and no parent.
+    let bfs = call("bfs", [("source", Value::Node(0))]).unwrap();
+    let search = computed(&bfs, &csr, 5).unwrap();
+    store(
+        &mut w,
+        &bfs,
+        graph,
+        &Provenance::default(),
+        &search,
+        &memory,
+    )
+    .unwrap();
+    w.commit().unwrap();
+    let source = w.into_sink();
+    let report = verify(&source, Depth::Deep, &memory).unwrap();
+    assert!(report.is_intact(), "{:?}", report.problems);
+    let file = Container::open(&source).unwrap();
+    let back = stored(&file, &pagerank, false, 5, &memory)
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.record(), table.record());
+    assert_eq!(back.run, table.run);
+    let ranks = |t: &Table| match t.columns().next().unwrap().1 {
+        Column::F64(v) => v.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(ranks(&back), ranks(&table));
+    // bfs is not kept, so the engine never serves it; its stored form keeps the nulls.
+    assert!(stored(&file, &bfs, false, 5, &memory).unwrap().is_none());
+    let found = file
+        .find_columns(&everygraph_engine::run::key(&bfs, graph, false).unwrap())
+        .unwrap()
+        .unwrap();
+    let parent = found.column("parent").unwrap();
+    let parent = parent.open().unwrap();
+    let mut valid = [false; 5];
+    parent.read_valid(0, &mut valid).unwrap();
+    assert_eq!(valid, [false, true, true, true, false]);
+}
+
+/// Each operation's version is in its key: a new version of one operation does not find
+/// its old results, and leaves the results of the others served.
+#[test]
+fn a_new_version_of_one_operation_leaves_the_others_served() {
+    let (offsets, targets) = ([0_u64, 2, 4, 6], [1_u32, 2, 0, 2, 0, 1]);
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let (pagerank, kcore) = (call("pagerank", []).unwrap(), call("kcore", []).unwrap());
+    let mut w = graph_file(&offsets, &targets);
+    let graph = w.graph_identity().unwrap();
+    for op in [&pagerank, &kcore] {
+        let table = computed(op, &csr, 3).unwrap();
+        store(&mut w, op, graph, &Provenance::default(), &table, &memory).unwrap();
+    }
+    w.commit().unwrap();
+    let file = Container::open(w.into_sink()).unwrap();
+    let next: &'static Entry = Box::leak(Box::new(Entry {
+        version: pagerank.entry().version + 1,
+        ..*pagerank.entry()
+    }));
+    let upgraded = next.call([]).unwrap();
+    assert!(
+        stored(&file, &upgraded, false, 3, &memory)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        stored(&file, &pagerank, false, 3, &memory)
+            .unwrap()
+            .is_some()
+    );
+    assert!(stored(&file, &kcore, false, 3, &memory).unwrap().is_some());
 }

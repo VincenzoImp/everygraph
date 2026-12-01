@@ -7,8 +7,9 @@ use everygraph_core::Memory;
 use super::{Bfs, UNREACHED, bfs};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Literal,
-    Needs, Output, Param, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work, kind, settled,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Rep, Returns, Schema,
+    Sheet, Times, Use, Work, kind, settled,
 };
 
 static PARAMS: [Param; 3] = [
@@ -33,10 +34,26 @@ pub(crate) static ENTRY: Entry = Entry::new(
     Category::Paths,
     "hops from a node to every node",
     // One table per source (`docs/api-sketch.md` § 2.8).
-    Returns::Fixed(Schema::unstored(&[
-        ColumnSpec::u32("distance"),
-        ColumnSpec::u32("parent"),
-    ])),
+    Returns::Fixed(
+        Schema::nodes(&[
+            ColumnSpec::new("distance", ColumnType::U32, "hops from the source").nullable(),
+            ColumnSpec::new(
+                "parent",
+                ColumnType::Node,
+                "the node before it on a shortest path from the source",
+            )
+            .nullable(),
+        ])
+        .facts(&[
+            FactSpec::new("reached", FactType::Count, "the nodes reached")
+                .phrase("{} node reached", "{} nodes reached")
+                .summary(),
+            FactSpec::new("hops", FactType::Count, "the largest distance reached")
+                .phrase("the farthest {} hop away", "the farthest {} hops away")
+                .summary(),
+        ])
+        .unstored(),
+    ),
     work,
     &Search,
 )
@@ -100,24 +117,23 @@ impl Kernel for Search {
             parents: true,
         };
         let hops = bfs(lists, back, args.get(SOURCE), &p, memory)?;
-        let mut columns = vec![(
-            "distance",
-            Column::U32 {
-                values: settled(&hops.distance, memory)?,
-                null: Some(UNREACHED),
-                nodes: false,
-            },
-        )];
-        if let Some(parent) = &hops.parent {
-            columns.push((
-                "parent",
-                Column::U32 {
-                    values: settled(parent, memory)?,
-                    null: Some(UNREACHED),
-                    nodes: true,
-                },
-            ));
+        let distance = settled(&hops.distance, memory)?;
+        let parent = hops
+            .parent
+            .as_ref()
+            .ok_or(Error::Invalid("a search without parents"))?;
+        let (mut reached, mut farthest) = (0, 0);
+        for &d in distance.segments().flatten().filter(|&&d| d != UNREACHED) {
+            reached += 1;
+            farthest = farthest.max(d);
         }
-        Ok(Output::columns(columns))
+        Ok(Output::columns(vec![
+            ("distance", Column::U32(distance)),
+            ("parent", Column::Node(settled(parent, memory)?)),
+        ])
+        .with_facts(vec![
+            ("reached", Fact::Count(reached)),
+            ("hops", Fact::Count(u64::from(farthest))),
+        ]))
     }
 }

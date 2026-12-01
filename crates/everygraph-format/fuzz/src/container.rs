@@ -10,13 +10,16 @@
 //! - 2: a whole file: opened, verified (`verify_all` and a deep `verify`, which must
 //!   agree), its records read, its graph identity, column digests, the statistics of
 //!   its adjacencies (one that reads writes the same bytes again) and results (with the
-//!   inputs that make them stale) read, and compacted into a copy that verifies;
+//!   inputs that make them stale, and every value of every column of a result in its
+//!   stored form, which a file `verify` calls intact must give) read, and compacted into
+//!   a copy that verifies;
 //! - 3: a decision seed: the first half of the input is a list of writer operations that
 //!   build a valid file (a graph with its statistics, identity and column digests,
-//!   results that read a column among them), the second half damages it. `verify --deep` agrees with the
-//!   identity and digests the writer recorded; a deep `verify` that calls the damaged
-//!   file intact must read every section as it was written; and the damaged file goes
-//!   through mode 2, which reaches `verify_all` and `compact` on real files.
+//!   results in their stored form, of three domains with facts and nulls, some that
+//!   read a column), the second half damages it. `verify --deep` agrees with the
+//!   identity and digests the writer recorded and finds nothing in its results; a deep `verify` that calls the damaged file intact must read
+//!   every section as it was written; and the damaged file goes through mode 2, which
+//!   reaches `verify_all` and `compact` on real files.
 
 use std::collections::BTreeMap;
 
@@ -24,9 +27,10 @@ use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::{
     AdjacencyIndex, AdjacencyStats, DegreeProfile, ListCounts, encode,
 };
-use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
+use everygraph_format::columns::{Bits, ColumnError, ColumnSpec, ColumnType, Values, write_column};
 use everygraph_format::container::{
-    Container, ContainerError, Kind, Provenance, ResultKey, Writer, compact, fuzzing,
+    Container, ContainerError, Domain, FACTS, Form, Kind, Provenance, ResultColumns, ResultKey,
+    Role, Writer, compact, fuzzing,
 };
 use everygraph_format::identity::{self, DigestError};
 use everygraph_format::verify::{Depth, verify};
@@ -37,14 +41,16 @@ pub const TARGET: Target = Target {
     run,
     // Work: sections and section bytes read back. A pass reads each section once, and
     // a target reads a file at most five times. A file is the input (mode 2), or has at
-    // most ten sections of at most 255 × 37 bytes (mode 3), under 128 KiB. Heap: about
+    // most ten sections of at most 255 × 37 bytes (mode 3), under 128 KiB, and what its
+    // results append: each operation of 4 bytes appends at most three columns with a
+    // record, under 64 KiB with their 4 KiB pages, so 16 KiB per input byte. Heap: about
     // four copies of that file, and the maps of its sections.
     work: Linear {
-        per_byte: 8,
+        per_byte: 5 * (16 << 10),
         fixed: 8 << 17,
     },
     heap: Linear {
-        per_byte: 64,
+        per_byte: 4 * (16 << 10),
         fixed: 4 << 20,
     },
     file: Some(whole_file),
@@ -130,6 +136,14 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
                 !r.of_this_graph || identity.is_ok(),
                 "a result of no identity"
             );
+            if r.form == Form::Columns {
+                let read = file.listed_columns(r).and_then(|c| read_columns(&c, seen));
+                seen.see(&read);
+                assert!(
+                    read.is_ok() || !report.is_intact(),
+                    "a result verify calls intact that does not read: {read:?}"
+                );
+            }
         }
     }
     if let Ok(copy) = compact(&file, Mem::default()) {
@@ -143,6 +157,47 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
                 "compaction keeps the identity"
             );
         }
+    }
+}
+
+/// Every value and validity bit of every column of `result`.
+fn read_columns<S: ByteSource>(
+    result: &ResultColumns<'_, S>,
+    seen: &mut Outcome,
+) -> Result<(), ContainerError> {
+    for (name, _) in &result.descriptor().columns {
+        let column = result.column(name)?;
+        let rows = usize::try_from(column.layout().rows())
+            .map_err(|_| ContainerError::InvalidResult("rows past the address space"))?;
+        let open = column.open()?;
+        seen.work(1 + rows);
+        let mut valid = vec![false; rows];
+        open.read_valid(0, &mut valid)?;
+        match column.layout().ty() {
+            ColumnType::UInt32 => open.read(0, &mut vec![0_u32; rows])?,
+            ColumnType::UInt64 => open.read(0, &mut vec![0_u64; rows])?,
+            ColumnType::Int64 => open.read(0, &mut vec![0_i64; rows])?,
+            ColumnType::Float32 => open.read(0, &mut vec![0_f32; rows])?,
+            ColumnType::Float64 => open.read(0, &mut vec![0_f64; rows])?,
+            ColumnType::Bool => open.read_bools(0, &mut vec![false; rows])?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+impl From<ColumnError> for Fail {
+    fn from(e: ColumnError) -> Self {
+        Self(ContainerError::from(e))
+    }
+}
+
+/// A writer's error, from the container or a column of a result.
+struct Fail(ContainerError);
+
+impl From<ContainerError> for Fail {
+    fn from(e: ContainerError) -> Self {
+        Self(e)
     }
 }
 
@@ -278,16 +333,54 @@ fn graph(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
     }
 }
 
-/// A result of the graph, which read its column when `op` says so.
+/// A result of the graph in its stored form, of a domain `op` picks: one row of a count,
+/// rows keyed by node 0 with a nullable real, or a pair with a flag; with the facts of
+/// its run, and which read its column when `op` says so.
 fn result(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
-    let key = ResultKey::new(w.graph_identity()?, &format!("op{}", op[1] % 3), 1, true)?;
-    let mut about = Provenance::default();
-    if op[2] % 2 == 1 {
-        if let Some(d) = w.column_digest("nodes/arrow/c")? {
-            about.inputs.push(d.input("nodes/arrow/c"));
+    let make = |w: &mut Writer<Mem>| -> Result<(), Fail> {
+        let key = ResultKey::new(w.graph_identity()?, &format!("op{}", op[1] % 3), 1, true)?;
+        let (domain, columns): (Domain, &[(&str, Role)]) = match op[1] % 3 {
+            0 => (Domain::One, &[("x", Role::Value)]),
+            1 => (Domain::Rows, &[("node", Role::Node), ("y", Role::Value)]),
+            _ => (Domain::Pairs, &[("a", Role::Node), ("b", Role::Node), ("f", Role::Value)]),
+        };
+        let key = key.describe(domain, columns.iter().copied())?;
+        let mut about = Provenance::default();
+        about
+            .parameters
+            .insert(format!("{FACTS}iterations"), op[2].to_string());
+        if op[2] % 2 == 1 {
+            if let Some(d) = w.column_digest("nodes/arrow/c")? {
+                about.inputs.push(d.input("nodes/arrow/c"));
+            }
         }
-    }
-    w.add_result(&key, &about, &[u32::from(op[3])]).map(drop)
+        w.begin_result(&key, &about)?;
+        let mut column = |spec: ColumnSpec<'_>, values: Values<'_>, valid: &[Bits<'_>]| {
+            let mut c = w.result_column(&key, &spec)?;
+            c.write_batch(&[values], valid)?;
+            c.finish().map(drop)
+        };
+        match op[1] % 3 {
+            0 => column(ColumnSpec::new("x", ColumnType::UInt64, 1), (&[u64::from(op[3])]).into(), &[])?,
+            1 => {
+                column(ColumnSpec::new("node", ColumnType::UInt32, 2), (&[0_u32, 0]).into(), &[])?;
+                let spec = ColumnSpec {
+                    nullable: true,
+                    ..ColumnSpec::new("y", ColumnType::Float64, 2)
+                };
+                let bits = [Bits { bytes: &[1], offset: 0, len: 2 }];
+                column(spec, (&[f64::from(op[3]), 0.0]).into(), &bits)?;
+            }
+            _ => {
+                for name in ["a", "b"] {
+                    column(ColumnSpec::new(name, ColumnType::UInt32, 1), (&[0_u32]).into(), &[])?;
+                }
+                column(ColumnSpec::new("f", ColumnType::Bool, 1), Values::Bool(&[op[3] % 2 == 0]), &[])?;
+            }
+        }
+        Ok(())
+    };
+    make(w).map_err(|Fail(e)| e)
 }
 
 /// The file of mode 3: built from the first half of `bytes`, damaged by the second.
@@ -319,11 +412,13 @@ fn damaged(bytes: &[u8], seen: &mut Outcome) {
         "a file written without failures has nothing to note"
     );
     assert!(
-        !report
-            .problems
-            .iter()
-            .any(|p| p.what.contains("identity") || p.what.contains("digest")),
-        "verify computes the identity and digests the writer recorded: {:?}",
+        !report.problems.iter().any(|p| {
+            p.what.contains("identity")
+                || p.what.contains("digest")
+                || p.section.as_deref().is_some_and(|s| s.starts_with("results/"))
+        }),
+        "verify computes the identity and digests the writer recorded, and finds nothing \
+         in its results: {:?}",
         report.problems
     );
     file(&damaged, seen);

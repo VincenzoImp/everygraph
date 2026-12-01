@@ -413,9 +413,12 @@ impl Hash {
 fn column_hash(c: &Column) -> String {
     let mut h = Hash::default();
     match c {
-        Column::U32 { values, .. } => h.u32s(values.iter().copied()),
+        Column::Node(values) | Column::U32(values) => h.u32s(values.iter().copied()),
+        Column::U64(values) => h.u64s(values.iter().copied()),
+        Column::I64(values) => h.u64s(values.iter().map(|x| x.cast_unsigned())),
         Column::F64(values) => h.f64s(values.iter().copied()),
         Column::F32(values) => h.u32s(values.iter().map(|x| x.to_bits())),
+        Column::Bool(values) => h.u32s(values.iter().map(|&x| u32::from(x))),
     };
     h.hex()
 }

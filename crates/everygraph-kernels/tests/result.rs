@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The result of an operation (`everygraph_kernels::result`): a kernel's output is
+//! checked against its schema, the facts of a run read back as they were written, and
+//! ranking is written once, on the type.
+
+#![forbid(unsafe_code)]
+
+use everygraph_core::{Budget, Memory, NodeArray};
+use everygraph_kernels::result::{
+    Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, RunFacts, Schema,
+    Table,
+};
+
+static SCORE: [ColumnSpec; 1] = [ColumnSpec::new("score", ColumnType::U32, "a score").nullable()];
+static FACTS: [FactSpec; 1] = [FactSpec::new("rounds", FactType::Count, "rounds")];
+
+fn table(values: &[u32]) -> Table {
+    let memory = Memory::unlimited();
+    let v = NodeArray::try_from_fn(&memory, "t", values.len(), |i| values[i]).unwrap();
+    let n = u32::try_from(values.len()).unwrap();
+    Table::new(
+        Schema::nodes(&SCORE).facts(&FACTS),
+        Output::column("score", Column::U32(v)),
+        n,
+    )
+    .unwrap()
+}
+
+fn top(t: &Table, n: usize, memory: &Memory) -> Vec<u64> {
+    t.top(0, n, memory).unwrap().rows
+}
+
+#[test]
+fn the_top_is_largest_first_ties_in_row_order_nulls_out() {
+    let memory = Memory::unlimited();
+    let t = table(&[3, 9, Column::NULL, 9, 1, 3, 0]);
+    assert_eq!(top(&t, 4, &memory), [1, 3, 0, 5]);
+    assert_eq!(top(&t, 100, &memory), [1, 3, 0, 5, 4, 6]);
+    assert!(top(&t, 0, &memory).is_empty());
+    let small = Memory::from(std::sync::Arc::new(Budget::new(8)));
+    assert!(
+        t.top(0, 1, &small).is_err(),
+        "the array of every row is budgeted"
+    );
+}
+
+#[test]
+fn the_top_agrees_with_a_full_sort() {
+    let memory = Memory::unlimited();
+    let mut x = 0x9E37_79B9_u32;
+    let values: Vec<u32> = (0..5000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x % 50
+        })
+        .collect();
+    let t = table(&values);
+    let mut all: Vec<u64> = (0..5000).collect();
+    let at = |i: u64| values[usize::try_from(i).unwrap()];
+    all.sort_by(|a, b| at(*b).cmp(&at(*a)).then(a.cmp(b)));
+    for n in [0, 1, 7, 49, 50, 51, 4999, 5000, 6000] {
+        assert_eq!(top(&t, n, &memory), all[..n.min(5000)], "{n}");
+    }
+}
+
+/// An output unlike its schema is refused: another name, type or order of columns,
+/// rows that are not one per node, a fact it does not declare or of another type.
+#[test]
+fn an_output_unlike_its_schema_is_refused() {
+    let memory = Memory::unlimited();
+    let col = |n: usize| NodeArray::try_from_fn(&memory, "t", n, |_| 1_u32).unwrap();
+    let schema = Schema::nodes(&SCORE).facts(&FACTS);
+    let ok = Table::new(schema, Output::column("score", Column::U32(col(3))), 3);
+    assert!(ok.is_ok());
+    for (output, nodes) in [
+        (Output::column("other", Column::U32(col(3))), 3),
+        (Output::column("score", Column::Node(col(3))), 3),
+        (Output::column("score", Column::U32(col(2))), 3),
+        (Output::default(), 3),
+        (
+            Output::column("score", Column::U32(col(3)))
+                .with_facts(vec![("rounds", Fact::Bool(true))]),
+            3,
+        ),
+        (
+            Output::column("score", Column::U32(col(3)))
+                .with_facts(vec![("other", Fact::Count(1))]),
+            3,
+        ),
+    ] {
+        assert!(Table::new(schema, output, nodes).is_err());
+    }
+    let one = Schema {
+        domain: Domain::One,
+        ..schema
+    };
+    assert!(Table::new(one, Output::column("score", Column::U32(col(2))), 3).is_err());
+    assert!(Table::new(one, Output::column("score", Column::U32(col(1))), 3).is_ok());
+}
+
+/// The facts of a run read back from their record as they were written; a fact that
+/// does not read back as its type is absent, never 0.
+#[test]
+fn the_facts_of_a_run_read_back_from_their_record() {
+    let mut t = table(&[1, 2, 3]);
+    let mut facts = Output::default().with_facts(vec![("rounds", Fact::Count(7))]);
+    let memory = Memory::unlimited();
+    facts.columns.push((
+        "score",
+        Column::U32(
+            NodeArray::try_from_fn(&memory, "t", 3, |i| u32::try_from(i).unwrap()).unwrap(),
+        ),
+    ));
+    t = Table::new(*t.schema(), facts, 3).unwrap();
+    t.run = RunFacts {
+        threads: Some(4),
+        estimate: Some(0),
+        peak: Some(0),
+        passes: Some(3),
+        bytes_read: Some(1 << 40),
+        resident_share: Some(0.25),
+        read_mode: Some("mapped".into()),
+        cpu_ns: Some(5),
+        ..RunFacts::default()
+    };
+    let record = t.record();
+    let back = table(&[1, 2, 3]).recorded(record.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    assert_eq!(back.run, t.run);
+    assert_eq!(back.fact("rounds"), Some(Fact::Count(7)));
+    assert_eq!(back.run.estimate_error(), Some(0.0));
+    let broken = table(&[1]).recorded([("rounds", "seven"), ("threads", "x")]);
+    assert_eq!(broken.fact("rounds"), None);
+    assert_eq!(broken.run.threads, None);
+    let over = RunFacts {
+        estimate: Some(10),
+        peak: Some(0),
+        ..RunFacts::default()
+    };
+    assert_eq!(
+        over.estimate_error(),
+        None,
+        "undefined where the actual is 0 (P-9)"
+    );
+}

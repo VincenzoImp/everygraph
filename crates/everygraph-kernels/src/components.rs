@@ -32,7 +32,7 @@ use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 
 use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix, one_segment, one_segment_mut};
 
-mod entry;
+pub(crate) mod entry;
 pub(crate) use entry::ENTRY;
 
 /// Nodes per task of the passes outside the drivers.

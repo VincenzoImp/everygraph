@@ -3,9 +3,10 @@
 //! Reading a column section against its layout (`docs/spec/eg-columns.md` § 7).
 
 use everygraph_core::ByteSource;
+use everygraph_core::le::array;
 
 use super::arrow::{Frame, Plan};
-use super::{ColumnError, ColumnLayout};
+use super::{BatchLayout, ColumnError, ColumnLayout, ColumnType};
 
 /// Bytes compared at a time.
 const CHUNK: usize = 1 << 16;
@@ -137,4 +138,138 @@ fn zeros<S: ByteSource>(source: &S, mut at: u64, end: u64) -> Result<(), ColumnE
         at += n as u64;
     }
     Ok(())
+}
+
+/// A type of fixed width that the values of a column of [`Fixed::TYPE`] are read as.
+pub trait Fixed: Copy {
+    /// The column type whose values are of this type.
+    const TYPE: ColumnType;
+    /// The value of its little-endian bytes.
+    fn from_le(bytes: &[u8]) -> Self;
+}
+
+macro_rules! fixed {
+    ($($t:ty => $ty:ident),* $(,)?) => {
+        $(impl Fixed for $t {
+            const TYPE: ColumnType = ColumnType::$ty;
+            fn from_le(bytes: &[u8]) -> Self {
+                <$t>::from_le_bytes(array(bytes, 0))
+            }
+        })*
+    };
+}
+
+fixed!(u32 => UInt32, u64 => UInt64, i64 => Int64, f32 => Float32, f64 => Float64);
+
+impl<S: ByteSource> Column<'_, S> {
+    /// Reads rows `first..first + out.len()` into `out`. A null row reads as zero, the
+    /// value it stores (§ 3.3).
+    ///
+    /// # Errors
+    ///
+    /// [`ColumnError::Input`] when `T` is not the column's type or the rows pass its
+    /// last; [`ColumnError::Read`].
+    pub fn read<T: Fixed>(&self, first: u64, out: &mut [T]) -> Result<(), ColumnError> {
+        if T::TYPE != self.layout.ty() {
+            return Err(ColumnError::Input(
+                "values of another type than the column's",
+            ));
+        }
+        let width = self.layout.ty().width();
+        let mut buf = vec![0u8; CHUNK];
+        let per = CHUNK / small(width);
+        self.each(first, out.len(), |batch, at, done, rows| {
+            for (k, piece) in out[done..done + rows].chunks_mut(per).enumerate() {
+                let bytes = &mut buf[..piece.len() * small(width)];
+                let row = at + (k * per) as u64;
+                self.source
+                    .read_at(batch.values.start + row * width, bytes)?;
+                for (v, b) in piece.iter_mut().zip(bytes.chunks_exact(small(width))) {
+                    *v = T::from_le(b);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Reads whether rows `first..first + out.len()` hold a value (are not null).
+    ///
+    /// # Errors
+    ///
+    /// [`ColumnError::Input`] when the rows pass the column's last;
+    /// [`ColumnError::Read`].
+    pub fn read_valid(&self, first: u64, out: &mut [bool]) -> Result<(), ColumnError> {
+        self.each(first, out.len(), |batch, at, done, rows| {
+            let out = &mut out[done..done + rows];
+            if batch.null_count == 0 {
+                out.fill(true);
+                return Ok(());
+            }
+            self.bits(batch.validity.start, at, out)
+        })
+    }
+
+    /// Reads rows `first..first + out.len()` of a `bool` column. A null row reads as
+    /// `false`.
+    ///
+    /// # Errors
+    ///
+    /// [`ColumnError::Input`] for a column of another type or rows past its last;
+    /// [`ColumnError::Read`].
+    pub fn read_bools(&self, first: u64, out: &mut [bool]) -> Result<(), ColumnError> {
+        if self.layout.ty() != ColumnType::Bool {
+            return Err(ColumnError::Input(
+                "values of another type than the column's",
+            ));
+        }
+        self.each(first, out.len(), |batch, at, done, rows| {
+            self.bits(batch.values.start, at, &mut out[done..done + rows])
+        })
+    }
+
+    /// Bits `at..at + out.len()` of the bitmap that starts at `start`.
+    fn bits(&self, start: u64, at: u64, out: &mut [bool]) -> Result<(), ColumnError> {
+        let mut buf = vec![0u8; CHUNK];
+        let per = CHUNK as u64 * 8;
+        for (k, piece) in out.chunks_mut(small(per)).enumerate() {
+            let bit = at + k as u64 * per;
+            let (byte, shift) = (bit / 8, bit % 8);
+            let bytes = &mut buf[..small((shift + piece.len() as u64).div_ceil(8))];
+            self.source.read_at(start + byte, bytes)?;
+            for (i, v) in (shift..).zip(piece.iter_mut()) {
+                *v = bytes[small(i / 8)] >> (i % 8) & 1 == 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Calls `f(batch, first row in it, rows done, rows)` for each batch that holds
+    /// some of rows `first..first + len`, in order.
+    fn each(
+        &self,
+        first: u64,
+        len: usize,
+        mut f: impl FnMut(&BatchLayout, u64, usize, usize) -> Result<(), ColumnError>,
+    ) -> Result<(), ColumnError> {
+        let end = first
+            .checked_add(len as u64)
+            .filter(|&end| end <= self.layout.rows())
+            .ok_or(ColumnError::Input("rows past the column's last"))?;
+        let per = self.layout.batch_rows();
+        let mut row = first;
+        let mut done = 0;
+        while row < end {
+            let batch = &self.layout.batches()[small(row / per)];
+            let at = row % per;
+            let rows = small((per - at).min(end - row));
+            f(batch, at, done, rows)?;
+            done += rows;
+            row += rows as u64;
+        }
+        Ok(())
+    }
+}
+
+fn small(x: u64) -> usize {
+    usize::try_from(x).unwrap_or(usize::MAX)
 }

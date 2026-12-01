@@ -2578,12 +2578,12 @@ are `summary` and `meta`, whose keys depend on the operation, and the rows.
 |---|---|
 | `schema` | `1`. The compatibility rules of `docs/ux-contract.md` § 3.6 apply: an optional key may be added within a version; removing or renaming one, changing its type or meaning, or adding a value to an enumeration increments it. |
 | `result`, `graph`, `view` | The operation, the graph file, and the view's definition (`window`, `edges`, `nodes`) or `null`. |
-| `summary` | What the text form prints above the table, as data, or `null` when there is none: for `communities`, `communities`, `modularity`, `disconnected`, `levels` (the sizes from the nodes to the partition), `largest`, `median`, `singletons`, `weight`, `direction`; for `path`, `found`, `hops`, `avoided`, `alternatives`. |
+| `summary` | What the text form prints above the table, as data, or `null` when there is none: the facts the operation's entry marks as summary (for `components`, `components` and `largest`; for `kcore`, `largest_core`; for `bfs`, `reached` and `hops`); for `communities`, `communities`, `modularity`, `disconnected`, `levels` (the sizes from the nodes to the partition), `largest`, `median`, `singletons`, `weight`, `direction`; for `path`, `found`, `hops`, `avoided`, `alternatives`. |
 | `columns`, `rows` | The first `--top N` rows (10 when `--top` is not given) in the result's order (§ 2.12). For `run communities` these are the largest communities (`c.table()`); the membership table leaves through `--out`. |
 | `rows_returned`, `rows_total` | How many rows are in `rows`, and how many the whole result has. |
 | `stored_in` | Where the whole result is: the graph file for a result on the whole graph, the `--out` file when one was given, or `null` when it is kept nowhere (a point query, a result on a view without `--out`). |
 | `cached`, `truncated` | As in § 2.8 and § 2.5: `truncated` is `null`, or `by`, `limit`, `rows`, `where` and, when known without further work, `total` (and `timeout_seconds` for a cut by time). |
-| `meta` | The table's `meta` (§ 3.4), every key of it; the example above shows a few. |
+| `meta` | The table's `meta` (§ 3.4), every key of it; the example above shows a few. The facts the operation declares are keys of their own (`iterations`, `converged`, `components`, …); `run` holds what the executor measured of the run that made the result (`regime`, `threads`, `peak_memory_bytes`, `estimate_bytes` and `estimate_error` with `relative` and `absolute` (`docs/ux-contract.md` P-9), `wall_ns`, …), each key absent when it was not measured. A result served from the graph file has the `meta` of the run that made it, `cached` aside. |
 
 `info`, `doctor` and `verify` follow the same rule: with `--json`, one document on
 standard output with a `schema` key. The schema of `doctor` is #247's to write;
@@ -2631,9 +2631,13 @@ that of `info` is below, after the one of `verify`. That of `verify` (#41) holds
 
 The info document (#98) is `g.info()` as data: the file, its graph, the record of
 its build, the bytes `compact` would reclaim, every section, and every stored result
-with its record. `stale` is `null` for a result that is served, `"graph"` for one
-computed on an earlier graph, `"version"` for one of another version of its
-algorithm. `self_loops` and `duplicates` are the values of the `ingest` options, `null`
+with its record. A result's `parameters` are its key; `facts` are the facts its
+operation measured (`iterations`, `components`, …) and `run` what the executor
+measured, as `meta.run` of the result document holds them (§ 5.3). `stale` is `null`
+for a result that is served, `"graph"` for one computed on an earlier graph, `"input"`
+for one whose inputs changed, `"version"` for one of another version of its algorithm
+or stored in the form before the stored form (`docs/spec/eg-container.md` § 6).
+`self_loops` and `duplicates` are the values of the `ingest` options, `null`
 when the build's record does not say. Times are ISO 8601, UTC.
 
 ```json
@@ -2727,6 +2731,11 @@ when the build's record does not say. Times are ISO 8601, UTC.
             "type": "object",
             "additionalProperties": {"type": "string"}
           },
+          "facts": {
+            "type": "object",
+            "additionalProperties": {"type": ["integer", "number", "boolean", "null"]}
+          },
+          "run": {"type": "object"},
           "stale": {"enum": ["graph", "input", "version", null]}
         }
       }
