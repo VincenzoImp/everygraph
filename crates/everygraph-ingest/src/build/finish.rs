@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{
     ByteSink, ByteSource, Memory, MemoryError, MemoryKind, Reservation, SegColumns, usize_of, widen,
 };
-use everygraph_format::adjacency::{IndexBuilder, append_record};
+use everygraph_format::adjacency::{IndexBuilder, ListCounts, append_record};
 use everygraph_format::container::SectionWriter;
 
 use super::columns::{Item, Out, Stored};
@@ -61,6 +61,8 @@ pub(super) struct BucketOut {
     /// The values of each stored column, in entry or event order.
     columns: Vec<Vec<u64>>,
     counts: PairCounts,
+    /// The counts of its lists for the `.stats` section.
+    lists: ListCounts,
     /// What the buffers above hold, given back when they are written out.
     _held: Reservation,
 }
@@ -127,6 +129,7 @@ fn finish_bucket<T: Item>(
         multiplicities: if events { Some(buffer(n)?) } else { None },
         columns,
         counts: PairCounts::default(),
+        lists: ListCounts::default(),
         _held: Reservation::empty(held.memory(), held.purpose(), held.kind()),
     };
     let mut repeated = false;
@@ -166,6 +169,7 @@ fn finish_bucket<T: Item>(
             }
         }
         let targets = run[..distinct].iter().map(|x| x.target());
+        out.lists.add_list(v, targets.clone());
         let before = out.records.len();
         let degree = append_record(v, targets, &mut out.records)?;
         out.degrees.push(degree);
@@ -360,6 +364,7 @@ pub(super) struct Output<'w, K: ByteSink, W: Write> {
     pub(super) multiplicities: Multiplicities<W>,
     pub(super) columns: Stored<W>,
     pub(super) counts: PairCounts,
+    pub(super) lists: ListCounts,
 }
 
 impl<K: ByteSink, W: Write> Output<'_, K, W> {
@@ -375,6 +380,7 @@ impl<K: ByteSink, W: Write> Output<'_, K, W> {
         self.multiplicities.push(&out, scratch)?;
         self.columns.push(&out.columns)?;
         self.counts.add(&out.counts);
+        self.lists.add(out.lists);
         Ok(())
     }
 }

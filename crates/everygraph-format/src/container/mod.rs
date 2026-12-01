@@ -144,6 +144,9 @@ impl Kind {
     /// The event offsets of an adjacency that belongs to a result: its weights, when
     /// some entry weighs more than 1.
     pub const RESULT_ADJACENCY_EVENTS: Self = Self(13);
+    /// The statistics of an adjacency (`<name>.stats`): counts of its lists that a
+    /// planner reads without a pass over them (`docs/spec/eg-adjacency.md` § 3.3).
+    pub const ADJACENCY_STATS: Self = Self(14);
     /// The first of the kinds reserved for private and experimental use, which no
     /// specification will ever assign.
     pub const PRIVATE: Self = Self(0x8000_0000);
@@ -163,7 +166,7 @@ impl Kind {
     /// Whether this version of the specification defines the kind.
     #[must_use]
     pub const fn is_known(self) -> bool {
-        matches!(self.0, 1..=13)
+        matches!(self.0, 1..=14)
     }
 }
 

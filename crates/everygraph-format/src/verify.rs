@@ -14,7 +14,9 @@
 //!   structure of every adjacency — its index, every record, lists strictly increasing
 //!   with every neighbour below the node count; no self-loops and symmetric lists when
 //!   its provenance declares `self_loops` = `drop` and `directed` = `false` (spec § 6);
-//!   the `.events` section whole when the index announces one; and an in-adjacency
+//!   the `.events` section whole when the index announces one; the `.stats` section,
+//!   when there is one, whose every count is counted again from the lists (adjacency
+//!   spec § 3.3); and an in-adjacency
 //!   (`<base>.in`) that is the transpose of its out-adjacency, events included, with a
 //!   `.events` section exactly when the out-adjacency has one (adjacency spec § 5);
 //!   the graph identity its provenance gives, computed again from its lists (spec § 6);
@@ -42,7 +44,9 @@ use std::sync::Arc;
 use everygraph_core::le::u64_at;
 use everygraph_core::{ByteSource, Memory, MemoryKind, ReadError, Reservation, par};
 
-use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, FormatError};
+use crate::adjacency::{
+    AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError, MAX_SECTION_BYTES,
+};
 use crate::container::layout::{self, BLOCK_USIZE, Block, HEADER_USED, MAGIC, padded, small};
 use crate::container::read::hash_range;
 use crate::container::{Container, ContainerError, Entry, GRAPH_ADJACENCY, Kind, MAX_TOC_BYTES};
@@ -314,7 +318,8 @@ fn check_section<S: ByteSource>(
 /// The names the adjacency format gives its sections, against their kinds (adjacency
 /// spec § 3.1, § 5): `<adj>.index` (kind 2) and `<adj>.data` (kind 3) in pairs, and
 /// `<adj>.events` (kind 5, and only that kind) beside an index; the same for the
-/// adjacencies of results, kinds 11 to 13.
+/// adjacencies of results, kinds 11 to 13; and `<adj>.stats` (kind 14) beside the index
+/// of a graph's adjacency.
 fn check_names<S: ByteSource>(file: &Container<S>, report: &mut Report) {
     let has = |name: &str, kind: Kind| file.get(name).is_some_and(|e| e.kind == kind);
     for e in file.entries() {
@@ -326,10 +331,18 @@ fn check_names<S: ByteSource>(file: &Container<S>, report: &mut Report) {
             Kind::RESULT_ADJACENCY_INDEX => (".index", (".data", Kind::RESULT_ADJACENCY_DATA)),
             Kind::RESULT_ADJACENCY_DATA => (".data", (".index", Kind::RESULT_ADJACENCY_INDEX)),
             Kind::RESULT_ADJACENCY_EVENTS => (".events", (".index", Kind::RESULT_ADJACENCY_INDEX)),
+            Kind::ADJACENCY_STATS => (".stats", (".index", Kind::ADJACENCY_INDEX)),
             _ if name.ends_with(".events") => {
                 report.problem(
                     Some(name),
                     "it is named like an events section but is not one",
+                );
+                continue;
+            }
+            _ if name.ends_with(".stats") => {
+                report.problem(
+                    Some(name),
+                    "it is named like a statistics section but is not one",
                 );
                 continue;
             }
@@ -537,6 +550,7 @@ fn check_adjacency<S: ByteSource + Sync>(
         }
         return Ok(None);
     };
+    check_stats(file, base, &index, &scan, report)?;
     let params = index_entry.provenance.as_ref().and_then(|record| {
         declared
             .entry(Arc::clone(record))
@@ -545,11 +559,11 @@ fn check_adjacency<S: ByteSource + Sync>(
     });
     let param = |key: &str| params.and_then(|p| p.get(key)).map(String::as_str);
     match param("self_loops") {
-        Some("drop") if scan.loops > 0 => report.problem(
+        Some("drop") if scan.lists.loops > 0 => report.problem(
             Some(&data_name),
             format!(
                 "{} self-loops, but the graph was built with self-loops dropped",
-                scan.loops
+                scan.lists.loops
             ),
         ),
         Some("drop" | "keep") => {}
@@ -628,4 +642,66 @@ fn check_adjacency<S: ByteSource + Sync>(
         },
         scan,
     }))
+}
+
+/// The `.stats` section of the adjacency `base`, when it has one, against the counts of
+/// its lists: `index` and what `scan` found. A record of a version this reader does not
+/// know is noted as unchecked, as readers ignore it; one counted from other sections is
+/// a problem, though readers ignore it too.
+fn check_stats<S: ByteSource>(
+    file: &Container<S>,
+    base: &str,
+    index: &AdjacencyIndex,
+    scan: &Scan,
+    report: &mut Report,
+) -> Result<(), ReadError> {
+    let name = format!("{base}.stats");
+    let Some(entry) = file.get(&name).filter(|e| e.kind == Kind::ADJACENCY_STATS) else {
+        return Ok(());
+    };
+    let unknown = |report: &mut Report| {
+        report.unchecked.push(format!(
+            "{name}: a record this reader does not know, which readers ignore"
+        ));
+    };
+    if entry.len > everygraph_core::widen(MAX_SECTION_BYTES) {
+        unknown(report);
+        return Ok(());
+    }
+    let mut bytes = vec![0; small(entry.len)];
+    file.source().read_at(entry.offset, &mut bytes)?;
+    let hash = |name: String| file.get(&name).map_or([0; 32], |e| e.hash);
+    let binding = AdjacencyStats::binding(
+        &hash(format!("{base}.index")),
+        &hash(format!("{base}.data")),
+    );
+    let stored = match AdjacencyStats::parse(&bytes, index, &binding) {
+        Ok(Some(stored)) => stored,
+        Ok(None) => {
+            let current = bytes.len() == AdjacencyStats::section_bytes(index.nodes())
+                && bytes[8..16] == [1, 0, 0, 0, 0, 0, 0, 0];
+            if current {
+                report.problem(
+                    Some(&name),
+                    "it was counted from other index or data sections",
+                );
+            } else {
+                unknown(report);
+            }
+            return Ok(());
+        }
+        Err(e) => {
+            report.problem(Some(&name), e.to_string());
+            return Ok(());
+        }
+    };
+    let counted = AdjacencyStats::new(DegreeProfile::of(index), scan.lists);
+    let differ = stored.differences(&counted);
+    if !differ.is_empty() {
+        report.problem(
+            Some(&name),
+            format!("its {} differ from the lists", differ.join(", ")),
+        );
+    }
+    Ok(())
 }

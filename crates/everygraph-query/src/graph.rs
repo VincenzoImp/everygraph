@@ -274,12 +274,6 @@ impl<'a, S: Source> Graph<'a, S> {
         self.shape.weight
     }
 
-    /// Whether rows carry `first` and `last`.
-    #[must_use]
-    pub fn has_time(&self) -> bool {
-        self.shape.time
-    }
-
     /// A reader for one thread, whose buffers are held under `memory`, as the rows of
     /// its queries are.
     ///

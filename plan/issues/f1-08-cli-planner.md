@@ -6,7 +6,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 **Goal.** The CLI's `run` subcommands, options, `--help`, shell completions and a JSON usage description are derived from the registry. `everygraph run` plans every operation through the engine, as Python does, and runs what the registry offers. The refusals with false reasons go.
 
 **Context**
-- The CLI bypasses the planner: `crates/everygraph-cli/src/run.rs` l. 370–383 always runs `Compressed::mapped` with default settings, with 15 `Operation` sites of its own (r11 synthesis § 3.1 fact 5; REPORT § 3.3 "Plans first … says exactly why" fails).
+- The CLI bypasses the planner: `compute` in `crates/everygraph-cli/src/run.rs` always runs `Compressed::mapped` with default settings, and the CLI keeps its own list of names (`run::NAMES`) and help text (r11 synthesis § 3.1 fact 5; REPORT § 3.3 "Plans first … says exactly why" fails).
 - D-14 (the default thread count) is fixed in {{#f1-10-defects}}.
 - D-16: the CLI refuses `run pagerank`/`kcore` on every directed file and `bfs --direction in|both`, saying the file lacks the in-adjacency (`cli/src/run.rs` l. 200–203, 362, 370–383), although ingest writes it by default (`ingest/src/build/transpose.rs` l. 21–22). #274 (directed files in the CLI) is merged here.
 - D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs` l. 245–251); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.

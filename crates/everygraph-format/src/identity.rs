@@ -30,8 +30,8 @@ use everygraph_core::{
 };
 
 use crate::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, events_section_bytes, index_bytes_bound,
-    record_bound,
+    AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, ListCounts, events_section_bytes,
+    index_bytes_bound, record_bound,
 };
 use crate::columns::{Column, ColumnError, ColumnLayout, MAX_LAYOUT_BYTES};
 use crate::container::layout::small;
@@ -531,7 +531,8 @@ impl ColumnHasher {
 /// What one pass over the lists of an adjacency found.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scan {
-    pub(crate) loops: u64,
+    /// The counts of the lists for the `.stats` section.
+    pub(crate) lists: ListCounts,
     /// The sum of `pair(v, t)` times its stored events over every entry `t` of the list
     /// of `v`.
     pub(crate) forward: u64,
@@ -543,7 +544,7 @@ pub(crate) struct Scan {
 
 impl Scan {
     fn add(&mut self, other: Self) {
-        self.loops += other.loops;
+        self.lists.add(other.lists);
         self.forward = self.forward.wrapping_add(other.forward);
         self.backward = self.backward.wrapping_add(other.backward);
         self.leaves.extend(other.leaves);
@@ -555,8 +556,8 @@ impl Scan {
 pub(crate) struct Pass {
     /// The hash of each group (the graph identity's leaves).
     pub(crate) digest: bool,
-    /// The loops and the sums of pair hashes of [`Scan`] (`verify`'s symmetry and
-    /// transposition checks).
+    /// The counts of the lists and the sums of pair hashes of [`Scan`] (`verify`'s
+    /// `.stats`, symmetry and transposition checks).
     pub(crate) sums: bool,
 }
 
@@ -773,10 +774,14 @@ pub(crate) fn scan<S: ByteSource + Sync>(
                         leaf.entry(t, m);
                     }
                     if sums {
-                        found.loops += u64::from(t == v);
                         found.forward = found.forward.wrapping_add(pair(v, t).wrapping_mul(m));
                         found.backward = found.backward.wrapping_add(pair(t, v).wrapping_mul(m));
                     }
+                }
+                if sums {
+                    found
+                        .lists
+                        .add_list(v, list[..small(u64::from(d))].iter().copied());
                 }
             }
             if let Some(leaf) = leaf {

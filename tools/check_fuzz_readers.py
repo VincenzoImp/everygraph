@@ -8,8 +8,8 @@ file it builds and damages. For each file, the independent Python reader and the
 reader must both refuse it, or both read the same thing:
 
 - `.eg`: `tools/eg_container.py list --json` against `everygraph-io`'s example
-  `container_sample list` (commit, fallback, graph identity, column digests, sections), as
-  `tools/check_container_python.py` compares them;
+  `container_sample list` (commit, fallback, graph identity, column digests, statistics,
+  sections), as `tools/check_container_python.py` compares them;
 - `.egmap`: `tools/egmap.py dump` against `everygraph-map`'s example `egmap_sample dump`,
   as `tools/check_egmap_readers.py` compares them.
 
@@ -70,7 +70,7 @@ def read(command):
 def container(rust_reader, path):
     rust = read([rust_reader, "list", path])
     python = read([sys.executable, "-I", ROOT / "tools" / "eg_container.py", "list", path, "--json"])
-    keys = ("generation", "recovered", "identity", "columns", "sections")
+    keys = ("generation", "recovered", "identity", "columns", "stats", "sections")
     return rust, python, {k: rust.get(k) for k in keys}, {k: python.get(k) for k in keys}
 
 
