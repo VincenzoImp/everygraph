@@ -19,7 +19,9 @@ use everygraph_core::{Memory, par};
 use super::{Error, Node, NodeList, NodeSet, Plan, Source};
 
 /// The nodes of one round of a frontier kernel, and the set that collects the next
-/// round's. Made by [`Frontier::new`], empty.
+/// round's. Made by [`Frontier::new`], empty. A round holds each node at most once, so
+/// its list has room for every node from the start and never grows: the frontier holds
+/// 4 bytes a node and a node set, whatever the rounds.
 #[derive(Debug)]
 pub struct Frontier<'g> {
     /// This round's nodes; [`Buckets::pop`](super::Buckets::pop) writes them too.
@@ -33,10 +35,10 @@ impl<'g> Frontier<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Memory`] if its set does not fit in the budget.
+    /// [`Error::Memory`] if its list and its set do not fit in the budget.
     pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
         Ok(Self {
-            now: NodeList::new(memory),
+            now: plan.node_list(memory)?,
             next: plan.node_set(memory)?,
         })
     }

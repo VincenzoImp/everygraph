@@ -583,7 +583,7 @@ fn kernels<S: Source>(
             (
                 rank.iter().map(|r| r.to_bits()).collect(),
                 labels.iter().map(load).collect(),
-                depth.iter().map(load).collect(),
+                depth.iter().copied().collect(),
                 work,
             )
         })

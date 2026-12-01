@@ -40,9 +40,10 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// Degrees and core numbers, the sample counters when a list is long enough to sample,
 /// and four node sets (`kcore::peel`, `Buckets`). The buckets hold each node once, in
 /// vectors that double (2 n ids), while one more list moves (n), with the list of moved
-/// nodes (n) and its distribution's scratch (2 n); the frontier, its next list, and
-/// their move (3 n). 9 n ids, and for a small graph the least of each of the 33 buckets
-/// and 7 lists.
+/// nodes (n) and its distribution's scratch (2 n); the frontier, with room for every
+/// node (n). 7 n ids, 2 n more for the old copies a node leaves in the buckets it
+/// passes through (`edge_map::buckets`, "Memory"), and for a small graph the least of
+/// each of the 33 buckets and of its other lists.
 fn work(_: &Args, c: &Counts) -> Work {
     let sampled = if c.max_degree >= Sampler::for_nodes(c.nodes).min_degree {
         8

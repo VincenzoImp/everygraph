@@ -533,6 +533,15 @@ impl<'g> NodeList<'g> {
         }
     }
 
+    /// An empty list with room for the `n` nodes of the plan of brand `'g`, reserved
+    /// against `memory` at once: a list of distinct nodes never grows beyond it. Callers
+    /// pass the plan's own count.
+    pub(crate) fn with_room(memory: &Memory, n: u32) -> Result<Self, Error> {
+        let mut list = Self::new(memory);
+        list.ids.try_reserve(ix(n.into()))?;
+        Ok(list)
+    }
+
     /// Appends `v`.
     ///
     /// # Errors

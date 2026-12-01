@@ -85,11 +85,8 @@ fn kernels<S: Source>(source: &S, memory: &Memory, settings: Settings) -> [u64; 
             ..WccOptions::default()
         };
         let labels = load(&wcc(&plan, memory, options).unwrap());
-        let depth = load(
-            &bfs(&plan, Some(&plan), 1, &Bfs::default(), memory)
-                .unwrap()
-                .distance,
-        );
+        let depth = bfs(&plan, Some(&plan), 1, &Bfs::default(), memory).unwrap();
+        let depth = hash(depth.distance.iter().copied());
         let core = load(&kcore(&plan, memory).unwrap());
         let degree = hash(degrees(&plan, memory, Loop::Once).unwrap().iter().copied());
         [rank, labels, depth, core, degree]

@@ -9,7 +9,7 @@ use crate::edge_map::{Error, Source};
 use crate::operation::{
     Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
     FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Rep, Returns, Schema,
-    Sheet, Times, Unsupported, Use, Work, kind, settled,
+    Sheet, Times, Unsupported, Use, Work, kind,
 };
 use crate::result::Validity;
 
@@ -84,20 +84,20 @@ fn needs(args: &Args, _: bool) -> Result<Needs, Unsupported> {
     })
 }
 
-/// Distances and parents (8), the next and the bottom-up set; the frontier of the
-/// largest level `m` with its move (8 m) and the counts of `l` levels with their move
-/// (24 l, a vector that doubles): `m + l <= n + 1`, so 24 (n + 1) at most, with the least
-/// of a list on a small graph. The two result columns (8) come beside the state when the
-/// frontiers are gone. A bottom-up step's later pieces of a list are read by a second
-/// reader (`Plan::scan_until`).
+/// Distances and parents (8), the frontier with room for every node (4), its set of the
+/// next nodes and, when a step may pull, the set of the nodes it pulls from: all made
+/// before the search, of these sizes whatever the graph's shape. The result columns are
+/// the distances and the parents. A bottom-up step's later pieces of a list are read by a
+/// second reader (`Plan::scan_until`).
 fn work(_: &Args, c: &Counts) -> Work {
     let bottom_up = !c.directed || c.in_lists;
     let sets = if bottom_up { 2 } else { 1 };
     Work {
         step: "search from the source",
-        holders: vec![Holder::upper(
-            "distances, parents and frontiers",
-            Bytes::nodes(32).and(sets * c.node_set() + 24 + Counts::SMALLEST_LIST),
+        holders: vec![Holder::exact(
+            "distances, parents and frontier",
+            Bytes::nodes(12).and(sets * c.node_set()),
+            &["bfs state", "node list", "node set"],
         )],
         readers: if bottom_up { 2 } else { 1 },
         passes: vec![Pass::mixed("levels", Times::Open("a level at a time"))],
@@ -124,17 +124,15 @@ impl Kernel for Search {
             parents: true,
         };
         let hops = bfs(lists, back, args.get(SOURCE), &p, memory)?;
-        let distance = settled(&hops.distance, memory)?;
+        let distance = hops.distance;
         let parent = hops
             .parent
-            .as_ref()
             .ok_or(Error::Invalid("a search without parents"))?;
         let (mut reached, mut farthest) = (0, 0);
         for &d in distance.segments().flatten().filter(|&&d| d != UNREACHED) {
             reached += 1;
             farthest = farthest.max(d);
         }
-        let parent = settled(parent, memory)?;
         // The source has no parent; a node not reached has neither.
         let valid = vec![
             (

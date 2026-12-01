@@ -57,18 +57,18 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// `12 c + 4 (largest + 2)`, at most `12 n + 12` since a graph of `c` components has one
 /// of at most `n + 1 - c` nodes; and the roots' offsets, two words per range of 2^14
 /// nodes and one more (`components::number`).
-fn work(_: &Args, c: &Counts) -> Work {
+pub(crate) fn numbering(c: &Counts) -> Bytes {
     let ranges = u64::from(c.nodes).div_ceil(1 << 14);
-    // A sample of every list when the graph has 3 entries a node, then a scan that skips
-    // the largest component found (`components::wcc`).
+    Bytes::nodes(24).and(12 + (2 * ranges + 1) * 8)
+}
+
+/// The numbering, after the labels: a sample of every list when the graph has 3 entries a
+/// node, then a scan that skips the largest component found (`components::wcc`).
+fn work(_: &Args, c: &Counts) -> Work {
     let sampled = u64::from(c.entries >= 3 * u64::from(c.nodes));
-    let fixed = 12 + (2 * ranges + 1) * 8;
     Work {
         step: "join components",
-        holders: vec![Holder::upper(
-            "labels, sizes and numbers",
-            Bytes::nodes(24).and(fixed),
-        )],
+        holders: vec![Holder::upper("labels, sizes and numbers", numbering(c))],
         readers: 1,
         passes: vec![Pass::scan("labels", Times::Between(1, 1 + sampled))],
     }

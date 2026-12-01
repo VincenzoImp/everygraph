@@ -301,8 +301,9 @@ fn run_kernel<S: Source>(
                     ..Bfs::default()
                 };
                 let hops = bfs(&po, Some(&pi), *source, &params, &memory).map_err(e)?;
-                let depth = load(hops.distance);
-                check_parents(p, &depth, &load(hops.parent.unwrap()))?;
+                let depth: Vec<u32> = hops.distance.iter().copied().collect();
+                let parent: Vec<u32> = hops.parent.unwrap().iter().copied().collect();
+                check_parents(p, &depth, &parent)?;
                 let d = depth.iter().map(|&d| (d != UNREACHED).then_some(d.into()));
                 Ok(Output::Ints(d.collect()))
             }

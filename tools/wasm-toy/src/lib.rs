@@ -148,7 +148,7 @@ fn kernels_on<S: Source>(source: &S) -> u64 {
         fnv1a64(
             words
                 .chain(labels.iter().map(load))
-                .chain(depth.distance.iter().map(load)),
+                .chain(depth.distance.iter().map(|&d| u64::from(d))),
         )
     })
 }

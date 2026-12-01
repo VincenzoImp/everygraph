@@ -1036,7 +1036,8 @@ impl Holder {
         }
     }
 
-    /// At most `bytes`; no least is known.
+    /// At most `bytes`; at the least none, unless [`at_least`](Self::at_least) says
+    /// more.
     #[must_use]
     pub const fn upper(name: &'static str, bytes: Bytes) -> Self {
         Self {
@@ -1045,6 +1046,15 @@ impl Holder {
             most: Some(bytes),
             elastic: None,
             purposes: &[],
+        }
+    }
+
+    /// The same, needing at least `bytes`.
+    #[must_use]
+    pub const fn at_least(self, bytes: Bytes) -> Self {
+        Self {
+            least: bytes,
+            ..self
         }
     }
 

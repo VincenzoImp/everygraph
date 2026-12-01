@@ -6,7 +6,7 @@
 use everygraph_core::Memory;
 
 use super::{PAIRS, scc};
-use crate::components::entry::{FACTS, numbered};
+use crate::components::entry::{FACTS, numbered, numbering};
 use crate::components::number;
 use crate::edge_map::{Error, Source};
 use crate::operation::{
@@ -47,14 +47,22 @@ pub(crate) static ENTRY: Entry = Entry::new(
     }
 });
 
-/// The parts (8), the parent cells (4) and the batch of each node (1), the two searches
-/// of the first round at once (as BFS, 2 × 32), and four node sets; and the set of pairs
-/// the searches find, which grows with the graph's structure.
+/// The parts (8), the parent cells (4) and the batch of each node (1), and a node set of
+/// the nodes done, at the least. The two searches of the first round, one after the
+/// other: the distances of both (8), and the frontier of one with its two node sets
+/// (`traversal::bfs`). Later rounds hold less: the sources of a batch and a frontier,
+/// with room for every node (8), and two node sets. Then the numbering
+/// ([`numbering`]). The set of pairs the searches find grows with the graph's structure.
 fn work(_: &Args, c: &Counts) -> Work {
+    let rounds = Bytes::nodes(25).and(3 * c.node_set());
+    let most = Bytes {
+        fixed: rounds.fixed + numbering(c).fixed,
+        ..rounds
+    };
     Work {
         step: "search both ways from sources",
         holders: vec![
-            Holder::upper("per-node state", Bytes::nodes(77).and(4 * c.node_set())),
+            Holder::upper("per-node state", most).at_least(Bytes::nodes(13).and(c.node_set())),
             Holder::unknown("pairs found", &[PAIRS]),
         ],
         readers: 1,
