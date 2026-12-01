@@ -5,20 +5,24 @@
 //! `docs/ux-contract.md` §§ 3–4, and its errors (§ 6.1).
 //!
 //! The graph is written as `NAME.eg.partial`, committed, read back and checked, then
-//! renamed (C-1): a stop at any moment leaves no `NAME.eg` that is not whole.
+//! renamed (C-1): a stop at any moment leaves no `NAME.eg` that is not whole. The job
+//! keeps its finished phases, and the same command again continues from them (§ 5).
 
 use std::fs::File;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use everygraph_core::{ByteSource, par};
-use everygraph_format::container::{Container, Input, Provenance};
+use everygraph_format::container::{Container, Provenance};
 use everygraph_ingest::build::{
-    self, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
+    self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
+use everygraph_ingest::native::{
+    self, Call, Job, JobError, Left, Other, Restart, Spec, WriteError,
+};
 use everygraph_ingest::text::{Column, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
 use serde_json::{Map, Value, json};
@@ -31,8 +35,8 @@ use crate::machine;
 use crate::plan::Plan;
 use crate::progress::Lines;
 use crate::progress::now_ns;
-use crate::render::{Style, counted, duration, size};
-use everygraph_ingest::native::{self, JobScratch, WriteError};
+use crate::render::{Style, age, counted, duration, size, wrap};
+use crate::stop::{self, Reason};
 
 /// What was asked.
 #[derive(Debug, clap::Args)]
@@ -149,37 +153,253 @@ fn run(args: &Args) -> Result<u8, Failure> {
         return Ok(dry_run(args, &reader, &plan, &output));
     }
     let err = Style::stderr();
-    let text = plan.text(args, &reader, err, plan.long());
-    let _ = writeln!(io::stderr(), "{text}");
     if !plan.fits() {
+        let _ = writeln!(
+            io::stderr(),
+            "{}",
+            plan.text(args, &reader, err, plan.long())
+        );
         return Err(plan.refusal());
     }
+    let graph = GraphOptions {
+        directed: directed.0,
+        self_loops: args.self_loops,
+        duplicates: args.duplicates,
+    };
+    let spec = Spec {
+        operation: "ingest",
+        input: native::identity(&args.input).map_err(|e| failure::io("read", &args.input, &e))?,
+        output: native::canonical(&output).display().to_string(),
+        parameters: build::parameters(&graph, reader.layout()),
+        call: call(args),
+        budget_bytes: plan.budget,
+        threads: plan.threads.get(),
+    };
+    stop::handle().map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
+    let job = Job::open(&root, &spec).map_err(|e| match e {
+        JobError::Busy(_) => Failure::new(
+            "EverygraphError",
+            "Another run of this job is in progress.".into(),
+            failure::FAILED,
+        )
+        .ways(vec![(
+            "wait for it to end, then run the same command again".into(),
+            String::new(),
+        )]),
+        JobError::Io { path, error } => failure::io("write", &path, &error),
+    })?;
+    if plan.long() {
+        old_scratch(&root, job.dir());
+    }
+    let text = plan.text(args, &reader, err, plan.long());
+    let found = job.found();
+    let headline = text.lines().next().unwrap_or_default();
+    if found.kept.is_empty() {
+        let _ = writeln!(io::stderr(), "{text}");
+    } else if found.restarts.is_empty() {
+        let since = found.stopped.map_or(0, seconds_since);
+        let line = format!(
+            "Continuing the run stopped {}: the file has not changed since.",
+            age(since)
+        );
+        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line));
+    }
+    if !found.restarts.is_empty() {
+        let since = found.stopped.map_or(0, seconds_since);
+        let mut lines = String::new();
+        for restart in &found.restarts {
+            lines.push_str(&wrap("  ", 2, &restart_line(*restart, since)));
+            lines.push('\n');
+        }
+        let rest = text.split_once('\n').map_or("", |(_, rest)| rest);
+        let _ = writeln!(io::stderr(), "{headline}\n{lines}{rest}");
+    }
 
-    let job = Job {
-        id: job_id(args, &output, &reader),
+    let run = Run {
         args,
         plan: &plan,
         output: &output,
         started,
         started_at,
         style: err,
-        graph: GraphOptions {
-            directed: directed.0,
-            self_loops: args.self_loops,
-            duplicates: args.duplicates,
-        },
+        graph,
+        job: &job,
+        lines: Lines::new(err.progress(args.common.plain())),
     };
-    let scratch =
-        JobScratch::create(&root, &job.id).map_err(|e| failure::io("write", &root, &e))?;
-    let lines = Lines::new(err.progress(args.common.plain()));
-    let blocks = reader.blocks().map_err(|e| failure::text(&args.input, e))?;
-    if blocks.is_some() {
-        return in_pool(plan.threads, || job.write(&reader, &scratch, &lines));
+    for phase in &found.kept {
+        run.lines.kept(phase.name(), &kept_detail(&job, *phase));
     }
-    // A compressed input is read once into a plain copy in the scratch directory.
-    lines.begin(Phase::Reading, None);
-    let plain = native::decompress(&reader, &scratch, &options).map_err(|e| job.failure(e))?;
-    in_pool(plan.threads, || job.write(&plain, &scratch, &lines))
+    let blocks = reader.blocks().map_err(|e| failure::text(&args.input, e))?;
+    let written = if blocks.is_some() {
+        in_pool(plan.threads, || run.write(&reader))
+    } else {
+        // A compressed input is read once into a plain copy in the scratch directory.
+        in_pool(plan.threads, || {
+            if !job.kept(Phase::Reading) {
+                run.lines.begin(Phase::Reading, None);
+            }
+            let plain = job.plain(&reader, &options)?;
+            run.write(&plain)
+        })
+    };
+    match written {
+        Ok(()) => Ok(0),
+        Err(e) => Err(run.end(e)),
+    }
+}
+
+/// The call that makes this job, on each surface: what the stop block and the
+/// `old-scratch` warning quote (§ 5.4).
+fn call(args: &Args) -> Call {
+    let quote = |s: &str| {
+        if !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c))
+        {
+            s.to_owned()
+        } else {
+            format!("'{}'", s.replace('\'', "'\\''"))
+        }
+    };
+    let words: Vec<String> = std::env::args().skip(1).map(|a| quote(&a)).collect();
+    let text = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    let mut python = vec![text(&args.input.display().to_string())];
+    for (key, value) in [
+        ("source", &args.source),
+        ("target", &args.target),
+        ("weight", &args.weight),
+        ("time", &args.time),
+    ] {
+        if let Some(value) = value {
+            python.push(format!("{key}={}", text(value)));
+        }
+    }
+    if let Some(directed) = args.directed() {
+        python.push(format!(
+            "directed={}",
+            if directed { "True" } else { "False" }
+        ));
+    }
+    if args.self_loops == SelfLoops::Keep {
+        python.push("self_loops=\"keep\"".into());
+    }
+    match args.duplicates {
+        Duplicates::Collapse => python.push("duplicates=\"collapse\"".into()),
+        Duplicates::Sum => python.push("duplicates=\"sum\"".into()),
+        Duplicates::Events => {}
+    }
+    if args.ids == IdType::String {
+        python.push("ids=\"string\"".into());
+    }
+    if let Some(out) = &args.common.out {
+        python.push(format!("out={}", text(&out.display().to_string())));
+    }
+    Call {
+        python: format!("eg.read({})", python.join(", ")),
+        command: format!("everygraph {}", words.join(" ")),
+    }
+}
+
+fn seconds_since(ns: i64) -> u64 {
+    let now = now_ns().unwrap_or(ns);
+    u64::try_from(now.saturating_sub(ns) / 1_000_000_000).unwrap_or(0)
+}
+
+/// The line of § 5.4 that says why kept work is not used.
+fn restart_line(restart: Restart, since: u64) -> String {
+    let ago = age(since);
+    match restart {
+        Restart::InputChanged => {
+            format!("The file has changed since the run stopped {ago}: starting again.")
+        }
+        Restart::Version(p) => format!(
+            "Everygraph has changed since the run stopped {ago}: starting again from {}.",
+            p.name()
+        ),
+        Restart::Layout(p) => format!(
+            "The kept {} was laid out for a larger memory budget: starting again from {}.",
+            p.name(),
+            p.name()
+        ),
+        Restart::Missing(p) => format!(
+            "Part of the scratch from the run stopped {ago} is missing: starting again \
+             from {}.",
+            p.name()
+        ),
+    }
+}
+
+/// The detail of a kept phase's line: what it made.
+fn kept_detail(job: &Job, phase: Phase) -> String {
+    let detail = job.detail(phase).unwrap_or_default();
+    let n = |key: &str| detail.get(key).and_then(Value::as_u64).unwrap_or(0);
+    match phase {
+        Phase::Reading => counted(n("rows"), "row", "rows"),
+        Phase::Identifiers => counted(n("identifiers"), "identifier", "identifiers"),
+        _ => counted(n("buckets"), "part", "parts"),
+    }
+}
+
+/// The `old-scratch` warning (R-10, § 6.2) for each scratch directory of `root` that no
+/// live run holds, other than `ours`, on standard error.
+fn old_scratch(root: &Path, ours: &Path) {
+    let style = Style::stderr();
+    let text = old_scratch_text(&native::others(root, ours), style);
+    let _ = io::stderr().write_all(style.symbols(&text).as_bytes());
+}
+
+/// The warnings for `others`: at most three, then how many more.
+fn old_scratch_text(others: &[Other], style: Style) -> String {
+    const SHOWN: usize = 3;
+    let mut text = String::new();
+    for other in others.iter().take(SHOWN) {
+        let name = shown(&other.dir);
+        let when = other
+            .stopped
+            .map_or_else(String::new, |t| format!(", {}", age(seconds_since(t))));
+        let what = format!(
+            "Another stopped run left {} of scratch here{when}.",
+            size(other.bytes)
+        );
+        text.push_str(&format!("{} {}\n\n", style.warning(), style.bold(&what)));
+        let why = match &other.call {
+            Some(call) => format!(
+                "{}\n\n{}",
+                wrap("  ", 2, &format!("It is {name}, from: {}", call.command)),
+                wrap(
+                    "  ",
+                    2,
+                    &format!(
+                        "Running that command again continues it; to free the space \
+                         instead, delete the directory {name}"
+                    ),
+                )
+            ),
+            None => wrap(
+                "  ",
+                2,
+                &format!("It is {name}. To free the space, delete the directory {name}"),
+            ),
+        };
+        text.push_str(&format!("{why}\n\n  Continuing with this run.\n\n"));
+    }
+    if others.len() > SHOWN {
+        text.push_str(&format!("  and {} more\n\n", others.len() - SHOWN));
+    }
+    text
+}
+
+/// `path` relative to the working directory when it is inside it, absolute otherwise
+/// (§ 5.4, `discard:`).
+fn shown(path: &Path) -> String {
+    let path = native::canonical(path);
+    std::env::current_dir()
+        .ok()
+        .map(|cwd| native::canonical(&cwd))
+        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 /// Whether `path` is a graph file.
@@ -229,19 +449,18 @@ fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &Plan, output: &P
 /// build reserves its buffers for that many.
 fn in_pool(
     threads: NonZeroUsize,
-    f: impl FnOnce() -> Result<(), Failure> + Send,
-) -> Result<u8, Failure> {
-    match par::with_threads(threads, f) {
-        Ok(result) => result.map(|()| 0),
-        Err(e) => Err(failure::internal(&format!(
-            "Cannot start the threads: {e}."
-        ))),
-    }
+    f: impl FnOnce() -> Result<(), WriteError> + Send,
+) -> Result<(), WriteError> {
+    par::with_threads(threads, f).unwrap_or_else(|e| {
+        Err(WriteError::Io {
+            path: PathBuf::from("the threads"),
+            error: io::Error::other(e.to_string()),
+        })
+    })
 }
 
-/// What a run needs once its plan fits.
-struct Job<'a> {
-    id: String,
+/// What a run needs once its plan fits and its job is open.
+struct Run<'a> {
     args: &'a Args,
     plan: &'a Plan,
     output: &'a Path,
@@ -249,11 +468,29 @@ struct Job<'a> {
     started_at: Option<i64>,
     style: Style,
     graph: GraphOptions,
+    job: &'a Job,
+    lines: Lines,
 }
 
-impl Job<'_> {
-    fn failure(&self, e: WriteError) -> Failure {
-        match e {
+impl Run<'_> {
+    /// Ends the job after `e`: a stop keeps the finished phases and prints the stop
+    /// block (§ 5.4); a failure removes the scratch, unless the disk filled up and
+    /// finished phases can be used once there is room (C-8).
+    fn end(&self, e: WriteError) -> Failure {
+        if let WriteError::Build(BuildError::Stopped) = e {
+            let reason = stop::requested().unwrap_or(Reason::Interrupt);
+            let (during, fraction) = self.lines.running().unwrap_or(("checking", None));
+            let left = self.job.stop();
+            self.stop_block(reason, during, fraction, &left);
+            return Failure::stopped(reason.status());
+        }
+        let full = match &e {
+            WriteError::Io { error, .. } | WriteError::Build(BuildError::Scratch(error)) => {
+                error.kind() == io::ErrorKind::StorageFull
+            }
+            _ => false,
+        };
+        let failure = match e {
             WriteError::Build(e) => failure::build(
                 &self.args.input,
                 self.plan.budget,
@@ -264,49 +501,124 @@ impl Job<'_> {
             WriteError::Withdrawn => {
                 failure::internal("The graph was withdrawn before it was named.")
             }
+        };
+        let left = self.job.fail(full);
+        match &left.scratch {
+            Some(dir) => {
+                let kept: Vec<&str> = left.kept.iter().map(|p| p.name()).collect();
+                failure.left(format!(
+                    "Kept {} in {}: once there is room, run the same command again.",
+                    kept.join(", "),
+                    shown(dir)
+                ))
+            }
+            None => failure,
+        }
+    }
+
+    /// The stop block on standard error, and with `--json` the stop document on
+    /// standard output (§ 5.4).
+    fn stop_block(&self, reason: Reason, during: &str, fraction: Option<f64>, left: &Left) {
+        let style = self.style;
+        let first = match reason {
+            Reason::Interrupt => format!("Stopped at your request, during {during}."),
+            Reason::Terminate => format!("Stopped by a signal, during {during}."),
+        };
+        let kept: Vec<&str> = left.kept.iter().map(|p| p.name()).collect();
+        let kept_line = match &left.scratch {
+            Some(dir) => format!(
+                "{}{}{} of scratch in {}",
+                kept.join(", "),
+                style.dot(),
+                size(left.bytes),
+                shown(dir)
+            ),
+            None => "nothing".to_owned(),
+        };
+        let at = fraction.map_or_else(String::new, |f| format!(" at {}%", (f * 100.0).floor()));
+        let name = self
+            .output
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let written = if self.output.exists() {
+            format!("nothing: {name} is unchanged")
+        } else {
+            format!("nothing: there is no {name} yet")
+        };
+        let mut discard = Vec::new();
+        if let Some(dir) = &left.scratch {
+            discard.push(shown(dir));
+        }
+        if let Some(partial) = &left.partial {
+            discard.push(shown(partial));
+        }
+        let mut text = format!(
+            "{first}\n\n  kept      {kept_line}\n  dropped   {during}{at} {} that phase starts \
+             again from its beginning\n  written   {written}\n\n  continue:  run the same \
+             command again\n",
+            style.dash()
+        );
+        if !discard.is_empty() {
+            let what = match discard.as_slice() {
+                [dir, partial] => format!("the directory {dir} and {partial}"),
+                [one] if left.scratch.is_some() => format!("the directory {one}"),
+                [one, ..] => one.clone(),
+                [] => String::new(),
+            };
+            text.push_str(&format!("  discard:   delete {what}\n"));
+        }
+        let _ = writeln!(io::stderr(), "{}", style.symbols(&text));
+        if self.args.common.json {
+            let call = call(self.args);
+            let document = json!({
+                "schema": 1,
+                "job": self.job.id(),
+                "operation": "ingest",
+                "stopped": {
+                    "reason": reason.name(),
+                    "during": during,
+                    "fraction": fraction,
+                    "kept": kept,
+                    "dropped": [during],
+                    "scratch": left.scratch.as_ref().map(|dir| json!({
+                        "path": shown(dir), "bytes": left.bytes,
+                    })),
+                    "partial": left.partial.as_ref().map(|p| shown(p)),
+                    "written": [],
+                    "resume": {"python": call.python, "command": call.command},
+                    "discard": discard,
+                },
+            });
+            let _ = writeln!(io::stdout(), "{document}");
         }
     }
 
     /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.
-    fn write<S: ByteSource + Sync>(
-        &self,
-        reader: &TextReader<S>,
-        scratch: &JobScratch,
-        lines: &Lines,
-    ) -> Result<(), Failure> {
-        let (args, plan, output) = (self.args, self.plan, self.output);
+    fn write<S: ByteSource + Sync>(&self, reader: &TextReader<S>) -> Result<(), WriteError> {
+        let (args, plan, output, job) = (self.args, self.plan, self.output, self.job);
         let memory = machine::memory(plan.budget);
         let mut options = BuildOptions::new(self.graph, plan.threads);
         if args.ids == IdType::String {
             options.ids = options.ids.with_kind(KeyKind::Bytes);
         }
-        let metadata = std::fs::metadata(&args.input).ok();
-        let input = Input {
-            name: args.input.display().to_string(),
-            bytes: metadata.as_ref().map_or(0, std::fs::Metadata::len),
-            modified: metadata
-                .and_then(|m| m.modified().ok())
-                .and_then(ns_since_epoch),
-            ..Input::default()
-        };
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: self.started_at,
             finished: now_ns(),
-            inputs: vec![input],
+            inputs: vec![job.input()],
             ..Provenance::default()
         };
         let (written, report, _) = native::write(
             reader,
             &options,
             &memory,
-            scratch,
+            job.scratch(),
+            job,
             native::Output::File(output),
             provenance,
-            lines,
+            &self.lines,
             &|| true,
-        )
-        .map_err(|e| self.failure(e))?;
+        )?;
         let bytes = match written {
             native::Written::File(_, bytes) => bytes,
             native::Written::Memory(b) => b.len() as u64,
@@ -314,7 +626,8 @@ impl Job<'_> {
         let elapsed = self.started.elapsed().as_secs_f64();
         result_block(output, bytes, &report, elapsed, self.style);
         if args.common.json {
-            let document = file_document(&self.id, output, bytes, &report, elapsed);
+            let kept: Vec<&str> = job.found().kept.iter().map(|p| p.name()).collect();
+            let document = file_document(job.id(), output, bytes, &report, &kept, elapsed);
             let _ = writeln!(io::stdout(), "{document}");
         }
         Ok(())
@@ -367,7 +680,14 @@ fn result_block(output: &Path, bytes: u64, report: &Report, seconds: f64, style:
 }
 
 /// The file document of `docs/ux-contract.md` § 4.7.
-fn file_document(job: &str, output: &Path, bytes: u64, report: &Report, seconds: f64) -> Value {
+fn file_document(
+    job: &str,
+    output: &Path,
+    bytes: u64,
+    report: &Report,
+    kept: &[&str],
+    seconds: f64,
+) -> Value {
     let mut counts = Map::new();
     let mut dropped = Map::new();
     for (key, value) in report.counts() {
@@ -384,30 +704,54 @@ fn file_document(job: &str, output: &Path, bytes: u64, report: &Report, seconds:
         "made": {"path": output.display().to_string(), "kind": "graph", "bytes": bytes},
         "counts": counts,
         "dropped": dropped,
-        "kept": [],
+        "kept": kept,
         "elapsed_seconds": seconds,
     })
 }
 
-/// The first 16 hexadecimal digits of the job's fingerprint (XXH3-128): the input, the
-/// output and every option that changes the graph, not the budget or the threads (R-4).
-fn job_id(args: &Args, output: &Path, reader: &TextReader<FileSource>) -> String {
-    let (input, output) = (native::canonical(&args.input), native::canonical(output));
-    native::job_id(&[
-        &input.display().to_string(),
-        &output.display().to_string(),
-        &reader.source().len().to_string(),
-        &format!("{:?}", args.source),
-        &format!("{:?}", args.target),
-        &format!("{:?}", args.directed()),
-        &format!("{:?}", args.self_loops),
-        &format!("{:?}", args.duplicates),
-        &format!("{:?}", args.ids),
-    ])
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn ns_since_epoch(t: SystemTime) -> Option<i64> {
-    t.duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+    /// The worked example of § 6.2, and the count past three.
+    #[test]
+    fn other_scratch_is_named_with_its_command_and_counted_past_three() {
+        let style = Style {
+            unicode: true,
+            colour: false,
+            terminal: false,
+            piped: true,
+        };
+        let days = 3 * 86_400 * 1_000_000_000;
+        let other = |name: &str, call: Option<&str>| Other {
+            dir: PathBuf::from("/data").join(name),
+            bytes: 12_000_000_000,
+            stopped: now_ns().map(|now| now - days),
+            call: call.map(|c| Call {
+                command: c.into(),
+                ..Call::default()
+            }),
+        };
+        let one = [other(
+            ".everygraph-31a0",
+            Some("everygraph ingest transfers.parquet --undirected"),
+        )];
+        let text = old_scratch_text(&one, style);
+        let expected = "! Another stopped run left 12.0 GB of scratch here, 3 days ago.\n\n  \
+                        It is /data/.everygraph-31a0, from: everygraph ingest \
+                        transfers.parquet\n  --undirected\n\n  Running that command again \
+                        continues it; to free the space instead, delete the\n  directory \
+                        /data/.everygraph-31a0\n\n  Continuing with this run.\n\n";
+        assert_eq!(text, expected);
+        let five: Vec<Other> = (0..5)
+            .map(|i| other(&format!(".everygraph-{i}"), None))
+            .collect();
+        let text = old_scratch_text(&five, style);
+        assert_eq!(text.matches("Another stopped run").count(), 3);
+        assert!(text.ends_with("  and 2 more\n\n"), "{text}");
+        assert!(
+            text.contains("It is /data/.everygraph-0. To free the space"),
+            "{text}"
+        );
+    }
 }

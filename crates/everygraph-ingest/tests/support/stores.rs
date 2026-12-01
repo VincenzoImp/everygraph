@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Stores of a job for the tests that run it hundreds of times: files whose syncs
+//! reach no disk. What a sync makes durable is the business of the crash model
+//! (`native::job`'s `crash_tests`) and of `everygraph_io::faults`; here a real sync
+//! would only add minutes.
+
+#![allow(dead_code, reason = "each test crate uses a part of it")]
+
+use std::fs::File;
+use std::io;
+use std::path::Path;
+
+use everygraph_core::{ByteSink, ByteSource, ReadError, WriteError};
+use everygraph_ingest::native::{Disk, Store};
+use everygraph_io::{FileSink, MmapSource};
+
+/// A file whose sync does nothing.
+pub struct Unsynced(pub FileSink);
+
+impl ByteSource for Unsynced {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.0.read_at(offset, buf)
+    }
+}
+
+impl ByteSink for Unsynced {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
+        self.0.write_at(offset, data)
+    }
+
+    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
+        self.0.set_len(len)
+    }
+
+    fn sync(&mut self) -> Result<(), WriteError> {
+        Ok(())
+    }
+}
+
+/// [`Disk`] with no sync: files [`Unsynced`], renames without a sync of the directory.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Quick;
+
+impl Store for Quick {
+    type File = Unsynced;
+    type Source = MmapSource;
+    type Lock = File;
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        Disk.create_dir(path)
+    }
+
+    fn lock(&self, path: &Path) -> io::Result<Option<File>> {
+        Disk.lock(path)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Unsynced> {
+        Ok(Unsynced(Disk.create(path)?))
+    }
+
+    fn open(&self, path: &Path) -> io::Result<MmapSource> {
+        Disk.open(path)
+    }
+
+    fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        Disk.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        Disk.remove_dir(path)
+    }
+
+    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
+        Disk.list(path)
+    }
+}

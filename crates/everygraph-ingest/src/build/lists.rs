@@ -164,6 +164,7 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         columns,
     };
     for round in 0..layout.resident_rounds {
+        super::go_on(cx.progress)?;
         for bucket in finish_round(&mut resident, 0, &layout, round, how, memory)? {
             output.take(bucket, scratch)?;
         }
@@ -171,6 +172,7 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     }
     drop(resident);
     for (round, spill) in (layout.resident_rounds..layout.round_count()).zip(&spills) {
+        super::go_on(cx.progress)?;
         let mut items = fill::load_round::<T, _>(spill, &layout, round, memory, tuning)?;
         let held_from = layout.offsets[layout.rounds[round]];
         for bucket in finish_round(&mut items, held_from, &layout, round, how, memory)? {

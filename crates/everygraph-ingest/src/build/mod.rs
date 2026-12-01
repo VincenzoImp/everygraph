@@ -274,6 +274,12 @@ pub trait Progress: Sync {
     fn end(&self, phase: Phase, made: u64) {
         let _ = (phase, made);
     }
+
+    /// Whether the caller asked the build to stop. Asked once per block of input and
+    /// once per round of lists; the build then ends with [`BuildError::Stopped`].
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 /// A [`Progress`] that ignores everything.
@@ -395,6 +401,8 @@ pub enum BuildError {
     /// or `last` under `duplicates="sum"`, or one column read as the weight and the time
     /// (`docs/spec/eg-columns.md` § 6). Refused before any work.
     ColumnClash(String),
+    /// The caller asked to stop ([`Progress::stopped`]).
+    Stopped,
 }
 
 impl fmt::Display for BuildError {
@@ -419,6 +427,7 @@ impl fmt::Display for BuildError {
             Self::Undirected => f.write_str("an undirected graph has no in-adjacency"),
             Self::Column(e) => e.fmt(f),
             Self::ColumnClash(name) => write!(f, "two stored columns would be named {name}"),
+            Self::Stopped => f.write_str("stopped at the caller's request"),
         }
     }
 }
@@ -451,6 +460,7 @@ impl From<DictionaryError> for BuildError {
         match e {
             DictionaryError::Budget(b) => Self::Budget(b),
             DictionaryError::Input(inner) if inner.is::<rows::Changed>() => Self::InputChanged,
+            DictionaryError::Input(inner) if inner.is::<rows::Stop>() => Self::Stopped,
             DictionaryError::Input(inner) => match inner.downcast::<TextError>() {
                 Ok(text) => Self::Text(*text),
                 Err(other) => Self::Dictionary(DictionaryError::Input(other)),
@@ -566,16 +576,13 @@ impl<K: ByteSink> Unfinished<K> {
 }
 
 /// Builds the graph of the plain-text edge list `reader` into the container `out`,
-/// within the budget of `memory`, with `scratch` for what does not fit. The sections
-/// are written; [`Unfinished::commit`] adds the provenance and commits.
+/// within the budget of `memory`, with `scratch` for what does not fit: [`keys`], then
+/// [`lists`]. The sections are written; [`Unfinished::commit`] adds the provenance and
+/// commits.
 ///
 /// # Errors
 ///
-/// [`BuildError::Compressed`] for a compressed input; [`BuildError::Text`] when the
-/// input cannot be read or has invalid rows under [`OnInvalid::Refuse`];
-/// [`BuildError::InvalidKeys`] likewise for identifiers; [`BuildError::Budget`] when a
-/// step cannot fit the budget, before it allocates; the other variants for failures of
-/// the scratch, the output or the input during the build.
+/// Those of [`keys`] and [`lists`].
 pub fn build<S, Sc, K>(
     reader: &TextReader<S>,
     options: &BuildOptions,
@@ -610,14 +617,109 @@ where
     Sc: Scratch,
     K: ByteSink + Sync,
 {
+    let keys = keys(reader, options, memory, scratch, progress)?;
+    lists_tuned(
+        reader, &keys, options, memory, scratch, sink, progress, tuning,
+    )
+}
+
+/// What the phases `reading` and `identifiers` make, and all the later phases need of
+/// them: the identifier dictionary, a digest of each block's identifiers, and the counts
+/// of the first read. A job keeps it between runs (`crate::native::Job`).
+pub struct Keys<'a, D> {
+    dictionary: Dictionary<'a, D>,
+    fingerprints: rows::Fingerprints,
+    counts: KeyCounts,
+}
+
+impl<D> fmt::Debug for Keys<'_, D> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Keys")
+            .field("dictionary", &self.dictionary)
+            .field("blocks", &self.fingerprints.blocks())
+            .field("counts", &self.counts)
+            .finish()
+    }
+}
+
+/// What the first read of the input counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyCounts {
+    /// Valid rows.
+    pub rows: u64,
+    /// Invalid rows (left out under [`OnInvalid::Skip`]).
+    pub invalid_rows: u64,
+    /// Rows of the largest block.
+    pub most_rows: u64,
+}
+
+impl<'a, D: ByteSource> Keys<'a, D> {
+    /// The keys of another run: its dictionary, its digests as [`blocks`](Self::blocks)
+    /// wrote them, and its counts.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests.
+    pub fn from_parts(
+        dictionary: Dictionary<'a, D>,
+        blocks: &[u8],
+        counts: KeyCounts,
+    ) -> Result<Self, BuildError> {
+        let fingerprints =
+            rows::Fingerprints::from_le_bytes(blocks).ok_or(BuildError::InputChanged)?;
+        Ok(Self {
+            dictionary,
+            fingerprints,
+            counts,
+        })
+    }
+
+    /// The identifier dictionary.
+    #[must_use]
+    pub fn dictionary(&self) -> &Dictionary<'a, D> {
+        &self.dictionary
+    }
+
+    /// The digest of each block, 8 bytes each, little-endian.
+    #[must_use]
+    pub fn blocks(&self) -> Vec<u8> {
+        self.fingerprints.to_le_bytes()
+    }
+
+    /// What the first read counted.
+    #[must_use]
+    pub fn counts(&self) -> KeyCounts {
+        self.counts
+    }
+}
+
+/// The phases `reading` and `identifiers` of a build: reads every block of `reader` and
+/// builds its identifier dictionary in `scratch`, within the budget of `memory`.
+///
+/// # Errors
+///
+/// [`BuildError::Compressed`] for a compressed input; [`BuildError::ColumnClash`] before
+/// any work; [`BuildError::Text`] when the input cannot be read or has invalid rows under
+/// [`OnInvalid::Refuse`]; [`BuildError::InvalidKeys`] likewise for identifiers;
+/// [`BuildError::Budget`] when the dictionary cannot fit the budget, before it allocates;
+/// [`BuildError::Stopped`] when `progress` asked to stop; the other variants for
+/// failures of the scratch or the input.
+pub fn keys<'a, S, Sc>(
+    reader: &TextReader<S>,
+    options: &BuildOptions,
+    memory: &'a Memory,
+    scratch: &'a Sc,
+    progress: &dyn Progress,
+) -> Result<Keys<'a, Sc::Source>, BuildError>
+where
+    S: ByteSource + Sync,
+    Sc: Scratch,
+{
     let blocks = reader.blocks()?.ok_or(BuildError::Compressed)?;
-    let threads = options.threads.get();
-    let graph = options.graph;
-    let columns = columns::outputs(reader.layout(), graph.duplicates);
+    let columns = columns::outputs(reader.layout(), options.graph.duplicates);
     if let Some(name) = columns::clash(&columns) {
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
-
     progress.begin(Phase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(blocks);
     let keys = TextKeys::new(reader, &fingerprints, progress);
@@ -636,25 +738,95 @@ where
     if built.invalid.count > 0 && reader.on_invalid() == OnInvalid::Refuse {
         return Err(BuildError::InvalidKeys(built.invalid));
     }
-    let dictionary: Dictionary<'_, Sc::Source> = built.dictionary;
+    go_on(progress)?;
+    progress.end(Phase::Identifiers, u64::from(built.dictionary.len()));
+    Ok(Keys {
+        dictionary: built.dictionary,
+        fingerprints,
+        counts: KeyCounts {
+            rows: summary.rows,
+            invalid_rows: summary.invalid_rows,
+            most_rows,
+        },
+    })
+}
+
+/// The phase `building`: the lists of `reader`, whose identifiers are `keys`, written
+/// into a new container in `out` with the dictionary, within the budget of `memory` and
+/// with `scratch` for what does not fit. The sections are written;
+/// [`Unfinished::commit`] adds the provenance and commits.
+///
+/// # Errors
+///
+/// [`BuildError::InputChanged`] when the input is not the one `keys` were made of;
+/// [`BuildError::Budget`] when a step cannot fit the budget, before it allocates;
+/// [`BuildError::Stopped`] when `progress` asked to stop; the other variants for
+/// failures of the scratch, the output or the input.
+pub fn lists<S, D, Sc, K>(
+    reader: &TextReader<S>,
+    keys: &Keys<'_, D>,
+    options: &BuildOptions,
+    memory: &Memory,
+    scratch: &Sc,
+    out: K,
+    progress: &dyn Progress,
+) -> Result<Unfinished<K>, BuildError>
+where
+    S: ByteSource + Sync,
+    D: ByteSource + Sync,
+    Sc: Scratch,
+    K: ByteSink + Sync,
+{
+    lists_tuned(
+        reader, keys, options, memory, scratch, out, progress, &TUNING,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the inputs of `lists` and the sizes tests shrink"
+)]
+fn lists_tuned<S, D, Sc, K>(
+    reader: &TextReader<S>,
+    keys: &Keys<'_, D>,
+    options: &BuildOptions,
+    memory: &Memory,
+    scratch: &Sc,
+    sink: K,
+    progress: &dyn Progress,
+    tuning: &Tuning,
+) -> Result<Unfinished<K>, BuildError>
+where
+    S: ByteSource + Sync,
+    D: ByteSource + Sync,
+    Sc: Scratch,
+    K: ByteSink + Sync,
+{
+    let blocks = reader.blocks()?.ok_or(BuildError::Compressed)?;
+    if blocks != keys.fingerprints.blocks() {
+        return Err(BuildError::InputChanged);
+    }
+    let graph = options.graph;
+    let columns = columns::outputs(reader.layout(), graph.duplicates);
+    let dictionary = &keys.dictionary;
     let nodes = dictionary.len();
-    progress.end(Phase::Identifiers, u64::from(nodes));
 
     progress.begin(Phase::Building, None);
+    go_on(progress)?;
     let cx = Context {
         graph,
         memory,
         scratch,
         tuning,
-        threads,
+        threads: options.threads.get(),
         progress,
     };
     let input = Input {
         reader,
-        dictionary: &dictionary,
-        fingerprints: &fingerprints,
-        rows: summary.rows,
-        most_rows,
+        dictionary,
+        fingerprints: &keys.fingerprints,
+        rows: keys.counts.rows,
+        most_rows: keys.counts.most_rows,
     };
     let layout = reader.layout();
     let (mut writer, out) = if layout.weight.is_none() && layout.time.is_none() {
@@ -683,18 +855,19 @@ where
             regime = Regime::OnDisk;
         }
     }
+    copy_dictionary(dictionary, &mut writer, memory)?;
     progress.end(Phase::Building, widen(made));
-    copy_dictionary(&dictionary, &mut writer, memory)?;
 
     let events = graph.duplicates == Duplicates::Events;
-    let rejected = summary.invalid_rows + pass.rejected;
+    let invalid_rows = keys.counts.invalid_rows;
+    let rejected = invalid_rows + pass.rejected;
     let (dropped_duplicates, merged, repeated) = match graph.duplicates {
         Duplicates::Events => (0, 0, pairs.repeats),
         Duplicates::Collapse => (pairs.repeats, 0, 0),
         Duplicates::Sum => (0, pairs.repeats, 0),
     };
     let report = Report {
-        rows: pass.rows + summary.invalid_rows,
+        rows: pass.rows + invalid_rows,
         rejected,
         dropped_self_loops: pass.dropped_loops,
         dropped_duplicates,
@@ -739,6 +912,17 @@ where
         report,
         parameters,
     })
+}
+
+/// [`BuildError::Stopped`] if `progress` asked to stop: checked at the start of each
+/// phase, once per block of input and once per round of lists (`docs/ux-contract.md`
+/// C-4).
+pub(crate) fn go_on(progress: &dyn Progress) -> Result<(), BuildError> {
+    if progress.stopped() {
+        Err(BuildError::Stopped)
+    } else {
+        Ok(())
+    }
 }
 
 /// The input of the passes, after the dictionary.
@@ -791,15 +975,8 @@ where
         row_bytes: rows::block_bytes_per_row::<T>(),
     };
     let cached_rows = cached_rows.filter(|_| cx.tuning.cache_rows);
-    let rows: Rows<'_, '_, S, D, T> = Rows::new(
-        input.reader,
-        input.dictionary,
-        cx.graph,
-        input.fingerprints,
-        &flight,
-        memory,
-        cached_rows,
-    )?;
+    let rows: Rows<'_, '_, S, D, T> =
+        Rows::new(input, cx.graph, cx.progress, &flight, memory, cached_rows)?;
     let nodes = input.dictionary.len();
     let filled = fill_lists(&rows, nodes, cx.graph.directed, columns.len(), cx)?;
     drop(rows);
