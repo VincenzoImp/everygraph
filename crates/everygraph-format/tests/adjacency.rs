@@ -11,7 +11,7 @@ mod support;
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryError, MemoryKind, NodeId, Reservation};
+use everygraph_core::{Budget, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, Encoded, IndexBuilder, ListError,
     append_record, encode, merge, union_degrees,
@@ -379,7 +379,7 @@ fn arb_csr() -> impl Strategy<Value = (Vec<u64>, Vec<u32>)> {
 fn decode(e: ListError) -> DecodeError {
     match e {
         ListError::Decode(e) => e,
-        ListError::Memory(e) => panic!("{e}"),
+        e => panic!("{e}"),
     }
 }
 
@@ -696,7 +696,7 @@ fn a_window_past_4_gib_decodes_on_every_target() {
 
 /// A list whose buffer the budget cannot hold is refused before it is allocated, with
 /// nothing left reserved (D-19); with the budget it needs, the reservation holds the
-/// buffer.
+/// buffer, and the budget's use is that reservation.
 #[test]
 fn a_list_larger_than_the_budget_is_refused() {
     let d: u32 = 10_000;
@@ -713,19 +713,21 @@ fn a_list_larger_than_the_budget_is_refused() {
         let memory = Memory::new(budget.clone());
         let mut held = Reservation::empty(&memory, "list", MemoryKind::Anonymous);
         let mut buf = Vec::new();
-        for k in [usize::MAX, 5_000] {
+        for k in [5_000, usize::MAX] {
             let got = adj.neighbors_prefix(NodeId::new(0), k, &mut buf, &mut held);
             match got {
                 Ok(list) => assert!(fits && list.len() == k.min(ix(d)), "{limit}"),
-                Err(e) => assert!(
-                    !fits && matches!(e, ListError::Memory(MemoryError::Budget(_))),
-                    "{limit}: {e}"
-                ),
+                Err(e) => assert!(!fits && matches!(e, ListError::Budget(_)), "{limit}: {e}"),
             }
             assert!(held.bytes() >= (buf.capacity() * 4) as u64, "{limit}");
+            assert_eq!(budget.used(), held.bytes(), "{limit}");
+            if !fits {
+                assert_eq!((held.bytes(), buf.capacity()), (0, 0), "{limit}");
+            }
         }
         let got = adj.neighbors(NodeId::new(0), &mut buf, &mut held);
         assert_eq!(got.is_ok(), fits, "{limit}");
+        assert_eq!(budget.used(), held.bytes(), "{limit}");
         drop(held);
         assert_eq!(budget.used(), 0);
     }

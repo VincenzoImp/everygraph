@@ -1388,6 +1388,37 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     assert_eq!(plan.budget(), 8_000_000_000);
 }
 
+/// Memory and free space the platform does not report are absent from the plan, never 0
+/// (`docs/ux-contract.md` § 3.6); what it reports is written.
+#[test]
+fn memory_the_platform_does_not_report_is_absent_from_the_plan() {
+    let s = small();
+    let mut m = Machine {
+        storage: None,
+        ..machine()
+    };
+    let unknown = planner::plan(&kcore(), &s.graph(), &m, &Request::default()).unwrap();
+    let doc = json(&unknown.to_json());
+    check_schema("plan:1#/$defs/machine", &doc["machine"]);
+    check_schema("plan:1#/properties/scratch", &doc["scratch"]);
+    assert!(doc["machine"].get("memory_bytes").is_none(), "{doc}");
+    assert!(doc["machine"].get("memory_free_bytes").is_none(), "{doc}");
+    assert!(doc["scratch"].get("free_bytes").is_none(), "{doc}");
+    m.memory = Some(SystemMemory::new(
+        64_000_000_000,
+        16_000_000_000,
+        None,
+        None,
+    ));
+    let known = planner::plan(&kcore(), &s.graph(), &m, &Request::default()).unwrap();
+    let doc = json(&known.to_json());
+    assert_eq!(doc["machine"]["memory_bytes"], 64_000_000_000_u64, "{doc}");
+    assert_eq!(
+        doc["machine"]["memory_free_bytes"], 16_000_000_000_u64,
+        "{doc}"
+    );
+}
+
 #[test]
 fn a_refusal_offers_only_what_works() {
     let s = small();

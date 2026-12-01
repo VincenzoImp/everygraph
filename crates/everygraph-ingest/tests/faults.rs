@@ -271,7 +271,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
 
 /// A read of the scratch that fails, with an error or short, never ends the build in a
 /// failed read of the input; a read of a spill file or of the dictionary's sections ends
-/// it in a scratch error. (The dictionary's own reads end in its error, which does not
+/// it in a scratch read error that keeps the system's kind of error. (The dictionary's own reads end in its error, which does not
 /// name the input.)
 #[test]
 fn a_failed_scratch_read_is_a_scratch_error() {
@@ -295,7 +295,16 @@ fn a_failed_scratch_read_is_a_scratch_error() {
                 break;
             }
             match outcome {
-                Err(WriteError::Build(BuildError::Scratch(_))) => scratch += 1,
+                Err(WriteError::Build(BuildError::ScratchRead(e))) => {
+                    // EIO for a failed read, an early end for a short one.
+                    let kind = if short_read {
+                        io::ErrorKind::UnexpectedEof
+                    } else {
+                        io::ErrorKind::Other
+                    };
+                    assert_eq!(e.kind(), kind, "read {k}: {e}");
+                    scratch += 1;
+                }
                 Err(WriteError::Build(BuildError::Text(_))) | Ok(()) => {
                     panic!("read {k}, short {short_read}: {outcome:?}")
                 }

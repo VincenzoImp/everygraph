@@ -268,11 +268,7 @@ pub(super) fn load_round<T: Item, R: ByteSource>(
         .map(|b| layout.starts[b + 1] - layout.starts[b])
         .collect();
     let graph_nodes = layout.starts.last().copied().unwrap_or(0);
-    let corrupt = || {
-        BuildError::Scratch(io::Error::other(
-            "a spill file does not hold what was written",
-        ))
-    };
+    let corrupt = || BuildError::scratch_damaged("a spill file does not hold what was written");
     let mut reader = Chunked::new(source, memory)?;
     while let Some(header) = reader.take(CHUNK_HEADER)? {
         let bucket = u32::from_le_bytes(header[..4].try_into().expect("4 bytes"));
@@ -352,7 +348,8 @@ impl<'s, R: ByteSource> Chunked<'s, R> {
                 .map_err(BuildError::scratch_read)?;
             self.at += widen(more);
             if self.buf.len() < n {
-                return Err(BuildError::Scratch(io::Error::other(
+                return Err(BuildError::ScratchRead(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
                     "a spill file ends inside a record",
                 )));
             }

@@ -12,6 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use everygraph_core::{Memory, MemoryKind, Reservation};
 use everygraph_format::adjacency::{Adjacency, Batch};
 use everygraph_io::table::TableWriter;
 use serde_json::json;
@@ -108,7 +109,14 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
         ("target", nodes.file_type(false)),
     ];
     let written = table::write(out, &schema, |writer| {
-        rows = pairs(&adjacency, graph.directed(), &nodes, writer, path, out)?;
+        rows = pairs(
+            &adjacency,
+            graph.directed(),
+            &nodes,
+            &memory,
+            writer,
+            (path, out),
+        )?;
         Ok(())
     })?;
     lines.done_if_long("writing", &counted(rows, "row", "rows"));
@@ -143,31 +151,24 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
 
 /// Writes every pair of `adjacency` to `writer`; returns how many. On an undirected
 /// graph each pair is in both lists and is written once, from its smaller node.
+///
+/// A batch decodes at most [`BATCH_ENTRIES`] lists, and its buffer, which a long list
+/// grows past [`BATCH_ENTRIES`] entries, is reserved in `memory`. The rows go to `writer`
+/// [`BATCH_ENTRIES`] at a time.
 fn pairs<S: everygraph_core::ByteSource>(
     adjacency: &Adjacency<'_>,
     directed: bool,
     nodes: &Nodes<'_, S>,
+    memory: &Memory,
     writer: &mut TableWriter,
-    graph: &Path,
-    out: &Path,
+    (graph, out): (&Path, &Path),
 ) -> Result<u64, Failure> {
     let n = adjacency.index().nodes();
     let mut batch = Batch::default();
+    let mut held = Reservation::empty(memory, "export batch", MemoryKind::Anonymous);
     let (mut sources, mut targets) = (Vec::new(), Vec::new());
     let mut rows = 0;
-    let mut next = 0;
-    while next < n {
-        next = adjacency
-            .decode_nodes(next..n, BATCH_ENTRIES, &mut batch)
-            .map_err(|e| failure::corrupt(graph, &e))?;
-        sources.clear();
-        targets.clear();
-        for (u, list) in batch.iter() {
-            for &v in list.iter().filter(|&&v| directed || u.get() <= v) {
-                sources.push(Some(u.get()));
-                targets.push(Some(v));
-            }
-        }
+    let mut flush = |sources: &mut Vec<Option<u32>>, targets: &mut Vec<Option<u32>>| {
         let corrupt = |e| failure::corrupt(graph, &e);
         let s = nodes.ids(sources.iter().copied()).map_err(corrupt)?;
         let t = nodes.ids(targets.iter().copied()).map_err(corrupt)?;
@@ -175,6 +176,35 @@ fn pairs<S: everygraph_core::ByteSource>(
             .write(&[s.values(), t.values()])
             .map_err(|e| failure::io("write", out, &e))?;
         rows += sources.len() as u64;
+        sources.clear();
+        targets.clear();
+        Ok::<(), Failure>(())
+    };
+    let lists = u32::try_from(BATCH_ENTRIES).expect("2^16");
+    let mut next = 0;
+    while next < n {
+        let range = next..n.min(next.saturating_add(lists));
+        let entries = adjacency.batch_entries(range.clone(), BATCH_ENTRIES);
+        if entries > batch.capacity().0 {
+            // The old buffers go first: a decode overwrites them.
+            batch.shrink_to(0, 0);
+            held.try_resize(Batch::bytes_for(entries, BATCH_ENTRIES) as u64)
+                .map_err(|e| failure::memory("The export", memory.available(), None, &e))?;
+            batch.reserve(entries, BATCH_ENTRIES);
+        }
+        next = adjacency
+            .decode_nodes(range, BATCH_ENTRIES, &mut batch)
+            .map_err(|e| failure::corrupt(graph, &e))?;
+        for (u, list) in batch.iter() {
+            for &v in list.iter().filter(|&&v| directed || u.get() <= v) {
+                sources.push(Some(u.get()));
+                targets.push(Some(v));
+                if sources.len() == BATCH_ENTRIES {
+                    flush(&mut sources, &mut targets)?;
+                }
+            }
+        }
     }
+    flush(&mut sources, &mut targets)?;
     Ok(rows)
 }

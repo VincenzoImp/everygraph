@@ -66,7 +66,7 @@ mod svb;
 use std::error::Error;
 use std::fmt;
 
-use everygraph_core::{InsufficientBudget, MemoryError};
+use everygraph_core::InsufficientBudget;
 
 pub use decode::{Adjacency, Batch};
 pub use encode::{Encoded, encode};
@@ -210,8 +210,13 @@ impl Error for DecodeError {}
 pub enum ListError {
     /// The record of the node is corrupt.
     Decode(DecodeError),
-    /// The buffer for the list does not fit in the budget or the allocator.
-    Memory(MemoryError),
+    /// The budget has no room for the buffer of the list; nothing was allocated.
+    Budget(InsufficientBudget),
+    /// The budget had room, but the allocator refused the buffer.
+    OutOfMemory {
+        /// Its size.
+        bytes: u64,
+    },
 }
 
 impl From<DecodeError> for ListError {
@@ -220,17 +225,14 @@ impl From<DecodeError> for ListError {
     }
 }
 
-impl From<MemoryError> for ListError {
-    fn from(e: MemoryError) -> Self {
-        Self::Memory(e)
-    }
-}
-
 impl fmt::Display for ListError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Decode(e) => e.fmt(f),
-            Self::Memory(e) => e.fmt(f),
+            Self::Budget(refused) => refused.fmt(f),
+            Self::OutOfMemory { bytes } => {
+                write!(f, "could not allocate {bytes} bytes for an adjacency list")
+            }
         }
     }
 }

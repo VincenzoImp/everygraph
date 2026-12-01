@@ -7,9 +7,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{
-    InsufficientBudget, Memory, MemoryError, MemoryKind, NodeId, Reservation, par, widen,
-};
+use everygraph_core::{InsufficientBudget, Memory, MemoryKind, NodeId, Reservation, par, widen};
 
 use super::decode::Adjacency;
 use super::ef::EliasFano;
@@ -30,11 +28,8 @@ fn refused(e: InsufficientBudget) -> EncodeError {
 fn failed(e: ListError) -> EncodeError {
     match e {
         ListError::Decode(e) => EncodeError::Decode(e),
-        ListError::Memory(MemoryError::Budget(e)) => EncodeError::Budget(e),
-        ListError::Memory(MemoryError::AllocationFailed { bytes, .. }) => {
-            EncodeError::OutOfMemory { bytes }
-        }
-        ListError::Memory(_) => EncodeError::OutOfMemory { bytes: u64::MAX },
+        ListError::Budget(e) => EncodeError::Budget(e),
+        ListError::OutOfMemory { bytes } => EncodeError::OutOfMemory { bytes },
     }
 }
 

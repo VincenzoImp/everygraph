@@ -5,7 +5,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{MemoryError, NodeId, Reservation, par};
+use everygraph_core::{NodeId, Reservation, par, widen};
 
 use super::ef::EliasFano;
 use super::index::AdjacencyIndex;
@@ -188,20 +188,26 @@ fn grow(buf: &mut Vec<u32>, len: usize) {
     }
 }
 
-/// [`grow`] within `held`, which holds the capacity of `buf`.
-fn grow_held(buf: &mut Vec<u32>, len: usize, held: &mut Reservation) -> Result<(), MemoryError> {
+/// [`grow`] within `held`, which holds the capacity of `buf`. The old buffer is freed
+/// before the new one is allocated, so the two are never live together: its contents
+/// are decoded again. On an error `buf` is empty and `held` holds nothing.
+fn grow_held(buf: &mut Vec<u32>, len: usize, held: &mut Reservation) -> Result<(), ListError> {
     if buf.len() >= len {
         return Ok(());
     }
-    let bytes = (len * size_of::<u32>()) as u64;
-    if held.bytes() < bytes {
-        held.try_resize(bytes)?;
+    *buf = Vec::new();
+    let bytes = widen(len).saturating_mul(widen(size_of::<u32>()));
+    let grown = held
+        .try_resize(bytes)
+        .map_err(ListError::Budget)
+        .and_then(|()| {
+            buf.try_reserve_exact(len)
+                .map_err(|_| ListError::OutOfMemory { bytes })
+        });
+    if let Err(e) = grown {
+        held.shrink(held.bytes());
+        return Err(e);
     }
-    buf.try_reserve_exact(len - buf.len())
-        .map_err(|_| MemoryError::AllocationFailed {
-            purpose: held.purpose(),
-            bytes,
-        })?;
     buf.resize(len, 0);
     Ok(())
 }
@@ -453,8 +459,9 @@ impl<'a> Adjacency<'a> {
     ///
     /// # Errors
     ///
-    /// [`ListError::Decode`] if the record of `v` is corrupt; [`ListError::Memory`] if
-    /// `buf` has to grow beyond what the budget of `held` or the allocator gives.
+    /// [`ListError::Decode`] if the record of `v` is corrupt; [`ListError::Budget`] or
+    /// [`ListError::OutOfMemory`] if `buf` has to grow beyond what the budget of `held`
+    /// or the allocator gives.
     ///
     /// # Panics
     ///

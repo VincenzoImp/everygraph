@@ -41,7 +41,7 @@ type Decoded = Result<Vec<u32>, DecodeError>;
 fn decode(e: ListError) -> DecodeError {
     match e {
         ListError::Decode(e) => e,
-        ListError::Memory(e) => panic!("{e}"),
+        e => panic!("{e}"),
     }
 }
 

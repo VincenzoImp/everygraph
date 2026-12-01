@@ -345,8 +345,8 @@ pub fn known(op: Op) -> Option<&'static Known> {
 }
 
 /// Every operation, each kernel in both regimes.
-pub const OPS: [Op; 22] = {
-    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, PageRank, Sssp, Wcc};
+pub const OPS: [Op; 23] = {
+    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, LeidenFast, PageRank, Sssp, Wcc};
     use Regime::{Cached, Mapped, Streamed};
     [
         Op::Ingest,
@@ -359,6 +359,7 @@ pub const OPS: [Op; 22] = {
         Op::Kernel(KCore, Mapped),
         Op::Kernel(Degrees, Mapped),
         Op::Kernel(Leiden, Mapped),
+        Op::Kernel(LeidenFast, Mapped),
         Op::Kernel(PageRank, Streamed),
         Op::Kernel(Bfs, Streamed),
         Op::Kernel(Hops, Streamed),

@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, Reservation};
+use everygraph_core::{ByteSource, Memory, MemoryError, MemoryKind, NodeArray, Reservation};
 use everygraph_format::adjacency::{Adjacency, ListError};
 use everygraph_format::container::{Container, Provenance, StoredResult};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
@@ -118,7 +118,11 @@ pub(crate) fn check<S: ByteSource>(
             .neighbors(everygraph_core::NodeId::new(a), &mut buf, &mut held)
             .map_err(|e| match e {
                 ListError::Decode(e) => Error::Decode(e),
-                ListError::Memory(e) => Error::Memory(e),
+                ListError::Budget(e) => Error::Memory(MemoryError::Budget(e)),
+                ListError::OutOfMemory { bytes } => Error::Memory(MemoryError::AllocationFailed {
+                    purpose: "map check",
+                    bytes,
+                }),
             })?;
         for &b in row {
             let w = match events {
