@@ -20,6 +20,12 @@
 //! of date. A key below `base` is refused: the buckets above would no longer hold the
 //! ranges they were filled for.
 //!
+//! **Memory.** A node gets a new copy only when its key leaves the range of its bucket,
+//! and keys only go down, so a node has at most one copy in each bucket: at most 33
+//! copies, 132 bytes, and for keys below `2^b` at most `b + 1`. The buckets' vectors
+//! double as they grow, and are reserved against the budget, so a budget too small
+//! for them refuses with [`Error::Memory`].
+//!
 //! **Determinism.** [`pop`](Buckets::pop) returns the nodes of the smallest key in
 //! increasing order, each once, whatever the order of the marks and the thread count.
 //! The order of the nodes inside a bucket follows the data only.

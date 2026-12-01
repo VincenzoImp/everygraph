@@ -792,3 +792,92 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
         .unwrap();
     }
 }
+
+/// Hop counts from `start` by `walk`, for at most `steps` steps, and per step whether it
+/// pushed (read lists of `out`) and pulled (of `inn`).
+fn search<'g, S: Source>(
+    walk: &mut Traversal<'_, 'g, S>,
+    out: &Plan<'_, 'g, S>,
+    inn: &Plan<'_, 'g, S>,
+    start: u32,
+    steps: u32,
+) -> (Vec<u32>, Vec<(bool, bool)>) {
+    let step: Vec<AtomicU32> = (0..out.nodes()).map(|_| AtomicU32::new(u32::MAX)).collect();
+    let s = out.node(start).unwrap();
+    step[s.index()].store(0, Relaxed);
+    walk.start(&[s]).unwrap();
+    let mut ways = Vec::new();
+    for k in 1..=steps {
+        if walk.is_empty() {
+            break;
+        }
+        let before = (out.work().lists, inn.work().lists);
+        walk.step(
+            |v| step[v.index()].load(Relaxed) == u32::MAX,
+            |v| {
+                let cell = &step[v.index()];
+                cell.compare_exchange(u32::MAX, k, Relaxed, Relaxed).is_ok()
+            },
+        )
+        .unwrap();
+        ways.push((out.work().lists > before.0, inn.work().lists > before.1));
+    }
+    (step.iter().map(|c| c.load(Relaxed)).collect(), ways)
+}
+
+/// A star whose leaf `n / 2` starts a path: a traversal from the hub pulls (the hub's
+/// list is most of the entries), then pushes along the path once the frontier shrinks.
+/// The same traversal, stopped while it pulls and started again from the path's end,
+/// claims the nodes of a new search only.
+#[test]
+fn a_traversal_pushes_after_pulling_and_starts_again() {
+    let n = 20_000_u32;
+    let half = n / 2;
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); n as usize];
+    let mut join = |u: u32, v: u32| {
+        lists[u as usize].push(v);
+        lists[v as usize].push(u);
+    };
+    (1..=half).for_each(|v| join(0, v));
+    (half..n - 1).for_each(|v| join(v, v + 1));
+    let mut offsets = vec![0_u64];
+    let mut targets = Vec::new();
+    for mut list in lists {
+        list.sort_unstable();
+        targets.extend(list);
+        offsets.push(targets.len() as u64);
+    }
+    let raw = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    Plan::with_pair(&raw, &raw, &memory, Settings::default(), |po, pi| {
+        let mut walk = Traversal::new(&po, Some(&pi), &memory).unwrap();
+        // Hops from the hub: 1 for the leaves, then along the path.
+        let (got, ways) = search(&mut walk, &po, &pi, 0, u32::MAX);
+        let want: Vec<u32> = (0..n)
+            .map(|v| match v {
+                0 => 0,
+                v if v <= half => 1,
+                v => v - half + 1,
+            })
+            .collect();
+        assert!(got == want, "hops from the hub");
+        assert_eq!(ways[0], (false, true), "the first step pulls");
+        let pushes_after_a_pull = ways
+            .windows(2)
+            .any(|w| w[0] == (false, true) && w[1] == (true, false));
+        assert!(pushes_after_a_pull, "{ways:?}");
+        // Stopped after one step, while it pulls; then from the path's end.
+        let (_, ways) = search(&mut walk, &po, &pi, 0, 1);
+        assert_eq!(ways, [(false, true)]);
+        let (got, _) = search(&mut walk, &po, &pi, n - 1, u32::MAX);
+        let want: Vec<u32> = (0..n)
+            .map(|v| match v {
+                0 => n - half,
+                v if v < half => n - half + 1,
+                v => n - 1 - v,
+            })
+            .collect();
+        assert!(got == want, "hops from the path's end");
+    })
+    .unwrap();
+}

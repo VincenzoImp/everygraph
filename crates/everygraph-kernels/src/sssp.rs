@@ -122,7 +122,10 @@ pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
 ///
 /// # Errors
 ///
-/// From the plan's source, or the state does not fit in the budget;
+/// From the plan's source, or the state does not fit in the budget: 8 bytes per node,
+/// three node sets (the buckets' two and the frontier's), the frontier's list, and the
+/// buckets, which hold at most one copy of a node per bucket ([`Buckets`]): at most 33
+/// copies of 4 bytes, and `b + 1` when every distance is below `2^b Δ`;
 /// [`Error::Weight`] for a negative, NaN or infinite cost; [`Error::Argument`] if
 /// `source` is not a node.
 pub fn sssp<'g, S: Source>(
