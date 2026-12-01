@@ -44,7 +44,9 @@ pub const TARGET: Target = Target {
 type Mem = MemorySource<Vec<u8>>;
 
 /// The fields of statistics, the sum as its bits (a NaN sum equals itself).
-fn key(s: &ColumnStats) -> (u64, u64, u64, u64, Option<([u8; 32], [u8; 32])>) {
+type Key = (u64, u64, u64, u64, Option<([u8; 32], [u8; 32])>);
+
+fn key(s: &ColumnStats) -> Key {
     (s.count, s.null_count, s.nan_count, s.sum.to_bits(), s.range)
 }
 
@@ -214,7 +216,7 @@ fn structured(bytes: &[u8], seen: &mut Outcome) {
         (true, Some(true)),
         "a column the writer wrote is refused, or its values do not give its statistics"
     );
-    for hit in damage.chunks_exact(3) {
+    for hit in damage.as_chunks::<3>().0 {
         let part = &mut parts[usize::from(hit[0]) % 3];
         if !part.is_empty() {
             let i = usize::from(u16::from_le_bytes([hit[1], hit[0]])) * 31 % part.len();
