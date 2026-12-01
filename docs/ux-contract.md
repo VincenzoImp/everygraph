@@ -1698,7 +1698,12 @@ directory. `ID` is the first four
 hexadecimal digits of the job's fingerprint (more digits if that name is taken by a
 different job, which the manifest's full fingerprint shows). The leading dot hides it
 on Unix; on Windows the directory is given the hidden attribute. "The same command
-again" finds it by computing the same fingerprint: there is no registry.
+again" finds it by computing the same fingerprint: there is no registry. A job that
+writes no file (a graph kept in memory) keeps its scratch in a directory of its user
+only: `everygraph` in the user's cache directory, else `everygraph-UID` in the system
+temporary directory, private to the user. A name that is a link or another user's
+directory is passed over like a name taken by another job: a run never empties or
+removes what it does not own.
 
 - **R-4** The fingerprint is a hash of: the operation; every parameter that changes what
   a phase writes, the input's path included (so not the memory budget, not the thread

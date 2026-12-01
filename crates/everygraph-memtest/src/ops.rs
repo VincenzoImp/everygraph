@@ -144,7 +144,7 @@ fn ingest_into<S: ByteSource + Sync>(
         output: out.display().to_string(),
         ..Spec::default()
     };
-    let job = Job::open(scratch, &spec).map_err(other)?;
+    let job = Job::open(scratch, &spec, &Silent).map_err(other)?;
     let provenance = Provenance {
         engine: "everygraph-memtest".into(),
         ..Provenance::default()

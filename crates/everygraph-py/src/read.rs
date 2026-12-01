@@ -366,7 +366,9 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-        (None, Target::Memory) => std::env::temp_dir(),
+        // Not a shared directory: another user could name the job's scratch there.
+        (None, Target::Memory) => native::user_root()
+            .map_err(|e| Fail::Os(e, std::env::temp_dir().display().to_string()))?,
     };
     let spec = Spec {
         operation: "ingest",
@@ -377,11 +379,12 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
         budget_bytes: limit,
         threads: run.threads.get(),
     };
-    let job = native::Job::open(&root, &spec).map_err(|e| match e {
+    let job = native::Job::open(&root, &spec, events).map_err(|e| match e {
         native::JobError::Busy(_) => Failure::new("EverygraphError")
             .text("message", "Another run of this job is in progress.")
             .into(),
         native::JobError::Io { path, error } => Fail::Os(error, path.display().to_string()),
+        native::JobError::Stopped(_) => stopped(),
     })?;
     let memory = Memory::from(Arc::clone(&run.budget));
     let mut options = BuildOptions::new(opened.graph, run.threads);
@@ -409,7 +412,9 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
         None => {
             // A compressed input is first copied as plain text: part of `reading`.
             events.send(Event::Begin("reading", None));
-            let plain = job.plain(reader, &ask.text).map_err(|e| build.end(e))?;
+            let plain = job
+                .plain(reader, &ask.text, events)
+                .map_err(|e| build.end(e))?;
             if events.stopped() {
                 return Err(stopped());
             }
@@ -517,7 +522,8 @@ impl Build<'_> {
                 stopped()
             }
             e => {
-                let _ = self.job.fail(false);
+                // A full disk keeps the finished phases for the same call (C-8).
+                let _ = self.job.fail(native::disk_full(&e));
                 error::write(&self.ask.path, self.run.budget.limit(), e)
             }
         }

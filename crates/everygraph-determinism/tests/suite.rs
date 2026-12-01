@@ -198,7 +198,7 @@ fn reader_and_build(
         ),
         ..Spec::default()
     };
-    let scratch = Job::open(&dir(), &spec).unwrap();
+    let scratch = Job::open(&dir(), &spec, &Silent).unwrap();
     let open = |p: &Path| TextReader::open(FileSource::open(p).unwrap(), &options).unwrap();
     match input {
         Input::Memory => {
@@ -216,7 +216,7 @@ fn reader_and_build(
             } else {
                 &paths.zstd
             };
-            let plain = scratch.plain(&open(p), &options).unwrap();
+            let plain = scratch.plain(&open(p), &options, &Silent).unwrap();
             build(&plain, graph, threads, memory, &scratch)
         }
     }

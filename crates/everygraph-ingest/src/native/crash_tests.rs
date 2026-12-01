@@ -219,10 +219,14 @@ impl Store for Model {
         Ok(())
     }
 
-    fn lock(&self, path: &Path) -> io::Result<Option<()>> {
-        if !self.live().image.names.contains_key(path) {
-            drop(self.create(path)?);
-        }
+    fn owned(&self, path: &Path) -> bool {
+        self.live().image.dirs.contains(path)
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<()>> {
+        self.create(path)?
+            .write_at(0, mark.as_bytes())
+            .map_err(io::Error::other)?;
         Ok(Some(()))
     }
 
@@ -322,7 +326,7 @@ fn run(model: &Model) -> Result<(), WriteError> {
         budget_bytes: u64::MAX,
         threads: 1,
     };
-    let job = Job::open_in(model.clone(), &root(), &spec)?;
+    let job = Job::open_in(model.clone(), &root(), &spec, &Silent)?;
     // A small budget: few dictionary workers, each run quick.
     let memory = Memory::from(Arc::new(everygraph_core::Budget::new(32 << 20)));
     let out = root().join("out.eg");

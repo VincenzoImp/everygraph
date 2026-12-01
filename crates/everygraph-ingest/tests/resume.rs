@@ -119,7 +119,12 @@ fn run_on<F: Store>(
 ) -> Ran {
     let out = root.join("g.eg");
     let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
-    let job = match Job::open_in(store, root, &spec(text, graph, &out, budget, threads)) {
+    let job = match Job::open_in(
+        store,
+        root,
+        &spec(text, graph, &out, budget, threads),
+        progress,
+    ) {
         Ok(job) => job,
         Err(e) => return (Err(e.into()), None),
     };
@@ -343,7 +348,12 @@ fn each_check_of_r7_decides_what_is_kept() {
     let graph = GraphOptions::default();
     let out = |root: &Path| root.join("g.eg");
     let open = |root: &Path, text: &[u8], budget: u64| {
-        Job::open_in(Quick, root, &spec(text, graph, &out(root), budget, 2))
+        Job::open_in(
+            Quick,
+            root,
+            &spec(text, graph, &out(root), budget, 2),
+            &StopAt::new(None),
+        )
     };
 
     // No directory: a new run, nothing said.
@@ -471,6 +481,7 @@ fn other_scratch_is_reported_and_left_alone() {
             1 << 30,
             1,
         ),
+        &StopAt::new(None),
     )
     .unwrap();
     let listed = others(&root, live.dir());
@@ -505,11 +516,43 @@ fn other_scratch_is_reported_and_left_alone() {
     assert!(old.join("x").exists() && stopped.join("manifest.json").exists());
 }
 
-/// A store whose files at a name ending in `.partial` cannot be made: the disk is full.
+/// A store whose disk fills up while the partial graph is written: its writes fail
+/// with `ENOSPC`.
 struct FullDisk;
 
+/// A file of [`FullDisk`].
+struct Filling(Unsynced, bool);
+
+impl everygraph_core::ByteSource for Filling {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), everygraph_core::ReadError> {
+        self.0.read_at(offset, buf)
+    }
+}
+
+impl everygraph_core::ByteSink for Filling {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), everygraph_core::WriteError> {
+        if self.1 {
+            let full = io::Error::from(io::ErrorKind::StorageFull);
+            return Err(everygraph_core::WriteError::Backend(Box::new(full)));
+        }
+        self.0.write_at(offset, data)
+    }
+
+    fn set_len(&mut self, len: u64) -> Result<(), everygraph_core::WriteError> {
+        self.0.set_len(len)
+    }
+
+    fn sync(&mut self) -> Result<(), everygraph_core::WriteError> {
+        self.0.sync()
+    }
+}
+
 impl Store for FullDisk {
-    type File = Unsynced;
+    type File = Filling;
     type Source = everygraph_io::MmapSource;
     type Lock = std::fs::File;
 
@@ -517,15 +560,17 @@ impl Store for FullDisk {
         Quick.create_dir(path)
     }
 
-    fn lock(&self, path: &Path) -> io::Result<Option<std::fs::File>> {
-        Quick.lock(path)
+    fn owned(&self, path: &Path) -> bool {
+        Quick.owned(path)
     }
 
-    fn create(&self, path: &Path) -> io::Result<Unsynced> {
-        if path.to_string_lossy().ends_with(".partial") {
-            return Err(io::ErrorKind::StorageFull.into());
-        }
-        Quick.create(path)
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<std::fs::File>> {
+        Quick.lock(path, mark)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Filling> {
+        let partial = path.to_string_lossy().ends_with(".partial");
+        Ok(Filling(Quick.create(path)?, partial))
     }
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
@@ -600,7 +645,13 @@ fn what_success_failure_and_a_full_disk_leave() {
 
     // The disk fills up in `building`: kept, and used by the next run.
     let out = root.join("g.eg");
-    let job = Job::open_in(FullDisk, &root, &spec(&small(), graph, &out, 1 << 30, 1)).unwrap();
+    let job = Job::open_in(
+        FullDisk,
+        &root,
+        &spec(&small(), graph, &out, 1 << 30, 1),
+        &StopAt::new(None),
+    )
+    .unwrap();
     let text = small();
     let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
     let memory = Memory::unlimited();
@@ -615,11 +666,14 @@ fn what_success_failure_and_a_full_disk_leave() {
         &StopAt::new(None),
         &|| true,
     );
+    // Deep in the container's error, where the command and Python find it.
+    let failed = failed.unwrap_err();
     assert!(
-        matches!(&failed, Err(WriteError::Io { error, .. }) if error.kind() == io::ErrorKind::StorageFull),
+        matches!(&failed, WriteError::Build(BuildError::Container(_))),
         "{failed:?}"
     );
-    let left = job.fail(true);
+    assert!(native::disk_full(&failed), "{failed:?}");
+    let left = job.fail(native::disk_full(&failed));
     assert_eq!(left.kept, [Phase::Reading, Phase::Identifiers]);
     drop(job);
     let mut kept = names(&job_dir(&root));
@@ -636,4 +690,238 @@ fn what_success_failure_and_a_full_disk_leave() {
     built.unwrap();
     assert_eq!(found, Some(vec![Phase::Reading, Phase::Identifiers]));
     assert_eq!(names(&root), ["g.eg"]);
+}
+
+/// The job's scratch directory name in `root` with `digits` hexadecimal digits.
+fn named(root: &Path, spec: &Spec, digits: usize) -> PathBuf {
+    let full = format!("{:032x}", spec.fingerprint());
+    root.join(format!(".everygraph-{}", &full[..digits]))
+}
+
+/// A store that sees every directory as another user's.
+struct Foreign;
+
+impl Store for Foreign {
+    type File = Unsynced;
+    type Source = everygraph_io::MmapSource;
+    type Lock = std::fs::File;
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        Quick.create_dir(path)
+    }
+
+    fn owned(&self, _: &Path) -> bool {
+        false
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<std::fs::File>> {
+        Quick.lock(path, mark)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Unsynced> {
+        Quick.create(path)
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open(path)
+    }
+
+    fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
+        Quick.persist(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        Quick.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        Quick.remove_dir(path)
+    }
+
+    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
+        Quick.list(path)
+    }
+}
+
+/// A job never takes over, empties or removes a directory that is a link (planted by
+/// another user in a shared directory) or another user's: it passes over the name.
+#[test]
+fn a_planted_link_or_another_users_directory_is_passed_over() {
+    let root = dir("planted");
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        1 << 30,
+        1,
+    );
+    let victim = root.join("victim");
+    std::fs::create_dir(&victim).unwrap();
+    std::fs::write(victim.join("thesis.tex"), b"mine").unwrap();
+    std::fs::write(victim.join("manifest.json"), b"{}").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&victim, named(&root, &spec, 4)).unwrap();
+        let job = Job::open(&root, &spec, &StopAt::new(None)).unwrap();
+        assert_eq!(job.dir(), named(&root, &spec, 5));
+        drop(job);
+        assert_eq!(names(&victim), ["manifest.json", "thesis.tex"]);
+        assert!(
+            std::fs::symlink_metadata(named(&root, &spec, 4))
+                .unwrap()
+                .is_symlink()
+        );
+        std::fs::remove_file(named(&root, &spec, 4)).unwrap();
+    }
+    // Another user's directory (the store says so): left as it is.
+    let theirs = named(&root, &spec, 4);
+    std::fs::create_dir(&theirs).unwrap();
+    std::fs::write(theirs.join("x"), b"theirs").unwrap();
+    let job = Job::open_in(Foreign, &root, &spec, &StopAt::new(None)).unwrap();
+    assert_eq!(job.dir(), named(&root, &spec, 5));
+    drop(job);
+    assert_eq!(names(&theirs), ["x"]);
+}
+
+/// R-7 row 2: a second run of the job is refused, also when the first holds the lock
+/// and has not yet written its manifest; a live run of another job is passed over.
+#[test]
+fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
+    let root = dir("second");
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        1 << 30,
+        1,
+    );
+    let first = named(&root, &spec, 4);
+    std::fs::create_dir(&first).unwrap();
+    let full = format!("{:032x}", spec.fingerprint());
+    let held = Disk.lock(&first.join("lock"), &full).unwrap().unwrap();
+    let second = Job::open(&root, &spec, &StopAt::new(None));
+    assert!(matches!(second, Err(JobError::Busy(_))), "{second:?}");
+    drop(held);
+    let other = Disk
+        .lock(&first.join("lock"), "another job")
+        .unwrap()
+        .unwrap();
+    let job = Job::open(&root, &spec, &StopAt::new(None)).unwrap();
+    assert_eq!(job.dir(), named(&root, &spec, 5));
+    drop((job, other));
+}
+
+/// C-3: a kept partial graph that the next run does not use is removed with the kept
+/// work it belonged to.
+#[test]
+fn an_unused_kept_partial_graph_is_removed() {
+    let root = dir("unused-partial");
+    let graph = GraphOptions::default();
+    let at_checking = StopAt::new(Some(Phase::Checking));
+    let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+    assert!(root.join("g.eg.partial").exists());
+    let changed = b"a b\nb c\nc d\n";
+    let job = Job::open_in(
+        Quick,
+        &root,
+        &spec(changed, graph, &root.join("g.eg"), 1 << 30, 1),
+        &StopAt::new(None),
+    )
+    .unwrap();
+    assert_eq!(job.found().restarts, [Restart::InputChanged]);
+    assert!(!root.join("g.eg.partial").exists());
+}
+
+/// R-7 row 6 for the kept graph: a damaged section is found before any work, and
+/// `building` runs again while the identifiers stay kept.
+#[test]
+fn a_damaged_section_of_the_kept_graph_makes_building_again() {
+    let root = dir("damaged-section");
+    let graph = GraphOptions::default();
+    let at_checking = StopAt::new(Some(Phase::Checking));
+    let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+    let partial = root.join("g.eg.partial");
+    let data = {
+        let file =
+            everygraph_format::container::Container::open(FileSource::open(&partial).unwrap())
+                .unwrap();
+        file.get(build::OUT_DATA).unwrap().offset
+    };
+    let mut bytes = std::fs::read(&partial).unwrap();
+    bytes[usize::try_from(data).unwrap()] ^= 1;
+    std::fs::write(&partial, bytes).unwrap();
+    let (again, kept) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    assert_eq!(kept, Some(vec![Phase::Reading, Phase::Identifiers]));
+    let (reference, _) = run_on(
+        Quick,
+        &small(),
+        graph,
+        &dir("damaged-reference"),
+        (64 << 20, 1),
+        &StopAt::new(None),
+    );
+    assert_eq!(again.unwrap().0, reference.unwrap().0);
+}
+
+/// C-4: a stop while the kept work is checked changes nothing; a stop while a
+/// compressed input is copied keeps nothing.
+#[test]
+fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
+    let root = dir("stop-checks");
+    stopped_in_building(&root);
+    let before = names(&job_dir(&root));
+    let manifest = std::fs::read(job_dir(&root).join("manifest.json")).unwrap();
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        1 << 30,
+        1,
+    );
+    let stopped = Job::open_in(Quick, &root, &spec, &StopAt::new(Some(Phase::Reading)));
+    let Err(JobError::Stopped(left)) = stopped else {
+        panic!("{stopped:?}")
+    };
+    assert_eq!(left.kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(names(&job_dir(&root)), before);
+    assert_eq!(
+        std::fs::read(job_dir(&root).join("manifest.json")).unwrap(),
+        manifest
+    );
+
+    let root = dir("stop-copy");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut gz, &small()).unwrap();
+    let packed = gz.finish().unwrap();
+    let reader = TextReader::open(MemorySource::new(&packed[..]), &TextOptions::default()).unwrap();
+    let job = Job::open_in(Quick, &root, &spec, &StopAt::new(None)).unwrap();
+    let copied = job.plain(
+        &reader,
+        &TextOptions::default(),
+        &StopAt::new(Some(Phase::Reading)),
+    );
+    assert!(
+        matches!(copied, Err(WriteError::Build(BuildError::Stopped))),
+        "{:?}",
+        copied.err()
+    );
+    let left = job.stop();
+    assert!(left.kept.is_empty() && left.scratch.is_none());
+    drop(job);
+    assert!(names(&root).is_empty(), "{:?}", names(&root));
 }

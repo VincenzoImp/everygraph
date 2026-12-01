@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use xxhash_rust::xxh3::Xxh3;
 
 use super::{JobScratch, WriteError, io_error};
-use crate::build::{BuildError, KeyCounts, Keys, Phase, Regime, Report};
+use crate::build::{BuildError, KeyCounts, Keys, Phase, Progress, Regime, Report, Stoppable};
 use crate::ids::Dictionary;
 use crate::text::{TextOptions, TextReader};
 
@@ -78,13 +78,17 @@ pub trait Store: Sync {
     /// The directory cannot be made.
     fn create_dir(&self, path: &Path) -> io::Result<()>;
 
-    /// Holds the lock file `path`, made if needed, until the lock is dropped: `None`
-    /// when a live process holds it.
+    /// Whether `path` is a directory of the user running this process, and not a link:
+    /// the only kind of directory a job takes over, empties or removes.
+    fn owned(&self, path: &Path) -> bool;
+
+    /// Holds the lock file `path`, made if needed, until the lock is dropped, and writes
+    /// `mark` in it: `None` when a live process holds it.
     ///
     /// # Errors
     ///
-    /// The file cannot be made or locked.
-    fn lock(&self, path: &Path) -> io::Result<Option<Self::Lock>>;
+    /// The file cannot be made, locked or written.
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<Self::Lock>>;
 
     /// Makes `path` empty, or a new file.
     ///
@@ -143,14 +147,33 @@ impl Store for Disk {
         std::fs::create_dir(path)
     }
 
-    fn lock(&self, path: &Path) -> io::Result<Option<File>> {
-        let file = File::options()
+    fn owned(&self, path: &Path) -> bool {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            meta.is_dir() && meta.uid() == rustix::process::geteuid().as_raw()
+        }
+        #[cfg(not(unix))]
+        {
+            meta.is_dir()
+        }
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
+        let mut file = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => {
+                file.set_len(0)?;
+                file.write_all(mark.as_bytes())?;
+                Ok(Some(file))
+            }
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(e)) => Err(e),
         }
@@ -260,6 +283,9 @@ pub struct Found {
 pub enum JobError {
     /// Another run of this job holds the directory (R-7).
     Busy(PathBuf),
+    /// The caller asked to stop while the kept work was checked; nothing was changed,
+    /// and this is what the directory keeps.
+    Stopped(Left),
     /// The directory could not be made, read or written.
     Io {
         /// The file or directory.
@@ -273,6 +299,7 @@ impl fmt::Display for JobError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Busy(dir) => write!(f, "another run of this job holds {}", dir.display()),
+            Self::Stopped(_) => f.write_str("stopped at the caller's request"),
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
         }
     }
@@ -556,9 +583,17 @@ fn checkpoint_start(phase: Phase) -> Phase {
     }
 }
 
-/// Size and hash of the file at `path` (XXH3-128 of its bytes), read through `store`.
-fn file_hash<F: Store>(store: &F, path: &Path) -> io::Result<(u64, String)> {
-    let source = store.open(path)?;
+/// Size and hash of the file at `path` (XXH3-128 of its bytes), read through `store`
+/// until `progress` asks to stop.
+fn file_hash<F: Store>(
+    store: &F,
+    path: &Path,
+    progress: &dyn Progress,
+) -> io::Result<(u64, String)> {
+    let source = Stoppable {
+        source: store.open(path)?,
+        progress,
+    };
     let mut hasher = Xxh3::new();
     let mut buf = vec![0_u8; 1 << 20];
     let mut at = 0;
@@ -574,13 +609,25 @@ fn file_hash<F: Store>(store: &F, path: &Path) -> io::Result<(u64, String)> {
 }
 
 /// Size and hash of the graph file at `path`: its length and XXH3-128 of its table of
-/// contents (names, kinds, lengths and BLAKE3 hashes of its sections). The sections'
-/// bytes are checked against their hashes by the phase `checking`, which a kept graph
-/// goes through.
-fn graph_hash<F: Store>(store: &F, path: &Path) -> io::Result<(u64, String)> {
+/// contents (names, kinds, lengths and BLAKE3 hashes of its sections). With `verify`,
+/// every section is first read against its hash, until `verify` asks to stop.
+fn graph_hash<F: Store>(
+    store: &F,
+    path: &Path,
+    verify: Option<&dyn Progress>,
+) -> io::Result<(u64, String)> {
     let source = store.open(path)?;
     let len = source.len();
     let file = Container::open(source).map_err(io::Error::other)?;
+    if let Some(progress) = verify {
+        let source = Stoppable {
+            source: file.source(),
+            progress,
+        };
+        Container::open(source)
+            .and_then(|f| f.verify_all())
+            .map_err(io::Error::other)?;
+    }
     let mut hasher = Xxh3::new();
     for e in file.entries() {
         hasher.update(e.name.as_bytes());
@@ -592,15 +639,21 @@ fn graph_hash<F: Store>(store: &F, path: &Path) -> io::Result<(u64, String)> {
     Ok((len, format!("{:032x}", hasher.digest128())))
 }
 
-/// Writes through a [`ByteSink`] front to back, and hashes what it wrote.
+/// Writes through a [`ByteSink`] front to back, and hashes what it wrote; fails once
+/// `progress` asks to stop.
 struct Appender<'a, K> {
     sink: &'a mut K,
     at: u64,
     hasher: Xxh3,
+    progress: &'a dyn Progress,
 }
 
 impl<K: ByteSink> io::Write for Appender<'_, K> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.progress.stopped() {
+            // Not `Interrupted`, which `write_all` retries.
+            return Err(io::Error::other("stopped at the caller's request"));
+        }
         self.sink.write_at(self.at, buf).map_err(io::Error::other)?;
         self.hasher.update(buf);
         self.at += widen(buf.len());
@@ -650,8 +703,8 @@ impl Job<Disk> {
     /// # Errors
     ///
     /// As [`Job::open_in`].
-    pub fn open(root: &Path, spec: &Spec) -> Result<Self, JobError> {
-        Self::open_in(Disk, root, spec)
+    pub fn open(root: &Path, spec: &Spec, progress: &dyn Progress) -> Result<Self, JobError> {
+        Self::open_in(Disk, root, spec, progress)
     }
 }
 
@@ -659,14 +712,22 @@ impl<F: Store> Job<F> {
     /// Opens the job `spec` in `root`, through `store`: finds its directory
     /// `.everygraph-ID` (`ID` the first four hexadecimal digits of the fingerprint, more
     /// when that name holds another job), holds it for this run, and decides with the
-    /// checks of R-7 which kept phases this run uses. Files of the directory that no
-    /// kept phase lists are removed.
+    /// checks of R-7 which kept phases this run uses; `progress` can stop the checks.
+    /// Files of the directory that no kept phase lists are removed, and a kept partial
+    /// graph that is not used. A name that is a link, or another user's directory, is
+    /// passed over.
     ///
     /// # Errors
     ///
-    /// [`JobError::Busy`] when a live run holds the directory; [`JobError::Io`] when it
-    /// cannot be made, read or written.
-    pub fn open_in(store: F, root: &Path, spec: &Spec) -> Result<Self, JobError> {
+    /// [`JobError::Busy`] when a live run holds the directory; [`JobError::Stopped`]
+    /// when `progress` asked to stop; [`JobError::Io`] when it cannot be made, read or
+    /// written.
+    pub fn open_in(
+        store: F,
+        root: &Path,
+        spec: &Spec,
+        progress: &dyn Progress,
+    ) -> Result<Self, JobError> {
         let fingerprint = spec.fingerprint();
         let full = format!("{fingerprint:032x}");
         for digits in 4..=full.len() {
@@ -676,6 +737,9 @@ impl<F: Store> Job<F> {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
                 Err(e) => return Err(job_io(&dir)(e)),
             };
+            if !made && !store.owned(&dir) {
+                continue;
+            }
             let manifest = if made {
                 None
             } else {
@@ -688,14 +752,15 @@ impl<F: Store> Job<F> {
             if manifest.as_ref().is_some_and(|m| m.fingerprint != full) {
                 continue;
             }
-            let Some(lock) = store.lock(&dir.join(LOCK)).map_err(job_io(&dir))? else {
-                if manifest.is_some() {
-                    return Err(JobError::Busy(dir));
+            let lock = store.lock(&dir.join(LOCK), &full).map_err(job_io(&dir))?;
+            let Some(lock) = lock else {
+                // A live run: of this job unless its lock file names another.
+                if holder(&store, &dir).is_some_and(|other| other != full) {
+                    continue;
                 }
-                // A run that has not written its manifest yet: of this job or another.
-                continue;
+                return Err(JobError::Busy(dir));
             };
-            return Self::held(store, dir, lock, manifest, spec, fingerprint);
+            return Self::held(store, dir, lock, manifest, spec, fingerprint, progress);
         }
         Err(JobError::Io {
             path: root.to_path_buf(),
@@ -713,6 +778,7 @@ impl<F: Store> Job<F> {
         old: Option<Manifest>,
         spec: &Spec,
         fingerprint: u128,
+        progress: &dyn Progress,
     ) -> Result<Self, JobError> {
         let mut manifest = Manifest::new(spec, fingerprint);
         let mut found = Found {
@@ -733,13 +799,19 @@ impl<F: Store> Job<F> {
                     &spec.input.digest,
                 );
             if same_input {
-                let (done, partial, restarts) = usable(&store, &dir, &old, spec.budget_bytes);
+                let (done, partial, restarts) =
+                    usable(&store, &dir, &old, spec.budget_bytes, progress)?;
                 found.restarts = restarts;
                 manifest.done = done;
                 manifest.partial = partial;
             } else {
                 found.restarts.push(Restart::InputChanged);
                 manifest.started = now_ns();
+            }
+            // The fingerprint matched: a kept partial graph that is not used is this
+            // job's, and nothing else will name it (C-3).
+            if let Some(partial) = old.partial.filter(|p| manifest.partial.as_ref() != Some(p)) {
+                let _ = store.remove_file(&partial);
             }
         }
         found.kept = manifest
@@ -903,6 +975,7 @@ impl<F: Store> Job<F> {
         &self,
         reader: &TextReader<S>,
         options: &TextOptions,
+        progress: &dyn Progress,
     ) -> Result<TextReader<F::Source>, WriteError> {
         let path = self.dir.join(PLAIN);
         let reopen = |path: &Path| {
@@ -917,12 +990,23 @@ impl<F: Store> Job<F> {
             sink: &mut file,
             at: 0,
             hasher: Xxh3::new(),
+            progress,
         };
         let mut writer = BufWriter::with_capacity(1 << 20, &mut appender);
-        reader
-            .decompress_into(&mut writer)
-            .map_err(|e| WriteError::Build(BuildError::Text(e)))?;
-        writer.flush().map_err(io_error(&path))?;
+        reader.decompress_into(&mut writer).map_err(|e| {
+            WriteError::Build(if progress.stopped() {
+                BuildError::Stopped
+            } else {
+                BuildError::Text(e)
+            })
+        })?;
+        writer.flush().map_err(|e| {
+            if progress.stopped() {
+                WriteError::Build(BuildError::Stopped)
+            } else {
+                io_error(&path)(e)
+            }
+        })?;
         drop(writer);
         let kept = KeptFile {
             name: PLAIN.to_owned(),
@@ -1056,7 +1140,7 @@ impl<F: Store> Job<F> {
     ///
     /// [`WriteError::Io`] when the graph cannot be read back or the manifest written.
     pub fn keep_graph(&self, partial: &Path, report: &Report) -> Result<(), WriteError> {
-        let (bytes, hash) = graph_hash(&self.store, partial).map_err(io_error(partial))?;
+        let (bytes, hash) = graph_hash(&self.store, partial, None).map_err(io_error(partial))?;
         // A run of the same job from another directory finds it too.
         let partial = &super::canonical(partial);
         let mut state = self.state();
@@ -1219,9 +1303,13 @@ impl From<JobError> for WriteError {
                 path,
                 error: io::Error::from(io::ErrorKind::ResourceBusy),
             },
+            JobError::Stopped(_) => Self::Build(BuildError::Stopped),
         }
     }
 }
+
+/// The kept phases a run uses, its partial graph, and why the others are not used.
+type Usable = (Vec<Done>, Option<PathBuf>, Vec<Restart>);
 
 /// The phases of `old` that a run under `budget` can use, with its partial graph, and
 /// why the others cannot be (R-7, the checks after the input's identity, in order).
@@ -1230,7 +1318,8 @@ fn usable<F: Store>(
     dir: &Path,
     old: &Manifest,
     budget: u64,
-) -> (Vec<Done>, Option<PathBuf>, Vec<Restart>) {
+    progress: &dyn Progress,
+) -> Result<Usable, JobError> {
     let mut done = old.done.clone();
     done.sort_by_key(|d| order(d.phase));
     // Only a prefix of phases can be used, and only whole checkpoints.
@@ -1271,14 +1360,29 @@ fn usable<F: Store>(
                 dir.join(&f.name)
             };
             let found = if graph {
-                graph_hash(store, &path)
+                graph_hash(store, &path, Some(progress))
             } else {
-                file_hash(store, &path)
+                file_hash(store, &path, progress)
             };
             found.ok() != Some((f.bytes, f.hash.clone()))
         })
     }) {
         cut(&mut done, at, Restart::Missing);
+    }
+    if progress.stopped() {
+        let mut kept: Vec<Phase> = old.done.iter().map(|d| d.phase).collect();
+        kept.sort_by_key(|p| order(*p));
+        let files = old.done.iter().flat_map(|d| &d.files);
+        let bytes = files
+            .filter(|f| Some(Path::new(&f.name)) != old.partial.as_deref())
+            .map(|f| f.bytes)
+            .sum();
+        return Err(JobError::Stopped(Left {
+            kept,
+            scratch: Some(dir.to_path_buf()),
+            bytes,
+            partial: old.partial.clone(),
+        }));
     }
     // `reading` alone keeps nothing: it is used only with `identifiers`.
     if done.len() == 1 {
@@ -1288,7 +1392,26 @@ fn usable<F: Store>(
         .partial
         .clone()
         .filter(|_| done.iter().any(|d| d.phase == Phase::Building));
-    (done, partial, restarts)
+    Ok((done, partial, restarts))
+}
+
+/// The fingerprint that the live run holding the directory wrote in its lock file. A
+/// run writes it just after it takes the lock, so an empty file is read again for up
+/// to a second.
+fn holder<F: Store>(store: &F, dir: &Path) -> Option<String> {
+    for _ in 0..50 {
+        let mark = store
+            .open(&dir.join(LOCK))
+            .ok()
+            .and_then(|s| read_all(&s))
+            .and_then(|b| String::from_utf8(b).ok())
+            .filter(|m| !m.is_empty());
+        if mark.is_some() {
+            return mark;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
 }
 
 fn read_all<S: ByteSource>(source: &S) -> Option<Vec<u8>> {

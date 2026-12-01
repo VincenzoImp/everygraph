@@ -55,8 +55,12 @@ impl Store for Quick {
         Disk.create_dir(path)
     }
 
-    fn lock(&self, path: &Path) -> io::Result<Option<File>> {
-        Disk.lock(path)
+    fn owned(&self, path: &Path) -> bool {
+        Disk.owned(path)
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
+        Disk.lock(path, mark)
     }
 
     fn create(&self, path: &Path) -> io::Result<Unsynced> {

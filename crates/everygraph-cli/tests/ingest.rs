@@ -422,7 +422,10 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
         std::io::Read::read_to_string(&mut err, &mut rest).unwrap();
         text.push_str(&rest);
         let output = child.wait_with_output().unwrap();
-        if output.status.code() == Some(0) {
+        // Every phase stops at its next check (C-4, C-7). Only the last signal, sent
+        // once `building` has printed its line, may come after the run has ended.
+        if output.status.code() == Some(0) && after == Some("building") {
+            only(&dir, &["edges.eg", "edges.txt", "reference.eg"]);
             std::fs::remove_file(dir.join("edges.eg")).unwrap();
             continue;
         }
@@ -449,6 +452,9 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
         );
         // What is kept: the checkpoints finished before the phase stopped.
         let at = phases.iter().position(|p| *p == during).unwrap();
+        // The stop falls in a phase after the one whose line was printed.
+        let printed = after.map_or(0, |p| phases.iter().position(|q| *q == p).unwrap() + 1);
+        assert!(at >= printed, "{during} after {after:?}");
         let kept: Vec<&str> = match at {
             0 | 1 => vec![],
             _ => phases[..at].to_vec(),
@@ -502,7 +508,7 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
         only(&dir, &["edges.eg", "edges.txt", "reference.eg"]);
         std::fs::remove_file(dir.join("edges.eg")).unwrap();
     }
-    assert!(stopped > 0, "every run ended before its signal");
+    assert!(stopped >= 3, "{stopped} runs stopped");
 }
 
 /// R-7 and § 5.4: kept work of an input that changed since is not used; the line says

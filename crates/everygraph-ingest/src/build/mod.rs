@@ -943,6 +943,26 @@ where
     })
 }
 
+/// `source`, whose reads fail once `progress` asks to stop: what reads a whole file (a
+/// check, a hash) stops within one read (`docs/ux-contract.md` C-4).
+pub(crate) struct Stoppable<'a, S> {
+    pub(crate) source: S,
+    pub(crate) progress: &'a dyn Progress,
+}
+
+impl<S: ByteSource> ByteSource for Stoppable<'_, S> {
+    fn len(&self) -> u64 {
+        self.source.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), everygraph_core::ReadError> {
+        if self.progress.stopped() {
+            return Err(everygraph_core::ReadError::Backend(Box::new(rows::Stop)));
+        }
+        self.source.read_at(offset, buf)
+    }
+}
+
 /// [`BuildError::Stopped`] if `progress` asked to stop: checked at the start of each
 /// phase, once per block of input and once per round of lists (`docs/ux-contract.md`
 /// C-4).
@@ -1118,8 +1138,24 @@ pub struct Checked {
 ///
 /// [`BuildError::Container`] when the file or a section is damaged,
 /// [`BuildError::Format`] for an invalid adjacency, [`BuildError::Dictionary`] for an
-/// invalid dictionary, [`BuildError::Budget`] when the index does not fit `memory`.
-pub fn check<S: ByteSource>(source: S, memory: &Memory) -> Result<Checked, BuildError> {
+/// invalid dictionary, [`BuildError::Budget`] when the index does not fit `memory`,
+/// [`BuildError::Stopped`] when `progress` asked to stop (checked at every read).
+pub fn check<S: ByteSource>(
+    source: S,
+    memory: &Memory,
+    progress: &dyn Progress,
+) -> Result<Checked, BuildError> {
+    let source = Stoppable { source, progress };
+    check_all(source, memory).map_err(|e| {
+        if progress.stopped() {
+            BuildError::Stopped
+        } else {
+            e
+        }
+    })
+}
+
+fn check_all<S: ByteSource>(source: S, memory: &Memory) -> Result<Checked, BuildError> {
     let file = Container::open(source)?;
     file.verify_all()?;
     let stray = file.entries().iter().any(|e| {

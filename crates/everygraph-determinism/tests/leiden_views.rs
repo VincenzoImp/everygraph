@@ -249,7 +249,7 @@ fn compact_keeps_the_communities() {
         output: format!("compact-{}", std::process::id()),
         ..Spec::default()
     };
-    let job = Job::open(&dir, &spec).unwrap();
+    let job = Job::open(&dir, &spec, &Silent).unwrap();
     let memory = Memory::unlimited();
     let about = Provenance {
         engine: "everygraph determinism suite".into(),

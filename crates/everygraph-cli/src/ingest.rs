@@ -176,7 +176,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
         threads: plan.threads.get(),
     };
     stop::handle().map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
-    let job = Job::open(&root, &spec).map_err(|e| match e {
+    let lines = Lines::new(err.progress(args.common.plain()));
+    let job = Job::open(&root, &spec, &lines).map_err(|e| match e {
         JobError::Busy(_) => Failure::new(
             "EverygraphError",
             "Another run of this job is in progress.".into(),
@@ -187,6 +188,19 @@ fn run(args: &Args) -> Result<u8, Failure> {
             String::new(),
         )]),
         JobError::Io { path, error } => failure::io("write", &path, &error),
+        // Stopped while the kept work was checked: nothing changed.
+        JobError::Stopped(left) => {
+            let reason = stop::requested().unwrap_or(Reason::Interrupt);
+            let id = format!("{:016x}", spec.fingerprint() >> 64);
+            let stop = Stop {
+                args,
+                output: &output,
+                job: &id,
+                style: err,
+            };
+            stop.block(reason, Phase::Reading.name(), None, &left);
+            Failure::stopped(reason.status())
+        }
     })?;
     if plan.long() {
         old_scratch(&root, job.dir());
@@ -223,7 +237,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         style: err,
         graph,
         job: &job,
-        lines: Lines::new(err.progress(args.common.plain())),
+        lines,
     };
     for phase in &found.kept {
         run.lines.kept(phase.name(), &kept_detail(&job, *phase));
@@ -237,7 +251,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
             if !job.kept(Phase::Reading) {
                 run.lines.begin(Phase::Reading, None);
             }
-            let plain = job.plain(&reader, &options)?;
+            let plain = job.plain(&reader, &options, &run.lines)?;
             run.write(&plain)
         })
     };
@@ -480,15 +494,16 @@ impl Run<'_> {
             let reason = stop::requested().unwrap_or(Reason::Interrupt);
             let (during, fraction) = self.lines.running().unwrap_or(("checking", None));
             let left = self.job.stop();
-            self.stop_block(reason, during, fraction, &left);
+            let stop = Stop {
+                args: self.args,
+                output: self.output,
+                job: self.job.id(),
+                style: self.style,
+            };
+            stop.block(reason, during, fraction, &left);
             return Failure::stopped(reason.status());
         }
-        let full = match &e {
-            WriteError::Io { error, .. } | WriteError::Build(BuildError::Scratch(error)) => {
-                error.kind() == io::ErrorKind::StorageFull
-            }
-            _ => false,
-        };
+        let full = native::disk_full(&e);
         let failure = match e {
             WriteError::Build(e) => failure::build(
                 &self.args.input,
@@ -515,9 +530,59 @@ impl Run<'_> {
         }
     }
 
+    /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.
+    fn write<S: ByteSource + Sync>(&self, reader: &TextReader<S>) -> Result<(), WriteError> {
+        let (args, plan, output, job) = (self.args, self.plan, self.output, self.job);
+        let memory = machine::memory(plan.budget);
+        let mut options = BuildOptions::new(self.graph, plan.threads);
+        if args.ids == IdType::String {
+            options.ids = options.ids.with_kind(KeyKind::Bytes);
+        }
+        let provenance = Provenance {
+            engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
+            started: self.started_at,
+            finished: now_ns(),
+            inputs: vec![job.input()],
+            ..Provenance::default()
+        };
+        let (written, report, _) = native::write(
+            reader,
+            &options,
+            &memory,
+            job.scratch(),
+            job,
+            native::Output::File(output),
+            provenance,
+            &self.lines,
+            &|| true,
+        )?;
+        let bytes = match written {
+            native::Written::File(_, bytes) => bytes,
+            native::Written::Memory(b) => b.len() as u64,
+        };
+        let elapsed = self.started.elapsed().as_secs_f64();
+        result_block(output, bytes, &report, elapsed, self.style);
+        if args.common.json {
+            let kept: Vec<&str> = job.found().kept.iter().map(|p| p.name()).collect();
+            let document = file_document(job.id(), output, bytes, &report, &kept, elapsed);
+            let _ = writeln!(io::stdout(), "{document}");
+        }
+        Ok(())
+    }
+}
+
+/// What the stop block of a job says (§ 5.4).
+struct Stop<'a> {
+    args: &'a Args,
+    output: &'a Path,
+    job: &'a str,
+    style: Style,
+}
+
+impl Stop<'_> {
     /// The stop block on standard error, and with `--json` the stop document on
     /// standard output (§ 5.4).
-    fn stop_block(&self, reason: Reason, during: &str, fraction: Option<f64>, left: &Left) {
+    fn block(&self, reason: Reason, during: &str, fraction: Option<f64>, left: &Left) {
         let style = self.style;
         let first = match reason {
             Reason::Interrupt => format!("Stopped at your request, during {during}."),
@@ -571,7 +636,7 @@ impl Run<'_> {
             let call = call(self.args);
             let document = json!({
                 "schema": 1,
-                "job": self.job.id(),
+                "job": self.job,
                 "operation": "ingest",
                 "stopped": {
                     "reason": reason.name(),
@@ -590,46 +655,6 @@ impl Run<'_> {
             });
             let _ = writeln!(io::stdout(), "{document}");
         }
-    }
-
-    /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.
-    fn write<S: ByteSource + Sync>(&self, reader: &TextReader<S>) -> Result<(), WriteError> {
-        let (args, plan, output, job) = (self.args, self.plan, self.output, self.job);
-        let memory = machine::memory(plan.budget);
-        let mut options = BuildOptions::new(self.graph, plan.threads);
-        if args.ids == IdType::String {
-            options.ids = options.ids.with_kind(KeyKind::Bytes);
-        }
-        let provenance = Provenance {
-            engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
-            started: self.started_at,
-            finished: now_ns(),
-            inputs: vec![job.input()],
-            ..Provenance::default()
-        };
-        let (written, report, _) = native::write(
-            reader,
-            &options,
-            &memory,
-            job.scratch(),
-            job,
-            native::Output::File(output),
-            provenance,
-            &self.lines,
-            &|| true,
-        )?;
-        let bytes = match written {
-            native::Written::File(_, bytes) => bytes,
-            native::Written::Memory(b) => b.len() as u64,
-        };
-        let elapsed = self.started.elapsed().as_secs_f64();
-        result_block(output, bytes, &report, elapsed, self.style);
-        if args.common.json {
-            let kept: Vec<&str> = job.found().kept.iter().map(|p| p.name()).collect();
-            let document = file_document(job.id(), output, bytes, &report, &kept, elapsed);
-            let _ = writeln!(io::stdout(), "{document}");
-        }
-        Ok(())
     }
 }
 

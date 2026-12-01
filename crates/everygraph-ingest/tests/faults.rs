@@ -72,8 +72,12 @@ impl Store for FaultyStore {
         Disk.create_dir(path)
     }
 
-    fn lock(&self, path: &Path) -> io::Result<Option<File>> {
-        Disk.lock(path)
+    fn owned(&self, path: &Path) -> bool {
+        Disk.owned(path)
+    }
+
+    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
+        Disk.lock(path, mark)
     }
 
     fn create(&self, path: &Path) -> io::Result<Self::File> {
@@ -144,7 +148,7 @@ fn build(
         budget_bytes: u64::MAX,
         threads: 2,
     };
-    let job = match Job::open_in(FaultyStore(Arc::clone(&faults)), root, &spec) {
+    let job = match Job::open_in(FaultyStore(Arc::clone(&faults)), root, &spec, &Silent) {
         Ok(job) => job,
         Err(e) => return (Err(e.into()), faults),
     };

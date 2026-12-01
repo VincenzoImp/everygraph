@@ -129,7 +129,7 @@ impl std::error::Error for Changed {}
 
 /// What a read reports when the caller asked to stop; `BuildError::Stopped`.
 #[derive(Debug)]
-pub(super) struct Stop;
+pub(crate) struct Stop;
 
 impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

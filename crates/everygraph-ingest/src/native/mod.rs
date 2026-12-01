@@ -116,6 +116,80 @@ impl Scratch for JobScratch {
     }
 }
 
+/// Where a job that writes no file keeps its scratch: a directory of this user only, so
+/// that no other user can name it or plant a link there. The user's cache directory
+/// (`$XDG_CACHE_HOME`, `~/.cache`, or `%LOCALAPPDATA%`) holds `everygraph`; without
+/// one, the system's temporary directory holds `everygraph-UID`, made private.
+///
+/// # Errors
+///
+/// The directory cannot be made, or it is a link, another user's, or (in the temporary
+/// directory) open to others.
+pub fn user_root() -> io::Result<PathBuf> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
+    user_root_in(cache.as_deref(), &std::env::temp_dir())
+}
+
+/// [`user_root`] given the cache directory, if any, and the temporary directory.
+fn user_root_in(cache: Option<&Path>, temp: &Path) -> io::Result<PathBuf> {
+    if let Some(cache) = cache {
+        let dir = cache.join("everygraph");
+        if std::fs::create_dir_all(&dir).is_ok() && Disk.owned(&dir) {
+            return Ok(dir);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+        let dir = temp.join(format!(
+            "everygraph-{}",
+            rustix::process::geteuid().as_raw()
+        ));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        let private = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.mode() & 0o777 == 0o700);
+        if Disk.owned(&dir) && private {
+            return Ok(dir);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a private directory of this user", dir.display()),
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let dir = temp.join("everygraph");
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+}
+
+/// Whether `e` comes from a full disk, wherever in its chain of causes: then the
+/// finished phases can be used once there is room (`docs/ux-contract.md` C-8).
+#[must_use]
+pub fn disk_full(e: &WriteError) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = match e {
+        WriteError::Build(e) => Some(e),
+        WriteError::Io { error, .. } => Some(error),
+        WriteError::Withdrawn => None,
+    };
+    while let Some(e) = cause {
+        if e.downcast_ref::<io::Error>()
+            .is_some_and(|io| io.kind() == io::ErrorKind::StorageFull)
+        {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
+}
+
 /// `NAME.eg` beside the input, `NAME` being its name without the extensions an edge
 /// list may have (`transfers.csv.gz` → `transfers.eg`; `docs/api-sketch.md` § 2.7).
 #[must_use]
@@ -372,7 +446,7 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
             drop(keys);
             let (sink, report) = unfinished.commit(provenance)?;
             let bytes = sink.into_inner();
-            let done = checked(&|| build::check(MemorySource::new(&bytes[..]), memory))?;
+            let done = checked(&|| build::check(MemorySource::new(&bytes[..]), memory, progress))?;
             if !keep() {
                 return Err(WriteError::Withdrawn);
             }
@@ -404,7 +478,7 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
                 .store()
                 .open(&partial_path)
                 .map_err(io_error(&partial_path))?;
-            let done = checked(&|| build::check(&written, memory))?;
+            let done = checked(&|| build::check(&written, memory, progress))?;
             drop(written);
             if !keep() {
                 return Err(WriteError::Withdrawn);
@@ -473,7 +547,7 @@ mod tests {
         let source = MemorySource::new(text.as_bytes());
         let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let job = Job::open(&dir.0, &spec(text)).expect("a job");
+        let job = Job::open(&dir.0, &spec(text), &Silent).expect("a job");
         let memory = Memory::unlimited();
         let provenance = Provenance::default();
         write(
@@ -504,6 +578,30 @@ mod tests {
             .expect("a new file beside the stale one");
         drop(scratch);
         assert!(dir.names().is_empty(), "{:?}", dir.names());
+    }
+
+    /// A job without an output directory gets a directory of its user only: never a
+    /// link, never one open to others.
+    #[cfg(unix)]
+    #[test]
+    fn the_user_root_is_private_or_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = Dir::new("user-root");
+        let cache = dir.0.join("cache");
+        assert_eq!(
+            user_root_in(Some(&cache), &dir.0).unwrap(),
+            cache.join("everygraph")
+        );
+        let temp = dir.0.join("tmp");
+        std::fs::create_dir(&temp).unwrap();
+        let made = user_root_in(None, &temp).unwrap();
+        let mode = std::fs::metadata(&made).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(user_root_in(None, &temp).is_err(), "open to others");
+        std::fs::remove_dir(&made).unwrap();
+        std::os::unix::fs::symlink(&dir.0, &made).unwrap();
+        assert!(user_root_in(None, &temp).is_err(), "a link");
     }
 
     #[test]
@@ -564,7 +662,7 @@ mod tests {
         let source = MemorySource::new(&b"1 2\n"[..]);
         let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let job = Job::open(&dir.0, &spec("w")).expect("a job");
+        let job = Job::open(&dir.0, &spec("w"), &Silent).expect("a job");
         let memory = Memory::unlimited();
         let output = Output::File(&out);
         let provenance = Provenance::default();
@@ -614,7 +712,7 @@ mod tests {
         let source = MemorySource::new(&b"1 2\n"[..]);
         let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let job = Job::open(&dir.0, &spec("h")).expect("a job");
+        let job = Job::open(&dir.0, &spec("h"), &Silent).expect("a job");
         let provenance = Provenance {
             inputs: vec![identity.clone()],
             ..Provenance::default()
