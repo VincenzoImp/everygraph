@@ -404,6 +404,11 @@ impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
         widen(lock(&self.pool).made).saturating_mul(self.pages)
     }
 
+    /// Bytes of the sets made that come from the heap: the columns of a piece's rows.
+    fn heap(&self) -> u64 {
+        widen(lock(&self.pool).made).saturating_mul(self.bytes - self.pages)
+    }
+
     /// Gives back the idle sets, between passes.
     pub(super) fn give_back(&self) {
         let mut pool = lock(&self.pool);
@@ -527,6 +532,13 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
             in_flight,
             cache,
         })
+    }
+
+    /// Bytes of the blocks in flight that come from the heap. A general allocator may
+    /// keep them when they are freed, so the build counts them as held until it ends
+    /// (`out_lists`).
+    pub(super) fn heap(&self) -> u64 {
+        self.in_flight.heap()
     }
 
     fn send(&self, rows: &Mapped<T>, counts: &mut BlockCounts, mut f: impl FnMut(u32, T)) {

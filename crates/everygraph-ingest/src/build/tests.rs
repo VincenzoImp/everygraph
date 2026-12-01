@@ -654,6 +654,75 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
     }
 }
 
+/// Records what the budget holds of the blocks read when the lists are built.
+struct AtTheLists {
+    budget: Arc<Budget>,
+    held: std::sync::Mutex<Option<(u64, u64)>>,
+}
+
+impl Progress for AtTheLists {
+    fn end(&self, phase: Phase, _: u64) {
+        if phase == Phase::Building {
+            let report = self.budget.report();
+            let now = |purpose: &str| {
+                let found = report.purposes.iter().find(|p| p.purpose == purpose);
+                found.map_or(0, |p| p.current)
+            };
+            let held = (now("text blocks in flight"), now(KEPT));
+            *self.held.lock().unwrap() = Some(held);
+        }
+    }
+}
+
+/// What the blocks in flight took from the heap stays counted after the reads, through
+/// the in-adjacency, until the commit: no later step plans with memory that the heap
+/// may still hold. It is the columns of a piece's rows, for each block read at once.
+#[test]
+fn the_heap_part_of_the_blocks_read_is_held_until_the_commit() {
+    let text = mixed_text(20_000, 0);
+    for (directed, threads) in [(false, 3), (true, 3), (true, 16)] {
+        let options = TextOptions {
+            delimiter: Delimiter::Byte(b'\t'),
+            header: Header::Absent,
+            ids: IdType::String,
+            ..TextOptions::default()
+        };
+        let reader =
+            TextReader::open_with_chunk(MemorySource::new(&text[..]), &options, 4096).unwrap();
+        let blocks = reader.blocks().unwrap().unwrap();
+        assert!(blocks > 16);
+        let budget = Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(Arc::clone(&budget));
+        let graph = GraphOptions {
+            directed,
+            ..GraphOptions::default()
+        };
+        let mut build = BuildOptions::new(graph, NonZeroUsize::new(threads).unwrap());
+        build.ids = build.ids.with_kind(KeyKind::Bytes);
+        let progress = AtTheLists {
+            budget: Arc::clone(&budget),
+            held: std::sync::Mutex::new(None),
+        };
+        let sink = MemorySource::new(Vec::new());
+        let unfinished = build_tuned(
+            &reader,
+            &build,
+            &memory,
+            &MemoryScratch,
+            sink,
+            &progress,
+            &TUNING,
+        )
+        .unwrap();
+        let heap = reader.block_memory() - widen(reader.text_bytes());
+        let held = progress.held.lock().unwrap().unwrap();
+        assert_eq!(held, (0, widen(threads) * heap), "{threads} threads");
+        assert!(heap > 0);
+        unfinished.commit(Provenance::default()).unwrap();
+        assert_eq!(budget.used(), 0);
+    }
+}
+
 /// A source that gives other bytes once `switched` is set: a file overwritten in
 /// place, or cut short (reads past its new end fail as a truncated file's do).
 struct Changing {
