@@ -43,17 +43,21 @@ pub enum Bug {
     /// PageRank counts an undirected kept loop once (`A[v][v] = 1`, NetworkX's
     /// convention) instead of twice (S1 of `docs/spec/graph-semantics.md`).
     UndirectedLoopOnceInPageRank,
+    /// Components: the first node of each chunk also takes the label of the node before
+    /// it, so components that meet at a chunk boundary are merged.
+    MergesAcrossChunks,
 }
 
 impl Bug {
     /// Every bug the toy knows, with the small-scale overflow at 2^8 entries.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::OffByOneLastListOfChunk,
         Self::DropsKeptSelfLoop,
         Self::UnsymmetrizedEdge,
         Self::ThreadDependentFloatSum,
         Self::OffsetOverflow { bits: 8 },
         Self::UndirectedLoopOnceInPageRank,
+        Self::MergesAcrossChunks,
     ];
 
     /// A short name.
@@ -66,6 +70,7 @@ impl Bug {
             Self::ThreadDependentFloatSum => "thread-dependent-float-sum".into(),
             Self::OffsetOverflow { bits } => format!("offset-overflow-at-2^{bits}"),
             Self::UndirectedLoopOnceInPageRank => "undirected-loop-once-in-pagerank".into(),
+            Self::MergesAcrossChunks => "merges-across-chunks".into(),
         }
     }
 
@@ -106,6 +111,16 @@ impl Bug {
             Self::UndirectedLoopOnceInPageRank => {
                 (&["invariant:pagerank_fixed_point", "reference:rust"], 2)
             }
+            // Over-merged classes: no edge joins two of them, so only the spanning forest
+            // of the certificate, the references and the relations can see it.
+            Self::MergesAcrossChunks => (
+                &[
+                    "invariant:classes_connected",
+                    "reference:rust",
+                    "relation:relabel",
+                ],
+                3,
+            ),
         }
     }
 
@@ -423,7 +438,12 @@ impl Toy {
                 (cs[c].0..cs[c].1)
                     .map(|v| {
                         let list = self.scanned(b, cs[c], v);
-                        list.iter().map(|&u| label[ix(u)]).fold(label[v], u32::min)
+                        let own = if self.has(Bug::MergesAcrossChunks) && v == cs[c].0 && v > 0 {
+                            label[v].min(label[v - 1])
+                        } else {
+                            label[v]
+                        };
+                        list.iter().map(|&u| label[ix(u)]).fold(own, u32::min)
                     })
                     .collect()
             });

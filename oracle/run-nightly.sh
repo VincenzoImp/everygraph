@@ -48,7 +48,10 @@ step "Golden files: tier 1 of the registry and the extra SNAP graphs (downloads,
 uv run --locked oracle-ref golden --fetch
 uv run --locked oracle-ref golden --check --data-root "$DATA"
 cd "$ROOT"
-"$ORACLE" golden --dir "$ROOT/oracle/golden" --data-root "$DATA" --require-all
+# --relations: the in-process references, their invariants and the metamorphic relations
+# on the graphs above the Python cap (com-youtube, roadnet-ca), which no Python
+# reference checks.
+"$ORACLE" golden --dir "$ROOT/oracle/golden" --data-root "$DATA" --require-all --relations --max-memory 7
 
 step "In-process references, toy kernel and seeded bugs on the nightly corpus"
 "$ORACLE" check --corpus "$WORK/nightly" --plugin reference --require-python

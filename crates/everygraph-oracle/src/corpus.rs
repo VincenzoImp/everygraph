@@ -319,7 +319,64 @@ pub fn specs(tier: Tier) -> Vec<GraphSpec> {
             push(f, directed, d, sem, 500 + i as u64);
         }
     }
+    // Zero weights and PageRank sinks; last, for the same reason.
+    for directed in [false, true] {
+        for (i, (f, d, sem)) in zero_weight_cases().into_iter().enumerate() {
+            push(f, directed, d, sem, 600 + i as u64);
+        }
+    }
     out
+}
+
+/// Weights of 0 (`docs/spec/graph-semantics.md` § 4.4): cycles that cost nothing, nodes
+/// whose out-weights are all 0 (dangling for weighted PageRank), pairs whose summed
+/// weight is 0. Directed paths and stars end in sinks, whose PageRank mass follows the
+/// teleport vector (§ 5.1), personalized or not.
+fn zero_weight_cases() -> Vec<(Family, Decorations, Semantics)> {
+    let zeros = |permille| Decorations {
+        weights: Weights::DyadicWithZeros { permille },
+        ..Decorations::default()
+    };
+    let repeated = Decorations {
+        self_loops: 4,
+        parallel: 12,
+        ..zeros(300)
+    };
+    let summed = Semantics {
+        self_loops: SelfLoops::Keep,
+        duplicates: Duplicates::Sum,
+    };
+    vec![
+        (
+            Family::Cycle { n: 4 },
+            Decorations {
+                reciprocal_permille: 1000,
+                ..zeros(1000)
+            },
+            Semantics::default(),
+        ),
+        (Family::Path { n: 7 }, zeros(500), Semantics::default()),
+        (Family::Star { n: 9 }, zeros(250), Semantics::default()),
+        (
+            Family::Gnm { n: 40, m: 90 },
+            Decorations {
+                reciprocal_permille: 300,
+                shuffle_ids: true,
+                ..zeros(250)
+            },
+            Semantics::default(),
+        ),
+        (
+            Family::Planted {
+                blocks: 3,
+                size: 6,
+                p_in_permille: 700,
+                p_out_permille: 100,
+            },
+            repeated,
+            summed,
+        ),
+    ]
 }
 
 fn loops(self_loops: SelfLoops) -> Semantics {
@@ -447,6 +504,14 @@ pub fn kernels_for(g: &Graph, p: &Projection) -> Vec<Kernel> {
             damping: 0.85,
             weighted: true,
             personalize: Vec::new(),
+        });
+    }
+    if g.n > 0 && g.weight.as_ref().is_some_and(|w| w.contains(&0.0)) {
+        // Mass of nodes whose out-weights are all 0 follows the seeds.
+        k.push(Kernel::PageRank {
+            damping: 0.85,
+            weighted: true,
+            personalize: vec![g.n - 1],
         });
     }
     if g.n % 5 == 1 {
