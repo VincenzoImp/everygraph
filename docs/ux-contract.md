@@ -409,9 +409,15 @@ Rules for the lines:
     (validation matrix, Linux on this host and on the x86 and Arm runners).
   - *2 MiB a thread.* The touched pages of its stack, its kernel stack (16 KiB on
     Linux), and the blocks below 128 KiB that the allocator keeps for it. Measured: up
-    to 1.6 MiB a thread above the one-thread figure, at 2, 4 and 16 threads.
+    to 1.8 MiB a thread above the one-thread figure, at 16 threads.
   - *`m / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped graph
     file; fewer with larger pages.
+
+  With this rule, the validation matrix's runner subset on this host (3,380 cells under
+  `MemoryMax` = budget, exploratory) had no OOM kill at any budget the plan names; no
+  cell's anonymous memory passed its budget, and the cgroup's `memory.peak`, page cache
+  included, reached at most 0.99 of it
+  (`bench/results/matrix/exploratory/20261201T081600Z-runner-reserve-linux-x86_64.jsonl.xz`).
 
   The process's ledger counts the freed blocks that the page backend keeps for reuse,
   and gives them back before they would take it above its limit. In Python the budget is
