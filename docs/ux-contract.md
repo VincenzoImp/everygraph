@@ -1091,8 +1091,9 @@ and three of the four phases are left out here, not in the real output):
   "holders": [
     {"name": "sort buffers", "stage": "identifiers", "least_bytes": 4500000000,
      "most_bytes": 5100000000, "elastic": true, "reclaimable": true},
-    {"name": "identifier table", "stage": "identifiers", "least_bytes": 800000000,
-     "most_bytes": 1400000000, "elastic": false, "reclaimable": false}
+    {"name": "identifier table", "stage": "identifiers",
+     "least_bytes": 800000000, "most_bytes": 1400000000, "elastic": false,
+     "reclaimable": false}
   ],
   "measured": null,
   "phases": [
