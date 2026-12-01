@@ -350,7 +350,7 @@ fn the_statistics_add_at_most_their_reservation() {
             lists.add_list(v, 0..d);
         }
         let start = counting::reset_peak();
-        let bytes = AdjacencyStats::new(index.profile(), lists).to_bytes();
+        let bytes = AdjacencyStats::new(index.profile(), lists).to_bytes(&[0; 32]);
         let heap = counting::peak() - start;
         assert_eq!(bytes.len(), AdjacencyStats::section_bytes(nodes));
         #[expect(clippy::print_stderr, reason = "the peak is the test's report")]
@@ -362,4 +362,66 @@ fn the_statistics_add_at_most_their_reservation() {
             "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
         );
     }
+}
+
+/// The heap of whole builds, against their budget: a directed and an undirected random
+/// graph, built in memory. Printed, so that two revisions of the build can be compared
+/// (the peak change of the `.stats` sections, #422).
+#[test]
+fn the_heap_of_a_build_stays_within_its_budget() {
+    use everygraph_core::{Memory, MemorySource};
+    use everygraph_format::container::Provenance;
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Silent, build};
+    use everygraph_ingest::ids::MemoryScratch;
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let nodes = 50_000_u64;
+    let text: String = (0..400_000_u64)
+        .map(|i| {
+            let (u, v) = (splitmix(2 * i) % nodes, splitmix(2 * i + 1) % nodes);
+            format!("{u} {v}\n")
+        })
+        .collect();
+    for directed in [false, true] {
+        let budget = 256_u64 << 20;
+        let ledger = std::sync::Arc::new(Budget::new(budget));
+        let memory = Memory::from(ledger.clone());
+        let source = MemorySource::new(text.as_bytes());
+        let reader = TextReader::open(source, &TextOptions::default()).unwrap();
+        let graph = GraphOptions {
+            directed,
+            ..GraphOptions::default()
+        };
+        let options = BuildOptions::new(graph, std::num::NonZeroUsize::new(4).unwrap());
+        let start = counting::reset_peak();
+        let sink = MemorySource::new(Vec::with_capacity(16 << 20));
+        let built = build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).unwrap();
+        let (sink, _) = built.commit(Provenance::default()).unwrap();
+        let heap = counting::peak() - start;
+        #[expect(clippy::print_stderr, reason = "the peak is the test's report")]
+        {
+            eprintln!(
+                "build, directed {directed}: heap peak {heap} B, ledger peak {} B, file {} B",
+                ledger.peak(),
+                sink.into_inner().len()
+            );
+        }
+        assert!(
+            widen(heap) <= budget,
+            "heap {heap} above the budget {budget}"
+        );
+    }
+}
+
+fn splitmix(i: u64) -> u64 {
+    let mut z = i.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn widen(x: usize) -> u64 {
+    u64::try_from(x).unwrap()
 }

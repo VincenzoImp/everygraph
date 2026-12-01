@@ -16,12 +16,14 @@ use super::index::AdjacencyIndex;
 const MAGIC: [u8; 8] = *b"EGADJSTA";
 const VERSION: u32 = 1;
 /// Bytes before the histogram.
-const HEADER: usize = 80;
+const HEADER: usize = 112;
 /// Buckets of the degree histogram: degree 0, then `[2^(k−1), 2^k)` for `k` in 1..=32.
 pub const DEGREE_BUCKETS: usize = 33;
 /// The most node ranges of [`DegreeProfile::range_entries`].
 pub const MAX_RANGES: u32 = 1024;
-/// `log2` of the nodes of a line of the packing factor: 64 bytes of 4-byte values.
+/// `log2` of the nodes of a line of [`DegreeProfile::hub_lines`]: a fixed resolution of
+/// id locality, not a cache-line size; a reader that needs another width counts it from
+/// the index.
 pub const LINE_SHIFT: u32 = 4;
 /// Bytes of the record before the entries per range.
 const FIXED: usize = HEADER + 2 * 8 * DEGREE_BUCKETS;
@@ -207,8 +209,8 @@ impl DegreeProfile {
     }
 
     /// Lines that hold a hub: runs of `2^LINE_SHIFT` nodes from a multiple of it. With
-    /// [`hubs`](Self::hubs), the packing factor of Balaji and Lucia (IISWC 2018):
-    /// `hub_lines / ⌈hubs / 2^LINE_SHIFT⌉`.
+    /// [`hubs`](Self::hubs), the packing factor of Balaji and Lucia (IISWC 2018) at that
+    /// resolution: `hub_lines / ⌈hubs / 2^LINE_SHIFT⌉`.
     #[must_use]
     pub fn hub_lines(&self) -> u64 {
         self.hub_lines
@@ -305,14 +307,26 @@ impl AdjacencyStats {
         FIXED + 8 * usize_of(nodes.div_ceil(1 << range_shift(nodes)))
     }
 
-    /// The section's bytes.
+    /// What binds a record to the sections it was counted from: BLAKE3 of the hashes,
+    /// in the table of contents, of the adjacency's index and data, in this order.
     #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn binding(index_hash: &[u8; 32], data_hash: &[u8; 32]) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(index_hash);
+        hasher.update(data_hash);
+        *hasher.finalize().as_bytes()
+    }
+
+    /// The section's bytes, for the sections whose [`binding`](Self::binding) is
+    /// `sections`.
+    #[must_use]
+    pub fn to_bytes(&self, sections: &[u8; 32]) -> Vec<u8> {
         let d = &self.degrees;
         let mut out = Vec::with_capacity(Self::section_bytes(d.nodes));
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&VERSION.to_le_bytes());
         out.extend_from_slice(&0_u32.to_le_bytes());
+        out.extend_from_slice(sections);
         for x in [
             u64::from(d.nodes),
             d.entries,
@@ -332,45 +346,57 @@ impl AdjacencyStats {
         out
     }
 
-    /// Reads `bytes`, the `.stats` section of the adjacency of `index`, and checks it
-    /// (`docs/spec/eg-adjacency.md` § 5): the header, the length, the nodes and entries
-    /// against the index, and every rule that ties the counts to one another. Whether
-    /// the counts are those of the lists, only a pass over them tells (`verify`).
+    /// Reads `bytes`, the `.stats` section of the adjacency of `index`, whose sections
+    /// have the [`binding`](Self::binding) `sections`, and checks it
+    /// (`docs/spec/eg-adjacency.md` § 5): the header, the length, the binding, the nodes
+    /// and entries against the index, and every rule that ties the counts to one
+    /// another. Whether the counts are those of the lists, only a pass over them tells
+    /// (`verify`).
+    ///
+    /// `None` for a record this reader must not use and may ignore, as if the section
+    /// were absent: of another version or flags, longer than a version-1 record, or
+    /// counted from other sections.
     ///
     /// # Errors
     ///
-    /// [`FormatError::Truncated`], [`FormatError::BadMagic`],
-    /// [`FormatError::UnsupportedVersion`], [`FormatError::UnsupportedFlags`] and
-    /// [`FormatError::Length`] as for an index; [`FormatError::Invalid`] for counts that
-    /// break a rule.
-    pub fn parse(bytes: &[u8], index: &AdjacencyIndex) -> Result<Self, FormatError> {
-        let header = bytes.get(..HEADER).ok_or(FormatError::Truncated)?;
-        if header[..8] != MAGIC {
+    /// [`FormatError::Truncated`] and [`FormatError::BadMagic`] for bytes that are not a
+    /// record, [`FormatError::Length`] for a version-1 record cut short, and
+    /// [`FormatError::Invalid`] for counts that break a rule.
+    pub fn parse(
+        bytes: &[u8],
+        index: &AdjacencyIndex,
+        sections: &[u8; 32],
+    ) -> Result<Option<Self>, FormatError> {
+        let head = bytes.get(..16).ok_or(FormatError::Truncated)?;
+        if head[..8] != MAGIC {
             return Err(FormatError::BadMagic);
         }
-        if u32_at(header, 8) != VERSION {
-            return Err(FormatError::UnsupportedVersion(u32_at(header, 8)));
+        if u32_at(head, 8) != VERSION || u32_at(head, 12) != 0 {
+            return Ok(None);
         }
-        if u32_at(header, 12) != 0 {
-            return Err(FormatError::UnsupportedFlags(u32_at(header, 12)));
-        }
-        let invalid = |what| Err(FormatError::Invalid(what));
-        let long = |at| u64_at(header, at);
         let (nodes, entries) = (index.nodes(), index.entries());
-        if long(16) != u64::from(nodes) || long(24) != entries {
-            return invalid(".stats nodes or entries differ from the index");
-        }
-        if u32_at(header, 72) != range_shift(nodes) || u32_at(header, 76) != 0 {
-            return invalid(".stats range size is not the one of its node count");
-        }
         let expected = Self::section_bytes(nodes);
-        if bytes.len() != expected {
+        if bytes.len() > expected {
+            return Ok(None);
+        }
+        if bytes.len() < expected {
             return Err(FormatError::Length {
                 expected: expected as u64,
                 actual: bytes.len() as u64,
             });
         }
-        let Ok(max_degree) = u32::try_from(long(32)) else {
+        if bytes[16..48] != sections[..] {
+            return Ok(None);
+        }
+        let invalid = |what| Err(FormatError::Invalid(what));
+        let long = |at| u64_at(bytes, at);
+        if long(48) != u64::from(nodes) || long(56) != entries {
+            return invalid(".stats nodes or entries differ from the index");
+        }
+        if u32_at(bytes, 104) != range_shift(nodes) || u32_at(bytes, 108) != 0 {
+            return invalid(".stats range size is not the one of its node count");
+        }
+        let Ok(max_degree) = u32::try_from(long(64)) else {
             return invalid(".stats longest list is 2^32 entries or more");
         };
         let word = |k: usize| u64_at(bytes, HEADER + 8 * k);
@@ -383,8 +409,8 @@ impl AdjacencyStats {
                 max_degree,
                 lists,
                 bucket_entries,
-                hubs: long(56),
-                hub_lines: long(64),
+                hubs: long(88),
+                hub_lines: long(96),
                 range_shift: range_shift(nodes),
                 ranges: bytes[FIXED..]
                     .chunks_exact(8)
@@ -392,11 +418,11 @@ impl AdjacencyStats {
                     .collect(),
             },
             lists: ListCounts {
-                loops: long(40),
-                gap_bits: long(48),
+                loops: long(72),
+                gap_bits: long(80),
             },
         };
-        stats.check().map_or(Ok(stats), invalid)
+        stats.check().map_or(Ok(Some(stats)), invalid)
     }
 
     /// The rule the counts break, if any.
@@ -428,10 +454,23 @@ impl AdjacencyStats {
         if bucket(d.max_degree) != top {
             return Some(".stats longest list is not in the last bucket that has lists");
         }
+        // The longest list and the others of its bucket, each of at least 2^(top − 1)
+        // entries and at most the longest.
+        if top > 0 {
+            let (lists, max) = (u128::from(d.lists[top]), u128::from(d.max_degree));
+            let least = max + (lists - 1) * (1 << (top - 1));
+            if !(least..=lists * max).contains(&u128::from(d.bucket_entries[top])) {
+                return Some(".stats entries of the last bucket do not fit the longest list");
+            }
+        }
+        // Only the first entry of a list can have a gap of 0 (0 bits), and only a loop.
+        let (loops, gap_bits) = (
+            u128::from(self.lists.loops),
+            u128::from(self.lists.gap_bits),
+        );
         let entries = u128::from(d.entries);
-        if u128::from(self.lists.loops) > entries || u128::from(self.lists.gap_bits) > 32 * entries
-        {
-            return Some(".stats loops or gap bits exceed what the entries allow");
+        if loops > entries || gap_bits > 32 * entries || gap_bits + loops < entries {
+            return Some(".stats loops or gap bits do not fit the entries");
         }
         let lines = u64::from(d.nodes).div_ceil(1 << LINE_SHIFT);
         let hub_lines = d.hubs.div_ceil(1 << LINE_SHIFT)..=d.hubs.min(lines);

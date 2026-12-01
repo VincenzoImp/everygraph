@@ -20,7 +20,7 @@ use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError, ListCounts,
     MAX_SECTION_BYTES, STATS_HEAP_BYTES,
 };
-use everygraph_format::container::{Container, ContainerError, Section};
+use everygraph_format::container::{Container, ContainerError, Kind, Section};
 use everygraph_format::verify::{Depth, verify};
 
 use crate::build::{
@@ -117,13 +117,15 @@ impl Lists {
         if file.get(data).map(|e| e.len) != Some(index.data_bytes()) {
             return Err(corrupt(data, "its length is not the one its index gives"));
         }
-        let (degrees, counts) = match file.get(stats) {
-            Some(entry) if entry.len > widen(MAX_SECTION_BYTES) => {
-                return Err(corrupt(stats, "it is longer than a .stats section can be"));
-            }
-            Some(entry) => {
-                // At most MAX_SECTION_BYTES: read on the stack, so that what the budget
-                // holds is the entries per range the profile keeps.
+        // A record this reader cannot use (another kind, version or length, or counted
+        // from other sections) is ignored: the section is optional, and its degree
+        // counts come from the index (`docs/spec/eg-adjacency.md` § 3.3).
+        let read = match file.get(stats) {
+            Some(entry)
+                if entry.kind == Kind::ADJACENCY_STATS && entry.len <= widen(MAX_SECTION_BYTES) =>
+            {
+                // Read on the stack, so that what the budget holds is the entries per
+                // range the profile keeps.
                 let mut buf = [0; MAX_SECTION_BYTES];
                 let bytes = &mut buf[..usize::try_from(entry.len).unwrap_or(0)];
                 file.source()
@@ -131,9 +133,15 @@ impl Lists {
                     .map_err(OpenError::Read)?;
                 held.try_grow(widen(AdjacencyStats::section_bytes(index.nodes())))
                     .map_err(OpenError::Budget)?;
-                let (degrees, counts) = AdjacencyStats::parse(bytes, &index)
-                    .map_err(|e| corrupt(stats, e))?
-                    .into_parts();
+                let hash = |name| file.get(name).map_or([0; 32], |e| e.hash);
+                let binding = AdjacencyStats::binding(&hash(index_name), &hash(data));
+                AdjacencyStats::parse(bytes, &index, &binding).map_err(|e| corrupt(stats, e))?
+            }
+            _ => None,
+        };
+        let (degrees, counts) = match read {
+            Some(read) => {
+                let (degrees, counts) = read.into_parts();
                 (degrees, Some(counts))
             }
             None => {
@@ -319,6 +327,13 @@ impl<S: ByteSource + Sync> Graph<S> {
     #[must_use]
     pub fn in_degrees(&self) -> Option<&DegreeProfile> {
         self.inn.as_ref().map(|l| &l.degrees)
+    }
+
+    /// The loops and log-gap bits of the in-adjacency, as
+    /// [`list_counts`](Self::list_counts) gives the out-adjacency's.
+    #[must_use]
+    pub fn in_list_counts(&self) -> Option<ListCounts> {
+        self.inn.as_ref().and_then(|l| l.counts)
     }
 
     /// The data part of the in-adjacency.
@@ -558,6 +573,74 @@ mod tests {
         assert_eq!(g.degrees(), with.degrees());
         assert_eq!(g.in_degrees(), with.in_degrees());
         assert!(g.in_degrees().is_some() && g.list_counts().is_none());
+    }
+
+    /// A `.stats` record that this reader cannot use opens as if it were absent: one of
+    /// a later version and longer, and one left beside the index and data of another
+    /// graph of the same nodes and entries.
+    #[test]
+    fn a_stats_record_it_cannot_use_is_ignored_at_open() {
+        use everygraph_format::container::Writer;
+        type Edit<'a> = &'a dyn Fn(&mut Writer<MemorySource<Vec<u8>>>);
+
+        let memory = Memory::unlimited();
+        let path = built("1 2\n2 3\n3 4\n", false);
+        let star = built("1 2\n1 3\n1 4\n", false);
+        let replace = |edit: Edit<'_>| {
+            let mut w = Writer::update(MemorySource::new(path.clone())).expect("a writer");
+            edit(&mut w);
+            w.commit().expect("a commit");
+            w.into_sink().into_inner()
+        };
+        let section = |bytes: &[u8], name: &str| {
+            let file = Container::open(MemorySource::new(bytes)).expect("a container");
+            let s = file.section(name).expect("the section");
+            let mut out = vec![0; usize::try_from(s.len()).expect("small")];
+            s.read_at(0, &mut out).expect("read");
+            out
+        };
+        let record = section(&path, OUT_STATS);
+        let mut later = record.clone();
+        later[8] = 2;
+        later.resize(9000, 1);
+        let files = [
+            replace(&|w| {
+                w.remove(OUT_STATS).expect("removed");
+                w.add_section(OUT_STATS, Kind::ADJACENCY_STATS, &later, None)
+                    .expect("added");
+            }),
+            replace(&|w| {
+                for (name, kind) in [
+                    (OUT_INDEX, Kind::ADJACENCY_INDEX),
+                    (OUT_DATA, Kind::ADJACENCY_DATA),
+                ] {
+                    w.remove(name).expect("removed");
+                    w.add_section(name, kind, &section(&star, name), Some(PROVENANCE))
+                        .expect("added");
+                }
+            }),
+        ];
+        for bytes in &files {
+            let g = Graph::open(MemorySource::new(&bytes[..]), &memory).expect("a graph");
+            assert_eq!(g.degrees(), &DegreeProfile::of(g.index()));
+            assert!(g.list_counts().is_none());
+        }
+        // The star's longest list, not the path's.
+        let g = Graph::open(MemorySource::new(&files[1][..]), &memory).expect("a graph");
+        assert_eq!(g.degrees().max_degree(), 3);
+        // A section named as statistics but of another kind is never read as them: the
+        // quick check refuses the file, as for a misnamed `.events` section.
+        let misnamed = replace(&|w| {
+            let private = Kind::new(0x8000_0001).expect("a kind");
+            w.remove(OUT_STATS).expect("removed");
+            w.add_section(OUT_STATS, private, &record, None)
+                .expect("added");
+        });
+        let refused = Graph::open(MemorySource::new(&misnamed[..]), &memory);
+        assert!(
+            matches!(&refused, Err(OpenError::Corrupt { section: Some(s), .. }) if s == OUT_STATS),
+            "{refused:?}"
+        );
     }
 
     #[test]

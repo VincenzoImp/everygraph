@@ -91,6 +91,9 @@ fn naive(lists: &[Vec<u32>]) -> Naive {
     out
 }
 
+/// A binding of the sections a record was counted from; any value serves here.
+const BOUND: [u8; 32] = [7; 32];
+
 fn csr(lists: &[Vec<u32>]) -> (Vec<u64>, Vec<u32>) {
     let mut offsets = vec![0u64];
     for l in lists {
@@ -143,10 +146,13 @@ fn check(lists: &[Vec<u32>]) {
             .fold((0, 0), |(c, e), l| (c + 1, e + l.len() as u64));
         assert_eq!(d.at_least(power), (lists_above, entries_above));
     }
-    let bytes = stats.to_bytes();
+    let bytes = stats.to_bytes(&BOUND);
     assert_eq!(bytes.len(), AdjacencyStats::section_bytes(index.nodes()));
     assert!(bytes.len() <= MAX_SECTION_BYTES);
-    assert_eq!(AdjacencyStats::parse(&bytes, &index).unwrap(), stats);
+    assert_eq!(
+        AdjacencyStats::parse(&bytes, &index, &BOUND),
+        Ok(Some(stats))
+    );
 }
 
 #[test]
@@ -220,33 +226,20 @@ fn ranges_and_lines_on_their_boundaries() {
     assert_eq!(DEGREE_BUCKETS, 33);
 }
 
-/// Bytes that break a rule of § 5 are refused: each header field, the length, and
-/// counts that do not add up.
+/// Bytes that break a rule of § 5 are refused: the magic, a version-1 record cut
+/// short, and counts that do not add up or do not fit one another.
 #[test]
 fn bytes_that_break_a_rule_are_refused() {
-    let lists: Vec<Vec<u32>> = (0..40u32)
-        .map(|v| (0..(v % 9)).map(|j| (v + j) % 40).collect::<BTreeSet<_>>())
-        .map(|s| s.into_iter().collect())
-        .collect();
-    let (offsets, targets) = csr(&lists);
-    let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
-    let good = written(&lists).to_bytes();
-    let parse = |b: &[u8]| AdjacencyStats::parse(b, &index);
+    let (index, good) = forty();
+    let parse = |b: &[u8]| AdjacencyStats::parse(b, &index, &BOUND);
     let set = |at: usize, value: u64, width: usize| {
         let mut b = good.clone();
         b[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
         b
     };
-    assert_eq!(parse(&good[..79]), Err(FormatError::Truncated));
+    assert!(matches!(parse(&good), Ok(Some(_))));
+    assert_eq!(parse(&good[..15]), Err(FormatError::Truncated));
     assert_eq!(parse(&set(0, 0, 1)), Err(FormatError::BadMagic));
-    assert_eq!(
-        parse(&set(8, 2, 4)),
-        Err(FormatError::UnsupportedVersion(2))
-    );
-    assert_eq!(parse(&set(12, 1, 4)), Err(FormatError::UnsupportedFlags(1)));
-    let mut longer = good.clone();
-    longer.push(0);
-    assert!(matches!(parse(&longer), Err(FormatError::Length { .. })));
     assert!(matches!(
         parse(&good[..good.len() - 8]),
         Err(FormatError::Length { .. })
@@ -254,23 +247,27 @@ fn bytes_that_break_a_rule_are_refused() {
     // A count tied to others by a sum, one larger: the nodes, the entries, each bucket
     // and each range.
     let word = |at: usize| u64::from_le_bytes(good[at..at + 8].try_into().unwrap());
-    for at in [16, 24].into_iter().chain((80..good.len()).step_by(8)) {
+    for at in [48, 56].into_iter().chain((112..good.len()).step_by(8)) {
         let damaged = parse(&set(at, word(at) + 1, 8));
         assert!(
             matches!(damaged, Err(FormatError::Invalid(_))),
             "word at {at}: {damaged:?}"
         );
     }
-    // The counts checked by their shape: a longest list in another bucket, more loops
-    // or gap bits than the entries allow, more hubs than nodes, hub lines too few.
-    let entries = word(24);
+    // The counts checked by their shape: a longest list in another bucket or one that
+    // its bucket's entries do not fit, more loops or gap bits than the entries allow,
+    // fewer gap bits than the entries that are not loops, more hubs than nodes, hub
+    // lines too few.
+    let entries = word(56);
     for (at, value) in [
-        (32, 1 << 31),
-        (32, 1 << 32),
-        (40, entries + 1),
-        (48, 32 * entries + 1),
-        (56, 41),
-        (64, 0),
+        (64, 1 << 31),
+        (64, 1 << 32),
+        (64, word(64) + 1),
+        (72, entries + 1),
+        (80, 32 * entries + 1),
+        (80, entries - word(72) - 1),
+        (88, 41),
+        (96, 0),
     ] {
         let damaged = parse(&set(at, value, 8));
         assert!(
@@ -279,14 +276,45 @@ fn bytes_that_break_a_rule_are_refused() {
         );
     }
     // Loops and gap bits within those bounds: only the lists tell (`verify`).
-    assert!(parse(&set(40, word(40) + 1, 8)).is_ok());
-    assert!(parse(&set(48, word(48) + 1, 8)).is_ok());
+    assert!(matches!(parse(&set(72, word(72) + 1, 8)), Ok(Some(_))));
+    assert!(matches!(parse(&set(80, word(80) + 1, 8)), Ok(Some(_))));
     assert!(matches!(
-        parse(&set(72, 1, 4)),
+        parse(&set(104, 1, 4)),
         Err(FormatError::Invalid(_))
     ));
     assert!(matches!(
-        parse(&set(76, 1, 4)),
+        parse(&set(108, 1, 4)),
         Err(FormatError::Invalid(_))
     ));
+}
+
+/// A graph of 40 nodes, its index and its record.
+fn forty() -> (AdjacencyIndex, Vec<u8>) {
+    let lists: Vec<Vec<u32>> = (0..40u32)
+        .map(|v| (0..(v % 9)).map(|j| (v + j) % 40).collect::<BTreeSet<_>>())
+        .map(|s| s.into_iter().collect())
+        .collect();
+    let (offsets, targets) = csr(&lists);
+    let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
+    (index, written(&lists).to_bytes(&BOUND))
+}
+
+/// What a reader ignores, as if the section were absent: a record of a later version
+/// or with flags, one longer than a version-1 record (later counts appended), and one
+/// counted from other sections.
+#[test]
+fn records_a_reader_cannot_use_read_as_absent() {
+    let (index, good) = forty();
+    let parse = |b: &[u8], bound: &[u8; 32]| AdjacencyStats::parse(b, &index, bound);
+    let mut newer = good.clone();
+    newer[8] = 2;
+    newer.resize(9000, 0xAB);
+    assert_eq!(parse(&newer, &BOUND), Ok(None));
+    let mut flagged = good.clone();
+    flagged[12] = 1;
+    assert_eq!(parse(&flagged, &BOUND), Ok(None));
+    let mut longer = good.clone();
+    longer.extend_from_slice(&[0xCD; 16]);
+    assert_eq!(parse(&longer, &BOUND), Ok(None));
+    assert_eq!(parse(&good, &[8; 32]), Ok(None));
 }

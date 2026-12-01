@@ -45,7 +45,7 @@ use everygraph_core::le::u64_at;
 use everygraph_core::{ByteSource, Memory, MemoryKind, ReadError, Reservation, par};
 
 use crate::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError,
+    AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError, MAX_SECTION_BYTES,
 };
 use crate::container::layout::{self, BLOCK_USIZE, Block, HEADER_USED, MAGIC, padded, small};
 use crate::container::read::hash_range;
@@ -336,6 +336,13 @@ fn check_names<S: ByteSource>(file: &Container<S>, report: &mut Report) {
                 report.problem(
                     Some(name),
                     "it is named like an events section but is not one",
+                );
+                continue;
+            }
+            _ if name.ends_with(".stats") => {
+                report.problem(
+                    Some(name),
+                    "it is named like a statistics section but is not one",
                 );
                 continue;
             }
@@ -638,7 +645,9 @@ fn check_adjacency<S: ByteSource + Sync>(
 }
 
 /// The `.stats` section of the adjacency `base`, when it has one, against the counts of
-/// its lists: `index` and what `scan` found.
+/// its lists: `index` and what `scan` found. A record of a version this reader does not
+/// know is noted as unchecked, as readers ignore it; one counted from other sections is
+/// a problem, though readers ignore it too.
 fn check_stats<S: ByteSource>(
     file: &Container<S>,
     base: &str,
@@ -647,22 +656,40 @@ fn check_stats<S: ByteSource>(
     report: &mut Report,
 ) -> Result<(), ReadError> {
     let name = format!("{base}.stats");
-    let Some(entry) = file.get(&name) else {
+    let Some(entry) = file.get(&name).filter(|e| e.kind == Kind::ADJACENCY_STATS) else {
         return Ok(());
     };
-    let expected = AdjacencyStats::section_bytes(index.nodes()) as u64;
-    if entry.len != expected {
-        let e = FormatError::Length {
-            expected,
-            actual: entry.len,
-        };
-        report.problem(Some(&name), e.to_string());
+    let unknown = |report: &mut Report| {
+        report.unchecked.push(format!(
+            "{name}: a record this reader does not know, which readers ignore"
+        ));
+    };
+    if entry.len > everygraph_core::widen(MAX_SECTION_BYTES) {
+        unknown(report);
         return Ok(());
     }
     let mut bytes = vec![0; small(entry.len)];
     file.source().read_at(entry.offset, &mut bytes)?;
-    let stored = match AdjacencyStats::parse(&bytes, index) {
-        Ok(stored) => stored,
+    let hash = |name: String| file.get(&name).map_or([0; 32], |e| e.hash);
+    let binding = AdjacencyStats::binding(
+        &hash(format!("{base}.index")),
+        &hash(format!("{base}.data")),
+    );
+    let stored = match AdjacencyStats::parse(&bytes, index, &binding) {
+        Ok(Some(stored)) => stored,
+        Ok(None) => {
+            let current = bytes.len() == AdjacencyStats::section_bytes(index.nodes())
+                && bytes[8..16] == [1, 0, 0, 0, 0, 0, 0, 0];
+            if current {
+                report.problem(
+                    Some(&name),
+                    "it was counted from other index or data sections",
+                );
+            } else {
+                unknown(report);
+            }
+            return Ok(());
+        }
         Err(e) => {
             report.problem(Some(&name), e.to_string());
             return Ok(());

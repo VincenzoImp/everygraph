@@ -116,7 +116,7 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
             seen.see(&file.read_provenance(&e.name));
         }
         if e.kind == Kind::ADJACENCY_STATS {
-            stats(&read, &e.name, seen);
+            stats(&file, &read, &e.name, seen);
         }
         if e.kind == Kind::COLUMN {
             seen.see(&file.column_digest(&e.name));
@@ -146,20 +146,32 @@ fn file(bytes: &[u8], seen: &mut Outcome) {
     }
 }
 
-/// The `.stats` section `name`, read against the index beside it: what reads writes
-/// the same bytes.
-fn stats(read: &BTreeMap<String, Vec<u8>>, name: &str, seen: &mut Outcome) {
+/// The `.stats` section `name`, read against the index beside it and the binding of
+/// its sections: what reads writes the same bytes.
+fn stats<S: ByteSource>(
+    file: &Container<S>,
+    read: &BTreeMap<String, Vec<u8>>,
+    name: &str,
+    seen: &mut Outcome,
+) {
     let base = name.strip_suffix(".stats").unwrap_or(name);
-    let (Some(index), Some(bytes)) = (read.get(&format!("{base}.index")), read.get(name)) else {
+    let index_name = format!("{base}.index");
+    let (Some(index), Some(bytes)) = (read.get(&index_name), read.get(name)) else {
         return;
     };
     let Ok(index) = AdjacencyIndex::parse(index) else {
         return;
     };
-    let parsed = AdjacencyStats::parse(bytes, &index);
+    let hash = |name: &str| file.get(name).map_or([0; 32], |e| e.hash);
+    let binding = AdjacencyStats::binding(&hash(&index_name), &hash(&format!("{base}.data")));
+    let parsed = AdjacencyStats::parse(bytes, &index, &binding);
     seen.see(&parsed);
-    if let Ok(stats) = parsed {
-        assert_eq!(&stats.to_bytes(), bytes, "a .stats section reads back to itself");
+    if let Ok(Some(stats)) = parsed {
+        assert_eq!(
+            &stats.to_bytes(&binding),
+            bytes,
+            "a .stats section reads back to itself"
+        );
     }
 }
 
@@ -245,9 +257,12 @@ fn graph(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
         counts.add_list(v, list.iter().copied());
     }
     let index = AdjacencyIndex::parse(&e.index).unwrap();
-    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes();
     w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)?;
     w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)?;
+    let hash = |name| w.get(name).map_or([0; 32], |e| e.hash);
+    let binding =
+        AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
+    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes(&binding);
     w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)?;
     let values: Vec<u32> = (0..n).map(|v| v * u32::from(op[3])).collect();
     let spec = ColumnSpec::new("c", ColumnType::UInt32, u64::from(n));

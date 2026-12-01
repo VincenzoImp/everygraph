@@ -81,7 +81,7 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     let encoded = adjacency::encode(&offsets, &targets)?;
     let index = AdjacencyIndex::parse(&encoded.index)?;
-    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes();
+    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts);
     let private = Kind::new(0x8000_0001).ok_or("kind")?;
 
     let partial = path.with_extension("eg.partial");
@@ -98,6 +98,10 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         &encoded.data,
         None,
     )?;
+    let hash = |name| w.get(name).map_or([0; 32], |e| e.hash);
+    let binding =
+        AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
+    let stats = stats.to_bytes(&binding);
     w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)?;
     w.add_section("ids.header", Kind::ID_DICTIONARY, &bytes(1, 64), None)?;
     // A property column, with its layout and statistics: its digest is in the record.
@@ -193,7 +197,8 @@ fn list(path: &Path) -> String {
 }
 
 /// The counts of the `.stats` section of adjacency `base`, as JSON; `null` unless the
-/// section and its index match their hashes and the counts keep the rules.
+/// section and its index match their hashes, the record is bound to the index and the
+/// data, and the counts keep the rules.
 fn stats_json(file: &Container<FileSource>, base: &str) -> String {
     let read = |name: String| -> Option<Vec<u8>> {
         file.verify(&name).ok()?;
@@ -205,7 +210,16 @@ fn stats_json(file: &Container<FileSource>, base: &str) -> String {
     let parsed = read(format!("{base}.index"))
         .and_then(|bytes| AdjacencyIndex::parse(&bytes).ok())
         .zip(read(format!("{base}.stats")))
-        .and_then(|(index, bytes)| AdjacencyStats::parse(&bytes, &index).ok());
+        .and_then(|(index, bytes)| {
+            let hash = |name: String| file.get(&name).map_or([0; 32], |e| e.hash);
+            let binding = AdjacencyStats::binding(
+                &hash(format!("{base}.index")),
+                &hash(format!("{base}.data")),
+            );
+            AdjacencyStats::parse(&bytes, &index, &binding)
+                .ok()
+                .flatten()
+        });
     let Some(stats) = parsed else {
         return "null".to_owned();
     };

@@ -69,13 +69,14 @@ pub(super) struct Written {
     pub(super) events_bytes: u64,
 }
 
-/// Buffers of the spill files, the multiplicities and the column files, held whatever
-/// the input, for items `T` and `columns` stored columns.
+/// Buffers of the spill files, the multiplicities, the column files and the
+/// statistics, held whatever the input, for items `T` and `columns` stored columns.
 pub(super) fn fixed_bytes<T: Item>(threads: usize, tuning: &Tuning, columns: usize) -> u64 {
     widen(threads) * widen(tuning.spill_batch) * widen(size_of::<(u32, T)>())
         + 8 * fill::SPILL_BUFFER
         + widen(super::finish::MULTIPLICITY_BUFFER)
         + widen(columns * columns::COLUMN_BUFFER)
+        + widen(STATS_HEAP_BYTES)
 }
 
 /// `tuning` for items `T`: a segment of the bucket columns is one allocation.
@@ -145,8 +146,9 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
 }
 
 /// Pass 4: the buckets finished in node order, their records written to the data
-/// section, then the statistics, the index, when some pair repeats the `.events`
-/// section, and the columns of `columns` under the scopes of `names`.
+/// section, then the index, the statistics (bound to the index and the data), when
+/// some pair repeats the `.events` section, and the columns of `columns` under the
+/// scopes of `names`.
 pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     filled: Filled<T, Sc::Source>,
     writer: &mut Writer<K>,
@@ -163,6 +165,13 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     } = filled;
     let (memory, scratch) = (cx.memory, cx.scratch);
     let tuning = &tuned::<T>(cx.tuning);
+    // The statistics are counted on the way and written at the end: their memory is
+    // held from the start, so that a budget without room fails before any work.
+    let stats_held = memory.reserve(
+        "adjacency statistics",
+        MemoryKind::Anonymous,
+        widen(STATS_HEAP_BYTES),
+    )?;
     let mut output = Output {
         data: writer.begin_section(names.data, Kind::ADJACENCY_DATA, None)?,
         index,
@@ -204,17 +213,15 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     } = output;
     data.finish()?;
     let stored = stored.finish(scratch)?;
-    let held = memory.reserve(
-        "adjacency statistics",
-        MemoryKind::Anonymous,
-        widen(STATS_HEAP_BYTES),
-    )?;
-    let stats = AdjacencyStats::new(index.profile(), lists).to_bytes();
-    writer.add_section(names.stats, Kind::ADJACENCY_STATS, &stats, None)?;
-    drop((stats, held));
+    let stats = AdjacencyStats::new(index.profile(), lists);
     let (index, held) = index.finish(stored.is_some())?;
     writer.add_section(names.index, Kind::ADJACENCY_INDEX, &index, None)?;
     drop((index, held));
+    let hash = |name| writer.get(name).map_or([0; 32], |e| e.hash);
+    let binding = AdjacencyStats::binding(&hash(names.index), &hash(names.data));
+    let bytes = stats.to_bytes(&binding);
+    writer.add_section(names.stats, Kind::ADJACENCY_STATS, &bytes, None)?;
+    drop((bytes, stats, stats_held));
     let mut events_bytes = 0;
     if let Some((ones, file)) = &stored {
         let section_bytes = events_section_bytes(pairs.entries, pairs.events)

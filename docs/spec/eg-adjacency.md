@@ -202,20 +202,26 @@ offset  size     field
 0       8        magic          "EGADJSTA"
 8       4        version        1
 12      4        flags          0 (no flag is defined in version 1)
-16      8        nodes          the index's nodes
-24      8        entries        the index's entries
-32      8        max_degree     the longest list
-40      8        loops          entries of a node in its own list
-48      8        gap_bits       the log-gap bits (below)
-56      8        hubs           lists with d · nodes > entries: longer than the mean
-64      8        hub_lines      lines (below) that hold at least one hub
-72      4        range_shift    s: a range holds 2^s nodes (below)
-76      4        reserved       0
-80      33 × 8   lists          lists per degree bucket k, k = 0 … 32
-344     33 × 8   bucket_entries entries of those lists, per bucket
-608     r × 8    range_entries  entries of the lists of each range, in node order
+16      32       sections       the binding to the index and data (below)
+48      8        nodes          the index's nodes
+56      8        entries        the index's entries
+64      8        max_degree     the longest list
+72      8        loops          entries of a node in its own list
+80      8        gap_bits       the log-gap bits (below)
+88      8        hubs           lists with d · nodes > entries: longer than the mean
+96      8        hub_lines      lines (below) that hold at least one hub
+104     4        range_shift    s: a range holds 2^s nodes (below)
+108     4        reserved       0
+112     33 × 8   lists          lists per degree bucket k, k = 0 … 32
+376     33 × 8   bucket_entries entries of those lists, per bucket
+640     r × 8    range_entries  entries of the lists of each range, in node order
 ```
 
+- **Binding.** `sections` is BLAKE3 of the 32-byte hashes, in the table of contents, of
+  `<name>.index` and `<name>.data`, in this order: the sections the counts were counted
+  from. A record does not vouch for an index or data written after it (as the graph
+  identity's `graph.sections`, `eg-container.md` § 6). A writer that replaces the index
+  or the data writes the record again or removes it.
 - **Degree buckets.** Bucket 0 holds the empty lists; bucket `k ≥ 1` the lists of
   `2^(k−1)` to `2^k − 1` entries. The lists and entries of at least `2^j` entries are
   the sums over the buckets above `j`.
@@ -225,11 +231,22 @@ offset  size     field
 - **Log-gap bits.** For each entry, its gap `g`: `|x_0 − v|` for the first neighbour of
   `v`, `x_j − x_{j−1}` for each later one; then `⌊log2 g⌋ + 1` bits, and 0 bits for
   `g = 0`. `gap_bits` is their sum over all entries.
-- **Lines.** Line `i` holds the nodes `16·i … 16·i + 15`: a 64-byte cache line of 4-byte
-  values. The packing factor of Balaji and Lucia (IISWC 2018, Algorithm 2) is
+- **Lines.** Line `i` holds the nodes `16·i … 16·i + 15`. Sixteen nodes is a fixed
+  resolution of id locality, not the size of a cache line: a reader that needs the count
+  at another width (8-byte values, 128-byte lines) counts it from the index. At this
+  resolution, the packing factor of Balaji and Lucia (IISWC 2018, Algorithm 2) is
   `hub_lines / ⌈hubs / 16⌉`.
 
-The section's length is `608 + 8r` bytes, at most 8,800, and must be exactly that.
+A version-1 record is `640 + 8r` bytes, at most 8,832.
+
+**A reader uses a record only when it can trust all of it, and otherwise reads the
+section as absent** (the section is optional, and its degree counts come again from the
+index): a record of a version or flags it does not know, a record longer than its
+version gives, and a record whose `sections` is not the binding of the file's index and
+data are ignored, never an error. Later counts may be appended to the record within this
+kind, under a new version; a reader ignores the fields beyond what it knows by ignoring
+the record. A version-1 record shorter than its length, or whose counts break a rule of
+§ 5, is an error.
 
 Each field names its reader (a field without one is not written):
 
@@ -335,16 +352,23 @@ zero, and a sequence that starts at 0, ends at `events` and **strictly increases
 entry has at least one event). These read the whole section, `O(entries)` bits; a kernel
 that takes multiplicities from a per-pair column never pays them.
 
-The statistics, when the adjacency has a `.stats` section. On opening: the magic, version
-and flags; `nodes` and `entries` equal to the index's; `range_shift` equal to the rule of
-§ 3.3 and the reserved field zero; the exact length; `max_degree` below 2^32; the lists of
-the buckets add up to `nodes`, their entries and the range entries to `entries`; the
-entries of each bucket fit its degrees (`lists[k]·2^(k−1) ≤ bucket_entries[k] ≤
-lists[k]·(2^k − 1)`, and 0 for bucket 0); `max_degree` lies in the last bucket that holds
-a list (bucket 0 when there is no entry); `loops ≤ entries` and `gap_bits ≤ 32·entries`;
-`hubs ≤ nodes` and `⌈hubs / 16⌉ ≤ hub_lines ≤ min(hubs, ⌈nodes / 16⌉)`. These make one
-stored form for the counts' shape; whether the counts are those of the lists only a pass
-over the lists tells: `everygraph verify --deep` counts every field again and compares.
+The statistics, when the adjacency has a `.stats` section of kind 14. On opening: the
+magic; then the record is ignored (§ 3.3) for another version or flags, a length above
+that of version 1, or a binding that is not the file's. Otherwise: the exact length;
+`nodes` and `entries` equal to the index's; `range_shift` equal to the rule of § 3.3 and
+the reserved field zero; `max_degree` below 2^32; the lists of the buckets add up to
+`nodes`, their entries and the range entries to `entries`; the entries of each bucket fit
+its degrees (`lists[k]·2^(k−1) ≤ bucket_entries[k] ≤ lists[k]·(2^k − 1)`, and 0 for
+bucket 0); `max_degree` lies in the last bucket that holds a list, `t` (bucket 0 when
+there is no entry), and with `L = lists[t]`, `max_degree + (L − 1)·2^(t−1) ≤
+bucket_entries[t] ≤ L·max_degree`; `loops ≤ entries`, `gap_bits ≤ 32·entries` and
+`gap_bits + loops ≥ entries` (only the first entry of a list can have a gap of 0, and
+only a loop); `hubs ≤ nodes` and `⌈hubs / 16⌉ ≤ hub_lines ≤ min(hubs, ⌈nodes / 16⌉)`.
+These make one stored form for the counts' shape; whether the counts are those of the
+lists only a pass over the lists tells: `everygraph verify --deep` counts every field
+again and compares, and reports a record bound to other sections. The counts are
+estimates to a reader that has not checked them so: none sizes a buffer that a decoder
+writes into.
 
 Across sections (the graph layer, when it opens a graph): a section named `<adj>.events`
 has container kind 5, and a section of kind 5 is named `<adj>.events` for an adjacency
@@ -354,7 +378,7 @@ and the same rules between them (`eg-container.md` § 6, "Parts of a result"); o
 section or neither has, and their `events` are equal (each event lies once in each);
 every per-event column has `events` rows, or `entries` rows when there is no `.events`
 section. A section named `<adj>.stats` has container kind 14, beside an `<adj>.index` of
-kind 2; the adjacency of a result has none.
+kind 2, and a section of kind 14 is named so; the adjacency of a result has none.
 
 Decoding: every read stays inside the data, and a record whose words do not end exactly
 where the next byte offset says is an error. A reader is not required to detect a list
@@ -377,7 +401,8 @@ refuses what it does not know (unknown version, any flag this revision does not 
 bit 1 is defined, bit 0 is reserved and refused — any non-zero codec byte), it never
 guesses. Node ids wider than 32 bits (DESIGN D3, a later build) are a new version:
 words are 32-bit here. The `.events` section has its own version field, under the same
-rule, and so has the `.stats` section: a count added to it is a new version.
+rule. The `.stats` section has one too, but since the section is optional a reader
+ignores a record of a version it does not know instead of refusing the file (§ 3.3).
 
 **Revision 2 keeps version 1** for the index and the data. Revision 1's own text already
 required every list to be strictly increasing (§ 1: `x_0 < x_1 < …`,
@@ -434,8 +459,10 @@ is the structure alone: the per-pair columns a graph with repeated pairs also st
   events, and an append can add events to an old pair without touching the base's lists.
 - **Statistics per adjacency, in a section of their own** (§ 3.3), not one `graph.stats`
   section for the file: the in-adjacency added later (§ 3.2) brings its own, and the
-  record stays a function of one adjacency's sections. Counts that the file already holds
-  are not repeated. Bit lengths of gaps, not the real logarithm, keep `gap_bits` a count
+  record stays a function of one adjacency's sections, bound to them by their hashes.
+  Counts that the file already holds are not repeated. A record a reader cannot use is
+  ignored, not refused: a later version adds counts without making older readers refuse
+  new files. Bit lengths of gaps, not the real logarithm, keep `gap_bits` a count
   (CLAUDE.md § 3): its mean is within one bit of the log-gap cost of
   `lab/m1-09-hierarchy-order` (`⌊log2 g⌋ + 1` against `log2 g`).
 - Targets need not be below `n`: the codec stores any sorted `u32` sets; that they are

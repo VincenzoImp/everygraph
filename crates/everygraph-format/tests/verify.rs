@@ -678,6 +678,8 @@ fn adjacency_sections_must_come_in_pairs_with_the_right_names() {
         .unwrap();
     w.add_section("nowhere.stats", Kind::ADJACENCY_STATS, &[], None)
         .unwrap();
+    w.add_section("x.stats", Kind::new(0x8000_0002).unwrap(), &[], None)
+        .unwrap();
     w.commit().unwrap();
     let found: Vec<String> = problems(&w.into_sink().into_inner())
         .into_iter()
@@ -690,6 +692,7 @@ fn adjacency_sections_must_come_in_pairs_with_the_right_names() {
             "b.events: it is named like an events section but is not one",
             "lonely.index: the adjacency has no lonely.data section",
             "nowhere.stats: the adjacency has no nowhere.index section",
+            "x.stats: it is named like a statistics section but is not one",
         ]
     );
 }
@@ -935,10 +938,13 @@ fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     }
     let e = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&e.index).unwrap();
-    let mut stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes();
-    damage(&mut stats);
     let mut w = Writer::create(Mem::default()).unwrap();
     add_adjacency(&mut w, "adjacency.out", &lists, None);
+    let hash = |name| w.get(name).unwrap().hash;
+    let binding =
+        AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
+    let mut stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes(&binding);
+    damage(&mut stats);
     w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)
         .unwrap();
     seal(
@@ -951,15 +957,16 @@ fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
 }
 
 /// `verify --deep` counts every field of a `.stats` section again: a section written
-/// with its counts is intact, and one with any count changed, behind a valid hash, is a
-/// problem of that section, whether the change breaks a rule of the record or only
-/// disagrees with the lists.
+/// with its counts is intact, and one with any count or its binding changed, behind a
+/// valid hash, is a problem of that section, whether the change breaks a rule of the
+/// record or only disagrees with the lists. A record of a later version, or longer than
+/// version 1, is noted as unchecked, as readers ignore it.
 #[test]
 fn every_count_of_a_stats_section_is_counted_again() {
     let sound = with_stats(|_| {});
     assert!(check(&sound, Depth::Deep).is_intact());
     let len = AdjacencyStats::section_bytes(4);
-    for at in (16..len).step_by(8).filter(|&at| at != 72) {
+    for at in (16..len).step_by(8).filter(|&at| at != 104) {
         for change in [1u64, u64::MAX] {
             let file = with_stats(|b| {
                 let word = u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
@@ -975,12 +982,55 @@ fn every_count_of_a_stats_section_is_counted_again() {
         }
     }
     // Only the counts the lists alone give: the problem names them.
-    let file = with_stats(|b| b[40] += 1);
+    let file = with_stats(|b| b[72] += 1);
     assert_eq!(problems(&file)[0].what, "its loops differ from the lists");
-    let file = with_stats(|b| b.push(0));
+    let file = with_stats(|b| b[16] ^= 1);
+    assert_eq!(
+        problems(&file)[0].what,
+        "it was counted from other index or data sections"
+    );
+    let file = with_stats(|b| b.truncate(b.len() - 8));
     assert!(
         problems(&file)[0].what.contains("bytes"),
         "{:?}",
         problems(&file)
+    );
+    for later in [
+        with_stats(|b| b.push(0)),
+        with_stats(|b| b[8] = 2),
+        with_stats(|b| b.resize(9000, 1)),
+    ] {
+        let report = check(&later, Depth::Deep);
+        assert!(report.is_intact(), "{:?}", report.problems);
+        assert!(
+            report
+                .unchecked
+                .iter()
+                .any(|u| u.starts_with("adjacency.out.stats")),
+            "{:?}",
+            report.unchecked
+        );
+    }
+}
+
+/// A record left beside index and data sections it was not counted from, of the same
+/// nodes and entries (one edge moved), is found: its binding is not theirs.
+#[test]
+fn a_stats_record_of_other_lists_is_found() {
+    let sound = with_stats(|_| {});
+    let mut w = Writer::update(MemorySource::new(sound)).unwrap();
+    // One edge moved: 0–3 becomes 1–3; the loop at 3 stays.
+    let moved = vec![vec![1, 2], vec![0, 2, 3], vec![0, 1], vec![1, 3]];
+    w.remove("adjacency.out.index").unwrap();
+    w.remove("adjacency.out.data").unwrap();
+    add_adjacency(&mut w, "adjacency.out", &moved, Some("provenance/ingest"));
+    w.commit().unwrap();
+    let found = problems(&w.into_sink().into_inner());
+    assert!(
+        found
+            .iter()
+            .any(|p| p.section.as_deref() == Some("adjacency.out.stats")
+                && p.what == "it was counted from other index or data sections"),
+        "{found:?}"
     );
 }

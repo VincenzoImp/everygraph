@@ -164,48 +164,60 @@ def column_digests(f, found):  # § 6: `digest.<column section>` in each column'
 STATS_FIELDS = ("nodes", "entries", "max_degree", "loops", "gap_bits", "hubs", "hub_lines")
 
 
-def stats(f, entry, index):  # eg-adjacency.md § 3.3 and § 5: the counts of a `.stats` section
+def stats(f, entry, index, data):  # eg-adjacency.md § 3.3 and § 5: the counts of a `.stats` section; None to ignore it
     _, kind, codec, offset, length, _, _ = entry
-    need(kind == 14 and codec == 0 and length <= 8800, "a .stats section")
+    need(kind == 14 and codec == 0, "a .stats section")
     f.seek(index[3])
-    nodes, entries = struct.unpack("<QQ", f.read(32)[16:32])
+    head = f.read(48)
+    need(head[:8] == b"EGADJIDX" and struct.unpack_from("<I", head, 8)[0] == 1, "an adjacency index")
+    need(struct.unpack_from("<I", head, 12)[0] & ~2 == 0, "index flags")
+    nodes, entries = struct.unpack_from("<QQ", head, 16)
     f.seek(offset)
-    data = f.read(length)
-    need(len(data) >= 80 and data[:8] == b"EGADJSTA", ".stats magic")
-    need(struct.unpack_from("<II", data, 8) == (1, 0), ".stats version and flags")
-    counts = dict(zip(STATS_FIELDS, struct.unpack_from("<7Q", data, 16)))
-    shift, reserved = struct.unpack_from("<II", data, 72)
+    data_ = f.read(min(length, 1 << 16))
+    need(len(data_) >= 16 and data_[:8] == b"EGADJSTA", ".stats magic")
     s = 0
     while -(-nodes // (1 << s)) > 1024:
         s += 1
     ranges = -(-nodes // (1 << s))
+    expected = 640 + 8 * ranges
+    if struct.unpack_from("<II", data_, 8) != (1, 0) or length > expected:
+        return None  # a version, flags or length this reader does not know
+    need(length == expected, ".stats length")
+    if data_[16:48] != blake3(index[5] + data[5]):
+        return None  # counted from other sections
+    counts = dict(zip(STATS_FIELDS, struct.unpack_from("<7Q", data_, 48)))
+    shift, reserved = struct.unpack_from("<II", data_, 104)
     need((counts["nodes"], counts["entries"]) == (nodes, entries), ".stats nodes and entries")
     need(shift == s and reserved == 0, ".stats range size")
-    need(len(data) == 608 + 8 * ranges, ".stats length")
-    lists = list(struct.unpack_from("<33Q", data, 80))
-    in_bucket = list(struct.unpack_from("<33Q", data, 344))
-    range_entries = list(struct.unpack_from(f"<{ranges}Q", data, 608))
+    lists = list(struct.unpack_from("<33Q", data_, 112))
+    in_bucket = list(struct.unpack_from("<33Q", data_, 376))
+    range_entries = list(struct.unpack_from(f"<{ranges}Q", data_, 640))
     need(sum(lists) == nodes and sum(in_bucket) == entries == sum(range_entries), ".stats sums")
     for k in range(33):
         low, high = (0, 0) if k == 0 else (1 << (k - 1), (1 << k) - 1)
         need(lists[k] * low <= in_bucket[k] <= lists[k] * high, ".stats bucket entries")
     top = max([k for k in range(33) if lists[k]], default=0)
-    need(counts["max_degree"] < 1 << 32 and counts["max_degree"].bit_length() == top, ".stats longest list")
-    need(counts["loops"] <= entries and counts["gap_bits"] <= 32 * entries, ".stats loops and gap bits")
+    longest = counts["max_degree"]
+    need(longest < 1 << 32 and longest.bit_length() == top, ".stats longest list")
+    if top > 0:
+        n_top = lists[top]
+        need(longest + (n_top - 1) * (1 << (top - 1)) <= in_bucket[top] <= n_top * longest, ".stats last bucket")
+    loops, gap_bits = counts["loops"], counts["gap_bits"]
+    need(loops <= entries and entries <= gap_bits + loops and gap_bits <= 32 * entries, ".stats loops and gap bits")
     hubs, hub_lines = counts["hubs"], counts["hub_lines"]
     need(hubs <= nodes and -(-hubs // 16) <= hub_lines <= min(hubs, -(-nodes // 16)), ".stats hubs")
     return dict(counts, range_nodes=1 << s, lists=lists, bucket_entries=in_bucket, range_entries=range_entries)
 
 
-def adjacency_stats(f, found):  # the counts of each `<adjacency>.stats`; None unless it and its index are whole and keep the rules
+def adjacency_stats(f, found):  # the counts of each `<adjacency>.stats`; None unless its sections are whole and it is one to use
     by_name, out = {e[0]: e for e in found}, {}
     for e in found:
         if e[1] == 14 and e[0].endswith(".stats"):
             base = e[0][:-len(".stats")]
-            index = by_name.get(base + ".index")
-            whole = index is not None and index[1] == 2 and verify(f, index) and verify(f, e)
+            index, data = by_name.get(base + ".index"), by_name.get(base + ".data")
+            whole = index is not None and data is not None and index[1] == 2 and verify(f, index) and verify(f, e)
             try:
-                out[base] = stats(f, e, index) if whole else None
+                out[base] = stats(f, e, index, data) if whole else None
             except (Bad, struct.error):
                 out[base] = None
     return out
