@@ -55,6 +55,7 @@
  "f2-22-sssp-relax-locality": 553,
  "f2-23-dictionary-read-errors": 556,
  "f2-24-direct-io-buffers-accounted": 560,
+ "f2-25-buckets-at-16-threads": 564,
  "f2-98-pre-release": 450,
  "f2-99-close": 451,
  "f3-00-epic": 452,
