@@ -21,6 +21,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M, lab-evidence
 5. No resident share across runs in this issue. A session cache is a later issue, opened only if the matrix shows repeated one-pass runs lose time.
 
 **Acceptance criteria**
+- [ ] The residency choice counts the measured benefit of holding hub lists raw (PR #528: k-core 0.84× on sk-2005, a whole hub list read 0.28–0.29×), not only whole-scan bytes.
 - [ ] For every streamed kernel, result hashes are identical with the resident share at 0, at the chosen share and at the whole data part, at two budgets and 1 and 16 threads (determinism grid, {{#m3-11-determinism-ci}})
 - [ ] The resident share is reserved in the ledger as reclaimable; a forced shrink in the middle of a run leaves the hashes unchanged (a test)
 - [ ] Bytes read per pass fall by the resident bytes after the first pass (a counting test on a small graph)

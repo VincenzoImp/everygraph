@@ -37,6 +37,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § M1-12 | The lab viewer without a discrete GPU (#26) | shared; exploratory |
 | § M1-14 | Seeded relabelling at ingest (#146) | shared; sizes and Q load-independent |
 | § M1-15 | mmap hints and a budgeted block cache (#172) | shared; bytes load-independent |
+| § M1-17 | Chunked hub records before the `.eg` freeze (#174): no-go | shared; counts load-independent, times interleaved A/B |
 | § Official product runs against their targets | The streamed regime (#46) and parity with GAP, missed | idle |
 | § Review 2026-12 | Which numbers above the review refuted, corrected or narrowed, and its own experiments | exploratory; one official file cited |
 
@@ -1880,6 +1881,68 @@ graph and machine; **S** a ratio from the named graphs and this host only.
 Generality: almost every ratio above, old and new, comes from four symmetric social
 graphs and this host. The validation matrix (REPORT § 8) is where they are checked on
 other graph families, sizes, budgets and machines.
+
+---
+
+## M1-17 — chunked hub records before the `.eg` freeze (#174; 2026-12-01, shared machine)
+
+**Counts are load-independent; times are interleaved A/B ratios** (load average 4–74).
+Write-up, commands and tables: `lab/m1-17-chunked-hub-records/README.md`; raw rows in its
+`results/`. Decision: `docs/spec/eg-adjacency.md` § 4. Product kernels at `main` b84efff3
+on the compressed adjacency, 16 threads unless said, `MemoryMax=16G`.
+
+**The decode surplus on `main`, by cause** (prefix decode merged). Compressed BFS decodes
+1.47× (orkut), 1.86× (twitter-sym) and 1.87× (Friendster) the entries it examines, from
+the node of largest degree (1.74–2.04× from another node); #266 measured 8.47×, 16.25×
+and 20.60× before prefix decode. Components: 1.76×, 1.69× and 1.67×.
+
+- Whole-block decode: none left (decoded = handed on every run of eight graphs).
+- List tails: all of the rest. They are the overshoot of prefix decode's pieces (16
+  entries, then 4× the last). On the Kronecker graphs BFS decodes 3.5–4.9× what it
+  examines: in the main bottom-up step on rmat-20-a570 a list is examined for 1.3
+  entries on average and decoded for 6.8. Road graphs: 1.00×.
+- Long lists decoded by one task: 1.00–1.08× of span in BFS and components on every
+  graph but the small rmat-20-a570 (1.24×), in a span model in entries (an estimate).
+  k-core on twitter-sym and sk-2005 is the exception in the model (2.75× and 1.38×): its
+  exact counts decode each sampled hub in one task. The timed A/B below does not confirm it: decode is a small part of k-core's
+  time.
+
+**Timed A/B** (`ch ab`: product kernels over three arms of one source, interleaved, 5
+rounds at 16 threads and 3 at 1 thread; chunks of 256, 1,024 and 4,096 entries, each
+decodable alone; hub lists above 1,024 or 4,096 entries held raw; result hashes equal
+across arms). Time of the arm over base in the same round, median:
+
+| Case | chunks of 1,024 | raw lists above 1,024 |
+|---|---|---|
+| BFS, 3-hop, k-core, `PageRank`, forward lists of triangle counting; twitter-sym, sk-2005, Friendster; 16 threads | 0.81–1.09, no range wholly below 1 but one (sk-2005 BFS from the hub, 0.97) | 0.80–1.08; wholly below 1 on sk-2005 only: BFS from the hub 0.92, k-core 0.84 |
+| the same at 1 thread (BFS, 3-hop, forward lists) | 0.91–1.12 | 0.87–1.14 |
+| one hub's whole list, the 64 largest, 16 threads (twitter-sym, sk-2005) | 0.42, 0.54 | 0.29, 0.28 |
+| common neighbours of 32 hubs and 256 nodes, 16 threads (twitter-sym, sk-2005) | 0.003, 0.001 | 0.005, 0.001 |
+
+- Chunks of 256 are slower on twitter-sym: `PageRank` 1.41×, forward lists 1.35×.
+- Times are from a loaded machine (load average up to 74): single-thread rounds of one
+  cell range from 0.33 to 1.32. Both lab arms also skip the product's per-list target
+  check, which favours them; this alone gives BFS 0.87–0.98× at one thread, so the
+  sk-2005 BFS-from-hub cell (0.97) is not a gain of chunks. The no-gain result holds
+  despite the bias.
+- Restart offsets cost 0.011 bits per entry at 1,024 entries per chunk on twitter-sym
+  and sk-2005 (0.055–0.069 at 256), against 16.09 and 11.09 bits per entry for the store.
+
+**Decision: no-go for version 1** (`docs/spec/eg-adjacency.md` § 4): chunks gained only
+on queries that read one hub. Hub lists held raw beside the store need no format change
+and gain more on a hub's whole list (0.29× against 0.42×) and about as much on common
+neighbours (0.0047× against 0.0035× on twitter-sym, ranges overlapping), at a memory
+cost: raw lists above 1,024 entries hold 4.0 GB on twitter-sym and 5.5 GB on sk-2005,
+against 1.6 and 1.7 GB of compressed hub records. An intersection against a hub that is
+not held raw (out of core, or a small budget) is the case left; a later block codec value
+can add a chunk directory, and one such block makes the adjacency unreadable to
+version-1 readers.
+
+**Not done.** No out-of-core or browser-tier run, so the case left is not measured. No
+official run. Friendster ran close to its 16 GB limit (noisy) and without chunks of
+256. SSSP, Leiden, and k-core and `PageRank` at one thread were not run. The chunked arm
+is a lab construction (each hub's chunks a small adjacency of its own, decoded by nested
+parallel tasks); a driver that hands each chunk to its own task was not built.
 
 
 ---
