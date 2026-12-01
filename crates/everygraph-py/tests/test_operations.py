@@ -1,0 +1,281 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""The `Graph` methods made from the registry: one per operation, with the registry's
+parameters and defaults, no code per operation, and a toy operation that becomes a
+method with no code of its own."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import pathlib
+import re
+
+import networkx as nx
+import pyarrow as pa
+import pytest
+from conftest import write_edges
+
+import everygraph as eg
+from everygraph import _native, _operations
+
+PACKAGE = pathlib.Path(eg.__file__).resolve().parent
+CRATE = PACKAGE.parents[1]
+RUN = [name for name, _, _ in _operations.RUN]
+
+
+def listing():
+    return _native.operations()
+
+
+def required(g, op):
+    """Values for the parameters a call of `op` must give: the first node."""
+    first = pa.table(g.nodes())["node"][0].as_py()
+    return {p["name"]: first for p in op["params"] if p["required"]}
+
+
+def test_every_operation_of_the_registry_is_a_method_with_its_parameters_and_defaults():
+    names = [op["name"] for op in listing()]
+    assert "communities" in names and len(names) == len(set(names))
+    for op in listing():
+        sig = inspect.signature(getattr(eg.Graph, op["name"]))
+        params = [p for p in sig.parameters.values() if p.name != "self"]
+        if op["name"] == "degrees":
+            # Its `nodes` and `weight` are not in its entry yet: `_graph.py` adds them.
+            assert [p.name for p in params] == ["nodes", "weight", *RUN]
+            continue
+        want = [p["name"] for p in op["params"] if p["required"]]
+        want += [p["name"] for p in op["params"] if not p["required"]]
+        want += [f for f, _ in op["flags"]]
+        assert [p.name for p in params] == [*want, *RUN], op["name"]
+        for p in op["params"]:
+            got = sig.parameters[p["name"]]
+            if p["required"]:
+                assert got.default is inspect.Parameter.empty and got.kind is got.POSITIONAL_OR_KEYWORD
+            else:
+                expected = True if _operations.is_weight(p) else p["default"]
+                assert got.default == expected and got.kind is got.KEYWORD_ONLY, (op["name"], p["name"])
+            assert p["doc"] in getattr(eg.Graph, op["name"]).__doc__ or _operations.is_weight(p)
+        for flag, _ in op["flags"]:
+            assert sig.parameters[flag].default is False
+        assert getattr(eg.Graph, op["name"]).__doc__.startswith(op["doc"][:1].upper() + op["doc"][1:])
+
+
+def test_every_operation_runs_with_its_columns_facts_and_run(tmp_path):
+    for directed in (False, True):
+        path = write_edges(tmp_path / f"g{directed}.csv", list(nx.barbell_graph(5, 2).edges()) + [(20, 21)],
+                           header="from,to" if directed else "a,b")
+        g = eg.read(path, progress=False)
+        for op in listing():
+            t = getattr(g, op["name"])(**required(g, op), progress=False)
+            columns = op["directed_columns"] if directed else op["columns"]
+            assert t.columns == ["node", *(c for c, _ in columns)], op["name"]
+            assert t.num_rows == g.num_nodes
+            assert t.meta["operation"] == op["name"]
+            assert t.meta["run"]["threads"] >= 1, op["name"]
+            facts = [f for f, _ in op["facts"]]
+            assert not facts or facts[0] in t.meta, op["name"]
+            plan = g.explain(op["name"], **required(g, op))
+            assert plan.to_dict()["operation"] == op["name"]
+
+
+def test_communities_runs_leiden_from_its_entry(tmp_path):
+    cliques = nx.disjoint_union(nx.complete_graph(6), nx.complete_graph(5))
+    cliques.add_edge(0, 6)
+    path = write_edges(tmp_path / "c.csv", list(cliques.edges()))
+    g = eg.read(path, progress=False)
+    t = g.communities(progress=False)
+    got = dict(zip(pa.table(t)["node"].to_pylist(), pa.table(t)["community"].to_pylist(), strict=True))
+    assert pa.table(t).schema.field("community").type == pa.uint32()
+    assert len({got[v] for v in range(6)}) == 1 and len({got[v] for v in range(6, 11)}) == 1
+    assert got[0] != got[6]
+    assert t.meta["iterations"] >= 1 and t.meta["parameters"]["resolution"] == 1.0
+    # Its parameters are checked as the entry declares them.
+    with pytest.raises(ValueError, match="iterations=0: a whole number, at least 1"):
+        g.communities(iterations=0)
+    with pytest.raises(ValueError, match="resolution=9000: a number, between 0 and 8191"):
+        g.communities(resolution=9000)
+
+
+def test_a_value_outside_its_type_or_range_is_refused_before_any_work(small):
+    _, path = small
+    g = eg.read(path, progress=False)
+    for op in listing():
+        method = getattr(g, op["name"])
+        for p in op["params"]:
+            if p["type"] in ("count", "int", "real"):
+                low, high = p["range"] or (0, None)
+                outside = [v for v in (low - 1 if low not in (None, float("-inf")) else None,
+                                       high + 1 if high is not None and high < 2**62 else None) if v is not None]
+                for value in outside:
+                    with pytest.raises(ValueError, match=re.escape(f"{p['name']}=")):
+                        method(**required(g, op), **{p["name"]: value}, progress=False)
+                with pytest.raises(ValueError):
+                    method(**required(g, op), **{p["name"]: "1"}, progress=False)
+            if p["type"] == "choice" and not _operations.is_weight(p):
+                with pytest.raises(ValueError, match=f"{p['name']} takes"):
+                    method(**required(g, op), **{p["name"]: "none of these"}, progress=False)
+            if p["type"] == "node":
+                with pytest.raises(eg.UnknownNode):
+                    method(**{**required(g, op), p["name"]: 10**12}, progress=False)
+        with pytest.raises(TypeError):
+            method(**required(g, op), no_such_parameter=1)
+
+
+class _Recorder:
+    """A native graph whose `run` records its call and runs `kcore` instead."""
+
+    def __init__(self, native):
+        self.native = native
+        self.calls = []
+
+    def __getattr__(self, name):
+        return getattr(self.native, name)
+
+    def run(self, name, params, run, on_event, rows=None):
+        self.calls.append((name, params, rows))
+        return self.native.run("kcore", {}, run, on_event, rows)
+
+
+TOY = {
+    "name": "toy",
+    "doc": "a toy that scores each node",
+    "domain": "nodes",
+    "params": [
+        {"name": "rounds", "type": "count", "choices": [], "required": False, "default": 3,
+         "doc": "rounds to run", "range": (1, 2**63 - 1), "range_text": "at least 1"},
+        {"name": "start", "type": "node", "choices": [], "required": True, "default": None,
+         "doc": "where it starts", "range": None, "range_text": None},
+        {"name": "mode", "type": "choice", "choices": ["slow", "quick"], "required": False, "default": "slow",
+         "doc": "how it runs", "range": None, "range_text": None},
+        {"name": "scale", "type": "real", "choices": [], "required": False, "default": 0.5,
+         "doc": "how much", "range": (0.0, 1.0), "range_text": "between 0 and 1"},
+    ],
+    "flags": [("other", "the other toy")],
+    "columns": [("score", "the node's score")],
+    "directed_columns": [("score", "the node's score")],
+    "facts": [("rounds", "the rounds run")],
+}
+
+
+def test_a_toy_operation_of_the_registry_becomes_a_method_with_no_code(small):
+    _, path = small
+
+    class Toyed(eg.Graph):
+        __slots__ = ()
+
+    _operations.attach(Toyed, [TOY])
+    sig = inspect.signature(Toyed.toy)
+    assert [p.name for p in sig.parameters.values()] == ["self", "start", "rounds", "mode", "scale", "other", *RUN]
+    assert sig.parameters["rounds"].default == 3 and sig.parameters["mode"].default == "slow"
+    assert Toyed.toy.__doc__.startswith("A toy that scores each node.")
+    assert "rounds: rounds to run; at least 1" in Toyed.toy.__doc__
+    assert "score: the node's score" in Toyed.toy.__doc__
+
+    g = eg.read(path, progress=False)
+    native = _Recorder(g._native)
+    toyed = Toyed(native, memory=None, threads=None, temp_dir=None)
+    first = pa.table(g.nodes())["node"][2].as_py()
+    t = toyed.toy(first, rounds=7, other=True, progress=False)
+    assert native.calls == [("toy", {"rounds": 7, "start": 2, "mode": "slow", "scale": 0.5, "other": True}, None)]
+    assert t.meta["parameters"] == {"rounds": 7, "start": first, "mode": "slow", "scale": 0.5, "other": True}
+    with pytest.raises(ValueError, match="scale=2: a number, between 0 and 1"):
+        toyed.toy(first, scale=2)
+    with pytest.raises(ValueError, match="mode takes 'slow' or 'quick'"):
+        toyed.toy(first, mode="fast")
+    with pytest.raises(TypeError):
+        toyed.toy()
+    assert len(native.calls) == 1, "a refused value reaches no native call"
+
+
+# What the native module and `Graph` have besides the operations: a method named after
+# an operation, however its source is written, adds a name here.
+NATIVE = {"NativeError", "Graph", "Table", "open", "operations", "process_budget", "read", "inspect",
+          "machine_memory", "default_threads", "job_id"}
+NATIVE_GRAPH = {"num_nodes", "num_edges", "directed", "weight_column", "file", "pages", "bytes", "nodes", "lookup",
+                "run", "repeats"}
+# `degrees` adds the `nodes` and `weight` that its entry does not hold yet (f1-08-cli-planner).
+GRAPH = {"num_nodes", "num_edges", "directed", "file", "nodes", "degrees", "top", "explain"}
+
+
+def test_the_native_module_and_graph_have_no_method_per_operation():
+    public = lambda names: {n for n in names if not n.startswith("_")}  # noqa: E731
+    assert public(dir(_native)) - {"__version__"} == NATIVE
+    assert public(dir(_native.Graph)) == NATIVE_GRAPH
+    assert public(vars(eg.Graph)) == GRAPH
+    assert public(vars(_operations.Operations)) == {op["name"] for op in listing()}
+
+
+def _names(tree):
+    """The identifiers and the strings of `tree` that are code, not docstrings."""
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
+            and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
+            yield n, n.value
+        elif isinstance(n, ast.Name):
+            yield n, n.id
+        elif isinstance(n, ast.Attribute):
+            yield n, n.attr
+        elif isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+            yield n, n.name
+        elif isinstance(n, ast.arg):
+            yield n, n.arg
+
+
+def test_the_crate_has_no_code_per_operation():
+    names = {op["name"] for op in listing()}
+    word = re.compile(r"\b(" + "|".join(sorted(names)) + r")\b")
+    found = []
+    for path in sorted((CRATE / "src").rglob("*.rs")):
+        for i, line in enumerate(path.read_text().splitlines(), 1):
+            found += [(path.name, i, m) for m in word.findall(line.split("//")[0])]
+    for path in sorted([*PACKAGE.rglob("*.py"), *PACKAGE.rglob("*.pyi")]):
+        if path.name == "_operations.pyi":
+            continue
+        tree = ast.parse(path.read_text())
+        # What the registry's entries do not hold yet, named here so that it stays seen:
+        # the `nodes` and `weight` of `degrees`, and the measures `top` takes, which are
+        # column names (`docs/api-sketch.md` § 3.2).
+        exempt = {id(n) for top in ast.walk(tree) if isinstance(top, (ast.FunctionDef, ast.Assign))
+                  and (getattr(top, "name", None) == "degrees"
+                       or any(getattr(t, "id", None) == "_MEASURES" for t in getattr(top, "targets", [])))
+                  for n in ast.walk(top)}
+        found += [(path.name, n.lineno, s) for n, s in _names(tree)
+                  if any(w in names for w in re.split(r"\W+", s)) and id(n) not in exempt]
+    assert found == []
+
+
+def test_every_phase_line_fits_80_columns(tmp_path, monkeypatch, capsys):
+    from everygraph import _graph, _progress
+
+    monkeypatch.setattr(_graph, "T_PLAN", 0)
+    monkeypatch.setattr(_progress, "B_PLAN", 0)
+    for directed in (False, True):
+        path = write_edges(tmp_path / f"w{directed}.csv", list(nx.barbell_graph(5, 2).edges()),
+                           header="from,to" if directed else "a,b")
+        g = eg.read(path, out=tmp_path / f"w{directed}.eg", progress=False)
+        for op in listing():
+            for _ in range(2):  # computed, then kept where the file keeps it
+                getattr(g, op["name"])(**required(g, op))
+    lines = capsys.readouterr().err.splitlines()
+    assert any("█" in line for line in lines)
+    assert [line for line in lines if len(line) > 80] == []
+
+
+def test_weight_is_a_bool_or_a_column_name(tmp_path):
+    path = write_edges(tmp_path / "m.csv", [(0, 1), (0, 1), (1, 2)])
+    g = eg.read(path, progress=False)
+    for value in (1, 0, None, 1.0):
+        with pytest.raises(TypeError, match="weight must be"):
+            g.pagerank(weight=value)
+
+
+def test_numpy_scalars_are_numbers(tmp_path):
+    np = pytest.importorskip("numpy")
+    g = eg.read(write_edges(tmp_path / "p.csv", list(nx.path_graph(5).edges())), progress=False)
+    base = pa.table(g.pagerank(damping=0.5, max_iter=50, progress=False))
+    for damping, max_iter in ((np.float32(0.5), np.int64(50)), (np.float64(0.5), np.uint8(50))):
+        assert pa.table(g.pagerank(damping=damping, max_iter=max_iter, progress=False)).equals(base)
+    with pytest.raises(ValueError):
+        g.pagerank(max_iter=np.bool_(True))

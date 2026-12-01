@@ -32,7 +32,7 @@ use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
 /// Iterations of the quality mode.
 const QUALITY_ITERATIONS: NonZeroU32 = NonZeroU32::new(3).expect("non-zero");
 /// The largest resolution: see `check`.
-const MAX_RESOLUTION: f64 = 8191.0;
+pub(crate) const MAX_RESOLUTION: f64 = 8191.0;
 /// Local moving stops when a sweep gains at most this much modularity: `0.01` on level
 /// 0 of iteration 0, ten times less for each level and each iteration after.
 const TOLERANCE: [f64; 12] = [

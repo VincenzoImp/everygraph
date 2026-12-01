@@ -59,6 +59,8 @@
  "f2-24-direct-io-buffers-accounted": 560,
  "f2-25-buckets-at-16-threads": 564,
  "f2-26-architecture-review": 569,
+ "f2-27-pr-ci-under-15-minutes": 572,
+ "f2-28-macos-small-budgets": 573,
  "f2-98-pre-release": 450,
  "f2-99-close": 451,
  "f3-00-epic": 452,

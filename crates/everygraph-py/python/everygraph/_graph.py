@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import numbers
 import json
 import os
 import pathlib
@@ -14,23 +15,18 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal
 
 from . import _errors, _native, _text
+from ._operations import LISTING, Op, Operations, is_weight
 from ._plan import Plan
 from ._progress import T_PLAN, Progress
 from ._table import Table
 
 Node = str | int | bytes
+Nodes = Node | Iterable[Node]
 Size = str | int
 ProgressArg = bool | Callable[[dict[str, Any]], None]
 
 _READ_PHASES = ["reading", "identifiers", "building", "checking"]
 _MEASURES = ("degree", "in_degree", "out_degree", "pagerank", "core")
-_PLANNED = ("pagerank", "components", "kcore", "degrees", "bfs")
-_DETAIL: dict[str, Callable[[dict[str, Any]], str]] = {
-    "pagerank": lambda m: _text.counted(m["iterations"], "iteration", "iterations"),
-    "components": lambda m: _text.counted(m["components"], "component", "components"),
-    "kcore": lambda m: f"largest core {m['largest_core']:,}",
-    "bfs": lambda m: _text.counted(m["hops"], "hop", "hops"),
-}
 
 
 def _machine() -> tuple[int, int] | None:
@@ -294,7 +290,7 @@ def _caller(function: str, first: str) -> Callable[[str], str]:
     return lambda kw: f"eg.{function}({first}, {kw})"
 
 
-class Graph:
+class Graph(Operations):
     """An immutable graph, in a `.eg` file or in memory. Whole-graph algorithms are
     methods that return a `Table` with one row per node in graph order; each is planned
     before it starts, and takes `memory=`, `threads=`, `dry_run=` and `progress=`
@@ -353,7 +349,7 @@ class Graph:
 
     def degrees(
         self,
-        nodes: Node | Iterable[Node] | None = None,
+        nodes: Nodes | None = None,
         *,
         weight: bool | str = True,
         memory: Size | None = None,
@@ -369,117 +365,13 @@ class Graph:
 
             >>> g.degrees().top(3, by="degree")
         """
+        # `nodes` and `weight` are not in the registry's entry yet: it has no parameter
+        # that selects rows, and no weight column (`f1-08-cli-planner`).
         self._no_weight(weight)
         ids = None if nodes is None else self._native.lookup(_keys(nodes, "degrees"))
         unknown = {} if ids is None else {"unknown": sum(i is None for i in ids)}
-        return self._call("degrees", {"weight": weight}, (memory, threads, dry_run), progress,
-                          lambda run, e: self._native.degrees(ids, run, e), **unknown)
-
-    def pagerank(
-        self,
-        *,
-        damping: float = 0.85,
-        tol: float = 1e-6,
-        max_iter: int = 100,
-        weight: bool | str = True,
-        personalize: Node | Iterable[Node] | None = None,
-        precision: Literal["full", "low"] = "full",
-        memory: Size | None = None,
-        threads: int | None = None,
-        dry_run: bool = False,
-        progress: ProgressArg = True,
-    ) -> Table | Plan:
-        """PageRank: `node`, `pagerank`, the scores summing to 1. Stops when the sum of
-        absolute changes between two iterations is below `tol` (not scaled by the number
-        of nodes, unlike NetworkX), or after `max_iter` iterations; `meta` has
-        `iterations` and `converged`. `weight=True` counts the edges between a pair.
-        `precision="low"` keeps 32-bit state::
-
-            >>> g.pagerank().top(5)
-        """
-        self._no_weight(weight)
-        _choice("precision", precision, ("full", "low"))
-        if isinstance(max_iter, bool) or not isinstance(max_iter, int) or max_iter < 0:
-            raise ValueError(f"max_iter={max_iter!r}: a whole number, at least 0")
-        seeds = None if personalize is None else self._ids(personalize, "pagerank")
-        if seeds is not None and not seeds:
-            raise ValueError("personalize: an empty node set")
-        parameters = {"damping": damping, "tol": tol, "max_iter": max_iter, "weight": weight,
-                      "personalize": personalize is not None, "precision": precision}
-        return self._call("pagerank", parameters, (memory, threads, dry_run), progress,
-                          lambda run, e: self._native.pagerank(damping, tol, max_iter, weight is True, seeds,
-                                                               precision == "low", run, e))
-
-    def components(
-        self,
-        *,
-        strong: bool = False,
-        memory: Size | None = None,
-        threads: int | None = None,
-        dry_run: bool = False,
-        progress: ProgressArg = True,
-    ) -> Table | Plan:
-        """Weakly connected components, or with `strong=True` the strongly connected ones
-        of a directed graph: `node`, `component`, numbered from 0 by decreasing size; of
-        two of equal size, the one with the earlier node first::
-
-            >>> g.components().sizes()
-        """
-        if strong and not self.directed:
-            raise _errors.Unsupported(
-                "components(strong=True) needs a directed graph.",
-                why="An undirected graph has no direction to use: its strong components are its components.",
-                ways_forward=[_errors.Way("leave out --strong", "g.components()", "the components")],
-                operation="components", reason="there is no direction to use",
-            )
-        return self._call("components", {"strong": strong}, (memory, threads, dry_run), progress,
-                          lambda run, e: self._native.components(strong, run, e))
-
-    def kcore(
-        self,
-        *,
-        memory: Size | None = None,
-        threads: int | None = None,
-        dry_run: bool = False,
-        progress: ProgressArg = True,
-    ) -> Table | Plan:
-        """The core number of each node, direction ignored: `node`, `core`::
-
-            >>> g.kcore().sizes()
-        """
-        return self._call("kcore", {}, (memory, threads, dry_run), progress,
-                          lambda run, e: self._native.kcore(run, e))
-
-    def bfs(
-        self,
-        source: Node,
-        *,
-        direction: Literal["out", "in", "both"] = "out",
-        max_hops: int | None = None,
-        memory: Size | None = None,
-        threads: int | None = None,
-        dry_run: bool = False,
-        progress: ProgressArg = True,
-    ) -> Table | Plan:
-        """Hops from `source` to every node: `node`, `distance`, `parent`; null where
-        unreachable. `parent` is the earliest node in graph order one hop closer to the
-        source::
-
-            >>> g.bfs(0).head()
-        """
-        _choice("direction", direction, ("out", "in", "both"))
-        if max_hops is not None and (isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 0):
-            raise ValueError(f"max_hops={max_hops!r}: a whole number, at least 0")
-        found = self._native.lookup([source])[0]
-        if found is None:
-            raise _errors.UnknownNode(
-                f"{source!r} is not a node of this graph.",
-                ways_forward=[_errors.Way("check the identifier", "check the identifier", "identifiers are matched exactly; hexadecimal in any case")],
-                node=str(source),
-            )
-        parameters = {"source": source, "direction": direction, "max_hops": max_hops}
-        return self._call("bfs", parameters, (memory, threads, dry_run), progress,
-                          lambda run, e: self._native.bfs(found, direction, max_hops, run, e))
+        return self._operation(LISTING["degrees"], {}, (memory, threads, dry_run, progress), rows=ids,
+                               public={"weight": weight}, **unknown)
 
     def top(self, by: str, n: int = 10, **run: Any) -> Table:
         """The `n` nodes with the highest value of a per-node measure (`"degree"`,
@@ -489,11 +381,10 @@ class Graph:
             >>> g.top("degree", 100)
         """
         _choice("by", by, _MEASURES)
-        if by == "pagerank":
-            return self.pagerank(**run).top(n)
-        if by == "core":
-            return self.kcore(**run).top(n)
-        return self.degrees(**run).top(n, by=by)
+        operation = next(op["name"] for op in LISTING.values()
+                         if not any(p["required"] for p in op["params"])
+                         and by in {c for c, _ in op["columns"] + op["directed_columns"]})
+        return getattr(self, operation)(**run).top(n, by=by)
 
     def explain(self, operation: str, /, **parameters: Any) -> Plan:
         """How `operation` would run, with these parameters: the same as calling it with
@@ -501,12 +392,14 @@ class Graph:
 
             >>> g.explain("pagerank", memory="4GB")
         """
-        _choice("operation", operation, _PLANNED)
+        _choice("operation", operation, tuple(LISTING))
         return getattr(self, operation)(**parameters, dry_run=True)
 
     # --- plumbing -----------------------------------------------------------
 
     def _no_weight(self, weight: bool | str) -> None:
+        if not isinstance(weight, (bool, str)):
+            raise TypeError("weight must be True, False or the name of a weight column")
         declared = self._native.weight_column
         if isinstance(weight, str) or (weight is True and declared is not None):
             name = weight if isinstance(weight, str) else declared
@@ -528,7 +421,7 @@ class Graph:
             )
         return [f for f in found if f is not None]
 
-    def _run(self, memory: Size | None, threads: int | None, dry_run: bool) -> tuple[Any, ...]:
+    def _settings(self, memory: Size | None, threads: int | None, dry_run: bool) -> tuple[Any, ...]:
         """How a call runs, as the planner takes it: the budget and the most threads,
         each from the argument, the value given when the graph was obtained, the
         environment, or the planner's default, with where it came from (§ 2.4)."""
@@ -546,19 +439,21 @@ class Graph:
         pool = pick(threads, self._threads, "EVERYGRAPH_THREADS", _thread_count)
         return (*budget, *pool, dry_run)
 
-    def _meta(self, operation: str, parameters: dict[str, Any], took: float, peak: int, **more: Any) -> dict[str, Any]:
+    def _meta(self, operation: str, parameters: dict[str, Any], took: float, peak: int, projection: bool = False,
+              **more: Any) -> dict[str, Any]:
         weight = parameters.get("weight")
+        ignored = "ignored" if projection and self.directed else None
         return {
             "operation": operation,
             "parameters": parameters,
             "graph": str(self.file) if self.file else None,
             "view": None,
             "engine": f"everygraph {_native.__version__}",
-            "deterministic": True,
-            "seed": None,
-            "precision": parameters.get("precision", "full") if operation == "pagerank" else None,
+            "deterministic": parameters.get("deterministic", True),
+            "seed": parameters.get("seed"),
+            "precision": parameters.get("precision"),
             "weight": None if weight in (None, False) else "edges",
-            "direction": "ignored" if operation == "kcore" and self.directed else parameters.get("direction"),
+            "direction": parameters.get("direction", ignored),
             "took_seconds": took,
             "peak_memory_bytes": peak,
             "cached": False,
@@ -567,6 +462,82 @@ class Graph:
             **more,
         }
 
+    def _operation(
+        self,
+        op: Op,
+        values: dict[str, Any],
+        run: tuple[Size | None, int | None, bool, ProgressArg],
+        rows: list[int | None] | None = None,
+        public: dict[str, Any] | None = None,
+        **more: Any,
+    ) -> Table | Plan:
+        """Runs the operation `op` of the registry with `values`, its parameters and flags by
+        name (`_operations`), as `run` says. With `rows`, the rows of those dense ids.
+        `public` adds to the parameters the result records."""
+        name = op["name"]
+        native: dict[str, Any] = {}
+        parameters = dict(public or {})
+        for param in op["params"]:
+            parameters[param["name"]], native[param["name"]] = self._value(name, param, values[param["name"]])
+        for flag, _ in op["flags"]:
+            if not isinstance(values[flag], bool):
+                raise TypeError(f"{flag} must be True or False")
+            parameters[flag] = native[flag] = values[flag]
+        memory, threads, dry_run, progress = run
+        order = "in graph order" if op["domain"] == "nodes" else "in the order of the result"
+        return self._call(name, parameters, (memory, threads, dry_run), progress,
+                          lambda settings, events: self._native.run(name, native, settings, events, rows), order,
+                          **more)
+
+    def _value(self, operation: str, param: dict[str, Any], value: Any) -> tuple[Any, Any]:
+        """The value of `param` as the result records it, and as the engine takes it: a
+        node by its dense id, a node set by theirs. Checks it against the parameter's type
+        and range."""
+        name, kind = param["name"], param["type"]
+        if is_weight(param):
+            self._no_weight(value)
+            return value, "edges" if value is True and self._native.repeats else "pairs"
+        if kind == "nodes":
+            ids = None if value is None else self._ids(value, operation)
+            if ids == []:
+                raise ValueError(f"{name}: an empty node set")
+            return value is not None, ids
+        if value is None and not param["required"] and param["default"] is None:
+            return None, None
+        if kind == "choice":
+            return _choice(name, value, tuple(param["choices"])), value
+        if kind == "bool":
+            if not isinstance(value, bool):
+                raise TypeError(f"{name} must be True or False")
+            return value, value
+        if kind in ("count", "int", "real"):
+            whole = kind != "real"
+            low, high = param["range"] or (None, None)
+            if kind == "count":
+                low, high = max(low or 0, 0), min(2**32 - 1 if high is None else high, 2**32 - 1)
+            # NumPy's scalars are numbers too; a `bool` is not one here.
+            typed = isinstance(value, numbers.Integral if whole else numbers.Real) \
+                and not isinstance(value, bool) and type(value).__name__ != "bool_"
+            number = (int(value) if whole else float(value)) if typed else None
+            if number is None or not ((low is None or low <= number) and (high is None or number <= high)):
+                within = param["range_text"] or ("at least 0" if kind == "count" else None)
+                what = "a whole number" if whole else "a number"
+                raise ValueError(f"{name}={value!r}: {what}" + (f", {within}" if within else ""))
+            return number, number
+        if kind == "node":
+            found = self._native.lookup([value])[0]
+            if found is None:
+                raise _errors.UnknownNode(
+                    f"{value!r} is not a node of this graph.",
+                    ways_forward=[_errors.Way("check the identifier", "check the identifier",
+                                              "identifiers are matched exactly; hexadecimal in any case")],
+                    node=str(value),
+                )
+            return value, found
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be the name of an edge column")
+        return value, value
+
     def _call(
         self,
         operation: str,
@@ -574,9 +545,10 @@ class Graph:
         run: tuple[Size | None, int | None, bool],
         progress: ProgressArg,
         native: Callable[[tuple[Any, ...], Progress], tuple[_native.Table | None, dict[str, Any]]],
+        order: str,
         **more: Any,
     ) -> Table | Plan:
-        settings = self._run(*run)
+        settings = self._settings(*run)
         progress = _progress_arg(progress)
         graph = str(self.file) if self.file else f"memory:{self.num_nodes}:{self.num_edges}"
         job = _native.job_id([graph, operation, *(f"{k}={v!r}" for k, v in sorted(parameters.items()))])
@@ -613,6 +585,8 @@ class Graph:
         peak = info.pop("peak_memory_bytes", 0)
         unkept = info.pop("unkept", None)
         cached = info.pop("cached", False)
+        detail = info.pop("detail")
+        info["run"] = json.loads(info["run"])
         if unkept is not None:
             message = f"The result could not be kept in {where}: {unkept}."
             continuing = "It is returned, and is computed again next time."
@@ -625,9 +599,8 @@ class Graph:
         events.result(output, {"nodes": self.num_nodes, "rows": table.num_rows}, took, peak)
         if progress is True and (events.shown or took >= T_PLAN or cached):
             state = "kept" if cached else _text.duration(took)
-            detail = "" if cached else _DETAIL.get(operation, lambda _m: "")(meta)
             print(f"  {operation:<13}{'█' * 16}  {detail:<32}  {state:>11}", file=sys.stderr)
-        return Table(table, meta, "in graph order")
+        return Table(table, meta, order)
 
     def _read_summary(self, path: pathlib.Path, took: float) -> str:
         where = f"{self.file.name} · {_text.size(self._native.bytes)}" if self.file else f"{path.name} · in memory"

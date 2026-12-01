@@ -39,6 +39,7 @@
 use std::fmt;
 
 use everygraph_kernels::operation::{ArgError, Call, ColumnSpec, Entry, Range, Shape, Type, Value};
+use everygraph_kernels::result::{Domain, FactSpec};
 
 pub mod hints;
 pub mod planner;
@@ -138,8 +139,8 @@ pub fn call<'n>(
 
 /// One operation as the interfaces list it: its entry (name, version, doc line,
 /// parameters with their defaults and doc lines, capability sheet), the flags that select
-/// the other entries of its name, and its result columns on an undirected graph and on a
-/// directed one with in-lists, for a call at its defaults.
+/// the other entries of its name, and its result for a call at its defaults: its rows, its
+/// columns on an undirected graph and on a directed one with in-lists, and its facts.
 #[derive(Clone, Debug)]
 pub struct Listed {
     /// The entry a call without a flag reaches.
@@ -151,6 +152,10 @@ pub struct Listed {
     pub undirected: &'static [ColumnSpec],
     /// The columns of its result on a directed graph whose file holds its in-lists.
     pub directed: &'static [ColumnSpec],
+    /// What the rows of its result are.
+    pub domain: Domain,
+    /// The facts its run measures.
+    pub facts: &'static [FactSpec],
 }
 
 /// Every operation, by category, as the command line and Python derive their forms from
@@ -183,23 +188,25 @@ pub fn list(mut entries: Vec<&'static Entry>) -> Vec<Listed> {
             let call = entry
                 .call(given)
                 .unwrap_or_else(|e| panic!("{}: {e}", entry.name));
-            let columns = |directed| {
+            let schema = |directed| {
                 call.result(Shape {
                     directed,
                     in_lists: directed,
                 })
-                .columns
             };
             let flags = entries
                 .iter()
                 .filter(|e| e.name == entry.name)
                 .filter_map(|e| Some((e.flag?, *e)))
                 .collect();
+            let undirected = schema(false);
             Listed {
                 entry,
                 flags,
-                undirected: columns(false),
-                directed: columns(true),
+                undirected: undirected.columns,
+                directed: schema(true).columns,
+                domain: undirected.domain,
+                facts: undirected.facts,
             }
         })
         .collect()

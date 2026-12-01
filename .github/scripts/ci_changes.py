@@ -71,6 +71,8 @@ PLATFORM = [
     "crates/everygraph-format/",
     "crates/everygraph-ingest/",
     "crates/everygraph-cli/",
+    # Its unit tests link without libpython, which only these platforms show.
+    "crates/everygraph-py/",
 ]
 FLAGS = ("core", "oracle", "msrv", "fuzz_format", "fuzz_ingest", "platform", "full")
 # Any change here re-runs everything: a change to CI is checked by a full run.

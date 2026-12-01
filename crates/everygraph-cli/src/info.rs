@@ -21,7 +21,7 @@ use everygraph_kernels::result::{Fact, FactSpec, RunFacts};
 use serde_json::{Map, Value, json};
 
 use crate::args::Common;
-use crate::facts::{fact_json, phrase, run_json};
+use crate::facts::fact_json;
 use crate::failure::Failure;
 use crate::graph;
 use crate::machine::{self, Machine};
@@ -264,7 +264,12 @@ impl Info<'_> {
             let p = &r.provenance;
             let mut facts = vec![size(r.bytes)];
             // The first fact the entry phrases: a line holds 80 columns (W-4).
-            facts.extend(self::facts(r).0.iter().find_map(|(s, v)| phrase(s, *v)));
+            facts.extend(
+                self::facts(r)
+                    .0
+                    .iter()
+                    .find_map(|(s, v)| everygraph_engine::run::phrase(s, *v)),
+            );
             facts.extend(seconds(p.started, p.finished).map(duration));
             if let Some(finished) = p.finished {
                 facts.push(date(finished));
@@ -367,7 +372,7 @@ impl Info<'_> {
                     "seconds": seconds(p.started, p.finished),
                     "parameters": key,
                     "facts": declared,
-                    "run": run_json(&run),
+                    "run": everygraph_engine::run::run_json(&run),
                     "stale": stale(r),
                 })
             })

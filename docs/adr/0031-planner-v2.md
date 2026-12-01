@@ -238,6 +238,6 @@ macOS and Windows memory limits is from their documentation, not measured here.
 
 ## Closed by
 
-#53 (no OOM on the product sources); #560 (`f2-24-direct-io-buffers-accounted`: the
+#53 (no OOM on the product sources); #416 (`f0-11-close`: the
 last buffers outside the ledger); #296 (thrash refusal); `f1-07-planner-v2`;
 `f2-14-planner-adaptation`; `f2-15-frontier-out-of-core`; the matrix of ADR 0030.
