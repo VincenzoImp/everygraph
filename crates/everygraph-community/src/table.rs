@@ -8,6 +8,7 @@
 //! does not depend on the order in which it lists its keys (callers break ties by key).
 
 use std::fmt;
+use std::ops::ControlFlow;
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{InsufficientBudget, Memory, MemoryKind, Reservation};
@@ -108,8 +109,6 @@ impl Table {
 pub(crate) struct Tables {
     free: Mutex<Vec<Table>>,
     memory: Memory,
-    /// The first error seen by a body, which cannot return it.
-    failed: Mutex<Option<Error>>,
 }
 
 impl fmt::Debug for Tables {
@@ -128,7 +127,6 @@ impl Tables {
         Self {
             free: Mutex::new(Vec::new()),
             memory: memory.clone(),
-            failed: Mutex::new(None),
         }
     }
 
@@ -145,23 +143,6 @@ impl Tables {
             home: self,
         }
     }
-
-    /// Records an error of a body; [`check`](Self::check) returns the first.
-    pub(crate) fn fail(&self, e: impl Into<Error>) {
-        let e = e.into();
-        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
-        failed.get_or_insert(e);
-    }
-
-    /// The first refusal recorded since the last call.
-    pub(crate) fn check(&self) -> Result<(), Error> {
-        let failed = self
-            .failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        failed.map_or(Ok(()), Err)
-    }
 }
 
 /// A lent table; it goes back to its pool when dropped.
@@ -171,16 +152,13 @@ pub(crate) struct Lent<'p> {
 }
 
 impl Lent<'_> {
-    /// The table, emptied and with room for `keys` keys; `None` if the budget refused
-    /// the room, which is then recorded in the pool.
-    pub(crate) fn begin(&mut self, keys: usize) -> Option<&mut Table> {
+    /// The table, emptied and with room for `keys` keys; a break with the error if the
+    /// budget refused the room, for a body to return.
+    pub(crate) fn begin(&mut self, keys: usize) -> ControlFlow<Error, &mut Table> {
         let table = self.table.as_mut().expect("lent until dropped");
         match table.begin(keys) {
-            Ok(()) => Some(table),
-            Err(e) => {
-                self.home.fail(e);
-                None
-            }
+            Ok(()) => ControlFlow::Continue(table),
+            Err(e) => ControlFlow::Break(e.into()),
         }
     }
 }

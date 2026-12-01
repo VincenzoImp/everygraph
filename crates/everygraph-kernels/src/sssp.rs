@@ -13,15 +13,16 @@
 //!
 //! # The algorithm
 //!
-//! Nodes whose distance dropped wait in an active set. A step takes the smallest
-//! distance `d` among them, extracts every active node below `θ = (⌊d / Δ⌋ + 1)·Δ` and
-//! relaxes their lists in parallel; a node whose distance drops becomes active again.
-//! The active set has two parts, as the near-far pile of Davidson et al. (IPDPS'14):
-//! nodes within eight buckets of the lowest distance, which each step scans, and the
-//! rest, which is scanned only when the near part is empty.
-//! Bucket fusion: in a step of at most [`FUSE`] nodes, a worker that lowers a node below
-//! `θ` relaxes it at once, from a local queue, instead of in a later step. That saves
-//! steps where they are many and small: on road graphs (`GraphIt` reports up to 3.4×).
+//! A node whose distance dropped waits in [`Buckets`], keyed by its bucket `⌊d / Δ⌋`.
+//! A step pops the nodes of the smallest key `k` and relaxes their lists in parallel, in
+//! rounds of a [`Frontier`]: a node lowered into bucket `k` joins the next round, any
+//! other waits in the buckets. The step ends when a round finds no node of bucket `k`.
+//! Distances of `2^32 Δ` and above share the last bucket, which is then relaxed in
+//! rounds until nothing changes: slower, with the same result.
+//! Bucket fusion: in a round of at most [`FUSE`] nodes, a worker that lowers a node into
+//! bucket `k` relaxes it at once, from a local queue, instead of in the next round.
+//! That saves rounds where they are many and small: on road graphs (`GraphIt` reports
+//! up to 3.4×).
 //!
 //! # Choosing Δ
 //!
@@ -31,13 +32,14 @@
 //! thread count of our reference machine, so that `Δ` depends on the data only.
 
 use std::collections::VecDeque;
-use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, PoisonError};
 
-use everygraph_core::{Memory, NodeArray, par, usize_of};
+use everygraph_core::{Memory, NodeArray, usize_of};
 
-use crate::edge_map::{Error, Node, NodeList, NodeSet, PerNode, Plan, Row, Source, one_segment};
+use crate::edge_map::{
+    Buckets, Error, Frontier, Node, NodeSet, PerNode, Plan, Row, Source, one_segment,
+};
 use crate::weights;
 
 /// Nodes a worker may hold in its local queue for bucket fusion (`GraphIt`'s 1,000).
@@ -46,13 +48,8 @@ use crate::weights;
 /// graph.
 pub const FUSE: usize = 1024;
 
-/// Buckets the near set spans.
-const NEAR: f64 = 8.0;
-
 /// Costs sampled by [`delta`].
 const SAMPLES: u64 = 1024;
-
-const GRAIN: NonZeroUsize = NonZeroUsize::new(4096).expect("non-zero");
 
 /// The parameters of [`sssp`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -125,11 +122,14 @@ pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
 ///
 /// # Errors
 ///
-/// From the plan's source, or the state does not fit in the budget;
+/// From the plan's source, or the state does not fit in the budget: 8 bytes per node,
+/// three node sets (the buckets' two and the frontier's), the frontier's list, and the
+/// buckets, which hold at most one copy of a node per bucket ([`Buckets`]): at most 33
+/// copies of 4 bytes, and `b + 1` when every distance is below `2^b Δ`;
 /// [`Error::Weight`] for a negative, NaN or infinite cost; [`Error::Argument`] if
 /// `source` is not a node.
-pub fn sssp<S: Source>(
-    out: &Plan<'_, '_, S>,
+pub fn sssp<'g, S: Source>(
+    out: &Plan<'_, 'g, S>,
     costs: &[f64],
     source: u32,
     p: &Sssp,
@@ -150,136 +150,107 @@ pub fn sssp<S: Source>(
     })?;
     let dist = out.per_node(one_segment(&bits)?)?;
     dist[source].store(0.0_f64.to_bits(), Relaxed);
-    let (near, far) = (out.node_set(memory)?, out.node_set(memory)?);
-    near.insert(source);
-    let mut split = bucket_end(0.0, width, NEAR);
-    let mut now = out.node_set(memory)?;
-    let (mut waiting, mut frontier) = (NodeList::new(memory), NodeList::new(memory));
-    let failed = Mutex::new(None);
-    loop {
-        near.list_into(&mut waiting)?;
-        if waiting.is_empty() {
-            far.list_into(&mut waiting)?;
-            let list = waiting.as_slice()?;
-            if list.is_empty() {
-                break;
-            }
-            split = bucket_end(lowest(list, dist), width, NEAR);
-            move_below(list, dist, split, &far, &near);
-            continue;
-        }
-        let list = waiting.as_slice()?;
-        let theta = bucket_end(lowest(list, dist), width, 1.0);
-        move_below(list, dist, theta, &near, &now);
-        now.list_into(&mut frontier)?;
-        now.clear();
-        // Fusion pays where steps are small (high diameter); in a large step it only
-        // repeats relaxations that the step itself is about to do.
-        let room = if frontier.len() <= FUSE { FUSE } else { 0 };
-        // `fetch_min` commutes, so a hub's list may be cut into parts.
-        out.push_with(
-            frontier.as_slice()?,
-            VecDeque::new,
-            |(): &mut (), row, w| {
-                let step = Step {
-                    dist,
-                    costs,
-                    theta,
-                    room,
-                    split,
-                    near: &near,
-                    far: &far,
-                };
+    let mut buckets = Buckets::new(out, memory)?;
+    let mut frontier = Frontier::new(out, memory)?;
+    buckets.insert(source);
+    let per_width = 1.0 / width;
+    // The last bucket done: its nodes, and those of the buckets below, have their
+    // distance and were relaxed with it. A copy of them in the buckets is out of date.
+    let mut done = None;
+    let key = |v: Node<'g>, done: Option<u32>| {
+        let k = bucket(dist[v].load(Relaxed), per_width);
+        done.is_none_or(|d| k > d).then_some(k)
+    };
+    while let Some(k) = buckets.pop(|v| key(v, done), &mut frontier)? {
+        frontier.rounds(|nodes, next| {
+            // Fusion pays where rounds are small (high diameter); in a large round it
+            // only repeats relaxations that the round itself is about to do.
+            let room = if nodes.len() <= FUSE { FUSE } else { 0 };
+            let step = Step {
+                dist,
+                costs,
+                per_width,
+                k,
+                room,
+                next,
+                buckets: &buckets,
+            };
+            // `fetch_min` commutes, so a hub's list may be cut into parts.
+            out.push_with(nodes, VecDeque::new, |(): &mut (), row, w| {
                 step.relax(row, w.scratch);
                 while let Some(v) = w.scratch.pop_front() {
                     match w.lists.get(v) {
                         Ok(row) => step.relax(row, w.scratch),
                         Err(e) => {
-                            let mut failed = failed.lock().unwrap_or_else(PoisonError::into_inner);
-                            failed.get_or_insert(e);
                             w.scratch.clear();
+                            return ControlFlow::Break(e);
                         }
                     }
                 }
-            },
-        )?;
-        if let Some(e) = failed.lock().unwrap_or_else(PoisonError::into_inner).take() {
-            return Err(e);
-        }
+                ControlFlow::Continue(())
+            })?;
+            Ok(ControlFlow::Continue(()))
+        })?;
+        done = Some(k);
     }
     Ok(Distances { bits, delta: width })
 }
 
-/// The smallest distance of `list`'s nodes. Non-negative `f64`s order as their bits do.
-fn lowest<'g>(list: &[Node<'g>], dist: PerNode<'_, 'g, AtomicU64>) -> f64 {
-    let parts = par::map_ranges(list.len(), GRAIN, |r| {
-        list[r].iter().map(|&v| dist[v].load(Relaxed)).min()
-    });
-    f64::from_bits(
-        parts
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(f64::INFINITY.to_bits()),
-    )
+/// The bucket of a distance, given by its bits, for buckets of width `1 / per_width`:
+/// the largest for `2^32` widths and above. It never goes up as the distance goes down,
+/// which is all the buckets need: a product, rounded, is cheaper than a quotient.
+#[inline]
+fn bucket(bits: u64, per_width: f64) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a non-negative product, floored and saturated by the cast"
+    )]
+    let k = (f64::from_bits(bits) * per_width) as u32;
+    k
 }
 
-/// The end of the `k`-th bucket of width `width` from the one holding `lowest`: above
-/// `lowest` even where rounding would put it on it.
-fn bucket_end(lowest: f64, width: f64, k: f64) -> f64 {
-    let end = ((lowest / width).floor() + k) * width;
-    if end > lowest { end } else { lowest.next_up() }
-}
-
-/// Moves the nodes of `list` whose distance is below `bound` from `from` to `to`.
-fn move_below<'g>(
-    list: &[Node<'g>],
-    dist: PerNode<'_, 'g, AtomicU64>,
-    bound: f64,
-    from: &NodeSet<'g>,
-    to: &NodeSet<'g>,
-) {
-    par::for_each_range(list.len(), GRAIN, |r| {
-        for &v in &list[r] {
-            if f64::from_bits(dist[v].load(Relaxed)) < bound {
-                from.remove(v);
-                to.insert(v);
-            }
-        }
-    });
-}
-
-/// What a relaxation reads and writes in one step of [`sssp`].
+/// What a relaxation reads and writes in one round of [`sssp`].
 struct Step<'a, 'g> {
     dist: PerNode<'a, 'g, AtomicU64>,
     costs: &'a [f64],
-    theta: f64,
+    per_width: f64,
+    /// The bucket of the step.
+    k: u32,
     room: usize,
-    split: f64,
-    near: &'a NodeSet<'g>,
-    far: &'a NodeSet<'g>,
+    next: &'a NodeSet<'g>,
+    buckets: &'a Buckets<'g>,
 }
 
 impl<'g> Step<'_, 'g> {
-    /// Lowers the distances of the list of `row`'s node through it. A node lowered below
-    /// `θ` goes on `queue` while it has room (bucket fusion), any other into the near or
-    /// the far set.
+    /// Lowers the distances of the list of `row`'s node through it. A node lowered into
+    /// bucket `k` goes on `queue` while it has room (bucket fusion), else into the next
+    /// round; any other node waits in its bucket. A node of a later bucket that had a
+    /// distance was told to the buckets when it got it, as every node of a later bucket
+    /// is: its key went down.
     fn relax(&self, row: Row<'_, 'g>, queue: &mut VecDeque<Node<'g>>) {
         let d = f64::from_bits(self.dist[row.node].load(Relaxed));
         for (&v, &c) in row.list.iter().zip(&self.costs[row.entries()]) {
             let new = (d + c).to_bits();
             let to = &self.dist[v];
-            if new < to.load(Relaxed) && new < to.fetch_min(new, Relaxed) {
-                if f64::from_bits(new) < self.theta && queue.len() < self.room {
+            if new >= to.load(Relaxed) {
+                continue;
+            }
+            let old = to.fetch_min(new, Relaxed);
+            if new >= old {
+                continue;
+            }
+            let k = bucket(new, self.per_width);
+            if k == self.k {
+                if queue.len() < self.room {
                     queue.push_back(v);
-                } else if f64::from_bits(new) < self.split {
-                    // A racing worker may put `v` back in `far` with a larger distance:
-                    // a stale entry, relaxed once more later, never a lost one.
-                    self.near.insert(v);
-                    self.far.remove(v);
                 } else {
-                    self.far.insert(v);
+                    self.next.insert(v);
                 }
+            } else if f64::from_bits(old).is_finite() {
+                self.buckets.decreased(v, bucket(old, self.per_width), k);
+            } else {
+                self.buckets.insert(v);
             }
         }
     }

@@ -9,7 +9,9 @@
 //! - [`edge_map`]: the framework: the adjacency [`Source`](edge_map::Source)s (raw
 //!   arrays, the compressed format in the heap or memory-mapped, streams, filtered
 //!   views as a mask or materialized), the
-//!   [`Plan`](edge_map::Plan) whose drivers run a kernel body over them, and the rules
+//!   [`Plan`](edge_map::Plan) whose drivers run a kernel body over them, the frontier
+//!   layer above the drivers ([`Frontier`](edge_map::Frontier),
+//!   [`Traversal`](edge_map::Traversal), [`Buckets`](edge_map::Buckets)), and the rules
 //!   that keep every result independent of threads, chunking and source.
 //! - [`pagerank`]: `PageRank` (f32 and f64 state, weighted, personalized) and
 //!   eigenvector centrality, by pull power iteration (#47).

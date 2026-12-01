@@ -256,6 +256,34 @@ impl<'g> NodeCells<'g> {
             .map_err(wrap)
     }
 
+    /// Joins the sets of `x` and `y` in the union-find whose parents the cells hold:
+    /// Rem's algorithm with splicing, lock-free by CAS (Patwary, Blair and Manne, SEA
+    /// 2010; `ConnectIt`'s UF-Rem-CAS). A parent only goes down, so a root is the
+    /// smallest node of its tree, whatever order concurrent joins land in.
+    #[inline]
+    pub fn unite(&self, mut x: Node<'g>, mut y: Node<'g>) {
+        loop {
+            let (mut px, mut py) = (
+                self.load(x, Ordering::Relaxed),
+                self.load(y, Ordering::Relaxed),
+            );
+            if px == py {
+                return;
+            }
+            if px < py {
+                (x, y, px, py) = (y, x, py, px);
+            }
+            if x == px {
+                if self.compare_exchange(x, x, py, Ordering::Relaxed).is_ok() {
+                    return;
+                }
+            } else {
+                let _ = self.compare_exchange(x, px, py, Ordering::Relaxed);
+                x = px;
+            }
+        }
+    }
+
     /// Points every cell at the end of its chain (`v → cell v → …` until a cell holds
     /// itself), in parallel: a union-find's path compression.
     pub fn flatten(&self) {
@@ -405,22 +433,28 @@ impl<'g> NodeSet<'g> {
         }
     }
 
-    /// Replaces `out`'s nodes with those of the set, in increasing order.
+    /// Moves the nodes of the set into `out`, in increasing order, in place of what
+    /// `out` held. The set is then empty. Only the words that hold a node are written.
     ///
     /// # Errors
     ///
     /// [`Error::Memory`] if they do not fit in `out`'s budget, or in one segment (more
-    /// than 2^28 nodes: #169).
+    /// than 2^28 nodes: #169). The set is then unchanged.
     ///
     /// # Panics
     ///
     /// Never: every bit set is a node id.
-    pub fn list_into(&self, out: &mut NodeList<'g>) -> Result<(), Error> {
+    pub fn drain_into(&mut self, out: &mut NodeList<'g>) -> Result<(), Error> {
         let words = self.words.as_slice().ok_or(SEGMENTS)?;
         let ids = &mut out.ids;
         ids.clear();
-        // The nodes of word `w`, holding `x`, in order.
-        let bits = |w: usize, mut x: u64, put: &mut dyn FnMut(u32)| {
+        // The nodes of word `w`, which is emptied, in order. The set is borrowed
+        // mutably, so a plain store is enough.
+        let take = |w: usize, put: &mut dyn FnMut(u32)| {
+            let mut x = words[w].load(Ordering::Relaxed);
+            if x != 0 {
+                words[w].store(0, Ordering::Relaxed);
+            }
             let base = u32::try_from(w * 64).expect("a node id");
             while x != 0 {
                 put(base | x.trailing_zeros());
@@ -436,51 +470,53 @@ impl<'g> NodeSet<'g> {
             let all = ids.as_mut_slice().ok_or(SEGMENTS)?;
             let mut at = 0;
             for w in touched {
-                bits(w, words[w].load(Ordering::Relaxed), &mut |id| {
+                take(w, &mut |id| {
                     all[at] = id;
                     at += 1;
                 });
             }
-            return Ok(());
-        }
-        let counts = par::map_ranges(words.len(), GRAIN, |r| {
-            words[r]
-                .iter()
-                .map(|w| w.load(Ordering::Relaxed).count_ones() as usize)
-                .sum::<usize>()
-        });
-        ids.try_resize(counts.iter().sum(), 0)?;
-        let all = ids.as_mut_slice().ok_or(SEGMENTS)?;
-        let mut pieces = Vec::new();
-        let mut rest = all;
-        for (k, &c) in counts.iter().enumerate() {
-            let (mine, others) = Split::split_at(rest, c);
-            pieces.push((k, mine));
-            rest = others;
-        }
-        par::for_each_chunk_mut(&mut pieces, NonZeroUsize::MIN, |_, chunk| {
-            for (k, dst) in chunk.iter_mut() {
-                let first = *k * GRAIN.get();
-                let mine = &words[first..(first + GRAIN.get()).min(words.len())];
-                let mut at = 0;
-                for (w, word) in (first..).zip(mine) {
-                    bits(w, word.load(Ordering::Relaxed), &mut |id| {
-                        dst[at] = id;
-                        at += 1;
-                    });
-                }
+        } else {
+            let counts = par::map_ranges(words.len(), GRAIN, |r| {
+                words[r]
+                    .iter()
+                    .map(|w| w.load(Ordering::Relaxed).count_ones() as usize)
+                    .sum::<usize>()
+            });
+            ids.try_resize(counts.iter().sum(), 0)?;
+            let all = ids.as_mut_slice().ok_or(SEGMENTS)?;
+            let mut pieces = Vec::new();
+            let mut rest = all;
+            for (k, &c) in counts.iter().enumerate() {
+                let (mine, others) = Split::split_at(rest, c);
+                pieces.push((k, mine));
+                rest = others;
             }
-        });
+            par::for_each_chunk_mut(&mut pieces, NonZeroUsize::MIN, |_, chunk| {
+                for (k, dst) in chunk.iter_mut() {
+                    let first = *k * GRAIN.get();
+                    let mut at = 0;
+                    for w in first..(first + GRAIN.get()).min(words.len()) {
+                        take(w, &mut |id| {
+                            dst[at] = id;
+                            at += 1;
+                        });
+                    }
+                }
+            });
+        }
+        for s in self.summary.segments_mut().flatten() {
+            *s.get_mut() = 0;
+        }
         Ok(())
     }
 }
 
 /// Nodes of the plan of brand `'g` in a list, in increasing order when made by
-/// [`NodeSet::list_into`]: a frontier.
+/// [`NodeSet::drain_into`]: a frontier.
 #[derive(Debug)]
 pub struct NodeList<'g> {
-    /// Every id is a node of the plan. Only `list_into` and `push` write it.
-    /// `list_into` fills with 0 before it writes the ids; 0 is a node, because a set bit
+    /// Every id is a node of the plan. Only `drain_into` and `push` write it.
+    /// `drain_into` fills with 0 before it writes the ids; 0 is a node, because a set bit
     /// means `n > 0`, so the invariant holds also if a fill stops early.
     ids: SegVec<u32>,
     brand: Brand<'g>,
@@ -587,10 +623,13 @@ mod tests {
         assert!(!set.contains(nodes[1]));
         let mut out = NodeList::new(&memory);
         out.push(nodes[3]).unwrap();
-        set.list_into(&mut out).unwrap();
+        set.drain_into(&mut out).unwrap();
         assert_eq!(out.as_slice().unwrap(), &[nodes[2], nodes[4]]);
+        set.drain_into(&mut out).unwrap();
+        assert!(out.is_empty());
+        assert!(set.insert(list[2]) && !set.insert(list[2]));
         set.clear();
-        set.list_into(&mut out).unwrap();
+        set.drain_into(&mut out).unwrap();
         assert!(out.is_empty());
     }
 }

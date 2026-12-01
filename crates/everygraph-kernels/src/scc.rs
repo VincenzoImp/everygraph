@@ -28,14 +28,14 @@
 //! labels and the work do not depend on the threads, the chunking or the source.
 
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par, usize_of};
 
-use crate::components::unite;
 use crate::edge_map::{
-    Error, FRONTIER_GRAIN, Node, NodeCells, NodeList, NodeSet, Plan, Reduce, Source, ix,
+    Error, FRONTIER_GRAIN, Frontier, Node, NodeCells, NodeList, NodeSet, Plan, Reduce, Source, ix,
     one_segment, one_segment_mut,
 };
 use crate::traversal::{self, Bfs, UNREACHED};
@@ -238,7 +238,7 @@ impl<'g> State<'g> {
 
     /// `v` is in the component of source `s`.
     fn join(&self, v: Node<'g>, s: Node<'g>) {
-        unite(&self.parent, v, s);
+        self.parent.unite(v, s);
         self.done.insert(v);
     }
 }
@@ -350,8 +350,7 @@ pub fn scc<'g, S: Source>(
         if taken == 0 {
             continue;
         }
-        batch.list_into(&mut sources)?;
-        batch.clear();
+        batch.drain_into(&mut sources)?;
         let most = u64::from(n).saturating_mul(taken);
         let ahead = reach(out, &state, sources.as_slice()?, most, memory)?;
         let back = reach(inn, &state, sources.as_slice()?, most, memory)?;
@@ -392,13 +391,11 @@ fn reach<'g, S: Source>(
         }
     });
     pairs.len = sources.len() as u64;
-    let mut frontier = NodeList::new(memory);
-    frontier.extend_from_slice(sources)?;
-    let mut next = plan.node_set(memory)?;
+    let mut frontier = Frontier::new(plan, memory)?;
+    frontier.start(sources)?;
     let mut step = 0;
-    while !frontier.is_empty() {
+    frontier.rounds(|nodes, next| {
         let (now, then) = (mark(step), mark(step + 1));
-        let nodes = frontier.as_slice()?;
         let home = |v: Node<'g>| state.part[v.index()].load(Relaxed);
         let open = |v: Node<'g>, u: Node<'g>| !state.done.contains(u) && home(u) == home(v);
         // New sources times degree bound what the step adds, from the index alone. The
@@ -467,10 +464,9 @@ fn reach<'g, S: Source>(
             );
             at = end;
         }
-        next.list_into(&mut frontier)?;
-        next.clear();
         step += 1;
-    }
+        Ok(ControlFlow::Continue(()))
+    })?;
     Ok(pairs)
 }
 
