@@ -20,6 +20,7 @@ labels: type:experiment, area:algorithms, P1, risk:medium, size:L, lab-evidence
 
 **Acceptance criteria**
 - [ ] SSSP on road graphs: on europe-osm ours ran more than 2.5 min per source before it was stopped, against PASGAL's 0.87 s (PR #529, exploratory); find the cause (Δ choice, bucket structure, frontier handling) and record an interleaved A/B against PASGAL and GAP on two road graphs.
+- [ ] Long chains: k-core and BFS on `path-29` (537 M nodes, PR #551) take O(n) rounds, and k-core had not finished after 10 min. A round's fixed cost (frontier setup, thread wake-ups) is found and cut so a round that touches a few nodes costs a few nodes' work, as GBBS's sparse rounds do; the path and roadnet-ca recorded before and after.
 - [ ] Each arm above has a lab README with the interleaved A/B (ratio with interval, graphs, threads, precision, storage) and a decision: landed, or dropped with the cause.
 - [ ] Each landed arm keeps result hashes identical on the determinism grid ({{#m3-11-determinism-ci}}).
 - [ ] The official window of {{#f2-99-close}} records the final comparison per kernel; each remaining gap has its cause and an issue.
