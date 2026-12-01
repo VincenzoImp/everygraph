@@ -46,11 +46,11 @@
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
-//!   graph file's data part around the page cache (`direct`) only when the bytes the cache
-//!   holds of it and the memory free beside the budget together are less than its bytes;
-//!   through the cache (`buffered`) otherwise, and where the platform or the file system
-//!   cannot read direct (`ReadModes::direct`). The other regimes, and a graph in memory,
-//!   read in place (`mapped`).
+//!   graph file's data part around the page cache (`direct`) only when the memory the
+//!   page cache could use for it beside the budget, the bytes it holds of it counted once,
+//!   is less than its bytes (`cache_room`); through the cache (`buffered`) otherwise, and
+//!   where the platform or the file system cannot read direct (`ReadModes::direct`). The
+//!   other regimes, and a graph in memory, read in place (`mapped`).
 //! - **Access advice per phase** (ADR 0029): `MADV_RANDOM` only for a random-access
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
@@ -785,12 +785,13 @@ enum ReadWhy {
     Memory,
     /// The caller forced it.
     Forced,
-    /// The page cache holds this many bytes of the edges, and can keep the rest.
+    /// The page cache holds this many bytes of the edges, and can keep the rest only with
+    /// them.
     Cached(u64),
-    /// The page cache can keep the edges: this many bytes are free beside the budget.
+    /// The page cache can keep the edges: it could use this many bytes beside the budget.
     Fits(u64),
-    /// It can neither keep them, with this many bytes free beside the budget, nor holds
-    /// enough of them that it could keep the rest.
+    /// It cannot: it could use this many bytes beside the budget, what it holds of the
+    /// edges included.
     TooSmall(u64),
     /// The memory free is not known.
     Unknown,
@@ -801,7 +802,7 @@ enum ReadWhy {
 /// The read mode of a plan in `regime` on `graph`, within a budget of `budget` bytes,
 /// and why (module documentation). Data the page cache holds, or can keep beside what it
 /// holds, is never read direct; a few pages it holds (the read-ahead of opening the
-/// file's index) do not decide.
+/// file's index) do not decide, and no cached byte counts twice ([`cache_room`]).
 fn read_mode(
     regime: Regime,
     graph: &Graph,
@@ -820,19 +821,33 @@ fn read_mode(
         (None, None) if cached < graph.data_bytes => (ReadMode::Buffered, ReadWhy::Unknown),
         (None, None) => (ReadMode::Buffered, ReadWhy::Cached(cached)),
         (None, Some(m)) => {
-            let free = m.available().saturating_sub(budget);
-            if free >= graph.data_bytes {
-                (ReadMode::Buffered, ReadWhy::Fits(free))
-            } else if cached.saturating_add(free) >= graph.data_bytes {
+            let room = cache_room(&m, budget, cached);
+            if room < graph.data_bytes {
+                (ReadMode::Direct, ReadWhy::TooSmall(room))
+            } else if cached > 0 && room - cached < graph.data_bytes {
                 (ReadMode::Buffered, ReadWhy::Cached(cached))
             } else {
-                (ReadMode::Direct, ReadWhy::TooSmall(free))
+                (ReadMode::Buffered, ReadWhy::Fits(room))
             }
         }
     };
     match (chosen, stored.direct) {
         ((ReadMode::Direct, _), Err(no)) => (ReadMode::Buffered, ReadWhy::NoDirect(no)),
         _ => chosen,
+    }
+}
+
+/// The memory the page cache could use for the data part beside a budget of `budget`
+/// bytes, the `cached` bytes it holds of it counted once. The machine's available memory
+/// (Linux `MemAvailable`, Windows' available physical memory) counts reclaimable page
+/// cache, these bytes included. What a limit leaves counts none of them: a control group's
+/// usage (`memory.current`) holds the page cache charged to it, and a job object's commit
+/// charge holds no page cache; so they are added to it.
+fn cache_room(m: &SystemMemory, budget: u64, cached: u64) -> u64 {
+    let machine = m.machine_available.saturating_sub(budget);
+    match m.limit_available {
+        Some(left) => machine.min(left.saturating_add(cached).saturating_sub(budget)),
+        None => machine,
     }
 }
 

@@ -2853,21 +2853,70 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
             format!("the page cache can keep the edges: {data} B free")
         )
     );
-    // A few cached pages do not decide: what the cache holds and what it can keep beside
-    // it do, together.
+    // Each cached byte counts once. `MemAvailable` counts the page cache, these bytes
+    // included: a 10 GB data part with 6 GB cached and 1 GB more available reads direct.
+    let (six, one) = (data * 6 / 10, data / 10);
     assert_eq!(
-        read(Some(data - 2), disk(Some(1)), streamed).0,
-        ReadMode::Direct
-    );
-    assert_eq!(
-        read(Some(data - 2), disk(Some(2)), streamed),
+        read(Some(six + one), disk(Some(six)), streamed),
         (
-            ReadMode::Buffered,
-            "the page cache holds 2 B of the edges".into()
+            ReadMode::Direct,
+            format!("the page cache cannot keep the edges: {} B free", six + one)
         )
     );
     assert_eq!(
-        read(Some(0), disk(Some(data)), streamed),
+        read(Some(data), disk(Some(six)), streamed),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {six} B of the edges")
+        )
+    );
+    // A few cached pages do not decide.
+    assert_eq!(
+        read(Some(data - 1), disk(Some(1)), streamed).0,
+        ReadMode::Direct
+    );
+    // What a control group's limit leaves counts none of the cached bytes (its usage,
+    // `memory.current`, holds the page cache charged to it): they are added to it.
+    let limited = |left: u64, cached| {
+        let memory = SystemMemory::new(
+            1 << 40,
+            budget + (1 << 30),
+            Some(1 << 35),
+            Some(budget + left),
+        );
+        let machine = Machine {
+            memory: Some(memory),
+            ..machine()
+        };
+        let graph = Graph {
+            stored: disk(Some(cached)),
+            ..s.graph()
+        };
+        read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, streamed)).unwrap())
+    };
+    assert_eq!(
+        limited(one, six),
+        (
+            ReadMode::Direct,
+            format!("the page cache cannot keep the edges: {} B free", six + one)
+        )
+    );
+    assert_eq!(
+        limited(data - six, six),
+        (
+            ReadMode::Buffered,
+            format!("the page cache holds {six} B of the edges")
+        )
+    );
+    assert_eq!(
+        limited(data, 0),
+        (
+            ReadMode::Buffered,
+            format!("the page cache can keep the edges: {data} B free")
+        )
+    );
+    assert_eq!(
+        read(Some(data), disk(Some(data)), streamed),
         (
             ReadMode::Buffered,
             format!("the page cache holds {data} B of the edges")
@@ -3035,12 +3084,16 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
     let part = FileRange::new(&file, start..start + data.len()).unwrap();
     let bytes = index.data_bytes();
     let cold = planner::Stored::of(&part);
-    // What the read-around of the index brings in depends on the kernel and the drive:
-    // a few pages, never the data part.
-    assert!(
-        cold.cached.unwrap() < bytes / 4,
-        "{cold:?} of {bytes} B: evicted, then read around the index only"
-    );
+    // The read-around of the index brings in a few pages of the data part, never all
+    // of it; how many depends on the kernel and the drive. With none, the case this test
+    // is for (a rule that reads buffered once any byte is cached) does not arise.
+    let cached = cold.cached.unwrap();
+    assert!(cached < bytes / 4, "{cold:?} of {bytes} B");
+    if cached == 0 {
+        eprintln!("skipped: opening the graph read nothing of its data part ahead here");
+        std::fs::remove_file(&path).unwrap();
+        return;
+    }
     let op = pagerank("full");
     let budget = 1 << 30;
     let plan = |stored, free| {
@@ -3066,7 +3119,8 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
     stream.read_at(0, &mut all).unwrap();
     let warm = planner::Stored::of(&part);
     assert_eq!(warm.cached, Some(bytes));
-    assert_eq!(plan(warm, 0), ReadMode::Buffered);
+    // Available memory counts the cached data part.
+    assert_eq!(plan(warm, bytes), ReadMode::Buffered);
     drop((container, file));
     std::fs::remove_file(&path).unwrap();
 }

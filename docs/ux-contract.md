@@ -289,11 +289,12 @@ contract fixes the names and the words.
 place, through the graph file's memory map or from memory; every regime but `streamed`
 reads so, and so does a graph that was never written. A streamed operation reads the
 data part `direct` (around the page cache) only when the page cache can neither keep it
-nor already holds it: the bytes of it the page cache holds (`cachestat` or `mincore` on
-Linux) and the memory the operating system could give the page cache beside the budget
-(the memory available to the process less the budget) are together less than the edge
-bytes. A few cached pages, such as the read-ahead of opening the file's index, do not
-decide. It reads `buffered` otherwise, because the page cache then serves the repeated
+nor already holds it: the memory the operating system could give the page cache beside
+the budget, the bytes of the data part it holds (`cachestat` or `mincore` on Linux)
+counted once, is less than the edge bytes. The machine's available memory (Linux
+`MemAvailable`) already counts those cached bytes; what a control group's limit leaves
+does not, since its usage holds them, so they are added to it. A few cached pages, such
+as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
@@ -306,9 +307,9 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 | `in place, through the graph file's memory map` | not streamed |
 | `in place, from memory` | a graph that was never written |
 | `the page cache can keep the edges: 12 GB free` | buffered: the memory free beside the budget is at least the edge bytes |
-| `the page cache holds 2.1 GB of the edges` | buffered: these and the memory free beside the budget are at least the edge bytes |
+| `the page cache holds 2.1 GB of the edges` | buffered: the page cache can keep the edges only with the bytes it holds of them |
 | `the free memory is not known` | buffered: the platform reports no memory figure |
-| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory free beside the budget and the cached bytes are together less than the edge bytes |
+| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory the page cache could use beside the budget, its cached bytes of the edges included once, is less than the edge bytes |
 | `this platform reads through the page cache` | buffered in place of direct: macOS, Windows |
 | `the graph file is on a file system held in memory` | buffered in place of direct: tmpfs, ramfs |
 | `the file system refuses direct reads` | buffered in place of direct: the direct open, or the direct read of one block, failed |
