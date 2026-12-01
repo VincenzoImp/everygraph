@@ -56,6 +56,7 @@ mod column_tests;
 #[cfg(test)]
 mod tests;
 
+use std::alloc::Allocator;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -392,8 +393,10 @@ pub enum BuildError {
     InputChanged,
     /// The graph exceeds a limit of the format.
     TooLarge(&'static str),
-    /// The scratch storage failed.
+    /// The scratch storage could not be made or written.
     Scratch(io::Error),
+    /// The scratch storage could not be read back, or does not hold what was written.
+    ScratchRead(io::Error),
     /// The output container failed.
     Container(ContainerError),
     /// The encoder refused its input (an internal error).
@@ -431,6 +434,7 @@ impl fmt::Display for BuildError {
             Self::InputChanged => f.write_str("the input changed while it was read"),
             Self::TooLarge(what) => write!(f, "the graph is too large: {what}"),
             Self::Scratch(e) => write!(f, "temporary storage failed: {e}"),
+            Self::ScratchRead(e) => write!(f, "temporary storage could not be read: {e}"),
             Self::Container(e) => e.fmt(f),
             Self::Encode(e) => e.fmt(f),
             Self::Format(e) => e.fmt(f),
@@ -450,7 +454,7 @@ impl Error for BuildError {
             Self::Dictionary(e) => Some(e),
             Self::Budget(e) => Some(e),
             Self::Memory(e) => Some(e),
-            Self::Scratch(e) => Some(e),
+            Self::Scratch(e) | Self::ScratchRead(e) => Some(e),
             Self::Container(e) => Some(e),
             Self::Encode(e) => Some(e),
             Self::Format(e) => Some(e),
@@ -537,6 +541,26 @@ impl From<ColumnError> for BuildError {
     }
 }
 
+impl BuildError {
+    /// A read of the scratch that failed: spill files and the dictionary's sections. The
+    /// kind of a system error is kept, so that callers can tell, say, a missing file.
+    pub(crate) fn scratch_read(e: everygraph_core::ReadError) -> Self {
+        let kind = match &e {
+            everygraph_core::ReadError::Backend(cause) => cause
+                .downcast_ref::<io::Error>()
+                .map_or(io::ErrorKind::Other, io::Error::kind),
+            everygraph_core::ReadError::OutOfBounds { .. } => io::ErrorKind::UnexpectedEof,
+            _ => io::ErrorKind::Other,
+        };
+        Self::ScratchRead(io::Error::new(kind, e))
+    }
+
+    /// Scratch bytes read back that are not what was written.
+    pub(crate) fn scratch_damaged(what: &'static str) -> Self {
+        Self::ScratchRead(io::Error::new(io::ErrorKind::InvalidData, what))
+    }
+}
+
 impl From<DigestError> for BuildError {
     fn from(e: DigestError) -> Self {
         match e {
@@ -548,12 +572,6 @@ impl From<DigestError> for BuildError {
             }),
             other => Self::Digest(other),
         }
-    }
-}
-
-impl From<everygraph_core::ReadError> for BuildError {
-    fn from(e: everygraph_core::ReadError) -> Self {
-        Self::Text(TextError::Read(e))
     }
 }
 
@@ -1108,7 +1126,9 @@ fn copy_dictionary<D: ByteSource, K: ByteSink>(
         let mut at = 0;
         while at < source.len() {
             let n = usize::try_from((source.len() - at).min(widen(PIECE))).expect("below PIECE");
-            source.read_at(at, &mut buf[..n])?;
+            source
+                .read_at(at, &mut buf[..n])
+                .map_err(BuildError::scratch_read)?;
             section.write(&buf[..n])?;
             at += widen(n);
         }
@@ -1238,17 +1258,19 @@ fn check_adjacency<S: ByteSource>(
 
 /// Section `name` of the container in `source` (`entry` its entry) read whole into
 /// memory, for which `held` grows by three times its length: the bytes and what a parser
-/// builds beside them (an index's sequences, the copy of an `.events` sequence).
+/// builds beside them (an index's sequences, the copy of an `.events` sequence). The
+/// bytes come from the pages of `held`'s accountant, so a large section is given back to
+/// the system, or kept for reuse inside the ledger, when it is dropped.
 pub(crate) fn read_section<R: ByteSource>(
     source: &R,
     entry: Option<&Entry>,
     name: &str,
     held: &mut Reservation,
-) -> Result<Vec<u8>, BuildError> {
+) -> Result<Vec<u8, &'static (dyn Allocator + Sync)>, BuildError> {
     let entry = entry.ok_or_else(|| ContainerError::NoSuchSection(name.into()))?;
     let len = usize::try_from(entry.len).map_err(|_| BuildError::TooLarge("a section"))?;
     held.try_grow(entry.len.saturating_mul(3))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::new_in(held.memory().pages().allocator());
     bytes
         .try_reserve_exact(len)
         .map_err(|_| MemoryError::AllocationFailed {

@@ -367,7 +367,7 @@ pub(super) fn raw_fits(graph: &Graph) -> bool {
 }
 
 /// Half of the memory free now (P-11).
-pub(super) fn default_budget(memory: Option<SystemMemory>) -> u64 {
+pub fn default_budget(memory: Option<SystemMemory>) -> u64 {
     memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.available() / 2)
 }
 

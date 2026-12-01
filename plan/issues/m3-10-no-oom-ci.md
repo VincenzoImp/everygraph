@@ -25,8 +25,8 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 - [ ] Each nightly finding is replayed by CI from its recipe at three sizes.
 - [ ] For each operation and graph of the corpus, the smallest budget named by a refusal runs to completion (a test).
 - [ ] Memory estimates are monotone in the budget for every operation, on the corpus and on the statistics of the matrix graphs (an estimate-only test, no timing).
-- [ ] The cgroup monitor of {{#m2-19-allocator-policy}} runs in every scope; the tracer's Leiden case that thrashed under 16 GiB is a case of the matrix.
+- [ ] The cgroup monitor of {{#f2-21-cgroup-monitor}} runs in every scope; the tracer's Leiden case that thrashed under 16 GiB is a case of the matrix.
 - [ ] The macOS and Windows jobs record process peaks beside ledger peaks for every operation; two concurrent operations in one process stay within one budget (Linux, under `MemoryMax`).
 - [ ] Tier-2 real graphs run in the nightly matrix (fetched by the job, or a datasets cache).
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#m2-19-allocator-policy}}, {{#f2-01-read-mode-residency}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#m2-19-allocator-policy}}, {{#f2-21-cgroup-monitor}}, {{#f2-01-read-mode-residency}}

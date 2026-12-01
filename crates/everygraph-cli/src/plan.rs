@@ -119,7 +119,13 @@ impl Plan {
             ..build::GraphOptions::default()
         };
         let options = build::BuildOptions::new(graph, threads);
-        let estimate = build::estimate(&sample.build, &options, budget);
+        // The build plans in the ledger: the budget less the reserve (P-21), which the
+        // smallest budget shown adds back.
+        let ledger = everygraph_core::ledger_within(budget, threads.get(), 0);
+        let mut estimate = build::estimate(&sample.build, &options, ledger);
+        let smallest = estimate.smallest_budget;
+        estimate.smallest_budget =
+            smallest.saturating_add(everygraph_core::reserve(threads.get(), 0, smallest));
         let text_bytes = match reader.layout().compression {
             Compression::None => reader.source().len(),
             _ => reader.source().len() * MODEL_COMPRESSION_RATIO,
@@ -446,13 +452,12 @@ impl Plan {
 fn machine_json(machine: &Machine) -> String {
     let memory = machine.memory;
     format!(
-        "{{\"cores\":{},\"hardware_threads\":{},\"memory_bytes\":{}{},\
-         \"memory_limit_bytes\":{}}}",
+        "{{\"cores\":{},\"hardware_threads\":{}{},\"memory_limit_bytes\":{}}}",
         machine.cores,
         machine.hardware_threads,
-        memory.map_or(0, |m| m.machine_total),
         memory.map_or_else(String::new, |m| format!(
-            ",\"memory_free_bytes\":{}",
+            ",\"memory_bytes\":{},\"memory_free_bytes\":{}",
+            m.machine_total,
             m.available()
         )),
         memory
@@ -509,12 +514,14 @@ mod tests {
             memory: None,
         };
         let doc: Value = serde_json::from_str(&machine_json(&unknown)).unwrap();
+        assert!(doc.get("memory_bytes").is_none(), "{doc}");
         assert!(doc.get("memory_free_bytes").is_none(), "{doc}");
         let known = Machine {
             memory: Some(SystemMemory::new(100, 60, None, None)),
             ..unknown
         };
         let doc: Value = serde_json::from_str(&machine_json(&known)).unwrap();
+        assert_eq!(doc["memory_bytes"], 100, "{doc}");
         assert_eq!(doc["memory_free_bytes"], 60, "{doc}");
         assert_eq!(free_bytes(None), "");
         let disk = Disk {

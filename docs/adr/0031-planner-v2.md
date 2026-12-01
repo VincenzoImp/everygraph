@@ -41,7 +41,7 @@ documentation):
   mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), dirty
   pages when a direct write falls back to buffered, and the rounding of transparent huge
   pages.
-- **macOS.** No limit can be set on a process, so the cgroup monitor (#167) has nothing
+- **macOS.** No limit can be set on a process, so the cgroup monitor (`f2-21-cgroup-monitor`) has nothing
   to read. The runner probe compared the engine's own peak with its estimate; that peak
   does not see memory outside the ledger.
 - **Windows.** The system does not overcommit. An allocation is charged against the
@@ -207,7 +207,8 @@ macOS and Windows memory limits is from their documentation, not measured here.
   source (`f1-04-source-seal`). Adaptation at pass boundaries is
   `f2-14-planner-adaptation`; the frontier regime is `f2-15-frontier-out-of-core`. The
   CLI plans through it (`f1-08-cli-planner`; audit D-14, D-16, D-17).
-- The process-wide ledger, the reserve, the allocators and the cgroup monitor are #167.
+- The process-wide ledger, the reserve and the allocators are #167; the cgroup monitor
+  and the peaks of macOS and Windows as run facts are `f2-21-cgroup-monitor`.
   Python's process-wide budget (`eg.config`) is `f5-01-python-core`.
 - The F0 rework deletes the time model and its constants (REPORT § 6.13).
 - The executor measures every pass and writes the rates into the provenance and
@@ -237,7 +238,6 @@ macOS and Windows memory limits is from their documentation, not measured here.
 
 ## Closed by
 
-#53 (no OOM on the product sources); #167 (the process-wide ledger and the allocators);
-#296 (thrash refusal); `f1-02-result-model` (the plan and its adaptations in the run
-facts); `f1-07-planner-v2`; `f2-14-planner-adaptation`; `f2-15-frontier-out-of-core`;
-the matrix of ADR 0030.
+#53 (no OOM on the product sources); #560 (`f2-24-direct-io-buffers-accounted`: the
+last buffers outside the ledger); #296 (thrash refusal); `f1-07-planner-v2`;
+`f2-14-planner-adaptation`; `f2-15-frontier-out-of-core`; the matrix of ADR 0030.

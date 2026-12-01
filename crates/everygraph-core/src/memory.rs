@@ -34,6 +34,18 @@
 //! What the machine has (physical memory, a container's limit) is read outside this
 //! crate, through [`MemoryProbe`]: the core does not read `/proc` or cgroups.
 //!
+//! # One ledger per process
+//!
+//! The budget is the process's (ADR 0031, "Promise 2"). A process makes one root
+//! [`Budget`], of the budget less the [`reserve`] (`docs/ux-contract.md` P-21), and
+//! every graph and every call reserves from it: a call through a
+//! [`Budget::within`] the root, which claims the call's plan before any work, so that a
+//! call that does not fit beside the others is refused before it starts. The command
+//! line and the Python module do this. A Rust program that embeds the engine gets the
+//! same guarantee when it does the same: one root for the process, of its budget less
+//! the reserve, with `everygraph_io::PAGES` as its pages, and every call within it.
+//! Memory the program allocates itself is not the engine's and is not counted.
+//!
 //! # Where the buffers come from
 //!
 //! The budget bounds the process's anonymous memory, not only the ledger
@@ -45,7 +57,8 @@
 //! allocator that a native build points at `everygraph_io::PAGES`, which maps every
 //! large block on its own and unmaps it when the block is freed. The core makes no
 //! system call: it only holds the allocator it is given. [`Pages::HEAP`], the global
-//! allocator, is the default and what wasm32 uses.
+//! allocator, is the default and what wasm32 uses. An allocator may keep freed blocks for
+//! reuse ([`Kept`]); a root budget counts them as held.
 
 use std::alloc::{Allocator, Global};
 use std::error::Error;
@@ -54,8 +67,10 @@ use std::io;
 use std::sync::Arc;
 
 mod budget;
+mod reserve;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
+pub use reserve::{PROCESS_RESERVE, ledger_within, reserve};
 
 /// How a page backend rounds a block: a block of [`from`](Self::from) bytes or more
 /// holds whole pages of [`page`](Self::page) bytes. A ledger counts each array so
@@ -100,6 +115,18 @@ pub struct Pages {
     name: &'static str,
     allocator: &'static (dyn Allocator + Sync),
     rounding: fn() -> Rounding,
+    kept: Option<&'static dyn Kept>,
+}
+
+/// The blocks an allocator keeps after they are freed, to give them out again without
+/// fresh page faults. A root [`Budget`] counts them as held: it gives some back before
+/// a reservation would take the ledger and the kept blocks together above its limit.
+pub trait Kept: Sync {
+    /// Bytes kept now.
+    fn bytes(&self) -> u64;
+
+    /// Gives back to the system at least `bytes` of what is kept, or all of it.
+    fn give_back(&self, bytes: u64);
 }
 
 impl Pages {
@@ -116,6 +143,7 @@ impl Pages {
             name,
             allocator,
             rounding: none,
+            kept: None,
         }
     }
 
@@ -124,6 +152,28 @@ impl Pages {
     #[must_use]
     pub const fn with_rounding(self, rounding: fn() -> Rounding) -> Self {
         Self { rounding, ..self }
+    }
+
+    /// The same pages, whose allocator keeps freed blocks as `kept` says.
+    #[must_use]
+    pub const fn keeping(self, kept: &'static dyn Kept) -> Self {
+        Self {
+            kept: Some(kept),
+            ..self
+        }
+    }
+
+    /// Bytes the allocator keeps of freed blocks.
+    #[must_use]
+    pub fn kept(&self) -> u64 {
+        self.kept.map_or(0, Kept::bytes)
+    }
+
+    /// Gives back at least `bytes` of the kept blocks, or all of them.
+    pub fn give_back(&self, bytes: u64) {
+        if let Some(kept) = self.kept {
+            kept.give_back(bytes);
+        }
     }
 
     /// The name given to [`new`](Self::new).

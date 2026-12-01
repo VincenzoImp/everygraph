@@ -1075,7 +1075,7 @@ impl<F: Store> Job<F> {
                 let n = usize::try_from((source.len() - at).min(widen(PIECE))).unwrap_or(0);
                 source
                     .read_at(at, &mut buf[..n])
-                    .map_err(|e| WriteError::Build(e.into()))?;
+                    .map_err(|e| WriteError::Build(BuildError::scratch_read(e)))?;
                 file.write_at(at, &buf[..n]).map_err(failed)?;
                 hasher.update(&buf[..n]);
                 at += widen(n);

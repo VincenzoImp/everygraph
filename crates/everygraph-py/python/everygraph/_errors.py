@@ -148,6 +148,16 @@ def _ways(document: Mapping[str, Any]) -> list[Way]:
     return [Way(w["command"], w["python"], w["note"], w.get("needs_bytes")) for w in document["ways_forward"]]
 
 
+def held_elsewhere(fields: Mapping[str, Any]) -> str | None:
+    """What the other graphs and calls of the process hold of its budget, when that took
+    the room a refused call needed (ADR 0031, "Promise 2")."""
+    held = fields.get("held_elsewhere_bytes", 0)
+    if not held:
+        return None
+    return (f"Other graphs and calls of this process hold {_text.size(held)} "
+            f"of its budget of {_text.size(fields['process_budget_bytes'])}.")
+
+
 def from_plan(fields: Mapping[str, Any], operation: str, where: str) -> EverygraphError:
     """The exception of a plan's refusal, from the engine's `fields`: its error document
     and, for a budget, the state and what it is. `InsufficientBudget` in the words of
@@ -167,6 +177,8 @@ def from_plan(fields: Mapping[str, Any], operation: str, where: str) -> Everygra
             after.append(f"This machine has {_text.size(machine)} of memory in all, so no budget on it is enough.")
         if fields["on_disk"]:
             after.append("The edges stay on disk either way.")
+        if elsewhere := held_elsewhere(fields):
+            after.append(elsewhere)
         return InsufficientBudget(
             message,
             why=" ".join(after) or None,
@@ -226,7 +238,10 @@ def raise_native(
         raise InsufficientBudget(
             f"{operation}() needs {_text.size(f['needs_bytes'])} for {f['step']}; "
             f"the budget is {_text.size(budget)}.",
-            why=f"{_text.size(f['available_bytes'])} of the budget was left when it was asked for.",
+            why=" ".join(filter(None, [
+                f"{_text.size(f['available_bytes'])} of the budget was left when it was asked for.",
+                held_elsewhere(f),
+            ])),
             ways_forward=ways,
             step=f["step"],
             needs_bytes=f["needs_bytes"],

@@ -265,7 +265,8 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
             plan.supplies,
             plan.machine.pages,
         );
-        let needs = (plan.graph.held + cost.peak()).max(plan.graph.opened);
+        let ledger = (plan.graph.held + cost.peak()).max(plan.graph.opened);
+        let needs = ledger + everygraph_core::reserve(plan.threads.get(), plan.graph.bytes, ledger);
         if needs <= plan.budget {
             let shown = match value {
                 Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
@@ -296,7 +297,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         "per-node state"
     };
     // The rest of what it needs: the readers' buffers, what the open graph and the
-    // session hold.
+    // session hold, and the reserve.
     let rest = smallest.saturating_sub(state);
     let mut why = format!(
         "{} needs {}: {} for {what} ({} nodes × {} bytes)",
@@ -544,7 +545,7 @@ impl Plan {
         let m = &self.machine;
         let memory = m.memory;
         let storage = m.storage;
-        let free_disk = storage.map_or(0, |s| s.free_bytes);
+        let free_disk = storage.map(|s| s.free_bytes);
         let g = &self.graph;
         let steps: Vec<Value> = self
             .steps()
@@ -568,7 +569,11 @@ impl Plan {
             .collect();
         let output_path = (self.stored && !g.kept).then(|| g.path.clone()).flatten();
         let output = if output_path.is_some() {
-            json!({"path": output_path, "kind": "result", "free_bytes": free_disk})
+            let mut output = json!({"path": output_path, "kind": "result"});
+            if let Some(free) = free_disk {
+                output["free_bytes"] = json!(free);
+            }
+            output
         } else {
             json!({"path": null, "kind": "none"})
         };
@@ -578,7 +583,17 @@ impl Plan {
             .as_deref()
             .and_then(|p| p.rsplit_once(['/', '\\']))
             .map_or(".", |(dir, _)| if dir.is_empty() { "/" } else { dir });
-        let doc = json!({
+        // A value the platform does not report is absent, never 0 (§ 3.6).
+        let mut machine = json!({
+            "cores": m.cores.get(),
+            "hardware_threads": m.hardware_threads.get(),
+        });
+        if let Some(x) = memory {
+            machine["memory_bytes"] = json!(x.total());
+            machine["memory_free_bytes"] = json!(x.available());
+        }
+        machine["memory_limit_bytes"] = json!(memory.and_then(|x| x.limit));
+        let mut doc = json!({
             "schema": 1,
             "operation": self.call.name(),
             "parameters": self.parameters(),
@@ -599,13 +614,7 @@ impl Plan {
                 },
             },
             "detected": null,
-            "machine": {
-                "cores": m.cores.get(),
-                "hardware_threads": m.hardware_threads.get(),
-                "memory_bytes": memory.map_or(0, |x| x.total()),
-                "memory_free_bytes": memory.map_or(0, |x| x.available()),
-                "memory_limit_bytes": memory.and_then(|x| x.limit),
-            },
+            "machine": machine,
             "budget": {
                 "memory_bytes": self.budget,
                 "memory_from": origin(self.budget_from),
@@ -634,12 +643,14 @@ impl Plan {
                 "path": scratch_dir,
                 "from": "default",
                 "memory_backed": storage.is_some_and(|s| s.memory_backed),
-                "free_bytes": free_disk,
             },
             "output": output,
             "fits": self.fits(),
             "refusal": self.refusal.as_ref().map(Refusal::document),
         });
+        if let Some(free) = free_disk {
+            doc["scratch"]["free_bytes"] = json!(free);
+        }
         doc.to_string()
     }
 }

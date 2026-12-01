@@ -122,7 +122,7 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
 
 ## Closed by
 
-#417 (the F1 exit: the guarantees in every cell of the validation subset); #167 (no OOM
-under `MemoryMax` = the budget: the first runs of the runner subset found the
-process above the planner's smallest budget); #420 (the cell above 2^27 nodes); #447
+#417 (the F1 exit: the guarantees in every cell of the validation subset); `f1-19-ingest-untracked-memory` (no OOM
+under `MemoryMax` = the budget: the nightly suite still finds ingest of text
+identifiers above it); #420 (the cell above 2^27 nodes); #447
 (the resident share's three ways); #451 (the official runs of the paired-round gate and the references).

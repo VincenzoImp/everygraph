@@ -635,7 +635,13 @@ fn numbers_out_of_range_are_said_in_sentences() {
 #[test]
 fn a_refusal_for_memory_claims_no_exact_smallest_budget() {
     let dir = graph("commands", "budget");
-    let out = run(&dir, &["run", "pagerank", "g.eg", "-m", "1kB", "--json"]);
+    // The reserve of one thread and the graph file, and 1 kB for the run itself.
+    let mapped = std::fs::metadata(dir.join("g.eg")).unwrap().len();
+    let budget = format!("{}", everygraph_core::reserve(1, mapped, 1000) + 1000);
+    let args = [
+        "run", "pagerank", "g.eg", "-m", &budget, "-t", "1", "--json",
+    ];
+    let out = run(&dir, &args);
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
     let doc = document(&out);
     schema::check("error", &doc).unwrap();
@@ -698,7 +704,7 @@ fn a_piped_table_is_printed_within_the_budget() {
     );
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_everygraph"))
         .current_dir(&dir)
-        .args(["run", "degrees", "p.eg", "-m", "40MB"])
+        .args(["run", "degrees", "p.eg", "-m", "60MB", "-t", "1"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -729,8 +735,8 @@ fn a_piped_table_is_printed_within_the_budget() {
     assert_eq!(child.wait().unwrap().code(), Some(0));
     assert_eq!(out.iter().filter(|&&b| b == b'\n').count(), 400_002);
     assert!(
-        peak < 40_000_000,
-        "{peak} bytes of anonymous memory, budget 40 MB"
+        peak < 60_000_000,
+        "{peak} bytes of anonymous memory, budget 60 MB"
     );
 }
 

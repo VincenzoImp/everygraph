@@ -342,9 +342,10 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         events: [None, None],
         directed: g.file.directed(),
     };
-    // What the plan counts outside the run's own budget: the open graph's indexes.
-    let limit = plan.budget().saturating_sub(g.facts.held);
-    let (mut seconds, mut hashes, mut ledger) = (Vec::new(), Vec::new(), 0_u64);
+    // What the plan counts outside the run's own budget: the open graph's indexes, and
+    // the reserve for what no ledger counts (P-21).
+    let limit = plan.ledger().saturating_sub(g.facts.held);
+    let (mut seconds, mut hashes, mut ledger, mut kept) = (Vec::new(), Vec::new(), 0_u64, 0_u64);
     for _ in 0..cell.repetitions.max(1) {
         let run_budget = Arc::new(budget(limit));
         let memory = Memory::from(Arc::clone(&run_budget));
@@ -360,7 +361,10 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             }
         };
         hashes.push(hash(&output));
-        ledger = ledger.max(run_budget.peak() + (plan.budget() - limit));
+        ledger = ledger.max(run_budget.peak() + g.facts.held);
+        // The freed blocks the page backend keeps, inside the root's limit: most at the
+        // end of a run, when its buffers are freed.
+        kept = kept.max(everygraph_io::PAGES.kept());
     }
     if hashes.windows(2).any(|w| w[0] != w[1]) {
         return Err(format!(
@@ -372,6 +376,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     record["hash"] = json!(hashes[0]);
     record["seconds_all"] = json!(seconds);
     record["ledger_peak_bytes"] = json!(ledger);
+    record["kept_bytes"] = json!(kept);
     record["read"] = json!({
         "bytes": traffic.bytes,
         "reads": traffic.reads,

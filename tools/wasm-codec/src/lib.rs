@@ -11,9 +11,9 @@
 //! the wasm32 run must print the same line (the decoder count included: 2 natively on
 //! x86-64 with SSSE3 or on AArch64, 2 in wasm32 with `simd128`).
 
-use everygraph_core::NodeId;
+use everygraph_core::{Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, encode,
+    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, ListError, encode,
 };
 
 fn splitmix64(state: &mut u64) -> u64 {
@@ -58,15 +58,25 @@ fn generate(nodes: u32, state: &mut u64) -> (Vec<u64>, Vec<u32>) {
 
 type Outcome = Result<Vec<u32>, DecodeError>;
 
+/// The decode error of a list; the check runs without a budget, so no other error occurs.
+fn decoded(list: Result<&[u32], ListError>) -> Outcome {
+    match list {
+        Ok(targets) => Ok(targets.to_vec()),
+        Err(ListError::Decode(e)) => Err(e),
+        Err(e) => panic!("unlimited memory refused a list: {e:?}"),
+    }
+}
+
 fn outcomes(adj: Adjacency<'_>) -> Vec<Outcome> {
     let index = adj.index();
     let mut out = Vec::new();
     let mut buf = Vec::new();
+    let mut held = Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous);
     for v in 0..index.nodes() {
         let id = NodeId::new(v);
-        out.push(adj.neighbors(id, &mut buf).map(<[u32]>::to_vec));
+        out.push(decoded(adj.neighbors(id, &mut buf, &mut held)));
         for k in [1, 3, 5] {
-            out.push(adj.neighbors_prefix(id, k, &mut buf).map(<[u32]>::to_vec));
+            out.push(decoded(adj.neighbors_prefix(id, k, &mut buf, &mut held)));
         }
     }
     let mut batch = Batch::default();

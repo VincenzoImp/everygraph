@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use everygraph_community::Mode;
 use everygraph_core::{ByteSource, Memory, MemoryError};
 use everygraph_engine::planner;
 use everygraph_engine::run::Call;
@@ -96,6 +97,23 @@ impl Input {
                 .expect("the graph file"),
             costs: (0..entries).map(|e| 1.0 + (e % 7) as f64).collect(),
         }
+    }
+
+    /// The budget in which an operation on this input has `ledger` bytes for its ledger,
+    /// beside its reserve (`docs/ux-contract.md` P-21).
+    #[must_use]
+    pub fn budget_for(&self, ledger: u64) -> u64 {
+        ledger.saturating_add(everygraph_core::reserve(
+            THREADS.get(),
+            self.graph.len(),
+            ledger,
+        ))
+    }
+
+    /// The ledger of an operation on this input within `budget`.
+    #[must_use]
+    pub fn ledger_within(&self, budget: u64) -> u64 {
+        everygraph_core::ledger_within(budget, THREADS.get(), self.graph.len())
     }
 
     /// Heap bytes the input holds: what a child process holds before the operation.
@@ -270,6 +288,8 @@ pub enum Kernel {
     Degrees,
     /// Leiden, deterministic mode.
     Leiden,
+    /// Leiden, fast mode.
+    LeidenFast,
 }
 
 /// An operation under test.
@@ -338,8 +358,8 @@ pub fn known(op: Op) -> Option<&'static Known> {
 }
 
 /// Every operation, each kernel in both regimes.
-pub const OPS: [Op; 20] = {
-    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, PageRank, Sssp, Wcc};
+pub const OPS: [Op; 21] = {
+    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, LeidenFast, PageRank, Sssp, Wcc};
     use Regime::{Mapped, Streamed};
     [
         Op::Ingest,
@@ -352,6 +372,7 @@ pub const OPS: [Op; 20] = {
         Op::Kernel(KCore, Mapped),
         Op::Kernel(Degrees, Mapped),
         Op::Kernel(Leiden, Mapped),
+        Op::Kernel(LeidenFast, Mapped),
         Op::Kernel(PageRank, Streamed),
         Op::Kernel(Bfs, Streamed),
         Op::Kernel(Hops, Streamed),
@@ -440,10 +461,10 @@ impl Op {
                 let g = Graph::open(&input.graph, memory)
                     .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
                 // Planned, as `run::execute` is: a budget below the plan's peak is
-                // refused before any work. The budget is what is left, and what the open
-                // file holds.
+                // refused before any work. The budget is what is left, what the open
+                // file holds, and the reserve, which the ledger leaves out.
                 let held = u64::try_from(g.index().heap_bytes()).unwrap_or(u64::MAX);
-                let budget = memory.available().saturating_add(held);
+                let budget = input.budget_for(memory.available().saturating_add(held));
                 if let Some(r) = kernel
                     .plan(&g, input, budget, 0)
                     .and_then(|p| p.refusal().cloned())
@@ -498,18 +519,19 @@ impl Kernel {
             Self::Wcc => ("components", None),
             Self::KCore => ("kcore", None),
             Self::Degrees => ("degrees", None),
-            Self::Hops | Self::Sssp | Self::Leiden => return None,
+            Self::Hops | Self::Sssp | Self::Leiden | Self::LeidenFast => return None,
         };
         everygraph_engine::call(name, given).ok()
     }
 
-    /// The planner's smallest budget for this kernel on [`THREADS`] threads, with the
-    /// opening of the graph file: what [`Op::run`] does in the mapped regime.
+    /// The planner's smallest ledger for this kernel on [`THREADS`] threads, with the
+    /// opening of the graph file: what [`Op::run`] does in the mapped regime. The
+    /// reserve is left out, as the tests' ledgers leave it out.
     fn planned_minimum(self, input: &Input) -> Option<u64> {
         let g = Graph::open(&input.graph, &Memory::unlimited()).ok()?;
         let opened = g.container().get(OUT_INDEX)?.len.saturating_mul(3);
         self.plan(&g, input, u64::MAX >> 2, opened)
-            .map(|p| p.peak_bytes())
+            .map(|p| p.peak_bytes() - p.reserve())
     }
 
     /// The plan of this kernel on the open graph `g` of `input` within `budget`, the file
@@ -549,8 +571,15 @@ impl Kernel {
     /// Runs the kernel on `lists`.
     fn run<S: Source>(self, lists: &S, input: &Input, memory: &Memory) -> Result<(), Failure> {
         let settings = Settings::default();
-        if self == Self::Leiden {
-            let options = everygraph_community::Options::default();
+        if let Self::Leiden | Self::LeidenFast = self {
+            let options = everygraph_community::Options {
+                mode: if self == Self::Leiden {
+                    Mode::Deterministic
+                } else {
+                    Mode::Fast
+                },
+                ..everygraph_community::Options::default()
+            };
             return everygraph_community::leiden(lists, memory, settings, &options)
                 .map(drop)
                 .map_err(kernel);
@@ -587,7 +616,7 @@ impl Kernel {
             }
             Self::KCore => kcore::kcore(&plan, memory).map(drop),
             Self::Degrees => degrees::degrees(&plan, memory, Loop::Twice).map(drop),
-            Self::Leiden => Err(Error::Invalid("Leiden runs without a plan")),
+            Self::Leiden | Self::LeidenFast => Err(Error::Invalid("Leiden runs without a plan")),
         })
         .map_err(kernel)
     }

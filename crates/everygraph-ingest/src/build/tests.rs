@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use everygraph_core::{
-    Budget, ByteSink, ByteSource, Memory, MemorySource, NodeId, ReadError, WriteError,
+    Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, NodeId, ReadError, Reservation,
+    WriteError,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::container::{
@@ -153,11 +154,16 @@ fn lists_of(file: &Container<MemorySource<&[u8]>>, names: Names) -> Option<Vec<V
             .collect(),
         None => vec![1; usize::try_from(index.entries()).unwrap()],
     };
-    let mut buf = Vec::new();
+    let (mut buf, mut held) = (
+        Vec::new(),
+        Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous),
+    );
     let mut entries = multiplicities.into_iter();
     let lists = (0..index.nodes())
         .map(|v| {
-            let list = adjacency.neighbors(NodeId::new(v), &mut buf).unwrap();
+            let list = adjacency
+                .neighbors(NodeId::new(v), &mut buf, &mut held)
+                .unwrap();
             list.iter().map(|&t| (t, entries.next().unwrap())).collect()
         })
         .collect();
