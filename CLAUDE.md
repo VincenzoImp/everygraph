@@ -178,13 +178,15 @@ that were underspecified. The coordinator itself runs on the session's model.
 
 ### How agents work
 
-- **Parallel only where independent.** Agents run at the same time on separate issues,
-  experiments and reviews whose files and concepts do not overlap. A shared core
-  interface (the edge-map `Source` trait, the planner, the container, the registry) has
-  one owner at a time: a second stream that must change it is sequenced after the first.
-  Two limits bound the count, and the lower one applies: this machine's CPU (about eight
-  agents that run `cargo` at once, each with `CARGO_BUILD_JOBS=6`; reviewers count,
-  research does not) and the owner's usage window (about six agents at once).
+- **Right the first time, then parallel.** The aim is work that merges after one review
+  with no needless snag: no re-merge, no semantic break between pull requests, no second
+  CI run. Parallelism is a tool, not a target. Run agents at the same time only on issues
+  whose files and concepts do not overlap, and only as many as merge without friction;
+  when parallel work causes conflicts or re-runs, run fewer, or one at a time on the
+  critical path. A shared core interface (the edge-map `Source` trait, the planner, the
+  container, the registry) has one owner at a time: a second stream that must change it
+  is sequenced after the first. Upper bounds: this machine's CPU (about eight agents that
+  run `cargo` at once, each with `CARGO_BUILD_JOBS=6`) and the owner's usage window.
 - **Waits.** Start long commands in the background and act on their notification; fill
   a wait with ready work when there is some, but do not start agents only to fill it.
   Agents do not sit in a pull request waiting for slow external runs (the runner
