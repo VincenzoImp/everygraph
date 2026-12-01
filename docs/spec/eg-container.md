@@ -619,8 +619,8 @@ the same way: a crash (everything written, nothing, or one pending write whole o
 half way, or a header write turned to garbage), then a second update from the crashed
 image, which crashes at every step; and a commit to a file opened at an older commit (a
 damaged newest table), which crashes at every step and must leave the older or the new
-commit. The writes of one unsynced window never overlap, so applying any subset of them in program order covers
-every order in which they could reach the disk. That model is argued, not measured on
+commit. The writes of one unsynced window never overlap, so applying any subset of them
+in program order covers every order in which they could reach the disk. That model is argued, not measured on
 hardware. A real `kill -9` of a writing process (`crates/everygraph-io/tests/container.rs`)
 tests process death only: the page cache survives it, so it produces the "everything
 written" image, never a lost or torn write.
@@ -655,6 +655,11 @@ from the TOC alone (`Container::reclaimable_bytes`).
 - **Major version.** A reader refuses a major version it does not know, in either
   header block whose hash matches (§ 2, § 7). A new major version is needed when a
   reader of the previous one would misread the file.
+- **The block hash stays in every major version:** bytes 96–127 of a header block are
+  the unkeyed BLAKE3 hash, 32 bytes, of bytes 0–95. A reader of an older major version
+  recognizes a newer block only through that hash; without it, it would read the block
+  as torn and a 1.x writer could overwrite the newer commit. A later version may add
+  header fields after byte 128 under a hash of its own.
 - **Minor version.** A reader reads every minor version of its major. A new minor
   version may only add what an older reader can ignore: kinds, codecs, optional feature
   bits, longer TOC entries, meanings for reserved fields. A writer does not update a
@@ -726,9 +731,10 @@ so a crash leaves no stale lock.
   an older commit is intact: a power cut leaves garbage in one block, and the next
   commit to that block is torn after its byte order, beside a major version from the
   garbage. Production copies of a header do the same: ZFS opens the uberblock of the
-  highest transaction group among those whose checksum verifies, and btrfs the
-  superblock copy of the highest generation among those whose checksum verifies. The
-  cost is that a later major version keeps the block hash where 1.0 has it.
+  highest transaction group among those whose checksum verifies, and btrfs-progs'
+  `super-recover` takes the superblock copy of the highest generation among those whose
+  checksum verifies. The cost is that a later major version keeps the block hash where
+  1.0 has it.
 - **The TOC is the last committed item**, so the committed end follows from the header
   alone and a writer never needs to search for free space.
 - **Hashes are checked on use, not on open.** Opening a 15 GB file reads 4 KiB and the
