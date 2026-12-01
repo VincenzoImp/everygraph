@@ -27,3 +27,9 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
 
 **Design reference.** `docs/api-sketch.md` (the method is `g.communities()`, not `g.leiden()`; repeatable results are the default and the fast mode is labelled, `design/DECISIONS.md` 2026-11-25); the plan card and progress events of `docs/ux-contract.md`; `design/preview/style/terminal.html` for the command's output.
+
+**Where the rest went** (PR of this issue)
+- `everygraph run communities` and `g.communities()` come from the entry when the command line and Python are derived from the registry: {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}. Today both still write each operation by hand.
+- The per-level community tables and modularities need a result of more than one table (ADR 0033 has one): {{#m6-10-communities-python}} reads them from the stored hierarchy.
+- `use_direction`, and counted edges on a directed graph, need the projection to carry the weights of both arcs of a pair: not built yet.
+- The bound is loose where today's code is (exploratory, lj and orkut, 16 threads: reserved 0.10 to 0.16 of planned): a table per worker sized for a row of every node ({{#m4-19-leiden-thread-budget}}), and two quotient graphs of the level-0 entries each, whose real size the planner learns at the level boundary ({{#m4-04-ooc-leiden}}).
