@@ -18,4 +18,4 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - `cargo build -p everygraph-core --target wasm32-unknown-unknown` passes with default features off
 - A deliberately added `std::fs` call in `everygraph-core` fails CI
 
-**Pointers.** Lab constraints list in FINDINGS § G; lab crates `lab/b1-core`, `lab/g-wasm/core`.
+**Pointers.** Lab constraints list in FINDINGS § G; lab crates `79446ebc88b2:lab/b1-core`, `lab/g-wasm/core`.

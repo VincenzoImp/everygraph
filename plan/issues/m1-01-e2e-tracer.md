@@ -8,7 +8,7 @@ labels: type:experiment, area:engine, P0, risk:high, size:L, lab-evidence
 **Why first.** This is the product's headline claim and it has never been run end to end. Layout and tiles on Friendster are extrapolations (2–4 min, ~20 GB RAM, 9–13 GB of tiles); community detection under 16 GiB currently either fails (Leiden needs 22.6 GiB anonymous) or returns a poor partition (Louvain, Q 0.465).
 
 **Method**
-- [ ] Glue the lab binaries (`lab/b1-core` ingest, `lab/b2-leiden`, `lab/e-map` layout + tiles + viewer) with a driver script; no new algorithms
+- [ ] Glue the lab binaries (`79446ebc88b2:lab/b1-core` ingest, `lab/b2-leiden`, `lab/e-map` layout + tiles + viewer) with a driver script; no new algorithms
 - [ ] Run each stage in its own `MemoryMax=16G, MemorySwapMax=0` scope; record wall time, cgroup peak, anonymous peak, temp disk, output size
 - [ ] Repeat unlimited on the same machine to get the slowdown per stage
 - [ ] Open the resulting map in the viewer; capture first-view bytes, session bytes and screenshots at five zoom levels

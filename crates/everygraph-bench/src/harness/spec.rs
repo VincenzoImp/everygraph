@@ -25,6 +25,7 @@ pub const BUILTINS: &[&str] = &[
     "repo",
     "data",
     "work",
+    "everygraph_bench",
     "case_work",
     "dataset",
     "threads",
@@ -256,7 +257,7 @@ pub struct BenchmarkDef {
     pub description: Option<String>,
     /// A dataset of the registry, by name.
     pub dataset: Option<String>,
-    /// Or a path under the data root (or absolute), like `csr/orkut`.
+    /// Or a path under the data root (or absolute), like `export/orkut`.
     pub dataset_path: Option<String>,
     /// Program and arguments (templates).
     pub command: Option<Vec<String>>,
@@ -1190,7 +1191,7 @@ fn expand_benchmark(
 }
 
 /// Built-ins defined for preparation steps, which belong to no case.
-pub const PREPARE_BUILTINS: &[&str] = &["repo", "data", "work", "spec"];
+pub const PREPARE_BUILTINS: &[&str] = &["repo", "data", "work", "everygraph_bench", "spec"];
 
 /// A scope with the built-ins set to stand-ins, for checking templates.
 fn check_scope(spec: &Spec, case: Option<&Case>) -> Scope {

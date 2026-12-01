@@ -37,9 +37,11 @@ passes). The native cases took 23 min and the order check 6 min.
 
 `bench/specs/references.toml` holds every rule; in short:
 
-- **Same input.** The registry's CSR (`csr/<graph>`: symmetric, sorted, no self-loops,
-  input order), converted once to each tool's format by `bench/runners/run.py convert`,
-  with the same node ids. No graph has isolated vertices (counted from `offsets.u64`):
+- **Same input.** The raw CSR that `everygraph-bench export` writes from each graph
+  file (`export/<graph>`: symmetric, sorted, no self-loops, the graph file's node ids;
+  `bench/README.md`, "Inputs"), converted once to each tool's format by
+  `bench/runners/run.py convert`. No graph has isolated vertices (counted from
+  `offsets.u64`):
 
   | graph | family | n | undirected edges | isolated |
   |---|---|---|---|---|
@@ -54,12 +56,13 @@ passes). The native cases took 23 min and the order check 6 min.
   | europe-osm | road | 50,912,018 | 54,054,660 | 0 |
   | friendster | social | 65,608,366 | 1,806,067,135 | 0 |
 
-  forest-20, rmat-20-a570 and uk-2005 were made from the registry's files by g1tool
-  (`docs/research/review-2026-12/r11-architecture/experiments/g1/tools`): `edges` for
-  the two text lists (ids compacted, nodes without edges dropped: rmat-20-a570 keeps
-  645,696 of its 2^20 ids), `bv2csr` and `sym` for uk-2005's BVGraph, whose 5,462
-  isolated nodes were then dropped with the order of the others kept. europe-osm is the
-  CSR of the r11 G1 experiment. Each `meta.json` says how it was made.
+  twitter-sym and web-google are the union of the out- and in-lists of their directed
+  graph files; uk-2005 also drops the 5,462 nodes its crawl leaves without a link, with
+  the order of the others kept. Every export but twitter-dir and twitter-dir-in (which
+  drop 298 self-loops) and uk-2005 (no graph file yet: the product reads no BVGraph)
+  equals, byte for byte, the CSR the earlier runs read; on orkut
+  Everygraph's result hashes equal those of the official window
+  (`bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`).
 
 - **Same work.**
   - PageRank: f64, damping 0.85, 20 iterations, tolerance 0. GAP's damping and 1/n

@@ -62,18 +62,18 @@ refusal (#296).
 ## Evidence
 
 - **mmap warm = heap** (FINDINGS § B1 probes; idle; orkut, 32 threads,
-  `lab/b1-core/results/bench/kernels.jsonl`, label `probe`): PageRank f32 0.380 s mmap vs
+  `79446ebc88b2:lab/b1-core/results/bench/kernels.jsonl`, label `probe`): PageRank f32 0.380 s mmap vs
   0.375 s heap; f64 0.435 vs 0.468 s.
 - **Iterative scan out of core** (FINDINGS "Idle-machine re-runs"; idle; Friendster
-  1.8 B edges, PageRank f32, 32 threads; `lab/b1-core/results/bench/kernels.jsonl`,
-  `lab/b1-core/results/bench/semiext.jsonl`): 3.37 s/iteration in RAM (mmap) vs
+  1.8 B edges, PageRank f32, 32 threads; `79446ebc88b2:lab/b1-core/results/bench/kernels.jsonl`,
+  `79446ebc88b2:lab/b1-core/results/bench/semiext.jsonl`): 3.37 s/iteration in RAM (mmap) vs
   semi-external 3.71 (no limit), 3.69 (8 GB limit), 3.64 s (2 GB limit), RSS 1.35–1.47 GB:
   +8–10%. PageRank's in-RAM iteration happens to cost about one sequential read of the
   graph from this NVMe, which is why the penalty is small.
 - **Single-pass kernel out of core** (same files): Friendster components 0.34 s in RAM vs
   3.55 s semi-external under 8 GB — 10×, I/O-bound.
 - **The only OOM** (FINDINGS § B1; shared): semi-external components under a 1 GB limit
-  was killed (exit 137) — its O(n) state did not fit (`lab/b1-core/results/ooc_friendster.jsonl`,
+  was killed (exit 137) — its O(n) state did not fit (`79446ebc88b2:lab/b1-core/results/ooc_friendster.jsonl`,
   label `lim1-wcc-semiext`).
 - **Community detection does not follow the rule** (FINDINGS § B2; shared;
   `lab/b2-leiden/results/big/friendster_leiden_inram34g.json`,

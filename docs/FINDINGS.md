@@ -490,7 +490,7 @@ The ingest rows are the benchmark harness's official idle runs of 2026-11-25
 = the Friendster re-take with one untimed warm-up repetition): `glab`, text → uncompressed
 CSR, page cache warm for the text, no `fsync`, 8 GiB memory limit (48 GiB for Friendster),
 each repetition a separate process. lj and orkut are the median of 6 repetitions (3 per
-run). The lab's values of 2026-11-24 (`lab/b1-core/results/bench/ingest.jsonl`), now
+run). The lab's values of 2026-11-24 (`79446ebc88b2:lab/b1-core/results/bench/ingest.jsonl`), now
 superseded, were one run each, except lj and orkut at 32 threads (best of 3 runs in one
 sequence; medians 0.428 / 0.889 s), and are kept in brackets. Its Friendster 32 GB run followed
 only the small lj and orkut runs, so it met a rested drive (inferred from the order of
@@ -1017,7 +1017,7 @@ on lj (map-shaped Louvain, 8 threads), not on Friendster.
 - **Unlimited, the chain takes 455.5 s of stage time** (30.7 + 110.7 + 69.6 + 244.5,
   arithmetic on the medians, Louvain hierarchy, viewer excluded) and writes 66.9 GB: CSR
   15.5, hierarchy 42.5, layout 2.0, tiles 6.84 (rows 6, 14, 23, 29), plus the 32.4 GB text
-  input (`text_bytes` in `lab/b1-core/results/ingest.jsonl`). The ingest work directory
+  input (`text_bytes` in `79446ebc88b2:lab/b1-core/results/ingest.jsonl`). The ingest work directory
   peaks at 30.1 GB with a 32 GB budget and 40.4 GB with 8 GB, the 15.5 GB output included.
   The whole store of the run (three CSR variants, two hierarchies, two layouts, one tile
   file) was 100.3 GB.
@@ -1139,7 +1139,7 @@ disk is refused with exit 5, not planned for).
 Correctness only: **these are not LDBC Benchmark Results**, and no time below is a
 measurement (shared machine, load average about 20). Code: the oracle module
 `crates/everygraph-oracle/src/ldbc/` (`everygraph-oracle ldbc`), the lab tool
-`lab/m1-20-ldbc-graphalytics` (lab/b1-core kernels); every row is in
+`lab/m1-20-ldbc-graphalytics` (79446ebc88b2:lab/b1-core kernels); every row is in
 `lab/m1-20-ldbc-graphalytics/results/*.json`, reproduced by its `run.sh`. Data:
 registry datasets `ldbc-test` (14 graphs), `ldbc-graph500-22`, `ldbc-dota-league`,
 `ldbc-com-friendster`, SHA-256 pinned. Match rules of specification v1.0.5 § 2.4: exact

@@ -1,6 +1,6 @@
 //! The adjacency abstraction every kernel in this experiment is written against, and the
 //! uncompressed implementation (configuration A, and configuration C after decoding).
-//! Buffers and loading are taken from lab/b1-core (glab-core/src/lib.rs).
+//! Buffers and loading are taken from 79446ebc88b2:lab/b1-core (glab-core/src/lib.rs).
 use rayon::prelude::*;
 use std::fs::File;
 use std::ops::Deref;
@@ -116,7 +116,7 @@ pub fn load_file<T: Copy + Send + Sync>(path: &Path, mem: Mem, extra: usize) -> 
     Ok(b)
 }
 
-/// Split nodes into contiguous ranges of roughly `target` adjacency entries (lab/b1-core edge_chunks).
+/// Split nodes into contiguous ranges of roughly `target` adjacency entries (79446ebc88b2:lab/b1-core edge_chunks).
 /// These are both the storage blocks of the compressed format and the work units of every kernel,
 /// so configurations A, B and C run with the same partition.
 pub fn edge_chunks(offsets: &[u64], target: u64) -> Vec<(usize, usize)> {
@@ -189,7 +189,7 @@ unsafe impl Sync for Raw {}
 
 impl Raw {
     pub fn load(dir: &Path, mem: Mem) -> std::io::Result<Raw> {
-        // offsets are O(n) state: always in anonymous memory, as in lab/b1-core --load heap
+        // offsets are O(n) state: always in anonymous memory, as in 79446ebc88b2:lab/b1-core --load heap
         let offsets: Buf<u64> = load_file(&dir.join("offsets.u64"), mem, 0)?;
         let targets: Buf<u32> = load_file(&dir.join("targets.u32"), mem, 0)?;
         Ok(Raw::from_bufs(offsets, targets))
