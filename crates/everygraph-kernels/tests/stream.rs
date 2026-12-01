@@ -14,7 +14,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, par};
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource, NodeId, ReadError, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::edge_map::{Compressed, FRONTIER_GRAIN, Node, Plan, Settings, Source};
@@ -238,6 +238,34 @@ fn a_stream_of_bytes_in_memory_reads_nothing() {
     let settings = Compressed::settings_for(index.entries(), index.data_bytes(), 0);
     assert_eq!(components(&stream, settings), expected);
     assert_eq!(data.take(), 0);
+}
+
+/// A reader that reads one short list reserves about its record, not a window: frontier
+/// kernels make as many readers as the schedule needs, so a window each would make a
+/// run's peak depend on the schedule (the no-OOM suite saw SSSP's peak vary 3×).
+#[test]
+fn a_reader_of_one_short_list_reserves_about_its_record() {
+    let (encoded, index) = encoded(20_000);
+    let data = Counted::new(&encoded.data);
+    let stream = Compressed::streamed(&index, &data, 0).unwrap();
+    let budget = Arc::new(Budget::unlimited());
+    let memory = Memory::from(budget.clone());
+    let mut reader = stream
+        .reader(&memory, Settings::default().batch_entries, FRONTIER_GRAIN)
+        .unwrap();
+    let before = budget.used();
+    // A node of the giant component: about 200 entries, a record of a few hundred bytes.
+    let (_, list) = stream.list(&mut reader, 10).unwrap();
+    assert!(list.len() > 100);
+    let record = index.record_range(NodeId::new(10));
+    let held = budget.used() - before;
+    // The record across two 4 KiB pages, the buffer's alignment and the decode batch.
+    let bound = (record.end - record.start) + 4 * 4096 + 4 * list.len() as u64;
+    assert!(
+        held <= bound,
+        "{held} B held for a record of {} B",
+        record.end - record.start
+    );
 }
 
 /// One reader that reads three hubs, each longer than the last, without going back to

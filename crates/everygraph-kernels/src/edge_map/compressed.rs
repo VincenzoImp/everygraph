@@ -280,9 +280,12 @@ struct Window {
 
 impl Window {
     /// Moves `buf[keep]` to the start of a buffer of at least `len` bytes, and returns
-    /// the bytes kept. A larger buffer, of at least `usual` bytes, is reserved before it
-    /// is made. A buffer that a long list grew is freed first and keeps nothing, so a
-    /// reader never holds two grown buffers at once.
+    /// the bytes kept. A larger buffer is reserved before it is made: twice the old one,
+    /// up to `usual`, or `len` if that is more. So a reader that reads a few short lists
+    /// holds about what it read, not a window: the number of readers alive at once
+    /// depends on the schedule, and their buffers must not make a run's peak depend on
+    /// it. A buffer that a long list grew is freed first and keeps nothing, so a reader
+    /// never holds two grown buffers at once.
     fn shift(&mut self, len: usize, keep: Range<usize>) -> Result<usize, Error> {
         self.bytes = 0..0;
         if len <= self.buf.len() {
@@ -297,7 +300,7 @@ impl Window {
         } else {
             keep
         };
-        let want = len.max(self.usual);
+        let want = len.max(self.usual.min(2 * self.buf.len()));
         // `AlignedBuf` holds its length and less than `ALIGN` bytes of padding.
         let heap = want as u64 + ALIGN;
         self.held.try_grow(heap)?;

@@ -526,9 +526,11 @@ fn readers_are_reserved_against_the_budget() {
             high > low && high >= hub_bytes,
             "{name}: {low} → {high}, hub {hub_bytes} B"
         );
+        // A reader's usual buffer may grow during the call (a stream's doubles up to its
+        // window), but the hub's buffer is given back.
         assert!(
-            after <= low,
-            "{name}: {after} B held after the hub, {low} before"
+            after < low + hub_bytes,
+            "{name}: {after} B held after the hub, {low} before, hub {hub_bytes} B"
         );
         let limit = (low + high) / 2;
         let (a, b) = match name {
