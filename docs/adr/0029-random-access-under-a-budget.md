@@ -7,6 +7,8 @@
   failed. At equal memory it read more bytes than per-phase `MADV_RANDOM`, and no product
   path uses it. Per-phase advice is the decision; the cache stays only where a measured
   comparison shows fewer bytes.
+- **Amended:** 2026-12-01, by #411: `BlockCache`, `ReadPool` and Leiden's `read_ahead` are
+  deleted; the last commit that holds them is `1939e9c28c59c15d567c7aec87908f33dcba09ae`.
 - **Decision:** D11 in [DESIGN.md](../DESIGN.md#4-decisions) (amends ADR 0011: regime 2, "mmap under pressure", for random access)
 - **Date:** 2026-11-26
 
@@ -183,7 +185,7 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
   faults on a mapped file. The m1-15 rows show it does. The lab is frozen; the product's
   measurement code must not repeat the claim.
 
-## The cache as built (#178)
+## The cache as built (#178, deleted by #411)
 
 - **`everygraph_core::BlockCache`**: a `ByteSource` over another. 4 KiB frames in
   memory reserved from the budget, at most the source's frames, CLOCK per shard, and
