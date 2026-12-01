@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{Memory, MemoryKind, NodeArray, par};
+use everygraph_core::{Memory, NodeArray, par};
 
 use crate::edge_map::{
     Buckets, Error, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Plan, Source, all, ix,
@@ -434,44 +434,6 @@ fn peel<'g, S: Source>(
         floor = k + 1;
     }
     Ok(Some(core))
-}
-
-/// The number of nodes of each core number `0..=max`: the shells.
-///
-/// # Errors
-///
-/// [`Error::Memory`] if the counts do not fit in the budget; [`Error::Invalid`] for
-/// core numbers in more than one segment (#169).
-pub fn shells(core: &NodeArray<AtomicU32>, memory: &Memory) -> Result<NodeArray<u64>, Error> {
-    const SHELL_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 16).expect("non-zero");
-    let core = one_segment(core)?;
-    let value = |v: usize| ix(core[v].load(Relaxed).into());
-    let len = par::map_ranges(core.len(), GRAIN, |r| r.map(value).max())
-        .into_iter()
-        .flatten()
-        .max()
-        .map_or(0, |max| max + 1);
-    let parts = core.len().div_ceil(SHELL_GRAIN.get()) as u64;
-    let _counts = memory.reserve(
-        "shell counts",
-        MemoryKind::Anonymous,
-        parts * len as u64 * 4,
-    )?;
-    let counts = par::map_ranges(core.len(), SHELL_GRAIN, |r| {
-        let mut c: Vec<u32> = (0..len).map(|_| 0).collect();
-        for v in r {
-            c[value(v)] += 1;
-        }
-        c
-    });
-    let mut out = NodeArray::try_from_fn(memory, "shells", len, |_| 0_u64)?;
-    let shells = one_segment_mut(&mut out)?;
-    for c in &counts {
-        for (s, &x) in shells.iter_mut().zip(c) {
-            *s += u64::from(x);
-        }
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

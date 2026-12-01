@@ -22,7 +22,7 @@ use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::components::{WccOptions, number, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
-use everygraph_kernels::kcore::{kcore, shells};
+use everygraph_kernels::kcore::kcore;
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::strategies::arb_undirected_graph;
 use proptest::prelude::*;
@@ -111,7 +111,6 @@ struct Results {
     component: Vec<u32>,
     sizes: Vec<u32>,
     core: Vec<u32>,
-    shells: Vec<u64>,
     degree: Vec<u32>,
 }
 
@@ -133,20 +132,30 @@ fn results(g: &Lists, threads: usize) -> Results {
             let single = wcc(&plan, &memory, one_pass).unwrap();
             let numbered = number(&labels, &memory).unwrap();
             let core = kcore(&plan, &memory).unwrap();
-            let shells = shells(&core, &memory).unwrap();
             let degree = degrees(&plan, &memory, Loop::Twice).unwrap();
             Results {
                 labels: plain(labels),
                 one_pass: plain(single),
                 component: numbered.component.iter().copied().collect(),
-                sizes: numbered.sizes.iter().copied().collect(),
+                sizes: sizes(numbered.component.as_slice().unwrap()),
                 core: plain(core),
-                shells: shells.iter().copied().collect(),
                 degree: degree.iter().copied().collect(),
             }
         })
     })
     .unwrap()
+}
+
+/// The number of nodes of each component, by number.
+fn sizes(component: &[u32]) -> Vec<u32> {
+    let mut sizes = Vec::new();
+    for &c in component {
+        if sizes.len() <= c as usize {
+            sizes.resize(c as usize + 1, 0);
+        }
+        sizes[c as usize] += 1;
+    }
+    sizes
 }
 
 /// A permutation of `0..n` from `seed`.
@@ -180,7 +189,6 @@ fn check(g: &Lists, seed: u64) {
         assert_eq!(r.component[label as usize], number as u32);
         assert_eq!(r.sizes[number], size);
     }
-    assert_eq!(r.shells.iter().sum::<u64>(), n as u64);
 
     // Relabel.
     let to = permutation(g.n(), seed);
@@ -193,10 +201,7 @@ fn check(g: &Lists, seed: u64) {
             assert_eq!(h.labels[to[u] as usize] == h.labels[w], same);
         }
     }
-    assert_eq!(
-        (h.sizes.clone(), h.shells.clone()),
-        (r.sizes.clone(), r.shells.clone())
-    );
+    assert_eq!(h.sizes, r.sizes);
 
     // Disjoint union with the relabelled graph.
     let u = results(&g.union(&g.relabel(&to)), 1);

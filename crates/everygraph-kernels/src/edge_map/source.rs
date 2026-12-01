@@ -261,8 +261,9 @@ impl<T> Array<'_, T> {
     fn get(&self) -> &[T] {
         match self {
             Self::Borrowed(s) => s,
-            // One segment: checked when the array was made.
-            Self::Owned(v) => v.as_slice().unwrap_or_default(),
+            // One segment, checked when the array was made: `Part::list_unchecked` relies
+            // on the whole array.
+            Self::Owned(v) => v.as_slice().expect("an owned array in one segment"),
         }
     }
 

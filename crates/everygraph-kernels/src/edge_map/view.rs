@@ -143,8 +143,11 @@ impl<'s, S: Source> View<'s, S> {
     /// [`Error::Argument`] for a bitset with fewer bits than nodes or entries;
     /// [`Error::Memory`] if the view's state does not fit (the arrays that grow with the
     /// nodes are refused before the parent is read);
-    /// [`Error::Invalid`] for a bitset or a node array longer than one segment, which
-    /// only a 32-bit target meets (#169);
+    /// [`Error::Invalid`] for a bitset or a node array longer than one segment (#169): on
+    /// 64-bit targets, an entry bitset of more than 2^33 entries, which is a
+    /// [`SegVec`] of 1 GiB segments; on 32-bit targets, any array above 1 GiB. A mask
+    /// also refuses, when it reads it, a list of more than 2^28 entries, which its
+    /// reader's list buffer (a [`SegVec`]) cannot hold in one segment;
     /// the parent's errors.
     pub fn new(
         parent: &'s S,

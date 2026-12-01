@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use everygraph_core::{
-    ByteSource, Memory, MemoryError, MemoryKind, NodeArray, ReadError, Reservation, par, widen,
+    ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
+    Reservation, par, widen,
 };
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -445,6 +446,16 @@ impl ItemCounts {
     pub(super) fn new(memory: &Memory, nodes: u32, directed: bool) -> Result<Self, MemoryError> {
         let n = usize::try_from(nodes).expect("usize has at least 32 bits");
         let words = if directed { n.div_ceil(64) } else { 0 };
+        // Both arrays, checked before either is made: a refusal names their sum.
+        let bytes = u64::from(nodes) * 4 + widen(words) * 8;
+        let available = memory.available();
+        if bytes > available {
+            return Err(MemoryError::Budget(InsufficientBudget::new(
+                "item counts",
+                bytes,
+                available,
+            )));
+        }
         Ok(Self {
             counts: NodeArray::try_from_fn(memory, "item counts", n, |_| AtomicU32::new(0))?,
             targets: NodeArray::try_from_fn(memory, "item targets", words, |_| AtomicU64::new(0))?,

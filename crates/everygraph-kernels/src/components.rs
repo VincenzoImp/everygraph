@@ -179,8 +179,6 @@ pub struct Numbered {
     /// The number of each node's component: 0 for the largest; of two of equal size,
     /// the one with the earlier node comes first (`docs/api-sketch.md` § 2.12).
     pub component: NodeArray<u32>,
-    /// The number of nodes of each component, by number: not increasing.
-    pub sizes: NodeArray<u32>,
 }
 
 /// Numbers the components of `labels`, where `labels[v]` is the smallest node of the
@@ -273,17 +271,13 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
     for here in start[..=largest].iter_mut().rev() {
         (*here, above) = (above, above + *here);
     }
-    let mut sizes = NodeArray::try_from_fn(memory, "component sizes", count, |_| 0_u32)?;
-    let out = one_segment_mut(&mut sizes)?;
     for &v in roots {
-        let s = size_of(v);
-        let next = &mut start[s];
-        out[ix((*next).into())] = u32::try_from(s).expect("a size below 2^32");
+        let next = &mut start[size_of(v)];
         size[v].store(*next, Relaxed);
         *next += 1;
     }
     let component = NodeArray::try_from_fn(memory, "component numbers", n, |v| {
         size[label(v)].load(Relaxed)
     })?;
-    Ok(Numbered { component, sizes })
+    Ok(Numbered { component })
 }

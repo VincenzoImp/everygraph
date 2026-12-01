@@ -59,10 +59,7 @@
 //! simple (two components with the same largest eigenvalue), the result is the limit
 //! from the uniform start.
 
-use std::cmp::{Ordering, Reverse};
-use std::collections::BinaryHeap;
-
-use everygraph_core::{ExactSum, Memory, MemoryKind, NodeArray, usize_of};
+use everygraph_core::{ExactSum, Memory, NodeArray, usize_of};
 
 use crate::degrees::{Loop, scaled_strengths};
 use crate::edge_map::{
@@ -401,57 +398,6 @@ pub fn eigenvector<S: Source>(
         iterations,
         change,
     })
-}
-
-/// The `k` largest values with their nodes, largest first; equal values in node order
-/// (`docs/api-sketch.md` § 2.12). Values are compared by `f64::total_cmp`.
-///
-/// # Errors
-///
-/// [`Error::Memory`] if `min(k, n)` results do not fit in the budget;
-/// [`Error::Invalid`] for more results than one segment holds (#169).
-pub fn top<F: Real>(values: &[F], k: usize, memory: &Memory) -> Result<NodeArray<(u32, F)>, Error> {
-    let k = k.min(values.len());
-    let bytes = (k as u64 + 1) * std::mem::size_of::<(u32, F)>() as u64;
-    let _heap = memory.reserve("top-k heap", MemoryKind::Anonymous, bytes)?;
-    // A min-heap of the best `k` so far: its top is the worst of them.
-    let mut heap = BinaryHeap::new();
-    for (id, &x) in (0_u32..).zip(values) {
-        heap.push(Reverse(Key(x.to_f64(), Reverse(id))));
-        if heap.len() > k {
-            heap.pop();
-        }
-    }
-    let mut out = NodeArray::try_from_fn(memory, "top-k", k, |_| (0, F::ZERO))?;
-    let slots = one_segment_mut(&mut out)?;
-    // The worst comes out first and goes last.
-    for slot in slots.iter_mut().rev() {
-        if let Some(Reverse(Key(_, Reverse(id)))) = heap.pop() {
-            *slot = (id, values[usize_of(id)]);
-        }
-    }
-    Ok(out)
-}
-
-/// A value and a node, ordered by value, then by node.
-#[derive(Clone, Copy, Debug)]
-struct Key(f64, Reverse<u32>);
-
-impl PartialEq for Key {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-impl Eq for Key {}
-impl PartialOrd for Key {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Key {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.total_cmp(&other.0).then(self.1.cmp(&other.1))
-    }
 }
 
 /// The power of two a column's weights are scaled by in a state reaching `exponents`.
