@@ -816,26 +816,23 @@ pub(crate) mod tests {
             basis: "model".into(),
         };
         let estimate: BTreeMap<String, EstimateValue> = [
-            ("seconds".to_string(), est(100.0, 80.0, 120.0)),
-            ("peak_memory_bytes".to_string(), est(5.0, 4.0, 6.0)),
+            ("peak_memory_bytes".to_string(), est(100.0, 80.0, 120.0)),
             ("scratch_bytes".to_string(), est(0.0, 0.0, 0.0)),
             ("output_bytes".to_string(), est(10.0, 5.0, 15.0)),
         ]
         .into_iter()
         .collect();
         let actual: BTreeMap<String, f64> = [
-            ("seconds".to_string(), 125.0),
-            ("peak_memory_bytes".to_string(), 5.0),
+            ("peak_memory_bytes".to_string(), 125.0),
             ("scratch_bytes".to_string(), 0.0),
             ("output_bytes".to_string(), 0.0),
         ]
         .into_iter()
         .collect();
         let e = estimate_errors(&estimate, &actual);
-        assert_eq!(e["seconds"].relative, Some(0.2));
-        assert_eq!(e["seconds"].absolute, -25.0);
-        assert!(!e["seconds"].inside);
-        assert!(e["peak_memory_bytes"].inside);
+        assert_eq!(e["peak_memory_bytes"].relative, Some(0.2));
+        assert_eq!(e["peak_memory_bytes"].absolute, -25.0);
+        assert!(!e["peak_memory_bytes"].inside);
         assert_eq!(
             e["scratch_bytes"].relative,
             Some(0.0),
@@ -848,11 +845,11 @@ pub(crate) mod tests {
         assert_eq!(e["output_bytes"].absolute, 10.0);
 
         let parsed = parse_estimate(&serde_json::json!({
-            "seconds": {"value": 220, "low": 160, "high": 280, "basis": "sampled"},
+            "scratch_bytes": {"value": 220, "low": 160, "high": 280, "basis": "sampled"},
             "unrelated": 1
         }))
         .expect("valid");
-        assert_eq!(parsed["seconds"].high, 280.0);
-        assert!(parse_estimate(&serde_json::json!({"seconds": {"value": 1}})).is_err());
+        assert_eq!(parsed["scratch_bytes"].high, 280.0);
+        assert!(parse_estimate(&serde_json::json!({"scratch_bytes": {"value": 1}})).is_err());
     }
 }

@@ -248,7 +248,7 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
         "  machine ",
         "  budget ",
         "  plan ",
-        "  estimate ",
+        "  needs     peak ",
         "Dry run: nothing was written.",
     ] {
         assert!(plan.contains(line), "{plan}");
@@ -260,6 +260,8 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     schema::check("plan", &plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
+    // No time is predicted and no storage kind is shown (P-19, P-2).
+    assert!(!plan.to_string().contains("seconds") && plan["machine"].get("storage").is_none());
     let mut misspelt = plan.clone();
     misspelt["machine"]["memroy_bytes"] = 1.into();
     assert!(schema::AHEAD_OF_CODE.contains(&"plan") || schema::check("plan", &misspelt).is_err());

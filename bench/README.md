@@ -230,15 +230,14 @@ it): any other ending makes the row `failed`. A reference with `max = 2.0` makes
 report check the bound.
 
 **Estimates and actuals (ux-contract P-7, P-9).** A benchmark with `plan = {}` reads
-the `estimate` object (`seconds`, `peak_memory_bytes`, `scratch_bytes`,
-`output_bytes`, each `{value, low, high, basis}`) from the command's last JSON line,
-records the actual of each quantity (by default: wall time, `memory.peak`, and metrics
+the `estimate` object (`peak_memory_bytes`, `scratch_bytes`, `output_bytes`, each
+`{value, low, high, basis}`; a plan predicts no time, P-19) from the command's last
+JSON line, records the actual of each quantity (by default: `memory.peak`, and metrics
 named `scratch_bytes` and `output_bytes`), and the P-9 error of each: relative
 `(actual − value) / actual` (`0` when both are 0, `null` when only the actual is),
 absolute `value − actual`, and whether the actual lies in `[low, high]`. The report
-gives, per quantity, the share of rows inside the interval; wall time counts only on
-official, undisturbed rows. No command produces a plan yet; the report is tested on
-synthetic rows.
+gives, per quantity, the share of rows inside the interval. No command produces a plan
+yet; the report is tested on synthetic rows.
 
 ## Spec format
 
@@ -303,7 +302,7 @@ metric = [
 primary = "seconds"        # default: the first metric
 reference = [{ match = { algo = "pr32", threads = 32 }, metric = "seconds", value = 0.38, tolerance = 0.10, source = "…" }]
 interrupt = { after = "1s", signal = "INT" }               # expect_exit defaults to 130
-plan = { estimate = "/estimate", actual = { seconds = "wall_seconds" } }
+plan = { estimate = "/estimate", actual = { peak_memory_bytes = "anon_peak_bytes" } }
 runner = "networkit"       # a comparison runner: it must record what ran, below
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 # or record = { tool = "GVE-Leiden", … }  (literal templates, for tools that print no JSON)

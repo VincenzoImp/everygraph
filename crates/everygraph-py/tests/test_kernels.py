@@ -303,7 +303,8 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert lines[4].startswith("  2  compute ranks") and lines[4].endswith("100 iterations at most")
     assert lines[5] == ""
     assert lines[6].startswith(f"  why      {g.num_nodes:,} nodes × ") and lines[6].endswith(" of state")
-    assert lines[-1].startswith("  estimate about ")
+    assert lines[-1].startswith("  threads  ")
+    assert "seconds" not in plan.to_dict()["phases"][0] and "seconds" not in plan.estimate
     # A plan that does not fit is returned, not raised.
     small_budget = g.explain("pagerank", memory=64)
     assert not small_budget.fits and small_budget.refusal["error"] == "InsufficientBudget"
@@ -443,11 +444,11 @@ def test_a_long_call_prints_its_plan_block_first(small, monkeypatch, capsys):
 
     _, path = small
     g = eg.read(path, progress=False)
-    monkeypatch.setattr(_progress, "T_PLAN", 0.0)
+    monkeypatch.setattr(_progress, "B_PLAN", 0)
     g.kcore(memory="2GB")
     lines = capsys.readouterr().err.splitlines()
     assert lines[0] == f"the graph · {eg._text.size(g._native.bytes)} · {g.num_nodes:,} nodes · {g.num_edges:,} edges"
-    assert [line[:12] for line in lines[2:6]] == ["  machine   ", "  budget    ", "  plan      ", "  estimate  "]
+    assert [line[:12] for line in lines[2:6]] == ["  machine   ", "  budget    ", "  plan      ", "  needs     "]
     assert lines[3] == "  budget    2.0 GB memory (memory=)"
     assert lines[4] == "  plan      in memory — the graph fits the memory budget"
 
