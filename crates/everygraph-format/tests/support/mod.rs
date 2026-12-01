@@ -26,6 +26,15 @@ pub fn config() -> ProptestConfig {
     }
 }
 
+/// `lists` as offsets and targets.
+pub fn csr(lists: &[Vec<u32>]) -> (Vec<u64>, Vec<u32>) {
+    let mut offsets = vec![0u64];
+    for l in lists {
+        offsets.push(offsets.last().unwrap() + l.len() as u64);
+    }
+    (offsets, lists.concat())
+}
+
 /// `len` bytes that depend only on `seed`.
 pub fn bytes(seed: u64, len: usize) -> Vec<u8> {
     let mut rng = SplitMix64::new(seed);

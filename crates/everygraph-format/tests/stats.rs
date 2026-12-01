@@ -27,7 +27,7 @@ use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
 use everygraph_oracle::projection::Projection;
 use proptest::prelude::*;
-use support::{MIRI, config};
+use support::{MIRI, config, csr};
 
 /// The counts of § 3.3, from the lists, written without the crate's code.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,14 +93,6 @@ fn naive(lists: &[Vec<u32>]) -> Naive {
 
 /// A binding of the sections a record was counted from; any value serves here.
 const BOUND: [u8; 32] = [7; 32];
-
-fn csr(lists: &[Vec<u32>]) -> (Vec<u64>, Vec<u32>) {
-    let mut offsets = vec![0u64];
-    for l in lists {
-        offsets.push(offsets.last().unwrap() + l.len() as u64);
-    }
-    (offsets, lists.concat())
-}
 
 /// The statistics as a writer computes them: the profile of the streaming encoder, the
 /// list counts list by list.

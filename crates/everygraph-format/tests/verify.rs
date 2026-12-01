@@ -21,7 +21,7 @@ use proptest::prelude::*;
 
 mod support;
 
-use support::seal;
+use support::{csr, seal};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -40,12 +40,7 @@ fn built_with(params: &[(&str, &str)]) -> Provenance {
 
 /// Adds adjacency `name` holding `lists`, made as `provenance` says.
 fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &[Vec<u32>], provenance: Option<&str>) {
-    let mut offsets = vec![0u64];
-    let mut targets = Vec::new();
-    for list in lists {
-        targets.extend_from_slice(list);
-        offsets.push(targets.len() as u64);
-    }
+    let (offsets, targets) = csr(lists);
     let e = encode(&offsets, &targets).unwrap();
     let index = format!("{name}.index");
     w.add_section(&index, Kind::ADJACENCY_INDEX, &e.index, provenance)
@@ -888,12 +883,7 @@ fn with_result_adjacency(lists: &[Vec<u32>]) -> Vec<u8> {
     .unwrap();
     w.add_result(&key, &Provenance::default(), &[0_u64])
         .unwrap();
-    let mut offsets = vec![0u64];
-    let mut targets = Vec::new();
-    for list in lists {
-        targets.extend_from_slice(list);
-        offsets.push(targets.len() as u64);
-    }
+    let (offsets, targets) = csr(lists);
     let e = encode(&offsets, &targets).unwrap();
     for (part, kind, bytes) in [
         ("q.index", Kind::RESULT_ADJACENCY_INDEX, &e.index),

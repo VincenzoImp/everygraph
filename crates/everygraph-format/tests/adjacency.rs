@@ -22,7 +22,7 @@ use everygraph_oracle::invariants;
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::{Kernel, Output, ix, to_usize};
 use proptest::prelude::*;
-use support::{MIRI, config};
+use support::{MIRI, config, csr};
 
 fn id(v: usize) -> NodeId {
     NodeId::try_from(v).expect("test graphs have fewer than 2^32 nodes")
@@ -337,12 +337,7 @@ fn ids_and_gaps_on_every_code_boundary() {
     lists.push(vec![u32::MAX]);
     lists.push((0..32).map(|i| i << 27).collect());
     lists.push(vec![]);
-    let mut offsets = vec![0u64];
-    let mut targets = Vec::new();
-    for l in &lists {
-        targets.extend_from_slice(l);
-        offsets.push(targets.len() as u64);
-    }
+    let (offsets, targets) = csr(&lists);
     round_trip(&offsets, &targets);
 }
 

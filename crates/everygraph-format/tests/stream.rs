@@ -13,7 +13,7 @@ use everygraph_format::adjacency::{
     encode_events, events_section_bytes, record_bound,
 };
 use proptest::prelude::*;
-use support::{MIRI, config};
+use support::{MIRI, config, csr};
 
 fn arb_lists() -> impl Strategy<Value = Vec<Vec<u32>>> {
     let target = prop_oneof![0u32..64, any::<u32>(), (u32::MAX - 64)..=u32::MAX];
@@ -39,15 +39,6 @@ fn stream(lists: &[Vec<u32>], events: bool) -> (Vec<u8>, Vec<u8>) {
         index.push(degree.unwrap(), record).unwrap();
     }
     (data, index.finish(events).unwrap().0)
-}
-
-fn csr(lists: &[Vec<u32>]) -> (Vec<u64>, Vec<u32>) {
-    let mut offsets = vec![0u64];
-    let targets: Vec<u32> = lists.iter().flatten().copied().collect();
-    for l in lists {
-        offsets.push(offsets.last().unwrap() + l.len() as u64);
-    }
-    (offsets, targets)
 }
 
 proptest! {
