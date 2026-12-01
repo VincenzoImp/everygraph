@@ -96,7 +96,12 @@ a kernel input, graph without a giant component, slow drive, NUMA machine or gra
 
 - The matrix harness is `f1-09-validation-matrix`: datasets (#24), generators, budget
   sweeps, regret and step metrics, scheduled workflows on free GitHub runners within the
-  free quota (no self-hosted runner: the repository is public).
+  free quota (no self-hosted runner: the repository is public). It is
+  `bench/matrix.toml` (the subsets, calibration and validation among them, and the
+  machine shapes), `tools/matrix.py` (runs a subset on any machine),
+  `everygraph-bench matrix cell|sweep|report` (`crates/everygraph-bench/src/matrix/`) and
+  `.github/workflows/matrix.yml`; `bench/README.md`, "The validation matrix", describes
+  a run.
 - Issue acceptance criteria are guarantees and recorded comparisons, each checkable by a
   test, a result file or a command. No issue sets a fixed ratio, size or time as its bar.
 - The 0.1 exit criteria in DESIGN § 6 are the guarantees in every cell of the validation

@@ -372,8 +372,9 @@ with one of three verdicts: faster, slower, or no detectable change
 **The validation-matrix rule.** No default, constant or threshold rests on a few graphs
 or on one machine (ADR 0030). A fixed constant (a segment, block, window or grain size)
 is accepted only where the result is flat across the validation matrix
-(`f1-09-validation-matrix`: graph families, sizes, budgets, and machine shapes from
-this host restricted to the free GitHub runners on Linux, macOS and Windows).
+(`bench/matrix.toml`, run by `tools/matrix.py`, `bench/README.md` "The validation
+matrix": graph families, sizes, budgets, and machine shapes from this host restricted to
+the free GitHub runners on Linux, macOS and Windows).
 Otherwise the value comes from counts of the graph and the operation, from rates
 measured during the run, or from the user's budget. The pull request names the
 matrix run that supports it, with its calibration and validation subsets.

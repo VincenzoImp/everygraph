@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! `everygraph-bench matrix report`: the guarantees of every cell and the comparisons of
+//! ADR 0030, from the rows that `tools/matrix.py` writes, of one machine or of several.
+//!
+//! - **Guarantees**, each a [`Broken`] when it fails: no OOM; a refusal names a smallest
+//!   budget, and that budget then runs; one result hash per graph and operation across
+//!   budgets, thread counts, regimes, read modes and machines; the estimates of a sweep
+//!   monotone in the budget; the process's peak, as the operating system counts it, not
+//!   above the budget.
+//! - **Comparisons**, recorded and never judged: the regret of the chosen plan (its
+//!   median time over the best median of the plans forced at the same budget, timed in
+//!   the same rounds), the steps in time between neighbouring budgets, and the gap to
+//!   the best known implementation from the `references` spec's rows.
+//!
+//! Times are ratios inside one run of one machine; no absolute time is printed.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+use crate::harness::extract::median;
+use crate::harness::row::Row;
+use crate::harness::stats::ratio_interval;
+use crate::harness::units::human_size;
+
+/// A guarantee that a row or a set of rows breaks.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Broken {
+    /// Which guarantee.
+    pub guarantee: &'static str,
+    /// The cell or cells, and what was seen.
+    pub detail: String,
+}
+
+/// The cell a row belongs to, without its role (chosen or forced) and round.
+fn cell_key(r: &Value) -> String {
+    let m = &r["matrix"];
+    format!(
+        "{} {} {} {} t={} {} {}",
+        r["machine"]["id"].as_str().unwrap_or("?"),
+        m["shape"].as_str().unwrap_or("?"),
+        m["graph"].as_str().unwrap_or("?"),
+        m["op"].as_str().unwrap_or("?"),
+        m["threads"].as_str().unwrap_or("default"),
+        m["read"].as_str().unwrap_or("buffered"),
+        m["budget"].as_str().unwrap_or("default"),
+    )
+}
+
+fn status(r: &Value) -> &str {
+    r["cell"]["status"].as_str().unwrap_or("none")
+}
+
+fn killed(r: &Value) -> bool {
+    r["process"]["oom"].as_bool().unwrap_or(false)
+        || r["process"]["oom_kills"].as_u64().unwrap_or(0) > 0
+}
+
+fn seconds(r: &Value) -> Option<f64> {
+    let all: Vec<f64> = r["cell"]["seconds_all"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_f64)
+        .collect();
+    (!all.is_empty()).then(|| median(&all))
+}
+
+/// The broken guarantees of `rows`, sorted.
+#[must_use]
+pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
+    let mut broken = BTreeSet::new();
+    let cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
+    let mut hashes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for r in &cells {
+        let key = cell_key(r);
+        if killed(r) {
+            broken.insert(Broken {
+                guarantee: "no OOM",
+                detail: format!(
+                    "{key} {}: killed for memory",
+                    r["role"].as_str().unwrap_or("")
+                ),
+            });
+        } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0) {
+            broken.insert(Broken {
+                guarantee: "runs or refuses",
+                detail: format!(
+                    "{key}: exit {} ({})",
+                    r["process"]["exit_code"],
+                    r["process"]["error"].as_str().unwrap_or("")
+                ),
+            });
+        }
+        if status(r) == "refused" && r["role"] == "chosen" {
+            let smallest = r["cell"]["refusal"]["smallest_budget_bytes"].as_u64();
+            let ran = smallest.is_some() && {
+                cells.iter().any(|o| {
+                    o["machine"]["id"] == r["machine"]["id"]
+                        && o["matrix"]["graph"] == r["matrix"]["graph"]
+                        && o["matrix"]["op"] == r["matrix"]["op"]
+                        && o["matrix"]["threads"] == r["matrix"]["threads"]
+                        && o["cell"]["asked"]["regime"] == r["cell"]["asked"]["regime"]
+                        && o["cell"]["asked"]["memory_bytes"].as_u64() == smallest
+                        && status(o) == "ok"
+                        && !killed(o)
+                })
+            };
+            if !ran {
+                broken.insert(Broken {
+                    guarantee: "a refusal's smallest budget runs",
+                    detail: format!(
+                        "{key}: names {}, which did not run",
+                        smallest.map_or_else(|| "no budget".into(), human_size)
+                    ),
+                });
+            }
+        }
+        if let (Some(h), "ok") = (r["cell"]["hash"].as_str(), status(r)) {
+            let what = format!(
+                "{} {}",
+                r["matrix"]["graph"].as_str().unwrap_or("?"),
+                r["matrix"]["op"].as_str().unwrap_or("?")
+            );
+            hashes
+                .entry(what)
+                .or_default()
+                .entry(h.to_owned())
+                .or_insert_with(|| key.clone());
+        }
+        let budget = r["cell"]["budget_bytes"].as_u64();
+        // The budget bounds anonymous memory; a mapped graph's pages are the file's.
+        let peak = r["process"]["anon_peak_bytes"]
+            .as_u64()
+            .or_else(|| r["process"]["peak_bytes"].as_u64());
+        if let (Some(b), Some(p), Some(true)) =
+            (budget, peak, r["matrix"]["budget_bound"].as_bool())
+        {
+            if p > b {
+                broken.insert(Broken {
+                    guarantee: "the process within its budget",
+                    detail: format!(
+                        "{key}: {} peak {} over a budget of {}",
+                        r["process"]["peak_kind"].as_str().unwrap_or("process"),
+                        human_size(p),
+                        human_size(b)
+                    ),
+                });
+            }
+        }
+    }
+    for (what, seen) in hashes.iter().filter(|(_, s)| s.len() > 1) {
+        let cases: Vec<String> = seen
+            .iter()
+            .map(|(h, k)| format!("{} in {k}", h.chars().take(12).collect::<String>()))
+            .collect();
+        broken.insert(Broken {
+            guarantee: "the same bits",
+            detail: format!("{what}: {}", cases.join("; ")),
+        });
+    }
+    for r in rows.iter().filter(|r| r["kind"] == "sweep") {
+        for v in r["sweep"]["violations"].as_array().into_iter().flatten() {
+            broken.insert(Broken {
+                guarantee: "estimates monotone in the budget",
+                detail: format!(
+                    "{} {} {}: {} ({} to {})",
+                    r["machine"]["id"].as_str().unwrap_or("?"),
+                    r["matrix"]["graph"].as_str().unwrap_or("?"),
+                    r["matrix"]["op"].as_str().unwrap_or("?"),
+                    v["what"].as_str().unwrap_or("?"),
+                    v["from"],
+                    v["to"]
+                ),
+            });
+        }
+    }
+    broken.into_iter().collect()
+}
+
+/// One row of the regret table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Regret {
+    /// The cell.
+    pub cell: String,
+    /// The regime the planner chose.
+    pub chosen: String,
+    /// The fastest plan of the cell, by median.
+    pub best: String,
+    /// Chosen median over best median, with its 95% bootstrap interval.
+    pub ratio: f64,
+    /// The interval.
+    pub interval: Option<(f64, f64)>,
+}
+
+/// The regret of every cell that timed the chosen plan and at least one forced plan.
+#[must_use]
+pub fn regrets(rows: &[Value]) -> Vec<Regret> {
+    let mut by: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+    let mut chosen_regime: BTreeMap<String, String> = BTreeMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && status(r) == "ok")
+    {
+        let (Some(role), Some(s)) = (r["role"].as_str(), seconds(r)) else {
+            continue;
+        };
+        let key = cell_key(r);
+        if role == "chosen" {
+            let regime = r["cell"]["regime"].as_str().unwrap_or("?");
+            chosen_regime.insert(key.clone(), regime.to_owned());
+        }
+        by.entry(key)
+            .or_default()
+            .entry(role.to_owned())
+            .or_default()
+            .push(s);
+    }
+    by.into_iter()
+        .filter(|(_, roles)| roles.len() > 1)
+        .filter_map(|(cell, roles)| {
+            let chosen = roles.get("chosen")?;
+            let (best, times) = roles
+                .iter()
+                .min_by(|a, b| median(a.1).total_cmp(&median(b.1)))?;
+            let interval = ratio_interval(times, chosen, 0.95, 1).map(|(_, i)| (i.low, i.high));
+            Some(Regret {
+                chosen: chosen_regime.get(&cell).cloned().unwrap_or_default(),
+                best: best.clone(),
+                ratio: median(chosen) / median(times),
+                interval,
+                cell,
+            })
+        })
+        .collect()
+}
+
+/// One step between neighbouring budgets of the chosen plan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The machine, shape, graph, operation, threads and read mode.
+    pub series: String,
+    /// The smaller budget and its regime.
+    pub below: (u64, String),
+    /// The larger budget and its regime.
+    pub above: (u64, String),
+    /// Median time at the larger budget over the median at the smaller one.
+    pub ratio: f64,
+}
+
+/// The largest step of each series of the chosen plan across its measured budgets.
+#[must_use]
+pub fn steps(rows: &[Value]) -> Vec<Step> {
+    type Points = BTreeMap<u64, (String, Vec<f64>)>;
+    let mut series: BTreeMap<String, Points> = BTreeMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["role"] == "chosen" && status(r) == "ok")
+    {
+        let (Some(b), Some(s)) = (r["cell"]["budget_bytes"].as_u64(), seconds(r)) else {
+            continue;
+        };
+        if r["matrix"]["budget"] == "default" {
+            continue;
+        }
+        let m = &r["matrix"];
+        let key = format!(
+            "{} {} {} {} t={} {}",
+            r["machine"]["id"].as_str().unwrap_or("?"),
+            m["shape"].as_str().unwrap_or("?"),
+            m["graph"].as_str().unwrap_or("?"),
+            m["op"].as_str().unwrap_or("?"),
+            m["threads"].as_str().unwrap_or("default"),
+            m["read"].as_str().unwrap_or("buffered"),
+        );
+        let point = series.entry(key).or_default().entry(b).or_default();
+        point.0 = r["cell"]["regime"].as_str().unwrap_or("?").to_owned();
+        point.1.push(s);
+    }
+    series
+        .into_iter()
+        .filter_map(|(key, points)| {
+            let points: Vec<(u64, String, f64)> = points
+                .into_iter()
+                .map(|(b, (regime, t))| (b, regime, median(&t)))
+                .collect();
+            points
+                .windows(2)
+                .map(|w| (w, w[1].2 / w[0].2))
+                .max_by(|a, b| a.1.max(1.0 / a.1).total_cmp(&b.1.max(1.0 / b.1)))
+                .map(|(w, ratio)| Step {
+                    series: key.clone(),
+                    below: (w[0].0, w[0].1.clone()),
+                    above: (w[1].0, w[1].1.clone()),
+                    ratio,
+                })
+        })
+        .collect()
+}
+
+/// One gap to the best known implementation, from the `references` spec.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gap {
+    /// Graph, kernel, precision and threads.
+    pub case: String,
+    /// The fastest other tool.
+    pub best: String,
+    /// Everygraph's median over the best other tool's median, of the primary metric.
+    pub ratio: f64,
+}
+
+/// Everygraph against the fastest other tool on each graph, kernel, precision and thread
+/// count of the `references` rows: same algorithm, precision, threads, storage and
+/// measurement level, as that spec runs them.
+#[must_use]
+pub fn gaps(references: &[Row]) -> Vec<Gap> {
+    let mut by: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+    for r in references.iter().filter(|r| r.counts()) {
+        let (Some(graph), Some(kernel), Some(tool)) = (
+            r.conditions.get("graph"),
+            r.conditions.get("kernel"),
+            r.conditions.get("tool"),
+        ) else {
+            continue;
+        };
+        let Some(v) = r.metric(&r.primary) else {
+            continue;
+        };
+        let precision = r.conditions.get("precision").map_or("", String::as_str);
+        let case = format!("{graph} {kernel} {precision} t={}", r.threads);
+        by.entry(case)
+            .or_default()
+            .entry(tool.clone())
+            .or_default()
+            .push(v);
+    }
+    by.into_iter()
+        .filter_map(|(case, tools)| {
+            let ours = median(tools.get("Everygraph")?);
+            let (best, theirs) = tools
+                .iter()
+                .filter(|(t, _)| t.as_str() != "Everygraph")
+                .map(|(t, v)| (t.clone(), median(v)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))?;
+            Some(Gap {
+                case,
+                best,
+                ratio: ours / theirs,
+            })
+        })
+        .collect()
+}
+
+/// The P-9 error of the peak estimate: `(actual − value) / actual`, the actual being the
+/// ledger's peak; `0` when both are 0, `-` when either is missing.
+fn estimate_error(cell: &Value) -> String {
+    #[allow(clippy::cast_precision_loss, reason = "a ratio of byte counts")]
+    match (
+        cell["ledger_peak_bytes"].as_u64(),
+        cell["estimated_peak_bytes"].as_u64(),
+    ) {
+        (Some(0), Some(0)) => "0".into(),
+        (Some(a), Some(e)) if a > 0 => format!("{:+.3}", (a as f64 - e as f64) / a as f64),
+        _ => "-".into(),
+    }
+}
+
+fn opt_size(v: &Value) -> String {
+    v.as_u64().map_or_else(|| "-".into(), human_size)
+}
+
+/// The report: per cell its outcome, peaks and guarantees; then the broken guarantees,
+/// the regret, step and gap tables, the default-budget cells and the slow-drive reads.
+#[must_use]
+pub fn text(rows: &[Value], references: &[Row]) -> String {
+    let mut out = String::new();
+    let machines: BTreeSet<String> = rows
+        .iter()
+        .map(|r| {
+            let m = &r["machine"];
+            format!(
+                "{}: {} {} {}, {} threads, {}",
+                m["id"].as_str().unwrap_or("?"),
+                m["os"].as_str().unwrap_or("?"),
+                m["arch"].as_str().unwrap_or("?"),
+                m["cpu"].as_str().unwrap_or("?"),
+                m["threads"],
+                opt_size(&m["memory_bytes"])
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "# Validation matrix\n\nExploratory: counts, peaks, bits, refusals and ratios inside one run (ADR 0030).\n"
+    );
+    for m in &machines {
+        let _ = writeln!(out, "- {m}");
+    }
+    let _ = writeln!(
+        out,
+        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\n| cell | role | status | regime | threads | budget | estimate | ledger peak | error | process peak | read |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|"
+    );
+    let mut cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
+    cells.sort_by_key(|r| {
+        (
+            cell_key(r),
+            r["role"].as_str().unwrap_or("").to_owned(),
+            r["round"].as_u64(),
+        )
+    });
+    cells.dedup_by(|a, b| cell_key(a) == cell_key(b) && a["role"] == b["role"]);
+    for r in &cells {
+        let c = &r["cell"];
+        let state = if killed(r) { "oom" } else { status(r) };
+        let _ = writeln!(
+            out,
+            "| {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
+            cell_key(r),
+            r["role"].as_str().unwrap_or(""),
+            c["regime"].as_str().unwrap_or("-"),
+            c["threads"],
+            opt_size(&c["budget_bytes"]),
+            opt_size(&c["estimated_peak_bytes"]),
+            opt_size(&c["ledger_peak_bytes"]),
+            estimate_error(c),
+            r["process"]["peak_kind"].as_str().unwrap_or(""),
+            opt_size(&r["process"]["peak_bytes"]),
+            opt_size(&c["read"]["bytes"]),
+        );
+    }
+    let broken = guarantees(rows);
+    let _ = writeln!(out, "\n## Guarantees\n");
+    let checked = rows.iter().filter(|r| r["kind"] == "cell").count();
+    let sweeps = rows.iter().filter(|r| r["kind"] == "sweep").count();
+    let _ = writeln!(
+        out,
+        "{checked} cell rows and {sweeps} sweeps checked; {} broken.\n",
+        broken.len()
+    );
+    for b in &broken {
+        let _ = writeln!(out, "- **{}**: {}", b.guarantee, b.detail);
+    }
+    let _ = writeln!(
+        out,
+        "\n## Regret (chosen plan over the best plan at the same budget)\n\n| cell | chosen | best | ratio | 95% interval |\n|---|---|---|--:|---|"
+    );
+    for r in regrets(rows) {
+        let interval = r
+            .interval
+            .map_or_else(|| "-".into(), |(l, h)| format!("[{l:.3}, {h:.3}]"));
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {:.3} | {interval} |",
+            r.cell, r.chosen, r.best, r.ratio
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\n## Steps (largest between neighbouring budgets, chosen plan)\n\n| series | below | above | time above / below |\n|---|---|---|--:|"
+    );
+    for s in steps(rows) {
+        let _ = writeln!(
+            out,
+            "| {} | {} {} | {} {} | {:.3} |",
+            s.series,
+            human_size(s.below.0),
+            s.below.1,
+            human_size(s.above.0),
+            s.above.1,
+            s.ratio
+        );
+    }
+    let _ = writeln!(out, "\nPlan steps of the sweeps (estimates, not runs):\n");
+    for r in rows.iter().filter(|r| r["kind"] == "sweep") {
+        for f in r["sweep"]["findings"].as_array().into_iter().flatten() {
+            let _ = writeln!(
+                out,
+                "- {} {} {}: {} ({} to {})",
+                r["machine"]["id"].as_str().unwrap_or("?"),
+                r["matrix"]["graph"].as_str().unwrap_or("?"),
+                r["matrix"]["op"].as_str().unwrap_or("?"),
+                f["what"].as_str().unwrap_or("?"),
+                opt_size(&f["from"]),
+                opt_size(&f["to"])
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\n## Gap to the best known implementation (`references` rows)\n"
+    );
+    let gaps = gaps(references);
+    if gaps.is_empty() {
+        let _ = writeln!(out, "No `references` rows given (`--references`).");
+    } else {
+        let _ = writeln!(
+            out,
+            "| graph kernel precision threads | fastest other tool | Everygraph / it |\n|---|---|--:|"
+        );
+        for g in gaps {
+            let _ = writeln!(out, "| {} | {} | {:.3} |", g.case, g.best, g.ratio);
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\n## Default budget\n\n| cell | held by another process | available at start | budget chosen | status |\n|---|--:|--:|--:|---|"
+    );
+    for r in cells.iter().filter(|r| r["role"] == "default") {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} |",
+            cell_key(r),
+            opt_size(&r["matrix"]["held_bytes"]),
+            opt_size(&r["cell"]["machine"]["available_bytes"]),
+            opt_size(&r["cell"]["budget_bytes"]),
+            if killed(r) { "oom" } else { status(r) }
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\n## Slow drive (streamed reads through the rate limiter)\n\n| cell | limit | measured | bytes |\n|---|--:|--:|--:|"
+    );
+    for r in cells
+        .iter()
+        .filter(|r| r["cell"]["asked"]["read_rate"].is_u64() && r["cell"]["regime"] == "streamed")
+    {
+        let _ = writeln!(
+            out,
+            "| {} | {}/s | {}/s | {} |",
+            cell_key(r),
+            opt_size(&r["cell"]["asked"]["read_rate"]),
+            r["cell"]["read"]["rate"].as_f64().map_or_else(
+                || "-".into(),
+                |v| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a rate for display"
+                    )]
+                    human_size(v as u64)
+                }
+            ),
+            opt_size(&r["cell"]["read"]["bytes"]),
+        );
+    }
+    out
+}
