@@ -138,7 +138,11 @@ pub fn user_root() -> io::Result<PathBuf> {
 fn user_root_in(cache: Option<&Path>, temp: &Path) -> io::Result<PathBuf> {
     if let Some(cache) = cache {
         let dir = cache.join("everygraph");
-        if std::fs::create_dir_all(&dir).is_ok() && Disk.owned(&dir) {
+        let made = std::fs::create_dir_all(cache).and_then(|()| match Disk.create_dir(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            other => other,
+        });
+        if made.is_ok() && Disk.owned(&dir) {
             return Ok(dir);
         }
     }

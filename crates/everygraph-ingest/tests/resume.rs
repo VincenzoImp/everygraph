@@ -461,7 +461,7 @@ fn other_scratch_is_reported_and_left_alone() {
     stopped_in_building(&root);
     let stopped = job_dir(&root);
     let old = root.join(".everygraph-dead");
-    std::fs::create_dir(&old).unwrap();
+    Disk.create_dir(&old).unwrap();
     std::fs::write(old.join("x"), b"12345").unwrap();
     let file = std::fs::File::options()
         .write(true)
@@ -796,7 +796,7 @@ fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
         1,
     );
     let first = named(&root, &spec, 4);
-    std::fs::create_dir(&first).unwrap();
+    Disk.create_dir(&first).unwrap();
     let full = format!("{:032x}", spec.fingerprint());
     let held = Disk.lock(&first.join("lock"), &full).unwrap().unwrap();
     let second = Job::open(&root, &spec, &StopAt::new(None));
@@ -924,4 +924,28 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
     assert!(left.kept.is_empty() && left.scratch.is_none());
     drop(job);
     assert!(names(&root).is_empty(), "{:?}", names(&root));
+}
+
+/// The close race: a run that ends removes its lock file while it holds it, then lets
+/// go. A run that arrives meanwhile takes the lock on the file now at the name, never
+/// on the removed one, so two runs never both hold the job.
+#[cfg(unix)]
+#[test]
+fn a_lock_taken_on_a_removed_file_is_taken_again() {
+    let root = dir("lock-race");
+    let path = root.join("lock");
+    let ending = Disk.lock(&path, "a").unwrap().unwrap();
+    // The arriving run opened the file before the ending run removed it.
+    let stale = std::fs::File::open(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    drop(ending);
+    assert!(stale.try_lock().is_ok(), "the removed file is free to lock");
+    stale.unlock().unwrap();
+    let arriving = Disk
+        .lock(&path, "b")
+        .unwrap()
+        .expect("the lock on the file at the name");
+    assert_eq!(std::fs::read(&path).unwrap(), b"b");
+    assert!(Disk.lock(&path, "c").unwrap().is_none(), "held");
+    drop((arriving, stale));
 }

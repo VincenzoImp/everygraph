@@ -1703,7 +1703,9 @@ writes no file (a graph kept in memory) keeps its scratch in a directory of its 
 only: `everygraph` in the user's cache directory, else `everygraph-UID` in the system
 temporary directory, private to the user. A name that is a link or another user's
 directory is passed over like a name taken by another job: a run never empties or
-removes what it does not own.
+removes what it does not own. On Unix a job directory is made private (0700); on
+Windows the owner is not checked, so a scratch root in a folder other users can write
+is the user's choice.
 
 - **R-4** The fingerprint is a hash of: the operation; every parameter that changes what
   a phase writes, the input's path included (so not the memory budget, not the thread

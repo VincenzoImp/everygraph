@@ -143,10 +143,17 @@ impl Store for Disk {
     type Source = MmapSource;
     type Lock = File;
 
+    /// Private to the user on Unix (0700).
     fn create_dir(&self, path: &Path) -> io::Result<()> {
-        std::fs::create_dir(path)
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(path)
     }
 
+    /// On Unix: a directory, not a link, of this user, that no one else can write. On
+    /// Windows the owner is not checked: a directory there is the user's if the user
+    /// chose its folder.
     fn owned(&self, path: &Path) -> bool {
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             return false;
@@ -154,7 +161,9 @@ impl Store for Disk {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt as _;
-            meta.is_dir() && meta.uid() == rustix::process::geteuid().as_raw()
+            meta.is_dir()
+                && meta.uid() == rustix::process::geteuid().as_raw()
+                && meta.mode() & 0o022 == 0
         }
         #[cfg(not(unix))]
         {
@@ -162,21 +171,36 @@ impl Store for Disk {
         }
     }
 
+    /// The file locked is the one at `path` once the lock is taken: a run that removed
+    /// it (`close`) in between leaves a file no other run will find, so the lock is
+    /// taken again on the file now there.
     fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
-        let mut file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)?;
-        match file.try_lock() {
-            Ok(()) => {
-                file.set_len(0)?;
-                file.write_all(mark.as_bytes())?;
-                Ok(Some(file))
+        // A file removed under each try means runs are ending and starting: busy.
+        for _ in 0..8 {
+            let mut file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
             }
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(e)) => Err(e),
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                let held = file.metadata()?;
+                let named = std::fs::symlink_metadata(path).ok();
+                if named.is_none_or(|n| (n.dev(), n.ino()) != (held.dev(), held.ino())) {
+                    continue;
+                }
+            }
+            file.set_len(0)?;
+            file.write_all(mark.as_bytes())?;
+            return Ok(Some(file));
         }
+        Ok(None)
     }
 
     fn create(&self, path: &Path) -> io::Result<FileSink> {
@@ -683,8 +707,8 @@ struct State<F: Store> {
     plain: Option<(F::File, KeptFile)>,
     /// When this run's current phase began.
     since: Instant,
-    /// The directory could not be removed: a file in it was still open or mapped
-    /// (Windows removes neither). Tried again when the job is dropped.
+    /// The directory could not be removed: on Windows, a file in it was still open or
+    /// mapped. Tried again when the job is dropped.
     leftover: bool,
 }
 
@@ -1274,9 +1298,16 @@ fn close<F: Store>(store: &F, dir: &Path, state: &mut State<F>) {
         let _ = store.remove_file(&dir.join(name));
     }
     let _ = store.remove_file(&dir.join(MANIFEST));
-    // Windows removes no file that is open.
-    drop(lock);
-    let _ = store.remove_file(&dir.join(LOCK));
+    if cfg!(unix) {
+        // Removed while held: a run that opens it meanwhile finds its file gone when
+        // it gets the lock, and takes the lock again on a new one (`Disk::lock`).
+        let _ = store.remove_file(&dir.join(LOCK));
+        drop(lock);
+    } else {
+        // Windows removes no file that is open.
+        drop(lock);
+        let _ = store.remove_file(&dir.join(LOCK));
+    }
     state.leftover = store.remove_dir(dir).is_err();
 }
 
@@ -1286,7 +1317,8 @@ impl<F: Store> Drop for Job<F> {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         close(&self.store, &self.dir, state);
-        if state.leftover {
+        // Windows keeps a file that is mapped; Unix removes it.
+        if cfg!(windows) && state.leftover {
             for name in self.store.list(&self.dir).unwrap_or_default() {
                 let _ = self.store.remove_file(&self.dir.join(name));
             }
@@ -1493,19 +1525,25 @@ pub fn others(root: &Path, ours: &Path) -> Vec<Other> {
         let name = entry.file_name();
         let ours_too = dir == ours || Some(name.as_os_str()) == ours.file_name();
         let scratch = name.to_string_lossy().starts_with(".everygraph-");
-        if ours_too || !scratch || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        // Another user's directory, or a link, is not opened: what it holds could be a
+        // FIFO that blocks an open, or a link to anywhere.
+        if ours_too || !scratch || !Disk.owned(&dir) {
             continue;
         }
-        let live = File::open(dir.join(LOCK)).is_ok_and(|f| match f.try_lock_shared() {
-            Ok(()) => false,
-            Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(_)) => false,
-        });
+        let regular =
+            |name: &str| std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file());
+        let live = regular(LOCK)
+            && File::open(dir.join(LOCK)).is_ok_and(|f| match f.try_lock_shared() {
+                Ok(()) => false,
+                Err(std::fs::TryLockError::WouldBlock) => true,
+                Err(std::fs::TryLockError::Error(_)) => false,
+            });
         if live {
             continue;
         }
-        let manifest = std::fs::read(dir.join(MANIFEST))
-            .ok()
+        let manifest = regular(MANIFEST)
+            .then(|| std::fs::read(dir.join(MANIFEST)).ok())
+            .flatten()
             .and_then(|b| Manifest::parse(&b));
         let bytes = std::fs::read_dir(&dir)
             .map(|d| {
