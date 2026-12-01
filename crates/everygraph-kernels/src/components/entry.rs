@@ -52,14 +52,11 @@ pub(crate) static ENTRY: Entry = Entry::new(
 )
 .sheet(Sheet::STABLE);
 
-/// At numbering, the labels, the sizes by node and the numbers (4 bytes each), and per
-/// component a root (8), a size (4) and a count by size (4, up to the largest):
-/// `12 c + 4 (largest + 2)`, at most `12 n + 12` since a graph of `c` components has one
-/// of at most `n + 1 - c` nodes; and the roots' offsets, two words per range of 2^14
-/// nodes and one more (`components::number`).
+/// At numbering, the labels, the sizes by node and the numbers (4 bytes each), and the
+/// roots' offsets, two words per range of 2^14 nodes and one more (`components::number`).
 pub(crate) fn numbering(c: &Counts) -> Bytes {
     let ranges = u64::from(c.nodes).div_ceil(1 << 14);
-    Bytes::nodes(24).and(12 + (2 * ranges + 1) * 8)
+    Bytes::nodes(12).and((2 * ranges + 1) * 8)
 }
 
 /// The numbering, after the labels: a sample of every list when the graph has 3 entries a
@@ -68,7 +65,16 @@ fn work(_: &Args, c: &Counts) -> Work {
     let sampled = u64::from(c.entries >= 3 * u64::from(c.nodes));
     Work {
         step: "join components",
-        holders: vec![Holder::upper("labels, sizes and numbers", numbering(c))],
+        holders: vec![Holder::exact(
+            "labels, sizes and numbers",
+            numbering(c),
+            &[
+                "node cells",
+                "component sizes by node",
+                "component numbers",
+                "component roots by range",
+            ],
+        )],
         readers: 1,
         passes: vec![Pass::scan("labels", Times::Between(1, 1 + sampled))],
     }

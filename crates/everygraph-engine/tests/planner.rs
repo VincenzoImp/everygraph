@@ -1679,9 +1679,9 @@ fn a_refusal_states_its_arithmetic() {
     let doc = json(&plan.refusal().unwrap().to_json());
     assert_eq!(doc["error"], "InsufficientBudget");
     assert_eq!(doc["arithmetic"]["count"], 7);
-    // 7 × 24 bytes, 12 bytes, the roots' offsets (24) and one partial value (8): 212
-    // bytes, 30 a node.
-    assert_eq!(doc["arithmetic"]["bytes_each"], 30);
+    // 7 × 12 bytes, the roots' offsets (24) and one partial value (8): 116 bytes, 16 a
+    // node.
+    assert_eq!(doc["arithmetic"]["bytes_each"], 16);
     assert_eq!(doc["smallest_budget_bytes"], plan.peak_bytes());
     assert_eq!(doc["changed"], Value::Bool(false));
 }
@@ -1726,11 +1726,11 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
 Plan for components() on test.eg
   fits     no — needs 18.9 MB, the budget is 100 B
 
-  1  keep per-node state              memory              212 B
+  1  keep per-node state              memory              116 B
   2  join components                  edges from disk   12.4 kB   1 pass
   3  write the result                 disk                    —
 
-  why      7 nodes × 30 bytes = 212 B of state
+  why      7 nodes × 16 bytes = 116 B of state
            the edges (20 B) stay on disk and are read as needed
   reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: components default read-ahead
