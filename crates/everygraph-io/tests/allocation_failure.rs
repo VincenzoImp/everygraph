@@ -143,6 +143,8 @@ fn a_refused_segment_keeps_those_already_allocated() {
 #[test]
 fn a_refused_array_holds_nothing() {
     let (budget, memory) = budget();
+    // The fill runs on the thread pool, which allocates when it starts: start it first.
+    drop(NodeArray::try_from_fn(&memory, "pool", 1 << 16, |_| 0_u8));
     let result = refusing(256, 1, || {
         NodeArray::try_from_fn_segmented(&memory, "bytes", 600, 8, |_| 1_u8)
     });
