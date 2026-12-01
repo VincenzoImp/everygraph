@@ -27,15 +27,15 @@
 //! neighbour (`docs/spec/graph-semantics.md` § 5.2).
 
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::rng::{Purpose, draw};
 use everygraph_core::{Memory, NodeArray, par};
 
 use crate::edge_map::{
-    Buckets, Error, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Plan, Source, all, ix,
-    one_segment, one_segment_mut,
+    Buckets, Error, Frontier, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Plan, Source, all,
+    ix, one_segment, one_segment_mut,
 };
 
 mod entry;
@@ -150,8 +150,6 @@ struct Peel<'p, 'a, 'g, S: Source> {
     degree: PerNode<'a, 'g, AtomicU32>,
     core: PerNode<'a, 'g, AtomicU32>,
     samples: Option<Samples<'a, 'g>>,
-    /// The next subround's frontier.
-    next: NodeSet<'g>,
     /// Nodes in sample mode that took their last sample.
     recount: NodeSet<'g>,
     /// An exact count found that the sampling missed a round.
@@ -194,15 +192,16 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
 
     /// Counts the neighbours of each node of `nodes` (all in sample mode) exactly, and
     /// takes it out of sample mode. During round `k` (`peeling`) a node whose degree is
-    /// at most `k` goes to the next subround. Otherwise it samples again if its degree
-    /// allows it in round `k`, or goes to the buckets. It is a miss if the node should
-    /// have been peeled already: it has fewer than `floor` neighbours not peeled before
-    /// round `floor`, or, between rounds, its degree is below the buckets' smallest key,
-    /// a round that has been passed.
+    /// at most `k` goes to the next subround, `next`. Otherwise it samples again if its
+    /// degree allows it in round `k`, or goes to the buckets. It is a miss if the node
+    /// should have been peeled already: it has fewer than `floor` neighbours not peeled
+    /// before round `floor`, or, between rounds, its degree is below the buckets'
+    /// smallest key, a round that has been passed.
     fn exact(
         &self,
         buckets: &Buckets<'g>,
         nodes: &[Node<'g>],
+        next: &NodeSet<'g>,
         floor: u32,
         k: u32,
         peeling: bool,
@@ -235,7 +234,7 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
             s.taken[v].store(0, Relaxed);
             if peeling && alive <= k {
                 self.degree[v].store(alive, Relaxed);
-                self.next.insert(v);
+                next.insert(v);
             } else if let Some(rate) = s.sampler.rate(alive, k) {
                 s.rate[v].store(rate, Relaxed);
                 self.degree[v].store(SAMPLED | alive, Relaxed);
@@ -246,9 +245,15 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
         })
     }
 
-    /// Peels `frontier` in round `k`, each task with its local queue.
-    fn subround(&self, buckets: &Buckets<'g>, frontier: &[Node<'g>], k: u32) -> Result<(), Error> {
-        let failure: Mutex<Option<Error>> = Mutex::new(None);
+    /// Peels `frontier` in round `k`, each task with its local queue; what the queues
+    /// do not take goes to the next subround, `next`.
+    fn subround(
+        &self,
+        buckets: &Buckets<'g>,
+        frontier: &[Node<'g>],
+        next: &NodeSet<'g>,
+        k: u32,
+    ) -> Result<(), Error> {
         let peel_one = |v: Node<'g>, list: &[Node<'g>], queue: &mut Vec<Node<'g>>| {
             self.core[v].store(k, Relaxed);
             for &u in list {
@@ -274,7 +279,7 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
                     if queue.len() < QUEUE && ix(self.plan.degree(u).into()) <= LONG {
                         queue.push(u);
                     } else {
-                        self.next.insert(u);
+                        next.insert(u);
                     }
                 } else if old > k + 1 {
                     buckets.decreased(u, old, old - 1);
@@ -295,18 +300,11 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
                     at += 1;
                     match w.lists.get(u) {
                         Ok(r) => peel_one(u, r.list, w.scratch),
-                        Err(e) => {
-                            let mut f = failure.lock().unwrap_or_else(PoisonError::into_inner);
-                            f.get_or_insert(e);
-                            return;
-                        }
+                        Err(e) => return ControlFlow::Break(e),
                     }
                 }
-            })?;
-        failure
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
-            .map_or(Ok(()), Err)
+                ControlFlow::Continue(())
+            })
     }
 }
 
@@ -361,7 +359,6 @@ fn peel<'g, S: Source>(
         degree: plan.per_node(degrees)?,
         core: plan.per_node(one_segment(&core)?)?,
         samples,
-        next: plan.node_set(memory)?,
         recount: plan.node_set(memory)?,
         missed: AtomicBool::new(false),
     };
@@ -380,11 +377,10 @@ fn peel<'g, S: Source>(
         buckets.insert(v);
     })?;
     let mut sampled = NodeList::new(memory);
-    p.recount.list_into(&mut sampled)?;
-    p.recount.clear();
+    p.recount.drain_into(&mut sampled)?;
 
-    let [mut frontier, mut counted] = [NodeList::new(memory), NodeList::new(memory)];
-    let [mut late, mut safe] = [NodeList::new(memory), NodeList::new(memory)];
+    let mut frontier = Frontier::new(plan, memory)?;
+    let [mut counted, mut late, mut safe] = [(); 3].map(|()| NodeList::new(memory));
     // The smallest round not finished: every node not peeled has at least `floor`
     // neighbours not peeled before round `floor`.
     let mut floor = 0_u32;
@@ -396,7 +392,8 @@ fn peel<'g, S: Source>(
             if late.is_empty() {
                 break k;
             }
-            p.exact(&buckets, late.as_slice()?, floor, k.unwrap_or(UNSET), false)?;
+            let (nodes, next) = (late.as_slice()?, frontier.next());
+            p.exact(&buckets, nodes, next, floor, k.unwrap_or(UNSET), false)?;
             std::mem::swap(&mut sampled, &mut safe);
             sampled.extend_from_slice(late.as_slice()?)?;
             if p.missed.load(Relaxed) {
@@ -408,31 +405,32 @@ fn peel<'g, S: Source>(
         };
         buckets.pop(|v| p.key(v), &mut frontier)?;
         loop {
-            while !frontier.is_empty() {
-                p.subround(&buckets, frontier.as_slice()?, k)?;
-                p.recount.list_into(&mut counted)?;
-                p.recount.clear();
-                p.exact(&buckets, counted.as_slice()?, k, k, true)?;
+            frontier.rounds(|nodes, next| {
+                p.subround(&buckets, nodes, next, k)?;
+                p.recount.drain_into(&mut counted)?;
+                p.exact(&buckets, counted.as_slice()?, next, k, k, true)?;
                 // A missed node stays in sample mode, so the round would not end.
-                if p.missed.load(Relaxed) {
-                    return Ok(None);
-                }
-                p.next.list_into(&mut frontier)?;
-                p.next.clear();
+                Ok(if p.missed.load(Relaxed) {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                })
+            })?;
+            if p.missed.load(Relaxed) {
+                return Ok(None);
             }
             // Nodes in sample mode whose degree may have fallen to `k` in this round.
             p.at_risk(&sampled, k, &mut late, &mut safe)?;
             if late.is_empty() {
                 break;
             }
-            p.exact(&buckets, late.as_slice()?, k, k, true)?;
+            p.exact(&buckets, late.as_slice()?, frontier.next(), k, k, true)?;
             if p.missed.load(Relaxed) {
                 return Ok(None);
             }
             std::mem::swap(&mut sampled, &mut safe);
             sampled.extend_from_slice(late.as_slice()?)?;
-            p.next.list_into(&mut frontier)?;
-            p.next.clear();
+            frontier.advance()?;
         }
         floor = k + 1;
     }

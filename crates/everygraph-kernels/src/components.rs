@@ -69,30 +69,6 @@ pub const fn wcc_state_bytes(nodes: u32) -> u64 {
     nodes as u64 * 4
 }
 
-/// Joins the sets of `x` and `y`: Rem's algorithm with splicing, lock-free by CAS
-/// (Patwary, Blair and Manne, SEA 2010; `ConnectIt`'s UF-Rem-CAS). Each parent only goes
-/// down, so a root is the smallest node of its tree.
-#[inline]
-pub(crate) fn unite<'g>(parent: &NodeCells<'g>, mut x: Node<'g>, mut y: Node<'g>) {
-    loop {
-        let (mut px, mut py) = (parent.load(x, Relaxed), parent.load(y, Relaxed));
-        if px == py {
-            return;
-        }
-        if px < py {
-            (x, y, px, py) = (y, x, py, px);
-        }
-        if x == px {
-            if parent.compare_exchange(x, x, py, Relaxed).is_ok() {
-                return;
-            }
-        } else {
-            let _ = parent.compare_exchange(x, px, py, Relaxed);
-            x = px;
-        }
-    }
-}
-
 /// The most frequent label among 1,024 drawn nodes; of equally frequent ones the
 /// smallest.
 fn giant<'g, S: Source>(plan: &Plan<'_, 'g, S>, parent: &NodeCells<'g>) -> Option<Node<'g>> {
@@ -138,7 +114,7 @@ pub fn wcc<S: Source>(
                 if let Some(&first) = list.first() {
                     #[cfg(feature = "frontier-counters")]
                     crate::edge_map::counters::examined(1);
-                    unite(&parent, u, first);
+                    parent.unite(u, first);
                 }
                 if let Some(rest) = list.len().checked_sub(1).filter(|&r| r > 0) {
                     let at = below(
@@ -147,7 +123,7 @@ pub fn wcc<S: Source>(
                     );
                     #[cfg(feature = "frontier-counters")]
                     crate::edge_map::counters::examined(1 + ix(at));
-                    unite(&parent, u, list[1 + ix(at)]);
+                    parent.unite(u, list[1 + ix(at)]);
                 }
                 ControlFlow::Break(())
             },
@@ -166,7 +142,7 @@ pub fn wcc<S: Source>(
             #[cfg(feature = "frontier-counters")]
             crate::edge_map::counters::examined(row.list.len());
             for &v in row.list {
-                unite(&parent, row.node, v);
+                parent.unite(row.node, v);
             }
         },
     )?;

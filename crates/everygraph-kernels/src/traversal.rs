@@ -10,12 +10,11 @@
 //! parents are chosen by a rule on the distances alone (§ 2.12 of `docs/api-sketch.md`).
 
 use std::num::NonZeroUsize;
-use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{Memory, NodeArray, SegVec, par, usize_of};
 
-use crate::edge_map::{Error, NodeList, Plan, Reduce, Source, one_segment, one_segment_mut};
+use crate::edge_map::{Error, Plan, Reduce, Source, Traversal, one_segment, one_segment_mut};
 
 mod entry;
 pub(crate) use entry::ENTRY;
@@ -25,13 +24,6 @@ pub const UNREACHED: u32 = u32::MAX;
 
 /// Nodes per task of the per-node passes outside the drivers.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(4096).expect("non-zero");
-
-/// Beamer's switch to bottom-up: when the frontier's out-edges exceed the unexplored
-/// edges over `ALPHA` (the lab's 15, FINDINGS § B1).
-const ALPHA: u64 = 15;
-/// Back to top-down when a shrinking frontier holds at most `n / BETA` nodes (the lab's
-/// 18).
-const BETA: u64 = 18;
 
 /// The parameters of [`bfs`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -56,12 +48,9 @@ pub struct Hops {
 }
 
 /// Hop distances from `source` by direction-optimizing BFS (Beamer, SC'12), along the
-/// lists of `out`.
-///
-/// A top-down step pushes from the frontier along `out`. A bottom-up step scans the
-/// nodes not yet reached and looks for a frontier node in their lists of `inn`: the
-/// in-lists of a directed graph, or `out` itself on an undirected one. Without `inn`
-/// every step is top-down. The two plans share their brand ([`Plan::with_pair`]).
+/// lists of `out`: a [`Traversal`], which pulls along `inn` (the in-lists of a directed
+/// graph, or `out` itself on an undirected one) when its frontier is large. Without
+/// `inn` every step pushes. The two plans share their brand ([`Plan::with_pair`]).
 ///
 /// # Errors
 ///
@@ -91,93 +80,26 @@ pub fn bfs<'g, S: Source>(
     } else {
         None
     };
+    let mut walk = Traversal::new(out, inn, memory)?;
     let at = out.per_node(one_segment(&depth)?)?;
     at[source].store(0, Relaxed);
     let max_hops = p.max_hops.unwrap_or(u32::MAX - 1);
     let mut levels = SegVec::new(memory, "bfs levels");
     levels.try_push(1)?;
-    let mut frontier = NodeList::new(memory);
-    frontier.push(source)?;
-    let mut next = out.node_set(memory)?;
+    walk.start(&[source])?;
     let mut level = 0;
-    let mut edges_to_check = out.source().entries();
-    let mut scout = u64::from(out.degree(source));
-    while !frontier.is_empty() && level < max_hops {
-        match inn {
-            Some(inn) if scout > edges_to_check / ALPHA => {
-                let mut front = out.node_set(memory)?;
-                let list = frontier.as_slice()?;
-                par::for_each_range(list.len(), GRAIN, |r| {
-                    for &u in &list[r] {
-                        front.insert(u);
-                    }
-                });
-                let mut awake = frontier.len() as u64;
-                loop {
-                    let old = awake;
-                    awake = inn.scan_until(
-                        (),
-                        |v| at[v].load(Relaxed) == UNREACHED,
-                        |found: &mut u64, (), _, row| {
-                            let hit = row.list.iter().position(|&u| front.contains(u));
-                            #[cfg(feature = "frontier-counters")]
-                            crate::edge_map::counters::examined(
-                                hit.map_or(row.list.len(), |i| i + 1),
-                            );
-                            if hit.is_none() {
-                                return ControlFlow::Continue(());
-                            }
-                            at[row.node].store(level + 1, Relaxed);
-                            next.insert(row.node);
-                            *found += 1;
-                            ControlFlow::Break(())
-                        },
-                    )?;
-                    #[cfg(feature = "frontier-counters")]
-                    crate::edge_map::counters::mark("bfs.bottom-up", level.into());
-                    level += 1;
-                    std::mem::swap(&mut front, &mut next);
-                    next.clear();
-                    if awake > 0 {
-                        levels.try_push(awake)?;
-                    }
-                    let shrunk = awake < old && awake <= u64::from(n) / BETA;
-                    if awake == 0 || shrunk || level >= max_hops {
-                        break;
-                    }
-                }
-                front.list_into(&mut frontier)?;
-                // As GAP's reference BFS: the next step is top-down, and the edges that
-                // bottom-up steps examined are not counted.
-                scout = 1;
-            }
-            _ => {
-                edges_to_check = edges_to_check.saturating_sub(scout);
-                #[cfg(feature = "frontier-counters")]
-                crate::edge_map::counters::tag("bfs.top-down", level.into());
-                scout = out.frontier(frontier.as_slice()?, |scout: &mut u64, row, _| {
-                    #[cfg(feature = "frontier-counters")]
-                    crate::edge_map::counters::examined(row.list.len());
-                    for &v in row.list {
-                        let d = &at[v];
-                        if d.load(Relaxed) == UNREACHED
-                            && d.compare_exchange(UNREACHED, level + 1, Relaxed, Relaxed)
-                                .is_ok()
-                        {
-                            next.insert(v);
-                            *scout += u64::from(out.degree(v));
-                        }
-                    }
-                })?;
-                #[cfg(feature = "frontier-counters")]
-                crate::edge_map::counters::mark("bfs.top-down", level.into());
-                next.list_into(&mut frontier)?;
-                next.clear();
-                level += 1;
-                if !frontier.is_empty() {
-                    levels.try_push(frontier.len() as u64)?;
-                }
-            }
+    while !walk.is_empty() && level < max_hops {
+        level += 1;
+        walk.step(
+            |v| at[v].load(Relaxed) == UNREACHED,
+            |v| {
+                at[v]
+                    .compare_exchange(UNREACHED, level, Relaxed, Relaxed)
+                    .is_ok()
+            },
+        )?;
+        if !walk.is_empty() {
+            levels.try_push(walk.len())?;
         }
     }
     if let Some(parent) = &parent {

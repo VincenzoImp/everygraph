@@ -23,7 +23,7 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, Node, NodeList, PREFIX, Plan, RUN_ENTRIES, Raw, Reduce,
-    Settings, Source, Work, all, ids,
+    Settings, Source, Traversal, Work, all, ids,
 };
 use everygraph_kernels::{pagerank, proof, traversal};
 
@@ -409,10 +409,9 @@ fn node_set_lists_in_order(n: usize) {
         assert!(!set.insert(node(0)) && set.contains(node(9999)) && !set.contains(node(1)));
         assert!(plan.node(u32::try_from(n).unwrap()).is_none());
         let mut out = NodeList::new(&memory);
-        set.list_into(&mut out).unwrap();
+        set.drain_into(&mut out).unwrap();
         assert_eq!(out.as_slice().unwrap(), &sorted[..]);
-        set.clear();
-        set.list_into(&mut out).unwrap();
+        set.drain_into(&mut out).unwrap();
         assert!(out.is_empty());
     });
 }
@@ -431,15 +430,14 @@ fn a_target_outside_the_graph_is_an_error_not_a_panic() {
         let f: Vec<Node<'_>> = f.iter().map(|&v| p.node(v).unwrap()).collect();
         p.frontier(&f, |(): &mut (), _, _| ()).unwrap_err()
     }
+    // A body returns the error of a list it reads, and the driver returns it.
     fn side<S: Source>(p: &Plan<'_, '_, S>) -> Error {
         let (zero, three) = (p.node(0).unwrap(), p.node(3).unwrap());
-        let bad: u64 = p
-            .frontier(&[zero], |acc: &mut u64, _, w| {
-                *acc += w.lists.get(three).map_or(1, |_| 0);
-            })
-            .unwrap();
-        assert_eq!(bad, 1);
-        Error::Invalid("checked above")
+        p.frontier(&[zero], |(): &mut (), _, w| match w.lists.get(three) {
+            Ok(_) => ControlFlow::Continue(()),
+            Err(e) => ControlFlow::Break(e),
+        })
+        .unwrap_err()
     }
     let offsets = vec![0, 2, 3, 3, 5];
     let targets = vec![1, 2, 0, 1, 9];
@@ -458,8 +456,12 @@ fn a_target_outside_the_graph_is_an_error_not_a_panic() {
     ] {
         assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
     }
-    Plan::with(&heap, &memory, s0, |p| side(&p));
-    Plan::with(&streamed, &memory, s0, |p| side(&p));
+    for e in [
+        Plan::with(&heap, &memory, s0, |p| side(&p)),
+        Plan::with(&streamed, &memory, s0, |p| side(&p)),
+    ] {
+        assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
+    }
     assert!(matches!(Raw::new(&[0, 2, 1], &[0]), Err(Error::Invalid(_))));
     let wrong = MemorySource::new(vec![0_u8; s.data.len() + 1]);
     assert!(matches!(
@@ -669,5 +671,122 @@ fn an_alternating_scan_reports_the_first_corrupt_list_in_node_order() {
             })
             .unwrap();
         });
+    }
+}
+
+/// A body that breaks stops the pass: on one thread no body runs after it, on several
+/// the driver still returns its error.
+#[test]
+fn a_body_that_breaks_stops_the_pass() {
+    let n = 10_000_u32;
+    let (offsets, targets) = graph(n, 11, false);
+    let raw = Raw::new(&offsets, &targets).unwrap();
+    let stop = 5000;
+    Plan::with(&raw, &Memory::unlimited(), settings(255, 64), |plan| {
+        let every: Vec<Node<'_>> = plan.all_nodes().collect();
+        for threads in [1, 4] {
+            par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+                let calls = AtomicU32::new(0);
+                let body = |v: Node<'_>| {
+                    calls.fetch_add(1, Relaxed);
+                    if v.get() == stop {
+                        ControlFlow::Break(Error::Argument("stop"))
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                };
+                let scan = plan.scan((), all, |(): &mut (), (), _, row, _| body(row.node));
+                let scanned = calls.swap(0, Relaxed);
+                let pushed = plan.frontier(&every, |(): &mut (), row, _| body(row.node));
+                let pushed_calls = calls.swap(0, Relaxed);
+                for e in [scan.unwrap_err(), pushed.unwrap_err()] {
+                    assert!(matches!(e, Error::Argument("stop")), "{e}");
+                }
+                if threads == 1 {
+                    assert_eq!((scanned, pushed_calls), (stop + 1, stop + 1));
+                }
+            })
+            .unwrap();
+        }
+    });
+}
+
+/// The out-lists of `(offsets, targets)` turned into in-lists.
+fn transpose(offsets: &[u64], targets: &[u32]) -> (Vec<u64>, Vec<u32>) {
+    let n = offsets.len() - 1;
+    let mut pairs: Vec<(u32, u32)> = (0..n)
+        .flat_map(|u| {
+            let r = offsets[u] as usize..offsets[u + 1] as usize;
+            targets[r].iter().map(move |&v| (v, u as u32))
+        })
+        .collect();
+    pairs.sort_unstable();
+    let mut inn = vec![0_u64; n + 1];
+    for &(v, _) in &pairs {
+        inn[v as usize + 1] += 1;
+    }
+    for v in 0..n {
+        inn[v + 1] += inn[v];
+    }
+    (inn, pairs.into_iter().map(|p| p.1).collect())
+}
+
+/// A traversal claims each node in the step of its hop distance from the start, whether
+/// it pushes only or also pulls along the in-lists, at any thread count, against a
+/// sequential BFS.
+#[test]
+fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
+    for (seed, sparse, start) in [(3, false, 5000), (4, false, 0), (5, true, 7)] {
+        let n = 10_000_u32;
+        let (offsets, targets) = graph(n, seed, sparse);
+        let (inn_offsets, inn_targets) = transpose(&offsets, &targets);
+        let mut want = vec![u32::MAX; n as usize];
+        want[start as usize] = 0;
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(u) = queue.pop_front() {
+            let r = offsets[u as usize] as usize..offsets[u as usize + 1] as usize;
+            for &v in &targets[r] {
+                if want[v as usize] == u32::MAX {
+                    want[v as usize] = want[u as usize] + 1;
+                    queue.push_back(v);
+                }
+            }
+        }
+        let out = Raw::new(&offsets, &targets).unwrap();
+        let inn = Raw::new(&inn_offsets, &inn_targets).unwrap();
+        let memory = Memory::unlimited();
+        Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
+            for (threads, pull) in [(1, false), (1, true), (4, true)] {
+                let step = (0..n).map(|_| AtomicU32::new(u32::MAX)).collect::<Vec<_>>();
+                par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+                    let before = pi.work().lists;
+                    let mut walk = Traversal::new(&po, pull.then_some(&pi), &memory).unwrap();
+                    let s = po.node(start).unwrap();
+                    step[s.index()].store(0, Relaxed);
+                    walk.start(&[s]).unwrap();
+                    let mut k = 0;
+                    while !walk.is_empty() {
+                        k += 1;
+                        walk.step(
+                            |v| step[v.index()].load(Relaxed) == u32::MAX,
+                            |v| {
+                                let cell = &step[v.index()];
+                                cell.compare_exchange(u32::MAX, k, Relaxed, Relaxed).is_ok()
+                            },
+                        )
+                        .unwrap();
+                        let claimed = step.iter().filter(|c| c.load(Relaxed) == k).count();
+                        assert_eq!(walk.len(), claimed as u64);
+                    }
+                    if pull && !sparse {
+                        assert!(pi.work().lists > before, "seed {seed}: no step pulled");
+                    }
+                })
+                .unwrap();
+                let got: Vec<u32> = step.iter().map(|c| c.load(Relaxed)).collect();
+                assert!(got == want, "seed {seed}, {threads} threads, pull {pull}");
+            }
+        })
+        .unwrap();
     }
 }
