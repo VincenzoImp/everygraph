@@ -1881,3 +1881,74 @@ Generality: almost every ratio above, old and new, comes from four symmetric soc
 graphs and this host. The validation matrix (REPORT § 8) is where they are checked on
 other graph families, sizes, budgets and machines.
 
+
+---
+
+## F3-02 — the schedule of deterministic Leiden (#454; 2026-12-01, shared machine)
+
+**Every time and time ratio here is exploratory** (load 6–63; other agents ran builds).
+Modularity, hashes, sweep counts and bytes read do not depend on load. Production Leiden
+through `leiden_bench` (in-process Leiden time), raw CSR source unless stated, 16
+threads, greedy refinement, γ = 1, one run per seed, the arms of a seed run in one round
+in rotated order, each under `systemd-run --user --scope -p MemoryMax=8G -p
+MemorySwapMax=0` (twitter-sym 32G; Friendster 8G and 16G). "Before" is `main` at
+7c785f19; "after" is the schedule of ADR 0015's amendment. Rows:
+`bench/results/leiden-schedule/exploratory/20261201-*.jsonl`.
+
+**Before against after against the fast mode** (7 seeds; twitter-sym 3; median [min,
+max] of modularity; "against the spread" places the median of after in before's range):
+
+| Graph | Iter. | Before: Q | After: Q | After against before's spread | Time, after ÷ before | Levels at the sweep cap, before → after | Fast mode: Q | After ÷ fast mode, time |
+|---|---|---|---|---|---|---|---|---|
+| web-google | 1 | 0.97755 [0.97745, 0.97761] | 0.97757 [0.97746, 0.97760] | in | 0.96 [0.88, 1.05] | 5 → 0 | 0.97748 [0.97742, 0.97751] | 1.42 |
+| web-google | 3 | 0.97811 [0.97810, 0.97812] | 0.97812 [0.97809, 0.97812] | in | 1.00 [0.96, 1.15] | 5 → 0 | – | – |
+| roadnet-ca | 1 | 0.99193 [0.99189, 0.99200] | 0.99213 [0.99209, 0.99215] | above | 1.02 [0.87, 1.12] | 10 → 9 | 0.99231 [0.99229, 0.99232] | 3.01 |
+| roadnet-ca | 3 | 0.99315 [0.99311, 0.99318] | 0.99316 [0.99312, 0.99318] | in | 0.95 [0.75, 1.07] | 15 → 10 | – | – |
+| lj | 1 | 0.75344 [0.74838, 0.75621] | 0.75250 [0.74644, 0.75630] | in | 0.90 [0.85, 1.01] | 6 → 0 | 0.75305 [0.74743, 0.75841] | 1.39 |
+| lj | 3 | 0.76916 [0.76507, 0.77092] | 0.77015 [0.76573, 0.77103] | in | 0.99 [0.89, 1.05] | 8 → 1 | – | – |
+| orkut | 1 | 0.67023 [0.66432, 0.68339] | 0.67359 [0.66424, 0.67962] | in | 0.99 [0.93, 1.36] | 3 → 0 | 0.67819 [0.67641, 0.68188] | 1.19 |
+| orkut | 3 | 0.69135 [0.68852, 0.69739] | 0.68790 [0.68270, 0.69390] | **below** | 0.96 [0.51, 1.28] | 3 → 0 | – | – |
+| twitter-sym | 1 | 0.46645 [0.46520, 0.47653] | 0.47704 [0.47675, 0.47829] | above | 1.04 [1.01, 1.50] | 2 → 0 | 0.47593 [0.47176, 0.48081] | 1.15 |
+| europe-osm | 1 | 0.99838 [0.99837, 0.99839] | 0.99838 [0.99837, 0.99839] | in | 1.17 [0.97, 1.58] | 7 → 9 | 0.99887 [0.99887, 0.99887] | 2.96 |
+| europe-osm | 3 | 0.99892 [0.99891, 0.99892] | 0.99893 [0.99892, 0.99893] | above | 0.96 [0.88, 2.80] | 17 → 18 | – | – |
+| graph500-22 | 1 | 0.07038 [0.06981, 0.07054] | 0.06961 [0.06922, 0.06993] | **below** | 1.01 [0.74, 1.14] | 0 → 0 | 0.06999 [0.06926, 0.07026] | 1.07 |
+| graph500-22 | 3 | 0.07515 [0.07473, 0.07531] | 0.07497 [0.07446, 0.07505] | in | 0.89 [0.79, 1.06] | 0 → 0 | – | – |
+
+- **Same bits everywhere:** one hash per graph at 1, 4 and 16 threads (seed 1, seven
+  graphs); on web-google, roadNet-CA, lj and orkut also over the streamed, memory-mapped,
+  compressed and block-cached sources and under a budget near the peak (four threads
+  through the cache too). Friendster's level 0 gives one hash at 8 GiB through the cache
+  and at 16 GiB through a memory map.
+- **Orkut, three iterations,** is below before's range by its median over seeds 1–7
+  (0.68790 against 0.68852–0.69739). Over seeds 1–14 it is inside (median 0.68727 in
+  0.68156–0.69739), with a mean 0.0022 lower (0.68710 against 0.68927).
+- **graph500-22** (Kronecker, Q about 0.07) loses about 1% at one iteration, on every
+  seed. Swap prevention costs it, not the blocks: with blocks of one node and E1's
+  cancellation rule, Q is 0.06737–0.06793 over 5 seeds, the same as with blocks.
+- **The block size is not a constant** (E forced at every level, E1's cancellation rule,
+  7 seeds, one iteration):
+
+  | Graph | E from counts | E = 2^10 | E = 2^12 | E = 2^14 | level-0 sweeps at 2^10, 2^12, 2^14 |
+  |---|---|---|---|---|---|
+  | web-google | 0.97757 [0.97752, 0.97761] | 0.97755 [0.97753, 0.97760] | 0.97756 [0.97755, 0.97760] | 0.97756 [0.97738, 0.97760] | 4, 4, 4 |
+  | roadnet-ca | 0.99213 [0.99209, 0.99220] | 0.99212 [0.99205, 0.99216] | 0.99213 [0.99207, 0.99219] | 0.99209 [0.99204, 0.99217] | 7, 9, 12 |
+  | lj | 0.75109 [0.74607, 0.75637] | 0.75291 [0.74661, 0.75679] | 0.75134 [0.74693, 0.75572] | 0.75108 [0.74591, 0.75640] | 5, 6, 6 |
+  | orkut | 0.67073 [0.65764, 0.68058] | 0.67089 [0.66347, 0.67974] | 0.67385 [0.00294, 0.67973] | 0.67074 [0.65765, 0.68057] | 6, 6, 6 |
+  | europe-osm | 0.99838 [0.99837, 0.99839] | 0.99839 [0.99838, 0.99840] | 0.99839 [0.99837, 0.99840] | 0.99838 [0.99838, 0.99839] | 4, 4, 4 |
+  | graph500-22 | 0.06801 [0.06744, 0.06835] | 0.06783 [0.06707, 0.06830] | 0.06776 [0.06743, 0.06815] | 0.06801 [0.06744, 0.06822] | 3, 3, 3 |
+
+  Forced to 2^12, orkut seed 1 collapsed to Q 0.0029 (3 communities): a coarse level of
+  38 nodes was one block, so every node decided at once. Hence E from counts (ADR 0015,
+  "Amendment").
+- **Swap prevention, two forms** (5 seeds, one iteration, the rule's blocks): cancelling
+  the moves to the larger label gives graph500-22 0.06787 [0.06744, 0.06835] and orkut
+  0.66473 [0.65764, 0.67762]; keeping the direction of larger total gain gives 0.06961
+  [0.06922, 0.06981] and 0.67124 [0.66424, 0.67962]; none gives 0.07028 and 0.67086 but
+  roadNet-CA 0.72220 and 5–7 levels at the sweep cap. On roadNet-CA, lj and web-google
+  the two forms are within 0.0003.
+- **Friendster out of core** (level 0 only, `--source cached`, 2.5 GiB of 4 KiB frames,
+  direct reads, K = 64, `MemoryMax=8G`; the store's data part 10.3 GB): before 330.7 GB
+  (both runs), after 288.0 and 287.5 GB. Local moving alone (refinement off): before
+  106.5 GB, after 63.2 GB; less the 20.3 GB that whole scans read, that is 2.09 and
+  1.04 stores per sweep (4 sweeps). Refinement still reads 224–225 GB, about 21.8 stores. Times: after ÷
+  before 0.81 and 0.77, local moving alone 0.81.

@@ -34,7 +34,7 @@ If E1 is not written when this issue starts, the issue waits for it: nothing bel
 **Acceptance criteria**
 - [ ] The decision is written in the ADR 0015 amendment with E1's table and the rule applied; ADR 0014's trigger is judged there.
 - [ ] One hash per graph and seed at 1, 4 and 16 threads, on the raw, mapped and streamed sources, and at two budgets (determinism grid, {{#m3-11-determinism-ci}}).
-- [ ] Out-of-core bytes per level-0 sweep on Friendster at one budget below the in-RAM need, counted, against the model (about one store per sweep for A and B) and against today's 305–331 GB at 8 GiB (ADR 0029). Counts are load-independent; the run is under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0` with the limit stated.
+- [ ] Out-of-core bytes per level-0 sweep on Friendster at one budget below the in-RAM need, counted, against the model (about one store per sweep for A and B) and against today's 305–331 GB at 8 GiB (ADR 0029). Counts are load-independent; the run is under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0` with the limit stated. Outcome: local moving reads 1.04 stores per sweep; refinement keeps its draw per node (option D unmeasured) and its bytes move to {{#m4-04-ooc-leiden}}, with r3 E4 in {{#rs-01-io-aware-leiden}}.
 - [ ] Q per graph and seed on the E1 graphs, compared with today's rule and with the fast mode, recorded in FINDINGS (deterministic metric).
 - [ ] No other deterministic schedule remains in the code (`rg` for the old sub-round rule); the oracle and metamorphic tests of Leiden pass on the one schedule.
 

@@ -6,6 +6,9 @@
 - **Amended:** 2026-11-30, by the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`
   § 4.3, § 4.7; audit D-12; r7 § 2.3): three kernel classes; stale rows corrected; the
   cost cites our own measurements; the trigger on Leiden's cost is judged after r3 E1.
+  2026-12-01, by #454 (`f3-02-leiden-schedule`; ADR 0015, "Amendment"): the phase
+  profile of r3 E1 places the cost, and the trigger on Leiden's cost is judged (not
+  fired).
 
 ## Context
 
@@ -82,8 +85,9 @@ The tests named are in `crates/everygraph-determinism/tests/` unless a path is g
 | `fast` mode, `timeout` | not promised | — |
 
 How Leiden keeps the view rows (`everygraph-community/src/level.rs`, "Deterministic
-mode"): every draw is counted by a node's place among the nodes with edges, not by its
-id; the sub-round count is a function of how many they are; ties go by the draws of the
+mode"): every draw is counted by a node's place among the nodes with edges, or by its
+block of entries of positive weight, not by its id; the sub-round count is a function of
+how many they are; ties go by the draws of the
 candidate communities; and a community starts named by its smallest node. Labels are
 then compared only by their order, which a mask and a materialized view share.
 
@@ -159,8 +163,14 @@ threads and 0.95–1.24× at 1 thread (lab, lj and orkut; `lab/b2-leiden/results
 `lab/m1-04-det-leiden-scaling/README.md`). So the price is in the parallel execution,
 not in the arithmetic. Like for like, deterministic clustering elsewhere costs 1.16–1.24×
 (DetJet and Mt-KaHyPar, hypergraph coarsening, not Leiden; r3 T14, confirmed at the
-source by the second reading). Where our time goes is not known; the phase profile of
-r3 E1 measures it first (`f3-02-leiden-schedule`).
+source by the second reading). Where our time goes: the phase profile of r3 E1
+(`docs/research/review-2026-12/r3-communities/experiments/e1.md` § 3; 16 threads, one
+iteration, in RAM, exploratory) puts the extra time in the decisions of local moving,
+1.6–2.3× the fast mode's at about the same sweep counts, not in barriers or commits:
+building and committing the sub-rounds take 4–6% of the run on lj, orkut and twitter-sym,
+28% on roadNet-CA, whose levels then hit the sweep cap. On that run deterministic Leiden
+took 1.14–1.56× of the fast mode on web-google, lj, orkut and twitter-sym, and 3.06× on
+roadNet-CA (2.4× with swap prevention); the 2.4–3.0× above came from a loaded machine.
 
 **What is not new.** Thread- and platform-identical parallel Leiden exists in RAM
 (`clust-libreville-rs`; r3 T11, code read). What is new here is the identity across
@@ -191,8 +201,8 @@ memory budgets and storage tiers, out of core.
   on the grouping. So the cut of the blocks, a choice of this version, changes no bit. A
   view hands the kernels the same lists in the same ids as a mask and materialized, so
   both forms have the same blocks anyway.
-- Leiden counts its draws by a node's place among the nodes with edges, and compares
-  labels only by their order ("Reproducibility"). A view runs as a mask or materialized
+- Leiden counts its draws by a node's place among the nodes with edges or by its block
+  of entries, and compares labels only by their order ("Reproducibility"). A view runs as a mask or materialized
   with the same result. A kernel whose result depends on its draws counts them the
   same way. Components and k-core draw by node id, and their results do not depend on
   the draws.
@@ -213,11 +223,16 @@ memory budgets and storage tiers, out of core.
 - #60 cannot reach the in-RAM hash out of core under a budget smaller than in RAM: the
   promise is narrowed for community detection beyond RAM, by the first rung of the
   ladder above.
-- After r3 E1 (`f3-02-leiden-schedule`), deterministic Leiden stays clearly slower than
-  like-for-like deterministic clustering elsewhere, and the phase profile shows the cost
-  is inherent to our rounds: the default mode for community detection is reconsidered by
-  ADR. This trigger is judged only after E1. The lab's 2.4–3.0× on lj and orkut would
-  have fired the earlier fixed-ratio form of it, and nothing was changed then.
+- Deterministic Leiden stays clearly slower than like-for-like deterministic clustering
+  elsewhere, and the phase profile shows the cost is inherent to our rounds: the default
+  mode for community detection is reconsidered by ADR. **Judged on 2026-12-01 (#454): not
+  fired.** On four of five graphs of r3 E1 the cost is 1.14–1.56× of the fast mode, near
+  the 1.16–1.24× of DetJet and Mt-KaHyPar; it sits in the decisions on frozen state, not
+  in the rounds' barriers and commits. The road graph is the exception (3.06×, 2.4× with
+  swap prevention, which the schedule now has; ADR 0015, "Amendment"). Its cost and the
+  time of the rest of a level (37–70% of the run on the large graphs) go to
+  `m4-12-performance-pass`. The lab's 2.4–3.0× on lj and orkut would have fired the
+  earlier fixed-ratio form of the trigger; it came from a loaded machine.
 - #54 finds float results that cannot be made identical across x86-64 and ARM without a
   cost larger than the order-sensitive class pays today.
 
