@@ -102,12 +102,12 @@ primary = "seconds"
 [[benchmark]]
 name = "edge-map-sources"
 group = "sources"
-description = "the same kernels on the memory-mapped compressed source and on the streamed raw source"
+description = "the same kernels on the compressed source, memory-mapped and streamed"
 dataset_path = "csr/orkut"
 threads = [16]
-matrix = { kernel = ["pr32", "wcc", "bfs"], source = ["mmap", "stream"] }
+matrix = { kernel = ["pr32", "wcc", "bfs"], source = ["mmap", "streamed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{store}", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "orkut", code = "everygraph-kernels on the edge-map framework", kernel = "{kernel}", storage = "{source} (mmap: compressed data part mapped, warm after the first repetition; stream: raw targets by positional reads through the page cache)", level = "in-process kernel time, best of 5" }
+conditions = { graph = "orkut", code = "everygraph-kernels on the edge-map framework", kernel = "{kernel}", storage = "{source} (mmap: compressed data part mapped, warm after the first repetition; streamed: compressed data part by positional reads through the page cache, 4 MiB windows)", level = "in-process kernel time, best of 5" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_best", unit = "s" },
@@ -119,7 +119,7 @@ primary = "seconds"
 [[benchmark]]
 name = "planner-kernels"
 group = "planner"
-description = "the operations of run::run on the decode tier (RawCopy) and on the memory-mapped compressed source"
+description = "the operations of run::run on the decode tier (Raw::decode) and on the memory-mapped compressed source"
 dataset_path = "csr/orkut"
 matrix = { kernel = ["pr64", "cc", "kcore", "bfs-parents"], source = ["rawcopy", "mmap"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{store}", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
@@ -133,10 +133,10 @@ primary = "seconds"
 [[benchmark]]
 name = "planner-decode"
 group = "planner"
-description = "the decode tier (ADR 0004): RawCopy::decode, new arrays from the page backend each repetition"
+description = "the decode tier (ADR 0004): Raw::decode, new arrays from the page backend each repetition"
 dataset_path = "csr/orkut"
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{store}", "--source", "mmap", "--kernel", "decode", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "orkut", code = "everygraph-kernels RawCopy::decode", storage = "compressed data part mapped, warm after the first repetition", level = "in-process decode time, best of 5" }
+conditions = { graph = "orkut", code = "everygraph-kernels Raw::decode", storage = "compressed data part mapped, warm after the first repetition", level = "in-process decode time, best of 5" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_best", unit = "s" },

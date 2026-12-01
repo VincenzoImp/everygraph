@@ -11,12 +11,12 @@
 //! ```text
 //! edge_map_bench encode --graph DIR --out STORE
 //! edge_map_bench run --graph DIR [--store STORE]
-//!     --source raw|compressed|mmap|rawcopy|stream|streamed
+//!     --source raw|compressed|mmap|rawcopy|streamed
 //!     --kernel pr32|pr64|eig|wcc|cc|cc-one-pass|kcore|bfs|bfs-parents|msbfs|sssp|scc|tarjan|decode
 //!     --threads T [--reps R]
 //!     [--iters I] [--chunk ENTRIES] [--batch ENTRIES] [--costs uniform|skewed|file]
 //!     [--delta-scale X] [--in same|DIR] [--in-store same|STORE]
-//!     [--window BYTES] [--direct 1] [--alternate 0|1]
+//!     [--window BYTES] [--direct 1] [--resident 1] [--alternate 0|1]
 //! ```
 //!
 //! `scc` is the strong components of #223 on the out-lists of `--graph` and the in-lists
@@ -31,11 +31,11 @@
 //! sampling, `cc-one-pass` the same without sampling. Sources: `raw`,
 //! arrays read into the heap; `compressed`, the store's data part read into the heap;
 //! `mmap`, the data part memory-mapped (warm after the first repetition); `rawcopy`, the
-//! planner's decode tier (`RawCopy`, decoded from the map once); `stream`,
-//! the raw targets read through the page cache with positional reads; `streamed`, the
+//! planner's decode tier (`Raw::decode`, decoded from the map once); `streamed`, the
 //! store's data part read in windows of `--window` bytes (4 MiB by default), through
-//! the page cache or with `--direct 1` around it, every second scan in reverse order
-//! unless `--alternate 0`, with the tasks of `CompressedStream::settings` unless
+//! the page cache or with `--direct 1` around it, or with `--resident 1` read into the
+//! heap first and decoded in place; every second scan in reverse order unless
+//! `--alternate 0`, with the tasks of `Compressed::settings_for` a stream unless
 //! `--chunk` is given.
 
 #![forbid(unsafe_code)]
@@ -56,13 +56,11 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Instant;
 
-use everygraph_core::{Memory, par};
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_core::{ByteSource, Memory, MemorySource, par};
+use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, IndexBuilder, append_record};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{
-    Compressed, CompressedStream, Csr, Plan, RawCopy, Settings, Source, Stream,
-};
+use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::pagerank::{Eigenvector, Graph, PageRank, Real, eigenvector, strength};
 use everygraph_kernels::proof;
@@ -308,7 +306,7 @@ fn time_decode(adj: &Adjacency<'_>, a: &Args) -> (Vec<f64>, u64, String) {
     for rep in 0..reps {
         // As the planner builds it: new arrays from the budget's pages, each time.
         let t = Instant::now();
-        let raw = RawCopy::decode(adj, &memory).expect("decode");
+        let raw = Raw::decode(adj, &memory).expect("decode");
         secs.push(t.elapsed().as_secs_f64());
         held = raw.held();
         if rep + 1 == reps {
@@ -469,8 +467,8 @@ fn strong(
             let inn = in_dir.as_deref().map(targets);
             let inn = inn.as_deref().unwrap_or(&out);
             let (out, inn) = (
-                Csr::new(offsets, &out).expect("a CSR"),
-                Csr::new(in_offsets, inn).expect("a CSR"),
+                Raw::new(offsets, &out).expect("a CSR"),
+                Raw::new(in_offsets, inn).expect("a CSR"),
             );
             (
                 t.elapsed().as_secs_f64(),
@@ -497,17 +495,6 @@ fn strong(
             let o = Compressed::new(Adjacency::new(&out.0, &heap[0]).expect("data part"));
             let i = Compressed::new(Adjacency::new(&inn.0, &heap[1]).expect("data part"));
             (t.elapsed().as_secs_f64(), time_pair(&o, &i, a, settings))
-        }
-        "stream" => {
-            let in_dir = in_dir.as_deref().unwrap_or(graph);
-            let files =
-                [graph, in_dir].map(|d| FileSource::open(d.join("targets.u32")).expect("targets"));
-            let out = Stream::new(offsets, &files[0]).expect("a CSR");
-            let inn = Stream::new(in_offsets, &files[1]).expect("a CSR");
-            (
-                t.elapsed().as_secs_f64(),
-                time_pair(&out, &inn, a, settings),
-            )
         }
         other => panic!("unknown --source {other}"),
     }
@@ -592,7 +579,7 @@ fn run(a: &Args) {
     let result = par::with_threads(threads, || match source {
         "raw" => {
             let targets = read_words(&graph.join("targets.u32"), u32::from_le_bytes);
-            let csr = Csr::new(&offsets, &targets).expect("a CSR");
+            let csr = Raw::new(&offsets, &targets).expect("a CSR");
             let load = t.elapsed().as_secs_f64();
             (load, time(&csr, a, settings))
         }
@@ -615,7 +602,7 @@ fn run(a: &Args) {
             }
             if source == "rawcopy" {
                 let adj = Adjacency::new(&index, map.mapped()).expect("data part");
-                let raw = RawCopy::decode(&adj, &Memory::unlimited()).expect("decode");
+                let raw = Raw::decode(&adj, &Memory::unlimited()).expect("decode");
                 return (t.elapsed().as_secs_f64(), time(&raw, a, settings));
             }
             let adj = if mapped {
@@ -626,28 +613,23 @@ fn run(a: &Args) {
             let load = t.elapsed().as_secs_f64();
             (load, time(&adj, a, settings))
         }
-        "stream" => {
-            let file = FileSource::open(graph.join("targets.u32")).expect("targets");
-            let stream = Stream::new(&offsets, &file).expect("a CSR");
-            let load = t.elapsed().as_secs_f64();
-            (load, time(&stream, a, settings))
-        }
         "streamed" => {
             let (index, data) = store_paths(Path::new(&a["store"]));
             let index = std::fs::read(&index)
                 .unwrap_or_else(|e| panic!("{}: {e} (run `encode` first)", index.display()));
             let index = AdjacencyIndex::parse(&index).expect("an index");
-            let file = if a.get("direct").is_some_and(|d| d == "1") {
-                FileSource::open_direct(&data)
+            let file: Box<dyn ByteSource + Sync> = if a.get("resident").is_some_and(|d| d == "1") {
+                Box::new(MemorySource::new(std::fs::read(&data).expect("data")))
+            } else if a.get("direct").is_some_and(|d| d == "1") {
+                Box::new(FileSource::open_direct(&data).expect("data"))
             } else {
-                FileSource::open(&data)
-            }
-            .expect("data");
+                Box::new(FileSource::open(&data).expect("data"))
+            };
             let window = a
                 .get("window")
                 .map_or(4 << 20, |w| w.parse().expect("--window"));
-            let stream = CompressedStream::new(&index, &file, window).expect("data part");
-            let mut s = stream.settings();
+            let stream = Compressed::streamed(&index, &*file, window).expect("data part");
+            let mut s = Compressed::settings_for(index.entries(), index.data_bytes(), window);
             if a.contains_key("chunk") {
                 s.chunk_entries = settings.chunk_entries;
             }
@@ -684,7 +666,8 @@ fn print_run(
     };
     println!(
         "{{\"graph\": \"{}\", \"source\": \"{source}\", \"kernel\": \"{}\", \"threads\": {threads}, \
-         \"chunk\": {chunk}, \"batch\": {}, \"window\": {}, \"direct\": {}, \"alternate\": {}, \
+         \"chunk\": {chunk}, \"batch\": {}, \"window\": {}, \"direct\": {}, \"resident\": {}, \
+         \"alternate\": {}, \
          \"load_seconds\": {load}, \"seconds_all\": [{}], \"read_bytes_all\": [{}], \
          \"seconds_best\": {best}, \"rss_peak_bytes\": {peak}, \"hash\": \"{hash:016x}\", \
          \"result\": {summary}}}",
@@ -693,27 +676,47 @@ fn print_run(
         settings.batch_entries,
         arg("window"),
         arg("direct"),
+        arg("resident"),
         arg("alternate"),
         all.join(", "),
         read.join(", "),
     );
 }
 
+/// Encodes a CSR directory list by list from its memory maps, so that a graph larger
+/// than memory encodes in the index's 12 bytes per node.
 fn encode_store(a: &Args) {
+    use std::io::Write;
     let graph = PathBuf::from(&a["graph"]);
     let out = PathBuf::from(&a["out"]);
-    let offsets = read_words(&graph.join("offsets.u64"), u64::from_le_bytes);
-    let targets = read_words(&graph.join("targets.u32"), u32::from_le_bytes);
-    let encoded = encode(&offsets, &targets).expect("encode");
+    let map = |name: &str| MmapSource::open(graph.join(name)).expect(name);
+    let (offsets, targets) = (map("offsets.u64"), map("targets.u32"));
+    let (offsets, targets) = (offsets.mapped(), targets.mapped());
+    let at = |v: usize| {
+        u64::from_le_bytes(offsets[8 * v..8 * v + 8].try_into().expect("8 bytes")) as usize
+    };
+    let n = offsets.len() / 8 - 1;
     std::fs::create_dir_all(&out).expect("store directory");
     let (index, data) = store_paths(&out);
-    std::fs::write(index, &encoded.index).expect("write index");
-    std::fs::write(data, &encoded.data).expect("write data");
-    println!(
-        "{{\"entries\": {}, \"data_bytes\": {}}}",
-        targets.len(),
-        encoded.data.len()
-    );
+    let mut file = std::io::BufWriter::new(std::fs::File::create(data).expect("data"));
+    let memory = Memory::unlimited();
+    let mut builder =
+        IndexBuilder::new(&memory, u32::try_from(n).expect("u32 nodes")).expect("an index builder");
+    let mut record = Vec::new();
+    for v in 0..n {
+        let list = targets[4 * at(v)..4 * at(v + 1)]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes")));
+        record.clear();
+        let degree = append_record(v as u32, list, &mut record).expect("a sorted list");
+        builder.push(degree, record.len() as u64).expect("a record");
+        file.write_all(&record).expect("write data");
+    }
+    file.flush().expect("write data");
+    let (entries, data_bytes) = (builder.entries(), builder.data_bytes());
+    let (bytes, _) = builder.finish(false).expect("the index");
+    std::fs::write(index, bytes).expect("write index");
+    println!("{{\"entries\": {entries}, \"data_bytes\": {data_bytes}}}");
 }
 
 fn main() -> ExitCode {

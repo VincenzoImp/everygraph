@@ -22,8 +22,8 @@ use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{
-    Compressed, CompressedStream, Csr, Error, FRONTIER_GRAIN, Node, NodeList, PREFIX, Plan,
-    RUN_ENTRIES, Reduce, Settings, Source, Stream, Work, all, ids,
+    Compressed, Error, FRONTIER_GRAIN, Node, NodeList, PREFIX, Plan, RUN_ENTRIES, Raw, Reduce,
+    Settings, Source, Work, all, ids,
 };
 use everygraph_kernels::{pagerank, proof, traversal};
 
@@ -100,7 +100,6 @@ struct Stored {
     map: MmapSource,
     /// The data part, read by positional reads.
     file: FileSource,
-    stream: FileSource,
     _files: Temp,
 }
 
@@ -119,18 +118,14 @@ fn store(name: &str, offsets: Vec<u64>, targets: Vec<u32>) -> Stored {
     std::fs::create_dir_all(&dir).unwrap();
     let files = Temp(vec![
         dir.join(format!("{}-{name}.data", std::process::id())),
-        dir.join(format!("{}-{name}.targets", std::process::id())),
     ]);
     let encoded = encode(&offsets, &targets).unwrap();
     std::fs::write(&files.0[0], &encoded.data).unwrap();
-    let bytes: Vec<u8> = targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-    std::fs::write(&files.0[1], bytes).unwrap();
     Stored {
         index: AdjacencyIndex::parse(&encoded.index).unwrap(),
         data: encoded.data,
         map: MmapSource::open(&files.0[0]).unwrap(),
         file: FileSource::open(&files.0[0]).unwrap(),
-        stream: FileSource::open(&files.0[1]).unwrap(),
         offsets,
         targets,
         _files: files,
@@ -350,12 +345,11 @@ fn every_source_thread_count_chunk_and_batch_give_the_same_bits() {
     for (k, (n, sparse)) in graphs.into_iter().enumerate() {
         let (offsets, targets) = graph(n, 7 + k as u64, sparse);
         let s = store(&format!("g{k}"), offsets, targets);
-        let csr = Csr::new(&s.offsets, &s.targets).unwrap();
+        let csr = Raw::new(&s.offsets, &s.targets).unwrap();
         let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
         let mapped = Compressed::mapped(&s.index, &s.map).unwrap();
-        let stream = Stream::new(&s.offsets, &s.stream).unwrap();
-        let small = CompressedStream::new(&s.index, &s.file, 0).unwrap();
-        let large = CompressedStream::new(&s.index, &s.file, 1 << 16).unwrap();
+        let small = Compressed::streamed(&s.index, &s.file, 0).unwrap();
+        let large = Compressed::streamed(&s.index, &s.file, 1 << 16).unwrap();
         let block = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |p| {
             p.block_nodes()
         });
@@ -374,7 +368,6 @@ fn every_source_thread_count_chunk_and_batch_give_the_same_bits() {
                 assert_eq!(probe(&csr, c, threads), expected, "csr, {what}");
                 assert_eq!(probe(&heap, c, threads), expected, "compressed, {what}");
                 assert_eq!(probe(&mapped, c, threads), expected, "mapped, {what}");
-                assert_eq!(probe(&stream, c, threads), expected, "stream, {what}");
                 assert_eq!(probe(&small, c, threads), expected, "4 KiB window, {what}");
                 assert_eq!(probe(&large, c, threads), expected, "64 KiB window, {what}");
             }
@@ -394,7 +387,7 @@ fn node_sets_list_their_nodes_in_order() {
 fn node_set_lists_in_order(n: usize) {
     let memory = Memory::unlimited();
     let (offsets, targets) = (vec![0_u64; n + 1], Vec::new());
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let mut set = plan.node_set(&memory).unwrap();
         let mut nodes: Vec<Node<'_>> = plan
@@ -450,40 +443,31 @@ fn a_target_outside_the_graph_is_an_error_not_a_panic() {
     }
     let offsets = vec![0, 2, 3, 3, 5];
     let targets = vec![1, 2, 0, 1, 9];
-    let e = Csr::new(&offsets, &targets).unwrap_err();
+    let e = Raw::new(&offsets, &targets).unwrap_err();
     assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
     let s = store("bad", offsets, targets);
     let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-    let stream = Stream::new(&s.offsets, &s.stream).unwrap();
-    let streamed = CompressedStream::new(&s.index, &s.file, 0).unwrap();
+    let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
     let memory = Memory::unlimited();
     let s0 = Settings::default();
     for e in [
         Plan::with(&heap, &memory, s0, |p| scan(&p)),
-        Plan::with(&stream, &memory, s0, |p| scan(&p)),
         Plan::with(&streamed, &memory, s0, |p| scan(&p)),
         Plan::with(&heap, &memory, s0, |p| frontier(&p, &[3])),
-        Plan::with(&stream, &memory, s0, |p| frontier(&p, &[2, 3])),
         Plan::with(&streamed, &memory, s0, |p| frontier(&p, &[1, 3])),
     ] {
         assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
     }
     Plan::with(&heap, &memory, s0, |p| side(&p));
-    Plan::with(&stream, &memory, s0, |p| side(&p));
     Plan::with(&streamed, &memory, s0, |p| side(&p));
-    assert!(matches!(Csr::new(&[0, 2, 1], &[0]), Err(Error::Invalid(_))));
-    let bytes = MemorySource::new(vec![0_u8; 8]);
-    assert!(matches!(
-        Stream::new(&[0, 1, 3], &bytes),
-        Err(Error::Invalid(_))
-    ));
+    assert!(matches!(Raw::new(&[0, 2, 1], &[0]), Err(Error::Invalid(_))));
     let wrong = MemorySource::new(vec![0_u8; s.data.len() + 1]);
     assert!(matches!(
         Compressed::mapped(&s.index, &wrong),
         Err(Error::Format(_))
     ));
     assert!(matches!(
-        CompressedStream::new(&s.index, &wrong, 0),
+        Compressed::streamed(&s.index, &wrong, 0),
         Err(Error::Format(_))
     ));
 }
@@ -532,11 +516,9 @@ fn readers_are_reserved_against_the_budget() {
     let hub = 2000;
     assert!(s.list(hub).len() > 2000);
     let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-    let stream = Stream::new(&s.offsets, &s.stream).unwrap();
-    let streamed = CompressedStream::new(&s.index, &s.file, 0).unwrap();
+    let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
     for (name, (low, high, after)) in [
         ("compressed", peaks(&heap, hub)),
-        ("stream", peaks(&stream, hub)),
         ("streamed", peaks(&streamed, hub)),
     ] {
         let hub_bytes = s.list(hub).len() as u64 * 4;
@@ -551,7 +533,6 @@ fn readers_are_reserved_against_the_budget() {
         let limit = (low + high) / 2;
         let (a, b) = match name {
             "compressed" => under(&heap, hub, limit),
-            "stream" => under(&stream, hub, limit),
             _ => under(&streamed, hub, limit),
         };
         assert!(a.is_ok(), "{name}: {a:?}");
@@ -633,10 +614,9 @@ fn proof_kernels_and_their_work_do_not_depend_on_source_or_threads() {
     }
     let targets: Vec<u32> = pairs.iter().map(|p| p.1).collect();
     let s = store("kernels", offsets, targets);
-    let csr = Csr::new(&s.offsets, &s.targets).unwrap();
+    let csr = Raw::new(&s.offsets, &s.targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-    let stream = Stream::new(&s.offsets, &s.stream).unwrap();
-    let streamed = CompressedStream::new(&s.index, &s.file, 0).unwrap();
+    let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
     let expected = kernels(&csr, Settings::default(), 1);
     assert!(expected.3.lists > 0 && expected.3.entries > 0);
     for threads in [1, 3, 8] {
@@ -645,7 +625,6 @@ fn proof_kernels_and_their_work_do_not_depend_on_source_or_threads() {
             let what = format!("threads {threads}, chunk {chunk}");
             assert_eq!(kernels(&csr, c, threads), expected, "csr, {what}");
             assert_eq!(kernels(&heap, c, threads), expected, "compressed, {what}");
-            assert_eq!(kernels(&stream, c, threads), expected, "stream, {what}");
             assert_eq!(kernels(&streamed, c, threads), expected, "streamed, {what}");
         }
     }

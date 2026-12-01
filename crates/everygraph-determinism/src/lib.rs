@@ -35,7 +35,7 @@ use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_wei
 use everygraph_core::{Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
-use everygraph_kernels::edge_map::{Compressed, Csr, Plan, Settings, Source, Stream};
+use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
 use everygraph_kernels::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
 use everygraph_kernels::sssp::{Sssp, sssp};
@@ -62,7 +62,7 @@ pub enum Kind {
     Heap,
     /// The adjacency codec over a memory map.
     Mapped,
-    /// Raw targets read from a file.
+    /// The adjacency codec read from a file in windows.
     Streamed,
 }
 
@@ -299,33 +299,29 @@ pub fn corpus(step: usize) -> Vec<(String, Lists)> {
 }
 
 /// One graph in every storage the sources read: the codec's bytes in the heap and in a
-/// mapped file, and the raw targets in a file. The files are removed on drop.
+/// file, mapped and read by positional reads. The file is removed on drop.
 pub struct Stored {
     /// The lists.
     pub lists: Lists,
     index: AdjacencyIndex,
     data: Vec<u8>,
     map: MmapSource,
-    stream: FileSource,
-    files: [PathBuf; 2],
+    file: FileSource,
+    path: PathBuf,
 }
 
 impl Drop for Stored {
     fn drop(&mut self) {
-        for f in &self.files {
-            let _ = std::fs::remove_file(f);
-        }
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
 /// A source of any kind; [`with_source!`] runs code generic over [`Source`] on it.
 pub enum Any<'a> {
     /// [`Kind::Raw`].
-    Raw(Csr<'a>),
-    /// [`Kind::Heap`] and [`Kind::Mapped`].
+    Raw(Raw<'a>),
+    /// [`Kind::Heap`], [`Kind::Mapped`] and [`Kind::Streamed`].
     Compressed(Compressed<'a>),
-    /// [`Kind::Streamed`].
-    Streamed(Stream<'a>),
 }
 
 /// `with_source!(any, |s| body)`: `body` with `s` bound to the source inside `any`.
@@ -335,7 +331,6 @@ macro_rules! with_source {
         match $any {
             $crate::Any::Raw($s) => $body,
             $crate::Any::Compressed($s) => $body,
-            $crate::Any::Streamed($s) => $body,
         }
     };
 }
@@ -348,20 +343,15 @@ impl Stored {
         std::fs::create_dir_all(dir).unwrap();
         let k = NEXT.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let files = [
-            dir.join(format!("determinism-{pid}-{k}.data")),
-            dir.join(format!("determinism-{pid}-{k}.targets")),
-        ];
+        let path = dir.join(format!("determinism-{pid}-{k}.data"));
         let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-        std::fs::write(&files[0], &encoded.data).unwrap();
-        let bytes: Vec<u8> = lists.targets.iter().flat_map(|t| t.to_le_bytes()).collect();
-        std::fs::write(&files[1], bytes).unwrap();
+        std::fs::write(&path, &encoded.data).unwrap();
         Self {
             index: AdjacencyIndex::parse(&encoded.index).unwrap(),
             data: encoded.data,
-            map: MmapSource::open(&files[0]).unwrap(),
-            stream: FileSource::open(&files[1]).unwrap(),
-            files,
+            map: MmapSource::open(&path).unwrap(),
+            file: FileSource::open(&path).unwrap(),
+            path,
             lists,
         }
     }
@@ -371,12 +361,14 @@ impl Stored {
     pub fn source(&self, kind: Kind) -> Any<'_> {
         let l = &self.lists;
         match kind {
-            Kind::Raw => Any::Raw(Csr::new(&l.offsets, &l.targets).unwrap()),
+            Kind::Raw => Any::Raw(Raw::new(&l.offsets, &l.targets).unwrap()),
             Kind::Heap => Any::Compressed(Compressed::new(
                 Adjacency::new(&self.index, &self.data).unwrap(),
             )),
             Kind::Mapped => Any::Compressed(Compressed::mapped(&self.index, &self.map).unwrap()),
-            Kind::Streamed => Any::Streamed(Stream::new(&l.offsets, &self.stream).unwrap()),
+            Kind::Streamed => {
+                Any::Compressed(Compressed::streamed(&self.index, &self.file, 0).unwrap())
+            }
         }
     }
 }

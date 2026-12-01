@@ -9,7 +9,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Cliff C4 (`docs/research/review-2026-12/audit/cliffs.md`): a directed file with in-lists streams only components. PageRank, BFS, strong components and degrees go to the mapped regime, which the ledger does not bound.
 - Cliff C8: the undirected projection (k-core, BFS in both directions on a directed graph) must fit in the heap; there is no streamed form, so a large directed graph is refused at any budget.
 - Limit L6 of the audit and REPORT § 3.2: `Plan::with_pair` already exists for kernels that take two inputs.
-- Code: `crates/everygraph-kernels/src/edge_map/compressed_stream.rs`; the in-adjacency is written at ingest (`crates/everygraph-ingest/src/build/transpose.rs`).
+- Code: `crates/everygraph-kernels/src/edge_map/compressed.rs`; the in-adjacency is written at ingest (`crates/everygraph-ingest/src/build/transpose.rs`).
 
 **Design.** The production practice is a merge of sorted inputs read sequentially, as external-memory systems do for joins (GridGraph and X-Stream scan edge blocks; a database merges two sorted runs). The simplest form:
 - A stream of the in-lists is the same compressed stream over the in-adjacency section. Kernels that take both directions get a pair of streams through `Plan::with_pair`; each holder is declared in the registry entry's counted work.

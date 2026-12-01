@@ -14,7 +14,7 @@
 //! - **The regime** (DESIGN D11, ux-contract § 3.2): `in_memory` when the compressed
 //!   edges fit beside the state, through the graph file's memory map; `streamed` when
 //!   only the state does: the edges are read in passes by positional reads
-//!   (`CompressedStream`), each reader's window in the budget, so the process holds
+//!   (`Compressed::streamed`), each reader's window in the budget, so the process holds
 //!   the state, the index and the windows only. Fewer threads hold fewer readers, so a
 //!   graph whose edges do not fit on the threads first chosen is held or streamed on
 //!   fewer; `mapped` when the stream's readers do not fit beside the state on
@@ -69,7 +69,7 @@ use everygraph_format::adjacency::AdjacencyIndex;
 pub use cost::{advice, break_even};
 pub use document::{about, typed};
 
-use crate::edge_map::{CompressedStream, Settings};
+use crate::edge_map::{Compressed, Settings};
 use crate::run::{self, Operation};
 
 /// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).
@@ -368,7 +368,7 @@ pub struct Plan<'a> {
 /// Why a forced streamed regime cannot read the raw tier.
 const RAW_STREAMED: &str = "the raw copy is decoded into memory, so it cannot be streamed";
 
-/// Why a forced raw tier cannot run (`RawCopy`).
+/// Why a forced raw tier cannot run (`Raw::decode`).
 const NO_RAW_COPY: &str = "a raw copy needs its offsets in one segment and every list \
      within one part of at most 1 GiB, and this graph has more nodes or a longer list";
 
@@ -520,7 +520,7 @@ fn choose<'a>(
         _ => (cost, 0, peak, drop_raw),
     };
     let settings = if window > 0 {
-        CompressedStream::settings_for(graph.entries, graph.data_bytes, window)
+        Compressed::settings_for(graph.entries, graph.data_bytes, window)
     } else {
         Settings {
             prefetch: regime != Regime::InMemory && cost.access != cost::Access::Scan,
@@ -614,7 +614,7 @@ pub fn passes(op: &Operation<'_>) -> u32 {
 }
 
 /// Bytes of a materialized view of `nodes` nodes and `entries` entries: its offsets and
-/// targets (`edge_map::RawCopy`).
+/// targets (`edge_map::Raw`).
 #[must_use]
 pub fn materialized_bytes(nodes: u32, entries: u64) -> u64 {
     8 * (u64::from(nodes) + 1) + 4 * entries

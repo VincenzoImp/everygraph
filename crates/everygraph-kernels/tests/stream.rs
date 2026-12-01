@@ -11,47 +11,17 @@
 #![allow(clippy::disallowed_methods, clippy::cast_possible_truncation)]
 
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
-
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{
-    Compressed, CompressedStream, FRONTIER_GRAIN, Node, Plan, Settings, Source,
-};
+use everygraph_kernels::edge_map::{Compressed, FRONTIER_GRAIN, Node, Plan, Settings, Source};
 
-/// A data part in memory that counts the bytes read from it.
-struct Counted {
-    bytes: MemorySource<Vec<u8>>,
-    read: AtomicU64,
-}
+use support::Counted;
 
-impl Counted {
-    fn new(data: &[u8]) -> Self {
-        Self {
-            bytes: MemorySource::new(data.to_vec()),
-            read: AtomicU64::new(0),
-        }
-    }
-
-    /// Bytes read since the last call.
-    fn take(&self) -> u64 {
-        self.read.swap(0, Relaxed)
-    }
-}
-
-impl ByteSource for Counted {
-    fn len(&self) -> u64 {
-        self.bytes.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.read.fetch_add(buf.len() as u64, Relaxed);
-        self.bytes.read_at(offset, buf)
-    }
-}
+mod support;
 
 fn splitmix(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -106,7 +76,7 @@ fn encoded(n: u32) -> (Encoded, AdjacencyIndex) {
 
 /// Bytes read by one scan of `stream` whose filter is `pass`, at `threads` threads.
 fn scan_reads(
-    stream: &CompressedStream<'_>,
+    stream: &Compressed<'_>,
     data: &Counted,
     threads: usize,
     pass: fn(u32) -> bool,
@@ -135,7 +105,7 @@ fn a_full_scan_reads_the_data_part_about_once() {
     let data = Counted::new(&encoded.data);
     let size = encoded.data.len() as f64;
     for window in [0, 64 << 10] {
-        let stream = CompressedStream::new(&index, &data, window).unwrap();
+        let stream = Compressed::streamed(&index, &data, window).unwrap();
         for threads in [1, 4] {
             let read = scan_reads(&stream, &data, threads, |_| true) as f64;
             assert!(
@@ -155,7 +125,7 @@ fn a_sparse_filter_reads_only_the_records_of_the_nodes_that_pass() {
     let data = Counted::new(&encoded.data);
     let size = encoded.data.len() as f64;
     for window in [0, 64 << 10] {
-        let stream = CompressedStream::new(&index, &data, window).unwrap();
+        let stream = Compressed::streamed(&index, &data, window).unwrap();
         for threads in [1, 4] {
             let read = scan_reads(&stream, &data, threads, small) as f64;
             assert!(
@@ -183,7 +153,7 @@ fn components_read_one_pass_and_the_small_components() {
     });
     assert!(expected.iter().zip(0..).filter(|&(&l, v)| l == v).count() > 100);
     let data = Counted::new(&encoded.data);
-    let stream = CompressedStream::new(&index, &data, 0).unwrap();
+    let stream = Compressed::streamed(&index, &data, 0).unwrap();
     let size = encoded.data.len() as f64;
     for threads in [1, 4] {
         data.take();
@@ -202,9 +172,33 @@ fn components_read_one_pass_and_the_small_components() {
     }
 }
 
+/// A stream whose bytes are in memory decodes them in place, as the compressed format in
+/// memory does: the components are the same, and nothing is read through the source.
+#[test]
+fn a_stream_of_bytes_in_memory_reads_nothing() {
+    let (encoded, index) = encoded(20_000);
+    let memory = Memory::unlimited();
+    let options = WccOptions::default();
+    let components = |source: &Compressed<'_>, settings| {
+        Plan::with(source, &memory, settings, |plan| {
+            let labels = wcc(&plan, &memory, options).unwrap().0;
+            labels
+                .into_iter()
+                .map(AtomicU32::into_inner)
+                .collect::<Vec<u32>>()
+        })
+    };
+    let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
+    let data = Counted::in_memory(&encoded.data);
+    let stream = Compressed::streamed(&index, &data, 0).unwrap();
+    let expected = components(&heap, Settings::default());
+    assert_eq!(components(&stream, stream.settings()), expected);
+    assert_eq!(data.take(), 0);
+}
+
 /// One reader that reads three hubs, each longer than the last, without going back to
 /// the pool between them: it frees each grown buffer before it grows again, so its
-/// reservations never pass [`CompressedStream::reader_bytes`].
+/// reservations never pass [`Compressed::reader_bytes`].
 #[test]
 fn a_reader_never_holds_more_than_reader_bytes() {
     let n = 500_000_u32;
@@ -219,8 +213,8 @@ fn a_reader_never_holds_more_than_reader_bytes() {
     }
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-    let data = MemorySource::new(&encoded.data[..]);
-    let stream = CompressedStream::new(&index, &data, 0).unwrap();
+    let data = Counted::new(&encoded.data);
+    let stream = Compressed::streamed(&index, &data, 0).unwrap();
     let batch = Settings::default().batch_entries;
     let budget = Arc::new(Budget::unlimited());
     let memory = Memory::from(budget.clone());
@@ -231,8 +225,7 @@ fn a_reader_never_holds_more_than_reader_bytes() {
         let (_, list) = stream.list(&mut reader, v).unwrap();
         assert_eq!(list.len(), hubs[v as usize] as usize);
     }
-    let bound =
-        CompressedStream::reader_bytes(n, index.entries(), index.data_bytes(), hubs[2], 0, batch);
+    let bound = Compressed::reader_bytes(n, index.entries(), index.data_bytes(), hubs[2], 0, batch);
     assert!(
         budget.peak() <= bound,
         "{} B reserved, {bound} B bound",
@@ -272,7 +265,7 @@ fn prefetch_advises_every_record_of_a_frontier_in_any_order() {
         bytes: MemorySource::new(encoded.data.clone()),
         ranges: std::sync::Mutex::new(Vec::new()),
     };
-    let stream = CompressedStream::new(&index, &data, 0).unwrap();
+    let stream = Compressed::streamed(&index, &data, 0).unwrap();
     let mut state = 3;
     let nodes: Vec<u32> = (0..2000)
         .map(|_| (splitmix(&mut state) % 20_000) as u32)

@@ -39,7 +39,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use everygraph_core::{Memory, par};
-use everygraph_kernels::edge_map::{Csr, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::PageRank;
 use everygraph_kernels::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
 use everygraph_query::{Predicate, Test, Values, ViewSpec};
@@ -125,7 +125,7 @@ fn main() {
     let offsets: Vec<u64> = read_words(&dir.join("offsets.u64"), u64::from_le_bytes);
     let targets: Vec<u32> = read_words(&dir.join("targets.u32"), u32::from_le_bytes);
     let line = par::with_threads(threads, || {
-        let csr = Csr::new(&offsets, &targets).expect("a CSR directory");
+        let csr = Raw::new(&offsets, &targets).expect("a CSR directory");
         let n = csr.nodes();
         if form == "whole" {
             let runs: Vec<_> = (0..reps).map(|_| kernel(&csr, &name)).collect();

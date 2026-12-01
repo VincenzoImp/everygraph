@@ -16,9 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{Budget, ByteSource, Memory, ReadError};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{
-    Compressed, Csr, Error, Plan, Settings, Source, Stream, all, ids,
-};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, all, ids};
 use everygraph_kernels::planner::{self, ViewForm};
 use everygraph_query::{Column, Predicate, Scalar, Test, Values, ViewSpec};
 use proptest::prelude::*;
@@ -233,7 +231,7 @@ fn check(g: &Graph, ask: &Ask) {
             (at, l.iter().map(|&(_, t)| t).collect())
         })
         .collect();
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let encoded = encode(&g.offsets, &g.targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
@@ -376,7 +374,7 @@ fn square() -> Graph {
 
 /// The nodes and entries of the view of `square` that `s` defines.
 fn counts(s: &ViewSpec<'_>, g: &Graph) -> Result<(u32, u64), Error> {
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let f = s.build(&csr, &Memory::unlimited(), Settings::default())?;
     Ok((f.view().nodes(), f.view().entries()))
 }
@@ -509,7 +507,7 @@ fn hostile_definitions_are_refused() {
             .events(p),
     );
     // A view without event offsets has no event counts or sums.
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();
     let f = ViewSpec::new()
         .build(&csr, &memory, Settings::default())
@@ -534,7 +532,7 @@ fn event_sums_are_exact() {
     let events = [0, 3, 6];
     let amount = [1e16, 1.0, -1e16, 1e16, 1.0, -1e16];
     let time = [0_i64, 1, 2, 0, 1, 2];
-    let csr = Csr::new(&offsets, &targets).unwrap();
+    let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     for (window, sum) in [
         ((0, 2), 1.0),
@@ -567,7 +565,7 @@ fn a_view_holds_what_it_reserves() {
         value_below: Some(1.5),
         window: Some((-40, 30)),
     };
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let build = |limit: u64| {
         let budget = Arc::new(Budget::new(limit));
         let memory = Memory::from(Arc::clone(&budget));
@@ -614,7 +612,7 @@ fn a_view_holds_what_it_reserves() {
 fn kernels_run_on_empty_and_tiny_views() {
     use everygraph_kernels::run::{self, Lanes, Operation};
     let g = square();
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();
     for set in [&[][..], &[3][..]] {
         let f = ViewSpec::new()
@@ -676,8 +674,8 @@ fn a_directed_view_has_one_node_map_for_its_out_and_in_lists() {
         let t = transpose(&g);
         let ask = ask(&mut rng, 300);
         let (out_csr, in_csr) = (
-            Csr::new(&g.offsets, &g.targets).unwrap(),
-            Csr::new(&t.offsets, &t.targets).unwrap(),
+            Raw::new(&g.offsets, &g.targets).unwrap(),
+            Raw::new(&t.offsets, &t.targets).unwrap(),
         );
         let out_spec = spec(&g, &ask);
         let inn = ViewSpec::new().with_events(&t.events);
@@ -705,7 +703,7 @@ fn a_directed_view_has_one_node_map_for_its_out_and_in_lists() {
         }
         let got: Vec<Vec<u32>> = lists(i.view()).into_iter().map(|l| l.1).collect();
         assert_eq!(got, back, "{ask:?}");
-        let sums = |f: &everygraph_query::Filtered<'_, '_, Csr<'_>>, g: &Graph| {
+        let sums = |f: &everygraph_query::Filtered<'_, '_, Raw<'_>>, g: &Graph| {
             let mut s: Vec<u64> = f
                 .event_sums(&g.amount, &memory)
                 .unwrap()
@@ -721,8 +719,8 @@ fn a_directed_view_has_one_node_map_for_its_out_and_in_lists() {
     let g = Graph::random(&mut rng, 300, true);
     let t = transpose(&g);
     let (out_csr, in_csr) = (
-        Csr::new(&g.offsets, &g.targets).unwrap(),
-        Csr::new(&t.offsets, &t.targets).unwrap(),
+        Raw::new(&g.offsets, &g.targets).unwrap(),
+        Raw::new(&t.offsets, &t.targets).unwrap(),
     );
     let out_spec =
         ViewSpec::new().pairs(Predicate::new(Values::F64(&g.value), Test::Lt(1.0.into())));
@@ -736,7 +734,7 @@ fn a_directed_view_has_one_node_map_for_its_out_and_in_lists() {
     assert!(matches!(refused, Err(Error::Argument(_))));
 }
 
-/// The targets of a graph, read through positional reads: it notes how much of the
+/// The data part of a graph, read through positional reads: it notes how much of the
 /// budget was reserved when the first read came.
 struct Watched<'b> {
     bytes: Vec<u8>,
@@ -769,12 +767,14 @@ fn a_view_reserves_its_node_state_before_it_reads() {
     let g = Graph::random(&mut rng, 4000, false);
     let budget = Arc::new(Budget::unlimited());
     let memory = Memory::from(Arc::clone(&budget));
+    let encoded = encode(&g.offsets, &g.targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let source = Watched {
-        bytes: g.targets.iter().flat_map(|t| t.to_le_bytes()).collect(),
+        bytes: encoded.data,
         budget: &budget,
         at_first_read: Mutex::new(None),
     };
-    let stream = Stream::new(&g.offsets, &source).unwrap();
+    let stream = Compressed::streamed(&index, &source, 0).unwrap();
     let test = Predicate::new(Values::F64(&g.value), Test::Lt(1.0.into()));
     let spec = ViewSpec::new()
         .nodes(Predicate::new(Values::U32(&g.label), Test::In(&[0, 1, 2])))

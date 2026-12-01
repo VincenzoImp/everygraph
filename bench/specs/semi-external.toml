@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The semi-external regime (issue #46, plan/issues/m3-03-semi-external.md): the kernels on
-# the compressed format read through `CompressedStream`, the O(n) state and the index in
+# the compressed format read through `Compressed::streamed`, the O(n) state and the index in
 # memory, the data part read by positional reads, under hard memory limits below its size.
 # Kernel time inside the process (`edge_map_bench`); bytes read are the process's own
 # `read_bytes` from /proc/self/io for the first repetition. Each case starts from a data
@@ -11,13 +11,12 @@
 #
 # - `pr-ram`: PageRank f32, 10 iterations, data part read into the heap (`compressed`),
 #   under a limit that holds it: the in-RAM reference on the same format.
-# - `pr-stream`: the same through `CompressedStream` (4 MiB windows, every second scan in
+# - `pr-stream`: the same through `Compressed::streamed` (4 MiB windows, every second scan in
 #   reverse order) under 2, 4 and 8 GiB.
 # - `pr-order`: forward-only against alternating scans at 8 GiB, where the page cache
 #   holds part of the data part (B14 in docs/research/README.md).
 # - `twitter-scan`: twitter-sym under 8 GiB, where the compressed data part (about
-#   4.8 GB) stays cached and the raw targets (9.6 GB) do not: PageRank and one-pass
-#   components on the compressed stream against the raw `stream` source.
+#   4.8 GB) stays cached: PageRank and one-pass components on the compressed stream.
 # - `wcc-ram`, `wcc-stream`: components with sampling (`cc`), whose finish reads only the
 #   lists outside the giant component, in RAM and streamed under 8 GiB.
 #
@@ -95,7 +94,7 @@ primary = "seconds"
 [[benchmark]]
 name = "pr-stream"
 group = "friendster"
-description = "PageRank f32 on Friendster through CompressedStream under limits below the data part"
+description = "PageRank f32 on Friendster through Compressed::streamed under limits below the data part"
 matrix = { limit = ["2G", "4G", "8G"] }
 memory_limit = "{limit}"
 shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source streamed --kernel pr32 --iters 10 --threads {threads} --reps 1"
@@ -125,10 +124,10 @@ primary = "seconds"
 [[benchmark]]
 name = "twitter-scan"
 group = "twitter-sym"
-description = "Repeated scans of twitter-sym under 8G: compressed stream against raw stream"
-matrix = { kernel = ["pr32", "cc-one-pass"], source = ["streamed", "stream"] }
-shell = "{evict} {stores}/twitter-sym/adjacency.data && {evict} {data}/csr/twitter-sym/targets.u32 && exec {bench} run --graph {data}/csr/twitter-sym --store {stores}/twitter-sym --source {source} --kernel {kernel} --iters 10 --threads {threads} --reps 3"
-conditions = { graph = "twitter-sym", kernel = "{kernel}", storage = "{source} (streamed: compressed; stream: raw targets), positional reads through the page cache", limit = "8G", level = "in-process kernel time, best of 3 in one process" }
+description = "Repeated scans of twitter-sym under 8G through the compressed stream"
+matrix = { kernel = ["pr32", "cc-one-pass"] }
+shell = "{evict} {stores}/twitter-sym/adjacency.data && exec {bench} run --graph {data}/csr/twitter-sym --store {stores}/twitter-sym --source streamed --kernel {kernel} --iters 10 --threads {threads} --reps 3"
+conditions = { graph = "twitter-sym", kernel = "{kernel}", storage = "compressed, streamed, 4 MiB windows, positional reads through the page cache", limit = "8G", level = "in-process kernel time, best of 3 in one process" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_best", unit = "s" },
@@ -152,7 +151,7 @@ primary = "seconds"
 [[benchmark]]
 name = "wcc-stream"
 group = "friendster"
-description = "Components with sampling on Friendster through CompressedStream under 8G"
+description = "Components with sampling on Friendster through Compressed::streamed under 8G"
 shell = "{evict} {stores}/friendster/adjacency.data && exec {bench} run --graph {data}/csr/friendster --store {stores}/friendster --source streamed --kernel cc --threads {threads} --reps 3"
 conditions = { graph = "friendster", kernel = "components, sampled (cc)", storage = "compressed, streamed, 4 MiB windows", limit = "8G", level = "in-process kernel time, best of 3 in one process" }
 record_json = { hash = "/hash" }

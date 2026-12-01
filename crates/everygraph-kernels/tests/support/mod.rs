@@ -7,8 +7,9 @@
 #![allow(dead_code, reason = "each test uses part of it")]
 
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{ByteSource, Memory, MemorySource, par};
+use everygraph_core::{ByteSource, Memory, MemorySource, ReadError, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_ingest::build::{
@@ -97,4 +98,50 @@ pub fn with_loops(adj: &Analytic, p: &Projection) -> Lists {
         l.offsets.push(l.targets.len() as u64);
     }
     l
+}
+
+/// A data part in memory that counts the bytes read from it. It is read as a file is:
+/// a stream reads it in windows, unless it is made [`in_memory`](Self::in_memory).
+pub struct Counted {
+    bytes: MemorySource<Vec<u8>>,
+    read: AtomicU64,
+    in_memory: bool,
+}
+
+impl Counted {
+    pub fn new(data: &[u8]) -> Self {
+        Self {
+            bytes: MemorySource::new(data.to_vec()),
+            read: AtomicU64::new(0),
+            in_memory: false,
+        }
+    }
+
+    /// As [`new`](Self::new), and it lends its bytes as one slice.
+    pub fn in_memory(data: &[u8]) -> Self {
+        Self {
+            in_memory: true,
+            ..Self::new(data)
+        }
+    }
+
+    /// Bytes read since the last call.
+    pub fn take(&self) -> u64 {
+        self.read.swap(0, Relaxed)
+    }
+}
+
+impl ByteSource for Counted {
+    fn len(&self) -> u64 {
+        self.bytes.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.read.fetch_add(buf.len() as u64, Relaxed);
+        self.bytes.read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.in_memory.then(|| self.bytes.as_slice()).flatten()
+    }
 }

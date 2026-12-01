@@ -19,7 +19,7 @@ use everygraph_core::{Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Report, verify};
-use everygraph_kernels::edge_map::{Csr, Settings};
+use everygraph_kernels::edge_map::{Raw, Settings};
 use libfuzzer_sys::fuzz_target;
 
 fn checked(bytes: &[u8]) -> Option<Report> {
@@ -65,7 +65,7 @@ fn build(bytes: &[u8]) -> Option<Vec<u8>> {
         .ok()?;
     w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data, Some("provenance/ingest"))
         .ok()?;
-    let csr = Csr::new(&offsets, &targets).ok()?;
+    let csr = Raw::new(&offsets, &targets).ok()?;
     let memory = Memory::unlimited();
     let options = Options::default();
     let c = leiden(&csr, &memory, Settings::default(), &options).expect("a graph");

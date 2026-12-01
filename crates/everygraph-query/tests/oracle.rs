@@ -2,8 +2,8 @@
 
 //! The point queries through the correctness oracle: `neighbors` of every node give the
 //! adjacency, `degrees` the three degrees, and `khop` without a limit the BFS distances.
-//! Each runs on the CI corpus on five sources (raw arrays, the compressed lists in the
-//! heap and memory-mapped, raw targets and the compressed lists streamed), whose answers
+//! Each runs on the CI corpus on four sources (raw arrays, the compressed lists in the
+//! heap, memory-mapped and streamed), whose answers
 //! must be identical, and against the in-process references and the invariants.
 //!
 //! With `EVERYGRAPH_ORACLE_CORPUS` set to a corpus directory that `oracle-ref run` has
@@ -133,7 +133,6 @@ impl KernelUnderTest for Queries {
             (Storage::Raw, Regime::InMemory),
             (Storage::Compressed, Regime::InMemory),
             (Storage::Compressed, Regime::Mmap),
-            (Storage::Raw, Regime::Stream),
             (Storage::Compressed, Regime::Stream),
         ];
         Config::grid(
@@ -170,16 +169,10 @@ impl KernelUnderTest for Queries {
                 n,
                 k,
             ),
-            (Storage::Compressed, _) => {
+            (Storage::Compressed, Regime::InMemory) => {
                 on(&out.heap(), inn.map(Stored::heap).as_ref(), directed, n, k)
             }
-            (Storage::Raw, _) => on(
-                &out.stream(),
-                inn.map(Stored::stream).as_ref(),
-                directed,
-                n,
-                k,
-            ),
+            _ => Err(format!("no source for {config:?}")),
         }
     }
 }
@@ -214,7 +207,7 @@ fn queries_pass_the_oracle_on_every_source() {
         report.findings.len(),
         shown.join("\n")
     );
-    assert_eq!(report.runs, report.checked * 5);
+    assert_eq!(report.runs, report.checked * 4);
     if python {
         assert!(
             report.python_comparisons > 0 && report.python_missing == 0,
