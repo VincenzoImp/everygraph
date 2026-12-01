@@ -53,8 +53,14 @@ FUZZ_FORMAT = [
     "crates/everygraph-map/",
     "crates/everygraph-core/",
     "tools/fuzz.sh",
+    "tools/fuzz-harness/",
 ]
-FUZZ_INGEST = ["crates/everygraph-ingest/", "crates/everygraph-core/", "tools/fuzz.sh"]
+FUZZ_INGEST = [
+    "crates/everygraph-ingest/",
+    "crates/everygraph-core/",
+    "tools/fuzz.sh",
+    "tools/fuzz-harness/",
+]
 # The crates whose code depends on the platform: the `platforms` job on macOS, Windows
 # and Linux aarch64.
 PLATFORM = [

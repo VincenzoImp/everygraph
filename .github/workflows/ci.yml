@@ -122,6 +122,9 @@ jobs:
           cargo fmt --manifest-path tools/wasm-toy/Cargo.toml --check
           cargo fmt --manifest-path tools/wasm-codec/Cargo.toml --check
           cargo fmt --manifest-path tools/canary/tsan/Cargo.toml --check
+          cargo fmt --manifest-path tools/fuzz-harness/Cargo.toml --check
+          cargo fmt --manifest-path crates/everygraph-format/fuzz/Cargo.toml --check
+          cargo fmt --manifest-path crates/everygraph-ingest/fuzz/Cargo.toml --check
           rustfmt --edition 2024 --check tools/canary/portability/*.rs
       - name: cargo clippy (workspace)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -761,6 +764,42 @@ jobs:
       - name: tools/fuzz.sh replay
         run: tools/fuzz.sh replay
 
+  # Each corpus replayed in a release build, which has no overflow checks, and in a build
+  # that has them, as a fuzz build does: every input must give the same digest
+  # (`tools/fuzz.sh compare`; issue #191). Stable toolchain, no libFuzzer.
+  fuzz-release:
+    name: fuzz release replay (${{ matrix.package }})
+    needs: lint
+    if: needs.lint.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: format
+            targets: adjacency container columns hierarchy egmap
+          - package: ingest
+            targets: text
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: fuzz-release-${{ matrix.package }}
+          workspaces: |
+            crates/everygraph-${{ matrix.package }}/fuzz -> target
+            . -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: tools/fuzz.sh compare ${{ matrix.targets }}
+        run: tools/fuzz.sh compare ${{ matrix.targets }}
+      # The files the `container` and `egmap` corpora reach, read by the Rust and the
+      # Python readers.
+      - name: tools/check_fuzz_readers.py
+        if: matrix.package == 'format'
+        run: python3 tools/check_fuzz_readers.py
+
   # 5 minutes per target of a crate the pull request changed. Advisory, so not in ci-ok:
   # a crash it finds is a bug to fix before merging; a broken nightly toolchain is not.
   fuzz-campaign:
@@ -800,7 +839,7 @@ jobs:
   # The one check a merge waits for: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
-    needs: [lint, build, test, wasm, readers, canary, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, fuzz-replay]
+    needs: [lint, build, test, wasm, readers, canary, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, fuzz-replay, fuzz-release]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

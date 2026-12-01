@@ -3,7 +3,8 @@
 # Fuzz target of the text reader (issue #191). Not a member of the workspace: it needs
 # nightly and libFuzzer. Run tools/fuzz.sh (CONTRIBUTING.md, "Fuzzing"), or
 # cargo +nightly fuzz run text from this crate's directory, crates/everygraph-ingest.
-# The corpus is in corpus/text.
+# The target is src/text.rs; fuzz_targets/ holds its libFuzzer binary, and
+# examples/replay.rs runs the corpus on any toolchain. The corpus is in corpus/text.
 
 [package]
 name = "everygraph-ingest-fuzz"
@@ -17,6 +18,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+everygraph-fuzz-harness = { path = "../../../tools/fuzz-harness" }
 everygraph-core = { path = "../../everygraph-core", default-features = false }
 everygraph-ingest = { path = ".." }
 # To wrap the input in a gzip member, with the backend the reader uses.
@@ -25,6 +27,13 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 # Its own workspace, so that the product workspace never builds it.
 [workspace]
 members = ["."]
+
+# The replay with the checks of a fuzz build (`tools/fuzz.sh compare`), against
+# `release`, which has none, as a shipped build.
+[profile.checked]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
 
 [[bin]]
 name = "text"

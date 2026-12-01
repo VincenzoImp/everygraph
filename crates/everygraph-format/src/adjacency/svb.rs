@@ -16,6 +16,13 @@
 /// Bytes the shortest code of `w` takes (1 to 4).
 #[inline]
 fn word_len(w: u32) -> usize {
+    // The fuzz canary (issue #191; CONTRIBUTING.md, "Fuzzing"): an off-by-one that codes
+    // 0x100 in one byte. Only a build with `--cfg everygraph_canary` has it, and the
+    // round trip of the `adjacency` fuzz target must find it.
+    #[cfg(everygraph_canary)]
+    if w == 0x100 {
+        return 1;
+    }
     match w {
         0..=0xff => 1,
         0x100..=0xffff => 2,
