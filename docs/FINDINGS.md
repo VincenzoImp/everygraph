@@ -2089,7 +2089,11 @@ stores read by refinement in its pass, and in total:
 benchmarks). Instruction and store-to-load conflict counts do not depend on load; cache
 fill counts do. `edge_map_bench run --source raw --kernel sssp` (uniform costs, f64,
 in-process kernel time), 8 GiB scope. "Base" is `main` before #548 (aa77f5db), "main" is
-#548 (Buckets), "head" adds `#[inline(always)]` to `Step::relax`.
+#548 (Buckets, 1939e9c2), "head" adds `#[inline(always)]` to `Step::relax` (7bbacd60):
+the counters and the A/B tables below ran on these three commits. The fusion-queue
+changes of #563 (08e41372) against 7bbacd60, 16 threads unless stated: roadnet-ca 0.934
+[0.810, 1.177], europe-osm 0.997 [0.958, 1.034], web-google at one thread 0.993 [0.987,
+1.005].
 
 - **The cause is not the order of the relaxations.** At one thread, the rounds hold the
   same nodes in both builds (the same counts and entries per round, in increasing order),

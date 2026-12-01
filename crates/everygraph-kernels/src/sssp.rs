@@ -232,7 +232,7 @@ impl Queue<'_> {
         let held = fuse
             .then(|| {
                 // The queue grows by doubling, up to the power of two above FUSE.
-                let bytes = FUSE.next_power_of_two() * size_of::<u32>();
+                let bytes = FUSE.next_power_of_two() * size_of::<Node<'_>>();
                 let bytes = bytes as u64;
                 memory.reserve("sssp fusion queue", MemoryKind::Anonymous, bytes)
             })
@@ -260,9 +260,9 @@ struct Step<'a, 'p, 'g, S: Source> {
 impl<'g, S: Source> Step<'_, '_, 'g, S> {
     /// Lowers the distances of the list of `row`'s node through it. A node lowered into
     /// bucket `k` goes on `queue` while it has room and its list is not cut into parts
-    /// (bucket fusion), else into the next round; any other node waits in its bucket. A node of a later bucket that had a
-    /// distance was told to the buckets when it got it, as every node of a later bucket
-    /// is: its key went down.
+    /// (bucket fusion), else into the next round; any other node waits in its bucket. A
+    /// node of a later bucket that had a distance was told to the buckets when it got
+    /// it, as every node of a later bucket is: its key went down.
     ///
     /// Inlined into the body: a call takes the row through a copy, which the body makes
     /// with 16-byte loads of a row that the driver wrote with 8-byte stores. The core
@@ -295,5 +295,73 @@ impl<'g, S: Source> Step<'_, '_, 'g, S> {
                 self.buckets.insert(v);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use everygraph_core::Budget;
+
+    use super::*;
+    use crate::edge_map::{Raw, Settings};
+
+    /// A queue that does not fit takes no node; one that fits is in the ledger.
+    #[test]
+    fn a_queue_is_reserved_or_takes_nothing() {
+        let none = Memory::from(Arc::new(Budget::new(0)));
+        assert_eq!(Queue::new(true, &none).room, 0);
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        let queue = Queue::new(true, &memory);
+        assert_eq!(queue.room, FUSE);
+        assert!(budget.used() >= (FUSE * size_of::<Node<'_>>()) as u64);
+        assert_eq!(Queue::new(false, &memory).room, 0);
+    }
+
+    /// Node 0 lowers a node of a short list and a node of a list the driver cuts into
+    /// parts, both into its own bucket: only the first goes on the queue.
+    #[test]
+    fn a_long_list_waits_for_the_next_round() {
+        let long = u32::try_from(PART_ENTRIES).unwrap() + 1;
+        // 0 → 1 (short list), 0 → 2 (a hub of `long` leaves 3, 4, …).
+        let mut targets = vec![1, 2, 0, 0];
+        targets.extend(3..3 + long - 1);
+        let n = 3 + long - 1;
+        let mut offsets = vec![0_u64, 2, 3, 3 + u64::from(long)];
+        offsets.extend((4..=n).map(|_| 3 + u64::from(long)));
+        let csr = Raw::new(&offsets, &targets).unwrap();
+        let costs: Vec<f64> = targets.iter().map(|_| 0.0).collect();
+        let memory = Memory::unlimited();
+        Plan::with(&csr, &memory, Settings::default(), |plan| {
+            let bits: Vec<AtomicU64> = (0..n)
+                .map(|_| AtomicU64::new(f64::INFINITY.to_bits()))
+                .collect();
+            let dist = plan.per_node(&bits).unwrap();
+            let zero = plan.node(0).unwrap();
+            dist[zero].store(0.0_f64.to_bits(), Relaxed);
+            let next = plan.node_set(&memory).unwrap();
+            let buckets = Buckets::new(&plan, &memory).unwrap();
+            let step = Step {
+                plan: &plan,
+                dist,
+                costs: &costs,
+                per_width: 1.0,
+                k: 0,
+                next: &next,
+                buckets: &buckets,
+            };
+            let list = [1, 2].map(|v| plan.node(v).unwrap());
+            let row = Row {
+                node: zero,
+                list: &list,
+                first_entry: 0,
+            };
+            let mut queue = Queue::new(true, &memory);
+            step.relax(row, &mut queue);
+            assert_eq!(queue.nodes, [plan.node(1).unwrap()]);
+            assert!(next.contains(plan.node(2).unwrap()));
+        });
     }
 }
