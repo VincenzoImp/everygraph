@@ -23,9 +23,11 @@ pub(crate) struct Seen {
 }
 
 enum Mode {
+    /// No buffer: before the first query, and while one buffer replaces another.
+    Empty,
     /// Open addressing with linear probing, at most half full.
     Table {
-        slots: SegVec<u32>,
+        slots: NodeArray<u32>,
         bits: u32,
         len: usize,
     },
@@ -77,11 +79,7 @@ impl Seen {
     pub fn new(memory: &Memory) -> Self {
         Self {
             memory: memory.clone(),
-            mode: Mode::Table {
-                slots: SegVec::new(memory, "point query seen"),
-                bits: 0,
-                len: 0,
-            },
+            mode: Mode::Empty,
         }
     }
 
@@ -100,17 +98,13 @@ impl Seen {
                 slots,
                 bits: b,
                 len,
-            } if !bits && *b > 0 && *b <= table_bits(most) => {
+            } if !bits && *b <= table_bits(most) => {
                 slots.fill(EMPTY);
                 *len = 0;
             }
             // The old buffers go first, so that the two are never held at once.
             _ if bits => {
-                self.mode = Mode::Table {
-                    slots: SegVec::new(&self.memory, purpose),
-                    bits: 0,
-                    len: 0,
-                };
+                self.mode = Mode::Empty;
                 let words = usize_of(n).div_ceil(64);
                 self.mode = Mode::Bits {
                     words: NodeArray::try_from_fn(&self.memory, purpose, words, |_| 0)?,
@@ -119,13 +113,11 @@ impl Seen {
                 };
             }
             _ => {
+                self.mode = Mode::Empty;
                 self.mode = Mode::Table {
-                    slots: SegVec::new(&self.memory, purpose),
-                    bits: 0,
-                    len: 0,
-                };
-                self.mode = Mode::Table {
-                    slots: SegVec::try_with_len(&self.memory, purpose, 1 << FIRST_BITS, EMPTY)?,
+                    slots: NodeArray::try_from_fn(&self.memory, purpose, 1 << FIRST_BITS, |_| {
+                        EMPTY
+                    })?,
                     bits: FIRST_BITS,
                     len: 0,
                 };
@@ -158,8 +150,12 @@ impl Seen {
                 *len += 1;
                 if 2 * *len > slots.len() {
                     let more = *bits + 1;
-                    let mut grown =
-                        SegVec::try_with_len(&self.memory, "point query seen", 1 << more, EMPTY)?;
+                    let mut grown = NodeArray::try_from_fn(
+                        &self.memory,
+                        "point query seen",
+                        1 << more,
+                        |_| EMPTY,
+                    )?;
                     let table = one_segment_mut(&mut grown)?;
                     for &u in slots.iter().filter(|&&u| u != EMPTY) {
                         place(table, more, u);
@@ -169,6 +165,7 @@ impl Seen {
                 }
                 Ok(true)
             }
+            Mode::Empty => unreachable!("a set takes nodes after `begin`"),
         }
     }
 }

@@ -74,6 +74,10 @@ impl Progress for Events {
     fn end(&self, phase: Phase, made: u64) {
         self.send(Event::End(phase.name(), made));
     }
+
+    fn stopped(&self) -> bool {
+        Events::stopped(self)
+    }
 }
 
 /// What stops a call: the first exception, and how many signals came.

@@ -20,10 +20,10 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::edge_map::{Error, Node, Plan, Raw, Row, Source, Split, Worker};
 
-use crate::column::{Column, GRAIN, offsets};
+use crate::array::{GRAIN, Whole, array, offsets};
 use crate::level::{Strengths, Weights};
 use crate::table::{Lent, Table, Tables};
 
@@ -44,14 +44,14 @@ fn node<'g, S: Source>(plan: &Plan<'_, 'g, S>, v: u32) -> Node<'g> {
 /// smallest node.
 #[derive(Debug)]
 pub(crate) struct Dense {
-    pub(crate) map: Column<u32>,
+    pub(crate) map: NodeArray<u32>,
     pub(crate) count: u32,
 }
 
 impl Dense {
     pub(crate) fn parts(&self) -> Parts<'_> {
         Parts {
-            map: &self.map,
+            map: self.map.whole(),
             count: self.count,
         }
     }
@@ -72,7 +72,7 @@ pub(crate) fn dense<'g, S: Source>(
     label: impl Fn(Node<'g>) -> u32 + Sync,
 ) -> Result<Dense, Error> {
     let n = plan.nodes() as usize;
-    let first = Column::new(memory, "first members", n, |_| AtomicU32::new(u32::MAX))?;
+    let first = array(memory, "first members", n, |_| AtomicU32::new(u32::MAX))?;
     plan.vertices((), |(): &mut (), (), _, v, _| {
         first[label(v) as usize].fetch_min(v.get(), Relaxed);
     })?;
@@ -81,8 +81,8 @@ pub(crate) fn dense<'g, S: Source>(
         let v = node(plan, u32::try_from(v).expect("a node id"));
         u64::from(first_of(v) == v.get())
     })?;
-    let mut map = Column::new(memory, "communities", n, |_| 0_u32)?;
-    plan.vertices(&mut map[..], |(): &mut (), out, i, v, _| {
+    let mut map = array(memory, "communities", n, |_| 0_u32)?;
+    plan.vertices(map.whole_mut(), |(): &mut (), out, i, v, _| {
         out[i] = u32::try_from(rank[first_of(v) as usize]).expect("below the node count");
     })?;
     let count = u32::try_from(rank[n]).expect("below the node count");
@@ -93,14 +93,14 @@ pub(crate) fn dense<'g, S: Source>(
 /// `ids[starts[c]..starts[c + 1]]`, increasing.
 #[derive(Debug)]
 pub(crate) struct Members {
-    pub(crate) ids: Column<u32>,
-    pub(crate) starts: Column<u64>,
+    pub(crate) ids: NodeArray<u32>,
+    pub(crate) starts: NodeArray<u64>,
 }
 
 impl Members {
     pub(crate) fn new(memory: &Memory, d: Parts<'_>) -> Result<Self, Error> {
         let (n, count) = (d.map.len(), d.count as usize);
-        let sizes = Column::new(memory, "community sizes", count, |_| AtomicU32::new(0))?;
+        let sizes = array(memory, "community sizes", count, |_| AtomicU32::new(0))?;
         par::for_each_range(n, GRAIN, |r| {
             for v in r {
                 sizes[d.map[v] as usize].fetch_add(1, Relaxed);
@@ -110,7 +110,7 @@ impl Members {
             u64::from(sizes[c].load(Relaxed))
         })?;
         drop(sizes);
-        let mut ids = Column::new(memory, "members", n, |_| 0_u32)?;
+        let mut ids = array(memory, "members", n, |_| 0_u32)?;
         let buckets = count.div_ceil(256).clamp(1, 1024);
         let per = count.div_ceil(buckets).max(1);
         let bounds = par::scatter(
@@ -126,9 +126,9 @@ impl Members {
                 }
                 Ok::<(), Error>(())
             },
-            [&mut ids[..]],
+            [ids.whole_mut()],
         )?;
-        par::for_each_range_mut(&mut ids[..], &bounds, NonZeroUsize::MIN, |_, s| {
+        par::for_each_range_mut(ids.whole_mut(), &bounds, NonZeroUsize::MIN, |_, s| {
             s.sort_unstable_by_key(|&v| (d.map[v as usize], v));
         });
         Ok(Self { ids, starts })
@@ -137,7 +137,7 @@ impl Members {
     /// The members of community `c`.
     pub(crate) fn of(&self, c: u32) -> &[u32] {
         let c = c as usize;
-        &self.ids[ix(self.starts[c])..ix(self.starts[c + 1])]
+        &self.ids.whole()[ix(self.starts[c])..ix(self.starts[c + 1])]
     }
 }
 
@@ -145,12 +145,12 @@ impl Members {
 #[derive(Debug)]
 pub(crate) struct Quotient {
     /// `nodes + 1` offsets into `targets`.
-    pub(crate) offsets: Column<u64>,
+    pub(crate) offsets: NodeArray<u64>,
     /// Each node's neighbours.
-    pub(crate) targets: Column<u32>,
+    pub(crate) targets: NodeArray<u32>,
     /// The weight of each entry, in the units of `A` (twice the weight inside a
     /// community on the diagonal).
-    pub(crate) weights: Column<u64>,
+    pub(crate) weights: NodeArray<u64>,
 }
 
 impl Quotient {
@@ -162,7 +162,7 @@ impl Quotient {
 
     /// The graph as a source of the edge-map framework; the arrays are checked again.
     pub(crate) fn csr(&self) -> Result<Raw<'_>, Error> {
-        Raw::new(&self.offsets, &self.targets)
+        Raw::new(self.offsets.whole(), self.targets.whole())
     }
 }
 
@@ -290,13 +290,13 @@ pub(crate) fn quotient<S: Source>(
 ) -> Result<(Quotient, Strengths), Error> {
     let n = plan.nodes() as usize;
     let count = d.count as usize;
-    let strength = Column::new(memory, "strengths", count, |_| AtomicU64::new(0))?;
-    let positive = Column::new(memory, "positive entries", count, |_| AtomicU32::new(0))?;
+    let mut strength = array(memory, "strengths", count, |_| 0_u64)?;
+    let mut positive = array(memory, "positive entries", count, |_| 0_u32)?;
     let first_member = |c: usize| members.ids[ix(members.starts[c])] as usize;
     let first = |v: Node<'_>| first_member(d.map[v.index()] as usize) == v.index();
-    let mut degree = Column::new(memory, "quotient degrees", n, |_| 0_u32)?;
+    let mut degree = array(memory, "quotient degrees", n, |_| 0_u32)?;
     plan.scan_with(
-        &mut degree[..],
+        degree.whole_mut(),
         first,
         || tables.lend(),
         |(): &mut (), out, i, row, worker| {
@@ -308,18 +308,26 @@ pub(crate) fn quotient<S: Source>(
     tables.check()?;
     let rows_at = offsets(memory, "quotient rows", n, |v| u64::from(degree[v]))?;
     let entries = ix(rows_at[n]);
-    let mut targets = Column::new(memory, "quotient targets", entries, |_| 0_u32)?;
-    let mut weights = Column::new(memory, "quotient weights", entries, |_| 0_u64)?;
+    let mut targets = array(memory, "quotient targets", entries, |_| 0_u32)?;
+    let mut weights = array(memory, "quotient weights", entries, |_| 0_u64)?;
     let rows = Rows {
-        offsets: &rows_at,
-        targets: &mut targets[..],
-        weights: &mut weights[..],
+        offsets: rows_at.whole(),
+        targets: targets.whole_mut(),
+        weights: weights.whole_mut(),
     };
-    let alone = write(plan, w, d, members, tables, rows, &strength, &positive)?;
-    let offsets = Column::new(memory, "quotient offsets", count + 1, |c| {
+    let alone = write(
+        plan,
+        w,
+        d,
+        members,
+        tables,
+        rows,
+        AtomicU64::from_mut_slice(strength.whole_mut()),
+        AtomicU32::from_mut_slice(positive.whole_mut()),
+    )?;
+    let offsets = array(memory, "quotient offsets", count + 1, |c| {
         rows_at[if c < count { first_member(c) } else { n }]
     })?;
-    let strength = strength.map(AtomicU64::into_inner);
     let total = strength.iter().sum();
     Ok((
         Quotient {
@@ -333,7 +341,7 @@ pub(crate) fn quotient<S: Source>(
             alone,
             mass: None,
             skew: None,
-            entries: Some(positive.map(AtomicU32::into_inner)),
+            entries: Some(positive),
         },
     ))
 }

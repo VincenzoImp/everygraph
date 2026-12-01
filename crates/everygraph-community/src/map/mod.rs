@@ -33,11 +33,11 @@ mod upper;
 use std::cmp::Reverse;
 use std::ops::RangeInclusive;
 
-use everygraph_core::{Memory, MemoryError, SegVec};
+use everygraph_core::{Memory, MemoryError, NodeArray, SegVec};
 use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
 
 use crate::aggregate::{Members, Parts, ix};
-use crate::column::Column;
+use crate::array::{Whole, array};
 use crate::quality::communities;
 use crate::{Options, modularity};
 
@@ -114,8 +114,10 @@ impl Default for MapOptions {
 }
 
 /// The map tree. Region 0 is the root; every other region has a parent, and the
-/// regions with no children (the leaves) partition the nodes.
+/// regions with no children (the leaves) partition the nodes. Only this crate makes
+/// one, so its arrays are one segment each, as [`store`] indexes them.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct MapTree {
     /// The parent of each region; the root is its own.
     pub parent: SegVec<u32>,
@@ -124,7 +126,7 @@ pub struct MapTree {
     /// The nodes inside each region.
     pub nodes: SegVec<u32>,
     /// The leaf holding each node.
-    pub leaf: Column<u32>,
+    pub leaf: NodeArray<u32>,
     /// What the shaping achieved.
     pub shape: Shape,
 }
@@ -219,22 +221,22 @@ impl Tree {
 /// The children of every region, in id order: those of `p` are
 /// `ids[starts[p]..starts[p + 1]]`.
 struct Children {
-    starts: Column<u64>,
-    ids: Column<u32>,
+    starts: NodeArray<u64>,
+    ids: NodeArray<u32>,
 }
 
 impl Children {
     fn new(memory: &Memory, parent: &SegVec<u32>) -> Result<Self, MemoryError> {
         let r = parent.len();
-        let mut starts = Column::new(memory, "map children", r + 1, |_| 0_u64)?;
+        let mut starts = array(memory, "map children", r + 1, |_| 0_u64)?;
         for x in 1..r {
             starts[parent[x] as usize + 1] += 1;
         }
         for p in 0..r {
             starts[p + 1] += starts[p];
         }
-        let mut at = Column::new(memory, "map children", r, |p| starts[p])?;
-        let mut ids = Column::new(memory, "map children", r.saturating_sub(1), |_| 0_u32)?;
+        let mut at = array(memory, "map children", r, |p| starts[p])?;
+        let mut ids = array(memory, "map children", r.saturating_sub(1), |_| 0_u32)?;
         for x in 1..r {
             let p = parent[x] as usize;
             ids[ix(at[p])] = u32::try_from(x).expect("a region");
@@ -245,12 +247,12 @@ impl Children {
 
     fn of(&self, p: u32) -> &[u32] {
         let p = p as usize;
-        &self.ids[ix(self.starts[p])..ix(self.starts[p + 1])]
+        &self.ids.whole()[ix(self.starts[p])..ix(self.starts[p + 1])]
     }
 
     /// Every region, parents before their children: breadth first from the root.
-    fn order(&self, memory: &Memory) -> Result<Column<u32>, MemoryError> {
-        let mut order = Column::new(memory, "map order", self.ids.len() + 1, |_| 0_u32)?;
+    fn order(&self, memory: &Memory) -> Result<NodeArray<u32>, MemoryError> {
+        let mut order = array(memory, "map order", self.ids.len() + 1, |_| 0_u32)?;
         let (mut read, mut write) = (0, 1);
         while read < write {
             for &c in self.of(order[read]) {
@@ -317,37 +319,42 @@ pub fn build<S: Source>(
             &options.leiden,
             &t,
             count,
-            &edgeless,
+            edgeless.whole(),
             fan_out,
         )?)
     } else {
         None
     };
     let mut tree = Tree::new(memory, n)?;
-    let mut order = Column::new(memory, "communities by size", count as usize, |c| {
+    let mut order = array(memory, "communities by size", count as usize, |c| {
         u32::try_from(c).expect("a community")
     })?;
-    order.sort_unstable_by_key(|&c| (Reverse(size(c)), t.of(c).first().copied()));
-    let nonempty = order.partition_point(|&c| size(c) > 0);
+    order
+        .whole_mut()
+        .sort_unstable_by_key(|&c| (Reverse(size(c)), t.of(c).first().copied()));
+    let nonempty = order.whole().partition_point(|&c| size(c) > 0);
+    let nonempty = &order.whole()[..nonempty];
     // The region above each community: the root, or its group's region.
-    let mut above = Column::new(memory, "community parents", count as usize, |_| 0_u32)?;
+    let mut above = array(memory, "community parents", count as usize, |_| 0_u32)?;
     let mut resolution = None;
     if let Some(g) = &groups {
         resolution = Some(g.resolution);
-        let mut regions = Column::new(memory, "super regions", g.count as usize, |_| 0_u32)?;
+        let mut regions = array(memory, "super regions", g.count as usize, |_| 0_u32)?;
         // Communities, nodes and smallest node of each group.
-        let mut held = Column::new(memory, "super sizes", g.count as usize, |_| {
+        let mut held = array(memory, "super sizes", g.count as usize, |_| {
             (0_u32, 0_u32, u32::MAX)
         })?;
-        let grouped = || order[..nonempty].iter().filter(|&&c| !edgeless[c as usize]);
+        let grouped = || nonempty.iter().filter(|&&c| !edgeless[c as usize]);
         for &c in grouped() {
             let h = &mut held[g.of[c as usize] as usize];
             *h = (h.0 + 1, h.1 + size(c), h.2.min(t.of(c)[0]));
         }
-        let mut by_size = Column::new(memory, "super order", g.count as usize, |x| {
+        let mut by_size = array(memory, "super order", g.count as usize, |x| {
             u32::try_from(x).expect("a group")
         })?;
-        by_size.sort_unstable_by_key(|&x| (Reverse(held[x as usize].1), held[x as usize].2));
+        by_size
+            .whole_mut()
+            .sort_unstable_by_key(|&x| (Reverse(held[x as usize].1), held[x as usize].2));
         for &x in by_size.iter() {
             let (communities, nodes, _) = held[x as usize];
             if communities > 1 {
@@ -358,23 +365,23 @@ pub fn build<S: Source>(
             above[c as usize] = regions[g.of[c as usize] as usize];
         }
     }
-    let mut region = Column::new(memory, "community regions", count as usize, |_| 0_u32)?;
+    let mut region = array(memory, "community regions", count as usize, |_| 0_u32)?;
     let first = tree.len();
-    for &c in &order[..nonempty] {
+    for &c in nonempty {
         region[c as usize] = tree.add(above[c as usize], Kind::Community, size(c))?;
     }
     // The communities without an edge, in one aggregate of their own under the root.
-    let alone = order[..nonempty].iter().filter(|&&c| edgeless[c as usize]);
-    let mut alone = Column::new(memory, "communities without edges", alone.count(), |_| 0)?;
-    let edgeless_regions = order[..nonempty].iter().filter(|&&c| edgeless[c as usize]);
-    for (a, &c) in alone.iter_mut().zip(edgeless_regions) {
+    let alone = nonempty.iter().filter(|&&c| edgeless[c as usize]);
+    let mut alone = array(memory, "communities without edges", alone.count(), |_| 0)?;
+    let edgeless_regions = nonempty.iter().filter(|&&c| edgeless[c as usize]);
+    for (a, &c) in alone.whole_mut().iter_mut().zip(edgeless_regions) {
         *a = region[c as usize];
     }
     if alone.len() > 1 {
-        tails::aggregate(&mut tree, &alone, 0, fan_out as usize)?;
+        tails::aggregate(&mut tree, alone.whole(), 0, fan_out as usize)?;
     }
     drop((order, above, groups, t, edgeless, alone));
-    let mut leaf = Column::new(memory, "map leaves", n as usize, |v| {
+    let mut leaf = array(memory, "map leaves", n as usize, |v| {
         region[partition[v] as usize]
     })?;
     drop(region);
@@ -389,7 +396,7 @@ pub fn build<S: Source>(
         &sub,
         options.leaf,
         &mut tree,
-        &mut leaf,
+        leaf.whole_mut(),
         first,
     )?;
     tails::bound(memory, &mut tree, fan_out)?;
@@ -398,7 +405,7 @@ pub fn build<S: Source>(
         cover,
         super_resolution: resolution,
         rounds,
-        ..measure(source, memory, settings, &tree, &leaf, options.leaf)?
+        ..measure(source, memory, settings, &tree, leaf.whole(), options.leaf)?
     };
     Ok(MapTree {
         parent: tree.parent,
@@ -417,19 +424,19 @@ fn edgeless<S: Source>(
     settings: Settings,
     t: &Members,
     count: u32,
-) -> Result<Column<bool>, Error> {
-    let mut lonely = Column::new(
+) -> Result<NodeArray<bool>, Error> {
+    let mut lonely = array(
         memory,
         "nodes without edges",
         source.nodes() as usize,
         |_| false,
     )?;
     Plan::with(source, memory, settings, |plan| {
-        plan.scan(&mut lonely[..], all, |(): &mut (), out, i, row, _| {
+        plan.scan(lonely.whole_mut(), all, |(): &mut (), out, i, row, _| {
             out[i] = row.list.iter().all(|&w| w == row.node);
         })
     })?;
-    Ok(Column::new(
+    Ok(array(
         memory,
         "communities without edges",
         count as usize,
@@ -455,12 +462,12 @@ fn measure<S: Source>(
     let order = kids.order(memory)?;
     // For each region: its depth, its ancestor among the root's children (numbered in
     // id order), and whether an aggregate is on its path.
-    let mut at = Column::new(memory, "map depths", r, |_| (0_u32, 0_u32, false))?;
+    let mut at = array(memory, "map depths", r, |_| (0_u32, 0_u32, false))?;
     for (i, &c) in kids.of(0).iter().enumerate() {
         let i = u32::try_from(i).expect("a child");
         at[c as usize] = (1, i, tree.kind[c as usize] == Kind::Aggregate);
     }
-    for &x in &order[1..] {
+    for &x in &order.whole()[1..] {
         let (depth, top, under) = at[x as usize];
         for &c in kids.of(x) {
             at[c as usize] = (
@@ -491,7 +498,7 @@ fn measure<S: Source>(
     if let Some(values) = fan_out.as_mut_slice() {
         values.sort_unstable();
     }
-    let top = Column::new(memory, "map top level", leaf.len(), |v| {
+    let top = array(memory, "map top level", leaf.len(), |v| {
         at[leaf[v] as usize].1
     })?;
     Ok(Shape {
@@ -503,6 +510,6 @@ fn measure<S: Source>(
         rounds: 0,
         unsplit,
         under_aggregate,
-        top_modularity: modularity(source, memory, settings, &top, 1.0)?,
+        top_modularity: modularity(source, memory, settings, top.whole(), 1.0)?,
     })
 }

@@ -33,7 +33,7 @@
 //! let targets = [1, 2, 0, 2, 0, 1, 3, 2, 4, 5, 3, 5, 3, 4];
 //! let csr = Raw::new(&offsets, &targets).unwrap();
 //! let c = leiden(&csr, &Memory::unlimited(), Settings::default(), &Options::default()).unwrap();
-//! assert_eq!(&c.membership[..], &[0, 0, 0, 1, 1, 1]);
+//! assert!(c.membership.iter().eq(&[0, 0, 0, 1, 1, 1]));
 //! assert!((c.modularity - 5.0 / 14.0).abs() < 1e-12);
 //! ```
 
@@ -45,7 +45,7 @@
 )]
 
 mod aggregate;
-mod column;
+mod array;
 pub mod hierarchy;
 mod leiden;
 mod level;
@@ -56,7 +56,6 @@ mod table;
 mod tests;
 mod weights;
 
-pub use column::Column;
 pub use leiden::{
     Communities, Iterations, LevelStats, Mode, Objective, Options, Refinement, SplitAt, leiden,
     leiden_weighted,

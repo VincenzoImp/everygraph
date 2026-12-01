@@ -19,6 +19,8 @@ labels: type:infra, area:bench, P1, risk:low, size:S
 
 **Status (2026-11-26).** The harness side is built: rank intervals with their confidence, the default of 6 repetitions, `compare` with bootstrap ratio intervals, `--deltas` and `--write-deltas` (tests in `crates/everygraph-bench/tests/stats.rs`). The official `headline` run at n = 6 and the A/A calibration of δ wait for the M3 official window ({{#m3-26-benchmark-validity}} uses them).
 
+**Replaced (2026-12).** The comparison across runs with a δ calibrated on one A/A run (`--deltas`, `--write-deltas`) is removed: it alarmed on 47% of unchanged cases (review r7 E5). The regression gate is the paired-round comparison inside one run of {{#m3-12-perf-tracking}}.
+
 **Pointers.** `docs/research/sota-measurement.md` § 2 (statistics table), § 3.1, § 4 challenges 2 and 10; `crates/everygraph-bench/src/harness/report.rs`.
 
 **Depends on** {{#m0-03-bench-harness}}

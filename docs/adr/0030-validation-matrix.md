@@ -124,4 +124,4 @@ a kernel input, graph without a giant component, slow drive, NUMA machine or gra
 #417 (the F1 exit: the guarantees in every cell of the validation subset); #167 (no OOM
 under `MemoryMax` = the budget: the first runs of the runner subset found the
 process above the planner's smallest budget); #420 (the cell above 2^27 nodes); #447
-(the resident share's three ways); #55 (the paired-round gate).
+(the resident share's three ways); #451 (the official runs of the paired-round gate and the references).

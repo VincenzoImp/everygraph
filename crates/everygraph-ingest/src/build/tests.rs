@@ -165,7 +165,7 @@ fn lists_of(file: &Container<MemorySource<&[u8]>>, names: Names) -> Option<Vec<V
 }
 
 pub(super) fn read_back(bytes: &[u8]) -> Stored {
-    let checked = check(MemorySource::new(bytes), &Memory::unlimited()).unwrap();
+    let checked = check(MemorySource::new(bytes), &Memory::unlimited(), &Silent).unwrap();
     let file = Container::open(MemorySource::new(bytes)).unwrap();
     let lists = lists_of(&file, OUT).unwrap();
     let in_lists = lists_of(&file, transpose::IN);
@@ -1122,7 +1122,8 @@ fn the_in_adjacency_added_later_is_the_one_the_build_writes() {
             let mut values = [0.0_f64; 2];
             served.read(0, &mut values).unwrap();
             assert_eq!(values, [0.25, 0.75]);
-            let checked = check(MemorySource::new(&bytes[..]), &Memory::unlimited()).unwrap();
+            let checked =
+                check(MemorySource::new(&bytes[..]), &Memory::unlimited(), &Silent).unwrap();
             assert!(checked.in_adjacency);
             let file = Container::open(MemorySource::new(&bytes[..])).unwrap();
             let provenance = file.get(IN_INDEX).unwrap().provenance.as_deref();
@@ -1210,7 +1211,7 @@ fn a_failed_addition_leaves_the_graph_as_it_was() {
         let file = Container::open(MemorySource::new(bytes)).unwrap();
         assert_eq!(file.generation(), 1);
         assert!(file.get(IN_INDEX).is_none());
-        let checked = check(MemorySource::new(bytes), &Memory::unlimited()).unwrap();
+        let checked = check(MemorySource::new(bytes), &Memory::unlimited(), &Silent).unwrap();
         assert!(!checked.in_adjacency);
     };
     let fresh = |ok| FailingSink {

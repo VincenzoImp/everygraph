@@ -18,7 +18,7 @@ use everygraph_ingest::build::{
 };
 use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
-use everygraph_ingest::native::{JobScratch, Output, WriteError, write};
+use everygraph_ingest::native::{Job, JobScratch, Output, Spec, WriteError, write};
 use everygraph_ingest::text::{Delimiter, Header, TextOptions, TextReader};
 use everygraph_io::{FileSink, FileSource, MmapSource, PoolSettings, ReadPool};
 use everygraph_kernels::components::{self, WccOptions};
@@ -139,7 +139,12 @@ fn ingest_into<S: ByteSource + Sync>(
 ) -> Result<(), Failure> {
     let reader = TextReader::open(text, &text_options()).map_err(other)?;
     let options = BuildOptions::new(GraphOptions::default(), THREADS);
-    let job = JobScratch::create(scratch, "memtest").map_err(other)?;
+    let spec = Spec {
+        operation: "memtest",
+        output: out.display().to_string(),
+        ..Spec::default()
+    };
+    let job = Job::open(scratch, &spec, &Silent).map_err(other)?;
     let provenance = Provenance {
         engine: "everygraph-memtest".into(),
         ..Provenance::default()
@@ -148,6 +153,7 @@ fn ingest_into<S: ByteSource + Sync>(
         &reader,
         &options,
         memory,
+        job.scratch(),
         &job,
         Output::File(out),
         provenance,

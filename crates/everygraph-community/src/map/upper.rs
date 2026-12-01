@@ -8,12 +8,12 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::edge_map::{Error, Settings, Source};
 
 use super::SuperLevel;
 use crate::aggregate::Members;
-use crate::column::Column;
+use crate::array::{Whole, array};
 use crate::leiden::{Coarsening, leiden_with};
 use crate::{Communities, EdgeWeights, Options};
 
@@ -27,8 +27,8 @@ pub(super) fn cover(
     count: usize,
     size: impl Fn(usize) -> u64 + Send + Sync,
 ) -> Result<u32, Error> {
-    let mut sizes = Column::new(memory, "cover sizes", count, size)?;
-    sizes.sort_unstable_by_key(|&s| Reverse(s));
+    let mut sizes = array(memory, "cover sizes", count, size)?;
+    sizes.whole_mut().sort_unstable_by_key(|&s| Reverse(s));
     let total: u64 = sizes.iter().sum();
     let mut held = 0;
     for (i, &s) in sizes.iter().enumerate() {
@@ -66,7 +66,7 @@ pub(super) fn wanted(cover: u32, fan_out: u32, mode: SuperLevel) -> bool {
 /// The group of every community of the partition.
 pub(super) struct Groups {
     /// The group of each community, `0..count`; any value for a community left out.
-    pub(super) of: Column<u32>,
+    pub(super) of: NodeArray<u32>,
     pub(super) count: u32,
     /// The resolution of the Leiden run that found them.
     pub(super) resolution: f64,
@@ -95,12 +95,12 @@ pub(super) fn groups<S: Source>(
     for _ in 0..TRIES {
         resolution /= 2.0;
         let found = coarse_leiden(source, memory, settings, options, resolution)?;
-        let vote = vote(memory, t, count, &found.membership)?;
+        let vote = vote(memory, t, count, found.membership.whole())?;
         drop(found);
         // Number the groups densely, in the order of their first community.
-        let mut dense = Column::new(memory, "super groups", t.ids.len(), |_| u32::MAX)?;
+        let mut dense = array(memory, "super groups", t.ids.len(), |_| u32::MAX)?;
         let mut next = 0_u32;
-        let mut of = Column::new(memory, "super groups", count as usize, |_| 0_u32)?;
+        let mut of = array(memory, "super groups", count as usize, |_| 0_u32)?;
         let kept = |c: usize| vote[c] != u32::MAX && !skip[c];
         for c in (0..count as usize).filter(|&c| kept(c)) {
             let d = &mut dense[vote[c] as usize];
@@ -111,7 +111,7 @@ pub(super) fn groups<S: Source>(
             of[c] = *d;
         }
         drop(dense);
-        let mut nodes = Column::new(memory, "super sizes", next as usize, |_| 0_u64)?;
+        let mut nodes = array(memory, "super sizes", next as usize, |_| 0_u64)?;
         for c in (0..count).filter(|&c| kept(c as usize)) {
             nodes[of[c as usize] as usize] += t.of(c).len() as u64;
         }
@@ -164,16 +164,15 @@ pub fn coarse_leiden<S: Source>(
 
 /// For each community of `t`, the label of `found` that most of its nodes have, the
 /// smallest on a tie; `u32::MAX` for an empty community.
-fn vote(memory: &Memory, t: &Members, count: u32, found: &[u32]) -> Result<Column<u32>, Error> {
-    let mut labels = Column::new(memory, "super votes", t.ids.len(), |i| {
+fn vote(memory: &Memory, t: &Members, count: u32, found: &[u32]) -> Result<NodeArray<u32>, Error> {
+    let mut labels = array(memory, "super votes", t.ids.len(), |i| {
         found[t.ids[i] as usize]
     })?;
-    let out = Column::new(memory, "super votes", count as usize, |_| {
-        AtomicU32::new(u32::MAX)
-    })?;
+    let mut out = array(memory, "super votes", count as usize, |_| u32::MAX)?;
+    let votes = AtomicU32::from_mut_slice(out.whole_mut());
     par::for_each_range_mut(
-        &mut labels[..],
-        &t.starts,
+        labels.whole_mut(),
+        t.starts.whole(),
         NonZeroUsize::new(64).expect("non-zero"),
         |c, mine| {
             mine.sort_unstable();
@@ -189,8 +188,8 @@ fn vote(memory: &Memory, t: &Members, count: u32, found: &[u32]) -> Result<Colum
                     best = (run, x);
                 }
             }
-            out[c].store(best.1, Relaxed);
+            votes[c].store(best.1, Relaxed);
         },
     );
-    Ok(out.map(AtomicU32::into_inner))
+    Ok(out)
 }

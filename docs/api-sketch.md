@@ -577,17 +577,18 @@ Issues: #31 (the memory accountant that refuses instead of failing), #45 (planne
 ```python
 g = eg.read("transfers.parquet", source="from", target="to",
             weight="value", time="block_time", directed=True)
-# Ctrl-C, or "interrupt the kernel", during the second phase
+# Ctrl-C, or "interrupt the kernel", during the third phase
 ```
 
 ```text
   reading      ████████████████  1,830,402,118 rows                 1 min 41 s
-  identifiers  █████████░░░░░░░  61% · 5.6 M/s · about 15 s left          23 s
+  identifiers  ████████████████  212,418,907 addresses                    38 s
+  building     █████████░░░░░░░  61% · 3 of 5 rounds · about 40 s left    36 s
 ^C
-Stopped at your request, during identifiers.
+Stopped at your request, during building.
 
-  kept      reading · 31 GB of scratch in .everygraph-7c1e
-  dropped   identifiers at 61% — that phase starts again from its beginning
+  kept      reading, identifiers · 31 GB of scratch in .everygraph-7c1e
+  dropped   building at 61% — that phase starts again from its beginning
   written   nothing: there is no transfers.eg yet
 
   continue:  run the same call again
@@ -613,11 +614,11 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   Continuing the run stopped 6 min ago: the file has not changed since.
 
   reading      ████████████████  1,830,402,118 rows                       kept
-  identifiers  ████████████████  212,418,907 addresses                    38 s
+  identifiers  ████████████████  212,418,907 addresses                    kept
   building     ████████████████  2,048 parts                              59 s
   checking     ████████████████  sorted · symmetric counts                12 s
 
-✓ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 1 min 49 s
+✓ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 1 min 11 s
   dropped: 4,201 self-loops
   reopen later: eg.open("transfers.eg")
 ```
@@ -626,12 +627,13 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
 $ everygraph ingest transfers.parquet --source from --target to \
       --weight value --time block_time
   reading      ████████████████  1,830,402,118 rows                 1 min 41 s
-  identifiers  █████████░░░░░░░  61% · 5.6 M/s · about 15 s left          23 s
+  identifiers  ████████████████  212,418,907 addresses                    38 s
+  building     █████████░░░░░░░  61% · 3 of 5 rounds · about 40 s left    36 s
 ^C
-Stopped at your request, during identifiers.
+Stopped at your request, during building.
 
-  kept      reading · 31 GB of scratch in .everygraph-7c1e
-  dropped   identifiers at 61% — that phase starts again from its beginning
+  kept      reading, identifiers · 31 GB of scratch in .everygraph-7c1e
+  dropped   building at 61% — that phase starts again from its beginning
   written   nothing: there is no transfers.eg yet
 
   continue:  run the same command again
@@ -644,11 +646,11 @@ transfers.parquet · 38.2 GB · 1,830,402,118 rows
   Continuing the run stopped 6 min ago: the file has not changed since.
 
   reading      ████████████████  1,830,402,118 rows                       kept
-  identifiers  ████████████████  212,418,907 addresses                    38 s
+  identifiers  ████████████████  212,418,907 addresses                    kept
   building     ████████████████  2,048 parts                              59 s
   checking     ████████████████  sorted · symmetric counts                12 s
 
-✓ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 1 min 49 s
+✓ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges · 1 min 11 s
   dropped: 4,201 self-loops
   next: everygraph map transfers.eg
 ```

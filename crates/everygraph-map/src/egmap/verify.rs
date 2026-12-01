@@ -3,7 +3,7 @@
 //! The whole-file check (§ 2.4): every tile and every chunk, the rules of the arrays
 //! (§ 5.3), what ties tiles to the arrays and to each other (§ 3.6), and the census.
 
-use everygraph_core::{ByteSource, Memory, SegVec, usize_of};
+use everygraph_core::{ByteSource, Memory, NodeArray, usize_of};
 
 use super::census::{Census, CensusReport};
 use super::read::{ArrayReader, MapReader};
@@ -48,7 +48,8 @@ impl<S: ByteSource> MapReader<S> {
         check_metadata(&self.metadata()?)?;
         let info = self.info();
         let count = usize::try_from(info.regions).map_err(|_| malformed("too many regions"))?;
-        let mut seen = SegVec::try_with_len(memory, "map verify: regions", count, Seen::default())?;
+        let mut seen =
+            NodeArray::try_from_fn(memory, "map verify: regions", count, |_| Seen::default())?;
         let mut census = Census::new(memory);
         self.for_each_tile(|t| {
             census.add(&t)?;
@@ -110,14 +111,15 @@ impl<S: ByteSource> MapReader<S> {
     /// forward pass over each array; gives each region's parent and number of children.
     fn check_regions(
         &self,
-        seen: &SegVec<Seen>,
+        seen: &NodeArray<Seen>,
         memory: &Memory,
-    ) -> Result<(SegVec<u32>, SegVec<u32>), EgmapError> {
+    ) -> Result<(NodeArray<u32>, NodeArray<u32>), EgmapError> {
         let info = self.info();
         let count = seen.len();
-        let mut depth = SegVec::try_with_len(memory, "map verify: depths", count, 0_u8)?;
-        let mut children = SegVec::try_with_len(memory, "map verify: children", count, 0_u32)?;
-        let mut parents = SegVec::try_with_len(memory, "map verify: parents", count, 0_u32)?;
+        let mut depth = NodeArray::try_from_fn(memory, "map verify: depths", count, |_| 0_u8)?;
+        let mut children =
+            NodeArray::try_from_fn(memory, "map verify: children", count, |_| 0_u32)?;
+        let mut parents = NodeArray::try_from_fn(memory, "map verify: parents", count, |_| 0_u32)?;
         let array = |n: &str| self.array(&format!("regions.{n}"));
         let (mut parent, mut kind, mut nodes) = (array("parent")?, array("kind")?, array("nodes")?);
         let (mut internal, mut volume) = (array("internal")?, array("volume")?);
@@ -241,7 +243,11 @@ impl<S: ByteSource> MapReader<S> {
 
     /// The tie of a tile's covering region to the tree (§ 3.6): every entity of the tile
     /// lies under it, it covers the tile, and none of its children on those paths does.
-    fn check_cover(t: &Tile, seen: &SegVec<Seen>, parents: &SegVec<u32>) -> Result<(), EgmapError> {
+    fn check_cover(
+        t: &Tile,
+        seen: &NodeArray<Seen>,
+        parents: &NodeArray<u32>,
+    ) -> Result<(), EgmapError> {
         let c = t.cover;
         let covers_tile = |g: u32| {
             let s = seen[usize_of(g)];
@@ -280,7 +286,7 @@ impl<S: ByteSource> MapReader<S> {
     }
 
     /// The rules of § 5.3 on the node and panel arrays.
-    fn check_arrays(&self, children: &SegVec<u32>) -> Result<(), EgmapError> {
+    fn check_arrays(&self, children: &NodeArray<u32>) -> Result<(), EgmapError> {
         let info = self.info();
         if let Some(s) = self.section("positions") {
             let mut c = ArrayReader::new(self, s);

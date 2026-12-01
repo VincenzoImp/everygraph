@@ -2,12 +2,12 @@
 
 //! [`StoredMap`]: a stored map tree, read part by part.
 
-use everygraph_core::{ByteSource, Memory};
+use everygraph_core::{ByteSource, Memory, NodeArray};
 use everygraph_format::container::{Container, ResultKey, StoredResult};
 
 use super::Kind;
 use super::store::{INTERNAL, KIND, MEMBERSHIP, NODES, PARENT, SIBLINGS, VOLUME, decode, invalid};
-use crate::column::Column;
+use crate::array::array;
 use crate::hierarchy::read::{adjacency, column, typed};
 use crate::hierarchy::{HierarchyError, StoredQuotient};
 use crate::quality::Table;
@@ -118,8 +118,8 @@ impl<'f, S: ByteSource> StoredMap<'f, S> {
     ///
     /// [`HierarchyError::Invalid`] for a parent that is not a region; the file's errors
     /// and the budget's.
-    pub fn parents(&self, memory: &Memory) -> Result<Column<u32>, HierarchyError> {
-        let parents: Column<u32> = column(self.file, &self.root, memory, PARENT)?;
+    pub fn parents(&self, memory: &Memory) -> Result<NodeArray<u32>, HierarchyError> {
+        let parents: NodeArray<u32> = column(self.file, &self.root, memory, PARENT)?;
         if parents.iter().any(|&p| p >= self.regions) {
             return Err(invalid("a parent that is not a region"));
         }
@@ -132,12 +132,12 @@ impl<'f, S: ByteSource> StoredMap<'f, S> {
     ///
     /// [`HierarchyError::Invalid`] for a code that is not a kind; as
     /// [`parents`](Self::parents).
-    pub fn kinds(&self, memory: &Memory) -> Result<Column<Kind>, HierarchyError> {
-        let codes: Column<u32> = column(self.file, &self.root, memory, KIND)?;
+    pub fn kinds(&self, memory: &Memory) -> Result<NodeArray<Kind>, HierarchyError> {
+        let codes: NodeArray<u32> = column(self.file, &self.root, memory, KIND)?;
         if codes.iter().any(|&c| decode(c).is_none()) {
             return Err(invalid("a kind that is not one"));
         }
-        Ok(Column::new(memory, "map kinds", codes.len(), |x| {
+        Ok(array(memory, "map kinds", codes.len(), |x| {
             decode(codes[x]).unwrap_or(Kind::Root)
         })?)
     }
@@ -164,8 +164,8 @@ impl<'f, S: ByteSource> StoredMap<'f, S> {
     ///
     /// [`HierarchyError::Invalid`] for a value that is not a region; as
     /// [`parents`](Self::parents).
-    pub fn membership(&self, memory: &Memory) -> Result<Column<u32>, HierarchyError> {
-        let m: Column<u32> = column(self.file, &self.root, memory, MEMBERSHIP)?;
+    pub fn membership(&self, memory: &Memory) -> Result<NodeArray<u32>, HierarchyError> {
+        let m: NodeArray<u32> = column(self.file, &self.root, memory, MEMBERSHIP)?;
         if m.iter().any(|&x| x >= self.regions) {
             return Err(invalid("a membership that is not a region"));
         }

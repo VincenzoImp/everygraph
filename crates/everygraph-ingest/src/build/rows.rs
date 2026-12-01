@@ -76,6 +76,9 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
         chunk: usize,
         f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
     ) -> Result<(), DictionaryError> {
+        if self.progress.stopped() {
+            return Err(DictionaryError::Input(Box::new(Stop)));
+        }
         let changed = || DictionaryError::Input(Box::new(Changed));
         let (batch, tally) = self.reader.read_block(chunk).map_err(|e| {
             if truncated(&e) {
@@ -124,6 +127,18 @@ impl std::fmt::Display for Changed {
 
 impl std::error::Error for Changed {}
 
+/// What a read reports when the caller asked to stop; `BuildError::Stopped`.
+#[derive(Debug)]
+pub(crate) struct Stop;
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stopped at the caller's request")
+    }
+}
+
+impl std::error::Error for Stop {}
+
 /// Whether a read failed because the source is now shorter than when it was opened.
 fn truncated(e: &TextError) -> bool {
     let TextError::Read(ReadError::Backend(cause)) = e else {
@@ -146,6 +161,23 @@ impl Fingerprints {
 
     pub(super) fn blocks(&self) -> usize {
         self.0.len()
+    }
+
+    /// The digests, 8 bytes each, little-endian.
+    pub(super) fn to_le_bytes(&self) -> Vec<u8> {
+        self.0
+            .iter()
+            .flat_map(|d| d.load(Ordering::Relaxed).to_le_bytes())
+            .collect()
+    }
+
+    /// The digests that [`to_le_bytes`](Self::to_le_bytes) wrote; `None` unless `bytes`
+    /// holds a whole number of them, none of them 0 (a block never read).
+    pub(super) fn from_le_bytes(bytes: &[u8]) -> Option<Self> {
+        let (digests, rest) = bytes.as_chunks::<8>();
+        let digests: Vec<u64> = digests.iter().map(|d| u64::from_le_bytes(*d)).collect();
+        (rest.is_empty() && !digests.contains(&0))
+            .then(|| Self(digests.into_iter().map(AtomicU64::new).collect()))
     }
 
     /// Records the digest of `batch`, the rows of block `block`, or compares it with
@@ -192,6 +224,7 @@ pub(super) struct Rows<'a, 'd, S, D, T: FromRow> {
     dictionary: &'a Dictionary<'d, D>,
     graph: GraphOptions,
     fingerprints: &'a Fingerprints,
+    progress: &'a dyn Progress,
     /// Parse and mapping buffers of the blocks in flight, which live outside every
     /// other reservation.
     _buffers: Reservation,
@@ -242,14 +275,19 @@ impl Flight {
 
 impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd, S, D, T> {
     pub(super) fn new(
-        reader: &'a TextReader<S>,
-        dictionary: &'a Dictionary<'d, D>,
+        input: &super::Input<'a, 'd, S, D>,
         graph: GraphOptions,
-        fingerprints: &'a Fingerprints,
+        progress: &'a dyn Progress,
         flight: &Flight,
         memory: &Memory,
         cached_rows: Option<u64>,
     ) -> Result<Self, MemoryError> {
+        let super::Input {
+            reader,
+            dictionary,
+            fingerprints,
+            ..
+        } = *input;
         let bytes = flight.bytes();
         let blocks = flight.blocks;
         let buffers = memory.reserve("text blocks in flight", MemoryKind::Anonymous, bytes)?;
@@ -266,6 +304,7 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
             dictionary,
             graph,
             fingerprints,
+            progress,
             _buffers: buffers,
             cache,
         })
@@ -321,6 +360,7 @@ impl<S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Items<T> for Rows<'
     /// One item per loop row kept, one per other row on a directed graph, and one in
     /// each direction on an undirected one, in input order.
     fn items(&self, block: usize, f: impl FnMut(u32, T)) -> Result<BlockCounts, BuildError> {
+        super::go_on(self.progress)?;
         let cached = self.cache.as_ref().map(|(blocks, _)| &blocks[block]);
         if let Some(rows) = cached.and_then(OnceLock::get) {
             let mut counts = BlockCounts::default();

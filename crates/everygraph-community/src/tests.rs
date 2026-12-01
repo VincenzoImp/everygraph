@@ -11,6 +11,7 @@ use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 
 use crate::aggregate::quotient_of;
+use crate::array::Whole;
 use crate::{EdgeWeights, Options, leiden, leiden_weighted, weighted_table};
 
 /// The undirected lists of `p`, a kept loop once in its node's list.
@@ -74,8 +75,8 @@ fn every_level_has_the_modularity_of_its_quotient() {
                     tq.modularity(1.0).to_bits(),
                     "{name}"
                 );
-                assert_eq!(&t.internal[..], &tq.internal[..], "{name}");
-                assert_eq!(&t.volume[..], &tq.volume[..], "{name}");
+                assert_eq!(t.internal.whole(), tq.internal.whole(), "{name}");
+                assert_eq!(t.volume.whole(), tq.volume.whole(), "{name}");
             }
         }
     }
@@ -101,7 +102,7 @@ fn stored(csr: &Raw<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
         settings: Settings::default(),
         window,
     };
-    let maps: Vec<&[u32]> = c.levels.iter().map(|l| &l[..]).collect();
+    let maps: Vec<&[u32]> = c.levels.iter().map(Whole::whole).collect();
     write::store_with(&mut w, &k, &Provenance::default(), &run, &maps).unwrap();
     w.commit().unwrap();
     w.into_sink().into_inner()
