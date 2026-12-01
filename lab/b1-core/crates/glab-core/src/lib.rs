@@ -2,7 +2,6 @@
 //! Ingest (text edge list -> glab-csr-v0), CSR storage, in-RAM and semi-external kernels.
 pub mod extmem;
 pub mod ingest;
-pub mod kernels;
 
 use rayon::prelude::*;
 use std::fs::File;
@@ -198,32 +197,6 @@ pub fn edge_chunks(offsets: &[u64], target: u64) -> Vec<(usize, usize)> {
         a = b;
     }
     out
-}
-
-/// Relabel a CSR: `order[new] = old`. Result is symmetric/sorted like the input.
-pub fn reorder(g: &Csr, order: &[u32]) -> Csr {
-    let n = g.n;
-    let mut old2new = vec![0u32; n];
-    {
-        let p = SyncPtr(old2new.as_mut_ptr());
-        order.par_iter().enumerate().for_each(|(new, &old)| unsafe { p.write(old as usize, new as u32) });
-    }
-    let mut offsets = vec![0u64; n + 1];
-    for i in 0..n {
-        offsets[i + 1] = offsets[i] + g.deg(order[i] as usize) as u64;
-    }
-    let mut targets = vec![0u32; g.entries()];
-    let tp = SyncPtr(targets.as_mut_ptr());
-    let off = &offsets[..];
-    let o2n = &old2new[..];
-    (0..n).into_par_iter().with_min_len(1024).for_each(|new| {
-        let s = unsafe { tp.slice_mut(off[new] as usize, off[new + 1] as usize) };
-        for (d, &t) in s.iter_mut().zip(g.nbrs(order[new] as usize)) {
-            *d = o2n[t as usize];
-        }
-        s.sort_unstable();
-    });
-    Csr::from_vecs(offsets, targets)
 }
 
 /// Evict a file from the page cache (needs no privileges; only clean, unmapped pages go).

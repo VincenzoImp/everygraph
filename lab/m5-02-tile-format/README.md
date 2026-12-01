@@ -78,8 +78,8 @@ Gzip is level 6 for all of them.
 **Reproduce** (an 8 GiB limit each; under a minute per graph at 8 threads):
 
 ```sh
-lab/m5-02-tile-format/maps.sh
-cd lab/m5-02-tile-format/payloads
+79446ebc88b2:lab/m5-02-tile-format/maps.sh
+cd 79446ebc88b2:lab/m5-02-tile-format/payloads
 CARGO_TARGET_DIR=$S/target-payloads cargo build --release
 for g in lj orkut; do
   RAYON_NUM_THREADS=8 systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 \

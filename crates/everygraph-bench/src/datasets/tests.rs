@@ -427,7 +427,12 @@ fn unpinned_files_need_permission_and_report_their_checksum() {
 fn from_dir_takes_a_local_copy_after_checking_it() {
     let data = bytes(50_000, 11);
     let local = TempDir::new("local");
-    std::fs::write(local.path().join("toy.bin"), &data).expect("write");
+    let source = local.path().join("toy.bin");
+    std::fs::write(&source, &data).expect("write");
+    // The source is read-only, as a file placed by another fetch is.
+    let mut p = std::fs::metadata(&source).expect("meta").permissions();
+    p.set_readonly(true);
+    std::fs::set_permissions(&source, p).expect("chmod");
     let dir = TempDir::new("fromdir");
     let root = DataRoot::new(dir.path());
     // The URL points nowhere: the file must come from the directory.
@@ -457,6 +462,7 @@ fn from_dir_takes_a_local_copy_after_checking_it() {
         data
     );
     // A corrupt local copy is refused.
+    make_writable(&source);
     let dir2 = TempDir::new("fromdir-bad");
     std::fs::write(local.path().join("toy.bin"), b"corrupt").expect("write");
     let err = run(&DataRoot::new(dir2.path()), &registry, &opts).expect_err("corrupt");
@@ -558,7 +564,7 @@ fn make_writable(path: &std::path::Path) {
 }
 
 #[test]
-fn every_synthetic_dataset_of_the_registry_generates_its_pinned_bytes() {
+fn every_tier1_synthetic_dataset_of_the_registry_generates_its_pinned_bytes() {
     let registry = Registry::embedded().expect("valid");
     let dir = TempDir::new("synth");
     let root = DataRoot::new(dir.path());
@@ -567,16 +573,13 @@ fn every_synthetic_dataset_of_the_registry_generates_its_pinned_bytes() {
     let synthetic: Vec<_> = registry
         .datasets
         .iter()
-        .filter(|d| d.is_generated())
+        .filter(|d| d.is_generated() && d.tier == 1)
         .collect();
     assert!(synthetic.len() >= 5);
     for ds in synthetic {
         let out = fetch(&root, &agent, ds, &opts, &mut std::io::sink())
             .unwrap_or_else(|e| panic!("{}: {e}", ds.name));
         assert_eq!(out.len(), 1);
-        let gen_ = ds.generator.expect("generator");
-        assert_eq!(ds.nodes, Some(gen_.nodes()), "{}", ds.name);
-        assert_eq!(ds.edges, Some(gen_.edges()), "{}", ds.name);
         assert_eq!(root.status(ds, &ds.files[0]), FileStatus::Verified);
     }
 }

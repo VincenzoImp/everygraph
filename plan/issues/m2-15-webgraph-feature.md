@@ -12,5 +12,6 @@ labels: type:feature, area:interop, P2, risk:low, size:M, lab-evidence
 **Acceptance**
 - twitter-2010 BV → `.eg`, timed against webgraph-rs's own conversion to its offsets and arcs on the same machine (exploratory, like for like); exported BV re-imports to an identical graph
 - Default build has no webgraph code or dependencies
+- The LAW graphs of the registry are ingested from their BVGraph files and pass `verify --deep`: uk-2005 (fetched and verified, never ingested), sk-2005 and twitter-2010 (ingested in {{#m1-10-graph-families}} only through an arc list that a lab CSR wrote), gsh-2015 (tier 3, not fetched); the counts go into the table of `datasets/README.md`
 
 **Depends on** {{#m2-08-csr-build}}, {{#m8-08-release}}

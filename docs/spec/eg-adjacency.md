@@ -59,7 +59,7 @@ Example: node 5 lists 3, 4, 300. Words: `zigzag32(3 − 5) = 3`, `4 − 3 − 1 
 
 For any list whose first neighbour is within 2^31 − 1 of `v`, `w_0` equals the 64-bit
 zigzag of `x_0 − v`, so the records are byte-identical to the Stream VByte records of the
-lab (lab C's `svb` codec and `lab/m1-13-compressed/src/store.rs`), without the lab's
+lab (lab C's `svb` codec and `79446ebc88b2:lab/m1-13-compressed/src/store.rs`), without the lab's
 degree prefix (§ 8).
 
 ## 2. Elias–Fano sequences

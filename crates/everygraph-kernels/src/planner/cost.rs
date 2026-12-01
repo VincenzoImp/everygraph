@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The cost model: the memory each operation of [`crate::run`] reserves, and its time.
+//! The cost model: the memory each operation of [`crate::run`] reserves.
 //!
 //! **Memory** is an upper bound of what the run reserves against its budget, read from
 //! the code of each kernel and of `run::run`, term by term (below), and of what the open
@@ -14,83 +14,19 @@
 //! orkut at 16 threads the runs reserve 0.86–0.99 of it for `PageRank`, BFS and degrees,
 //! 0.65–0.66 for components, whose bound holds a root for every node, and 0.59–0.67 for
 //! k-core, whose buckets and frontiers are bounded by every node at once.
-//!
-//! **Time** is per adjacency entry, from the measurements named at each constant, scaled
-//! to the thread count by the speedup measured from 1 to 16 threads.
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{AccessHint, MAX_ALLOCATION_BYTES, Storage, StorageKind, SystemMemory, math};
+use everygraph_core::{AccessHint, MAX_ALLOCATION_BYTES, SystemMemory};
 use everygraph_format::adjacency::{Batch, index_bytes_bound};
 
-use super::{Estimate, Graph, InLists, Regime, Tier};
+use super::{Graph, InLists, Regime, Tier};
 use crate::edge_map::{
     CompressedStream, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, RawCopy, Settings, WAVE,
     Work,
 };
 use crate::run::{self, Operation, Precision, Weight};
-
-// ---- The constants of the model, with their sources ------------------------------
-//
-// "Exploratory" rows: `edge_map_bench` (this crate's example) on orkut (234,370,166
-// entries), 16 threads unless stated, compressed data part memory-mapped and warm, raw
-// CSR in the heap; interleaved A/B rounds, the median of each round's best of three;
-// 2026-11-26 on the lab machine (Ryzen 9 7950X) while other work ran (1-minute load 8
-// to 26). They are not for publication: the official run of the `planner-*`
-// benchmarks in `bench/specs/edge-map.toml` replaces them.
-
-/// Threads at which the per-entry times below were taken.
-const REFERENCE_THREADS: f64 = 16.0;
-
-/// Seconds per entry and iteration of `PageRank` (f64), compressed: 20 iterations in
-/// 0.590 s (exploratory). f32 state is taken as the same.
-const PAGERANK_PER_ENTRY: f64 = 0.126e-9;
-/// Speedup of `PageRank` from 1 to 16 threads: 2.71 s against 0.215 s, 5 iterations
-/// (exploratory).
-const PAGERANK_SPEEDUP: f64 = 12.6;
-/// Iterations `PageRank` runs to an L1 change below 1e-6 when it may stop early: 45 on
-/// orkut and 46 on lj (a count, which load does not change; `tests/planner.rs`,
-/// `the_plan_bounds_what_runs_reserve_on_real_graphs`).
-const PAGERANK_ITERATIONS: u32 = 45;
-/// Seconds per entry of the components kernel with its numbering, compressed: 0.0207 s
-/// (exploratory).
-const COMPONENTS_PER_ENTRY: f64 = 0.089e-9;
-/// Speedup of components from 1 to 16 threads: 0.256 s against 0.0256 s (exploratory).
-const COMPONENTS_SPEEDUP: f64 = 10.0;
-/// Seconds per entry of core numbers, compressed: 0.825 s (exploratory).
-const KCORE_PER_ENTRY: f64 = 3.52e-9;
-/// Speedup of core numbers from 1 to 16 threads: 3.08 s against 0.795 s (exploratory).
-const KCORE_SPEEDUP: f64 = 3.9;
-/// Seconds per entry of BFS with parents on the compressed lists (0.135 s), on the raw
-/// copy (0.106 s), and of `RawCopy::decode` with its new arrays (0.124 s): the medians
-/// of five rounds that run the three in turn (exploratory; PR #249 holds the command
-/// and its output). The ratio of these medians gives a break-even of 5 traversals; the
-/// median of the rounds' own ratios is 3.79 on orkut (2.3–5.6) and 2.12 on lj
-/// (1.8–3.1), so 5 decodes later, not earlier, than the rounds suggest.
-const BFS_PER_ENTRY: f64 = 0.577e-9;
-const BFS_RAW_PER_ENTRY: f64 = 0.45e-9;
-const DECODE_PER_ENTRY: f64 = 0.53e-9;
-/// Speedup of BFS with parents from 1 to 16 threads: 1.21 s against 0.116 s
-/// (exploratory).
-const BFS_SPEEDUP: f64 = 10.4;
-/// Speedup of the decode from 1 to 16 threads: 0.167 s against 0.046 s, into arrays
-/// already allocated (exploratory).
-const DECODE_SPEEDUP: f64 = 3.6;
-/// Passes over the entries that strong components take, and that the merge of an
-/// undirected projection takes (two, each decoding both lists): placeholders of the
-/// model, not measurements.
-const SCC_PASSES: f64 = 4.0;
-const MERGE_PASSES: f64 = 2.0;
-/// Sequential read rate of the lab's `NVMe` drive, bytes per second (FINDINGS § B1:
-/// Friendster streamed at 3.9 GB/s). For other storage, placeholders of the model, not
-/// measurements.
-const NVME_BYTES_PER_SECOND: f64 = 3.9e9;
-const SSD_BYTES_PER_SECOND: f64 = 0.5e9;
-const OTHER_BYTES_PER_SECOND: f64 = 0.1e9;
-/// An estimate's interval: `value / SPREAD` to `value × SPREAD`. A placeholder until the
-/// harness measures the coverage of P-7.
-const SPREAD: f64 = 2.0;
 
 /// The default budget where free memory is not known (placeholder, as the CLI's).
 const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
@@ -126,8 +62,6 @@ pub(super) struct Cost {
     pub access: Access,
     /// Nodes.
     pub nodes: u64,
-    /// Threads it runs on.
-    pub threads: NonZeroUsize,
     /// Bytes per node of the per-node arrays and their bounded frontiers.
     pub per_node: u64,
     /// Bytes besides, that grow with the nodes: node sets, a few constants.
@@ -146,8 +80,6 @@ pub(super) struct Cost {
     pub merging: u64,
     /// Bytes of the compressed data parts the run reads from the file.
     pub data: u64,
-    /// Entries the kernel reads in a pass.
-    pub entries: u64,
     /// Whether [`peak`](Self::peak) bounds what the run reserves.
     pub bounded: bool,
 }
@@ -314,7 +246,6 @@ impl Cost {
             phase,
             access,
             nodes: n,
-            threads,
             per_node,
             sets: sets + partials,
             buffers: buffers + readers * workers * reader,
@@ -324,7 +255,6 @@ impl Cost {
             projection: 0,
             merging: 0,
             data: graph.data_bytes + inn.map_or(0, |i| i.data_bytes),
-            entries: graph.entries,
             bounded,
         }
     }
@@ -492,126 +422,4 @@ pub fn advice(random: bool, regime: Regime, working_set: u64, room: u64) -> Acce
         _ if random && working_set > room => AccessHint::Random,
         _ => AccessHint::Normal,
     }
-}
-
-// ---- Time -----------------------------------------------------------------------------
-
-fn to_f64(x: u64) -> f64 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "an estimate of a few significant digits"
-    )]
-    let x = x as f64;
-    x
-}
-
-/// `seconds` measured at 16 threads, on `threads` threads, for a kernel whose speedup
-/// from 1 to 16 threads is `speedup`: the speedup is taken to follow a power of the
-/// thread count, and no gain past 16.
-fn on_threads(seconds: f64, threads: NonZeroUsize, speedup: f64) -> f64 {
-    let t = to_f64(threads.get() as u64).min(REFERENCE_THREADS);
-    let exponent = math::ln(speedup) / math::ln(REFERENCE_THREADS);
-    seconds * math::exp(exponent * math::ln(REFERENCE_THREADS / t))
-}
-
-fn model(value: f64, high: f64) -> Estimate {
-    Estimate {
-        value,
-        low: value / SPREAD,
-        high: high * SPREAD,
-        basis: "model",
-    }
-}
-
-/// The time of `op` with `cost`, in `regime` under `budget`: the kernel's work, and in
-/// the mapped regime the reads of what the page cache cannot keep.
-pub(super) fn seconds(
-    op: &Operation<'_>,
-    cost: &Cost,
-    regime: Regime,
-    budget: u64,
-    storage: Option<Storage>,
-) -> Estimate {
-    let entries = to_f64(cost.entries);
-    let raw = cost.raw > 0;
-    let (per_entry, speedup, passes, most) = match *op {
-        Operation::PageRank { params, .. } => {
-            let expected = if params.tol > 0.0 {
-                params.max_iter.min(PAGERANK_ITERATIONS)
-            } else {
-                params.max_iter
-            };
-            // The strengths and the kept loops are a pass each.
-            let passes = |iterations: u32| f64::from(iterations) + 2.0;
-            (
-                PAGERANK_PER_ENTRY,
-                PAGERANK_SPEEDUP,
-                passes(expected),
-                passes(params.max_iter),
-            )
-        }
-        Operation::Components { strong: false } => {
-            (COMPONENTS_PER_ENTRY, COMPONENTS_SPEEDUP, 2.0, 2.0)
-        }
-        Operation::Components { strong: true } => {
-            (BFS_PER_ENTRY, BFS_SPEEDUP, SCC_PASSES, SCC_PASSES)
-        }
-        Operation::KCore => (KCORE_PER_ENTRY, KCORE_SPEEDUP, 1.0, 1.0),
-        Operation::Degrees => (PAGERANK_PER_ENTRY, PAGERANK_SPEEDUP, 1.0, 1.0),
-        Operation::Bfs { .. } if raw => (BFS_RAW_PER_ENTRY, BFS_SPEEDUP, 1.0, 1.0),
-        Operation::Bfs { .. } => (BFS_PER_ENTRY, BFS_SPEEDUP, 1.0, 1.0),
-    };
-    let work = |passes: f64| on_threads(entries * per_entry * passes, cost.threads, speedup);
-    let uncached = cost.data.saturating_sub(budget.saturating_sub(cost.peak()));
-    let reads = |passes: f64| match regime {
-        Regime::Mapped | Regime::Streamed if !raw => to_f64(uncached) * passes / read_rate(storage),
-        _ => 0.0,
-    };
-    model(work(passes) + reads(passes), work(most) + reads(most))
-}
-
-/// Bytes per second read from `storage`.
-fn read_rate(storage: Option<Storage>) -> f64 {
-    match storage.map(|s| s.kind) {
-        Some(StorageKind::Nvme | StorageKind::Memory) => NVME_BYTES_PER_SECOND,
-        Some(StorageKind::Ssd) => SSD_BYTES_PER_SECOND,
-        _ => OTHER_BYTES_PER_SECOND,
-    }
-}
-
-/// The time to decode `graph`'s adjacency into the raw copy on `threads` threads.
-pub(super) fn decode_seconds(graph: &Graph, threads: NonZeroUsize) -> Estimate {
-    let s = on_threads(
-        to_f64(graph.entries) * DECODE_PER_ENTRY,
-        threads,
-        DECODE_SPEEDUP,
-    );
-    model(s, s)
-}
-
-/// The time to merge the undirected projection of the directed `graph` on `threads`
-/// threads: passes that decode both lists.
-pub(super) fn merge_seconds(graph: &Graph, threads: NonZeroUsize) -> Estimate {
-    let s = on_threads(
-        to_f64(2 * graph.entries) * DECODE_PER_ENTRY * MERGE_PASSES,
-        threads,
-        DECODE_SPEEDUP,
-    );
-    model(s, s)
-}
-
-/// Traversals on compressed lists that cost as much as decoding the raw copy once, on
-/// `threads` threads: a session builds the copy for the traversal after that many
-/// (ski rental: it never pays more than twice the best choice made in hindsight).
-#[must_use]
-pub fn break_even(threads: NonZeroUsize) -> u32 {
-    let decode = on_threads(DECODE_PER_ENTRY, threads, DECODE_SPEEDUP);
-    let saved = on_threads(BFS_PER_ENTRY - BFS_RAW_PER_ENTRY, threads, BFS_SPEEDUP);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a small positive count"
-    )]
-    let runs = (decode / saved).ceil().max(1.0) as u32;
-    runs
 }

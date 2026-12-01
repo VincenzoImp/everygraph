@@ -13,9 +13,14 @@ from typing import Any
 
 from . import _plan, _text
 
+B_PLAN = 1_000_000_000
+"""An operation whose plan counts at least this many bytes of edges read is long: it
+prints its plan block and phase lines (`docs/ux-contract.md` § 1 and P-3; a
+placeholder)."""
+
 T_PLAN = 5.0
-"""An operation that runs this long prints its plan block and phase lines (P-3, a †
-value)."""
+"""An operation that has run this long prints its phase lines, measured, when its plan
+did not already show it long (a placeholder)."""
 
 RUNNING_EVERY = 0.25
 """Running events of a phase come at most four times a second (G-17)."""
@@ -27,7 +32,7 @@ _MADE = {
     "building": ("part", "parts"),
     "checking": ("section verified", "sections verified"),
 }
-_ESTIMATES = ("seconds", "peak_memory_bytes", "scratch_bytes", "output_bytes")
+_ESTIMATES = ("peak_memory_bytes", "scratch_bytes", "output_bytes")
 
 
 class Progress:
@@ -98,7 +103,10 @@ class Progress:
             self.plan = json.loads(phase)
             self.phases = [p["name"] for p in self.plan["phases"]] or self.phases
             self._send({**self._head("plan"), "plan": self.plan})
-            if self.printing and self.plan["estimate"]["seconds"]["value"] >= T_PLAN:
+            # A phase with no bound on its passes (a search) counts one pass over the edges.
+            once = self.plan["regime"]["working_bytes"]
+            work = sum(p["bytes_read"]["value"] if "bytes_read" in p else once for p in self.plan["phases"])
+            if self.printing and work >= B_PLAN:
                 print(_plan.block(self.plan), file=sys.stderr, flush=True)
                 self.shown = True
         elif kind == "begin":
@@ -133,7 +141,7 @@ class Progress:
                dropped: dict[str, int] | None = None) -> None:
         """The `result` event (G-16): what was made, and the actual figures next to the
         plan's estimates (P-9)."""
-        actual = {"seconds": took, "peak_memory_bytes": peak, "scratch_bytes": 0,
+        actual = {"peak_memory_bytes": peak, "scratch_bytes": 0,
                   "output_bytes": output.get("bytes") or 0}
         estimate = (self.plan or {}).get("estimate", {})
         errors = {}

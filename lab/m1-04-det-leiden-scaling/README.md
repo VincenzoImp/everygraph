@@ -227,7 +227,7 @@ orkut, 3 iteration(s)
 
 Every time and every det/async ratio above, including Friendster. The modularity values, hashes,
 sub-round counts, iterations and work are load-independent lab results and can be cited from
-`results/`. The official run is the harness spec `bench/specs/det-leiden.toml`. It covers auto,
+`results/`. The official run is the harness spec `79446ebc88b2:bench/specs/det-leiden.toml`. It covers auto,
 s64 and L64k against async at 1, 2, 4, 8 and 16 threads, 1 iteration, plus 3 iterations at 16
 threads, on lj and orkut; Friendster under 24 GiB at 8 and 16 threads. It runs in the M4
 milestone window (CLAUDE.md § 6; #18 closed on the exploratory results). On an idle machine:

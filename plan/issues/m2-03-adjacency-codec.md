@@ -28,4 +28,4 @@ labels: type:feature, area:format, P0, risk:medium, size:L, lab-evidence
 - Random list decode ≤ 0.5 µs warm on orkut
 - Decoder never reads out of bounds under fuzzing
 
-**Pointers.** `lab/c-compression/bench` (tool `glc`), FINDINGS § C. Ordering interaction: {{#m1-09-hierarchy-order}}.
+**Pointers.** `79446ebc88b2:lab/c-compression/bench` (tool `glc`), FINDINGS § C. Ordering interaction: {{#m1-09-hierarchy-order}}.

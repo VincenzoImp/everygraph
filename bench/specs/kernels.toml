@@ -5,8 +5,6 @@
 # plan/issues/m3-06-traversal.md), kernel time inside the process (best of 5 repetitions
 # in one process; loading is reported apart), through the example `edge_map_bench`:
 #
-# - `lab`: lab/b1-core's hand-written PageRank and BFS (`glab run`), the same build flags
-#   as ours (no `target-cpu=native`): the A/B of the kernels against the lab.
 # - `gap`: the GAP Benchmark Suite's BFS (direction-optimizing) and SSSP (Δ-stepping with
 #   bucket fusion, Δ = 2) at a pinned commit, from the same source node, on the same graph
 #   and costs (GAP's serialized graphs); its best trial time of 5, which times the kernel
@@ -49,7 +47,7 @@ schema = 1
 name = "kernels"
 description = "Issues #47 and #49: PageRank, eigenvector, BFS, multi-source BFS and SSSP on the edge-map framework"
 reference = "plan/issues/m3-04-pagerank.md; plan/issues/m3-06-traversal.md; docs/FINDINGS.md § B1"
-binaries = ["{bench}", "{glab}", "{py}", "{runners}/run.py"]
+binaries = ["{bench}", "{py}", "{runners}/run.py"]
 
 [defaults]
 memory_limit = "8G"
@@ -60,7 +58,6 @@ timeout = "15m"
 
 [vars]
 bench = "{repo}/target/release/examples/edge_map_bench"
-glab = "{work}/lab-b1/release/glab"
 stores = "{work}/stores"
 gap = "{work}/gap"
 gap_commit = "941462c7c42e786e4e006a9211b0576ef78d23f7"
@@ -72,13 +69,6 @@ name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
 needed_by = ["pagerank", "traversal", "sssp", "sssp-natural", "eigenvector", "friendster-ooc"]
-
-[[prepare]]
-name = "build-lab"
-cwd = "{repo}/lab/b1-core"
-# An empty RUSTFLAGS replaces the lab's `.cargo/config.toml` (`target-cpu=native`).
-shell = "RUSTFLAGS= CARGO_TARGET_DIR={work}/lab-b1 cargo build --release --offline --locked"
-needed_by = ["lab"]
 
 [[prepare]]
 name = "stores"
@@ -144,21 +134,6 @@ command = ["sh", "-c", "OMP_NUM_THREADS={threads} exec {py} {runners}/run.py gap
 conditions = { graph = "orkut", code = "GAP Benchmark Suite {gap_commit}", kernel = "{kernel}", storage = "GAP CSR in anonymous memory", level = "in-process kernel time, best of 5 trials", build = "g++ -O3 -fopenmp (GAP's Makefile)" }
 metric = [
   { name = "seconds", json = "/seconds", unit = "s" },
-]
-primary = "seconds"
-
-[[benchmark]]
-name = "lab"
-group = "lab"
-description = "lab/b1-core hand-written PageRank and BFS (glab run), graph in anonymous memory"
-dataset_path = "csr/orkut"
-threads = [1, 16]
-matrix = { kernel = ["pr32", "pr64", "bfs"] }
-command = ["{glab}", "run", "--graph", "{dataset}", "--algo", "{kernel}", "--threads", "{threads}", "--reps", "5", "--load", "heap"]
-conditions = { graph = "orkut", code = "lab/b1-core, hand-written", kernel = "{kernel}", storage = "raw CSR in anonymous memory", level = "in-process kernel time, best of 5", build = "release, fat LTO, no target-cpu=native" }
-metric = [
-  { name = "seconds", json = "/seconds_best", unit = "s" },
-  { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
 primary = "seconds"
 
