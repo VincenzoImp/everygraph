@@ -117,17 +117,7 @@ jobs:
         with:
           tool: cargo-deny@0.22.2
       - name: cargo fmt
-        run: |
-          cargo fmt --all --check
-          cargo fmt --manifest-path tools/wasm-toy/Cargo.toml --check
-          cargo fmt --manifest-path tools/wasm-codec/Cargo.toml --check
-          cargo fmt --manifest-path bench/references/eg-driver/Cargo.toml --check
-          cargo fmt --manifest-path bench/references/cost-line/Cargo.toml --check
-          cargo fmt --manifest-path tools/canary/tsan/Cargo.toml --check
-          cargo fmt --manifest-path tools/fuzz-harness/Cargo.toml --check
-          cargo fmt --manifest-path crates/everygraph-format/fuzz/Cargo.toml --check
-          cargo fmt --manifest-path crates/everygraph-ingest/fuzz/Cargo.toml --check
-          rustfmt --edition 2024 --check tools/canary/portability/*.rs
+        run: tools/check_fmt.sh
       - name: cargo clippy (workspace)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo clippy (core, no default features)
