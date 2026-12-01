@@ -61,7 +61,7 @@ PARAMETER_CLASSES = {"Run"}
 # positionally.
 SUBJECTS = {"data", "path", "source", "target", "matrix", "by", "n", "operation",
             "nodes", "node", "a", "b", "start", "end", "level", "community",
-            "other", "requested_schema"}
+            "other", "requested_schema", "region", "text", "name"}
 
 
 def section(text, start, end):
