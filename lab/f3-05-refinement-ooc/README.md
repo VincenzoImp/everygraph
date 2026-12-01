@@ -66,7 +66,8 @@ Build: `git apply arms.patch`, then
   - `bytes`: level 0 only (`--levels 1`), `--source cached`, direct reads, K = 64, a
     cache of a quarter of the store (`--cache-mib`), seed 1, 16 threads, 8 GiB
     (twitter-sym 16 GiB); `louvain` is refinement off.
-  - `friendster`: the same at 8 GiB with 2.5 GiB of frames, seed 0, two rounds.
+  - `friendster`: the same at 8 GiB with 2.5 GiB of frames, without `--seed` (the
+    bench's seed 0), two rounds.
   - `sources`: every level through the cache, seed 1, 16 threads (B also 4), 16 GiB.
 - Tables: `analyze.py res_quality.jsonl` (Q, time ratio, counts), `quotient.py
   res_quality.jsonl` (level-1 entries), `show_bytes.py res_bytes.jsonl` (stores read).
@@ -141,8 +142,10 @@ the community count after refinement at level 0; "capped" the levels at the swee
   median 0.47802). The first run of today, seed 6, was killed (SIGKILL, exit −9) while
   other jobs used the machine; its peak in the other runs is 26–27 GiB of 32. Re-run
   alone with the same plan line, it completed (both rows are in the file; `analyze.py`
-  uses the completed one); its time ratio is therefore not from a rotated round. Every D and dbest run of twitter-sym was killed
-  at 32 GiB.
+  uses the completed one); its time ratio is therefore not from a rotated round. Every D and dbest run of twitter-sym ended with
+  SIGKILL under the 32 GiB limit on a loaded machine (which killer was not recorded).
+  Paired by seed, B is lower than today on 5 of 7 seeds (mean −0.085%, worst −0.47%,
+  seed 2); seeds 4–7 were added after seeds 1–3 (optional stopping).
 - **Level-1 quotient entries** (`quotient.py`, median over seeds, one iteration, ÷ today):
   web-google B 0.99, D 0.90, dbest 1.10; roadNet-CA 0.99, 0.96, 0.96; lj 0.88, 1.12,
   1.35; orkut 0.87, 2.63, 2.64; twitter-sym B 0.95. A D run on twitter-sym stopped
@@ -155,7 +158,8 @@ the community count after refinement at level 0; "capped" the levels at the swee
   give the raw source's hash in all 20 cases: four graphs × today, B, B at 4 threads, D,
   dbest. Today's hash is the product's (lj seed 1 `14732a6849aafc89`, ADR 0015).
 
-**Not done.** Option E was not built (its lab numbers are FINDINGS § M1-02). No run at
+**Not done.** Greedy refinement on undirected graphs only (randomized and directed
+refinement go to `m4-04-ooc-leiden`). Option E was not built (its lab numbers are FINDINGS § M1-02). No run at
 three iterations on twitter-sym, none on sk-2005, and no budget below a quarter of the
 store. D was not tried with more scans or a second pick per node.
 

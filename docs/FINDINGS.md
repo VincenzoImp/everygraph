@@ -2032,7 +2032,8 @@ MemorySwapMax=0`. Rows: `bench/results/refinement-ooc/exploratory/20261201-*.jso
 commands and the full tables in the lab README.
 
 **Bytes, level 0, block cache of about a quarter of the store** (direct reads, K = 64,
-seed 1; 8 GiB, twitter-sym 16 GiB; Friendster 2.5 GiB of frames at 8 GiB, two rounds):
+seed 1; 8 GiB, twitter-sym 16 GiB; Friendster 2.5 GiB of frames at 8 GiB, two rounds,
+run without `--seed`, so the bench's seed 0):
 stores read by refinement in its pass, and in total:
 
 | Graph | Today | B | D | Refinement off, total |
@@ -2062,10 +2063,13 @@ stores read by refinement in its pass, and in total:
   | lj | 3 | 0.77015 [0.76573, 0.77103] | 0.77027 [0.76562, 0.77099] | in | 1.00 | **below** | in |
   | orkut | 1 | 0.67359 [0.66424, 0.67962] | 0.67163 [0.66681, 0.67990] | in | 0.99 | in | in |
   | orkut | 3 | 0.68790 [0.68270, 0.69390] | 0.69352 [0.68624, 0.69429] | in | 1.01 | **below** | in |
-  | twitter-sym | 1 | 0.47802 [0.47675, 0.48036] | 0.47789 [0.47480, 0.48014] | in | 1.00 | killed at 32 GiB | killed at 32 GiB |
+  | twitter-sym | 1 | 0.47802 [0.47675, 0.48036] | 0.47789 [0.47480, 0.48014] | in | 1.00 | SIGKILL at 32 GiB | SIGKILL at 32 GiB |
 
-- **twitter-sym rests on seeds 4–7.** With seeds 1–3, B's median (0.47667) was below
-  today's range (0.47675–0.47829). Today's seed 6 was killed once while other jobs ran
+- **twitter-sym rests on seeds 4–7, added after seeds 1–3 (optional stopping).** With
+  seeds 1–3, B's median (0.47667) was below today's range (0.47675–0.47829). Paired by
+  seed over 7 seeds, B is lower on 5 (mean −0.085%, worst −0.47%, seed 2). The D and
+  dbest runs ended with SIGKILL under the 32 GiB limit on a loaded machine; which killer
+  was not recorded. Today's seed 6 was killed once while other jobs ran
   and completed when re-run alone.
 - **D grows the next level.** Level-1 quotient entries ÷ today (median, one iteration):
   orkut D 2.63, dbest 2.64; lj 1.12 and 1.35; twitter-sym D 1.50 (seed 1, a run stopped
@@ -2074,5 +2078,6 @@ stores read by refinement in its pass, and in total:
   today and B). Full runs through the block cache give the raw source's hash in all 20
   cases (web-google, roadNet-CA, lj, orkut × today, B at 16 and 4 threads, D, dbest).
 - **Decision:** option B (ADR 0015, second amendment); `m4-04-ooc-leiden` implements it.
-  Not done: option E built, twitter-sym at three iterations, sk-2005, budgets below a
+  Not done: greedy refinement only (randomized and directed refinement go to
+  `m4-04-ooc-leiden`), option E built, twitter-sym at three iterations, sk-2005, budgets below a
   quarter of the store.

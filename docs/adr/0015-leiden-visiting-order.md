@@ -193,22 +193,28 @@ refinement, deterministic mode).
 - *Bytes.* Level 0 through the block cache with about a quarter of the store as cache,
   stores read by refinement per pass: today 21.2–60.0, B 1.01–1.22, D 1.77–1.96, on
   web-google, roadNet-CA, lj, orkut, twitter-sym and Friendster. Friendster at 8 GiB
-  (2.5 GiB of frames, two rounds): level 0 reads 296 GB today, 83.7 GB with B, 92.5–94.0 GB
+  (2.5 GiB of frames, two rounds): level 0 reads 296 GB today, 83.7 GB with B, 92.9–94.0 GB
   with D and 63.2 GB with refinement off; the peak RSS is 6.8–6.9 GiB in every arm; B takes
   0.37–0.41× of today's time, paired by round.
 - *Quality* (7 seeds, one and three iterations, Q median against today's seed range). B
   is in or above today's range on all 8 cells of web-google, roadNet-CA, lj and orkut, at
   0.89–1.04× of today's time in RAM. On twitter-sym (one iteration, 7 seeds) B's median 0.47789 is inside
-  today's range 0.47675–0.48036 (today's median 0.47802); with seeds 1–3 only it was
-  below (0.47667 against 0.47675–0.47829), so the cell rests on seeds 4–7. D is below
+  today's range 0.47675–0.48036 (today's median 0.47802). Paired by seed, B is lower on 5
+  of 7 seeds (mean −0.085%, worst −0.47%). Seeds 4–7 were added after seeds 1–3 put B's
+  median below the range (0.47667 against 0.47675–0.47829): optional stopping, so this
+  cell is weaker evidence than the others. D is below
   today's range on 6 of the 8 cells, `dbest` on 2. D makes the level-1 quotient up to
   2.6× larger than today (orkut; 1.5× on twitter-sym), and on twitter-sym every D and `dbest`
-  run is killed at 32 GiB.
-- *Same bits.* One hash per graph and arm at 1, 4 and 16 threads (seed 1, five graphs);
+  run ended with SIGKILL under a 32 GiB limit (the machine was loaded; which killer, the
+  scope's limit or the system's, was not recorded).
+- *Same bits.* One hash per graph and arm at 1, 4 and 16 threads (seed 1; today and B on five graphs,
+  D and `dbest` on four, none on twitter-sym);
   full runs through the block cache give the raw source's hash on web-google,
   roadNet-CA, lj and orkut (seed 1, every level, 16 threads, and 4 threads for B).
 
-**Decision.** In the deterministic mode refinement draws a sub-round for each block of
+**Decision.** Measured for greedy refinement on undirected graphs only; `m4-04-ooc-leiden`
+measures randomized and directed refinement before they take B. In the deterministic
+mode refinement draws a sub-round for each block of
 local moving's schedule and runs it block-sequentially as option B above, in RAM and out
 of core: one schedule, so the result does not depend on the budget, the thread count or
 the source, and D14 holds unnarrowed. Every deterministic hash changes once, when the
@@ -225,8 +231,8 @@ core do not follow the model.
 - The bytes refinement reads become one more sweep's worth; the remaining large share is
   local moving's sweeps and the whole scans, the target of the resident share
   (`m4-04-ooc-leiden`, r3 E3).
-- In RAM, B costs no time against today's rule: 0.89–1.04× (median per cell, paired by
-  seed).
+- In RAM, B's time is close to today's: medians per cell 0.89–1.04×, per seed 0.71–1.28×
+  (paired by seed, loaded machine, exploratory).
 
 ## Closed by
 
