@@ -407,16 +407,25 @@ fn cases(directed: bool, budget: u64, tuning: &BuildTuning) -> Vec<Case<'_>> {
     out
 }
 
-/// Every graph of the CI corpus, every option, weight and time, in memory.
+/// Every graph of the CI corpus, every option, weight and time, in memory. Four
+/// threads share the graphs, one in four each.
 #[test]
 fn the_stored_columns_are_the_oracle_s() {
-    for (i, spec) in specs(Tier::Ci).into_iter().enumerate() {
-        let g = generate(&spec);
-        let rows = rows_of(&g.src, &g.dst, widen(i));
-        for case in cases(g.directed, 1 << 30, &SMALL) {
-            check_case(&g.name, &rows, &case);
+    let all: Vec<_> = specs(Tier::Ci).into_iter().enumerate().collect();
+    std::thread::scope(|s| {
+        for k in 0..4 {
+            let all = &all;
+            s.spawn(move || {
+                for (i, spec) in all.iter().skip(k).step_by(4) {
+                    let g = generate(spec);
+                    let rows = rows_of(&g.src, &g.dst, widen(*i));
+                    for case in cases(g.directed, 1 << 30, &SMALL) {
+                        check_case(&g.name, &rows, &case);
+                    }
+                }
+            });
         }
-    }
+    });
 }
 
 /// The same with tiny buckets and a budget that makes the larger graphs spill.

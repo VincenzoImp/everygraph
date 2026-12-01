@@ -887,47 +887,54 @@ fn the_estimate_spills_no_sooner_than_the_build() {
         2 * estimate(&sample, &without, 1 << 30).output_bytes
     );
     let twice = input(800_000);
-    for graph in [
+    let graphs = [
         undirected,
         directed(Duplicates::Events),
         directed(Duplicates::Collapse),
-    ] {
-        let (text, sample) = if graph.directed {
-            (&twice.0, &twice.1)
-        } else {
-            (&text, &sample)
-        };
-        let mut checked = 0;
-        for budget in (12..128).map(|k| k << 18) {
-            let planned = estimate(sample, &options(graph, 1), budget);
-            let clear = planned.scratch_bytes * 2 >= planned.working_bytes;
-            if !clear || budget < planned.smallest_budget {
-                continue;
-            }
-            let run = Run {
-                budget,
-                chunk: block,
-                threads: 1,
-                tuning: &BUILD_TUNING,
-                ..Run::new(graph)
-            };
-            match run.bytes(text) {
-                Ok((_, report)) => {
-                    assert_eq!(report.regime, Regime::OnDisk, "{graph:?}, budget {budget}");
-                    assert!(
-                        report.spilled_bytes >= planned.scratch_bytes,
-                        "{graph:?}, budget {budget}: {} < {}",
-                        report.spilled_bytes,
-                        planned.scratch_bytes
-                    );
-                    checked += 1;
+    ];
+    // One thread per graph.
+    std::thread::scope(|s| {
+        for graph in graphs {
+            let (text, sample, twice) = (&text, &sample, &twice);
+            s.spawn(move || {
+                let (text, sample) = if graph.directed {
+                    (&twice.0, &twice.1)
+                } else {
+                    (text, sample)
+                };
+                let mut checked = 0;
+                for budget in (12..128).map(|k| k << 18) {
+                    let planned = estimate(sample, &options(graph, 1), budget);
+                    let clear = planned.scratch_bytes * 2 >= planned.working_bytes;
+                    if !clear || budget < planned.smallest_budget {
+                        continue;
+                    }
+                    let run = Run {
+                        budget,
+                        chunk: block,
+                        threads: 1,
+                        tuning: &BUILD_TUNING,
+                        ..Run::new(graph)
+                    };
+                    match run.bytes(text) {
+                        Ok((_, report)) => {
+                            assert_eq!(report.regime, Regime::OnDisk, "{graph:?}, budget {budget}");
+                            assert!(
+                                report.spilled_bytes >= planned.scratch_bytes,
+                                "{graph:?}, budget {budget}: {} < {}",
+                                report.spilled_bytes,
+                                planned.scratch_bytes
+                            );
+                            checked += 1;
+                        }
+                        Err(BuildError::Budget(_)) => {}
+                        Err(e) => panic!("{graph:?}, budget {budget}: {e}"),
+                    }
                 }
-                Err(BuildError::Budget(_)) => {}
-                Err(e) => panic!("{graph:?}, budget {budget}: {e}"),
-            }
+                assert!(checked > 0, "{graph:?}");
+            });
         }
-        assert!(checked > 0, "{graph:?}");
-    }
+    });
 }
 
 /// Integer keys spread over `0..2^32` take the hashed form at a small budget, with the
