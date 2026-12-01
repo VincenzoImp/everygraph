@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicU32;
 use everygraph_core::{Memory, par};
 use everygraph_kernels::components::{WccOptions, number, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
-use everygraph_kernels::edge_map::{Csr, Plan, Settings};
+use everygraph_kernels::edge_map::{Plan, Raw, Settings};
 use everygraph_kernels::kcore::{kcore, shells};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::strategies::arb_undirected_graph;
@@ -116,7 +116,7 @@ struct Results {
 }
 
 fn results(g: &Lists, threads: usize) -> Results {
-    let csr = Csr::new(&g.offsets, &g.targets).unwrap();
+    let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();
     let settings = Settings {
         chunk_entries: 16,

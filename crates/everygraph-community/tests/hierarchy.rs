@@ -39,7 +39,7 @@ use everygraph_format::container::{
 use everygraph_format::identity;
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_io::faults::{Faulty, Plan};
-use everygraph_kernels::edge_map::{Csr, Settings};
+use everygraph_kernels::edge_map::{Raw, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::kernel::Output;
 use everygraph_oracle::projection::Projection;
@@ -91,8 +91,8 @@ impl Lists {
         Self { offsets, targets }
     }
 
-    fn csr(&self) -> Csr<'_> {
-        Csr::new(&self.offsets, &self.targets).unwrap()
+    fn csr(&self) -> Raw<'_> {
+        Raw::new(&self.offsets, &self.targets).unwrap()
     }
 }
 

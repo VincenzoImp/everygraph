@@ -39,9 +39,7 @@ use everygraph_format::container::{
 
 use crate::components::{self, WccOptions};
 use crate::degrees::{self, Loop};
-use crate::edge_map::{
-    Compressed, CompressedStream, Error, Plan, RawCopy, Source, one_segment_mut,
-};
+use crate::edge_map::{Compressed, Error, Plan, Raw, Source, one_segment_mut};
 use crate::kcore;
 use crate::pagerank::{self, PageRank};
 use crate::planner::{self, Request, Tier};
@@ -417,7 +415,7 @@ pub struct Lists<'a, S: ByteSource> {
 #[derive(Debug, Default)]
 pub struct Session {
     graph: Option<GraphIdentity>,
-    raw: Option<RawCopy>,
+    raw: Option<Raw<'static>>,
 }
 
 impl Session {
@@ -444,7 +442,7 @@ impl Session {
     /// Bytes the raw copy holds, if the session has one.
     #[must_use]
     pub fn raw_bytes(&self) -> Option<u64> {
-        self.raw.as_ref().map(RawCopy::held)
+        self.raw.as_ref().map(Raw::held)
     }
 
     /// The session, emptied when it belongs to another graph than `graph`, or when the
@@ -507,7 +505,7 @@ fn compute<S: ByteSource + Sync>(
     plan: &planner::Plan<'_>,
     lists: &Lists<'_, S>,
     memory: &Memory,
-    raw: &mut Option<RawCopy>,
+    raw: &mut Option<Raw<'static>>,
     begin: &(dyn Fn(&planner::Phase) + Sync),
 ) -> Result<Output, RunError> {
     let (op, directed) = (plan.operation(), lists.directed);
@@ -538,7 +536,7 @@ fn compute<S: ByteSource + Sync>(
                 next(true);
             }
             *raw = None;
-            let built = RawCopy::decode(&adjacency(lists.index, lists.data)?, memory);
+            let built = Raw::decode(&adjacency(lists.index, lists.data)?, memory);
             advise(AccessHint::Normal);
             *raw = Some(built?);
         }
@@ -554,7 +552,7 @@ fn compute<S: ByteSource + Sync>(
     if plan.regime() == planner::Regime::Streamed {
         // The stream advises its own reads, by phase.
         next(false);
-        let source = CompressedStream::new(lists.index, lists.data, plan.window())?;
+        let source = Compressed::streamed(lists.index, lists.data, plan.window())?;
         let weights = edge_weights(op, lists.events[0], memory)?;
         return Plan::with(&source, memory, plan.settings(), |p| {
             let lanes = Lanes::out(&p, directed).weighted([weights.as_ref(), None]);
