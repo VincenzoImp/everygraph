@@ -105,8 +105,8 @@ agent reads it.
   report and the coordinator commits them to `main` (shared plan files caused conflicts).
 - Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
   of the open pull requests.
-- Trial from 2026-12-01: `risk:medium` features of size S or M run at Opus medium instead
-  of high. Record per pull request the effort and the review rounds it needed; after
-  about six pull requests, keep medium or go back to high in CLAUDE.md § 6.
+- Effort trial of 2026-12-01: `risk:medium` work at Opus medium needed more review
+  rounds (f1-14: 3 must-fixes) than at high (f3-01: 1; f1-03 and f2-22: 0). Keep Opus high
+  for `risk:medium` and `risk:high` implementation, as CLAUDE.md § 6 says.
 
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
