@@ -25,8 +25,8 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::{
-    ByteSink, ByteSource, MAX_ALLOCATION_BYTES, Memory, MemoryKind, NodeId, ReadError, Reservation,
-    par,
+    ByteSink, ByteSource, InsufficientBudget, MAX_ALLOCATION_BYTES, Memory, MemoryKind, NodeId,
+    ReadError, Reservation, par,
 };
 
 use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, Decoder, FormatError};
@@ -97,8 +97,10 @@ pub enum DigestError {
     Missing(String),
     /// A column breaks its format.
     Column(ColumnError),
-    /// A buffer did not fit the memory budget.
-    NoMemory,
+    /// A buffer does not fit the memory budget.
+    Budget(InsufficientBudget),
+    /// A buffer would pass the limit on a single allocation.
+    TooLarge,
 }
 
 impl fmt::Display for DigestError {
@@ -110,7 +112,10 @@ impl fmt::Display for DigestError {
             Self::List(node, what) => write!(f, "node {node} of the graph: {what}"),
             Self::Missing(name) => write!(f, "the graph has no section {name}"),
             Self::Column(e) => e.fmt(f),
-            Self::NoMemory => f.write_str("the buffers of the graph digest do not fit the budget"),
+            Self::Budget(e) => e.fmt(f),
+            Self::TooLarge => {
+                f.write_str("a buffer of the graph digest passes the allocation limit")
+            }
         }
     }
 }
@@ -159,7 +164,7 @@ pub fn compute<'a, S: ByteSource + Sync>(
     let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
     let index_bytes = section_bytes(source, index_entry, &mut held)?;
     held.try_grow(index_entry.len.saturating_mul(2))
-        .map_err(|_| DigestError::NoMemory)?;
+        .map_err(DigestError::Budget)?;
     let index = AdjacencyIndex::parse(&index_bytes).map_err(DigestError::Adjacency)?;
     let events_bytes = match (index.has_events(), section(".events")) {
         (false, _) => None,
@@ -167,7 +172,7 @@ pub fn compute<'a, S: ByteSource + Sync>(
         (true, Some(entry)) => {
             let bytes = section_bytes(source, entry, &mut held)?;
             held.try_grow(entry.len.saturating_mul(2))
-                .map_err(|_| DigestError::NoMemory)?;
+                .map_err(DigestError::Budget)?;
             Some(bytes)
         }
     };
@@ -188,7 +193,8 @@ pub fn compute<'a, S: ByteSource + Sync>(
     }
     let found = scan(&index, &data, events.as_ref(), memory, true).map_err(|stop| match stop {
         Stop::Bad(node, what) => DigestError::List(node, what),
-        Stop::NoMemory => DigestError::NoMemory,
+        Stop::NoMemory(Some(refused)) => DigestError::Budget(refused),
+        Stop::NoMemory(None) => DigestError::TooLarge,
         Stop::Read(e) => DigestError::Read(e),
     })?;
     let events = events
@@ -431,8 +437,9 @@ fn pair(u: u32, v: u32) -> u64 {
 pub(crate) enum Stop {
     /// A list is wrong: at this node, this.
     Bad(u32, &'static str),
-    /// A buffer does not fit in the memory budget or the single-allocation limit.
-    NoMemory,
+    /// A buffer does not fit in the memory budget (the refusal) or the single-allocation
+    /// limit.
+    NoMemory(Option<InsufficientBudget>),
     /// The source failed.
     Read(ReadError),
 }
@@ -487,7 +494,8 @@ fn section_bytes<'f, S: ByteSource>(
     match whole(source, entry, held) {
         Ok(bytes) => Ok(bytes),
         Err(Stop::Read(e)) => Err(DigestError::Read(e)),
-        Err(_) => Err(DigestError::NoMemory),
+        Err(Stop::NoMemory(Some(refused))) => Err(DigestError::Budget(refused)),
+        Err(_) => Err(DigestError::TooLarge),
     }
 }
 
@@ -519,9 +527,11 @@ fn lengthen<T: Copy + Default>(
     if len > buf.capacity() {
         let size = size_of::<T>() as u64;
         let (old, new) = (buf.capacity() as u64 * size, len as u64 * size);
-        if new > MAX_READ || held.try_resize(held.bytes().max(old + new)).is_err() {
-            return Err(Stop::NoMemory);
+        if new > MAX_READ {
+            return Err(Stop::NoMemory(None));
         }
+        held.try_resize(held.bytes().max(old + new))
+            .map_err(|refused| Stop::NoMemory(Some(refused)))?;
         buf.reserve_exact(len - buf.len());
         held.shrink(held.bytes().saturating_sub(buf.capacity() as u64 * size));
     }

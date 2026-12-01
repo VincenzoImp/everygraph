@@ -526,7 +526,7 @@ fn check_adjacency<S: ByteSource + Sync>(
             report.problem(Some(&data_name), format!("node {node}: {what}"));
             return Ok(None);
         }
-        Err(Stop::NoMemory) => {
+        Err(Stop::NoMemory(_)) => {
             unchecked(report);
             return Ok(None);
         }
