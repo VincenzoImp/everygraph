@@ -16,6 +16,7 @@ publish = false
 # Python module call.
 everygraph-community = { path = "../everygraph-community" }
 everygraph-core = { path = "../everygraph-core", features = ["parallel"] }
+everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }

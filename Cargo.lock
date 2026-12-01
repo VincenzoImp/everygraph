@@ -458,6 +458,7 @@ dependencies = [
  "clap",
  "everygraph-bench",
  "everygraph-core",
+ "everygraph-engine",
  "everygraph-format",
  "everygraph-ingest",
  "everygraph-io",
@@ -484,6 +485,7 @@ dependencies = [
  "clap",
  "everygraph-community",
  "everygraph-core",
+ "everygraph-engine",
  "everygraph-format",
  "everygraph-ingest",
  "everygraph-io",
@@ -524,6 +526,7 @@ dependencies = [
  "blake3",
  "everygraph-community",
  "everygraph-core",
+ "everygraph-engine",
  "everygraph-format",
  "everygraph-ingest",
  "everygraph-io",
@@ -532,6 +535,20 @@ dependencies = [
  "everygraph-query",
  "flate2",
  "ruzstd",
+]
+
+[[package]]
+name = "everygraph-engine"
+version = "0.0.0"
+dependencies = [
+ "everygraph-core",
+ "everygraph-format",
+ "everygraph-ingest",
+ "everygraph-io",
+ "everygraph-kernels",
+ "everygraph-oracle",
+ "jsonschema",
+ "serde_json",
 ]
 
 [[package]]
@@ -586,9 +603,7 @@ dependencies = [
  "everygraph-ingest",
  "everygraph-io",
  "everygraph-oracle",
- "jsonschema",
  "proptest",
- "serde_json",
 ]
 
 [[package]]
@@ -608,6 +623,7 @@ version = "0.0.0"
 dependencies = [
  "everygraph-community",
  "everygraph-core",
+ "everygraph-engine",
  "everygraph-format",
  "everygraph-ingest",
  "everygraph-io",
@@ -636,6 +652,7 @@ dependencies = [
  "arrow-select",
  "bytes",
  "everygraph-core",
+ "everygraph-engine",
  "everygraph-format",
  "everygraph-ingest",
  "everygraph-io",
@@ -648,6 +665,7 @@ name = "everygraph-query"
 version = "0.0.0"
 dependencies = [
  "everygraph-core",
+ "everygraph-engine",
  "everygraph-format",
  "everygraph-ingest",
  "everygraph-io",

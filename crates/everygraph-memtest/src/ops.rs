@@ -9,6 +9,8 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError};
+use everygraph_engine::planner;
+use everygraph_engine::run::{Direction, Operation, Precision, Weight};
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
@@ -24,8 +26,6 @@ use everygraph_kernels::degrees::{self, Loop};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source};
 use everygraph_kernels::kcore;
 use everygraph_kernels::pagerank::{self, PageRank};
-use everygraph_kernels::planner;
-use everygraph_kernels::run::{Direction, Operation, Precision, Weight};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, bfs};
 
@@ -377,7 +377,7 @@ impl Op {
     /// The smallest budget the engine declares for the operation on `input` before it
     /// runs, below which it refuses before any work: the build's own estimate
     /// (`everygraph_ingest::build::estimate`) for an ingest, and the planner's
-    /// (`everygraph_kernels::planner`) for a kernel that `run` has, on the mapped graph
+    /// (`everygraph_engine::planner`) for a kernel that `run` has, on the mapped graph
     /// file of an undirected graph. `None` where nothing is declared yet.
     ///
     /// # Panics

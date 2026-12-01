@@ -3,7 +3,7 @@
 //! The native module of the Python package, `everygraph._native` (`PyO3`, abi3; DESIGN
 //! D19). What lives here: graphs opened or built for Python (modules `graph`, `read`),
 //! the whole-graph algorithms planned and run on them with the interpreter released
-//! (`kernels`, through `everygraph_kernels::planner` and `run::execute`), and results
+//! (`kernels`, through `everygraph_engine::planner` and `run::execute`), and results
 //! handed over as Arrow C streams without copying their numeric columns (module
 //! `table`).
 //!

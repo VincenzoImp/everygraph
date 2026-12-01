@@ -20,11 +20,11 @@ use std::ops::Range;
 
 use everygraph_core::{AccessHint, MAX_ALLOCATION_BYTES, SystemMemory};
 use everygraph_format::adjacency::{Batch, index_bytes_bound};
-
-use super::{Graph, InLists, Regime, Tier};
-use crate::edge_map::{
+use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, WAVE, Work,
 };
+
+use super::{Graph, InLists, Regime, Tier};
 use crate::run::{self, Operation, Precision, Weight};
 
 /// The default budget where free memory is not known (placeholder, as the CLI's).

@@ -39,9 +39,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use everygraph_core::{Memory, par};
+use everygraph_engine::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
 use everygraph_kernels::edge_map::{Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::PageRank;
-use everygraph_kernels::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
 use everygraph_query::{Predicate, Test, Values, ViewSpec};
 
 /// A little-endian array file of `W`-byte words.

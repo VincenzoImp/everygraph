@@ -21,6 +21,7 @@ clap = { version = "4.6", default-features = false, features = ["std", "derive",
 # The binary decides that threads exist: the core's `parallel` feature (its default).
 everygraph-community = { path = "../everygraph-community" }
 everygraph-core = { path = "../everygraph-core" }
+everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io", features = ["tables"] }

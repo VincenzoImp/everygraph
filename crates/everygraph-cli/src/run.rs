@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{ByteSource, Memory, MemoryError, par};
+use everygraph_engine::run::{self, Column, Operation, Output, Precision, RunError, VERSION};
 use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::Key;
 use everygraph_io::{FileSink, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings};
 use everygraph_kernels::pagerank::PageRank;
-use everygraph_kernels::run::{self, Column, Operation, Output, Precision, RunError, VERSION};
 use serde_json::{Value, json};
 
 use crate::args::{self, Common};

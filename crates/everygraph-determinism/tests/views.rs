@@ -20,8 +20,8 @@ use everygraph_determinism::{
     Lists, SplitMix, Stored, communities_hash, corpus, full, grid, kernels, planted, same,
     weighted_communities, with_source,
 };
+use everygraph_engine::planner::ViewForm;
 use everygraph_kernels::edge_map::{Settings, Source, View};
-use everygraph_kernels::planner::ViewForm;
 use everygraph_query::{Filtered, Predicate, Test, Values, ViewSpec};
 
 fn dir() -> PathBuf {

@@ -616,8 +616,8 @@ fn a_refusal_for_memory_claims_no_exact_smallest_budget() {
 
 #[test]
 fn a_stored_result_without_one_value_per_node_is_not_served() {
+    use everygraph_engine::run::Operation;
     use everygraph_format::container::{Container, Provenance, Writer};
-    use everygraph_kernels::run::Operation;
     let dir = graph("commands", "length");
     let path = dir.join("g.eg");
     // A result of the right key but of 3 values, where the graph has 8 nodes: what a

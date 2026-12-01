@@ -35,6 +35,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use everygraph_core::{
     AccessHint, Budget, ByteSource, Memory, MemorySource, Storage, SystemMemory, par,
 };
+use everygraph_engine::planner::{
+    self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
+};
+use everygraph_engine::run::{
+    self, Column, Direction, Lists, Operation, Output, Precision, RunError, Session, Weight,
+    execute,
+};
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, Encoded, IndexBuilder, append_record, encode, encode_events,
     merge,
@@ -44,17 +51,11 @@ use everygraph_format::identity;
 use everygraph_io::MmapSource;
 use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
-use everygraph_kernels::planner::{
-    self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
-};
-use everygraph_kernels::run::{
-    self, Column, Direction, Lists, Operation, Output, Precision, RunError, Session, Weight,
-    execute,
-};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
 use serde_json::Value;
 
+#[path = "../../everygraph-kernels/tests/support/mod.rs"]
 mod support;
 
 fn threads(n: usize) -> NonZeroUsize {

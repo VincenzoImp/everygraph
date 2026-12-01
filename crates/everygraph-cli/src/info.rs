@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::ByteSource;
+use everygraph_engine::run::{NAMES, VERSION};
 use everygraph_format::container::{Kind, ListedResult, Provenance};
 use everygraph_ingest::build::PROVENANCE;
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::KeyKind;
 use everygraph_io::MmapSource;
-use everygraph_kernels::run::{NAMES, VERSION};
 use serde_json::{Map, Value, json};
 
 use crate::args::Common;

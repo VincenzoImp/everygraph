@@ -3,7 +3,7 @@
 // Probe: buffers sized outside the memory budget, in a kernel crate (issue #31).
 //
 // check: clippy
-// crates: everygraph-kernels everygraph-community everygraph-map everygraph-query
+// crates: everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
 // expect: use of a disallowed method `std::vec::Vec::with_capacity`
 // expect: use of a disallowed method `std::vec::Vec::reserve`
 // expect: use of a disallowed method `std::vec::Vec::reserve_exact`
