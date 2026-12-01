@@ -413,8 +413,9 @@ Rules for the lines:
   - *`m / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped graph
     file; fewer with larger pages.
 
-  With this rule, the validation matrix's runner subset on this host (3,380 cells under
-  `MemoryMax` = budget, exploratory) had no OOM kill at any budget the plan names; no
+  With this rule, the validation matrix's runner subset under `MemoryMax` = budget
+  (exploratory) had no OOM kill at any budget the plan names, on this host and on the
+  x86-64 and arm64 GitHub runners; on this host no
   cell's anonymous memory passed its budget, and the cgroup's `memory.peak`, page cache
   included, reached at most 0.99 of it
   (`bench/results/matrix/exploratory/20261201T081600Z-runner-reserve-linux-x86_64.jsonl.xz`).
