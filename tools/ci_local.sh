@@ -51,6 +51,7 @@ step container python3 tools/check_container_python.py
 step columns-python uv run -q --script tools/check_columns_python.py
 step egmap-readers uv run -q --script tools/check_egmap_readers.py
 step python-package tools/check_python_package.sh
+step nested-crates tools/check_nested_crates.sh
 # While 1.100 is the current stable, the nextest and doctest steps already ran on it.
 if [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; then step msrv cargo +1.100 test --workspace --locked; fi
 if [ $miri = 1 ]; then
