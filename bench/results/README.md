@@ -72,8 +72,29 @@ in the table above.
 | twitter-sym | 1,202,513,046 | 2.28 | 0.189 | 5.10 GiB |
 | friendster | 1,806,067,135 | 5.22 | 0.476 | 10.65 GiB |
 
-Not in these tables: the product's ingest and community detection, and runs under a
-memory budget smaller than the graph. They have no official product run yet.
+## PageRank on Friendster under a budget smaller than the graph
+
+[`semi-external/20261127T002845Z-2510b9c16c0a.jsonl`](semi-external/20261127T002845Z-2510b9c16c0a.jsonl)
+(revision 2510b9c1, before PR #339). PageRank f32, 10 iterations, 16 threads, the
+compressed graph streamed in 4 MiB windows with buffered reads, against the compressed graph in the heap.
+Seconds of kernel time: the median of 3 processes. Anonymous peak of the process, from
+its cgroup.
+
+| Budget | Seconds | ÷ in memory | Anonymous peak |
+|---|---|---|---|
+| in memory (20 GiB limit) | 34.7 | 1.00 | 11.6 GiB |
+| 8 GiB | 46.8 | 1.35 | 1.58 GiB |
+| 4 GiB | 50.0 | 1.44 | 1.58 GiB |
+| 2 GiB | 51.0 | 1.47 | 1.58 GiB |
+
+This run missed the three targets of #46: 1.47× at 2 GiB against 1.35×, an anonymous
+peak of 1.70 GB (1.58 GiB) against 1.6 GB, and 1.87× for raw ÷ compressed repeated scans of twitter-sym
+against 4×. The cause is the buffered read mode
+([ADR 0011](../../docs/adr/0011-execution-regimes.md); `docs/FINDINGS.md`, "Official
+product runs against their targets").
+
+Not in these tables: the product's ingest and community detection. They have no official
+product run yet.
 
 ## Reading a file
 
