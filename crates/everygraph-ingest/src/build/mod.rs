@@ -49,12 +49,8 @@ mod finish;
 mod layout;
 mod lists;
 mod rows;
-mod transpose;
-
-#[cfg(test)]
-mod column_tests;
-#[cfg(test)]
-mod tests;
+pub(crate) mod transpose;
+pub(crate) mod tuning;
 
 use std::alloc::Allocator;
 use std::collections::BTreeMap;
@@ -81,6 +77,7 @@ pub use estimate::{Estimate, Sample, estimate};
 use lists::{Context, Names, Written, fill_lists, write_lists};
 use rows::{InFlight, Rows, TextKeys};
 pub use transpose::add_in_adjacency;
+pub(crate) use tuning::{TUNING, Tuning};
 
 pub(crate) const ONE: NonZeroUsize = NonZeroUsize::MIN;
 
@@ -212,33 +209,6 @@ impl BuildOptions {
         }
     }
 }
-
-/// Sizes that tests shrink to reach many buckets, rounds and segments with small
-/// inputs.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Tuning {
-    /// `log2` of the rows of a segment of the bucket columns.
-    pub(crate) segment_bits: u32,
-    /// The most nodes of a bucket: at most 2^16, for 16-bit local sources.
-    pub(crate) bucket_nodes: u32,
-    /// Items a block gathers before it writes them to the spill files.
-    pub(crate) spill_batch: usize,
-    /// The most items held in memory, whatever the budget allows.
-    pub(crate) resident_items: u64,
-    /// Whether the mapped rows may be kept between passes.
-    pub(crate) cache_rows: bool,
-    /// Entries of the out-lists the transposition reads at least per block.
-    pub(crate) transpose_block: u64,
-}
-
-const TUNING: Tuning = Tuning {
-    segment_bits: 28,
-    bucket_nodes: 1 << 16,
-    spill_batch: 1 << 16,
-    resident_items: u64::MAX,
-    cache_rows: true,
-    transpose_block: 1 << 18,
-};
 
 /// The phases of a build (`docs/ux-contract.md` § 4.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -659,7 +629,7 @@ where
 /// rounding, thread stacks): a sixteenth of what is available.
 const SLACK_SHIFT: u32 = 4;
 
-fn build_tuned<S, Sc, K>(
+pub(crate) fn build_tuned<S, Sc, K>(
     reader: &TextReader<S>,
     options: &BuildOptions,
     memory: &Memory,

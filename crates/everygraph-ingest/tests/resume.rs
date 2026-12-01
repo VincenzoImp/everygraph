@@ -30,9 +30,10 @@ use everygraph_io::FileSource;
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
 
-#[path = "support/stores.rs"]
-mod stores;
-use stores::{Quick, Unsynced};
+mod support;
+
+use support::stores::{Quick, Unsynced};
+use support::{names, text_of};
 
 /// A fresh directory for one test.
 fn dir(name: &str) -> PathBuf {
@@ -42,15 +43,6 @@ fn dir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
 }
 
 /// The job of building `text` with `graph` into `out`.
@@ -153,14 +145,6 @@ fn run_on<F: Store>(
             (Err(e), Some(kept))
         }
     }
-}
-
-fn text_of(g: &everygraph_oracle::graph::Graph) -> Vec<u8> {
-    let mut text = Vec::new();
-    for (u, v) in g.src.iter().zip(&g.dst) {
-        text.extend_from_slice(format!("{u}\t{v}\n").as_bytes());
-    }
-    text
 }
 
 const PHASES: [Phase; 4] = [

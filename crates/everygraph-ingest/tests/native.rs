@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! A graph file made from a file: its name, its job, and a file that appears whole or
+//! not at all.
+
+#![cfg(all(feature = "native", not(miri)))]
+
+use std::num::NonZeroUsize;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use everygraph_core::{Memory, MemorySource};
+use everygraph_format::container::{Input, Provenance};
+
+use everygraph_ingest::build::{
+    self, BuildError, BuildOptions, Checked, GraphOptions, Report, Silent,
+};
+use everygraph_ingest::ids::Scratch;
+use everygraph_ingest::native::*;
+use everygraph_ingest::text::{TextOptions, TextReader};
+
+/// A directory of its own under the system's temporary directory, removed on drop.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("eg-native-{name}-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        Self(dir)
+    }
+
+    fn names(&self) -> Vec<std::ffi::OsString> {
+        let entries = std::fs::read_dir(&self.0).expect("the directory");
+        entries.map(|e| e.expect("an entry").file_name()).collect()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn spec(name: &str) -> Spec {
+    Spec {
+        operation: "ingest",
+        input: Input {
+            name: name.into(),
+            ..Input::default()
+        },
+        output: name.into(),
+        parameters: BTreeMap::new(),
+        call: Call::default(),
+        budget_bytes: u64::MAX,
+        threads: 1,
+    }
+}
+
+fn write_text(
+    text: &str,
+    dir: &Dir,
+    output: Output<'_>,
+) -> Result<(Written, Report, Checked), WriteError> {
+    let source = MemorySource::new(text.as_bytes());
+    let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+    let job = Job::open(&dir.0, &spec(text), &Silent).expect("a job");
+    let memory = Memory::unlimited();
+    let provenance = Provenance::default();
+    write(
+        &reader,
+        &options,
+        &memory,
+        job.scratch(),
+        &job,
+        output,
+        provenance,
+        &Silent,
+        &|| true,
+    )
+}
+
+/// A killed run can leave a scratch file under the first name the next run makes
+/// (`a_killed_ingest_leaves_no_damaged_graph` once failed so).
+#[test]
+fn a_scratch_file_left_by_a_stopped_run_is_skipped() {
+    let dir = Dir::new("stale-scratch");
+    let job = job_id(&["stale"]);
+    let left = dir.0.join(format!(".everygraph-{job}"));
+    std::fs::create_dir(&left).expect("the stopped run's directory");
+    std::fs::write(left.join("00000000-ids"), b"stale").expect("its file");
+    let scratch = JobScratch::create(&dir.0, &job).expect("taken over");
+    scratch
+        .create("ids")
+        .expect("a new file beside the stale one");
+    drop(scratch);
+    assert!(dir.names().is_empty(), "{:?}", dir.names());
+}
+
+#[test]
+fn the_output_drops_the_extensions_of_an_edge_list() {
+    let out = |p| default_output(Path::new(p));
+    assert_eq!(out("a/transfers.csv.gz"), Path::new("a/transfers.eg"));
+    assert_eq!(out("lj.txt"), Path::new("lj.eg"));
+    assert_eq!(out("graph.v2.tsv"), Path::new("graph.v2.eg"));
+    assert_eq!(out(".csv"), Path::new(".csv.eg"));
+}
+
+#[test]
+fn a_job_is_sixteen_hex_digits_of_its_parts() {
+    let id = job_id(&["a", "b"]);
+    assert_eq!(id.len(), 16);
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(id, job_id(&["a", "b"]));
+    assert_ne!(id, job_id(&["ab"]));
+}
+
+#[test]
+fn a_file_appears_whole_and_the_scratch_goes() {
+    let dir = Dir::new("whole");
+    let out = dir.0.join("g.eg");
+    let (written, report, checked) =
+        write_text("1 2\n2 3\n", &dir, Output::File(&out)).expect("a graph");
+    let Written::File(_, bytes) = written else {
+        panic!("a file")
+    };
+    assert_eq!(bytes, std::fs::metadata(&out).expect("the file").len());
+    assert_eq!((report.nodes, report.edges, checked.nodes), (3, 2, 3));
+    assert_eq!(dir.names(), ["g.eg"], "no partial file and no scratch");
+}
+
+#[test]
+fn a_failed_build_leaves_nothing() {
+    let dir = Dir::new("failed");
+    let out = dir.0.join("g.eg");
+    let failed = write_text("1 2\n3\n", &dir, Output::File(&out));
+    let refused = matches!(failed, Err(WriteError::Build(BuildError::Text(_))));
+    assert!(refused, "{failed:?}");
+    assert!(dir.names().is_empty(), "{:?}", dir.names());
+}
+
+#[test]
+fn a_graph_in_memory_is_checked_too() {
+    let dir = Dir::new("memory");
+    let (written, _, checked) = write_text("1 2\n", &dir, Output::Memory).expect("a graph");
+    assert!(matches!(written, Written::Memory(b) if !b.is_empty()));
+    assert_eq!(checked.nodes, 2);
+}
+
+#[test]
+fn a_withdrawn_graph_leaves_the_file_in_the_way_as_it_was() {
+    let dir = Dir::new("withdrawn");
+    let out = dir.0.join("g.eg");
+    std::fs::write(&out, b"mine").expect("a file");
+    let source = MemorySource::new(&b"1 2\n"[..]);
+    let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+    let job = Job::open(&dir.0, &spec("w"), &Silent).expect("a job");
+    let memory = Memory::unlimited();
+    let output = Output::File(&out);
+    let provenance = Provenance::default();
+    let withdrawn = write(
+        &reader,
+        &options,
+        &memory,
+        job.scratch(),
+        &job,
+        output,
+        provenance,
+        &Silent,
+        &|| false,
+    );
+    assert!(
+        matches!(withdrawn, Err(WriteError::Withdrawn)),
+        "{withdrawn:?}"
+    );
+    let _ = job.fail(false);
+    drop(job);
+    assert_eq!(std::fs::read(&out).expect("the file"), b"mine");
+    assert_eq!(dir.names(), ["g.eg"]);
+}
+
+#[test]
+fn only_a_missing_path_holds_nothing() {
+    let dir = Dir::new("held");
+    let input = dir.0.join("e.txt");
+    std::fs::write(&input, b"1 2\n").expect("an input");
+    let (_, identity) = open_input(&input).expect("its identity");
+    let layout = TextReader::open(MemorySource::new(&b"1 2\n"[..]), &TextOptions::default())
+        .expect("an edge list")
+        .layout()
+        .clone();
+    let parameters = build::parameters(&GraphOptions::default(), &layout);
+    assert_eq!(
+        held(&dir.0.join("none.eg"), &identity, &parameters),
+        Held::Nothing
+    );
+    assert_eq!(held(&input, &identity, &parameters), Held::NotOurs);
+    assert_eq!(
+        held(&dir.0, &identity, &parameters),
+        Held::NotOurs,
+        "a directory"
+    );
+    let out = dir.0.join("g.eg");
+    let source = MemorySource::new(&b"1 2\n"[..]);
+    let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+    let job = Job::open(&dir.0, &spec("h"), &Silent).expect("a job");
+    let provenance = Provenance {
+        inputs: vec![identity.clone()],
+        ..Provenance::default()
+    };
+    let memory = Memory::unlimited();
+    write(
+        &reader,
+        &options,
+        &memory,
+        job.scratch(),
+        &job,
+        Output::File(&out),
+        provenance,
+        &Silent,
+        &|| true,
+    )
+    .expect("a graph");
+    assert_eq!(held(&out, &identity, &parameters), Held::Same);
+    let directed = GraphOptions {
+        directed: true,
+        ..GraphOptions::default()
+    };
+    let other = build::parameters(&directed, &layout);
+    assert_eq!(held(&out, &identity, &other), Held::OtherGraph);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = dir.0.join("locked.eg");
+        std::fs::write(&locked, b"mine").expect("a file");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("mode");
+        let readable = std::fs::File::open(&locked).is_ok();
+        if !readable {
+            assert_eq!(held(&locked, &identity, &parameters), Held::NotOurs);
+        }
+    }
+}
+
+#[test]
+fn the_identity_sees_a_change_of_the_same_size_and_time() {
+    let dir = Dir::new("identity");
+    let input = dir.0.join("e.txt");
+    std::fs::write(&input, b"1,2\n2,3\n").expect("an input");
+    let (_, first) = open_input(&input).expect("its identity");
+    let time = std::fs::metadata(&input)
+        .and_then(|m| m.modified())
+        .expect("a time");
+    std::fs::write(&input, b"1,2\n2,4\n").expect("the same size");
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&input)
+        .expect("the file");
+    file.set_modified(time).expect("the old time");
+    let (_, second) = open_input(&input).expect("its identity");
+    assert_eq!(
+        (first.bytes, first.modified),
+        (second.bytes, second.modified)
+    );
+    assert_ne!(first.digest, second.digest);
+    assert_eq!(
+        open_input(&dir.0.join(".").join("e.txt"))
+            .expect("again")
+            .1
+            .name,
+        first.name
+    );
+}

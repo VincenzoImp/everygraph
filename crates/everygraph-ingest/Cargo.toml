@@ -35,8 +35,15 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 
 [features]
 native = ["dep:everygraph-io", "dep:serde_json", "dep:rustix"]
+# `everygraph_ingest::hooks`: the sizes the crate's own tests shrink. Enabled through the
+# dev-dependency below, so `cargo test` builds the crate with them and `cargo build`
+# never does.
+test-hooks = []
 
 [dev-dependencies]
+# The crate itself with its tests' hooks, and with `native`, so that the tests of a
+# crate-only run (`cargo test -p everygraph-ingest`, a mutation run) cover the job too.
+everygraph-ingest = { path = ".", features = ["native", "test-hooks"] }
 # The tests and the examples run the parallel facade on threads (and the dictionary's
 # tests check that its results do not depend on how many).
 everygraph-core = { path = "../everygraph-core", features = ["parallel"] }

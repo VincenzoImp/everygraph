@@ -5,49 +5,36 @@
 //! and any budget, in memory and with spills; an input that changes between passes,
 //! refusals and write failures that leave no graph behind.
 
+mod support;
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use everygraph_core::{
-    Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, NodeId, ReadError, Reservation,
-    WriteError,
+    Budget, ByteSink, ByteSource, Memory, MemoryError, MemorySource, ReadError, widen,
 };
-use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
+use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_format::container::{
     Container, GraphIdentity, Provenance, ResultKey, Writer, compact,
 };
 use everygraph_format::verify::{Depth, verify};
+use everygraph_ingest::build::*;
+use everygraph_ingest::hooks::{
+    BUILD_TUNING, BuildTuning, add_tuned, block_text_bytes, build_tuned, open_with_chunk,
+    transpose_block_runs,
+};
+use everygraph_ingest::ids::{KeyKind, MemoryScratch};
+use everygraph_ingest::text::{Delimiter, Header, IdType, TextError, TextOptions, TextReader};
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
 use everygraph_oracle::graph::{self as oracle_graph, Graph};
 use everygraph_oracle::projection::Projection;
-
-use super::*;
-use crate::ids::{KeyKind, MemoryScratch, OwnedKey};
-use crate::text::{Delimiter, Header, IdType, TextOptions};
-
-pub(super) const SMALL: Tuning = Tuning {
-    segment_bits: 12,
-    bucket_nodes: 5,
-    spill_batch: 7,
-    resident_items: u64::MAX,
-    cache_rows: false,
-    transpose_block: 16,
+use support::build::{
+    FailingSink, SMALL, SPILLING, all_options, read_back, section_of, transposed,
 };
-
-/// [`SMALL`], holding at most 40 items in memory: every graph with more spills.
-pub(super) const SPILLING: Tuning = Tuning {
-    resident_items: 40,
-    ..SMALL
-};
-
-fn text_of(g: &Graph) -> Vec<u8> {
-    let mut text = Vec::new();
-    for (u, v) in g.src.iter().zip(&g.dst) {
-        text.extend_from_slice(format!("{u}\t{v}\n").as_bytes());
-    }
-    text
-}
+use support::text_of;
 
 /// How one test build runs.
 #[derive(Clone, Copy)]
@@ -56,7 +43,7 @@ struct Run<'t> {
     ids: IdType,
     budget: u64,
     chunk: usize,
-    tuning: &'t Tuning,
+    tuning: &'t BuildTuning,
     threads: usize,
     in_adjacency: bool,
 }
@@ -68,7 +55,7 @@ impl Run<'static> {
             ids: IdType::Integer,
             budget: 1 << 30,
             chunk: 64,
-            tuning: &TUNING,
+            tuning: &BUILD_TUNING,
             threads: 8,
             in_adjacency: true,
         }
@@ -92,7 +79,7 @@ impl Run<'_> {
         sink: K,
         progress: &dyn Progress,
     ) -> Result<(K, Report), BuildError> {
-        let reader = TextReader::open_with_chunk(source, &self.text_options(), self.chunk).unwrap();
+        let reader = open_with_chunk(source, &self.text_options(), self.chunk).unwrap();
         let memory = Memory::from(Arc::new(Budget::new(self.budget)));
         let mut options = BuildOptions::new(self.graph, NonZeroUsize::new(self.threads).unwrap());
         options.in_adjacency = self.in_adjacency;
@@ -124,89 +111,6 @@ impl Run<'_> {
         )?;
         Ok((sink.into_inner(), report))
     }
-}
-
-/// A graph read back: each node's key as text, and its list of (neighbour, stored
-/// events) in the out-adjacency and, when the file holds one, in the in-adjacency.
-pub(super) struct Stored {
-    pub(super) keys: Vec<String>,
-    pub(super) lists: Vec<Vec<(u32, u64)>>,
-    pub(super) in_lists: Option<Vec<Vec<(u32, u64)>>>,
-    events_section: bool,
-    pub(super) parameters: BTreeMap<String, String>,
-}
-
-/// The lists of adjacency `names`, with each entry's stored events; `None` when the
-/// file does not hold it.
-fn lists_of(file: &Container<MemorySource<&[u8]>>, names: Names) -> Option<Vec<Vec<(u32, u64)>>> {
-    let section = |name: &str| file.section(name).unwrap().as_slice().unwrap().to_vec();
-    file.get(names.index)?;
-    let index = AdjacencyIndex::parse(&section(names.index)).unwrap();
-    let data = section(names.data);
-    let adjacency = Adjacency::new(&index, &data).unwrap();
-    let events = index.has_events().then(|| section(names.events));
-    assert_eq!(events.is_some(), file.get(names.events).is_some());
-    let multiplicities: Vec<u64> = match &events {
-        Some(bytes) => AdjacencyEvents::parse(bytes, &index)
-            .unwrap()
-            .multiplicities()
-            .unwrap()
-            .collect(),
-        None => vec![1; usize::try_from(index.entries()).unwrap()],
-    };
-    let (mut buf, mut held) = (
-        Vec::new(),
-        Reservation::empty(&Memory::unlimited(), "list", MemoryKind::Anonymous),
-    );
-    let mut entries = multiplicities.into_iter();
-    let lists = (0..index.nodes())
-        .map(|v| {
-            let list = adjacency
-                .neighbors(NodeId::new(v), &mut buf, &mut held)
-                .unwrap();
-            list.iter().map(|&t| (t, entries.next().unwrap())).collect()
-        })
-        .collect();
-    Some(lists)
-}
-
-pub(super) fn read_back(bytes: &[u8]) -> Stored {
-    let checked = check(MemorySource::new(bytes), &Memory::unlimited(), &Silent).unwrap();
-    let file = Container::open(MemorySource::new(bytes)).unwrap();
-    let lists = lists_of(&file, OUT).unwrap();
-    let in_lists = lists_of(&file, transpose::IN);
-    let events_section = file.get(OUT_EVENTS).is_some();
-    assert_eq!(checked.events.is_some(), events_section);
-    assert_eq!(checked.in_adjacency, in_lists.is_some());
-    let budget = Budget::unlimited();
-    let dictionary = Dictionary::open(&budget, |name| file.section(name).ok()).unwrap();
-    let keys = (0..checked.nodes)
-        .map(|v| match dictionary.key(NodeId::new(v)).unwrap() {
-            OwnedKey::UInt(k) => k.to_string(),
-            OwnedKey::Text(k) => k,
-            other => panic!("keys come back as {other:?}"),
-        })
-        .collect();
-    let parameters = file.provenance(OUT_DATA).unwrap().unwrap().parameters;
-    Stored {
-        keys,
-        lists,
-        in_lists,
-        events_section,
-        parameters,
-    }
-}
-
-/// The transpose of `lists`: entry `(v, m)` of the list of `u` becomes `(u, m)` in the
-/// list of `v`.
-pub(super) fn transposed(lists: &[Vec<(u32, u64)>]) -> Vec<Vec<(u32, u64)>> {
-    let mut out = vec![Vec::new(); lists.len()];
-    for (u, list) in lists.iter().enumerate() {
-        for &(v, m) in list {
-            out[usize::try_from(v).unwrap()].push((u32::try_from(u).unwrap(), m));
-        }
-    }
-    out
 }
 
 fn oracle_semantics(graph: GraphOptions) -> oracle_graph::Semantics {
@@ -383,20 +287,6 @@ fn compare_with_oracle(g: &Graph, run: &Run<'_>) {
     }
 }
 
-pub(super) fn all_options(directed: bool) -> Vec<GraphOptions> {
-    let mut out = Vec::new();
-    for self_loops in [SelfLoops::Drop, SelfLoops::Keep] {
-        for duplicates in [Duplicates::Events, Duplicates::Collapse, Duplicates::Sum] {
-            out.push(GraphOptions {
-                directed,
-                self_loops,
-                duplicates,
-            });
-        }
-    }
-    out
-}
-
 /// Every graph of the CI corpus, under every `self_loops` × `duplicates` option, in
 /// memory: the stored lists and multiplicities and the report are the oracle's.
 #[test]
@@ -552,7 +442,7 @@ fn output_does_not_depend_on_threads_or_budget() {
         let out = std::process::Command::new(&exe)
             .args([
                 "--exact",
-                "build::tests::digest_probe",
+                "digest_probe",
                 "--ignored",
                 "--nocapture",
                 "--test-threads",
@@ -668,7 +558,10 @@ impl Progress for AtTheLists {
                 let found = report.purposes.iter().find(|p| p.purpose == purpose);
                 found.map_or(0, |p| p.current)
             };
-            let held = (now("text blocks in flight"), now(KEPT));
+            let held = (
+                now("text blocks in flight"),
+                now("text blocks the heap keeps"),
+            );
             *self.held.lock().unwrap() = Some(held);
         }
     }
@@ -687,8 +580,7 @@ fn the_heap_part_of_the_blocks_read_is_held_until_the_commit() {
             ids: IdType::String,
             ..TextOptions::default()
         };
-        let reader =
-            TextReader::open_with_chunk(MemorySource::new(&text[..]), &options, 4096).unwrap();
+        let reader = open_with_chunk(MemorySource::new(&text[..]), &options, 4096).unwrap();
         let blocks = reader.blocks().unwrap().unwrap();
         assert!(blocks > 16);
         let budget = Arc::new(Budget::new(1 << 30));
@@ -711,10 +603,10 @@ fn the_heap_part_of_the_blocks_read_is_held_until_the_commit() {
             &MemoryScratch,
             sink,
             &progress,
-            &TUNING,
+            &BUILD_TUNING,
         )
         .unwrap();
-        let heap = reader.block_memory() - widen(reader.text_bytes());
+        let heap = reader.block_memory() - widen(block_text_bytes(&reader));
         let held = progress.held.lock().unwrap().unwrap();
         assert_eq!(held, (0, widen(threads) * heap), "{threads} threads");
         assert!(heap > 0);
@@ -787,7 +679,7 @@ fn an_input_that_changes_while_it_is_read_is_refused() {
     for after in [&shifted, &cut] {
         for ids in [IdType::Integer, IdType::String] {
             for phase in [Phase::Reading, Phase::Identifiers] {
-                for tuning in [&TUNING, &SMALL] {
+                for tuning in [&BUILD_TUNING, &SMALL] {
                     let source = Changing {
                         before: before.clone(),
                         after: after.clone(),
@@ -818,42 +710,6 @@ fn an_input_that_changes_while_it_is_read_is_refused() {
                 }
             }
         }
-    }
-}
-
-/// A sink that fails every write after the first `ok` bytes.
-#[derive(Debug)]
-pub(super) struct FailingSink {
-    pub(super) inner: MemorySource<Vec<u8>>,
-    pub(super) ok: u64,
-    pub(super) written: u64,
-}
-
-impl ByteSource for FailingSink {
-    fn len(&self) -> u64 {
-        self.inner.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.inner.read_at(offset, buf)
-    }
-}
-
-impl ByteSink for FailingSink {
-    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
-        self.written += u64::try_from(data.len()).unwrap();
-        if self.written > self.ok {
-            return Err(WriteError::Backend("injected failure".into()));
-        }
-        self.inner.write_at(offset, data)
-    }
-
-    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
-        self.inner.set_len(len)
-    }
-
-    fn sync(&mut self) -> Result<(), WriteError> {
-        self.inner.sync()
     }
 }
 
@@ -904,7 +760,7 @@ fn a_list_longer_than_a_segment_is_refused_before_any_work() {
     for v in 1..=80 {
         text.extend_from_slice(format!("0\t{v}\n").as_bytes());
     }
-    let tuning = Tuning {
+    let tuning = BuildTuning {
         segment_bits: 4,
         bucket_nodes: 1,
         ..SMALL
@@ -928,7 +784,7 @@ fn a_list_longer_than_a_segment_is_refused_before_any_work() {
     );
     assert_eq!(sink.len(), 0, "the output was touched");
     // With segments of 2^7 rows it fits.
-    let tuning = Tuning {
+    let tuning = BuildTuning {
         segment_bits: 7,
         ..tuning
     };
@@ -1006,7 +862,7 @@ fn the_estimate_spills_no_sooner_than_the_build() {
         let rows = n + n.div_ceil(13);
         let blocks = u64::try_from(text.len().div_ceil(block)).unwrap();
         let options = Run::new(GraphOptions::default()).text_options();
-        let reader = TextReader::open_with_chunk(MemorySource::new(&text[..]), &options, block);
+        let reader = open_with_chunk(MemorySource::new(&text[..]), &options, block);
         let sample = Sample::new(&reader.unwrap(), rows, blocks);
         (text, sample)
     };
@@ -1052,7 +908,7 @@ fn the_estimate_spills_no_sooner_than_the_build() {
                 budget,
                 chunk: block,
                 threads: 1,
-                tuning: &TUNING,
+                tuning: &BUILD_TUNING,
                 ..Run::new(graph)
             };
             match run.bytes(text) {
@@ -1103,13 +959,6 @@ fn sparse_integer_keys_take_the_hashed_form_at_any_budget() {
     let file = Container::open(MemorySource::new(&got[..])).unwrap();
     assert!(file.get("ids.parts").is_some(), "not the hashed form");
     assert!(file.get("ids.dense").is_none());
-}
-
-/// The bytes of section `name` of the graph file `bytes`, if it holds one.
-fn section_of(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
-    let file = Container::open(MemorySource::new(bytes)).unwrap();
-    let section = file.section(name).ok()?;
-    Some(section.as_slice().unwrap().to_vec())
 }
 
 /// The graph identity (`docs/spec/eg-container.md` § 6) is a digest of the graph, not
@@ -1204,13 +1053,12 @@ fn the_in_adjacency_added_later_is_the_one_the_build_writes() {
             .unwrap();
         writer.commit().unwrap();
         let with_result = writer.into_sink().into_inner();
-        for (budget, tuning) in [(1 << 30, &TUNING), (3 << 20, &SPILLING)] {
+        for (budget, tuning) in [(1 << 30, &BUILD_TUNING), (3 << 20, &SPILLING)] {
             let memory = Memory::from(Arc::new(Budget::new(budget)));
             let threads = NonZeroUsize::new(4).unwrap();
             let sink = MemorySource::new(with_result.clone());
             let (sink, added) =
-                transpose::add_tuned(sink, &memory, &MemoryScratch, threads, &Silent, tuning)
-                    .unwrap();
+                add_tuned(sink, &memory, &MemoryScratch, threads, &Silent, tuning).unwrap();
             assert!(added);
             let bytes = sink.into_inner();
             for name in [IN_DATA, IN_INDEX, IN_EVENTS, IN_STATS] {
@@ -1252,7 +1100,7 @@ fn the_in_adjacency_added_later_is_the_one_the_build_writes() {
         MemorySource::new(undirected),
         &Memory::unlimited(),
         &MemoryScratch,
-        ONE,
+        NonZeroUsize::MIN,
         &Silent,
     );
     assert!(
@@ -1272,10 +1120,10 @@ fn a_transposition_over_many_blocks_is_the_transpose() {
         duplicates: Duplicates::Events,
     };
     let text = mixed_text(300_000, 0);
-    let tuning = Tuning {
+    let tuning = BuildTuning {
         transpose_block: 16,
         resident_items: 40,
-        ..TUNING
+        ..BUILD_TUNING
     };
     let small = Run {
         tuning: &tuning,
@@ -1285,7 +1133,7 @@ fn a_transposition_over_many_blocks_is_the_transpose() {
     assert_eq!(report.regime, Regime::OnDisk);
     let out = AdjacencyIndex::parse(&section_of(&bytes, OUT_INDEX).unwrap()).unwrap();
     assert!(out.blocks() >= 5, "{} blocks", out.blocks());
-    let blocks = transpose::block_runs(&out, tuning.transpose_block).len() - 1;
+    let blocks = transpose_block_runs(&out, tuning.transpose_block).len() - 1;
     assert_eq!(blocks, out.blocks());
     let stored = read_back(&bytes);
     assert!(stored.events_section);
@@ -1310,7 +1158,8 @@ fn a_failed_addition_leaves_the_graph_as_it_was() {
     let (_, without) = with_and_without(Duplicates::Events);
     let add = |sink: &mut FailingSink, budget: u64| {
         let memory = Memory::from(Arc::new(Budget::new(budget)));
-        add_in_adjacency(sink, &memory, &MemoryScratch, ONE, &Silent).map(|(_, added)| added)
+        add_in_adjacency(sink, &memory, &MemoryScratch, NonZeroUsize::MIN, &Silent)
+            .map(|(_, added)| added)
     };
     let unchanged = |sink: &FailingSink| {
         let bytes: &[u8] = sink.inner.as_slice().unwrap();
