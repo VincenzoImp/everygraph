@@ -6,7 +6,7 @@
 
 use std::cmp::Reverse;
 
-use everygraph_core::{ByteSink, Memory, MemoryKind, SegVec, par};
+use everygraph_core::{ByteSink, Memory, MemoryKind, NodeArray, SegVec, par};
 use everygraph_format::adjacency::{
     IndexBuilder, append_record, encode_events, events_section_bytes,
 };
@@ -17,7 +17,7 @@ use everygraph_kernels::edge_map::{Error, Plan, Settings, Source};
 
 use super::{Children, Kind, MapOptions, MapTree, SuperLevel};
 use crate::aggregate::{Members, Parts, Quotient, ix, quotient};
-use crate::column::{Column, GRAIN};
+use crate::array::{GRAIN, Whole, array};
 use crate::hierarchy::{HierarchyError, leiden_key};
 use crate::level::{Strengths, Weights};
 use crate::table::Tables;
@@ -84,42 +84,48 @@ pub(super) fn invalid(what: &str) -> HierarchyError {
 /// of each region by decreasing node count, then by smallest node.
 struct Numbered {
     /// The region of `tree` of each new id.
-    old_of: Column<u32>,
-    parent: Column<u32>,
-    depth: Column<u32>,
+    old_of: NodeArray<u32>,
+    parent: NodeArray<u32>,
+    depth: NodeArray<u32>,
     /// The leaf of each node.
-    membership: Column<u32>,
+    membership: NodeArray<u32>,
 }
 
 fn numbered(memory: &Memory, tree: &MapTree) -> Result<Numbered, HierarchyError> {
     let r = tree.parent.len();
-    let mut first = Column::new(memory, "map first nodes", r, |_| u32::MAX)?;
+    let mut first = array(memory, "map first nodes", r, |_| u32::MAX)?;
     for (v, &l) in tree.leaf.iter().enumerate() {
         let f = &mut first[l as usize];
         *f = (*f).min(u32::try_from(v).expect("a node"));
     }
     let mut kids = Children::new(memory, &tree.parent)?;
-    for &x in kids.order(memory)?.iter().rev().filter(|&&x| x != 0) {
+    for &x in kids
+        .order(memory)?
+        .whole()
+        .iter()
+        .rev()
+        .filter(|&&x| x != 0)
+    {
         let p = tree.parent[x as usize] as usize;
         first[p] = first[p].min(first[x as usize]);
     }
     let Children { starts, ids } = &mut kids;
-    par::for_each_range_mut(&mut ids[..], &starts[..], GRAIN, |_, c| {
+    par::for_each_range_mut(ids.whole_mut(), starts.whole(), GRAIN, |_, c| {
         c.sort_unstable_by_key(|&x| (Reverse(tree.nodes[x as usize]), first[x as usize]));
     });
     let order = kids.order(memory)?;
-    let mut new_of = Column::new(memory, "map numbers", r, |_| 0_u32)?;
+    let mut new_of = array(memory, "map numbers", r, |_| 0_u32)?;
     for (i, &x) in order.iter().enumerate() {
         new_of[x as usize] = u32::try_from(i).expect("a region");
     }
-    let parent = Column::new(memory, "map parents", r, |i| {
+    let parent = array(memory, "map parents", r, |i| {
         new_of[tree.parent[order[i] as usize] as usize]
     })?;
-    let mut depth = Column::new(memory, "map depths", r, |_| 0_u32)?;
+    let mut depth = array(memory, "map depths", r, |_| 0_u32)?;
     for i in 1..r {
         depth[i] = depth[parent[i] as usize] + 1;
     }
-    let membership = Column::new(memory, "map membership", tree.leaf.len(), |v| {
+    let membership = array(memory, "map membership", tree.leaf.len(), |v| {
         new_of[tree.leaf[v] as usize]
     })?;
     Ok(Numbered {
@@ -132,8 +138,8 @@ fn numbered(memory: &Memory, tree: &MapTree) -> Result<Numbered, HierarchyError>
 
 /// The exact counts of every region and the sibling graph.
 struct Counts {
-    internal: Column<u64>,
-    volume: Column<u64>,
+    internal: NodeArray<u64>,
+    volume: NodeArray<u64>,
     /// `(a, b, w)`: `w` pairs of nodes between the siblings `a` and `b`, both ways,
     /// sorted.
     siblings: SegVec<(u32, u32, u64)>,
@@ -147,11 +153,11 @@ fn units(
     regions: usize,
     len: usize,
     below: impl Iterator<Item = u32>,
-) -> Result<(Column<u32>, SegVec<u32>), HierarchyError> {
-    let mut unit = Column::new(memory, "map units", regions, |_| u32::MAX)?;
+) -> Result<(NodeArray<u32>, SegVec<u32>), HierarchyError> {
+    let mut unit = array(memory, "map units", regions, |_| u32::MAX)?;
     let mut of = SegVec::new(memory, "map units");
-    let mut map = Column::new(memory, "map units", len, |_| 0_u32)?;
-    for (m, x) in map.iter_mut().zip(below) {
+    let mut map = array(memory, "map units", len, |_| 0_u32)?;
+    for (m, x) in map.whole_mut().iter_mut().zip(below) {
         let x = x as usize;
         if unit[x] == u32::MAX {
             unit[x] = u32::try_from(of.len()).expect("a unit");
@@ -187,8 +193,8 @@ fn counts<S: Source>(
     t: &Numbered,
 ) -> Result<Counts, HierarchyError> {
     let r = t.parent.len();
-    let mut internal = Column::new(memory, "map internal", r, |_| 0_u64)?;
-    let mut volume = Column::new(memory, "map volumes", r, |_| 0_u64)?;
+    let mut internal = array(memory, "map internal", r, |_| 0_u64)?;
+    let mut volume = array(memory, "map volumes", r, |_| 0_u64)?;
     let mut siblings = SegVec::new(memory, "map siblings");
     let top = t
         .membership
@@ -201,7 +207,7 @@ fn counts<S: Source>(
         let (mut map, mut of) = units(memory, r, n, t.membership.iter().copied())?;
         let count = |of: &SegVec<u32>| u32::try_from(of.len()).expect("units");
         let parts = Parts {
-            map: &map,
+            map: map.whole(),
             count: count(&of),
         };
         let (mut q, mut k) = stage(source, memory, settings, Weights::Unit, parts)?;
@@ -213,7 +219,10 @@ fn counts<S: Source>(
                 }
                 volume[x] = k.of[u];
                 let row = ix(q.offsets[u])..ix(q.offsets[u + 1]);
-                for (&b, &w) in q.targets[row.clone()].iter().zip(&q.weights[row]) {
+                for (&b, &w) in q.targets.whole()[row.clone()]
+                    .iter()
+                    .zip(&q.weights.whole()[row])
+                {
                     let y = of[b as usize];
                     if b as usize == u {
                         internal[x] = w / 2;
@@ -236,10 +245,16 @@ fn counts<S: Source>(
             let (next_map, next_of) = units(memory, r, of.len(), lift)?;
             let csr = q.csr()?;
             let parts = Parts {
-                map: &next_map,
+                map: next_map.whole(),
                 count: count(&next_of),
             };
-            let next = stage(&csr, memory, settings, Weights::Entries(&q.weights), parts)?;
+            let next = stage(
+                &csr,
+                memory,
+                settings,
+                Weights::Entries(q.weights.whole()),
+                parts,
+            )?;
             (q, k) = next;
             (map, of) = (next_map, next_of);
         }
@@ -270,7 +285,7 @@ pub(super) fn conserved(
     between: &[u64],
 ) -> Result<Option<u32>, HierarchyError> {
     let r = parent.len();
-    let mut sums = Column::new(memory, "map check", r, |_| (0_u64, 0_u64))?;
+    let mut sums = array(memory, "map check", r, |_| (0_u64, 0_u64))?;
     for x in (1..r).rev() {
         let p = parent[x] as usize;
         sums[p] = (
@@ -295,8 +310,8 @@ fn between(
     memory: &Memory,
     parent: &[u32],
     entries: impl Iterator<Item = (u32, u64)>,
-) -> Result<Column<u64>, HierarchyError> {
-    let mut out = Column::new(memory, "map check", parent.len(), |_| 0_u64)?;
+) -> Result<NodeArray<u64>, HierarchyError> {
+    let mut out = array(memory, "map check", parent.len(), |_| 0_u64)?;
     for (a, w) in entries {
         let p = &mut out[parent[a as usize] as usize];
         *p = p.saturating_add(w);
@@ -305,8 +320,11 @@ fn between(
 }
 
 /// The number of children of every region.
-pub(super) fn children_of(memory: &Memory, parent: &[u32]) -> Result<Column<u32>, HierarchyError> {
-    let mut c = Column::new(memory, "map children", parent.len(), |_| 0_u32)?;
+pub(super) fn children_of(
+    memory: &Memory,
+    parent: &[u32],
+) -> Result<NodeArray<u32>, HierarchyError> {
+    let mut c = array(memory, "map children", parent.len(), |_| 0_u32)?;
     for &p in &parent[1.min(parent.len())..] {
         c[p as usize] += 1;
     }
@@ -336,19 +354,19 @@ pub fn store<G: Source, K: ByteSink>(
     }
     let t = numbered(memory, tree)?;
     let mut c = counts(source, memory, settings, &t)?;
-    let children = children_of(memory, &t.parent)?;
+    let children = children_of(memory, t.parent.whole())?;
     let between = between(
         memory,
-        &t.parent,
+        t.parent.whole(),
         c.siblings.iter().map(|&(a, _, w)| (a, w)),
     )?;
     if let Some(p) = conserved(
         memory,
-        &t.parent,
-        &mut c.internal,
-        &mut c.volume,
-        &children,
-        &between,
+        t.parent.whole(),
+        c.internal.whole_mut(),
+        c.volume.whole_mut(),
+        children.whole(),
+        between.whole(),
     )? {
         return Err(invalid(&format!(
             "region {p}: its counts are not those of its children"

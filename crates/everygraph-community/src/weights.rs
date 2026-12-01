@@ -22,7 +22,7 @@
 use everygraph_core::{ExactSum, par};
 use everygraph_kernels::edge_map::{Error, Source};
 
-use crate::column::GRAIN;
+use crate::array::GRAIN;
 use crate::level::Weights;
 
 /// The weights of a graph's entries, in the order of its lists.

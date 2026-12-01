@@ -226,7 +226,9 @@ fn against_oracle(name: &str, p: &Projection, bytes: &[u8], key: &ResultKey, c: 
         let m = h.membership(level, &memory).unwrap();
         let table = h.table(level, &memory).unwrap();
         let count = h.count(level).unwrap() as usize;
-        let Some(Output::Quotient { sizes, edges: want }) = reference::quotient(p, &m) else {
+        let Some(Output::Quotient { sizes, edges: want }) =
+            reference::quotient(p, m.as_slice().unwrap())
+        else {
             panic!("{name}: the oracle has no quotient");
         };
         let mine = edges(&h, level);
@@ -238,7 +240,7 @@ fn against_oracle(name: &str, p: &Projection, bytes: &[u8], key: &ResultKey, c: 
             assert_eq!(table.cut(c) + 2 * table.internal[c], table.volume[c]);
         }
         let q = modularity(&mine, &identity(count), count);
-        let oracle = reference::modularity(p, &m, 1.0, false);
+        let oracle = reference::modularity(p, m.as_slice().unwrap(), 1.0, false);
         assert!(
             (q - oracle).abs() < 1e-12,
             "{name} level {level}: {q} against {oracle}"
@@ -259,7 +261,15 @@ fn against_oracle(name: &str, p: &Projection, bytes: &[u8], key: &ResultKey, c: 
         if level == 1 {
             assert_eq!(q.to_bits(), c.modularity.to_bits(), "{name}: the partition");
         } else {
-            finer = Some((mine, h.parents(level, &memory).unwrap().unwrap().to_vec()));
+            finer = Some((
+                mine,
+                h.parents(level, &memory)
+                    .unwrap()
+                    .unwrap()
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ));
         }
     }
 }
@@ -365,7 +375,7 @@ fn a_level_stored_alone_from_the_graph_is_the_same_level() {
     let mut w = Writer::update(MemorySource::new(bytes.clone())).unwrap();
     let mut alone = Vec::new();
     for level in 1..=h.levels() {
-        let m = by_smallest(&h.membership(level, &memory).unwrap());
+        let m = by_smallest(h.membership(level, &memory).unwrap().as_slice().unwrap());
         let k = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true)
             .unwrap()
             .with("level", &level.to_string())
@@ -424,18 +434,25 @@ fn the_api_reads_what_the_levels_hold() {
     assert_eq!(top as usize, c.levels.len());
     assert_eq!(h.nodes(), n);
     assert_eq!(
-        by_smallest(&h.membership(1, &memory).unwrap()),
-        c.membership[..]
+        by_smallest(h.membership(1, &memory).unwrap().as_slice().unwrap()),
+        c.membership.as_slice().unwrap()
     );
     for level in 1..=top {
         let m = h.membership(level, &memory).unwrap();
         let table = h.table(level, &memory).unwrap();
         // Ids by decreasing size.
-        assert!(table.nodes.windows(2).all(|w| w[0] >= w[1]));
+        assert!(
+            table
+                .nodes
+                .as_slice()
+                .unwrap()
+                .windows(2)
+                .all(|w| w[0] >= w[1])
+        );
         for community in 0..h.count(level).unwrap() {
             let members = h.members(level, community, &memory).unwrap();
             let want: Vec<u32> = (0..n).filter(|&v| m[v as usize] == community).collect();
-            assert_eq!(members[..], want[..]);
+            assert_eq!(members.as_slice().unwrap(), want);
             let up = h.ancestors(level, community).unwrap();
             assert_eq!(up.len() as u32, level - 1);
             for (i, &a) in up.iter().enumerate() {
@@ -721,9 +738,9 @@ fn check_finds_a_table_that_does_not_add_up() {
     let top = h.levels();
     for level in [1, top] {
         let table = h.table(level, &memory).unwrap();
-        let mut volume = table.volume.to_vec();
+        let mut volume = table.volume.iter().copied().collect::<Vec<_>>();
         volume[0] += 1;
-        let mut internal = table.internal.to_vec();
+        let mut internal = table.internal.iter().copied().collect::<Vec<_>>();
         let last = internal.len() - 1;
         internal.swap(0, last);
         for (name, values) in [("volume", volume), ("internal", internal)] {

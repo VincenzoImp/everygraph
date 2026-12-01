@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use everygraph_core::{Memory, MemoryError};
 
 use super::{Children, Kind, Tree};
-use crate::column::Column;
+use crate::array::{Whole, array};
 
 /// Bounds the fan-out of every region at `fan_out` (4 or more). Children are ranked by
 /// decreasing node count, then by id; an aggregate comes first.
@@ -20,11 +20,13 @@ pub(super) fn bound(memory: &Memory, tree: &mut Tree, fan_out: u32) -> Result<()
         if children.len() <= f {
             continue;
         }
-        let mut ranked = Column::new(memory, "ranked children", children.len(), |i| children[i])?;
+        let mut ranked = array(memory, "ranked children", children.len(), |i| children[i])?;
         // An aggregate already there, that of the communities without an edge, stays.
         let apart = |c: u32| tree.kind[c as usize] != Kind::Aggregate;
-        ranked.sort_unstable_by_key(|&c| (apart(c), Reverse(tree.nodes[c as usize]), c));
-        aggregate(tree, &ranked[f - 1..], p, f)?;
+        ranked
+            .whole_mut()
+            .sort_unstable_by_key(|&c| (apart(c), Reverse(tree.nodes[c as usize]), c));
+        aggregate(tree, &ranked.whole()[f - 1..], p, f)?;
     }
     Ok(())
 }

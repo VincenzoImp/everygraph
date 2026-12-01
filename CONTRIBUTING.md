@@ -405,7 +405,7 @@ target, and no criterion is written as "within N×" or "under N seconds".
 
 | Crate | What lives there | Must build for wasm32 |
 |---|---|---|
-| `everygraph-core` | id types, `ByteSource` and its writable counterpart `ByteSink`, the parallel facade, the memory accountant (`Budget`, `Memory`, `Reservation`), segmented arrays (`SegVec`), per-thread scratch (`ScratchPool`), the `MemoryProbe` interface, the `Storage` a file is on, the block cache (`BlockCache`) | yes, enforced |
+| `everygraph-core` | id types, `ByteSource` and its writable counterpart `ByteSink`, the parallel facade, the memory accountant (`Budget`, `Memory`, `Reservation`), arrays of fixed length (`NodeArray`), vectors that grow (`SegVec`), per-thread scratch (`ScratchPool`), the `MemoryProbe` interface, the `Storage` a file is on, the block cache (`BlockCache`) | yes, enforced |
 | `everygraph-io` | native `ByteSource` backends (file, mmap, direct I/O) and sinks (`FileSink` is the native `ByteSink`); the Linux `MemoryProbe` (`/proc/meminfo` and cgroup limits), physical cores and the storage of a directory; the read-ahead pool of the block cache (`ReadPool`); with the feature `faults`, the fault-injecting wrapper of tests | no — the one crate for OS I/O |
 | `everygraph-format` | the `.eg` container, the adjacency codec, property columns, and `verify` | yes, enforced (with and without `simd128`) |
 | `everygraph-ingest` | text and Parquet readers, id dictionary, build pipeline | yes, built in CI (browser ingest, D22) |
@@ -494,12 +494,13 @@ checked only by the wasm32 builds and by review. The lists do not apply to `ever
 Every large buffer is reserved against the user's memory budget before it is allocated
 (DESIGN D11; issue #31). Code that allocates takes a `Memory` handle and holds memory
 through the types of `everygraph-core` that own both the buffer and its reservation:
-`SegVec` for arrays (growth reserves first; segments of at most 1 GiB, for wasm32),
-`ScratchPool` for per-thread scratch (one buffer per chunk that can run at once, the
+`NodeArray` for an array of fixed length (per node, per community, per entry; one
+segment on 64-bit targets, segments of at most 1 GiB on wasm32), `SegVec` for a vector
+that grows (growth reserves first; segments of at most 1 GiB), `ScratchPool` for per-thread scratch (one buffer per chunk that can run at once, the
 plan's thread count), and a `Reservation` kept next to anything else (a hash table) —
 sized by the caller, so it is the last resort. A refusal is a typed error
 (`MemoryError::Budget` carrying `InsufficientBudget { needed, available }`), never an
-abort. A plan adds up the sizes first (`SegVec::<T>::bytes_for`, in `u64`) so that a
+abort. A plan adds up the sizes first (`NodeArray::<T>::bytes_for` and `SegVec::<T>::bytes_for`, in `u64`) so that a
 kernel is refused before it allocates anything.
 
 In the kernel crates (`everygraph-kernels`, `everygraph-engine`, `everygraph-community`,

@@ -126,7 +126,14 @@ fn build(bytes: &[u8]) -> Option<Vec<u8>> {
         leaf: 4,
         ..MapOptions::default()
     };
-    let tree = map::build(&csr, &memory, Settings::default(), &c.membership, &o).expect("a map");
+    let tree = map::build(
+        &csr,
+        &memory,
+        Settings::default(),
+        c.membership.as_slice().expect("one segment"),
+        &o,
+    )
+    .expect("a map");
     let key = map::key(w.graph_identity().unwrap(), &o).expect("a key");
     map::store(
         &mut w,

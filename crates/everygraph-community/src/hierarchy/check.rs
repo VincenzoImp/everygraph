@@ -7,14 +7,14 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{ByteSource, Memory, ReadError, par};
+use everygraph_core::{ByteSource, Memory, NodeArray, ReadError, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex};
 use everygraph_format::container::{Container, ContainerError};
 use everygraph_format::verify::Report;
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
 
 use super::{Hierarchy, HierarchyError, OPERATION};
-use crate::column::{Column, GRAIN};
+use crate::array::{GRAIN, Whole, array};
 use crate::level::Weights;
 use crate::map;
 use crate::quality::{Table, tally};
@@ -109,20 +109,20 @@ struct Sums {
     table: Table,
     /// `Σ A[u][v]·h(map[v])` over the entries of each community's nodes, modulo
     /// [`PRIME`].
-    weighted: Column<u64>,
+    weighted: NodeArray<u64>,
 }
 
 impl Sums {
     fn same(&self, other: &Self) -> bool {
-        self.table.internal[..] == other.table.internal[..]
-            && self.table.volume[..] == other.table.volume[..]
-            && self.weighted[..] == other.weighted[..]
+        self.table.internal.whole() == other.table.internal.whole()
+            && self.table.volume.whole() == other.table.volume.whole()
+            && self.weighted.whole() == other.weighted.whole()
     }
 }
 
 /// The random weight of each community of `level`.
-fn weights(memory: &Memory, level: u32, count: u32) -> Result<Column<u64>, HierarchyError> {
-    Ok(Column::new(memory, "check weights", count as usize, |c| {
+fn weights(memory: &Memory, level: u32, count: u32) -> Result<NodeArray<u64>, HierarchyError> {
+    Ok(array(memory, "check weights", count as usize, |c| {
         let c = u32::try_from(c).unwrap_or(u32::MAX);
         draw(0, Purpose::HIERARCHY_CHECK, [c, level, 0, 0]) % PRIME
     })?)
@@ -150,17 +150,17 @@ fn sums<S: Source>(
         u32::try_from(h.len()).map_err(|_| HierarchyError::Argument("too many communities"))?;
     Ok(Plan::with(source, memory, Settings::default(), |plan| {
         let table = tally(&plan, memory, w, None, None, map, count)?;
-        let weighted = Column::new(memory, "check sums", h.len(), |_| AtomicU64::new(0))?;
+        let mut weighted = array(memory, "check sums", h.len(), |_| 0_u64)?;
+        let cells = AtomicU64::from_mut_slice(weighted.whole_mut());
         plan.scan((), all, |(): &mut (), (), _, row, _| {
             let mut sum = 0_u64;
             w.each(&row, |v, x| {
                 let term = u128::from(x) * u128::from(h[map[v.index()] as usize]);
                 sum = add(sum, u64::try_from(term % u128::from(PRIME)).unwrap_or(0));
             });
-            let cell = &weighted[map[row.node.index()] as usize];
+            let cell = &cells[map[row.node.index()] as usize];
             let _ = cell.try_update(Relaxed, Relaxed, |old| Some(add(old, sum)));
         })?;
-        let weighted = weighted.map(AtomicU64::into_inner);
         Ok::<_, Error>(Sums { table, weighted })
     })?)
 }
@@ -193,17 +193,20 @@ fn levels<S: ByteSource + Sync>(
     let membership = h.membership(top, memory)?;
     // The smallest node and the node count of every community, from the finest level up.
     let count = h.count(top)? as usize;
-    let first = Column::new(memory, "first nodes", count, |_| AtomicU32::new(u32::MAX))?;
-    let size = Column::new(memory, "community nodes", count, |_| AtomicU64::new(0))?;
+    let mut first = array(memory, "first nodes", count, |_| u32::MAX)?;
+    let mut size = array(memory, "community nodes", count, |_| 0_u64)?;
+    let (firsts, sizes) = (
+        AtomicU32::from_mut_slice(first.whole_mut()),
+        AtomicU64::from_mut_slice(size.whole_mut()),
+    );
+    let membership = membership.whole();
     par::for_each_range(membership.len(), GRAIN, |r| {
         for v in r {
             let c = membership[v] as usize;
-            first[c].fetch_min(u32::try_from(v).unwrap_or(u32::MAX), Relaxed);
-            size[c].fetch_add(1, Relaxed);
+            firsts[c].fetch_min(u32::try_from(v).unwrap_or(u32::MAX), Relaxed);
+            sizes[c].fetch_add(1, Relaxed);
         }
     });
-    let mut first = first.map(AtomicU32::into_inner);
-    let mut size = size.map(AtomicU64::into_inner);
     for level in (1..=top).rev() {
         let table = h.table(level, memory)?;
         let n = table.nodes.len();
@@ -217,23 +220,24 @@ fn levels<S: ByteSource + Sync>(
             let (a, b) = (table.nodes[c - 1], table.nodes[c]);
             a > b || (a == b && first[c - 1] < first[c])
         });
-        if !ordered || table.nodes.contains(&0) {
+        if !ordered || table.nodes.whole().contains(&0) {
             return Err(fail(
                 level,
                 "communities not numbered by decreasing node count, then smallest node",
             ));
         }
         let h_level = weights(memory, level, h.count(level)?)?;
-        let single = Column::new(memory, "communities", n, |c| {
+        let single = array(memory, "communities", n, |c| {
             u32::try_from(c).unwrap_or(u32::MAX)
         })?;
-        let own = quotient_sums(h, level, memory, &single, &h_level)?;
-        if own.table.internal[..] != table.internal[..] || own.table.volume[..] != table.volume[..]
+        let own = quotient_sums(h, level, memory, single.whole(), h_level.whole())?;
+        if own.table.internal.whole() != table.internal.whole()
+            || own.table.volume.whole() != table.volume.whole()
         {
             return Err(fail(level, "its quotient graph does not hold its table"));
         }
         let made = if level == top {
-            let made = graph(file, &membership, memory, &h_level)?;
+            let made = graph(file, membership, memory, h_level.whole())?;
             if made.is_none() {
                 report.unchecked.push(format!(
                     "{OPERATION}: level {top} against the graph (no undirected adjacency.out \
@@ -243,7 +247,13 @@ fn levels<S: ByteSource + Sync>(
             made
         } else {
             let parents = h.parents(level + 1, memory)?.expect("below level 1");
-            Some(quotient_sums(h, level + 1, memory, &parents, &h_level)?)
+            Some(quotient_sums(
+                h,
+                level + 1,
+                memory,
+                parents.whole(),
+                h_level.whole(),
+            )?)
         };
         if made.is_some_and(|made| !made.same(&own)) {
             return Err(fail(
@@ -254,8 +264,8 @@ fn levels<S: ByteSource + Sync>(
         if level > 1 {
             let parents = h.parents(level, memory)?.expect("below level 1");
             let above = h.count(level - 1)? as usize;
-            let mut up_first = Column::new(memory, "first nodes", above, |_| u32::MAX)?;
-            let mut up_size = Column::new(memory, "community nodes", above, |_| 0_u64)?;
+            let mut up_first = array(memory, "first nodes", above, |_| u32::MAX)?;
+            let mut up_size = array(memory, "community nodes", above, |_| 0_u64)?;
             for c in 0..n {
                 let p = parents[c] as usize;
                 up_first[p] = up_first[p].min(first[c]);

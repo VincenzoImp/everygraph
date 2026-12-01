@@ -102,7 +102,7 @@ fn moved(a: &[u32], b: &[u32]) -> usize {
 fn sensitive() -> Lists {
     let g = planted(40, 250, 2, 2, 11);
     assert_ne!(
-        run(&g, &variants()[0].1).membership[..],
+        run(&g, &variants()[0].1).membership.as_slice(),
         run(
             &g,
             &Options {
@@ -110,7 +110,8 @@ fn sensitive() -> Lists {
                 ..Options::default()
             }
         )
-        .membership[..],
+        .membership
+        .as_slice(),
         "the communities do not depend on the seed: the probe would prove nothing"
     );
     g

@@ -37,7 +37,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::{
     AccessHint, AlignedBuf, ByteSource, MAX_ALLOCATION_BYTES, Memory, MemoryError, MemoryKind,
-    ReadError, Reservation, SEGMENT_ALIGN, SegVec, widen,
+    NodeArray, ReadError, Reservation, SEGMENT_ALIGN, widen,
 };
 
 /// Frames per shard group: `2^4` frames in a row share a shard.
@@ -229,12 +229,12 @@ impl Drop for Fetch {
 struct Slots {
     /// For each frame of the source that maps to this shard (by its local index): its
     /// slot, or [`EMPTY`].
-    slot_of: SegVec<u32>,
+    slot_of: NodeArray<u32>,
     /// For each slot: its frame, or [`NO_FRAME`].
-    frame_of: SegVec<u64>,
-    flags: SegVec<u8>,
+    frame_of: NodeArray<u64>,
+    flags: NodeArray<u8>,
     /// The frames' bytes, slot after slot: at most [`MAX_ALLOCATION_BYTES`], one segment.
-    bytes: SegVec<u8>,
+    bytes: NodeArray<u8>,
     hand: usize,
     pending: usize,
 }
@@ -340,7 +340,7 @@ impl Frames {
         for _ in 0..2 * self.per {
             let h = s.hand;
             s.hand = (h + 1) % self.per;
-            let flags = &mut s.flags.as_mut_slice().expect("one segment")[h];
+            let flags = &mut s.flags[h];
             if *flags & PENDING != 0 {
                 continue;
             }
@@ -348,10 +348,10 @@ impl Frames {
                 *flags &= !REFERENCED;
                 continue;
             }
-            let old = s.frame_of.as_slice().expect("one segment")[h];
+            let old = s.frame_of[h];
             if old != NO_FRAME {
                 let (_, local) = self.shard_of(old);
-                s.slot_of.as_mut_slice().expect("one segment")[local] = EMPTY;
+                s.slot_of[local] = EMPTY;
             }
             return Some(h);
         }
@@ -363,10 +363,9 @@ impl Frames {
         let Some(slot) = self.take_slot(s) else {
             return false;
         };
-        s.slot_of.as_mut_slice().expect("one segment")[local] =
-            u32::try_from(slot).expect("slots fit in u32");
-        s.frame_of.as_mut_slice().expect("one segment")[slot] = f;
-        s.flags.as_mut_slice().expect("one segment")[slot] = PENDING;
+        s.slot_of[local] = u32::try_from(slot).expect("slots fit in u32");
+        s.frame_of[slot] = f;
+        s.flags[slot] = PENDING;
         s.pending += 1;
         true
     }
@@ -376,7 +375,7 @@ impl Frames {
     fn find(&self, f: u64, pos: u64, out: &mut [u8]) -> Found {
         let (shard, local) = self.shard_of(f);
         let mut s = lock(&shard.slots);
-        let slot = s.slot_of.as_slice().expect("one segment")[local];
+        let slot = s.slot_of[local];
         if slot == EMPTY {
             return if self.claim(&mut s, f, local) {
                 Found::Claimed
@@ -385,7 +384,7 @@ impl Frames {
             };
         }
         let slot = usize::try_from(slot).expect("a slot index");
-        let flags = &mut s.flags.as_mut_slice().expect("one segment")[slot];
+        let flags = &mut s.flags[slot];
         if *flags & PENDING != 0 {
             return Found::Pending;
         }
@@ -404,12 +403,9 @@ impl Frames {
         let (shard, local) = self.shard_of(f);
         let mut s = lock(&shard.slots);
         loop {
-            let slot = s.slot_of.as_slice().expect("one segment")[local];
+            let slot = s.slot_of[local];
             let pending = slot != EMPTY
-                && s.flags.as_slice().expect("one segment")
-                    [usize::try_from(slot).expect("a slot index")]
-                    & PENDING
-                    != 0;
+                && s.flags[usize::try_from(slot).expect("a slot index")] & PENDING != 0;
             if !pending {
                 return;
             }
@@ -427,7 +423,7 @@ impl Frames {
             let frame = first + u64::from(i);
             let (shard, local) = self.shard_of(frame);
             let mut s = lock(&shard.slots);
-            let slot = s.slot_of.as_slice().expect("one segment")[local];
+            let slot = s.slot_of[local];
             debug_assert_ne!(slot, EMPTY, "a claimed frame has a slot");
             f(&mut s, frame, usize::try_from(slot).expect("a slot index"));
             drop(s);
@@ -445,7 +441,7 @@ impl Frames {
                 [slot * self.frame..(slot + 1) * self.frame];
             to[..take].copy_from_slice(&bytes[from..from + take]);
             to[take..].fill(0);
-            s.flags.as_mut_slice().expect("one segment")[slot] = fresh;
+            s.flags[slot] = fresh;
             s.pending -= 1;
         });
     }
@@ -454,9 +450,9 @@ impl Frames {
     fn give_up(&self, first: u64, mine: u64) {
         self.each_mine(first, mine, |s, frame, slot| {
             let (_, local) = self.shard_of(frame);
-            s.slot_of.as_mut_slice().expect("one segment")[local] = EMPTY;
-            s.frame_of.as_mut_slice().expect("one segment")[slot] = NO_FRAME;
-            s.flags.as_mut_slice().expect("one segment")[slot] = 0;
+            s.slot_of[local] = EMPTY;
+            s.frame_of[slot] = NO_FRAME;
+            s.flags[slot] = 0;
             s.pending -= 1;
         });
     }
@@ -483,7 +479,7 @@ impl Frames {
     fn claim_missing(&self, frame: u64, ahead: bool) -> bool {
         let (shard, local) = self.shard_of(frame);
         let mut s = lock(&shard.slots);
-        s.slot_of.as_slice().expect("one segment")[local] == EMPTY
+        s.slot_of[local] == EMPTY
             && (!ahead || 2 * s.pending < self.per)
             && self.claim(&mut s, frame, local)
     }
@@ -576,10 +572,15 @@ impl<'s> BlockCache<'s> {
         for _ in 0..shards {
             all.push(Shard {
                 slots: Mutex::new(Slots {
-                    slot_of: SegVec::try_with_len(memory, "block cache map", locals, EMPTY)?,
-                    frame_of: SegVec::try_with_len(memory, "block cache map", per, NO_FRAME)?,
-                    flags: SegVec::try_with_len(memory, "block cache map", per, 0)?,
-                    bytes: SegVec::try_with_len(memory, "block cache frames", per * frame, 0)?,
+                    slot_of: NodeArray::try_from_fn(memory, "block cache map", locals, |_| EMPTY)?,
+                    frame_of: NodeArray::try_from_fn(memory, "block cache map", per, |_| NO_FRAME)?,
+                    flags: NodeArray::try_from_fn(memory, "block cache map", per, |_| 0)?,
+                    bytes: NodeArray::try_from_fn(
+                        memory,
+                        "block cache frames",
+                        per * frame,
+                        |_| 0,
+                    )?,
                     hand: 0,
                     pending: 0,
                 }),
