@@ -748,7 +748,7 @@ jobs:
           cargo nextest run $PACKAGES --no-tests=warn --locked
           cargo test $PACKAGES --doc --locked
       # A stream of a graph file reads direct on Linux and buffered on macOS and
-      # Windows, and gives the hashes recorded on Linux x86-64 (`f1-04-source-seal`).
+      # Windows, and gives the hashes recorded on Linux x86-64.
       - name: read modes
         run: cargo nextest run -p everygraph-determinism --test read_modes --locked
       - name: cargo test (core, no default features)

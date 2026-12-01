@@ -204,10 +204,10 @@ drives, a page cache shared with other programs.
 ## Consequences
 
 - The planner (ADR 0031) counts the declared bytes of every holder and refuses with the
-  smallest budget that fits. The streamed source exists (#46); its read modes are
-  `f1-04-source-seal`, the resident share `f2-01-read-mode-residency`, its decision at
-  pass boundaries `f2-14-planner-adaptation`, and active-list reads for frontier kernels
-  `f2-15-frontier-out-of-core`. The no-OOM suite tests the product sources (#53).
+  smallest budget that fits. The streamed source exists (#46), with its read modes
+  chosen by the plan (#421). The resident share is `f2-01-read-mode-residency`, its
+  decision at pass boundaries `f2-14-planner-adaptation`, and active-list reads for
+  frontier kernels `f2-15-frontier-out-of-core`. The no-OOM suite tests the product sources (#53).
 - For community detection the planner counts the level-1 graph (22–44% of input entries
   in the lab) — part of #60 — and, for the map hierarchy, every level's quotient graph
   unless they are streamed to disk.
