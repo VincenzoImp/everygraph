@@ -239,6 +239,36 @@ passed its validation are shown.
 | friendster-cost | 14.48 | 21.19 |
 | pagerank-gbbs/graph=orkut/t16 | 1.17 | 1.20 |
 
+### The other families (one exploratory pass under 16 GiB)
+
+`results/once-families.jsonl`: one process of every case of forest-20, rmat-20-a570,
+uk-2005 and europe-osm, under 16 GiB instead of the spec's limits (the brief of this
+pass); 163 of 170 `ok`. Out of memory at 16 GiB on uk-2005: Parallel-KCore, PASGAL BFS
+and SSSP, Everygraph's and GAP's SSSP (the spec gives them 24 and 32 GiB). Stopped by
+hand after 2.6 and 3.5 minutes: Everygraph's and GAP's SSSP on europe-osm (64 sources,
+costs 1 to 255, 20,130 BFS levels): the official window needs the spec's 40-minute
+timeout there. europe-osm, 16 threads, the validated tools:
+
+| case | anon peak GiB | memory.peak GiB |
+|---|---|---|
+| pagerank-eg/graph=europe-osm/t16 | 2.69 | 3.15 |
+| pagerank-gap/graph=europe-osm/t16 | 2.72 | 3.16 |
+| pagerank-gbbs/graph=europe-osm/t16 | 4.13 | 4.16 |
+| cc-eg/graph=europe-osm/t16 | 1.72 | 1.74 |
+| cc-gap/graph=europe-osm/t16 | 2.27 | 2.35 |
+| cc-gbbs/graph=europe-osm/t16 | 6.70 | 6.73 |
+| cc-connectit/graph=europe-osm/t16 | 2.37 | 2.39 |
+| cc-cost/graph=europe-osm/t1 | 1.21 | 1.22 |
+| kcore-eg/graph=europe-osm/t16 | 2.42 | 2.46 |
+| kcore-gbbs/graph=europe-osm/t16 | 4.33 | 4.36 |
+| kcore-pkc/graph=europe-osm/t16 | 10.97 | 10.99 |
+| bfs-eg/graph=europe-osm/t16 | 1.93 | 1.95 |
+| bfs-gap/graph=europe-osm/t16 | 2.35 | 2.39 |
+| bfs-gbbs/graph=europe-osm/t16 | 2.19 | 2.21 |
+| bfs-pasgal/graph=europe-osm/t16 | 7.60 | 7.63 |
+| sssp-pasgal/graph=europe-osm/t16 | 3.35 | 3.37 |
+
+
 ## Same-code A/B ratios (exploratory, interleaved)
 
 - **Everygraph's BFS with parents takes about 4.3 times as long as its BFS without
