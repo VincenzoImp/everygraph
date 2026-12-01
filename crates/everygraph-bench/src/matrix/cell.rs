@@ -76,6 +76,16 @@ pub enum Forced {
     Streamed,
 }
 
+impl Forced {
+    fn regime(self) -> Regime {
+        match self {
+            Self::InMemory => Regime::InMemory,
+            Self::Mapped => Regime::Mapped,
+            Self::Streamed => Regime::Streamed,
+        }
+    }
+}
+
 /// How a streamed plan reads the data part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Read {
@@ -157,11 +167,7 @@ fn request(memory: Option<u64>, threads: Option<NonZeroUsize>, regime: Option<Fo
         memory: memory.map(|m| (m, Origin::Argument)),
         threads: threads.map(|t| (t, Origin::Argument)),
         force: Force {
-            regime: regime.map(|r| match r {
-                Forced::InMemory => Regime::InMemory,
-                Forced::Mapped => Regime::Mapped,
-                Forced::Streamed => Regime::Streamed,
-            }),
+            regime: regime.map(Forced::regime),
             ..Force::default()
         },
         ..Request::default()
@@ -222,7 +228,8 @@ fn process() -> Value {
     })
 }
 
-/// The data part a streamed plan reads, counted and throttled.
+/// The graph file as a streamed plan reads it: by positional reads, through the page
+/// cache or around it; `None` to read the memory map.
 fn streamed_source(cell: &Cell) -> Result<Option<Container<FileSource>>, String> {
     let open = match cell.read {
         Read::Map => return Ok(None),
@@ -256,11 +263,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         "asked": {
             "memory_bytes": cell.memory,
             "threads": cell.threads,
-            "regime": cell.regime.map(|r| regime_name(match r {
-                Forced::InMemory => Regime::InMemory,
-                Forced::Mapped => Regime::Mapped,
-                Forced::Streamed => Regime::Streamed,
-            })),
+            "regime": cell.regime.map(|r| regime_name(r.regime())),
             "read": format!("{:?}", cell.read).to_lowercase(),
             "read_rate": cell.read_rate,
         },
@@ -301,15 +304,19 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         .file
         .data()
         .map_err(|e| fail("cannot read", &cell.graph)(&e))?;
-    let container = streamed_source(cell)?;
+    let streamed = plan.regime() == Regime::Streamed;
+    let container = if streamed {
+        streamed_source(cell)?
+    } else {
+        None
+    };
     let section = match &container {
-        Some(c) if plan.regime() == Regime::Streamed => Some(
+        Some(c) => Some(
             c.section(OUT_DATA)
                 .map_err(|e| fail("cannot read", &cell.graph)(&e))?,
         ),
-        _ => None,
+        None => None,
     };
-    let streamed = plan.regime() == Regime::Streamed;
     let read_from: &(dyn ByteSource + Sync) = match &section {
         Some(s) => s,
         None => &data,
