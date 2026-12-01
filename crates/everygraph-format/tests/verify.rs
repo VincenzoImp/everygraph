@@ -16,6 +16,10 @@ use everygraph_format::container::{Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use proptest::prelude::*;
 
+mod support;
+
+use support::seal;
+
 type Mem = MemorySource<Vec<u8>>;
 
 /// The provenance an ingest would write for an adjacency.
@@ -32,7 +36,7 @@ fn built_with(params: &[(&str, &str)]) -> Provenance {
 }
 
 /// Adds adjacency `name` holding `lists`, made as `provenance` says.
-fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &[Vec<u32>], provenance: &str) {
+fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &[Vec<u32>], provenance: Option<&str>) {
     let mut offsets = vec![0u64];
     let mut targets = Vec::new();
     for list in lists {
@@ -41,13 +45,13 @@ fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &[Vec<u32>], provenance
     }
     let e = encode(&offsets, &targets).unwrap();
     let index = format!("{name}.index");
-    w.add_section(&index, Kind::ADJACENCY_INDEX, &e.index, Some(provenance))
+    w.add_section(&index, Kind::ADJACENCY_INDEX, &e.index, provenance)
         .unwrap();
     w.add_section(
         &format!("{name}.data"),
         Kind::ADJACENCY_DATA,
         &e.data,
-        Some(provenance),
+        provenance,
     )
     .unwrap();
 }
@@ -55,9 +59,8 @@ fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &[Vec<u32>], provenance
 /// A file holding one adjacency, `adjacency.out`, declared with `params`.
 fn graph(lists: &[Vec<u32>], params: &[(&str, &str)]) -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
-    w.add_provenance("provenance/ingest", &built_with(params))
-        .unwrap();
-    add_adjacency(&mut w, "adjacency.out", lists, "provenance/ingest");
+    add_adjacency(&mut w, "adjacency.out", lists, None);
+    seal(&mut w, "provenance/ingest", built_with(params));
     w.commit().unwrap();
     w.into_sink().into_inner()
 }
@@ -315,7 +318,12 @@ fn a_provenance_record_is_read_once_however_many_sections_refer_to_it() {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_provenance("provenance/big", &record).unwrap();
     for i in 0..100 {
-        add_adjacency(&mut w, &format!("a{i:03}"), &[vec![]], "provenance/big");
+        add_adjacency(
+            &mut w,
+            &format!("a{i:03}"),
+            &[vec![]],
+            Some("provenance/big"),
+        );
     }
     w.commit().unwrap();
     let file = w.into_sink().into_inner();
@@ -429,8 +437,65 @@ fn what_the_provenance_does_not_declare_is_reported_as_unchecked() {
         [
             "adjacency.out: self-loops (its provenance does not say whether they were kept)",
             "adjacency.out: symmetry (its provenance does not say whether the graph is directed)",
+            "adjacency.out: the graph identity (its provenance does not give it, or does not \
+             say whether the graph is directed)",
         ]
     );
+}
+
+/// The graph identity (`docs/spec/eg-container.md` § 6) is computed again from the
+/// lists: a record that gives another one, or none, is a problem.
+#[test]
+fn the_graph_identity_must_be_that_of_the_lists() {
+    let with = |graph: Option<String>, directed: &str| -> Vec<Problem> {
+        let mut w = Writer::update(Mem::new(graph_of_triangle())).unwrap();
+        let mut record = built_with(&[("directed", directed), ("self_loops", "drop")]);
+        if let Some(graph) = graph {
+            record.parameters.insert("graph".into(), graph);
+        }
+        w.add_provenance("provenance/other", &record).unwrap();
+        w.set_provenance("adjacency.out.index", Some("provenance/other"))
+            .unwrap();
+        w.commit().unwrap();
+        problems(&w.into_sink().into_inner())
+    };
+    let sealed = Writer::update(Mem::new(graph_of_triangle()))
+        .unwrap()
+        .graph_identity()
+        .unwrap()
+        .to_string();
+    assert!(with(Some(sealed.clone()), "false").is_empty());
+    for (graph, directed, what) in [
+        (
+            Some("00".repeat(32)),
+            "false",
+            "its provenance gives the graph identity 0000",
+        ),
+        // The identity holds whether the graph is directed.
+        (
+            Some(sealed),
+            "true",
+            "its provenance gives the graph identity",
+        ),
+        (
+            None,
+            "false",
+            "its provenance holds no graph identity (`graph`)",
+        ),
+    ] {
+        let found = with(graph, directed);
+        let found: Vec<&Problem> = found
+            .iter()
+            .filter(|p| !p.what.contains("symmetric"))
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].section.as_deref(), Some("adjacency.out.index"));
+        assert!(found[0].what.starts_with(what), "{found:?}");
+    }
+}
+
+fn graph_of_triangle() -> Vec<u8> {
+    graph(&triangle(), UNDIRECTED)
 }
 
 /// A directed graph: the out-adjacency and the in-adjacency built from `arcs`.
@@ -447,16 +512,10 @@ fn directed(nodes: usize, arcs: &[(u32, u32)], in_arcs: &[(u32, u32)]) -> Vec<u8
     };
     let reversed: Vec<(u32, u32)> = in_arcs.iter().map(|&(u, v)| (v, u)).collect();
     let mut w = Writer::create(Mem::default()).unwrap();
+    add_adjacency(&mut w, "adjacency.out", &lists(arcs), None);
+    add_adjacency(&mut w, "adjacency.in", &lists(&reversed), None);
     let params = [("directed", "true"), ("self_loops", "drop")];
-    w.add_provenance("provenance/ingest", &built_with(&params))
-        .unwrap();
-    add_adjacency(&mut w, "adjacency.out", &lists(arcs), "provenance/ingest");
-    add_adjacency(
-        &mut w,
-        "adjacency.in",
-        &lists(&reversed),
-        "provenance/ingest",
-    );
+    seal(&mut w, "provenance/ingest", built_with(&params));
     w.commit().unwrap();
     w.into_sink().into_inner()
 }
@@ -472,13 +531,12 @@ fn an_in_adjacency_must_be_the_transpose_of_its_out_adjacency() {
     }
     // The same pairs over one more node: only the node counts differ.
     let mut w = Writer::create(Mem::default()).unwrap();
-    let params = [("directed", "true"), ("self_loops", "drop")];
-    w.add_provenance("provenance/ingest", &built_with(&params))
-        .unwrap();
     let lists = vec![vec![1, 2], vec![2], vec![0]];
     let reversed = vec![vec![2], vec![0], vec![0, 1], vec![]];
-    add_adjacency(&mut w, "adjacency.out", &lists, "provenance/ingest");
-    add_adjacency(&mut w, "adjacency.in", &reversed, "provenance/ingest");
+    add_adjacency(&mut w, "adjacency.out", &lists, None);
+    add_adjacency(&mut w, "adjacency.in", &reversed, None);
+    let params = [("directed", "true"), ("self_loops", "drop")];
+    seal(&mut w, "provenance/ingest", built_with(&params));
     w.commit().unwrap();
     let found = problems(&w.into_sink().into_inner());
     assert_eq!(found.len(), 1, "{found:?}");
@@ -504,7 +562,7 @@ fn add_with_events(w: &mut Writer<Mem>, name: &str, nodes: usize, arcs: &[(u32, 
     let ms: Vec<u64> = lists.iter().flat_map(|l| l.values().copied()).collect();
     let repeated = ms.iter().any(|&m| m > 1);
     let (index, _held) = index.finish(repeated).unwrap();
-    let provenance = Some("provenance/ingest");
+    let provenance = None;
     let kinds = [Kind::ADJACENCY_INDEX, Kind::ADJACENCY_DATA];
     for (part, kind, bytes) in [("index", kinds[0], &index), ("data", kinds[1], &data)] {
         w.add_section(&format!("{name}.{part}"), kind, bytes, provenance)
@@ -528,11 +586,10 @@ fn add_with_events(w: &mut Writer<Mem>, name: &str, nodes: usize, arcs: &[(u32, 
 fn directed_events(nodes: usize, arcs: &[(u32, u32)], in_arcs: &[(u32, u32)]) -> Vec<u8> {
     let reversed: Vec<(u32, u32)> = in_arcs.iter().map(|&(u, v)| (v, u)).collect();
     let mut w = Writer::create(Mem::default()).unwrap();
-    let params = [("directed", "true"), ("self_loops", "keep")];
-    w.add_provenance("provenance/ingest", &built_with(&params))
-        .unwrap();
     add_with_events(&mut w, "adjacency.out", nodes, arcs);
     add_with_events(&mut w, "adjacency.in", nodes, &reversed);
+    let params = [("directed", "true"), ("self_loops", "keep")];
+    seal(&mut w, "provenance/ingest", built_with(&params));
     w.commit().unwrap();
     w.into_sink().into_inner()
 }
@@ -749,12 +806,15 @@ fn an_events_section_is_found_exactly_where_the_index_announces_one() {
 /// A graph file with a result whose part is the adjacency `lists` (kinds 11 and 12).
 fn with_result_adjacency(lists: &[Vec<u32>]) -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
-    w.add_provenance("provenance/ingest", &built_with(UNDIRECTED))
-        .unwrap();
-    add_adjacency(&mut w, "adjacency.out", &triangle(), "provenance/ingest");
-    let key =
-        everygraph_format::container::ResultKey::new(w.graph_identity(), "communities", 1, true)
-            .unwrap();
+    add_adjacency(&mut w, "adjacency.out", &triangle(), None);
+    seal(&mut w, "provenance/ingest", built_with(UNDIRECTED));
+    let key = everygraph_format::container::ResultKey::new(
+        w.graph_identity().unwrap(),
+        "communities",
+        1,
+        true,
+    )
+    .unwrap();
     w.add_result(&key, &Provenance::default(), &[0_u64])
         .unwrap();
     let mut offsets = vec![0u64];

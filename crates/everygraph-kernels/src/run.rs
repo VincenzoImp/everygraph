@@ -433,7 +433,7 @@ impl Session {
     /// of this graph or of another.
     #[must_use]
     pub fn request<S: ByteSource>(&self, lists: &Lists<'_, S>, request: Request) -> Request {
-        let same = self.graph == Some(lists.file.graph_identity());
+        let same = self.graph.is_some() && self.graph == lists.file.graph_identity().ok();
         Request {
             traversals_before: if same { self.traversals } else { 0 },
             held: self.raw.as_ref().map(|r| planner::Held {
@@ -450,11 +450,12 @@ impl Session {
         self.raw.as_ref().map(RawCopy::held)
     }
 
-    /// The session, emptied when it belongs to another graph than `graph`.
-    fn on(&mut self, graph: GraphIdentity) -> &mut Self {
-        if self.graph != Some(graph) {
+    /// The session, emptied when it belongs to another graph than `graph`, or when the
+    /// graph has no identity to tell.
+    fn on(&mut self, graph: Option<GraphIdentity>) -> &mut Self {
+        if graph.is_none() || self.graph != graph {
             *self = Self {
-                graph: Some(graph),
+                graph,
                 ..Self::default()
             };
         }
@@ -487,7 +488,7 @@ pub fn execute<S: ByteSource + Sync>(
     if let Some(refusal) = plan.refusal() {
         return Err(RunError::Refused(Box::new(refusal.clone())));
     }
-    let session = session.on(lists.file.graph_identity());
+    let session = session.on(lists.file.graph_identity().ok());
     if plan.drops_raw() {
         session.raw = None;
     }
@@ -967,7 +968,13 @@ fn find<'f, S: ByteSource>(
     if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
         return Err(RunError::Unsupported(ONE_SEGMENT));
     }
-    let found = file.find_result(&op.key(file.graph_identity())?)?;
+    // A file that records no graph identity keeps no result (`eg-container.md` § 6).
+    let graph = match file.graph_identity() {
+        Ok(graph) => graph,
+        Err(ContainerError::NoIdentity) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let found = file.find_result(&op.key(graph)?)?;
     Ok(found.filter(|f| {
         f.len() == u64::from(nodes)
             && matches!(

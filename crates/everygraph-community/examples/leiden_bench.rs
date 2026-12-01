@@ -207,7 +207,8 @@ fn hierarchy<S: Source>(
     } else {
         Writer::create(FileSink::create(path).expect("the hierarchy file")).expect("a container")
     };
-    let key = everygraph_community::hierarchy::key(w.graph_identity(), o).expect("a key");
+    let key = everygraph_community::hierarchy::key(w.graph_identity().expect("an identity"), o)
+        .expect("a key");
     let about = Provenance {
         engine: "leiden_bench".into(),
         ..Provenance::default()

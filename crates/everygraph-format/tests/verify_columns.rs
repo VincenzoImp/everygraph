@@ -13,6 +13,10 @@ use everygraph_format::columns::{ColumnSpec, ColumnType, SectionNames, write_col
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, verify};
 
+mod support;
+
+use support::seal;
+
 type Mem = MemorySource<Vec<u8>>;
 
 /// The sections of a file: name, kind, bytes.
@@ -143,12 +147,10 @@ fn graph(params: &[(&str, &str)], columns: &[(&str, &str, Values)]) -> Vec<Strin
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &provenance).unwrap();
     let e = encode(&[0, 2, 3, 3], &[1, 2, 2]).unwrap();
-    let made = Some("provenance/ingest");
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, made)
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
         .unwrap();
-    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, made)
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
         .unwrap();
     for (scope, name, values) in columns {
         let rows = |n: usize| u64::try_from(n).unwrap();
@@ -168,6 +170,7 @@ fn graph(params: &[(&str, &str)], columns: &[(&str, &str, Values)]) -> Vec<Strin
             }
         }
     }
+    seal(&mut w, "provenance/ingest", provenance);
     w.commit().unwrap();
     let bytes = w.into_sink().into_inner();
     let report = verify(
@@ -296,5 +299,60 @@ fn a_column_of_an_in_adjacency_must_hold_the_values_of_its_out_adjacency() {
     assert!(
         found.iter().any(|p| p.contains("out-adjacency")),
         "{found:?}"
+    );
+}
+
+/// A column's digest (`docs/spec/eg-container.md` § 6) is computed again from its
+/// values: a record that gives another digest, or none, is a problem.
+#[test]
+fn a_column_digest_must_be_that_of_its_values() {
+    let found = |digest: Option<String>| -> Vec<String> {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        let e = encode(&[0, 2, 3, 3], &[1, 2, 2]).unwrap();
+        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+            .unwrap();
+        w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+            .unwrap();
+        let spec = ColumnSpec::new("w", ColumnType::Float64, 3);
+        write_column(&mut w, PAIR, &spec, &[0.5, 1.0, 2.0][..], None).unwrap();
+        seal(&mut w, "provenance/ingest", Provenance::default());
+        if let Some(digest) = digest {
+            let mut other = Provenance::default();
+            if !digest.is_empty() {
+                other
+                    .parameters
+                    .insert(format!("digest.{PAIR}/arrow/w"), digest);
+            }
+            w.add_provenance("provenance/other", &other).unwrap();
+            w.set_provenance(&format!("{PAIR}/arrow/w"), Some("provenance/other"))
+                .unwrap();
+        }
+        w.commit().unwrap();
+        let bytes = w.into_sink().into_inner();
+        let report = verify(
+            &MemorySource::new(&bytes[..]),
+            Depth::Deep,
+            &Memory::unlimited(),
+        );
+        report
+            .unwrap()
+            .problems
+            .into_iter()
+            .map(|p| p.what)
+            .collect()
+    };
+    assert_eq!(found(None), Vec::<String>::new());
+    let wrong = found(Some("00".repeat(32)));
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert!(wrong[0].starts_with(&format!(
+        "its provenance gives the digest {}",
+        "00".repeat(32)
+    )));
+    let none = found(Some(String::new()));
+    assert_eq!(
+        none,
+        [format!(
+            "its provenance holds no digest (digest.{PAIR}/arrow/w)"
+        )]
     );
 }

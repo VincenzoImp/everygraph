@@ -624,7 +624,9 @@ fn a_stored_result_without_one_value_per_node_is_not_served() {
     // result of another graph committed to this file would look like.
     let sink = everygraph_io::FileSink::open(&path).unwrap();
     let mut writer = Writer::update(sink).unwrap();
-    let key = Operation::Degrees.key(writer.graph_identity()).unwrap();
+    let key = Operation::Degrees
+        .key(writer.graph_identity().unwrap())
+        .unwrap();
     writer
         .add_result(&key, &Provenance::default(), &[7_u32, 7, 7])
         .unwrap();
@@ -751,9 +753,10 @@ fn identifiers_that_need_quoting_round_trip_through_csv_and_json() {
 
 /// A graph whose identifiers are signed integers: the dictionary of a signed column.
 fn signed_graph(dir: &Path) -> std::path::PathBuf {
-    use everygraph_core::{Budget, ByteSource, MemorySource};
+    use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
     use everygraph_format::adjacency::encode;
     use everygraph_format::container::{Kind, Provenance, Writer};
+    use everygraph_format::identity;
     use everygraph_ingest::ids::{
         BuildOptions, ColumnType, DictionaryError, Key, KeySource, MemoryScratch, build_dictionary,
     };
@@ -778,7 +781,7 @@ fn signed_graph(dir: &Path) -> std::path::PathBuf {
     }
     let e = encode(&[0, 1, 2, 2], &[1, 0]).unwrap();
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let record = Provenance {
+    let mut record = Provenance {
         engine: "everygraph test".into(),
         operation: "ingest".into(),
         parameters: [
@@ -791,13 +794,18 @@ fn signed_graph(dir: &Path) -> std::path::PathBuf {
         .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record).unwrap();
     for (name, kind, bytes) in [
         ("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index),
         ("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data),
     ] {
-        w.add_section(name, kind, bytes, Some("provenance/ingest"))
-            .unwrap();
+        w.add_section(name, kind, bytes, None).unwrap();
+    }
+    // The graph identity, as the build records it.
+    let digests = identity::compute(w.sink(), w.entries(), false, &Memory::unlimited());
+    record.parameters.extend(digests.unwrap().parameters());
+    w.add_provenance("provenance/ingest", &record).unwrap();
+    for name in ["adjacency.out.index", "adjacency.out.data"] {
+        w.set_provenance(name, Some("provenance/ingest")).unwrap();
     }
     let budget = Budget::unlimited();
     let built = build_dictionary(&Keys, &BuildOptions::default(), &budget, &MemoryScratch).unwrap();

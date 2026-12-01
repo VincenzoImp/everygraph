@@ -67,6 +67,7 @@ use everygraph_core::{
 use everygraph_format::adjacency::{AdjacencyEvents, AdjacencyIndex, EncodeError, FormatError};
 use everygraph_format::columns::ColumnError;
 use everygraph_format::container::{Container, ContainerError, Entry, Kind, Provenance, Writer};
+use everygraph_format::identity::{self, DigestError};
 
 use crate::ids::{
     self, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
@@ -391,6 +392,9 @@ pub enum BuildError {
     Undirected,
     /// A property column could not be written.
     Column(ColumnError),
+    /// The graph identity or a column digest could not be computed from the sections
+    /// written (`docs/spec/eg-container.md` § 6).
+    Digest(DigestError),
     /// Two stored columns would have this name: a weight column named `edges`, `first`
     /// or `last` under `duplicates="sum"`, or one column read as the weight and the time
     /// (`docs/spec/eg-columns.md` § 6). Refused before any work.
@@ -419,6 +423,7 @@ impl fmt::Display for BuildError {
             Self::Undirected => f.write_str("an undirected graph has no in-adjacency"),
             Self::Column(e) => e.fmt(f),
             Self::ColumnClash(name) => write!(f, "two stored columns would be named {name}"),
+            Self::Digest(e) => write!(f, "the graph identity cannot be computed: {e}"),
         }
     }
 }
@@ -435,6 +440,7 @@ impl Error for BuildError {
             Self::Encode(e) => Some(e),
             Self::Format(e) => Some(e),
             Self::Column(e) => Some(e),
+            Self::Digest(e) => Some(e),
             _ => None,
         }
     }
@@ -515,6 +521,15 @@ impl From<ColumnError> for BuildError {
     }
 }
 
+impl From<DigestError> for BuildError {
+    fn from(e: DigestError) -> Self {
+        match e {
+            DigestError::Container(e) => Self::Container(e),
+            other => Self::Digest(other),
+        }
+    }
+}
+
 impl From<everygraph_core::ReadError> for BuildError {
     fn from(e: everygraph_core::ReadError) -> Self {
         Self::Text(TextError::Read(e))
@@ -528,6 +543,9 @@ pub struct Unfinished<K: ByteSink> {
     writer: Writer<K>,
     report: Report,
     parameters: BTreeMap<String, String>,
+    directed: bool,
+    /// The budget of the build, for the pass that computes the graph identity.
+    memory: Memory,
 }
 
 impl<K: ByteSink> Unfinished<K> {
@@ -538,28 +556,32 @@ impl<K: ByteSink> Unfinished<K> {
     }
 
     /// Adds `provenance` with the build's parameters and report (its `operation` is
-    /// set to `ingest`), points every section at it, and commits. Returns the sink,
-    /// which then holds a graph.
+    /// set to `ingest`) and the graph identity and column digests
+    /// (`docs/spec/eg-container.md` § 6), which it computes from the sections written,
+    /// points every section at it, and commits. Returns the sink, which then holds a
+    /// graph.
     ///
     /// # Errors
     ///
-    /// The container failed; the sink then holds no commit.
-    pub fn commit(self, mut provenance: Provenance) -> Result<(K, Report), BuildError> {
+    /// The container failed, or the digests could not be computed; the sink then holds
+    /// no commit.
+    pub fn commit(self, mut provenance: Provenance) -> Result<(K, Report), BuildError>
+    where
+        K: Sync,
+    {
         let Self {
             mut writer,
             report,
             parameters,
+            directed,
+            memory,
         } = self;
         provenance.operation = "ingest".into();
         provenance.parameters.extend(parameters);
         for (key, value) in report.counts() {
             provenance.parameters.insert(key.into(), value.to_string());
         }
-        let names: Vec<String> = writer.entries().map(|e| e.name.to_string()).collect();
-        writer.add_provenance(PROVENANCE, &provenance)?;
-        for name in names {
-            writer.set_provenance(&name, Some(PROVENANCE))?;
-        }
+        identity::seal(&mut writer, PROVENANCE, provenance, directed, &memory)?;
         writer.commit()?;
         Ok((writer.into_sink(), report))
     }
@@ -738,6 +760,8 @@ where
         writer,
         report,
         parameters,
+        directed: graph.directed,
+        memory: memory.clone(),
     })
 }
 

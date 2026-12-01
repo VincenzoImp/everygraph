@@ -588,7 +588,7 @@ fn a_community_alone_gives_the_subtree_it_has_in_the_whole_map() {
 /// `lists` and the map tree of `t` in one committed file, and its key.
 fn stored(lists: &Lists, t: &MapTree, o: &MapOptions) -> (Vec<u8>, ResultKey) {
     let mut w = graph_file(lists);
-    let key = map::key(w.graph_identity(), o).unwrap();
+    let key = map::key(w.graph_identity().unwrap(), o).unwrap();
     map::store(
         &mut w,
         &key,
@@ -1175,7 +1175,8 @@ fn a_failing_write_leaves_no_map_or_all_of_it() {
     let key = map::key(
         Container::open(MemorySource::new(&base[..]))
             .unwrap()
-            .graph_identity(),
+            .graph_identity()
+            .unwrap(),
         &o,
     )
     .unwrap();

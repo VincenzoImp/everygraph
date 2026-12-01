@@ -544,6 +544,7 @@ dependencies = [
 name = "everygraph-ingest"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "everygraph-core",
  "everygraph-format",
  "everygraph-io",

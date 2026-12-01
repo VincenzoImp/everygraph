@@ -9,12 +9,14 @@ use everygraph_core::le::array;
 use everygraph_core::math::{canonical, canonical_f32};
 use everygraph_core::{ByteSource, Memory, MemoryKind, ReadError, widen};
 
+use super::layout::encode_type;
 use super::stats::{Accumulator, STATS_LEN, magnitude, pow10, widen as sign_extend};
 use super::{
     Column, ColumnError, ColumnLayout, ColumnStats, ColumnType, MAX_LAYOUT_BYTES, SectionNames,
 };
 use crate::container::layout::small;
-use crate::container::{Container, Kind};
+use crate::container::{ColumnDigest, Container, Kind};
+use crate::identity::{ColumnHasher, digested_column};
 use crate::verify::{AdjacencyFacts, Report};
 
 /// Rows read at a time: a multiple of 8, so that a piece of a bitmap is whole bytes.
@@ -24,20 +26,27 @@ impl<S: ByteSource> Column<'_, S> {
     /// Reads every value and checks what [`open`](Self::open) does not: floats are
     /// canonical, null rows are zero, dictionary codes name a string, decimals fit
     /// their precision. Returns the statistics the values imply, for a numeric column,
-    /// to compare with the stored ones.
+    /// to compare with the stored ones; and the digest of the values
+    /// (`docs/spec/eg-container.md` § 6, "Column digests").
     ///
     /// # Errors
     ///
     /// [`ColumnError::Invalid`] for a value that breaks one of these rules;
     /// [`ColumnError::Read`] when the source fails.
-    pub fn check_values(&self) -> Result<Option<ColumnStats>, ColumnError> {
+    pub fn check_values(&self) -> Result<(Option<ColumnStats>, ColumnDigest), ColumnError> {
         let layout = self.layout();
         let ty = layout.ty();
         let width = ty.width();
         let codes = layout.dictionary().map(|d| d.values);
         let mut stats = ty.is_numeric().then(|| Accumulator::new(ty));
-        let (mut values, mut validity) = (Vec::new(), Vec::new());
+        let (code, p1, p2) = encode_type(ty);
+        // The width of a dictionary's codes is a choice of the encoding, not a value.
+        let p1 = if codes.is_some() { 0 } else { p1 };
+        let mut digest = ColumnHasher::new(code, p1, p2, layout.rows());
+        let (mut values, mut validity, mut text) = (Vec::new(), Vec::new(), Vec::new());
+        let mut string = Vec::new();
         let mut left = layout.rows();
+        let mut row = 0;
         for batch in layout.batches() {
             let rows = left.min(layout.batch_rows());
             left -= rows;
@@ -54,30 +63,53 @@ impl<S: ByteSource> Column<'_, S> {
                 }
                 let valid =
                     |i: u64| validity.is_empty() || validity[small(i / 8)] >> (i % 8) & 1 == 1;
+                for i in (0..n).filter(|&i| !valid(i)) {
+                    digest.null(row + i);
+                }
                 if ty == ColumnType::Bool {
                     values.resize(small(n.div_ceil(8)), 0);
                     self.source()
                         .read_at(batch.values.start + first / 8, &mut values)?;
-                    if (0..n).any(|i| !valid(i) && values[small(i / 8)] >> (i % 8) & 1 == 1) {
+                    let bit = |i: u64| values[small(i / 8)] >> (i % 8) & 1;
+                    if (0..n).any(|i| !valid(i) && bit(i) == 1) {
                         return Err(ColumnError::Invalid("a null row that holds a value"));
                     }
+                    text.clear();
+                    text.extend((0..n).map(bit));
+                    digest.values(&text);
+                    row += n;
                     continue;
                 }
                 values.resize(small(n * width), 0);
                 self.source()
                     .read_at(batch.values.start + first * width, &mut values)?;
+                text.clear();
                 for (i, x) in (0..).zip(values.chunks_exact(small(width))) {
                     if !valid(i) {
                         if x.iter().any(|&b| b != 0) {
                             return Err(ColumnError::Invalid("a null row that holds a value"));
                         }
+                        if codes.is_some() {
+                            text.extend_from_slice(&0u32.to_le_bytes());
+                        }
                         continue;
                     }
                     check_value(ty, x, codes, stats.as_mut())?;
+                    if codes.is_some() {
+                        let mut wide = [0u8; 8];
+                        wide[..x.len()].copy_from_slice(x);
+                        let s = self.dictionary_entry(u64::from_le_bytes(wide), &mut string)?;
+                        let len = u32::try_from(s.len())
+                            .map_err(|_| ColumnError::Invalid("a string of 4 GiB or more"))?;
+                        text.extend_from_slice(&len.to_le_bytes());
+                        text.extend_from_slice(s.as_bytes());
+                    }
                 }
+                digest.values(if codes.is_some() { &text } else { &values });
+                row += n;
             }
         }
-        Ok(stats.map(Accumulator::finish))
+        Ok((stats.map(Accumulator::finish), digest.finish()))
     }
 }
 
@@ -186,7 +218,7 @@ pub(crate) fn verify_columns<S: ByteSource>(
             report.problem(Some(name), format!("there is no layout {}", names.layout));
             continue;
         }
-        let (rows, stats) = match check_column(file, &names, column, memory) {
+        let (rows, stats, digest) = match check_column(file, &names, column, memory) {
             Ok(Some(found)) => found,
             Ok(None) => {
                 report.unchecked.push(format!(
@@ -200,6 +232,27 @@ pub(crate) fn verify_columns<S: ByteSource>(
                 continue;
             }
         };
+        if digested_column(e).is_some() && e.provenance.is_none() {
+            report
+                .unchecked
+                .push(format!("{name}: its digest (it has no provenance record)"));
+        } else if digested_column(e).is_some() {
+            match file.column_digest(name) {
+                Ok(Some(stored)) if stored == digest => {}
+                Ok(Some(stored)) => report.problem(
+                    Some(name),
+                    format!("its provenance gives the digest {stored}, its values {digest}"),
+                ),
+                Ok(None) => report.problem(
+                    Some(name),
+                    format!(
+                        "its provenance holds no digest ({})",
+                        ColumnDigest::parameter(name)
+                    ),
+                ),
+                Err(e) => report.problem(Some(name), e.to_string()),
+            }
+        }
         if let Some((adj, part @ ("pair" | "event"))) = scope.rsplit_once('.') {
             match adjacencies.iter().find(|a| a.name == adj) {
                 Some(facts) => {
@@ -401,7 +454,7 @@ fn check_column<S: ByteSource>(
     names: &SectionNames,
     column: &str,
     memory: &Memory,
-) -> Result<Option<(u64, Option<ColumnStats>)>, ColumnError> {
+) -> Result<Option<(u64, Option<ColumnStats>, ColumnDigest)>, ColumnError> {
     let read = |name: &str| -> Result<Vec<u8>, ColumnError> {
         let section = file.section(name)?;
         let mut bytes = vec![0; small(section.len())];
@@ -422,7 +475,7 @@ fn check_column<S: ByteSource>(
         ));
     }
     let values = Column::open(&layout, file.section(&names.column)?)?;
-    let stats = values.check_values()?;
+    let (stats, digest) = values.check_values()?;
     match (&stats, file.get(&names.stats)) {
         (None, None) => {}
         (Some(computed), Some(entry)) if entry.kind == Kind::COLUMN_STATS => {
@@ -447,5 +500,5 @@ fn check_column<S: ByteSource>(
             ));
         }
     }
-    Ok(Some((layout.rows(), stats)))
+    Ok(Some((layout.rows(), stats, digest)))
 }

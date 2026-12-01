@@ -76,13 +76,27 @@ fn machine() -> Machine {
 type File = Container<MemorySource<Vec<u8>>>;
 
 /// A graph file in memory whose graph is the adjacency index `index`, keeping the
-/// result `kept` of an operation.
+/// result `kept` of an operation. Its record gives an identity made from `index`, as
+/// the build's is made from the lists.
 fn graph_file(index: &[u8], kept: Option<(&Operation<'_>, &Output)>) -> File {
+    use std::hash::{DefaultHasher, Hash, Hasher};
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, index, None)
-        .unwrap();
+    let mut hasher = DefaultHasher::new();
+    index.hash(&mut hasher);
+    let mut record = Provenance::default();
+    record
+        .parameters
+        .insert("graph".into(), format!("{:064x}", hasher.finish()));
+    w.add_provenance("provenance/ingest", &record).unwrap();
+    w.add_section(
+        "adjacency.out.index",
+        Kind::ADJACENCY_INDEX,
+        index,
+        Some("provenance/ingest"),
+    )
+    .unwrap();
     if let Some((op, out)) = kept {
-        let graph = w.graph_identity();
+        let graph = w.graph_identity().unwrap();
         run::store(&mut w, op, graph, &Provenance::default(), out).unwrap();
     }
     w.commit().unwrap();

@@ -1,0 +1,657 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The logical digests of a graph (`docs/spec/eg-container.md` § 6, "Graph identity"
+//! and "Column digests"): the graph identity, over the node count, the directedness and
+//! the lists of the out-adjacency with their events, and one digest per property column,
+//! over its values. Neither depends on how the lists or the values are encoded, so a
+//! re-encoding of the same graph keeps every stored result.
+//!
+//! The build computes both and writes them into its provenance record ([`seal`]);
+//! readers take them from there ([`Container::graph_identity`](crate::container::Container::graph_identity),
+//! [`Container::column_digest`](crate::container::Container::column_digest)), and
+//! `verify --deep` computes them again and compares.
+//!
+//! The lists are hashed in **groups** of consecutive nodes. A group starts at node 0, at
+//! every multiple of [`GROUP`], and at every node whose list starts in a later run of
+//! [`GROUP`] entries than the list of the node before it. So a group holds at most
+//! [`GROUP`] nodes and, but for one long list, about [`GROUP`] entries; the groups are
+//! a function of the degrees alone, and are hashed in parallel.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::ops::Range;
+
+use everygraph_core::{
+    ByteSink, ByteSource, MAX_ALLOCATION_BYTES, Memory, MemoryKind, NodeId, ReadError, Reservation,
+    par,
+};
+
+use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, Decoder, FormatError};
+use crate::columns::{Column, ColumnError, ColumnLayout, MAX_LAYOUT_BYTES};
+use crate::container::layout::small;
+use crate::container::{
+    ColumnDigest, ContainerError, Entry, GRAPH_ADJACENCY, GraphIdentity, IN_ADJACENCY, Kind,
+    Provenance, RESULTS, Section, Writer,
+};
+
+/// Nodes, and entries, per group of the lists (module docs).
+pub const GROUP: u32 = 1 << 16;
+
+const GRAPH_TAG: &[u8; 8] = b"EGGRAPH\0";
+const COLUMN_TAG: &[u8; 8] = b"EGCOLUMN";
+
+/// The most bytes in one buffer: the limit of the project on a single allocation.
+const MAX_READ: u64 = MAX_ALLOCATION_BYTES;
+
+/// Bytes gathered before a call of the hash function: 16 of its 1 KiB chunks, which it
+/// hashes side by side with SIMD.
+const HASH_BUFFER: usize = 1 << 14;
+
+/// Groups of the lists decoded by one task, one after another: the buffers held at once
+/// are those of the tasks that run, so few tasks of several groups each keep a pass
+/// over a small graph within a small budget, as the blocks of the encoding did.
+const GROUPS_PER_TASK: NonZeroUsize = NonZeroUsize::new(8).expect("8 > 0");
+
+/// What the buffers of a pass over the lists are reserved as.
+const PURPOSE: &str = "graph digest";
+
+/// The digests [`compute`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Digests {
+    /// The graph identity.
+    pub graph: GraphIdentity,
+    /// The digest of each property column that has one, by the name of its column
+    /// section (`<scope>/arrow/<column>`).
+    pub columns: BTreeMap<String, ColumnDigest>,
+}
+
+impl Digests {
+    /// The parameters of the graph's provenance record that hold them: `graph`, and
+    /// `digest.<column section>` for each column.
+    pub fn parameters(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        let columns = self
+            .columns
+            .iter()
+            .map(|(name, d)| (ColumnDigest::parameter(name), d.to_string()));
+        std::iter::once(("graph".to_owned(), self.graph.to_string())).chain(columns)
+    }
+}
+
+/// Why [`compute`] failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum DigestError {
+    /// The source failed.
+    Read(ReadError),
+    /// The container failed: a record could not be written.
+    Container(ContainerError),
+    /// A section of the out-adjacency breaks its format.
+    Adjacency(FormatError),
+    /// A list of the out-adjacency is wrong: at this node, this.
+    List(u32, &'static str),
+    /// A section of the out-adjacency is missing.
+    Missing(String),
+    /// A column breaks its format.
+    Column(ColumnError),
+    /// A buffer did not fit the memory budget.
+    NoMemory,
+}
+
+impl fmt::Display for DigestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(e) => e.fmt(f),
+            Self::Container(e) => e.fmt(f),
+            Self::Adjacency(e) => e.fmt(f),
+            Self::List(node, what) => write!(f, "node {node} of the graph: {what}"),
+            Self::Missing(name) => write!(f, "the graph has no section {name}"),
+            Self::Column(e) => e.fmt(f),
+            Self::NoMemory => f.write_str("the buffers of the graph digest do not fit the budget"),
+        }
+    }
+}
+
+impl Error for DigestError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Read(e) => Some(e),
+            Self::Container(e) => Some(e),
+            Self::Adjacency(e) => Some(e),
+            Self::Column(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<ReadError> for DigestError {
+    fn from(e: ReadError) -> Self {
+        Self::Read(e)
+    }
+}
+
+impl From<ColumnError> for DigestError {
+    fn from(e: ColumnError) -> Self {
+        Self::Column(e)
+    }
+}
+
+impl From<ContainerError> for DigestError {
+    fn from(e: ContainerError) -> Self {
+        Self::Container(e)
+    }
+}
+
+/// Computes the graph identity of the graph whose sections are `entries` of `source`,
+/// directed or not, and the digest of each of its property columns but those of the
+/// in-adjacency (derived from the out-adjacency) and of results. Buffers are reserved
+/// against `memory`.
+///
+/// # Errors
+///
+/// [`DigestError`]: the out-adjacency is missing, a section breaks its format, the
+/// source failed, or a buffer did not fit.
+pub fn compute<'a, S: ByteSource + Sync>(
+    source: &'a S,
+    entries: impl IntoIterator<Item = &'a Entry>,
+    directed: bool,
+    memory: &Memory,
+) -> Result<Digests, DigestError> {
+    let entries: BTreeMap<&str, &Entry> = entries.into_iter().map(|e| (&*e.name, e)).collect();
+    let section = |suffix: &str| entries.get(&*format!("{GRAPH_ADJACENCY}{suffix}")).copied();
+    let missing = |suffix: &str| DigestError::Missing(format!("{GRAPH_ADJACENCY}{suffix}"));
+    let index_entry = section(".index").ok_or_else(|| missing(".index"))?;
+    let data_entry = section(".data").ok_or_else(|| missing(".data"))?;
+    let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let index_bytes = section_bytes(source, index_entry, &mut held)?;
+    held.try_grow(index_entry.len.saturating_mul(2))
+        .map_err(|_| DigestError::NoMemory)?;
+    let index = AdjacencyIndex::parse(&index_bytes).map_err(DigestError::Adjacency)?;
+    let events_bytes = match (index.has_events(), section(".events")) {
+        (false, _) => None,
+        (true, None) => return Err(missing(".events")),
+        (true, Some(entry)) => {
+            let bytes = section_bytes(source, entry, &mut held)?;
+            held.try_grow(entry.len.saturating_mul(2))
+                .map_err(|_| DigestError::NoMemory)?;
+            Some(bytes)
+        }
+    };
+    let events = events_bytes
+        .as_deref()
+        .map(|b| AdjacencyEvents::parse(b, &index))
+        .transpose()
+        .map_err(DigestError::Adjacency)?;
+    if let Some(events) = &events {
+        events.check().map_err(DigestError::Adjacency)?;
+    }
+    let data = Bytes::of(source, data_entry);
+    if data.len != index.data_bytes() {
+        return Err(DigestError::Adjacency(FormatError::Length {
+            expected: index.data_bytes(),
+            actual: data.len,
+        }));
+    }
+    let found = scan(&index, &data, events.as_ref(), memory, true).map_err(|stop| match stop {
+        Stop::Bad(node, what) => DigestError::List(node, what),
+        Stop::NoMemory => DigestError::NoMemory,
+        Stop::Read(e) => DigestError::Read(e),
+    })?;
+    let events = events
+        .as_ref()
+        .map_or(index.entries(), AdjacencyEvents::events);
+    let graph = graph_identity(
+        u64::from(index.nodes()),
+        directed,
+        index.entries(),
+        events,
+        &found.leaves,
+    );
+    drop(held);
+    let mut columns = BTreeMap::new();
+    for (name, entry) in &entries {
+        let Some(layout_name) = digested_column(entry) else {
+            continue;
+        };
+        let layout_entry = entries
+            .get(&*layout_name)
+            .ok_or_else(|| DigestError::Missing(layout_name.clone()))?;
+        if layout_entry.len > MAX_LAYOUT_BYTES {
+            return Err(ColumnError::Invalid("a layout section exceeds 16 MiB").into());
+        }
+        let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+        let bytes = section_bytes(source, layout_entry, &mut held)?;
+        let layout = ColumnLayout::parse(&bytes)?;
+        let column = Column::open(&layout, Section::of(source, entry))?;
+        let (_, digest) = column.check_values()?;
+        columns.insert((*name).to_owned(), digest);
+    }
+    Ok(Digests { graph, columns })
+}
+
+/// Records what a build records (spec § 6): adds `record`, with the graph identity and
+/// the column digests of the graph `writer` holds among its parameters, as the
+/// provenance record `name`, and makes it the record of every section that has none.
+/// The graph is directed or not as `directed` says. Nothing is added when a digest
+/// cannot be computed.
+///
+/// # Errors
+///
+/// As [`compute`], and [`DigestError::Container`] when the record cannot be added.
+pub fn seal<S: ByteSink + Sync>(
+    writer: &mut Writer<S>,
+    name: &str,
+    mut record: Provenance,
+    directed: bool,
+    memory: &Memory,
+) -> Result<(), DigestError> {
+    let digests = compute(writer.sink(), writer.entries(), directed, memory)?;
+    record.parameters.extend(digests.parameters());
+    let bare: Vec<String> = writer
+        .entries()
+        .filter(|e| e.provenance.is_none() && e.kind != Kind::PROVENANCE)
+        .map(|e| e.name.to_string())
+        .collect();
+    writer.add_provenance(name, &record)?;
+    for section in bare {
+        writer.set_provenance(&section, Some(name))?;
+    }
+    Ok(())
+}
+
+/// The name of the layout section of `entry` when it is a column with a digest of its
+/// own: a column section (kind 7) that holds neither a column of the in-adjacency nor
+/// one of a result.
+pub(crate) fn digested_column(entry: &Entry) -> Option<String> {
+    let name = &*entry.name;
+    if entry.kind != Kind::COLUMN || name.starts_with(IN_ADJACENCY) || name.starts_with(RESULTS) {
+        return None;
+    }
+    let (scope, column) = name.split_once("/arrow/")?;
+    Some(format!("{scope}/layout/{column}"))
+}
+
+/// The graph identity of a graph of `nodes` nodes, directed or not, with `pairs` entries
+/// in its out-adjacency and `events` events (`pairs` without a `.events` section),
+/// whose groups hash to `leaves`, in order.
+pub(crate) fn graph_identity(
+    nodes: u64,
+    directed: bool,
+    pairs: u64,
+    events: u64,
+    leaves: &[[u8; 32]],
+) -> GraphIdentity {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(GRAPH_TAG);
+    hasher.update(&nodes.to_le_bytes());
+    hasher.update(&[u8::from(directed)]);
+    hasher.update(&pairs.to_le_bytes());
+    hasher.update(&events.to_le_bytes());
+    for leaf in leaves {
+        hasher.update(leaf);
+    }
+    GraphIdentity::from_bytes(*hasher.finalize().as_bytes())
+}
+
+/// The hash of one group of lists: for each node its degree (`u64`), then each
+/// neighbour (`u32`), each followed by its number of events (`u64`) when the graph has
+/// more events than pairs. The bytes are gathered on the stack, so that the hash
+/// function sees whole runs of its chunks and the pass allocates nothing for them.
+struct Leaf {
+    hasher: blake3::Hasher,
+    buf: [u8; HASH_BUFFER],
+    len: usize,
+    events: bool,
+}
+
+impl Leaf {
+    fn new(events: bool) -> Self {
+        Self {
+            hasher: blake3::Hasher::new(),
+            buf: [0; HASH_BUFFER],
+            len: 0,
+            events,
+        }
+    }
+
+    fn degree(&mut self, d: u32) {
+        self.put(&u64::from(d).to_le_bytes());
+    }
+
+    fn entry(&mut self, target: u32, events: u64) {
+        self.put(&target.to_le_bytes());
+        if self.events {
+            self.put(&events.to_le_bytes());
+        }
+    }
+
+    fn put(&mut self, bytes: &[u8]) {
+        if self.len + bytes.len() > HASH_BUFFER {
+            self.hasher.update(&self.buf[..self.len]);
+            self.len = 0;
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        self.hasher.update(&self.buf[..self.len]);
+        *self.hasher.finalize().as_bytes()
+    }
+}
+
+/// The digest of a column's values, fed row by row (spec § 6, "Column digests").
+pub(crate) struct ColumnHasher {
+    head: [u8; 25],
+    values: blake3::Hasher,
+    nulls: blake3::Hasher,
+    buf: Vec<u8>,
+}
+
+impl ColumnHasher {
+    /// A digest of a column of `rows` rows whose type has the layout code `code` and
+    /// parameters `p1`, `p2`.
+    pub(crate) fn new(code: u8, p1: u32, p2: u32, rows: u64) -> Self {
+        let mut head = [0u8; 25];
+        head[..8].copy_from_slice(COLUMN_TAG);
+        head[8] = code;
+        head[9..13].copy_from_slice(&p1.to_le_bytes());
+        head[13..17].copy_from_slice(&p2.to_le_bytes());
+        head[17..].copy_from_slice(&rows.to_le_bytes());
+        Self {
+            head,
+            values: blake3::Hasher::new(),
+            nulls: blake3::Hasher::new(),
+            buf: Vec::with_capacity(HASH_BUFFER + 16),
+        }
+    }
+
+    /// The bytes of the next values, in row order.
+    pub(crate) fn values(&mut self, bytes: &[u8]) {
+        if bytes.len() >= HASH_BUFFER {
+            self.flush();
+            self.values.update(bytes);
+            return;
+        }
+        self.buf.extend_from_slice(bytes);
+        if self.buf.len() >= HASH_BUFFER {
+            self.flush();
+        }
+    }
+
+    /// Row `row` is null.
+    pub(crate) fn null(&mut self, row: u64) {
+        self.nulls.update(&row.to_le_bytes());
+    }
+
+    fn flush(&mut self) {
+        self.values.update(&self.buf);
+        self.buf.clear();
+    }
+
+    pub(crate) fn finish(mut self) -> ColumnDigest {
+        self.flush();
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&self.head);
+        hasher.update(self.values.finalize().as_bytes());
+        hasher.update(self.nulls.finalize().as_bytes());
+        ColumnDigest::from_bytes(*hasher.finalize().as_bytes())
+    }
+}
+
+/// What one pass over the lists of an adjacency found.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scan {
+    pub(crate) loops: u64,
+    /// The sum of `pair(v, t)` times its stored events over every entry `t` of the list
+    /// of `v`.
+    pub(crate) forward: u64,
+    /// The sum of `pair(t, v)` over the same entries.
+    pub(crate) backward: u64,
+    /// The hash of each group, in order, when asked for.
+    pub(crate) leaves: Vec<[u8; 32]>,
+}
+
+impl Scan {
+    fn add(mut self, other: Self) -> Self {
+        self.loops += other.loops;
+        self.forward = self.forward.wrapping_add(other.forward);
+        self.backward = self.backward.wrapping_add(other.backward);
+        self.leaves.extend(other.leaves);
+        self
+    }
+}
+
+/// A 64-bit hash of the ordered pair `(u, v)`: the finalizer of `SplitMix64`, a
+/// bijection, so two different pairs never share a hash. Damage makes the sums of
+/// [`Scan`] of two different sets of pairs equal only by a 2^-64 accident; a file
+/// crafted to make them collide can, which the section hashes do not prevent either.
+fn pair(u: u32, v: u32) -> u64 {
+    let mut z = (u64::from(u) << 32) | u64::from(v);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Why a scan stopped.
+pub(crate) enum Stop {
+    /// A list is wrong: at this node, this.
+    Bad(u32, &'static str),
+    /// A buffer does not fit in the memory budget or the single-allocation limit.
+    NoMemory,
+    /// The source failed.
+    Read(ReadError),
+}
+
+/// The bytes of one section: borrowed when the source is in memory or mapped, read in
+/// pieces otherwise.
+pub(crate) struct Bytes<'f, S> {
+    source: &'f S,
+    pub(crate) mapped: Option<&'f [u8]>,
+    offset: u64,
+    pub(crate) len: u64,
+}
+
+impl<'f, S: ByteSource> Bytes<'f, S> {
+    pub(crate) fn of(source: &'f S, entry: &Entry) -> Self {
+        Self {
+            source,
+            mapped: source.slice(entry.offset..entry.offset.saturating_add(entry.len)),
+            offset: entry.offset,
+            len: entry.len,
+        }
+    }
+
+    /// Bytes `range` of the section, borrowed or read into `buf` (reserved in `held`).
+    pub(crate) fn get<'b>(
+        &self,
+        start: u64,
+        end: u64,
+        buf: &'b mut Vec<u8>,
+        held: &mut Reservation,
+    ) -> Result<&'b [u8], Stop>
+    where
+        'f: 'b,
+    {
+        if let Some(all) = self.mapped {
+            return Ok(&all[small(start)..small(end)]);
+        }
+        lengthen(buf, small(end - start), held)?;
+        self.source
+            .read_at(self.offset + start, buf)
+            .map_err(Stop::Read)?;
+        Ok(buf)
+    }
+}
+
+/// The bytes of the section `entry`, whole, reserved in `held`.
+fn section_bytes<'f, S: ByteSource>(
+    source: &'f S,
+    entry: &Entry,
+    held: &mut Reservation,
+) -> Result<Cow<'f, [u8]>, DigestError> {
+    match whole(source, entry, held) {
+        Ok(bytes) => Ok(bytes),
+        Err(Stop::Read(e)) => Err(DigestError::Read(e)),
+        Err(_) => Err(DigestError::NoMemory),
+    }
+}
+
+/// The bytes of the section `entry`, whole, borrowed or read into a buffer reserved in
+/// `held`.
+pub(crate) fn whole<'f, S: ByteSource>(
+    source: &'f S,
+    entry: &Entry,
+    held: &mut Reservation,
+) -> Result<Cow<'f, [u8]>, Stop> {
+    let bytes = Bytes::of(source, entry);
+    if let Some(all) = bytes.mapped {
+        return Ok(Cow::Borrowed(all));
+    }
+    let mut buf = Vec::new();
+    bytes.get(0, bytes.len, &mut buf, held)?;
+    Ok(Cow::Owned(buf))
+}
+
+/// Makes `buf` `len` long, `held` covering its capacity. A buffer that grows gets exactly
+/// `len`, and while it moves, `held` covers the old block beside the new one: a doubled
+/// capacity, or the old block, would be heap no reservation holds, as large as the
+/// longest list (a hub's).
+fn lengthen<T: Copy + Default>(
+    buf: &mut Vec<T>,
+    len: usize,
+    held: &mut Reservation,
+) -> Result<(), Stop> {
+    if len > buf.capacity() {
+        let size = size_of::<T>() as u64;
+        let (old, new) = (buf.capacity() as u64 * size, len as u64 * size);
+        if new > MAX_READ || held.try_resize(held.bytes().max(old + new)).is_err() {
+            return Err(Stop::NoMemory);
+        }
+        buf.reserve_exact(len - buf.len());
+        held.shrink(held.bytes().saturating_sub(buf.capacity() as u64 * size));
+    }
+    buf.resize(len, T::default());
+    Ok(())
+}
+
+/// The groups of the lists of `index` (module docs), as the node each starts at, then
+/// the node count.
+fn group_starts(index: &AdjacencyIndex) -> Vec<u32> {
+    let nodes = index.nodes();
+    let entry = |v: u32| index.entry_offset(NodeId::new(v)).get();
+    // The first node at or after `from` whose list starts at entry `at` or later.
+    let first_from = |from: u32, at: u64| {
+        let (mut lo, mut hi) = (from, nodes);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if entry(mid) < at {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    let mut starts = vec![0];
+    let mut v = 0;
+    while v < nodes {
+        let run = entry(v) / u64::from(GROUP);
+        let next_multiple = (v / GROUP + 1).saturating_mul(GROUP).min(nodes);
+        let next_run = first_from(v + 1, (run + 1) * u64::from(GROUP));
+        v = next_multiple.min(next_run);
+        starts.push(v);
+    }
+    starts
+}
+
+/// Decodes every list of an adjacency, in parallel by groups, and checks it: every
+/// neighbour below the node count, every list strictly increasing, the events whole.
+/// With `digest`, hashes each group too.
+pub(crate) fn scan<S: ByteSource + Sync>(
+    index: &AdjacencyIndex,
+    data: &Bytes<'_, S>,
+    events: Option<&AdjacencyEvents<'_>>,
+    memory: &Memory,
+    digest: bool,
+) -> Result<Scan, Stop> {
+    let nodes = index.nodes();
+    let many_events = events.is_some_and(|e| e.events() > index.entries());
+    let starts = group_starts(index);
+    let decoder = Decoder::best();
+    let per_task = par::map_ranges(starts.len() - 1, GROUPS_PER_TASK, |groups| {
+        let (mut piece, mut list) = (Vec::new(), Vec::new());
+        let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+        let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+        let mut found = Scan::default();
+        for g in groups {
+            let group: Range<u32> = starts[g]..starts[g + 1];
+            let mut leaf = digest.then(|| Leaf::new(many_events));
+            let first = index.entry_offset(NodeId::new(group.start)).get();
+            let mut multiplicities = match events {
+                Some(e) => Some(
+                    e.multiplicities_from(first)
+                        .map_err(|_| Stop::Bad(group.start, "its events do not read"))?,
+                ),
+                None => None,
+            };
+            // A group holds about GROUP entries but for one long list, as a block of
+            // the encoding does: its records are read at once.
+            let range = index.data_range(group.clone());
+            let bytes = data.get(range.start, range.end, &mut piece, &mut piece_held)?;
+            for v in group {
+                let d = index.degree(NodeId::new(v));
+                if let Some(leaf) = &mut leaf {
+                    leaf.degree(d);
+                }
+                if d == 0 {
+                    continue;
+                }
+                // Room for the SIMD decoders' last group (the codec's `Batch` keeps it).
+                let room = usize::try_from(d).map_or(usize::MAX, |d| d.saturating_add(3));
+                if list.len() < room {
+                    lengthen(&mut list, room, &mut list_held)?;
+                }
+                let record = index.record_range(NodeId::new(v));
+                let corrupt = || Stop::Bad(v, "its record does not decode");
+                let rec = &bytes[small(record.start - range.start)..];
+                let used = decoder
+                    .list(rec, v, small(u64::from(d)), small(u64::from(d)), &mut list)
+                    .map_err(|_| corrupt())?;
+                if used as u64 != record.end - record.start {
+                    return Err(corrupt());
+                }
+                let mut previous = None;
+                for &t in &list[..small(u64::from(d))] {
+                    if t >= nodes {
+                        return Err(Stop::Bad(v, "a neighbour is not below the number of nodes"));
+                    }
+                    if previous.is_some_and(|p| t <= p) {
+                        return Err(Stop::Bad(v, "its list is not strictly increasing"));
+                    }
+                    previous = Some(t);
+                    let m = match multiplicities.as_mut() {
+                        Some(m) => m.next().ok_or(Stop::Bad(v, "its events end early"))?,
+                        None => 1,
+                    };
+                    if let Some(leaf) = &mut leaf {
+                        leaf.entry(t, m);
+                    }
+                    found.loops += u64::from(t == v);
+                    found.forward = found.forward.wrapping_add(pair(v, t).wrapping_mul(m));
+                    found.backward = found.backward.wrapping_add(pair(t, v).wrapping_mul(m));
+                }
+            }
+            if let Some(leaf) = leaf {
+                found.leaves.push(leaf.finish());
+            }
+        }
+        Ok(found)
+    });
+    per_task
+        .into_iter()
+        .try_fold(Scan::default(), |all, task| Ok(all.add(task?)))
+}

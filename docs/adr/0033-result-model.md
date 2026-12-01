@@ -50,12 +50,14 @@ the 1.x format accepts both (`eg-container.md` § 6).
 **One stored key per result**, which names its columns. Ranking, top-k and the maximum
 are helpers on the shared type, written once.
 
-**Before the `.eg` freeze** two choices about the stored form are taken, by
-`f1-15-eg-identity-and-results`: whether results are stored as Arrow columns with a
-column descriptor (name, type, domain) and a null rule, as property columns already are
-(kinds 7–9, `eg-columns.md`), instead of the EGRES values of `eg-container.md` § 6; and
-the graph identity as a logical digest computed at build, so that a re-encoding of the
-same graph keeps every stored result.
+**The stored form** (`eg-container.md` § 6, decided by `f1-15-eg-identity-and-results`):
+each column of a result is a property column (kinds 7–9, `eg-columns.md`) under the
+result's name, with a column descriptor (the Arrow field, and in the key the domain and
+each column's role: node id, group key or value) and a null rule (a null means "no value
+for this row", never a sentinel). A result is keyed by the graph identity, a digest of the
+logical graph computed at build, so a re-encoding of the same graph keeps every stored
+result; it names the columns it read by their digests, so a changed column makes stale
+only the results that read it.
 
 ## Evidence
 
@@ -65,13 +67,19 @@ same graph keeps every stored result.
 - r8 and r6 T1 (ADR 0021): external engines and Arrow consumers need u64 ids, so the
   public side must not be fixed at u32.
 
-Nothing was measured for this decision; it is a schema.
+Nothing was measured for the model; it is a schema. For the stored form, an exploratory
+A/B (`f1-15-eg-identity-and-results`, an in-memory file, f64 values, interleaved, a
+loaded machine): reading every value of a result costs 0.78× to 0.93× in the Arrow form
+of what it costs in EGRES from 2^20 to 2^27 values, and a look-up 1.6 to 3 µs more (the
+layout section and the check of the framing). EGRES with a descriptor would need its own
+reader, fuzz target and Python reader beside those of the columns, and no Arrow tool
+would read it.
 
 ## Consequences
 
 - `f1-02-result-model` builds it, takes #248's run facts, and moves every existing
-  result to it. `f1-15-eg-identity-and-results` decides its stored form; the `.eg` freeze
-  (#273, in F5) fixes it.
+  result to it, in the stored form of `eg-container.md` § 6; the `.eg` freeze (#273, in
+  F5) fixes it and removes the EGRES form (kind 10).
 - `docs/api-sketch.md` describes results by domain and schema; the Python `Table` and the
   CLI's table output read the schema from the registry.
 - A derived result names the results it was computed from, by key and section hash

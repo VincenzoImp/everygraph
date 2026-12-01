@@ -23,3 +23,4 @@ labels: type:experiment, area:format, P0, risk:medium, size:M, lab-evidence
 - [ ] The counts on `main`, by cause, in a lab README with the commands
 - [ ] The go/no-go with its evidence in `docs/FINDINGS.md` and in `docs/spec/eg-adjacency.md` § 4
 - [ ] On go: the specification, reader, writer and fuzz target in the same or a follow-up pull request that {{#m2-36-format-freeze}} depends on
+- [ ] On go: a graph with chunked records has the graph identity of the same graph without them (`crates/everygraph-format/tests/identity.rs`; the identity is a digest of the lists, `docs/spec/eg-container.md` § 6, moved here from {{#f1-15-eg-identity-and-results}})

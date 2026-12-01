@@ -10,6 +10,7 @@
 //! | Module | What it holds |
 //! |---|---|
 //! | [`graph`] | the input graph as the oracle sees it: one row per event, before any semantics |
+//! | [`identity`] | the graph identity of the `.eg` specification, from the lists |
 //! | [`generators`], [`corpus`] | deterministic graph generators (seeded by [`rng`], whose output never changes) and the fixed CI and nightly corpora |
 //! | [`strategies`] | `proptest` strategies over the generators |
 //! | [`exchange`] | the on-disk exchange form shared with Python and external programs |
@@ -66,6 +67,7 @@ pub mod external;
 pub mod generators;
 pub mod golden;
 pub mod graph;
+pub mod identity;
 pub mod invariants;
 pub mod kernel;
 pub mod ldbc;

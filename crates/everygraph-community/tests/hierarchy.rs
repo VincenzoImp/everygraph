@@ -36,6 +36,7 @@ use everygraph_format::adjacency::{IndexBuilder, append_record, encode, encode_e
 use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer,
 };
+use everygraph_format::identity;
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_io::faults::{Faulty, Plan};
 use everygraph_kernels::edge_map::{Csr, Settings};
@@ -108,14 +109,20 @@ fn graph_file(lists: &Lists) -> Writer<Mem> {
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record).unwrap();
     for (name, kind, bytes) in [
         ("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index),
         ("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data),
     ] {
-        w.add_section(name, kind, bytes, Some("provenance/ingest"))
-            .unwrap();
+        w.add_section(name, kind, bytes, None).unwrap();
     }
+    identity::seal(
+        &mut w,
+        "provenance/ingest",
+        record,
+        false,
+        &Memory::unlimited(),
+    )
+    .unwrap();
     w.commit().unwrap();
     w
 }
@@ -130,7 +137,7 @@ fn about() -> Provenance {
 /// `lists` and the hierarchy of `c` in one committed file, and the hierarchy's key.
 fn stored(lists: &Lists, c: &Communities, o: &Options) -> (Vec<u8>, ResultKey) {
     let mut w = graph_file(lists);
-    let key = hierarchy::key(w.graph_identity(), o).unwrap();
+    let key = hierarchy::key(w.graph_identity().unwrap(), o).unwrap();
     let memory = Memory::unlimited();
     store(
         &mut w,
@@ -359,7 +366,7 @@ fn a_level_stored_alone_from_the_graph_is_the_same_level() {
     let mut alone = Vec::new();
     for level in 1..=h.levels() {
         let m = by_smallest(&h.membership(level, &memory).unwrap());
-        let k = ResultKey::new(w.graph_identity(), "communities", 1, true)
+        let k = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true)
             .unwrap()
             .with("level", &level.to_string())
             .unwrap();
@@ -464,7 +471,7 @@ fn communities_that_are_not_nested_partitions_are_refused() {
     let lists = Lists::from_pairs(4, &[(0, 1), (2, 3)]);
     let memory = Memory::unlimited();
     let mut w = graph_file(&lists);
-    let key = ResultKey::new(w.graph_identity(), "communities", 1, true).unwrap();
+    let key = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true).unwrap();
     for maps in [
         vec![&[1_u32, 0, 0, 1][..]],
         vec![&[0, 0, 1][..]],
@@ -636,7 +643,7 @@ fn a_quotient_too_heavy_to_sum_is_refused() {
     let bytes = graph_file(&lists).into_sink().into_inner();
     let heavy = BTreeMap::from([((0, 0), (1_u64 << 63) + 1)]);
     let mut w = Writer::update(MemorySource::new(bytes.clone())).unwrap();
-    let k = ResultKey::new(w.graph_identity(), "communities", 1, true)
+    let k = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true)
         .unwrap()
         .with("heavy", "1")
         .unwrap();
@@ -770,7 +777,8 @@ fn a_failing_write_leaves_no_result_or_all_of_it() {
     let key = hierarchy::key(
         Container::open(MemorySource::new(&base[..]))
             .unwrap()
-            .graph_identity(),
+            .graph_identity()
+            .unwrap(),
         &o,
     )
     .unwrap();

@@ -43,7 +43,11 @@ fn record(operation: &str) -> Provenance {
             algorithm: "blake3".into(),
             digest: vec![9; 32],
         }],
-        parameters: [("seed".to_owned(), "42".to_owned())].into_iter().collect(),
+        // The container reads the graph identity from the graph's record (spec § 6).
+        parameters: [("graph", "ab".repeat(32)), ("seed", "42".to_owned())]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
     }
 }
 
@@ -1122,7 +1126,7 @@ fn add_a_result(w: &mut Writer<&mut Recording>) -> States {
 #[test]
 fn a_crash_while_storing_or_replacing_a_result_leaves_one_whole_state() {
     check_crashes(base_file(), |w| {
-        let key = ResultKey::new(w.graph_identity(), "pagerank", 1, true)
+        let key = ResultKey::new(w.graph_identity().unwrap(), "pagerank", 1, true)
             .unwrap()
             .with("damping", "0.85")
             .unwrap();

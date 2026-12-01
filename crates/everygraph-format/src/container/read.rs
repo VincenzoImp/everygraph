@@ -3,13 +3,14 @@
 //! Opening a container and reading its sections (`docs/spec/eg-container.md` § 7).
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use everygraph_core::{AccessHint, ByteSource, ReadError};
 
 use super::layout::{self, BLOCK_USIZE, Block, Header, KNOWN_REQUIRED, padded, small};
 use super::{
-    Codec, ContainerError, Entry, HEADER_BYTES, Kind, MAX_PROVENANCE_BYTES, Provenance,
-    SEGMENT_PREFIX,
+    Codec, ContainerError, Entry, GraphIdentity, HEADER_BYTES, Kind, MAX_PROVENANCE_BYTES,
+    Provenance, SEGMENT_PREFIX,
 };
 
 /// Bytes read at a time when a section is hashed from a source that is not in memory.
@@ -30,6 +31,8 @@ pub struct Container<S> {
     entries: Vec<Entry>,
     recovered_from: Option<u64>,
     unreadable_block: Option<u32>,
+    /// The graph identity, read from the graph's provenance record on first use.
+    pub(super) identity: OnceLock<GraphIdentity>,
 }
 
 /// What the header read found.
@@ -156,6 +159,7 @@ impl<S: ByteSource> Container<S> {
                         // included: an update then needs consent.
                         recovered_from: (position > 0).then_some(newest.generation),
                         unreadable_block: heads.unreadable,
+                        identity: OnceLock::new(),
                     });
                 }
                 Err(e) => {
@@ -309,24 +313,7 @@ impl<S: ByteSource> Container<S> {
     /// As [`provenance`](Self::provenance), and [`ContainerError::NotProvenance`] when the
     /// section is not a provenance record.
     pub fn read_provenance(&self, name: &str) -> Result<Provenance, ContainerError> {
-        let entry = self.entry(name)?;
-        if entry.kind != Kind::PROVENANCE {
-            return Err(ContainerError::NotProvenance(name.to_owned()));
-        }
-        if entry.len > MAX_PROVENANCE_BYTES {
-            return Err(ContainerError::TooLarge(
-                "a provenance record exceeds 16 MiB",
-            ));
-        }
-        let section = self.section(name)?;
-        let mut bytes = vec![0u8; small(entry.len)];
-        section.read_at(0, &mut bytes)?;
-        if *blake3::hash(&bytes).as_bytes() != entry.hash {
-            return Err(ContainerError::Damaged {
-                name: name.to_owned(),
-            });
-        }
-        Provenance::decode(&bytes)
+        read_record(&self.source, self.entry(name)?)
     }
 
     /// The end of the committed part of the file: the end of the TOC's padding. A
@@ -366,6 +353,7 @@ impl<S: ByteSource> Container<S> {
             entries: self.entries,
             recovered_from: self.recovered_from,
             unreadable_block: self.unreadable_block,
+            identity: self.identity,
         })
     }
 
@@ -439,6 +427,35 @@ fn read_toc<S: ByteSource>(source: &S, header: &Header) -> Result<Vec<Entry>, Co
     Ok(entries)
 }
 
+/// Decodes the provenance record `entry` of `source`, checked against its hash.
+pub(super) fn read_record<S: ByteSource>(
+    source: &S,
+    entry: &Entry,
+) -> Result<Provenance, ContainerError> {
+    if entry.kind != Kind::PROVENANCE {
+        return Err(ContainerError::NotProvenance(entry.name.to_string()));
+    }
+    if entry.codec != Codec::NONE {
+        return Err(ContainerError::UnsupportedCodec {
+            name: entry.name.to_string(),
+            codec: entry.codec,
+        });
+    }
+    if entry.len > MAX_PROVENANCE_BYTES {
+        return Err(ContainerError::TooLarge(
+            "a provenance record exceeds 16 MiB",
+        ));
+    }
+    let mut bytes = vec![0u8; small(entry.len)];
+    source.read_at(entry.offset, &mut bytes)?;
+    if *blake3::hash(&bytes).as_bytes() != entry.hash {
+        return Err(ContainerError::Damaged {
+            name: entry.name.to_string(),
+        });
+    }
+    Provenance::decode(&bytes)
+}
+
 /// BLAKE3 of `len` bytes of `source` at `offset`.
 pub(crate) fn hash_range<S: ByteSource + ?Sized>(
     source: &S,
@@ -470,7 +487,16 @@ pub struct Section<'a, S> {
     len: u64,
 }
 
-impl<S> Section<'_, S> {
+impl<'a, S> Section<'a, S> {
+    /// The bytes of `entry` in `source`.
+    pub(crate) fn of(source: &'a S, entry: &Entry) -> Self {
+        Self {
+            source,
+            offset: entry.offset,
+            len: entry.len,
+        }
+    }
+
     /// Where the section starts in the file.
     #[must_use]
     pub fn offset(&self) -> u64 {

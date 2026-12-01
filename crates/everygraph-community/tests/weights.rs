@@ -637,7 +637,7 @@ fn bad_weights_and_options_are_refused() {
     // A weighted hierarchy is not stored: its volumes are in the units of its scale.
     let c = leiden_weighted(&csr, EdgeWeights::Pairs(&l.out), &memory, s, &o).unwrap();
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let key = hierarchy::key(w.graph_identity(), &o).unwrap();
+    let key = hierarchy::key(w.graph_identity().unwrap(), &o).unwrap();
     let e = hierarchy::store(&mut w, &key, &Provenance::default(), &csr, &memory, s, &c);
     assert!(matches!(e, Err(HierarchyError::Argument(_))), "{e:?}");
     // Zero weights are allowed: a graph whose total is 0 leaves every node alone.

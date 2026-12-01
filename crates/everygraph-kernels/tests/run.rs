@@ -29,16 +29,24 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
         run(&Operation::Degrees, &Lanes::out(&plan, false), &memory)
     })
     .unwrap();
-    let mut computed_on = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    computed_on
-        .add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, b"a", None)
+    // A graph file whose graph record gives the identity `digits` repeated.
+    let file = |digits: &str| {
+        let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+        let mut record = Provenance::default();
+        record.parameters.insert("graph".into(), digits.repeat(64));
+        w.add_provenance("p", &record).unwrap();
+        w.add_section(
+            "adjacency.out.index",
+            Kind::ADJACENCY_INDEX,
+            b"a",
+            Some("p"),
+        )
         .unwrap();
-    let graph = computed_on.graph_identity();
+        w
+    };
+    let graph = file("a").graph_identity().unwrap();
     // The file was replaced while the run computed: it now holds another graph.
-    let mut replaced = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    replaced
-        .add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, b"b", None)
-        .unwrap();
+    let mut replaced = file("b");
     let refused = store(
         &mut replaced,
         &Operation::Degrees,
@@ -65,7 +73,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     assert_eq!(values(&output), [2, 2, 3, 1]);
 
     let mut writer = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let graph = writer.graph_identity();
+    let graph = writer.graph_identity().unwrap();
     store(
         &mut writer,
         &Operation::Degrees,
@@ -105,7 +113,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
         precision: Precision::Full,
         weight,
     };
-    let key = |op: Operation<'_>| op.key(file.graph_identity()).unwrap();
+    let key = |op: Operation<'_>| op.key(file.graph_identity().unwrap()).unwrap();
     assert_ne!(
         key(damped(0.85, Weight::Pairs)),
         key(damped(0.5, Weight::Pairs))

@@ -18,6 +18,7 @@ use everygraph_community::{Options, leiden};
 use everygraph_core::{Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_kernels::edge_map::{Csr, Settings};
 use libfuzzer_sys::fuzz_target;
@@ -60,21 +61,19 @@ fn build(bytes: &[u8]) -> Option<Vec<u8>> {
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record).ok()?;
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index, Some("provenance/ingest"))
-        .ok()?;
-    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data, Some("provenance/ingest"))
-        .ok()?;
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index, None).ok()?;
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data, None).ok()?;
+    identity::seal(&mut w, "provenance/ingest", record, false, &Memory::unlimited()).ok()?;
     let csr = Csr::new(&offsets, &targets).ok()?;
     let memory = Memory::unlimited();
     let options = Options::default();
     let c = leiden(&csr, &memory, Settings::default(), &options).expect("a graph");
-    let key = hierarchy::key(w.graph_identity(), &options).expect("a key");
+    let key = hierarchy::key(w.graph_identity().unwrap(), &options).expect("a key");
     store(&mut w, &key, &Provenance::default(), &csr, &memory, Settings::default(), &c)
         .expect("the hierarchy is stored");
     let o = MapOptions { fan_out: 4..=4, leaf: 4, ..MapOptions::default() };
     let tree = map::build(&csr, &memory, Settings::default(), &c.membership, &o).expect("a map");
-    let key = map::key(w.graph_identity(), &o).expect("a key");
+    let key = map::key(w.graph_identity().unwrap(), &o).expect("a key");
     map::store(&mut w, &key, &Provenance::default(), &csr, &memory, Settings::default(), &tree)
         .expect("the map is stored");
     w.commit().expect("commit");

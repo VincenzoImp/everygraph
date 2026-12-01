@@ -5,7 +5,8 @@ alone, to show that the specification is enough (#28). Standard library only: BL
 is not in hashlib, so a plain implementation of it follows the reader (the `blake3`
 package is used instead when installed).
 
-    eg_container.py list FILE [--json]   the sections of the newest usable commit
+    eg_container.py list FILE [--json]   the sections of the newest usable commit, with
+                                         the graph identity and the column digests
     eg_container.py verify FILE          check every hash, every padding, the length
 """
 import json
@@ -90,10 +91,54 @@ def open_container(f):  # § 7: two reads
     raise SystemExit("no usable table of contents")
 
 
-def identity(found):  # § 6: BLAKE3 of (kind, name length, name, hash) of the graph's sections
-    # In name order, as the TOC holds them; the in-adjacency is derived, so left out.
-    graph = [e for e in found if e[1] in (2, 3, 4, 5, 7) and not e[0].startswith("adjacency.in.")]
-    return blake3(b"".join(struct.pack("<II", e[1], len(e[0].encode())) + e[0].encode() + e[5] for e in graph)).hex()
+def record(f, entry):  # § 6: the parameters of a provenance record, checked against its hash
+    _, kind, codec, offset, length, h, _ = entry
+    need(kind == 1 and codec == 0 and length <= 16 << 20, "a provenance record")
+    f.seek(offset)
+    data = f.read(length)
+    need(len(data) == length and blake3(data) == h and data[:8] == b"EGPROV\0\0", "provenance record")
+    at = 32
+
+    def take(n):
+        nonlocal at
+        need(at + n <= len(data), "provenance record length")
+        at += n
+        return data[at - n:at]
+
+    def text():
+        return take(struct.unpack("<I", take(4))[0]).decode()
+
+    text(), text()  # engine, operation
+    for _ in range(struct.unpack("<I", take(4))[0]):  # inputs
+        text(), take(16), text(), take(struct.unpack("<I", take(4))[0])
+    parameters = dict((text(), text()) for _ in range(struct.unpack("<I", take(4))[0]))
+    need(at == len(data), "provenance record length")
+    return parameters
+
+
+def digest(text):  # 64 lowercase hexadecimal digits, or None
+    ok = isinstance(text, str) and len(text) == 64 and all(c in "0123456789abcdef" for c in text)
+    return text if ok else None
+
+
+def identity(f, found):  # § 6: the `graph` parameter of the out-adjacency's record
+    by_name = {e[0]: e for e in found}
+    index = by_name.get("adjacency.out.index")
+    if index is None:  # no graph: the identity of the graph of no node, undirected
+        return blake3(b"EGGRAPH\0" + struct.pack("<QBQQ", 0, 0, 0, 0)).hex()
+    if index[6] is None:
+        return None
+    return digest(record(f, by_name[index[6]]).get("graph"))
+
+
+def column_digests(f, found):  # § 6: `digest.<column section>` in each column's record
+    by_name, out = {e[0]: e for e in found}, {}
+    for e in found:
+        if e[1] == 7 and e[6] is not None:
+            d = digest(record(f, by_name[e[6]]).get("digest." + e[0]))
+            if d:
+                out[e[0]] = d
+    return out
 
 
 def zeros(f, start, end):  # the bytes start..end exist and are zero
@@ -171,10 +216,11 @@ def main(argv):
                 bad.append("(table of contents padding, or the file ends inside it)")
             print(f"{len(found)} sections, {len(bad)} damaged" + "".join(f"\nDAMAGED {n}" for n in bad))
             return 1 if bad else 0
+        graph, columns = identity(f, found), column_digests(f, found)
     keys = ("name", "kind", "codec", "offset", "length", "hash", "provenance")
     rows = [dict(zip(keys, e[:5] + [e[5].hex(), e[6]])) for e in found]
     if "--json" in argv:
-        print(json.dumps({"generation": generation, "recovered": recovered, "identity": identity(found), "sections": rows}))
+        print(json.dumps({"generation": generation, "recovered": recovered, "identity": graph, "columns": columns, "sections": rows}))
     else:
         print(f"commit {generation}, {len(rows)} sections")
         for r in rows:

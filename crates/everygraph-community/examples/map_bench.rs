@@ -41,6 +41,7 @@ use everygraph_community::map::{self, Kind, MapOptions, MapTree, StoredMap, Supe
 use everygraph_core::{Budget, Memory, par};
 use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_format::container::{Container, Kind as Section, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_format::verify::{Depth, verify};
 use everygraph_io::{FileSink, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Csr, Settings, Source};
@@ -97,17 +98,15 @@ fn store<S: Source>(
             .collect(),
         ..Provenance::default()
     };
-    w.add_provenance("provenance/ingest", &record)
-        .expect("record");
     for (name, kind, bytes) in [
         ("adjacency.out.index", Section::ADJACENCY_INDEX, index),
         ("adjacency.out.data", Section::ADJACENCY_DATA, data),
     ] {
-        w.add_section(name, kind, bytes, Some("provenance/ingest"))
-            .expect("section");
+        w.add_section(name, kind, bytes, None).expect("section");
     }
+    identity::seal(&mut w, "provenance/ingest", record, false, &memory).expect("the identity");
     w.commit().expect("commit");
-    let key = map::key(w.graph_identity(), o).expect("a key");
+    let key = map::key(w.graph_identity().expect("an identity"), o).expect("a key");
     let about = Provenance {
         engine: "map_bench".into(),
         ..Provenance::default()
