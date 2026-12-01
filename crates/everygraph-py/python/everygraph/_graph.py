@@ -601,7 +601,7 @@ class Graph:
         output = {"path": str(self.file), "kind": "result", "bytes": plan.estimate["output_bytes"]["value"]} if kept \
             else {"path": None, "kind": "none", "bytes": None}
         events.result(output, {"nodes": self.num_nodes, "rows": table.num_rows}, took, peak)
-        if progress is True and (took >= T_PLAN or cached):
+        if progress is True and (events.shown or took >= T_PLAN or cached):
             state = "kept" if cached else _text.duration(took)
             detail = "" if cached else _DETAIL.get(operation, lambda _m: "")(meta)
             print(f"  {operation:<13}{'█' * 16}  {detail:<32}  {state:>11}", file=sys.stderr)

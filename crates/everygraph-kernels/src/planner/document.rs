@@ -82,24 +82,6 @@ fn count(n: u64) -> String {
     out
 }
 
-/// A time estimate whose interval is wide: "about" and two significant digits (P-8).
-#[must_use]
-pub fn about(seconds: f64) -> String {
-    let round = |x: f64| {
-        let digits = if x >= 10.0 { 0 } else { 1 };
-        format!("{x:.digits$}")
-    };
-    if seconds < 1.0 {
-        format!("about {} ms", round(seconds * 1000.0))
-    } else if seconds < 120.0 {
-        format!("about {} s", round(seconds))
-    } else if seconds < 7200.0 {
-        format!("about {} min", round(seconds / 60.0))
-    } else {
-        format!("about {} h", round(seconds / 3600.0))
-    }
-}
-
 fn origin(o: Origin) -> &'static str {
     match o {
         Origin::Argument => "argument",
@@ -532,7 +514,7 @@ impl Plan<'_> {
                 json!({
                     "name": p.name,
                     "kept": p.kept,
-                    "seconds": estimate(p.seconds),
+                    "bytes_read": estimate(p.bytes_read),
                     "regime": regime_name(self.regime),
                 })
             })
@@ -571,10 +553,6 @@ impl Plan<'_> {
                 "memory_bytes": memory.map_or(0, |x| x.total()),
                 "memory_free_bytes": memory.map_or(0, |x| x.available()),
                 "memory_limit_bytes": memory.and_then(|x| x.limit),
-                "storage": {
-                    "kind": storage.map_or_else(|| "unknown".to_owned(), |s| s.kind.to_string()),
-                    "free_bytes": free_disk,
-                },
             },
             "budget": {
                 "memory_bytes": self.budget,
@@ -592,7 +570,6 @@ impl Plan<'_> {
             "steps": steps,
             "phases": phases,
             "estimate": {
-                "seconds": estimate(self.seconds),
                 "peak_memory_bytes": self.peak_estimate(),
                 "scratch_bytes": bytes(0, "exact"),
                 "output_bytes": bytes(if output_path.is_some() { self.cost.output } else { 0 }, "model"),
@@ -600,7 +577,7 @@ impl Plan<'_> {
             "scratch": {
                 "path": scratch_dir,
                 "from": "default",
-                "memory_backed": storage.is_some_and(|s| s.kind == everygraph_core::StorageKind::Memory),
+                "memory_backed": storage.is_some_and(|s| s.memory_backed),
                 "free_bytes": free_disk,
             },
             "output": output,
@@ -686,13 +663,12 @@ impl fmt::Display for Plan<'_> {
             .iter()
             .map(|p| format!("{} {}", p.name, advice_name(p.advice)))
             .collect();
-        writeln!(
+        write!(
             f,
             "  threads  {} · reads: {}",
             self.threads,
             advice.join(", ")
         )?;
-        write!(f, "  estimate {}", about(self.seconds.value))?;
         if let Some(r) = &self.refusal {
             write!(f, "\n\n  Ways forward:")?;
             for w in &r.ways_forward {

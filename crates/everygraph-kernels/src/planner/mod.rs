@@ -4,7 +4,8 @@
 //! any work, and shown as the plan of `docs/ux-contract.md` § 3.
 //!
 //! [`plan`] reads only what the graph file's index and the machine say (P-2), and the
-//! cost model of each kernel (`cost.rs`). It decides:
+//! memory model of each kernel (`cost.rs`). It predicts no time (P-19): every choice is
+//! made from counts. It decides:
 //!
 //! - **Whether the operation fits** (P-5): the kernel's per-node state, the result
 //!   columns and the readers' buffers must fit the budget. If they do not, the plan is
@@ -21,16 +22,14 @@
 //!   any thread count: the edges are read from the map, whose pages the budget never
 //!   counts (`docs/api-sketch.md` § 2.4). A stream reads the out-lists only: an
 //!   operation that reads a directed graph's in-lists too is held or mapped.
-//! - **The decode tier** (ADR 0004, condition 5): a BFS of the whole graph reads a raw
-//!   copy of the adjacency, decoded into the budget, once the session has run as many
-//!   traversals on compressed lists as the decode costs ([`break_even`]), and only when
-//!   the copy and the state fit together with a margin. `PageRank`, components, k-core,
-//!   degrees and a BFS cut at a depth always read the compressed lists, as ADR 0004
-//!   rules: there the copy does not repay its decode (#118). The copy holds the
-//!   out-lists only: a directed graph with in-lists searches on the compressed lists,
-//!   bottom-up steps included, and an operation that reads the in-lists cannot be forced
-//!   onto it. A copy the session holds counts in every later plan; a plan it does not
-//!   fit beside drops it first.
+//! - **The decode tier** (ADR 0004, condition 5): a raw copy of the adjacency, decoded
+//!   into the budget, is built only when the caller forces it ([`Force::tier`]); the
+//!   planner chooses it from rates measured during a run once `f1-07-planner-v2` lands.
+//!   A BFS of the whole graph reads a copy the session already holds, when the copy and
+//!   the state fit together with a margin. The copy holds the out-lists only: a directed
+//!   graph with in-lists searches on the compressed lists, bottom-up steps included, and
+//!   an operation that reads the in-lists cannot be forced onto it. A copy the session
+//!   holds counts in every later plan; a plan it does not fit beside drops it first.
 //! - **The undirected projection** of a directed graph, for core numbers and a search
 //!   in both directions: merged in memory from the out- and in-lists before the kernel
 //!   runs, as a phase of its own (`merging`), and counted in the plan's peak.
@@ -66,8 +65,8 @@ use std::num::NonZeroUsize;
 use everygraph_core::{AccessHint, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 
-pub use cost::{advice, break_even};
-pub use document::{about, typed};
+pub use cost::advice;
+pub use document::typed;
 
 use crate::edge_map::{CompressedStream, Settings};
 use crate::run::{self, Operation};
@@ -228,8 +227,6 @@ pub struct Request {
     pub memory: Option<(u64, Origin)>,
     /// The most threads and where that came from; `None`: the physical cores.
     pub threads: Option<(NonZeroUsize, Origin)>,
-    /// Traversals the session ran on this graph before this one.
-    pub traversals_before: u32,
     /// The raw copy the session holds, if any.
     pub held: Option<Held>,
     /// Choices forced by the caller.
@@ -328,15 +325,16 @@ impl Estimate {
 }
 
 /// One phase of a plan: its name as progress shows it, whether a stored result serves
-/// it, its time, its regime and the advice its reads get.
+/// it, the edge bytes it reads and the advice its reads get.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Phase {
     /// The name (`^[a-z]{1,11}$`).
     pub name: &'static str,
-    /// Served by a stored result (P-12): zero time.
+    /// Served by a stored result (P-12): it reads no edges.
     pub kept: bool,
-    /// The time.
-    pub seconds: Estimate,
+    /// The bytes of compressed edges it reads: the counted work of `docs/ux-contract.md`
+    /// § 1, "long operation".
+    pub bytes_read: Estimate,
     /// How its reads are advised.
     pub advice: AccessHint,
 }
@@ -361,7 +359,6 @@ pub struct Plan<'a> {
     cost: cost::Cost,
     peak: u64,
     phases: Vec<Phase>,
-    seconds: Estimate,
     refusal: Option<Refusal>,
 }
 
@@ -465,10 +462,9 @@ fn choose<'a>(
     let tier = match request.force.tier {
         Some(t) => t,
         None => {
-            let wanted = traverses(op)
+            if usable.is_some()
+                && traverses(op)
                 && !graph.has_in()
-                && (usable.is_some() || request.traversals_before >= break_even(threads));
-            if wanted
                 && cost::raw_fits(graph)
                 && cost::fits_with_margin(graph.held + raw.peak(), budget)
             {
@@ -537,7 +533,7 @@ fn choose<'a>(
         phases.push(Phase {
             name: "decoding",
             kept: false,
-            seconds: cost::decode_seconds(graph, threads),
+            bytes_read: Estimate::exact(to_f64(graph.data_bytes)),
             advice: AccessHint::Sequential,
         });
     }
@@ -545,29 +541,19 @@ fn choose<'a>(
         phases.push(Phase {
             name: "merging",
             kept: false,
-            seconds: cost::merge_seconds(graph, threads),
+            bytes_read: Estimate::exact(to_f64(cost.data)),
             advice,
         });
     }
     phases.push(Phase {
         name: cost.phase,
         kept: graph.kept,
-        seconds: if graph.kept {
+        bytes_read: if graph.kept || tier == Tier::Raw {
             Estimate::exact(0.0)
         } else {
-            cost::seconds(op, &cost, regime, budget, machine.storage)
+            bytes_read(op, cost.data)
         },
         advice,
-    });
-    let seconds = phases.iter().fold(Estimate::exact(0.0), |sum, p| Estimate {
-        value: sum.value + p.seconds.value,
-        low: sum.low + p.seconds.low,
-        high: sum.high + p.seconds.high,
-        basis: if p.seconds.basis == "exact" {
-            sum.basis
-        } else {
-            "model"
-        },
     });
     Plan {
         op: *op,
@@ -586,9 +572,33 @@ fn choose<'a>(
         cost,
         peak,
         phases,
-        seconds,
         refusal: None,
     }
+}
+
+/// The edge bytes `op` reads from data parts of `data` bytes: one pass over them for
+/// each pass of [`passes`]. A `PageRank` that may stop early reads them at least once.
+fn bytes_read(op: &Operation<'_>, data: u64) -> Estimate {
+    let all = to_f64(data) * f64::from(passes(op));
+    let low = match op {
+        Operation::PageRank { params, .. } if params.tol > 0.0 => to_f64(data).min(all),
+        _ => all,
+    };
+    Estimate {
+        value: all,
+        low,
+        high: all,
+        basis: "model",
+    }
+}
+
+fn to_f64(x: u64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "an estimate of a few significant digits"
+    )]
+    let x = x as f64;
+    x
 }
 
 /// How a filtered view is held (ADR 0010; `edge_map::View`). Either gives the same
@@ -645,10 +655,9 @@ fn streams(op: &Operation<'_>, graph: &Graph) -> bool {
     !graph.has_in() || matches!(op, Operation::Components { strong: false })
 }
 
-/// Whether `op` is a traversal of the whole graph, which the raw copy speeds up
-/// (ADR 0004). A BFS cut at a depth reads a few lists: it never repays the decode.
-#[must_use]
-pub fn traverses(op: &Operation<'_>) -> bool {
+/// Whether `op` is a traversal of the whole graph, which reads a raw copy the session
+/// holds (ADR 0004). A BFS cut at a depth reads a few lists.
+fn traverses(op: &Operation<'_>) -> bool {
     matches!(op, Operation::Bfs { max_hops: None, .. })
 }
 
@@ -745,11 +754,5 @@ impl<'a> Plan<'a> {
     #[must_use]
     pub fn bounded(&self) -> bool {
         self.cost.bounded
-    }
-
-    /// Wall time.
-    #[must_use]
-    pub fn seconds(&self) -> Estimate {
-        self.seconds
     }
 }

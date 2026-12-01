@@ -10,7 +10,7 @@ import types
 from collections.abc import Mapping
 from typing import Any
 
-from . import _native, _text
+from . import _text
 
 _REGIMES = {"in_memory": "in memory", "mapped": "edges on disk, read as needed",
             "streamed": "edges on disk, read in passes"}
@@ -45,8 +45,8 @@ class Plan:
 
     @property
     def estimate(self) -> Mapping[str, object]:
-        """`seconds`, `peak_memory_bytes`, `scratch_bytes` and `output_bytes`, each a value
-        with its range and basis (`docs/ux-contract.md` P-7)."""
+        """`peak_memory_bytes`, `scratch_bytes` and `output_bytes`, each a value with its
+        range and basis (`docs/ux-contract.md` P-7); never a time (P-19)."""
         return types.MappingProxyType(self._doc["estimate"])
 
     @property
@@ -68,7 +68,7 @@ class Plan:
 
 def block(doc: Mapping[str, Any]) -> str:
     """The headline and the plan block printed before a long operation on a graph
-    (`docs/ux-contract.md` § 3.4): `machine`, `budget`, `plan`, `estimate`."""
+    (`docs/ux-contract.md` § 3.4): `machine`, `budget`, `plan`, `needs`."""
     g, m, b, r, e = doc["graph"], doc["machine"], doc["budget"], doc["regime"], doc["estimate"]
     name = g["path"].replace("\\", "/").rsplit("/", 1)[-1] if g["path"] else "the graph"
     head = f"{name} · {_text.size(g['bytes'])} · {g['nodes']:,} nodes · {g['edges']:,} edges"
@@ -79,9 +79,9 @@ def block(doc: Mapping[str, Any]) -> str:
         room = (f"{_text.size(limit)} allowed by the container" if limit is not None and limit < m["memory_bytes"]
                 else f"{_text.size(free)} free")
         machine += f" · {_text.size(m['memory_bytes'])} RAM ({room})"
-    storage = m["storage"]
-    if storage["kind"] != "unknown":
-        machine += f" · {storage['kind']}, {_text.size(storage['free_bytes'])} free"
+    disk = doc["scratch"].get("free_bytes")
+    if disk:
+        machine += f" · {_text.size(disk)} free on disk"
     lines = [head, "", f"  machine   {machine}",
              f"  budget    {_text.size(b['memory_bytes'])} memory ({_ORIGINS[b['memory_from']]})"]
     if b["above_free"]:
@@ -89,9 +89,9 @@ def block(doc: Mapping[str, Any]) -> str:
     lines.append(f"  plan      {_REGIMES[r['name']]} — {r['reason']}")
     peak = e["peak_memory_bytes"]["value"]
     output = e["output_bytes"]["value"]
-    estimate = f"{_native.about(e['seconds']['value'])} · peak {_text.size(peak)} · no scratch"
+    needs = f"peak {_text.size(peak)} · no scratch"
     if output:
-        estimate += f" · result {_text.size(output)} in {name}"
-    lines.append(f"  estimate  {estimate}")
+        needs += f" · result {_text.size(output)} in {name}"
+    lines.append(f"  needs     {needs}")
     return "\n".join(lines) + "\n"
 

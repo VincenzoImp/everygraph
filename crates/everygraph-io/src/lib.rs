@@ -46,8 +46,8 @@
 //! the process gives them back to the system. [`memory_backed`]: whether a directory is
 //! on a file system held in memory, where scratch counts as memory.
 //!
-//! **The rest of the machine:** [`physical_cores`], and [`storage`], the kind of device
-//! that holds a directory and the bytes free there, as the planner reads them.
+//! **The rest of the machine:** [`physical_cores`], and [`storage`]: whether a directory
+//! is memory-backed and the bytes free there, as the planner reads them.
 //!
 //! The `unsafe` blocks of the crate are in two private modules. `sys`: the memory map
 //! of a file and three calls into the C library; the map is safe to offer under the
