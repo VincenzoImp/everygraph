@@ -61,7 +61,7 @@ fn build(bytes: &[u8]) -> Option<Vec<u8>> {
     let (&n, pairs) = bytes.split_first()?;
     let n = 2 + u32::from(n % 31);
     let mut lists = vec![Vec::new(); n as usize];
-    for p in pairs.chunks_exact(2) {
+    for p in pairs.as_chunks::<2>().0 {
         let (u, v) = (u32::from(p[0]) % n, u32::from(p[1]) % n);
         lists[u as usize].push(v);
         if u != v {
@@ -156,7 +156,7 @@ fn built_then_damaged(bytes: &[u8], seen: &mut Outcome) {
     };
     let clean = checked(&file, seen).expect("the file opens");
     assert!(clean.is_intact(), "{:?}", clean.problems);
-    for hit in damage.chunks_exact(3) {
+    for hit in damage.as_chunks::<3>().0 {
         let at = usize::from(u16::from_le_bytes([hit[0], hit[1]])) * 7 % file.len();
         file[at] ^= hit[2];
     }

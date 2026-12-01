@@ -5,7 +5,7 @@
 //!
 //! - [`grid`]: the configurations a result must not depend on: 1, 2, 3, 8 and 32
 //!   threads (32 oversubscribes a CI runner's 4 cores), tasks of 64 and 65,536 entries,
-//!   and the four sources of the edge-map framework ([`Kind`]).
+//!   and the sources of the edge-map framework in each read mode ([`Kind`]).
 //! - [`same`] runs one operation at every configuration and fails with every
 //!   configuration whose result differs from the first.
 //! - [`kernels`] and [`communities`] hash the output columns of every call of every
@@ -15,7 +15,8 @@
 //!
 //! On a pull request the grid is a sample in which every thread count, chunking and
 //! source appears; with `EVERYGRAPH_DETERMINISM=full` (the nightly job of
-//! `.github/workflows/determinism.yml`) it is every combination. Either way the first
+//! `.github/workflows/determinism.yml`) it is every combination for the sources in
+//! memory, and each stream once per graph ([`grid`] says why). Either way the first
 //! configuration runs again at the end.
 
 #![forbid(unsafe_code)]
@@ -34,10 +35,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
-use everygraph_core::{Memory, par};
+use everygraph_core::{Memory, ReadMode, ReadModes, par};
 use everygraph_engine::run::{self, Call, Column, Lanes, RunError};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_io::{FileSource, MmapSource};
+use everygraph_io::{FileRange, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::operation::{Lists as Dispatched, Value};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
@@ -63,14 +64,32 @@ pub enum Kind {
     Raw,
     /// The adjacency codec over a heap buffer.
     Heap,
-    /// The adjacency codec over a memory map.
+    /// The adjacency codec over a memory map: [`ReadMode::Mapped`].
     Mapped,
-    /// The adjacency codec read from a file in windows.
-    Streamed,
+    /// The adjacency codec read from a file in windows through the page cache:
+    /// [`ReadMode::Buffered`].
+    Buffered,
+    /// The adjacency codec read from a file in windows around the page cache where the
+    /// platform can: [`ReadMode::Direct`].
+    Direct,
+}
+
+impl Kind {
+    /// Whether it reads a file in windows.
+    #[must_use]
+    pub fn streams(self) -> bool {
+        matches!(self, Self::Buffered | Self::Direct)
+    }
 }
 
 /// Every kind.
-pub const KINDS: [Kind; 4] = [Kind::Raw, Kind::Heap, Kind::Mapped, Kind::Streamed];
+pub const KINDS: [Kind; 5] = [
+    Kind::Raw,
+    Kind::Heap,
+    Kind::Mapped,
+    Kind::Buffered,
+    Kind::Direct,
+];
 
 /// One way to run an operation.
 #[derive(Clone, Copy, Debug)]
@@ -95,16 +114,23 @@ impl Config {
     }
 }
 
-/// The configurations: every combination when [`full`]; else each thread count once,
-/// with the chunkings and kinds turned by `turn` so that a test over many graphs meets
-/// every pair. Then the first configuration again: a repeated run.
+/// The configurations: when [`full`], every thread count and chunking for the sources in
+/// memory, and each stream once, at a thread count and chunking turned by `turn`; else
+/// each thread count once, with the chunkings and kinds turned by `turn` so that a test
+/// over many graphs meets every pair. Then the first configuration again: a repeated run.
+///
+/// A stream reads the bytes the map holds, and the bits never depend on how they were
+/// read (`tests/read_modes.rs` runs every operation in every read mode). What depends on
+/// the thread count and the chunking is the framework's, which the sources in memory
+/// cover at every pair. A stream at every pair, direct reads included, took the full
+/// grid past its time on the runners, whose drive serves each direct read.
 #[must_use]
 pub fn grid(turn: usize) -> Vec<Config> {
     let mut out = Vec::new();
     for (i, threads) in THREADS.into_iter().enumerate() {
         if full() {
             for chunk in CHUNKS {
-                for kind in KINDS {
+                for kind in KINDS.into_iter().filter(|k| !k.streams()) {
                     out.push(Config {
                         threads,
                         chunk,
@@ -117,6 +143,15 @@ pub fn grid(turn: usize) -> Vec<Config> {
                 threads,
                 chunk: CHUNKS[(i + turn) % CHUNKS.len()],
                 kind: KINDS[(i + turn / 2) % KINDS.len()],
+            });
+        }
+    }
+    if full() {
+        for kind in KINDS.into_iter().filter(|k| k.streams()) {
+            out.push(Config {
+                threads: THREADS[turn % THREADS.len()],
+                chunk: CHUNKS[turn / THREADS.len() % CHUNKS.len()],
+                kind,
             });
         }
     }
@@ -302,14 +337,14 @@ pub fn corpus(step: usize) -> Vec<(String, Lists)> {
 }
 
 /// One graph in every storage the sources read: the codec's bytes in the heap and in a
-/// file, mapped and read by positional reads. The file is removed on drop.
+/// file, mapped and streamed in each read mode. The file is removed on drop.
 pub struct Stored {
     /// The lists.
     pub lists: Lists,
     index: AdjacencyIndex,
     data: Vec<u8>,
     map: MmapSource,
-    file: FileSource,
+    part: FileRange,
     path: PathBuf,
 }
 
@@ -323,7 +358,7 @@ impl Drop for Stored {
 pub enum Any<'a> {
     /// [`Kind::Raw`].
     Raw(Raw<'a>),
-    /// [`Kind::Heap`], [`Kind::Mapped`] and [`Kind::Streamed`].
+    /// [`Kind::Heap`], [`Kind::Mapped`], [`Kind::Buffered`] and [`Kind::Direct`].
     Compressed(Compressed<'a>),
 }
 
@@ -349,11 +384,12 @@ impl Stored {
         let path = dir.join(format!("determinism-{pid}-{k}.data"));
         let encoded = encode(&lists.offsets, &lists.targets).unwrap();
         std::fs::write(&path, &encoded.data).unwrap();
+        let len = encoded.data.len() as u64;
         Self {
             index: AdjacencyIndex::parse(&encoded.index).unwrap(),
             data: encoded.data,
             map: MmapSource::open(&path).unwrap(),
-            file: FileSource::open(&path).unwrap(),
+            part: FileRange::new(&std::fs::File::open(&path).unwrap(), 0..len).unwrap(),
             path,
             lists,
         }
@@ -369,10 +405,18 @@ impl Stored {
                 Adjacency::new(&self.index, &self.data).unwrap(),
             )),
             Kind::Mapped => Any::Compressed(Compressed::mapped(&self.index, &self.map).unwrap()),
-            Kind::Streamed => {
-                Any::Compressed(Compressed::streamed(&self.index, &self.file, 0).unwrap())
-            }
+            Kind::Buffered => self.stream(ReadMode::Buffered).0,
+            Kind::Direct => self.stream(ReadMode::Direct).0,
         }
+    }
+
+    /// The stream of the file in `mode`, and the read mode it reads in: a stream that
+    /// cannot read direct reads buffered.
+    #[must_use]
+    pub fn stream(&self, mode: ReadMode) -> (Any<'_>, ReadMode) {
+        let (data, got) = self.part.stream(mode);
+        let stream = Compressed::streamed(&self.index, data, 0).unwrap();
+        (Any::Compressed(stream), got)
     }
 }
 

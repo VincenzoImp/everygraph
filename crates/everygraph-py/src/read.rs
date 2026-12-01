@@ -163,8 +163,7 @@ struct Opened {
 fn open_input(ask: &Ask) -> Result<Opened, Fail> {
     let input = &ask.path;
     let os = |e| Fail::Os(e, input.display().to_string());
-    let identity = native::identity(input).map_err(os)?;
-    let source = FileSource::open(input).map_err(os)?;
+    let (source, identity) = native::open_input(input).map_err(os)?;
     let reader = TextReader::open(source, &ask.text).map_err(|e| error::text(input, e))?;
     let layout = reader.layout();
     let (directed, from) = build::infer_direction(layout, ask.directed);

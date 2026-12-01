@@ -13,6 +13,11 @@
 //! | [`FileSource::open`] | positional reads through the page cache | no | `posix_fadvise` |
 //! | [`FileSource::open_direct`] | a large input read once (`O_DIRECT`, `F_NOCACHE` on macOS) | no | ignored |
 //!
+//! [`FileRange`] holds a range of a file (the data part of a graph file) for the engine,
+//! which streams it in the read mode of its plan (`everygraph_core::ReadModes`): through
+//! the page cache, or around it on Linux. It also says how many of its bytes the page
+//! cache holds (`cachestat`, or `mincore` before Linux 6.5).
+//!
 //! Readers and kernels loop over a source in bounded chunks with
 //! [`Segments`](everygraph_core::Segments) and
 //! [`SegmentReader`](everygraph_core::SegmentReader), one reader per worker, which
@@ -48,7 +53,7 @@
 //! is memory-backed and the bytes free there, as the planner reads them.
 //!
 //! The `unsafe` blocks of the crate are in two private modules. `sys`: the memory map
-//! of a file and three calls into the C library; the map is safe to offer under the
+//! of a file and calls into the C library; the map is safe to offer under the
 //! invariant stated on [`MmapSource`], which the sinks enforce within the process, and
 //! a graph file is mapped by range, which commits by any process leave alone. `pages`:
 //! the allocator behind [`PAGES`], anonymous maps and their unmaps.
@@ -61,6 +66,7 @@ pub mod table;
 
 mod claim;
 mod file;
+mod file_range;
 mod machine;
 mod memory_probe;
 mod mmap;
@@ -73,6 +79,7 @@ use everygraph_core::ReadError;
 pub use everygraph_core::{AccessHint, ByteSource, MemorySource};
 
 pub use file::FileSource;
+pub use file_range::FileRange;
 pub use machine::{physical_cores, storage};
 pub use memory_probe::{ProcMemoryProbe, memory_backed};
 pub use mmap::MmapSource;

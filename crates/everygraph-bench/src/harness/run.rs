@@ -1144,20 +1144,13 @@ pub fn run(
             spec.name, opts.filters, spec.name
         )));
     }
-    let git = GitInfo::read(&ctx.repo)?;
     let started = unix_now();
-    let run_id = format!(
-        "{}-{}{}",
-        compact_timestamp(started),
-        git.short(),
-        if git.dirty { "-dirty" } else { "" }
-    );
-
-    // The one lock, taken here and nowhere else, before any other check: a second
-    // official run learns first that one is in progress.
+    // The one lock, taken here and nowhere else, before any other check and before any
+    // call of `git`, which can take seconds on a fresh checkout: a second official run
+    // learns first, and at once, that one is in progress.
     let _lock = if opts.official {
         let holder = format!(
-            "process {}, spec {}, run {run_id}, started {}",
+            "process {}, spec {}, started {}",
             std::process::id(),
             spec.name,
             rfc3339(started)
@@ -1170,6 +1163,13 @@ pub fn run(
     } else {
         None
     };
+    let git = GitInfo::read(&ctx.repo)?;
+    let run_id = format!(
+        "{}-{}{}",
+        compact_timestamp(started),
+        git.short(),
+        if git.dirty { "-dirty" } else { "" }
+    );
     if opts.official && git.dirty && !opts.allow_dirty {
         return Err(RunError::Refused(
             "the working tree has uncommitted changes to tracked files, so the revision \

@@ -15,9 +15,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemorySource, NodeArray, NodeId, ReadError, par,
+    Budget, ByteSource, Memory, MemorySource, NodeArray, NodeId, ReadError, ReadMode, ReadModes,
+    par,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
+use everygraph_io::FileRange;
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::edge_map::{Compressed, FRONTIER_GRAIN, Node, Plan, Settings, Source};
 
@@ -118,15 +120,17 @@ fn encoded(n: u32) -> (Encoded, AdjacencyIndex) {
     (encoded, index)
 }
 
-/// Bytes read by one scan of `stream` whose filter is `pass`, at `threads` threads.
+/// Bytes the stream counts in one scan of `stream` whose filter is `pass`, at `threads`
+/// threads: the bytes `data` was read, when it counts them.
 fn scan_reads(
     stream: &Compressed<'_>,
-    data: &Counted,
+    data: Option<&Counted>,
     threads: usize,
     pass: fn(u32) -> bool,
 ) -> u64 {
     let memory = Memory::unlimited();
-    data.take();
+    data.map(Counted::take);
+    let before = stream.bytes_read();
     Plan::with(stream, &memory, stream.settings(), |plan| {
         par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
             plan.scan(
@@ -138,7 +142,11 @@ fn scan_reads(
         })
         .unwrap();
     });
-    data.take()
+    let counted = stream.bytes_read() - before;
+    if let Some(data) = data {
+        assert_eq!(counted, data.take(), "the stream's count of what it read");
+    }
+    counted
 }
 
 /// One full scan reads at most 1.05 times the data part: the tail a window holds is
@@ -151,7 +159,7 @@ fn a_full_scan_reads_the_data_part_about_once() {
     for window in [0, 64 << 10] {
         let stream = Compressed::streamed(&index, &data, window).unwrap();
         for threads in [1, 4] {
-            let read = scan_reads(&stream, &data, threads, |_| true) as f64;
+            let read = scan_reads(&stream, Some(&data), threads, |_| true) as f64;
             assert!(
                 read >= size && read <= 1.05 * size,
                 "window {window}, {threads} threads: {read} B for {size} B"
@@ -171,7 +179,7 @@ fn a_sparse_filter_reads_only_the_records_of_the_nodes_that_pass() {
     for window in [0, 64 << 10] {
         let stream = Compressed::streamed(&index, &data, window).unwrap();
         for threads in [1, 4] {
-            let read = scan_reads(&stream, &data, threads, small) as f64;
+            let read = scan_reads(&stream, Some(&data), threads, small) as f64;
             assert!(
                 read > 0.0 && read <= 0.15 * size,
                 "window {window}, {threads} threads: {read} B for {size} B"
@@ -216,6 +224,53 @@ fn components_read_one_pass_and_the_small_components() {
     }
 }
 
+/// The bytes of each pass of a scan are counted by the stream, and are the same in each
+/// read mode: buffered and direct reads of a file, at a data part that starts after
+/// other bytes, as in a graph file, and reads of a source in memory. On Linux the direct
+/// stream reads around the page cache. At one thread: on more, the bytes a reader reads
+/// again when its window grows depend on the schedule.
+#[test]
+#[allow(clippy::disallowed_types, reason = "the test's data part is a file")]
+fn each_pass_reads_the_same_bytes_in_every_read_mode() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("stream-read-modes");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (n, window) in [(3_000, 0), (20_000, 0), (20_000, 64 << 10)] {
+        let (encoded, index) = encoded(n);
+        let path = dir.join(format!("data-{n}-{window}"));
+        let mut file = vec![0xEE_u8; 8192];
+        file.extend_from_slice(&encoded.data);
+        std::fs::write(&path, &file).unwrap();
+        let part = FileRange::new(
+            &std::fs::File::open(&path).unwrap(),
+            8192..file.len() as u64,
+        )
+        .unwrap();
+        let counted = Counted::new(&encoded.data);
+        let in_memory = Compressed::streamed(&index, &counted, window).unwrap();
+        let passes = |stream: &Compressed<'_>, data| -> Vec<u64> {
+            [small as fn(u32) -> bool, |_| true, |v| v % 3 == 0, |_| true]
+                .into_iter()
+                .map(|pass| scan_reads(stream, data, 1, pass))
+                .collect()
+        };
+        let expected = passes(&in_memory, Some(&counted));
+        for mode in [ReadMode::Buffered, ReadMode::Direct] {
+            let (data, got) = part.stream(mode);
+            assert_eq!(
+                got == ReadMode::Direct,
+                mode == ReadMode::Direct && cfg!(target_os = "linux")
+            );
+            let stream = Compressed::streamed(&index, data, window).unwrap();
+            assert_eq!(
+                passes(&stream, None),
+                expected,
+                "{mode}, {n} nodes, window {window}"
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 /// A stream whose bytes are in memory decodes them in place, as the compressed format in
 /// memory does: the components are the same, and nothing is read through the source.
 #[test]
@@ -237,6 +292,7 @@ fn a_stream_of_bytes_in_memory_reads_nothing() {
     let settings = Compressed::settings_for(index.entries(), index.data_bytes(), 0);
     assert_eq!(components(&stream, settings), expected);
     assert_eq!(data.take(), 0);
+    assert_eq!(stream.bytes_read(), 0);
 }
 
 /// A reader that reads one short list reserves about its record, not a window: frontier

@@ -25,6 +25,16 @@ use everygraph_format::adjacency::Adjacency;
 
 use super::{Error, ix};
 
+/// The supertrait that seals [`Source`]: public, in a module no other crate can name.
+pub(super) mod sealed {
+    /// Implemented by the sources of this crate only.
+    #[expect(
+        unnameable_types,
+        reason = "the seal: a trait no other crate can name, so none can implement Source"
+    )]
+    pub trait Sealed {}
+}
+
 /// Lists of a graph, read in node order (scans) or by node (frontiers).
 ///
 /// The drivers of [`Plan`](super::Plan) call these methods, and so do the point queries
@@ -32,6 +42,53 @@ use super::{Error, ix};
 /// [`Reader`](Self::Reader): the buffers that lists are decoded or read into, reserved
 /// against the memory budget. A list comes with its first entry: the entries before it in
 /// node order, which index the graph's per-entry columns (weights, for example).
+///
+/// A source provides [`nodes`](Self::nodes), [`entry_offset`](Self::entry_offset),
+/// [`reader`](Self::reader), [`list_bytes`](Self::list_bytes), [`scan`](Self::scan) and
+/// [`list`](Self::list); every other method has a default built on them, which a source
+/// overrides when it can do better.
+///
+/// The trait is sealed: only the sources of this crate implement it ([`Raw`],
+/// [`Compressed`](super::Compressed), [`View`](super::View)), so its safety contract binds
+/// this crate alone, and a method added later breaks no other crate.
+///
+/// ```compile_fail,E0277
+/// use std::ops::Range;
+///
+/// use everygraph_core::Memory;
+/// use everygraph_kernels::edge_map::{Error, Source};
+///
+/// struct Mine;
+///
+/// // SAFETY: it hands out no list.
+/// unsafe impl Source for Mine {
+///     type Reader = ();
+///     fn nodes(&self) -> u32 {
+///         0
+///     }
+///     fn entry_offset(&self, _: u32) -> u64 {
+///         0
+///     }
+///     fn reader(&self, _: &Memory, _: usize, _: usize) -> Result<(), Error> {
+///         Ok(())
+///     }
+///     fn list_bytes(&self, _: u64, _: u64, _: usize) -> u64 {
+///         0
+///     }
+///     fn scan(
+///         &self,
+///         (): &mut (),
+///         _: Range<u32>,
+///         _: impl Fn(u32) -> bool,
+///         _: impl FnMut(u32, u64, &[u32]),
+///     ) -> Result<(), Error> {
+///         Ok(())
+///     }
+///     fn list<'r>(&'r self, (): &'r mut (), _: u32) -> Result<(u64, &'r [u32]), Error> {
+///         Err(Error::Invalid("no list"))
+///     }
+/// }
+/// ```
 ///
 /// # Safety
 ///
@@ -50,7 +107,10 @@ use super::{Error, ix};
 ///   `nodes`. [`lists`](Self::lists) calls `f` only with a `v` that
 ///   is an element of `nodes`. [`list`](Self::list) and [`list_part`](Self::list_part)
 ///   return only for `v < nodes()`.
-pub unsafe trait Source: Sync {
+///
+/// The default methods meet these guarantees when the required ones do; a source that
+/// overrides one meets them in it too.
+pub unsafe trait Source: sealed::Sealed + Sync {
     /// Per-worker state: the buffers lists are decoded or read into.
     type Reader: Send;
 
@@ -58,7 +118,9 @@ pub unsafe trait Source: Sync {
     fn nodes(&self) -> u32;
 
     /// Number of entries (the sum of the degrees).
-    fn entries(&self) -> u64;
+    fn entries(&self) -> u64 {
+        self.entry_offset(self.nodes())
+    }
 
     /// Entries before the list of `v`, for `v` in `0..=nodes()`.
     fn entry_offset(&self, v: u32) -> u64;
@@ -147,7 +209,8 @@ pub unsafe trait Source: Sync {
     }
 
     /// Calls `f(v, first_entry, list)` for each node `v` of `nodes`, which is increasing.
-    /// The lists of consecutive nodes are decoded or read together.
+    /// A source that decodes or reads the lists of consecutive nodes together overrides
+    /// the default, which takes them one by one.
     ///
     /// # Errors
     ///
@@ -156,8 +219,14 @@ pub unsafe trait Source: Sync {
         &self,
         reader: &mut Self::Reader,
         nodes: &[u32],
-        f: impl FnMut(u32, u64, &[u32]),
-    ) -> Result<(), Error>;
+        mut f: impl FnMut(u32, u64, &[u32]),
+    ) -> Result<(), Error> {
+        for &v in nodes {
+            let (first, list) = self.list(reader, v)?;
+            f(v, first, list);
+        }
+        Ok(())
+    }
 
     /// The first entry and the list of `v`.
     ///
@@ -596,6 +665,8 @@ fn cut(offsets: &[u64], part_entries: u64) -> Result<Vec<Range<u32>>, Error> {
     Ok(parts)
 }
 
+impl sealed::Sealed for Raw<'_> {}
+
 // SAFETY: every target is below `n`, checked when the value is made (`new`, `decode`,
 // `copy`) on the memory the lists are handed out from. The arrays never change after:
 // borrowed arrays are shared borrows (over a memory map, with the invariant of
@@ -607,10 +678,6 @@ unsafe impl Source for Raw<'_> {
 
     fn nodes(&self) -> u32 {
         self.n
-    }
-
-    fn entries(&self) -> u64 {
-        self.offsets.get()[ix(self.n.into())]
     }
 
     fn entry_offset(&self, v: u32) -> u64 {

@@ -29,7 +29,7 @@ use everygraph_engine::run::{Call, Session};
 use everygraph_format::container::Container;
 use everygraph_ingest::graph::Graph as GraphFile;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
-use everygraph_io::{FileSource, MmapSource};
+use everygraph_io::{FileRange, FileSource, MmapSource};
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::Fact;
 use pyo3::prelude::*;
@@ -96,20 +96,26 @@ pub(crate) struct Shared {
     budget: Arc<Budget>,
     memory: Memory,
     path: Option<PathBuf>,
+    /// The file, held open, and its data part for the streams of a plan; `None` for a
+    /// graph in memory.
+    disk: Option<(File, FileRange)>,
     ids: ColumnType,
-    /// What the planner reads of the file, but whether it keeps a result.
+    /// What the planner reads of the file, but whether it keeps a result and what the
+    /// page cache holds.
     facts: planner::Graph,
     /// The session, lent to one call at a time.
     sessions: Sessions,
 }
 
 impl Shared {
-    /// Opens the graph of `bytes` under `budget`.
+    /// Opens the graph of `bytes` under `budget`: the file at `path`, open as `file`, or
+    /// a graph in memory.
     pub(crate) fn open(
         bytes: Bytes,
-        path: Option<PathBuf>,
+        disk: Option<(PathBuf, File)>,
         budget: Arc<Budget>,
     ) -> Result<Self, Fail> {
+        let path = disk.as_ref().map(|(p, _)| p.clone());
         let limit = budget.limit();
         let memory = Memory::from(Arc::clone(&budget));
         let name = path.clone().unwrap_or_else(|| PathBuf::from("(in memory)"));
@@ -127,11 +133,24 @@ impl Shared {
         if let Some(inn) = file.in_index() {
             facts = facts.with_in(inn);
         }
+        let disk = match disk {
+            Some((path, handle)) => {
+                let data = file
+                    .data()
+                    .map_err(|e| error::open(&path, e.into(), limit))?;
+                let start = data.offset();
+                let range = FileRange::new(&handle, start..start + data.len())
+                    .map_err(|e| Fail::Os(e, path.display().to_string()))?;
+                Some((handle, range))
+            }
+            None => None,
+        };
         Ok(Self {
             file,
             budget,
             memory,
             path,
+            disk,
             ids,
             facts,
             sessions: Sessions::default(),
@@ -167,6 +186,18 @@ impl Shared {
     /// What the planner reads of the file.
     pub(crate) fn facts(&self) -> &planner::Graph {
         &self.facts
+    }
+
+    /// The data part in the file, which a streamed plan reads in its read mode.
+    pub(crate) fn stream(&self) -> Option<&FileRange> {
+        self.disk.as_ref().map(|(_, range)| range)
+    }
+
+    /// The file read again by positional reads, for the results committed after it was
+    /// mapped: the same file, even if its path names another now.
+    pub(crate) fn reread(&self) -> Option<FileSource> {
+        let (handle, _) = self.disk.as_ref()?;
+        FileSource::from_file(handle.try_clone().ok()?).ok()
     }
 
     /// Nodes, as a row count.
@@ -320,7 +351,7 @@ pub(crate) fn open_path(path: &Path, budget: Arc<Budget>) -> Result<Shared, Fail
         .map_err(|e| error::open(path, e.into(), budget.limit()))?
         .stable_range();
     let map = MmapSource::from_file_range(&file, range).map_err(os)?;
-    Shared::open(Bytes::File(map), Some(path.to_path_buf()), budget)
+    Shared::open(Bytes::File(map), Some((path.to_path_buf(), file)), budget)
 }
 
 /// A graph of the bytes `bytes`, built in memory.

@@ -11,16 +11,10 @@
 #   tools/check_nested_crates.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Its clippy findings are not fixed yet; the fuzz jobs of CI build it.
-skip=" crates/everygraph-format/fuzz "
 target=${CARGO_TARGET_DIR:-target}
 find . -name Cargo.lock -not -path ./Cargo.lock -not -path './lab/*' \
   -not -path './docs/research/*' -not -path '*/target/*' | sort | while read -r lock; do
   dir=$(dirname "${lock#./}")
-  if [[ $skip == *" $dir "* ]]; then
-    echo "skipped: $dir"
-    continue
-  fi
   # A fuzz package compiles with `--cfg fuzzing`, as `cargo fuzz` builds it.
   flags="" sub=nested
   if [[ $dir == */fuzz ]]; then flags="--cfg fuzzing" sub=nested-fuzzing; fi

@@ -246,7 +246,7 @@ fn whole_file(bytes: &[u8]) -> Option<Vec<u8>> {
         1 => Some(rest.to_vec()),
         2 => {
             let mut map = sample().to_vec();
-            for hit in rest.chunks_exact(3) {
+            for hit in rest.as_chunks::<3>().0 {
                 let at = usize::from(u16::from_le_bytes([hit[0], hit[1]])) * 7 % map.len();
                 map[at] ^= hit[2] | 1;
             }

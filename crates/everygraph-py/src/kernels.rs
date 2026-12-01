@@ -4,26 +4,28 @@
 //! `everygraph_engine::planner::plan` and carried out by `run::execute` on the lists
 //! the file holds (`run` says which each reads), in the session of its graph.
 //!
-//! The streamed regime reads the data part by positional reads of the file; the other
-//! regimes read the memory map.
+//! The streamed regime reads the data part in the read mode of its plan, from the file
+//! the graph holds open (`everygraph_io::FileRange`); the other regimes read the memory
+//! map. Nothing here opens a stream: the engine does, as the plan says.
 //!
 //! A result on the whole graph of a file is looked up in the file before it is computed
 //! and kept there after (`docs/api-sketch.md` § 2.8). The lookup reads the file's table
-//! of contents again, by positional reads, since a result committed after the graph was
-//! opened lies beyond the range it maps.
+//! of contents again, by positional reads of the file the graph holds open, since a
+//! result committed after the graph was opened lies beyond the range it maps.
 
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
-use everygraph_core::{Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, Reservation};
+use everygraph_core::{
+    Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, ReadModes, Reservation,
+};
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Origin, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
-use everygraph_ingest::build::OUT_DATA;
 use everygraph_ingest::graph::OpenError;
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::{Domain, Fact, is_valid};
@@ -107,8 +109,7 @@ impl<'a> Parts<'a> {
         };
         // A file replaced by another graph keeps no result of this one.
         let results = g
-            .path()
-            .and_then(|p| everygraph_io::FileSource::open(p).ok())
+            .reread()
             .and_then(|s| Container::open(Bytes::Read(s)).ok())
             .filter(|c| {
                 matches!(
@@ -146,6 +147,7 @@ impl<'a> Parts<'a> {
             file: self.results.as_ref().unwrap_or(file.container()),
             index: file.index(),
             data: &self.out,
+            stream: g.stream().map(|s| s as &dyn ReadModes),
             inn: file
                 .in_index()
                 .zip(self.inn.as_ref())
@@ -171,6 +173,7 @@ pub(crate) fn plan(
 ) -> Result<planner::Plan, Failure> {
     let file = g.file();
     let mut facts = g.facts().clone();
+    facts.stored = g.stream().map(|s| planner::Stored::of(s));
     facts.hints = Hints::of(parts.lists(g).file, file.directed(), file.nodes())
         .map_err(|e| failure(op, RunError::Stored(e), 0))?;
     facts.held += parts.held();
@@ -242,22 +245,7 @@ pub(crate) fn execute(
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
-    // A stream reads the data part by positional reads of the file, not through the map.
-    let streamed = match &parts.results {
-        Some(file) if plan.regime() == planner::Regime::Streamed => {
-            Some(file.section(OUT_DATA).map_err(|e| {
-                Failure::new("CorruptFile")
-                    .text("section", OUT_DATA)
-                    .text("why", e)
-            })?)
-        }
-        _ => None,
-    };
     let lists = parts.lists(g);
-    let lists = match &streamed {
-        Some(data) => Lists { data, ..lists },
-        None => lists,
-    };
     let mut output = run::execute(plan, &lists, memory, session, &begin).map_err(fail)?;
     if !plan.kept() {
         output.run.wall_ns = u64::try_from(ran.elapsed().as_nanos()).ok();

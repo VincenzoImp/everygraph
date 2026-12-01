@@ -122,7 +122,8 @@ Short forms: -o for --out, -m for --memory, -t for --threads.
 fn run(args: &Args) -> Result<u8, Failure> {
     let started = Instant::now();
     let started_at = now_ns();
-    let source = FileSource::open(&args.input).map_err(|e| failure::io("read", &args.input, &e))?;
+    let (source, input) =
+        native::open_input(&args.input).map_err(|e| failure::io("read", &args.input, &e))?;
     let options = TextOptions {
         source: args.source.as_deref().map(Column::from),
         target: args.target.as_deref().map(Column::from),
@@ -168,7 +169,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
     };
     let spec = Spec {
         operation: "ingest",
-        input: native::identity(&args.input).map_err(|e| failure::io("read", &args.input, &e))?,
+        input,
         output: native::canonical(&output).display().to_string(),
         parameters: build::parameters(&graph, reader.layout()),
         call: call(args),

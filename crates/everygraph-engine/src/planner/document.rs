@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Unsupported, Value as Arg};
 use everygraph_kernels::result::regime_name;
 
-use super::{Estimate, Origin, Plan, Refusal, Regime, Shortfall, Supply, Tier, Way};
+use super::{Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Shortfall, Supply, Tier, Way};
 use crate::represent;
 
 /// For figures in text and in a document's floats.
@@ -570,6 +570,24 @@ impl Plan {
         }
     }
 
+    /// Why the run reads the edges in its read mode (`regime.read_mode_reason`).
+    fn read_reason(&self) -> String {
+        match self.read_why {
+            ReadWhy::Map => "in place, through the graph file's memory map".to_owned(),
+            ReadWhy::Memory => "in place, from memory".to_owned(),
+            ReadWhy::Forced => "forced".to_owned(),
+            ReadWhy::Cached(bytes) => format!("the page cache holds {} of the edges", size(bytes)),
+            ReadWhy::Fits(free) => {
+                format!("the page cache can keep the edges: {} free", size(free))
+            }
+            ReadWhy::TooSmall(free) => {
+                format!("the page cache cannot keep the edges: {} free", size(free))
+            }
+            ReadWhy::Unknown => "the free memory is not known".to_owned(),
+            ReadWhy::NoDirect(no) => no.why().to_owned(),
+        }
+    }
+
     /// The peak as an estimate: as the model gives it, up to what spillable holders take
     /// when the budget has room; or, without a bound, from what it surely holds up to the
     /// whole budget, which the run never passes.
@@ -689,6 +707,8 @@ impl Plan {
                 "reason": self.reason(),
                 "working_bytes": self.cost.data,
                 "ratio": self.ratio(),
+                "read_mode": self.read_mode.name(),
+                "read_mode_reason": self.read_reason(),
             },
             "steps": steps,
             "phases": phases,
@@ -787,6 +807,7 @@ impl fmt::Display for Plan {
                 "           the edges ({edges}) stay on disk and are read as needed"
             )?,
         }
+        writeln!(f, "  reads    {} · {}", self.read_mode, self.read_reason())?;
         let advice: Vec<String> = self
             .phases
             .iter()

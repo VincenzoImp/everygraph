@@ -577,6 +577,8 @@ impl<R> fmt::Debug for ViewReader<R> {
 
 const FORM: Error = Error::Invalid("a reader of a view in another form");
 
+impl<S: Source> super::source::sealed::Sealed for View<'_, S> {}
+
 // SAFETY: `n` is fixed at `new` and the fields are private. A materialized view hands
 // out the lists of its `Raw` copy, made from this view with the same `n` (its own `Source`
 // guarantee). A mask hands out only a prefix of the reader's `list` buffer, which
@@ -589,10 +591,6 @@ unsafe impl<S: Source> Source for View<'_, S> {
 
     fn nodes(&self) -> u32 {
         self.n
-    }
-
-    fn entries(&self) -> u64 {
-        View::entries(self)
     }
 
     fn entry_offset(&self, v: u32) -> u64 {

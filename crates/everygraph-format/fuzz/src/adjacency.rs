@@ -207,12 +207,13 @@ fn structured(bytes: &[u8], seen: &mut Outcome) {
         return;
     };
     round_trip(&e.index, &e.data, &offsets, &targets);
-    let mut d = damage.chunks_exact(3);
-    if let Some(first) = d.next() {
-        if first[0] & 1 == 1 && !e.data.is_empty() {
-            let cut = usize::from(u16::from_le_bytes([first[1], first[2]])) % e.data.len();
-            e.data.truncate(cut);
-        }
+    let mut d = damage.as_chunks::<3>().0.iter();
+    if let Some(first) = d.next()
+        && first[0] & 1 == 1
+        && !e.data.is_empty()
+    {
+        let cut = usize::from(u16::from_le_bytes([first[1], first[2]])) % e.data.len();
+        e.data.truncate(cut);
     }
     for hit in d {
         let part = if hit[0] & 1 == 0 {
