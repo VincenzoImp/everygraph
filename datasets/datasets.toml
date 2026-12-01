@@ -664,20 +664,20 @@ weighted = false
 temporal = false
 nodes = 50912018
 edges = 54054660
-counts_note = "Undirected edges, from the DIMACS10 street-networks page; the file's first line says '50912018 54054660'."
-format = "METIS graph, bzip2: '%' comment lines, a line 'n m', then line i lists the neighbours of node i (1-based)"
-to_edge_list = "`python3 -I datasets/to_edge_list.py metis europe.osm.graph.bz2` does this: bunzip2, skip '%' lines and the 'n m' line; for line i (from 1) emit (i, j) for each neighbour j > i. Coordinates are in europe.osm.xyz.bz2 on the same page (not registered)."
-page = "https://sites.cc.gatech.edu/dimacs10/archive/streets.shtml"
+counts_note = "Undirected edges, from the DIMACS10 street-networks page; the Matrix Market header says 50912018 50912018 54054660 (rows, columns, entries)."
+format = "SuiteSparse Matrix Market archive, tar.gz: europe_osm/europe_osm.mtx is a symmetric pattern matrix, '%' comment lines, a line 'n n m', then 'i j' per undirected edge (ids from 1); europe_osm_coord.mtx holds the coordinates"
+to_edge_list = "`python3 -I datasets/to_edge_list.py mtx europe_osm.tar.gz` writes 'source\ttarget', one line per undirected edge."
+page = "https://sparse.tamu.edu/DIMACS10/europe_osm"
 licence = "Derived from OpenStreetMap data (Geofabrik extract, March 2010). OpenStreetMap data of that date was published under CC BY-SA 2.0 (OpenStreetMap moved to the ODbL 1.0 in 2012); the DIMACS10 page states no terms of its own."
 licence_url = "https://www.openstreetmap.org/copyright"
 citation = "D. A. Bader, H. Meyerhenke, P. Sanders, D. Wagner (eds.). Graph Partitioning and Graph Clustering. 10th DIMACS Implementation Challenge, Contemporary Mathematics 588, 2013. Map data (c) OpenStreetMap contributors."
-notes = "The SuiteSparse copy (DIMACS10/europe_osm) is unreachable: its file host has answered 403 to every request since mid-October 2026 (the collection's site says it is offline because of excess downloads). This entry uses the original DIMACS10 file at Georgia Tech instead: the same graph in METIS rather than Matrix Market format. Use by anyone: CC BY-SA 2.0 and the ODbL both allow it, with attribution and share-alike; which of the two binds this 2010 extract today does not change that."
+notes = "The SuiteSparse copy of the DIMACS10 graph. The original METIS file at Georgia Tech (sites.cc.gatech.edu/dimacs10/archive/data/streets/europe.osm.graph.bz2) answered 403 on 2026-12-01; the SuiteSparse host answered 403 from mid-October to late November 2026. Use by anyone: CC BY-SA 2.0 and the ODbL both allow it, with attribution and share-alike; which of the two binds this 2010 extract today does not change that."
 
 [[dataset.file]]
-name = "europe.osm.graph.bz2"
-url = "https://sites.cc.gatech.edu/dimacs10/archive/data/streets/europe.osm.graph.bz2"
-size = 258310855
-sha256 = "5c170df84744bbbad46a51ce39dd47416f4fd2ea2b829f44a6917ee6c6e0a3c6"
+name = "europe_osm.tar.gz"
+url = "https://sparse.tamu.edu/MM/DIMACS10/europe_osm.tar.gz"
+size = 543648237
+sha256 = "22cfb3e6bf0c89193414c4310dbcf51266632c943c420728386d8ebaee1282af"
 
 [[dataset]]
 name = "sx-stackoverflow"
@@ -764,9 +764,9 @@ tier = 2
 directed = false
 weighted = false
 temporal = false
-nodes = 0
-edges = 0
-counts_note = "COUNTS_DBLP"
+nodes = 13024681
+edges = 30398180
+counts_note = "Counted on the output of to_edge_list.py dblp, not published by dblp: 4,329,622 authors and 8,695,059 publications; 30,398,180 author-publication rows, 329 of them repeats (a name listed twice on one publication)."
 format = "dblp XML, gzip: one record per publication with one <author> element per author"
 to_edge_list = "`python3 -I datasets/to_edge_list.py dblp dblp-2026-11-01.xml.gz` writes 'author\\tpaper', one line per author of each publication ('www' person records and 'data' records left out); ids are names and keys with an 'a:' or 'p:' prefix. Ingest with --ids string."
 page = "https://dblp.org/xml/release/"

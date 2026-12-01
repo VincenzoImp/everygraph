@@ -75,7 +75,8 @@ section and marked † in the table.
 
 `everygraph ingest` reads text edge lists. [`to_edge_list.py`](to_edge_list.py) turns the
 other formats of the registry into one, on standard output: `dimacs-gr` (the DIMACS road
-graphs, with their weights), `metis` (`europe-osm`) and `dblp` (the author-paper graph).
+graphs, with their weights), `mtx` (`europe-osm`, a SuiteSparse Matrix Market archive)
+and `dblp` (the author-paper graph).
 Run it with `python3 -I`. The LAW graphs (BVGraph) need a WebGraph reader (issue #42).
 
 ## Adding a dataset
@@ -85,6 +86,96 @@ Add an entry to `datasets.toml` (the header comment lists the fields), fetch it 
 regenerate the tables below with
 `everygraph-bench list --write-readme datasets/README.md`. A test fails if this file and
 the registry disagree, and another if a family loses its last dataset.
+
+## The graphs of the validation matrix
+
+Every family of the validation matrix (ADR 0030; `docs/research/review-2026-12/REPORT.md`
+§ 8.1) has registered graphs at the sizes the questions need: tiny ones in tier 1 for CI,
+medium ones in tier 2 for A/B runs during development, and large ones (10^9 edges, or
+tens of millions of components) only for questions about scale.
+
+Each graph below was ingested by `everygraph ingest` under
+`systemd-run --user --scope -p MemoryMax=24G -p MemorySwapMax=0` with `--memory 20GB`,
+then `everygraph run components` and `everygraph verify --deep` (exit 0 for every graph),
+on 2026-12-01. The ingest options follow each entry's `to_edge_list`: `--directed` where
+the table says so, `--weight` and `--time` on the named columns (headerless files got a
+header line first), `--ids string` for the clickstream and dblp, and `--duplicates
+collapse` for the R-MAT graphs and `roadnet-ca` (SNAP lists each road twice).
+
+- **Nodes** are nodes with at least one edge. **Edges** are the edges of the `.eg`:
+  self-loops are dropped (the default), and repeated rows are kept as events except where
+  collapsed. **Components** are weakly connected components, with the size of the
+  largest.
+- R-MAT graphs have fewer nodes than ids (2^20, 2^25): skewed draws leave ids unused.
+
+| Family | Dataset | Tier | Nodes | Edges | Directed | Weighted | Components (largest) | `.eg` size |
+|---|---|--:|--:|--:|---|---|--:|--:|
+| social | `ego-facebook` | 1 | 4,039 | 88,234 | no | no | 1 (4,039) | 286.7 KB |
+| social | `com-youtube` | 1 | 1,134,890 | 2,987,624 | no | no | 1 (1,134,890) | 20.2 MB |
+| social | `com-livejournal` | 2 | 3,997,962 | 34,681,189 | no | no | 1 (3,997,962) | 172.5 MB |
+| social | `com-orkut` | 2 | 3,072,441 | 117,185,083 | no | no | 1 (3,072,441) | 500.3 MB |
+| social | `com-friendster` | 2 | 65,608,366 | 1,806,067,135 | no | no | 1 (65,608,366) | 10.7 GB |
+| directed-social | `soc-sign-bitcoin-otc` | 1 | 5,881 | 35,592 | yes | yes (time) | 4 (5,875) | 2.0 MB |
+| directed-social | `soc-epinions1` | 1 | 75,879 | 508,837 | yes | no | 2 (75,877) | 2.3 MB |
+| directed-social | `twitter-2010` | 2 | 41,652,230 | 1,468,364,884 | yes | no | 1 (41,652,230) | 6.1 GB |
+| web | `web-google` | 1 | 875,713 | 5,105,039 | yes | no | 2,746 (855,802) | 33.4 MB |
+| web | `sk-2005` | 2 | 50,636,073 | 1,930,292,948 | yes | no | 45 (50,634,118) | 5.7 GB |
+| road | `usa-road-d-ny` | 1 | 264,346 | 733,846 | yes | yes | 1 (264,346) | 27.7 MB |
+| road | `roadnet-ca` | 1 | 1,965,206 | 2,766,607 | no | no | 2,638 (1,957,027) | 18.9 MB |
+| road | `europe-osm` | 2 | 50,912,018 | 54,054,660 | no | no | 1 (50,912,018) | 453.9 MB |
+| road | `usa-road-d-usa` | 2 | 23,947,347 | 58,333,344 | yes | yes | 1 (23,947,347) | 2.3 GB |
+| citation | `cit-patents` | 2 | 3,774,768 | 16,518,947 | yes | no | 3,627 (3,764,117) | 120.4 MB |
+| bipartite | `synth-bipartite-300x200` | 1 | 500 | 3,000 | no | no | 1 (500) | 49.2 KB |
+| bipartite | `dblp-author-paper` | 2 | 13,024,681 | 30,398,180 | no | no | 201,156 (12,399,465) | 705.8 MB |
+| weighted | `synth-weighted-gnm-1000-5000` | 1 | 1,000 | 5,000 | no | yes | 1 (1,000) | 274.4 KB |
+| weighted | `wiki-clickstream-ptwiki-2024-01` | 1 | 474,105 | 1,763,469 | yes | yes | 171 (473,710) | 82.1 MB |
+| temporal | `college-msg` | 1 | 1,899 | 59,835 | yes | no (time) | 4 (1,893) | 1.1 MB |
+| temporal | `sx-stackoverflow` | 2 | 2,601,977 | 47,903,266 | yes | no (time) | 23,580 (2,572,345) | 971.7 MB |
+| kronecker | `synth-rmat-12` | 1 | 2,953 | 26,794 | no | no | 3 (2,949) | 131.1 KB |
+| kronecker | `rmat-20-a700` | 2 | 343,246 | 10,171,416 | no | no | 318 (342,611) | 37.8 MB |
+| kronecker | `rmat-20-a570` | 2 | 645,696 | 15,700,585 | no | no | 208 (645,282) | 66.4 MB |
+| kronecker | `rmat-20-a450` | 2 | 968,406 | 16,756,717 | no | no | 90 (968,227) | 82.9 MB |
+| kronecker | `kron-25` | 3 | 29,480,377 | 536,808,473 | no | no | 5,397 (29,469,557) | 3.3 GB |
+| random | `synth-gnm-1000-5000` | 1 | 1,000 | 5,000 | no | no | 1 (1,000) | 57.3 KB |
+| random | `rmat-20-a250` | 2 | 1,048,576 | 16,776,917 | no | no | 1 (1,048,576) | 87.1 MB |
+| lattice | `synth-path-100` | 1 | 100 | 99 | no | no | 1 (100) | 45.1 KB |
+| lattice | `synth-grid-30x30` | 1 | 900 | 1,740 | no | no | 1 (900) | 49.2 KB |
+| lattice | `path-1m` | 2 | 1,048,576 | 1,048,575 | no | no | 1 (1,048,576) | 8.4 MB |
+| lattice | `grid-1024x1024` | 2 | 1,048,576 | 2,095,104 | no | no | 1 (1,048,576) | 13.9 MB |
+| forest | `synth-forest-12` | 1 | 4,096 | 4,880 | no | no | 787 (100) | 81.9 KB |
+| forest | `forest-20` | 2 | 1,048,576 | 1,263,881 | no | no | 190,391 (9,270) | 13.8 MB |
+| forest | `forest-26` | 3 | 67,108,863 | 80,801,161 | no | no | 12,233,681 (10,000) | 991.3 MB |
+| synthetic | `synth-barbell-10` | 1 | 20 | 91 | no | no | 1 (20) | 45.1 KB |
+| synthetic | `synth-star-100` | 1 | 100 | 99 | no | no | 1 (100) | 45.1 KB |
+| synthetic | `synth-cycle-100` | 1 | 100 | 100 | no | no | 1 (100) | 45.1 KB |
+| synthetic | `synth-complete-20` | 1 | 20 | 190 | no | no | 1 (20) | 45.1 KB |
+| conformance | `ldbc-dota-league` | 2 | 61,170 | 50,870,313 | no | yes | 1 (61,170) | 1.8 GB |
+| conformance | `ldbc-graph500-22` | 2 | 2,396,657 | 64,155,735 | no | no | 734 (2,395,190) | 291.8 MB |
+
+Not ingested:
+
+- `uk-2005` is fetched and verified, but the product has no BVGraph reader (#42). The
+  rows of `sk-2005` and `twitter-2010` above were read from an arc list that a lab
+  conversion of their BVGraph files wrote, not from the registered files.
+- `ldbc-com-friendster` is the same graph as `com-friendster` (SNAP), ingested above.
+- `gsh-2015` (tier 3, 34 billion arcs) is not fetched.
+
+### Calibration and validation subsets
+
+A constant or a model is fitted on the calibration subset and judged on the rest
+(ADR 0030). The proposed split, for the subset file of the matrix harness:
+
+- **Calibration:** `com-livejournal`, `web-google`, `roadnet-ca`, `cit-patents`,
+  `rmat-20-a570`, `rmat-20-a250`, `grid-1024x1024`, `forest-20`: one medium graph per
+  family, 1 to 35 million edges.
+- **Validation:** every other graph of tiers 2 and 3: `com-orkut`, `twitter-2010`,
+  `com-friendster`, `sk-2005`, `europe-osm`, `usa-road-d-usa`, `dblp-author-paper`,
+  `sx-stackoverflow`, `rmat-20-a450`, `rmat-20-a700`, `path-1m`, `kron-25`, `forest-26`,
+  `ldbc-graph500-22`, `ldbc-dota-league`.
+- **CI:** tier 1, every family but citation, at 10^2 to 6 x 10^6 edges.
+- **Above 2^27 nodes:** no registered graph. A text edge list of an R-MAT graph at
+  2^28 to 2^29 nodes would be hundreds of GB; it comes from a generator streamed into the
+  ingest (`x-an-01-generators`), for the matrix harness.
 
 ## The registry
 
@@ -119,11 +210,11 @@ Values marked † are not verified against the source; see each dataset's notes.
 | [`com-friendster`](https://snap.stanford.edu/data/com-Friendster.html) | 2 | social | no | no | no | 65,608,366 | 1,806,067,135 | 9.3 GB | SHA-256 | local only | [No licence stated by SNAP](https://snap.stanford.edu/data/index.html) † |
 | [`twitter-2010`](https://law.di.unimi.it/webdata/twitter-2010/) | 2 | directed-social | yes | no | no | 41,652,230 | 1,468,365,182 | 2.5 GB | SHA-256 | local only | [No licence stated by LAW](https://law.di.unimi.it/datasets.php) † |
 | [`uk-2005`](https://law.di.unimi.it/webdata/uk-2005/) | 2 | web | yes | no | no | 39,459,925 | 936,364,282 | 210.0 MB | SHA-256 | local only | [No licence stated by LAW](https://law.di.unimi.it/datasets.php) † |
-| [`europe-osm`](https://sites.cc.gatech.edu/dimacs10/archive/streets.shtml) | 2 | road | no | no | no | 50,912,018 | 54,054,660 | 258.3 MB | SHA-256 | open | [Derived from OpenStreetMap data (Geofabrik extract, March 2010)](https://www.openstreetmap.org/copyright) |
+| [`europe-osm`](https://sparse.tamu.edu/DIMACS10/europe_osm) | 2 | road | no | no | no | 50,912,018 | 54,054,660 | 543.6 MB | SHA-256 | open | [Derived from OpenStreetMap data (Geofabrik extract, March 2010)](https://www.openstreetmap.org/copyright) |
 | [`sx-stackoverflow`](https://snap.stanford.edu/data/sx-stackoverflow.html) | 2 | temporal | yes | no | yes | 2,601,977 | 63,497,050 | 529.8 MB | SHA-256 | open | [No licence stated by SNAP for the graph](https://archive.org/details/stackexchange) |
 | [`cit-patents`](https://snap.stanford.edu/data/cit-Patents.html) | 2 | citation | yes | no | no | 3,774,768 | 16,518,948 | 85.1 MB | SHA-256 | local only | [No licence stated by SNAP](https://snap.stanford.edu/data/index.html) † |
 | [`usa-road-d-usa`](https://web.archive.org/web/2026/https://www.diag.uniroma1.it/challenge9/download.shtml) | 2 | road | yes | yes | no | 23,947,347 | 58,333,344 | 351.2 MB | SHA-256 | open | [Derived from the U.S](https://www.census.gov/programs-surveys/geography/technical-documentation/complete-technical-documentation/tiger-geo-line.html) |
-| [`dblp-author-paper`](https://dblp.org/xml/release/) | 2 | bipartite | no | no | no | 0 † | 0 † | 1.1 GB | SHA-256 | open | [CC0 1.0: the dblp data is released under the Creative Commons CC0 1.0 Public Domain Dedication](https://dblp.org/db/about/copyright.html) |
+| [`dblp-author-paper`](https://dblp.org/xml/release/) | 2 | bipartite | no | no | no | 13,024,681 † | 30,398,180 † | 1.1 GB | SHA-256 | open | [CC0 1.0: the dblp data is released under the Creative Commons CC0 1.0 Public Domain Dedication](https://dblp.org/db/about/copyright.html) |
 | [`sk-2005`](https://law.di.unimi.it/webdata/sk-2005/) | 2 | web | yes | no | no | 50,636,154 | 1,949,412,601 | 518.0 MB | SHA-256 | local only | [No licence stated by LAW](https://law.di.unimi.it/datasets.php) † |
 | `rmat-20-a250` | 2 | random | no | no | no | 1,048,576 | 16,777,216 | generated | SHA-256 | open | Generated by everygraph-bench; no third-party terms |
 | `rmat-20-a450` | 2 | kronecker | no | no | no | 1,048,576 | 16,777,216 | generated | SHA-256 | open | Generated by everygraph-bench; no third-party terms |
@@ -454,14 +545,14 @@ Web crawl of the .uk domain, 2005 (LAW uk-2005)
 
 European road network from OpenStreetMap, largest strongly connected component (DIMACS10 europe.osm)
 
-- **Format:** METIS graph, bzip2: '%' comment lines, a line 'n m', then line i lists the neighbours of node i (1-based)
-- **To an edge list:** `python3 -I datasets/to_edge_list.py metis europe.osm.graph.bz2` does this: bunzip2, skip '%' lines and the 'n m' line; for line i (from 1) emit (i, j) for each neighbour j > i. Coordinates are in europe.osm.xyz.bz2 on the same page (not registered).
-- **Counts:** Undirected edges, from the DIMACS10 street-networks page; the file's first line says '50912018 54054660'.
+- **Format:** SuiteSparse Matrix Market archive, tar.gz: europe_osm/europe_osm.mtx is a symmetric pattern matrix, '%' comment lines, a line 'n n m', then 'i j' per undirected edge (ids from 1); europe_osm_coord.mtx holds the coordinates
+- **To an edge list:** `python3 -I datasets/to_edge_list.py mtx europe_osm.tar.gz` writes 'source	target', one line per undirected edge.
+- **Counts:** Undirected edges, from the DIMACS10 street-networks page; the Matrix Market header says 50912018 50912018 54054660 (rows, columns, entries).
 - **Licence / terms:** Derived from OpenStreetMap data (Geofabrik extract, March 2010). OpenStreetMap data of that date was published under CC BY-SA 2.0 (OpenStreetMap moved to the ODbL 1.0 in 2012); the DIMACS10 page states no terms of its own.
 - **Use:** open
 - **Cite:** D. A. Bader, H. Meyerhenke, P. Sanders, D. Wagner (eds.). Graph Partitioning and Graph Clustering. 10th DIMACS Implementation Challenge, Contemporary Mathematics 588, 2013. Map data (c) OpenStreetMap contributors.
-- **Notes:** The SuiteSparse copy (DIMACS10/europe_osm) is unreachable: its file host has answered 403 to every request since mid-October 2026 (the collection's site says it is offline because of excess downloads). This entry uses the original DIMACS10 file at Georgia Tech instead: the same graph in METIS rather than Matrix Market format. Use by anyone: CC BY-SA 2.0 and the ODbL both allow it, with attribution and share-alike; which of the two binds this 2010 extract today does not change that.
-- **File:** [`europe.osm.graph.bz2`](https://sites.cc.gatech.edu/dimacs10/archive/data/streets/europe.osm.graph.bz2), 258310855 bytes, SHA-256 `5c170df84744bbbad46a51ce39dd47416f4fd2ea2b829f44a6917ee6c6e0a3c6`
+- **Notes:** The SuiteSparse copy of the DIMACS10 graph. The original METIS file at Georgia Tech (sites.cc.gatech.edu/dimacs10/archive/data/streets/europe.osm.graph.bz2) answered 403 on 2026-12-01; the SuiteSparse host answered 403 from mid-October to late November 2026. Use by anyone: CC BY-SA 2.0 and the ODbL both allow it, with attribution and share-alike; which of the two binds this 2010 extract today does not change that.
+- **File:** [`europe_osm.tar.gz`](https://sparse.tamu.edu/MM/DIMACS10/europe_osm.tar.gz), 543648237 bytes, SHA-256 `22cfb3e6bf0c89193414c4310dbcf51266632c943c420728386d8ebaee1282af`
 
 ### `sx-stackoverflow`
 
@@ -509,7 +600,7 @@ Authors and their publications in the dblp computer science bibliography, releas
 
 - **Format:** dblp XML, gzip: one record per publication with one <author> element per author
 - **To an edge list:** `python3 -I datasets/to_edge_list.py dblp dblp-2026-11-01.xml.gz` writes 'author\tpaper', one line per author of each publication ('www' person records and 'data' records left out); ids are names and keys with an 'a:' or 'p:' prefix. Ingest with --ids string.
-- **Counts:** COUNTS_DBLP
+- **Counts:** Counted on the output of to_edge_list.py dblp, not published by dblp: 4,329,622 authors and 8,695,059 publications; 30,398,180 author-publication rows, 329 of them repeats (a name listed twice on one publication).
 - **Licence / terms:** CC0 1.0: the dblp data is released under the Creative Commons CC0 1.0 Public Domain Dedication.
 - **Use:** open
 - **Cite:** dblp computer science bibliography, monthly snapshot release of November 2026. Schloss Dagstuhl, doi:10.4230/dblp.xml.2026-11-01.
