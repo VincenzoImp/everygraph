@@ -8,7 +8,7 @@ labels: type:spec, area:format, P0, risk:medium, size:M
 **Context**
 - After the freeze, a change to `.eg` bytes costs a format version and a reader for the old one (`docs/spec/eg-container.md` § 10).
 - Open decisions that change bytes (audit `issues.md` § 3 item 4; REPORT § 6.10; `docs/research/review-2026-12/plan-diff.md` row #273):
-  - chunked hub records ({{#m1-17-chunked-hub-records}});
+  - chunked hub records: decided, no-go for version 1 ({{#m1-17-chunked-hub-records}}; `docs/spec/eg-adjacency.md` § 4);
   - the dictionary key type of signed integers ({{#m2-33-signed-integer-ids}});
   - the graph statistics section ({{#f1-05-graph-stats}});
   - the graph identity as a logical digest computed at build, with column digests carried by lineage inputs, and the stored form of results (Arrow columns with a descriptor and a null rule, or EGRES) ({{#f1-15-eg-identity-and-results}});

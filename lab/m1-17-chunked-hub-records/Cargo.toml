@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Experiment #174 (m1-17): where the decode surplus of compressed kernels comes from, and
+# how much of it is long lists decoded serially by one task. Product kernels built with
+# the feature `frontier-counters`, over a counting wrapper of the compressed source. Not
+# part of the workspace; the workspace's release settings.
+
+[package]
+name = "m117-chunked-hub-records"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[[bin]]
+name = "ch"
+path = "src/main.rs"
+
+[dependencies]
+everygraph-core = { path = "../../crates/everygraph-core" }
+everygraph-format = { path = "../../crates/everygraph-format" }
+everygraph-io = { path = "../../crates/everygraph-io" }
+everygraph-kernels = { path = "../../crates/everygraph-kernels" }
+rayon = "1.12"
+
+[features]
+# `ch run` needs the kernels' counters; `ch ab` times the kernels without them
+# (`--no-default-features`).
+default = ["counters"]
+counters = ["everygraph-kernels/frontier-counters"]
+
+[workspace]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
