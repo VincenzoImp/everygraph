@@ -168,6 +168,7 @@ the effort in every brief, and escalate only on evidence. High is not the defaul
 | `type:docs`, `type:infra`, `type:spec` and `risk:low` work; web research and reading; the final check of review fixes; plan or document edits from a decided list; experiments that only count | Opus, medium |
 | `risk:medium` and `risk:high` features; experiments that decide; a research synthesis that decides architecture or plan; the first Tier 2 review | Opus, high |
 | The second review of `risk:high` code that touches `unsafe`, parallel state or the on-disk formats; the coherence pass over plan, rules and documents at the end of a milestone or after a large reorganization | Fable, medium |
+| A design review of the most critical parts (the planner, the memory model, the formats) before their slices are built; the end-of-milestone review of what was done badly or could be done better; a decision where the work is stuck or the options are unclear | Fable, high |
 | Escalation (below) | Fable, high |
 
 **Escalation rule.** Re-run an issue with Fable at high effort when the pull request fails
