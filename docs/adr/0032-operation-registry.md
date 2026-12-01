@@ -51,7 +51,10 @@ A registry entry holds:
   estimated, 8.53 used at 2^29 nodes, r8 E1), or *spillable* (a smallest working size,
   more when the budget allows, the rest written to scratch, as Leiden's quotient
   aggregation and SCC's pairs). Neo4j GDS returns a range for the same reason; DuckDB
-  and Velox spill;
+  and Velox spill. No kernel spills yet: strong components' pairs grow in memory, so
+  their holder is `spillable` with no smallest size and their plan has no bound, and
+  Leiden, whose state is not counted yet, is marked exempt from the memory check
+  instead. `f1-18-registry-shape` separates "not bounded" from "spills";
 - **run:** the call into the kernel.
 
 **Stability tiers.** An operation lands as `experimental` and becomes `stable` by the
@@ -113,5 +116,6 @@ once per call, not per entry).
 
 ## Closed by
 
-#54 (the determinism grid driven by the registry); `f1-01-engine-registry` (the crate,
-PageRank and Leiden ported).
+#54 (the determinism grid driven by the registry); #541 (`f1-18-registry-shape`: the
+declaration's shape for the whole catalog); the CLI and Python derived from the
+registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.

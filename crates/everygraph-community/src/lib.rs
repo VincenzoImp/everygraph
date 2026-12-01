@@ -19,6 +19,9 @@
 //!   every region of a known kind, kept in the graph file as a tree with the graph
 //!   between siblings, read back, and checked.
 //!
+//! - [`operations`]: the `communities` operation, declared for the engine's registry
+//!   (ADR 0032).
+//!
 //! In memory only: level 0 is read through the source, coarser levels are held in RAM
 //! (out of core: #60). The crate builds for wasm32 and has no `unsafe`; it is under
 //! the portability lists of the core and the allocation rule (`clippy.toml`).
@@ -46,6 +49,7 @@
 
 mod aggregate;
 mod array;
+mod entry;
 pub mod hierarchy;
 mod leiden;
 mod level;
@@ -62,3 +66,9 @@ pub use leiden::{
 };
 pub use quality::{Table, modularity, table, weighted_table};
 pub use weights::EdgeWeights;
+
+/// The operations of this crate, each declared beside its kernel.
+#[must_use]
+pub fn operations() -> Vec<&'static everygraph_kernels::operation::Entry> {
+    vec![&entry::ENTRY]
+}

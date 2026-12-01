@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::ByteSource;
-use everygraph_engine::run::{NAMES, VERSION};
 use everygraph_format::container::{Kind, ListedResult, Provenance};
 use everygraph_ingest::build::PROVENANCE;
 use everygraph_ingest::graph::Graph;
@@ -91,9 +90,8 @@ fn stale(result: &ListedResult) -> Option<&'static str> {
         return Some("input");
     }
     let version = result.provenance.parameters.get("version");
-    let current = NAMES
-        .contains(&result.provenance.operation.as_str())
-        .then(|| VERSION.to_string());
+    let current =
+        everygraph_engine::operation(&result.provenance.operation).map(|e| e.version.to_string());
     (version != current.as_ref()).then_some("version")
 }
 

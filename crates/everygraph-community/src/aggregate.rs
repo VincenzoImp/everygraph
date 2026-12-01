@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64};
 use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::edge_map::{Error, Node, Plan, Raw, Row, Source, Split, Worker};
 
-use crate::array::{GRAIN, Whole, array, offsets};
+use crate::array::{GRAIN, Whole, array, offsets, settled};
 use crate::level::{Strengths, Weights};
 use crate::table::{Lent, Table, Tables};
 
@@ -290,7 +290,7 @@ pub(crate) fn quotient<S: Source>(
 ) -> Result<(Quotient, Strengths), Error> {
     let n = plan.nodes() as usize;
     let count = d.count as usize;
-    let mut strength = array(memory, "strengths", count, |_| 0_u64)?;
+    let sums = array(memory, "strengths", count, |_| AtomicU64::new(0))?;
     let mut positive = array(memory, "positive entries", count, |_| 0_u32)?;
     let first_member = |c: usize| members.ids[ix(members.starts[c])] as usize;
     let first = |v: Node<'_>| first_member(d.map[v.index()] as usize) == v.index();
@@ -322,9 +322,11 @@ pub(crate) fn quotient<S: Source>(
         members,
         tables,
         rows,
-        AtomicU64::from_mut_slice(strength.whole_mut()),
+        sums.whole(),
         AtomicU32::from_mut_slice(positive.whole_mut()),
     )?;
+    let strength = settled(memory, "strengths", &sums, |x| x.load(Relaxed))?;
+    drop(sums);
     let offsets = array(memory, "quotient offsets", count + 1, |c| {
         rows_at[if c < count { first_member(c) } else { n }]
     })?;

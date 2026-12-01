@@ -17,6 +17,9 @@ use everygraph_core::{Memory, NodeArray, SegVec, par, usize_of};
 
 use crate::edge_map::{Error, NodeList, Plan, Reduce, Source, one_segment, one_segment_mut};
 
+mod entry;
+pub(crate) use entry::ENTRY;
+
 /// The distance and parent of a node that is not reached.
 pub const UNREACHED: u32 = u32::MAX;
 

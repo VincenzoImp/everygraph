@@ -22,6 +22,7 @@ use everygraph_determinism::{
 };
 use everygraph_engine::planner::ViewForm;
 use everygraph_kernels::edge_map::{Settings, Source, View};
+use everygraph_kernels::operation::Lists as Dispatched;
 use everygraph_query::{Filtered, Predicate, Test, Values, ViewSpec};
 
 fn dir() -> PathBuf {
@@ -34,7 +35,10 @@ fn hashes<S: Source>(
     view: &View<'_, S>,
     settings: Settings,
     weights: &[f64],
-) -> Vec<(&'static str, String)> {
+) -> Vec<(&'static str, String)>
+where
+    for<'v> View<'v, S>: Dispatched,
+{
     let mut out = kernels(view, settings, weights);
     if view.nodes() > 0 {
         let c = weighted_communities(view, weights, settings, &Options::default());
@@ -48,7 +52,10 @@ fn both<S: Source>(
     f: &mut Filtered<'_, '_, S>,
     settings: Settings,
     weights: impl Fn(&Filtered<'_, '_, S>) -> Vec<f64>,
-) -> Vec<(&'static str, String)> {
+) -> Vec<(&'static str, String)>
+where
+    for<'v> View<'v, S>: Dispatched,
+{
     let memory = Memory::unlimited();
     let w = weights(f);
     assert_eq!(f.hold(1, &memory).unwrap(), ViewForm::Mask);

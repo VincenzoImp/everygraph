@@ -414,6 +414,10 @@ def test_the_plan_bounds_what_a_call_reserves(tmp_path, name, multi):
     path = write_edges(tmp_path / f"{name}.csv", list(multi.edges()), header="from,to")
     g = eg.read(path, self_loops="keep", progress=False)
     source = pa.table(g.nodes())["node"][0].as_py()
+    # The projection of a directed graph is merged in a phase of its own, and planned.
+    kcore = g.explain("kcore").to_dict()
+    assert [p["name"] for p in kcore["phases"]] == ["merging", "kcore"]
+    assert "merge both directions into memory" in repr(g.explain("kcore"))
     calls = [("pagerank", {}), ("pagerank", {"weight": False, "precision": "low"}), ("components", {}),
              ("kcore", {}), ("degrees", {}), ("bfs", {"source": source}),
              ("bfs", {"source": source, "direction": "in"}), ("bfs", {"source": source, "direction": "both"})]
@@ -421,10 +425,10 @@ def test_the_plan_bounds_what_a_call_reserves(tmp_path, name, multi):
         plan = g.explain(operation, **parameters)
         result = getattr(g, operation)(**parameters, progress=False)
         assert result.meta["peak_memory_bytes"] <= plan.estimate["peak_memory_bytes"]["value"], operation
-    # The projection of a directed graph is merged in a phase of its own, and planned.
+    # The graph's session keeps the projection it merged for later calls.
     kcore = g.explain("kcore").to_dict()
-    assert [p["name"] for p in kcore["phases"]] == ["merging", "kcore"]
-    assert "merge both directions into memory" in repr(g.explain("kcore"))
+    assert [p["name"] for p in kcore["phases"]] == ["kcore"]
+    assert "kept from an earlier call" in repr(g.explain("kcore"))
     # Strong components have no bound yet: a refusal names no smallest budget.
     with pytest.raises(eg.InsufficientBudget) as e:
         g.components(strong=True, memory=64, progress=False)

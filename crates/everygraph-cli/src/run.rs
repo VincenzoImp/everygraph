@@ -12,12 +12,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{ByteSource, Memory, MemoryError, par};
-use everygraph_engine::run::{self, Column, Operation, Output, Precision, RunError, VERSION};
+use everygraph_engine::run::{self, Call, Column, Output, RunError};
 use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::Key;
 use everygraph_io::{FileSink, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings};
+use everygraph_kernels::operation::{Shape, Value as Arg};
 use everygraph_kernels::pagerank::PageRank;
 use serde_json::{Value, json};
 
@@ -85,7 +86,7 @@ pub(crate) struct Args {
 }
 
 /// The names `run` takes.
-pub(crate) const NAMES: [&str; 5] = run::NAMES;
+pub(crate) const NAMES: [&str; 5] = ["pagerank", "components", "kcore", "degrees", "bfs"];
 
 #[derive(Debug, clap::Subcommand)]
 #[command(override_help = HELP, allow_negative_numbers = true)]
@@ -160,7 +161,7 @@ enum Direction {
 
 /// Runs the command; returns the exit status.
 pub(crate) fn main(args: Args) -> u8 {
-    let (op, on, node) = match args.algorithm {
+    let (name, given, on, node) = match args.algorithm {
         Algorithm::Pagerank {
             on,
             damping,
@@ -168,29 +169,21 @@ pub(crate) fn main(args: Args) -> u8 {
             max_iter,
             precision,
         } => {
-            let params = PageRank {
-                damping,
-                tol,
-                max_iter,
-                personalize: None,
-            };
             let precision = match precision {
-                Bits::Full => Precision::Full,
-                Bits::Low => Precision::Low,
+                Bits::Full => "full",
+                Bits::Low => "low",
             };
-            (
-                Operation::PageRank {
-                    params,
-                    precision,
-                    weight: run::Weight::Pairs,
-                },
-                on,
-                None,
-            )
+            let given = vec![
+                ("damping", Arg::Real(damping)),
+                ("tol", Arg::Real(tol)),
+                ("max_iter", Arg::Count(max_iter)),
+                ("precision", Arg::Choice(precision)),
+            ];
+            ("pagerank", given, on, None)
         }
-        Algorithm::Components { on } => (Operation::Components { strong: false }, on, None),
-        Algorithm::Kcore { on } => (Operation::KCore, on, None),
-        Algorithm::Degrees { on } => (Operation::Degrees, on, None),
+        Algorithm::Components { on } => ("components", Vec::new(), on, None),
+        Algorithm::Kcore { on } => ("kcore", Vec::new(), on, None),
+        Algorithm::Degrees { on } => ("degrees", Vec::new(), on, None),
         Algorithm::Bfs {
             on,
             direction: Direction::In | Direction::Both,
@@ -204,17 +197,19 @@ pub(crate) fn main(args: Args) -> u8 {
         }
         Algorithm::Bfs {
             on, node, max_hops, ..
-        } => (
-            Operation::Bfs {
-                source: 0,
-                max_hops,
-                direction: run::Direction::Out,
-            },
-            on,
-            Some(node),
-        ),
+        } => {
+            let given = vec![
+                ("source", Arg::Node(0)),
+                ("max_hops", max_hops.map_or(Arg::Unset, Arg::Count)),
+            ];
+            ("bfs", given, on, Some(node))
+        }
     };
-    execute(op, &on, node.as_deref()).unwrap_or_else(|failure| failure.report(on.common.json))
+    let call = match everygraph_engine::call(name, given) {
+        Ok(call) => call,
+        Err(e) => return failure::internal(&e.to_string()).report(on.common.json),
+    };
+    execute(call, &on, node.as_deref()).unwrap_or_else(|failure| failure.report(on.common.json))
 }
 
 fn unsupported(what: String, why: &str) -> Failure {
@@ -227,7 +222,7 @@ fn unsupported(what: String, why: &str) -> Failure {
         .on_existing_file()
 }
 
-fn execute(mut op: Operation<'_>, on: &On, node: Option<&str>) -> Result<u8, Failure> {
+fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
     let started = Instant::now();
     let started_at = now_ns();
     let common = &on.common;
@@ -244,7 +239,7 @@ fn execute(mut op: Operation<'_>, on: &On, node: Option<&str>) -> Result<u8, Fai
     let graph = graph::open(&on.graph, &memory, budget)?;
     // `--weight` defaults to the declared column (`docs/api-sketch.md` § 2.4), which no
     // operation reads yet: the number of edges in its place would be another answer.
-    if let (Some(column), Operation::PageRank { .. } | Operation::Degrees) = (graph.weight(), &op) {
+    if let (Some(column), "pagerank" | "degrees") = (graph.weight(), op.name()) {
         return Err(unsupported(
             format!("{} cannot use the weight column {column} yet.", op.name()),
             "The operations do not read weight columns yet.",
@@ -252,8 +247,11 @@ fn execute(mut op: Operation<'_>, on: &On, node: Option<&str>) -> Result<u8, Fai
     }
     let corrupt = |e: everygraph_ingest::ids::DictionaryError| failure::corrupt(&on.graph, &e);
     let nodes = Nodes::new(graph.dictionary(&memory).map_err(corrupt)?);
-    if let (Operation::Bfs { source, .. }, Some(node)) = (&mut op, node) {
-        *source = lookup(&nodes, node, &on.graph)?;
+    if let Some(node) = node {
+        let source = Arg::Node(lookup(&nodes, node, &on.graph)?);
+        op = op
+            .with("source", source)
+            .map_err(|e| failure::internal(&e.to_string()))?;
     }
     let directed = graph.directed();
     // The graph this run computes on: a file replaced meanwhile holds another one.
@@ -286,7 +284,13 @@ fn execute(mut op: Operation<'_>, on: &On, node: Option<&str>) -> Result<u8, Fai
     let mut stored_in = None;
     if is_cached {
         stored_in = Some(on.graph.display().to_string());
-    } else if op.stored(directed) {
+    } else if op
+        .result(Shape {
+            directed,
+            in_lists: false,
+        })
+        .stored
+    {
         let about = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: started_at,
@@ -327,7 +331,7 @@ fn execute(mut op: Operation<'_>, on: &On, node: Option<&str>) -> Result<u8, Fai
     } else if common.out.is_none() {
         if stdout.terminal {
             let facts = Summary::of(&op, &output).facts(stdout);
-            let mut text = if facts.is_empty() || matches!(op, Operation::PageRank { .. }) {
+            let mut text = if facts.is_empty() || op.name() == "pagerank" {
                 String::new()
             } else {
                 format!("{facts}\n\n")
@@ -372,11 +376,7 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
 }
 
 /// Runs `op` on the graph's out-lists.
-fn compute(
-    graph: &Graph<MmapSource>,
-    op: &Operation<'_>,
-    memory: &Memory,
-) -> Result<Output, RunError> {
+fn compute(graph: &Graph<MmapSource>, op: &Call, memory: &Memory) -> Result<Output, RunError> {
     let data = graph
         .data()
         .map_err(|_| RunError::Kernel(Error::Invalid("the graph has no adjacency data")))?;
@@ -391,7 +391,7 @@ fn compute(
 /// few seconds at most.
 fn store(
     path: &Path,
-    op: &Operation<'_>,
+    op: &Call,
     identity: Option<GraphIdentity>,
     about: &Provenance,
     output: &Output,
@@ -424,7 +424,7 @@ fn store(
 /// What a kernel's failure means for the person who ran it.
 fn kernel_failure(
     e: RunError,
-    op: &Operation<'_>,
+    op: &Call,
     graph: &Path,
     budget: u64,
     machine: Option<u64>,
@@ -462,7 +462,7 @@ fn kernel_failure(
 /// The rows to show: the first `--top N` (10 on a terminal, every row when piped), or
 /// the `N` largest values of a measure.
 fn shown<'o>(
-    op: &Operation<'_>,
+    op: &Call,
     output: &'o Output,
     nodes: u32,
     on: &On,
@@ -471,10 +471,7 @@ fn shown<'o>(
     let rows = nodes as usize;
     let piped = !Style::stdout().terminal && !on.common.json;
     let n = on.top.unwrap_or(if piped { rows } else { SHOWN });
-    let ranked = matches!(
-        op,
-        Operation::PageRank { .. } | Operation::KCore | Operation::Degrees
-    );
+    let ranked = matches!(op.name(), "pagerank" | "kcore" | "degrees");
     let rows = match (on.top, output.columns.first()) {
         (Some(_), Some((_, column))) if ranked => table::top(column, rows, n, memory)
             .map_err(|e| failure::memory("--top", memory.available(), None, &e))?,
@@ -497,18 +494,16 @@ enum Summary {
 }
 
 impl Summary {
-    fn of(op: &Operation<'_>, output: &Output) -> Self {
+    fn of(op: &Call, output: &Output) -> Self {
         let values = match output.columns.first() {
             Some((_, Column::U32 { values, null, .. })) => values
                 .as_slice()
                 .map(|v| v.iter().copied().filter(|x| Some(*x) != *null)),
             _ => None,
         };
-        match (op, values) {
-            (Operation::PageRank { .. }, _) => {
-                output.iterations.map_or(Self::None, Self::Iterations)
-            }
-            (Operation::Components { .. }, Some(v)) => {
+        match (op.name(), values) {
+            ("pagerank", _) => output.iterations.map_or(Self::None, Self::Iterations),
+            ("components", Some(v)) => {
                 let (mut count, mut largest) = (0, 0);
                 for c in v {
                     count = count.max(u64::from(c) + 1);
@@ -516,10 +511,10 @@ impl Summary {
                 }
                 Self::Components { count, largest }
             }
-            (Operation::KCore, Some(v)) => Self::Core {
+            ("kcore", Some(v)) => Self::Core {
                 max: v.max().unwrap_or(0),
             },
-            (Operation::Bfs { .. }, Some(v)) => {
+            ("bfs", Some(v)) => {
                 let (mut nodes, mut farthest) = (0, 0);
                 for d in v {
                     nodes += 1;
@@ -564,7 +559,7 @@ impl Summary {
 }
 
 /// The dim lines under a table on a terminal, on standard error (M-10, § 6.3).
-fn footer(on: &On, op: &Operation<'_>, shown: &Shown<'_>, nodes: u32, cached: bool, stored: bool) {
+fn footer(on: &On, op: &Call, shown: &Shown<'_>, nodes: u32, cached: bool, stored: bool) {
     let style = Style::stderr();
     let dot = style.dot();
     let mut text = format!(
@@ -588,7 +583,7 @@ fn footer(on: &On, op: &Operation<'_>, shown: &Shown<'_>, nodes: u32, cached: bo
 
 /// What a run did, for its document.
 struct Done<'a> {
-    op: &'a Operation<'a>,
+    op: &'a Call,
     /// The identifier `bfs` was given, as typed.
     node: Option<&'a str>,
     output: &'a Output,
@@ -601,16 +596,15 @@ struct Done<'a> {
 impl Done<'_> {
     /// The parameters as the user gave them, with their types (§ 5.3).
     fn parameters(&self) -> Value {
-        match self.op {
-            Operation::PageRank {
-                params, precision, ..
-            } => json!({
-                "damping": params.damping,
-                "tol": params.tol,
-                "max_iter": params.max_iter,
-                "precision": match precision { Precision::Full => "full", Precision::Low => "low" },
+        let args = self.op.args();
+        match self.op.name() {
+            "pagerank" => json!({
+                "damping": args.real("damping"),
+                "tol": args.real("tol"),
+                "max_iter": args.count("max_iter"),
+                "precision": args.choice("precision"),
             }),
-            Operation::Bfs { max_hops, .. } => json!({"source": self.node, "max_hops": max_hops}),
+            "bfs" => json!({"source": self.node, "max_hops": args.maybe_count("max_hops")}),
             _ => json!({}),
         }
     }
@@ -630,7 +624,7 @@ impl Done<'_> {
             "operation": self.op.name(),
             "parameters": self.parameters(),
             "deterministic": true,
-            "version": VERSION,
+            "version": self.op.entry().version,
             "direction": if self.directed { "out" } else { "ignored" },
             "cached": self.cached,
         });

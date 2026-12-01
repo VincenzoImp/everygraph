@@ -24,7 +24,7 @@ use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
 
 #[cfg(test)]
 use crate::aggregate::Quotient;
-use crate::array::{GRAIN, Whole, array};
+use crate::array::{GRAIN, Whole, array, settled};
 use crate::leiden::{Objective, Options};
 use crate::level::{Strengths, Weights, strengths};
 use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
@@ -160,16 +160,17 @@ pub(crate) fn tally<S: Source>(
     let skew = k.and_then(|k| k.skew.as_ref()).map(Whole::whole);
     let count = count as usize;
     let mut nodes = array(memory, "community nodes", count, |_| 0_u32)?;
-    let mut internal = array(memory, "community internal weight", count, |_| 0_u64)?;
-    let mut volume = array(memory, "community volumes", count, |_| 0_u64)?;
-    let mut skews = array(memory, "community skews", skew.map_or(0, |_| count), |_| {
-        0_i64
+    let zero = |_| AtomicU64::new(0);
+    let internal = array(memory, "community internal weight", count, zero)?;
+    let volume = array(memory, "community volumes", count, zero)?;
+    let skews = array(memory, "community skews", skew.map_or(0, |_| count), |_| {
+        AtomicI64::new(0)
     })?;
     let (n_of, l_of, s_of, d_of) = (
         AtomicU32::from_mut_slice(nodes.whole_mut()),
-        AtomicU64::from_mut_slice(internal.whole_mut()),
-        AtomicU64::from_mut_slice(volume.whole_mut()),
-        AtomicI64::from_mut_slice(skews.whole_mut()),
+        internal.whole(),
+        volume.whole(),
+        skews.whole(),
     );
     plan.scan((), all, |(): &mut (), (), _, row, _| {
         let c = map[row.node.index()];
@@ -191,15 +192,20 @@ pub(crate) fn tally<S: Source>(
             d_of[c].fetch_add(d[row.node.index()], Relaxed);
         }
     })?;
-    // Every pair inside was counted from both ends.
-    par::for_each_chunk_mut(internal.whole_mut(), GRAIN, |_, chunk| {
-        chunk.iter_mut().for_each(|x| *x /= 2);
-    });
+    let load = |x: &AtomicU64| x.load(Relaxed);
     Ok(Table {
         nodes,
-        internal,
-        volume,
-        skew: skew.map(|_| skews),
+        // Every pair inside was counted from both ends.
+        internal: settled(memory, "community internal weight", &internal, |x| {
+            load(x) / 2
+        })?,
+        volume: settled(memory, "community volumes", &volume, load)?,
+        skew: match skew {
+            Some(_) => Some(settled(memory, "community skews", &skews, |x| {
+                x.load(Relaxed)
+            })?),
+            None => None,
+        },
         weight_scale,
     })
 }

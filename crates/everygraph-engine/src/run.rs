@@ -1,308 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Whole-graph operations by name, as the command line and the Python API ask for them
-//! (`docs/api-sketch.md` § 3.2 and § 5.1): each one's name, version and parameters,
-//! which make the key a stored result is found by (`docs/spec/eg-container.md` § 6),
-//! and the kernel it runs on the lists of a graph file.
+//! Whole-graph operations by name, through their registry entries (ADR 0032): the key a
+//! stored result is found by (`docs/spec/eg-container.md` § 6), and the run of an entry's
+//! kernel on the lists of a graph file.
 //!
 //! [`stored`] finds a result in the graph file before it is computed, and [`store`]
-//! keeps one there (`docs/api-sketch.md` § 2.8); `bfs`, a personalized `pagerank` and
-//! the degrees of a directed graph are never kept.
+//! keeps one there (`docs/api-sketch.md` § 2.8), when the entry's result says it is kept.
 //!
 //! The command line and Python run an operation in three calls: [`kept`] says whether
 //! the file serves its result, [`crate::planner::plan`] decides how it runs (its
 //! `Display` is `explain`, its `to_json` the plan document, its `refusal` the error
 //! before any work), and [`execute`] carries the plan out on its threads: it serves the
-//! kept result by the same lookup, or runs the kernel, with a [`Session`] that keeps the
-//! decode tier's raw copy from one traversal to the next.
+//! kept result by the same lookup, or builds the representations the plan names
+//! (`crate::represent`) and runs the kernel, with a [`Session`] that keeps what was
+//! built from one call to the next.
 //!
 //! An undirected graph's out-lists are its lists. A directed graph's kernels read what
-//! each needs (`docs/spec/graph-semantics.md` § 3): `PageRank` pulls along the in-lists;
-//! strong components search both ways; a search follows the out- or the in-lists and
-//! steps bottom-up along the other; core numbers and a search in both directions read
-//! the undirected projection, merged in memory from both; `degrees` counts in- and
-//! out-lists and their union. Weak components read the out-lists only. A file built
-//! without its in-adjacency answers only what the out-lists answer.
+//! their entry's needs say (`docs/spec/graph-semantics.md` § 3): the in-lists, the
+//! undirected projection merged from both, or the out-lists alone. In-lists that the file
+//! does not hold are built from the out-lists when a call needs them.
 
 use std::fmt;
-use std::sync::atomic::AtomicU32;
 
 use everygraph_core::par::{self, ThreadsError};
 use everygraph_core::{AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, SegVec};
-use everygraph_format::adjacency::{
-    Adjacency, AdjacencyEvents, AdjacencyIndex, EncodeError, merge, union_degrees,
-};
+use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::container::{
     Container, ContainerError, GraphIdentity, Provenance, ResultKey, StoredResult, Value,
     ValueType, Writer,
 };
-use everygraph_kernels::components::{self, WccOptions};
-use everygraph_kernels::degrees::{self, Loop};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Source, one_segment_mut};
-use everygraph_kernels::kcore;
-use everygraph_kernels::pagerank::{self, PageRank};
-use everygraph_kernels::scc;
-use everygraph_kernels::traversal::{self, Bfs, UNREACHED};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, one_segment_mut};
+pub use everygraph_kernels::operation::{Call, Column, Lanes, Output};
+use everygraph_kernels::operation::{Lists as Source, Shape};
 
-use crate::planner::{self, Request, Tier};
-
-/// The state precision of `pagerank` (`docs/api-sketch.md` § 2.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Precision {
-    /// f64.
-    Full,
-    /// f32, only when asked for.
-    Low,
-}
-
-/// How much a connected pair counts in `pagerank` (`weight`, `docs/api-sketch.md` § 2.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weight {
-    /// Every connected pair counts 1.
-    Pairs,
-    /// The number of edges between the pair: the events of its entry.
-    Edges,
-}
-
-/// The lists a search follows on a directed graph; an undirected graph has one kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    /// From a node to the nodes it has an edge to.
-    Out,
-    /// From a node to the nodes that have an edge to it.
-    In,
-    /// Both: the undirected projection.
-    Both,
-}
-
-/// A whole-graph operation and its parameters.
-#[derive(Clone, Copy, Debug)]
-pub enum Operation<'a> {
-    /// `PageRank`.
-    PageRank {
-        /// Damping, iterations at most, tolerance, and the seed nodes of a personalized
-        /// run.
-        params: PageRank<'a>,
-        /// The state's precision.
-        precision: Precision,
-        /// What a pair counts.
-        weight: Weight,
-    },
-    /// Connected components, numbered by decreasing size: weak, or `strong` ones of a
-    /// directed graph.
-    Components {
-        /// Strongly connected components.
-        strong: bool,
-    },
-    /// Core numbers, direction ignored.
-    KCore,
-    /// The degree of each node: the entries of its list, a kept loop counted twice on an
-    /// undirected graph (`docs/spec/graph-semantics.md` § 3). On a directed one its in-
-    /// and out-degree, and its degree in the undirected projection; only the out-degree
-    /// when the file has no in-adjacency.
-    Degrees,
-    /// Hops from one node.
-    Bfs {
-        /// The source node.
-        source: u32,
-        /// Stop at this distance.
-        max_hops: Option<u32>,
-        /// The lists it follows on a directed graph.
-        direction: Direction,
-    },
-}
-
-/// The names, in the order the help lists them.
-pub const NAMES: [&str; 5] = ["pagerank", "components", "kcore", "degrees", "bfs"];
-
-/// The version of every operation's algorithm: a stored result of another version is
-/// not served.
-pub const VERSION: u32 = 1;
-
-impl Operation<'_> {
-    /// The name, as typed after `everygraph run`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::PageRank { .. } => "pagerank",
-            Self::Components { .. } => "components",
-            Self::KCore => "kcore",
-            Self::Degrees => "degrees",
-            Self::Bfs { .. } => "bfs",
-        }
-    }
-
-    /// The name of the column it computes, the first for `bfs` (`docs/api-sketch.md`
-    /// § 3.2): `degrees` of a directed graph read from its out-lists gives `out_degree`.
-    #[must_use]
-    pub fn column(&self, directed: bool) -> &'static str {
-        match self {
-            Self::PageRank { .. } => "pagerank",
-            Self::Components { .. } => "component",
-            Self::KCore => "core",
-            Self::Degrees if directed => "out_degree",
-            Self::Degrees => "degree",
-            Self::Bfs { .. } => "distance",
-        }
-    }
-
-    /// Whether its result on the whole graph is kept in the graph file, which holds one
-    /// column per result: not for `bfs` and a personalized `pagerank`, which are one
-    /// table per source (`docs/api-sketch.md` § 2.8), nor for the three degree columns
-    /// of a directed graph.
-    #[must_use]
-    pub fn stored(&self, directed: bool) -> bool {
-        match self {
-            Self::Bfs { .. } => false,
-            Self::PageRank { params, .. } => params.personalize.is_none(),
-            Self::Degrees => !directed,
-            Self::Components { .. } | Self::KCore => true,
-        }
-    }
-
-    /// The key its result on the graph `graph` is kept under: every run is
-    /// deterministic.
-    ///
-    /// # Errors
-    ///
-    /// As [`ResultKey::with`], for a parameter the key cannot hold.
-    pub fn key(&self, graph: GraphIdentity) -> Result<ResultKey, ContainerError> {
-        self.parameters().into_iter().try_fold(
-            ResultKey::new(graph, self.name(), VERSION, true)?,
-            |key, (name, value)| key.with(name, &value),
-        )
-    }
-
-    /// Every parameter that can change the result, with its value as the key holds it
-    /// (spec § 6: floating-point values as Rust's `{}` writes them). A parameter at the
-    /// value every earlier version used is left out, so that their keys stay the same.
-    #[must_use]
-    pub fn parameters(&self) -> Vec<(&'static str, String)> {
-        match self {
-            Self::PageRank {
-                params,
-                precision,
-                weight,
-            } => {
-                let mut p = vec![
-                    ("damping", params.damping.to_string()),
-                    ("max_iter", params.max_iter.to_string()),
-                ];
-                p.extend(
-                    params
-                        .personalize
-                        .map(|s| ("personalize", s.len().to_string())),
-                );
-                p.push((
-                    "precision",
-                    match precision {
-                        Precision::Full => "full",
-                        Precision::Low => "low",
-                    }
-                    .to_owned(),
-                ));
-                p.push(("tol", params.tol.to_string()));
-                if *weight == Weight::Edges {
-                    p.push(("weight", "edges".to_owned()));
-                }
-                p
-            }
-            Self::Components { strong: true } => vec![("strong", "true".to_owned())],
-            Self::Bfs {
-                source,
-                max_hops,
-                direction,
-            } => {
-                let mut p = vec![("source", source.to_string())];
-                p.extend(max_hops.map(|h| ("max_hops", h.to_string())));
-                match direction {
-                    Direction::Out => {}
-                    Direction::In => p.push(("direction", "in".to_owned())),
-                    Direction::Both => p.push(("direction", "both".to_owned())),
-                }
-                p
-            }
-            Self::Components { strong: false } | Self::KCore | Self::Degrees => Vec::new(),
-        }
-    }
-}
-
-impl Operation<'_> {
-    /// The operation on the undirected projection of a directed graph, which `execute`
-    /// runs for one that [`projects`]: a search in both directions follows its lists.
-    #[must_use]
-    pub fn undirected(&self) -> Self {
-        match *self {
-            Self::Bfs {
-                source, max_hops, ..
-            } => Self::Bfs {
-                source,
-                max_hops,
-                direction: Direction::Out,
-            },
-            other => other,
-        }
-    }
-}
-
-/// Whether `op` reads the in-lists of a directed graph whose file holds them. A search
-/// along the out-lists reads them only to step bottom-up, which it can do without, and
-/// weak components never read them.
-#[must_use]
-pub fn reads_in(op: &Operation<'_>) -> bool {
-    !matches!(
-        op,
-        Operation::Components { strong: false }
-            | Operation::Bfs {
-                direction: Direction::Out,
-                ..
-            }
-    )
-}
-
-/// Whether `op` on a directed graph whose file holds its in-adjacency reads the
-/// undirected projection merged from both.
-#[must_use]
-pub fn projects(op: &Operation<'_>) -> bool {
-    matches!(
-        op,
-        Operation::KCore
-            | Operation::Bfs {
-                direction: Direction::Both,
-                ..
-            }
-    )
-}
-
-/// One column of a result, one value per node in node order.
-#[derive(Debug)]
-pub enum Column {
-    /// Integers; `null` is the value that stands for none (`bfs` where a node is not
-    /// reached).
-    U32 {
-        /// The values.
-        values: NodeArray<u32>,
-        /// The value that means null, if any.
-        null: Option<u32>,
-        /// Whether the values are nodes, by their number (`bfs`'s `parent`).
-        nodes: bool,
-    },
-    /// f64 values.
-    F64(NodeArray<f64>),
-    /// f32 values.
-    F32(NodeArray<f32>),
-}
-
-/// What an operation computed.
-#[derive(Debug)]
-pub struct Output {
-    /// The columns after `node`, by name (`docs/api-sketch.md` § 3.2).
-    pub columns: Vec<(&'static str, Column)>,
-    /// Iterations run, for an iteration.
-    pub iterations: Option<u32>,
-    /// Whether it stopped below its tolerance, for an iteration.
-    pub converged: Option<bool>,
-}
+use crate::planner::{self, Request, Supply, Tier};
+use crate::represent::{self, Encoded, Rep};
 
 /// Why an operation did not run.
 #[derive(Debug)]
@@ -356,33 +88,41 @@ const ONE_SEGMENT: &str = "it needs per-node state of more than one segment (mor
      https://github.com/VincenzoImp/everygraph/issues/169 lifts this limit";
 
 const NEEDS_IN_LISTS: &str =
-    "on a directed graph it needs the in-adjacency, which this file does not hold";
-
-const NO_DIRECTION: &str =
-    "an undirected graph has no direction to use: its strong components are its components";
+    "on a directed graph it needs the in-adjacency, which these lists do not include";
 
 const NEEDS_PROJECTION: &str =
     "on a directed graph it reads the undirected projection, which `execute` merges";
 
-/// Why `op` cannot run on a graph of `nodes` nodes that is `directed` or not, whose
-/// file holds its in-adjacency (`has_in`) or not; `None` if it can.
+/// Why `call` cannot run on a graph of `nodes` nodes that is `directed` or not, whatever
+/// the lists it is given; `None` if it can.
 #[must_use]
-pub fn unsupported(
-    op: &Operation<'_>,
-    directed: bool,
-    has_in: bool,
-    nodes: u32,
-) -> Option<&'static str> {
-    let needs_in = reads_in(op) && !matches!(op, Operation::Degrees);
+pub fn unsupported(call: &Call, directed: bool, nodes: u32) -> Option<&'static str> {
     if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
         Some(ONE_SEGMENT)
-    } else if !directed && matches!(op, Operation::Components { strong: true }) {
-        Some(NO_DIRECTION)
-    } else if directed && !has_in && needs_in {
-        Some(NEEDS_IN_LISTS)
     } else {
-        None
+        call.needs(directed).err()
     }
+}
+
+/// The key the result of `call` on the graph `graph` is kept under: every run is
+/// deterministic.
+///
+/// # Errors
+///
+/// As [`ResultKey::with`], for a parameter the key cannot hold.
+pub fn key(call: &Call, graph: GraphIdentity) -> Result<ResultKey, ContainerError> {
+    call.parameters().into_iter().try_fold(
+        ResultKey::new(graph, call.name(), call.entry().version, true)?,
+        |key, (name, value)| key.with(name, &value),
+    )
+}
+
+/// The result `call` gives on a graph that is `directed` or not, as the file keeps it.
+fn kept_schema(call: &Call, directed: bool) -> everygraph_kernels::operation::Schema {
+    call.result(Shape {
+        directed,
+        in_lists: false,
+    })
 }
 
 /// The adjacency of a graph file, as [`execute`] reads it.
@@ -402,20 +142,21 @@ pub struct Lists<'a, S: ByteSource> {
     /// holds one, held in memory: the streamed regime reads the out-lists only.
     pub inn: Option<(&'a AdjacencyIndex, &'a (dyn ByteSource + Sync))>,
     /// The events of the entries of the out- and of the in-adjacency, when some pair
-    /// repeats; `None`: every entry is one edge. [`Weight::Edges`] counts them.
+    /// repeats; `None`: every entry is one edge. A call that reads weights counts them.
     pub events: [Option<&'a AdjacencyEvents<'a>>; 2],
     /// Whether the graph is directed.
     pub directed: bool,
 }
 
-/// What a sequence of operations on one graph keeps from one to the next: the raw copy
-/// of the adjacency once a plan builds it (the decode tier of `planner`). The copy holds
-/// memory of the budget it was built in. It belongs to one graph, by its identity: on
-/// another graph it is dropped.
+/// What a sequence of operations on one graph keeps from one to the next: the
+/// representations its plans built (`crate::represent`), each in the budget it was built
+/// in. They belong to one graph, by its identity: on another graph they are dropped.
 #[derive(Debug, Default)]
 pub struct Session {
     graph: Option<GraphIdentity>,
     raw: Option<Raw<'static>>,
+    inn: Option<Encoded>,
+    projection: Option<Encoded>,
 }
 
 impl Session {
@@ -426,17 +167,40 @@ impl Session {
     }
 
     /// `request`, with what the planner must know of this session on the graph of
-    /// `lists`: the bytes the session holds, of a raw copy of this graph or of another.
+    /// `lists`: the bytes each representation it keeps holds, of this graph or of
+    /// another.
     #[must_use]
     pub fn request<S: ByteSource>(&self, lists: &Lists<'_, S>, request: Request) -> Request {
         let same = self.graph.is_some() && self.graph == lists.file.graph_identity().ok();
+        let held = self.held().map(|(rep, bytes)| planner::Held {
+            rep,
+            bytes,
+            usable: same,
+        });
         Request {
-            held: self.raw.as_ref().map(|r| planner::Held {
-                bytes: r.held(),
-                usable: same,
-            }),
+            held: held.collect(),
             ..request
         }
+    }
+
+    /// What it keeps, and the bytes of each.
+    fn held(&self) -> impl Iterator<Item = (Rep, u64)> + '_ {
+        let raw = self.raw.as_ref().map(|r| (Rep::Raw, r.held()));
+        let inn = self.inn.as_ref().map(|e| (Rep::InLists, e.held()));
+        let projection = self
+            .projection
+            .as_ref()
+            .map(|e| (Rep::Projection, e.held()));
+        raw.into_iter().chain(inn).chain(projection)
+    }
+
+    /// Bytes it holds beside the run of `plan`, which drops what does not fit first.
+    #[must_use]
+    pub fn held_beside(&self, plan: &planner::Plan) -> u64 {
+        self.held()
+            .filter(|(rep, _)| !plan.drops(*rep))
+            .map(|(_, bytes)| bytes)
+            .sum()
     }
 
     /// Bytes the raw copy holds, if the session has one.
@@ -456,66 +220,74 @@ impl Session {
         }
         self
     }
+
+    /// Drops what `plan` drops.
+    fn drop_for(&mut self, plan: &planner::Plan) {
+        if plan.drops(Rep::Raw) {
+            self.raw = None;
+        }
+        if plan.drops(Rep::InLists) {
+            self.inn = None;
+        }
+        if plan.drops(Rep::Projection) {
+            self.projection = None;
+        }
+    }
 }
 
 /// Carries out `plan`, made with [`Session::request`] on `lists`, within `memory`, on
-/// `plan.threads()` threads: it serves a kept result through [`stored`], or runs the
-/// kernel on the plan's tier with its settings and the advice of each phase, calling
-/// `begin` with each phase as it starts. It drops the session's raw copy first when the
-/// plan says so, or when the copy is of another graph. A traversal counts in `session`,
-/// which keeps the raw copy the plan builds.
+/// `plan.threads()` threads: it serves a kept result through [`stored`], or builds the
+/// representations the plan names and runs the kernel on the plan's tier with its
+/// settings and the advice of each phase, calling `begin` with each phase as it starts.
+/// It drops what the session holds first when the plan says so, or when it is of another
+/// graph; it keeps what the run builds in `session`.
 ///
 /// # Errors
 ///
 /// [`RunError::Refused`] for a plan that does not fit, and for a kept result that the
 /// file no longer serves; [`RunError::Threads`]; [`RunError::Kernel`] with
 /// [`Error::Invalid`] when a data part is not in memory and the plan does not stream
-/// it; the errors of [`run`] and
-/// [`stored`].
+/// it; the errors of [`run`] and [`stored`].
 pub fn execute<S: ByteSource + Sync>(
-    plan: &planner::Plan<'_>,
+    plan: &planner::Plan,
     lists: &Lists<'_, S>,
     memory: &Memory,
     session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
 ) -> Result<Output, RunError> {
-    let op = plan.operation();
+    let call = plan.call();
     if let Some(refusal) = plan.refusal() {
         return Err(RunError::Refused(Box::new(refusal.clone())));
     }
     let session = session.on(lists.file.graph_identity().ok());
-    if plan.drops_raw() {
-        session.raw = None;
-    }
+    session.drop_for(plan);
     let work = || {
         if plan.kept() {
             let nodes = lists.index.nodes();
-            return stored(lists.file, op, lists.directed, nodes, memory)?
-                .ok_or_else(|| RunError::Refused(Box::new(planner::Refusal::not_kept(op))));
+            return stored(lists.file, call, lists.directed, nodes, memory)?
+                .ok_or_else(|| RunError::Refused(Box::new(planner::Refusal::not_kept(call))));
         }
-        compute(plan, lists, memory, &mut session.raw, begin)
+        compute(plan, lists, memory, session, begin)
     };
     par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
 }
 
-/// Runs the kernel of `plan` on its tier: the raw copy of the out-lists in `raw`, built
-/// first if the plan builds it, or the compressed lists of `lists`, held in memory or
-/// streamed.
+/// Runs the kernel of `plan` on its tier: the raw copy of the out-lists, built first if
+/// the plan builds it, or the compressed lists of `lists`, held in memory or streamed,
+/// with the in-lists and the projection from the file, the session, or built.
 fn compute<S: ByteSource + Sync>(
-    plan: &planner::Plan<'_>,
+    plan: &planner::Plan,
     lists: &Lists<'_, S>,
     memory: &Memory,
-    raw: &mut Option<Raw<'static>>,
+    session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
 ) -> Result<Output, RunError> {
-    let (op, directed) = (plan.operation(), lists.directed);
-    // A search along the out-lists steps bottom-up along the in-lists.
-    let inn = lists
-        .inn
-        .filter(|_| directed && !matches!(op, Operation::Components { strong: false }));
+    let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
+    let counted = plan.needs().weights;
+    let file_inn = lists.inn.filter(|_| plan.in_lists() == Some(Supply::File));
     let advise = |hint| {
         lists.data.advise(0..lists.data.len(), hint);
-        if let Some((_, data)) = inn {
+        if let Some((_, data)) = file_inn {
             data.advise(0..data.len(), hint);
         }
     };
@@ -531,75 +303,117 @@ fn compute<S: ByteSource + Sync>(
         phase
     };
     if plan.tier() == Tier::Raw {
-        if raw.is_none() || plan.builds_raw() {
+        if session.raw.is_none() || plan.builds_raw() {
             if plan.builds_raw() {
                 next(true);
             }
-            *raw = None;
-            let built = Raw::decode(&adjacency(lists.index, lists.data)?, memory);
+            session.raw = None;
+            let built = represent::decode(&adjacency(lists.index, lists.data)?, memory);
             advise(AccessHint::Normal);
-            *raw = Some(built?);
+            session.raw = Some(built?);
         }
         next(false);
-        let source = raw.as_ref().ok_or(Error::Invalid("no raw copy"))?;
-        let weights = edge_weights(op, lists.events[0], memory)?;
-        let out = Plan::with(source, memory, plan.settings(), |p| {
-            let lanes = Lanes::out(&p, directed).weighted([weights.as_ref(), None]);
-            run(op, &lanes, memory)
+        let source = session.raw.as_ref().ok_or(Error::Invalid("no raw copy"))?;
+        let weights = edge_weights(counted, lists.events[0], memory)?;
+        return Plan::with(source, memory, settings, |p| {
+            run(
+                call,
+                &Lanes::out(&p, directed)
+                    .with_settings(settings)
+                    .weighted([weights.as_ref(), None]),
+                memory,
+            )
         });
-        return out;
     }
     if plan.regime() == planner::Regime::Streamed {
         // The stream advises its own reads, by phase.
         next(false);
         let source = Compressed::streamed(lists.index, lists.data, plan.window())?;
-        let weights = edge_weights(op, lists.events[0], memory)?;
-        return Plan::with(&source, memory, plan.settings(), |p| {
-            let lanes = Lanes::out(&p, directed).weighted([weights.as_ref(), None]);
-            run(op, &lanes, memory)
+        let weights = edge_weights(counted, lists.events[0], memory)?;
+        return Plan::with(&source, memory, settings, |p| {
+            run(
+                call,
+                &Lanes::out(&p, directed)
+                    .with_settings(settings)
+                    .weighted([weights.as_ref(), None]),
+                memory,
+            )
+        });
+    }
+    let out_lists = adjacency(lists.index, lists.data)?;
+    if plan.in_lists() == Some(Supply::Build) {
+        next(true);
+        session.inn = None;
+        let built = represent::transpose(&out_lists, memory);
+        advise(AccessHint::Normal);
+        session.inn = Some(built?);
+    }
+    let in_lists = match (plan.in_lists(), file_inn) {
+        (Some(Supply::File), Some((index, data))) => Some(adjacency(index, data)?),
+        (Some(Supply::Held | Supply::Build), _) => {
+            session.inn.as_ref().map(Encoded::adjacency).transpose()?
+        }
+        _ => None,
+    };
+    if let Some(supply) = plan.projection() {
+        if supply == Supply::Build {
+            next(true);
+            session.projection = None;
+            let inn = in_lists
+                .as_ref()
+                .ok_or(Error::Invalid("a projection without in-lists"))?;
+            let merged = represent::project(&out_lists, inn, memory);
+            advise(AccessHint::Normal);
+            session.projection = Some(merged?);
+        }
+        next(false);
+        let projection = session
+            .projection
+            .as_ref()
+            .ok_or(Error::Invalid("no projection"))?;
+        let both = Compressed::new(projection.adjacency()?);
+        return Plan::with(&both, memory, settings, |p| {
+            run(call, &Lanes::out(&p, false).with_settings(settings), memory)
         });
     }
     let out = Compressed::mapped(lists.index, lists.data)?;
-    let output = match inn {
-        Some((index, data)) if projects(op) => {
-            next(true);
-            let merged = project(lists, index, data, memory);
-            advise(AccessHint::Normal);
-            let (index, data, _held) = merged?;
-            next(false);
-            let lists = Compressed::new(Adjacency::new(&index, &data).map_err(Error::Format)?);
-            let undirected = op.undirected();
-            return Plan::with(&lists, memory, plan.settings(), |p| {
-                run(&undirected, &Lanes::out(&p, false), memory)
-            });
-        }
-        Some((index, data)) => {
+    let output = match &in_lists {
+        Some(inn) => {
             next(true);
             let weights = [
-                edge_weights(op, lists.events[0], memory)?,
-                edge_weights(op, lists.events[1], memory)?,
+                edge_weights(counted, lists.events[0], memory)?,
+                edge_weights(counted, lists.events[1], memory)?,
             ];
-            let back = Compressed::mapped(index, data)?;
-            let mut output = Plan::with_pair(&out, &back, memory, plan.settings(), |o, i| {
+            let back = match file_inn {
+                Some((index, data)) => Compressed::mapped(index, data)?,
+                None => Compressed::new(*inn),
+            };
+            let mut output = Plan::with_pair(&out, &back, memory, settings, |o, i| {
                 let lanes = Lanes {
                     inn: Some(&i),
-                    ..Lanes::out(&o, true).weighted([weights[0].as_ref(), weights[1].as_ref()])
+                    ..Lanes::out(&o, directed)
+                        .with_settings(settings)
+                        .weighted([weights[0].as_ref(), weights[1].as_ref()])
                 };
-                run(op, &lanes, memory)
+                run(call, &lanes, memory)
             })??;
-            if matches!(op, Operation::Degrees) {
-                output
-                    .columns
-                    .push(("degree", union(lists, index, data, memory)?));
+            if let Some(name) = plan.needs().projection_degrees {
+                let degrees = represent::projection_degrees(&out_lists, inn, memory)?;
+                output.columns.push((name, Column::labels(degrees)));
             }
             output
         }
         None => {
             next(true);
-            let weights = edge_weights(op, lists.events[0], memory)?;
-            Plan::with(&out, memory, plan.settings(), |p| {
-                let lanes = Lanes::out(&p, directed).weighted([weights.as_ref(), None]);
-                run(op, &lanes, memory)
+            let weights = edge_weights(counted, lists.events[0], memory)?;
+            Plan::with(&out, memory, settings, |p| {
+                run(
+                    call,
+                    &Lanes::out(&p, directed)
+                        .with_settings(settings)
+                        .weighted([weights.as_ref(), None]),
+                    memory,
+                )
             })?
         }
     };
@@ -618,82 +432,14 @@ fn adjacency<'a>(
     Adjacency::new(index, bytes).map_err(Error::Format)
 }
 
-fn merge_error(e: EncodeError) -> Error {
-    match e {
-        EncodeError::Budget(refused) => Error::Memory(refused.into()),
-        EncodeError::OutOfMemory { bytes } => Error::Memory(MemoryError::AllocationFailed {
-            purpose: "undirected projection",
-            bytes,
-        }),
-        EncodeError::Decode(e) => Error::Decode(e),
-        EncodeError::Offsets(what) => Error::Invalid(what),
-        _ => Error::Invalid("the in-adjacency is not of the same graph"),
-    }
-}
-
-/// The undirected projection of a directed graph, merged in memory from its out-lists
-/// and the in-lists of `index` over `data`: the index parsed, the data part, and the
-/// reservation that holds both.
-fn project<S: ByteSource>(
-    lists: &Lists<'_, S>,
-    index: &AdjacencyIndex,
-    data: &(dyn ByteSource + Sync),
-    memory: &Memory,
-) -> Result<(AdjacencyIndex, Vec<u8>, everygraph_core::Reservation), Error> {
-    let (merged, mut held) = merge(
-        &adjacency(lists.index, lists.data)?,
-        &adjacency(index, data)?,
-        memory,
-    )
-    .map_err(merge_error)?;
-    // The parsed index beside its bytes, then alone.
-    let bytes = merged.index.len() as u64;
-    held.try_grow(2 * bytes)
-        .map_err(|e| Error::Memory(e.into()))?;
-    let parsed = AdjacencyIndex::parse(&merged.index).map_err(Error::Format)?;
-    held.shrink((2 * bytes).saturating_sub(parsed.heap_bytes() as u64));
-    Ok((parsed, merged.data, held))
-}
-
-/// The degree of each node of a directed graph in its undirected projection, from its
-/// out-lists and the in-lists of `index` over `data`, without building the projection.
-fn union<S: ByteSource>(
-    lists: &Lists<'_, S>,
-    index: &AdjacencyIndex,
-    data: &(dyn ByteSource + Sync),
-    memory: &Memory,
-) -> Result<Column, Error> {
-    let n = everygraph_core::usize_of(lists.index.nodes());
-    let mut values = NodeArray::try_from_fn(memory, "degrees", n, |_| 0_u32)?;
-    union_degrees(
-        &adjacency(lists.index, lists.data)?,
-        &adjacency(index, data)?,
-        memory,
-        one_segment_mut(&mut values)?,
-    )
-    .map_err(merge_error)?;
-    Ok(Column::U32 {
-        values,
-        null: None,
-        nodes: false,
-    })
-}
-
-/// The weight of each entry for `op`: its number of edges, from `events`, when `op` is a
-/// `PageRank` that counts them and some pair repeats.
+/// The weight of each entry, its number of edges from `events`, when the call `counts`
+/// them and some pair repeats.
 fn edge_weights(
-    op: &Operation<'_>,
+    counts: bool,
     events: Option<&AdjacencyEvents<'_>>,
     memory: &Memory,
 ) -> Result<Option<SegVec<f64>>, Error> {
-    let (
-        Operation::PageRank {
-            weight: Weight::Edges,
-            ..
-        },
-        Some(events),
-    ) = (op, events)
-    else {
+    let Some(events) = events.filter(|_| counts) else {
         return Ok(None);
     };
     let entries = usize::try_from(events.entries())
@@ -710,189 +456,34 @@ fn edge_weights(
     Ok(Some(w))
 }
 
-/// The lists [`run`] reads, by plans of one brand: the out-lists, and the in-lists of a
-/// directed graph when the operation reads them; with one weight per entry of each,
-/// when the operation counts them.
-#[derive(Clone, Copy, Debug)]
-pub struct Lanes<'p, 's, 'g, S: Source> {
-    /// The out-lists; the lists of an undirected graph.
-    pub out: &'p Plan<'s, 'g, S>,
-    /// The in-lists of a directed graph.
-    pub inn: Option<&'p Plan<'s, 'g, S>>,
-    /// Whether the graph is directed.
-    pub directed: bool,
-    /// The weights of the entries of `out` and of `inn`.
-    pub weights: [Option<&'p SegVec<f64>>; 2],
-}
-
-impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
-    /// The out-lists `out` of a graph that is `directed` or not, alone.
-    #[must_use]
-    pub fn out(out: &'p Plan<'s, 'g, S>, directed: bool) -> Self {
-        Self {
-            out,
-            inn: None,
-            directed,
-            weights: [None; 2],
-        }
-    }
-
-    /// The same, with `weights`.
-    #[must_use]
-    pub fn weighted(self, weights: [Option<&'p SegVec<f64>>; 2]) -> Self {
-        Self { weights, ..self }
-    }
-}
-
-/// Runs `op` on `lanes` within `memory`. On a directed graph, core numbers and a search
-/// in both directions read the undirected projection, which the caller makes (as
-/// [`execute`] does) and passes as the lists of an undirected graph; `degree` in the
-/// projection is the caller's column too.
+/// Runs `call` on `lanes` within `memory`, through its entry's kernel. On a directed
+/// graph, a call that reads the projection gets it from the caller (as [`execute`]
+/// merges it), as the lists of an undirected graph; a column of the projection's degrees
+/// is the caller's too.
 ///
 /// # Errors
 ///
-/// [`RunError::Unsupported`] as [`unsupported`] says; the kernel's errors.
+/// [`RunError::Unsupported`] as [`unsupported`] says, or when the lanes lack the in-lists
+/// or the projection the call needs; the kernel's errors.
 pub fn run<S: Source>(
-    op: &Operation<'_>,
+    call: &Call,
     lanes: &Lanes<'_, '_, '_, S>,
     memory: &Memory,
 ) -> Result<Output, RunError> {
-    let Lanes {
-        out,
-        inn,
-        directed,
-        weights,
-    } = *lanes;
-    let plain = |name, column| Output {
-        columns: vec![(name, column)],
-        iterations: None,
-        converged: None,
-    };
-    let labels = |values| Column::U32 {
-        values,
-        null: None,
-        nodes: false,
-    };
-    if let Some(why) = unsupported(op, directed, inn.is_some(), out.nodes()) {
+    if let Some(why) = unsupported(call, lanes.directed, lanes.out.nodes()) {
         return Err(RunError::Unsupported(why));
     }
-    match *op {
-        Operation::PageRank {
-            params, precision, ..
-        } => {
-            let (pull, pull_weights) = match inn {
-                Some(inn) => (inn, weights[1]),
-                None => (out, weights[0]),
-            };
-            let g = pagerank::Graph {
-                lists: pull,
-                weights: one_slice(pull_weights)?,
-                directed,
-            };
-            let strength = pagerank::strength(out, one_slice(weights[0])?, directed, memory)?;
-            let strength = strength
-                .as_slice()
-                .ok_or(RunError::Unsupported(ONE_SEGMENT))?;
-            let (column, iterations, change) = match precision {
-                Precision::Full => {
-                    let r = pagerank::pagerank::<_, f64>(&g, strength, &params, memory)?;
-                    (Column::F64(r.values), r.iterations, r.change)
-                }
-                Precision::Low => {
-                    let r = pagerank::pagerank::<_, f32>(&g, strength, &params, memory)?;
-                    (Column::F32(r.values), r.iterations, r.change)
-                }
-            };
-            Ok(Output {
-                iterations: Some(iterations),
-                converged: Some(change < params.tol),
-                ..plain("pagerank", column)
-            })
-        }
-        Operation::Components { strong } => {
-            let found = match inn {
-                Some(inn) if strong => scc::scc(out, inn, memory)?,
-                _ => {
-                    let options = WccOptions {
-                        symmetric: !directed,
-                        sample: true,
-                    };
-                    components::wcc(out, memory, options)?
-                }
-            };
-            let numbered = components::number(&found, memory)?;
-            Ok(plain("component", labels(numbered.component)))
-        }
-        Operation::KCore if directed => Err(RunError::Unsupported(NEEDS_PROJECTION)),
-        Operation::KCore => {
-            let core = kcore::kcore(out, memory)?;
-            Ok(plain("core", labels(to_column(&core, memory)?)))
-        }
-        Operation::Degrees => {
-            let own = if directed { Loop::Once } else { Loop::Twice };
-            let mut columns = Vec::new();
-            if let Some(inn) = inn {
-                columns.push(("in_degree", labels(degrees::degrees(inn, memory, own)?)));
-            }
-            let values = degrees::degrees(out, memory, own)?;
-            columns.push((op.column(directed), labels(values)));
-            Ok(Output {
-                columns,
-                iterations: None,
-                converged: None,
-            })
-        }
-        Operation::Bfs {
-            source,
-            max_hops,
-            direction,
-        } => {
-            let (lists, back) = match (direction, inn) {
-                _ if !directed => (out, Some(out)),
-                (Direction::Both, _) => return Err(RunError::Unsupported(NEEDS_PROJECTION)),
-                (Direction::In, Some(inn)) => (inn, Some(out)),
-                (_, back) => (out, back),
-            };
-            let p = Bfs {
-                max_hops,
-                parents: true,
-            };
-            let hops = traversal::bfs(lists, back, source, &p, memory)?;
-            let mut columns = vec![(
-                "distance",
-                Column::U32 {
-                    values: to_column(&hops.distance, memory)?,
-                    null: Some(UNREACHED),
-                    nodes: false,
-                },
-            )];
-            if let Some(parent) = &hops.parent {
-                columns.push((
-                    "parent",
-                    Column::U32 {
-                        values: to_column(parent, memory)?,
-                        null: Some(UNREACHED),
-                        nodes: true,
-                    },
-                ));
-            }
-            Ok(Output {
-                columns,
-                iterations: None,
-                converged: None,
-            })
-        }
+    let needs = call.needs(lanes.directed).map_err(RunError::Unsupported)?;
+    if lanes.directed && needs.requires_in() && lanes.inn.is_none() {
+        return Err(RunError::Unsupported(NEEDS_IN_LISTS));
     }
+    if lanes.directed && needs.projection {
+        return Err(RunError::Unsupported(NEEDS_PROJECTION));
+    }
+    Ok(call.run(lanes, memory)?)
 }
 
-/// The values of `weights` in one slice.
-fn one_slice(weights: Option<&SegVec<f64>>) -> Result<Option<&[f64]>, RunError> {
-    weights
-        .map(|w| w.as_slice().ok_or(RunError::Unsupported(ONE_SEGMENT)))
-        .transpose()
-}
-
-/// The result of `op` on the graph of `file`, a graph of `nodes` nodes that is
+/// The result of `call` on the graph of `file`, a graph of `nodes` nodes that is
 /// `directed` or not, if the file keeps one with one value per node: checked against
 /// its hash and read into `memory`.
 ///
@@ -903,34 +494,30 @@ fn one_slice(weights: Option<&SegVec<f64>>) -> Result<Option<&[f64]>, RunError> 
 /// for a graph whose node state is longer than one segment.
 pub fn stored<S: ByteSource>(
     file: &Container<S>,
-    op: &Operation<'_>,
+    call: &Call,
     directed: bool,
     nodes: u32,
     memory: &Memory,
 ) -> Result<Option<Output>, RunError> {
-    let Some(found) = find(file, op, directed, nodes)? else {
+    let Some(found) = find(file, call, directed, nodes)? else {
         return Ok(None);
     };
     file.verify_result(&found)?;
     let len = usize::try_from(found.len())
         .map_err(|_| Error::Invalid("a result longer than the address space"))?;
     let column = match found.value_type() {
-        ValueType::U32 => Column::U32 {
-            values: read(&found, len, memory)?,
-            null: None,
-            nodes: false,
-        },
+        ValueType::U32 => Column::labels(read(&found, len, memory)?),
         ValueType::F64 => Column::F64(read(&found, len, memory)?),
         _ => Column::F32(read(&found, len, memory)?),
     };
-    Ok(Some(Output {
-        columns: vec![(op.column(directed), column)],
-        iterations: None,
-        converged: None,
-    }))
+    let name = kept_schema(call, directed)
+        .columns
+        .first()
+        .map_or(call.name(), |c| c.name);
+    Ok(Some(Output::column(name, column)))
 }
 
-/// Whether [`stored`] serves `op` on the graph of `file`, of `nodes` nodes and
+/// Whether [`stored`] serves `call` on the graph of `file`, of `nodes` nodes and
 /// `directed` or not, without reading its values: what [`planner::Graph::kept`] must be.
 ///
 /// # Errors
@@ -938,22 +525,22 @@ pub fn stored<S: ByteSource>(
 /// As [`stored`], for the key and the table of the file.
 pub fn kept<S: ByteSource>(
     file: &Container<S>,
-    op: &Operation<'_>,
+    call: &Call,
     directed: bool,
     nodes: u32,
 ) -> Result<bool, RunError> {
-    Ok(find(file, op, directed, nodes)?.is_some())
+    Ok(find(file, call, directed, nodes)?.is_some())
 }
 
-/// The kept result of `op` that [`stored`] serves: one value per node, of a type a
+/// The kept result of `call` that [`stored`] serves: one value per node, of a type a
 /// column holds.
 fn find<'f, S: ByteSource>(
     file: &'f Container<S>,
-    op: &Operation<'_>,
+    call: &Call,
     directed: bool,
     nodes: u32,
 ) -> Result<Option<StoredResult<'f, S>>, RunError> {
-    if !op.stored(directed) {
+    if !kept_schema(call, directed).stored {
         return Ok(None);
     }
     if u64::from(nodes) * 8 > everygraph_core::MAX_ALLOCATION_BYTES {
@@ -965,7 +552,7 @@ fn find<'f, S: ByteSource>(
         Err(ContainerError::NoIdentity) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    let found = file.find_result(&op.key(graph)?)?;
+    let found = file.find_result(&key(call, graph)?)?;
     Ok(found.filter(|f| {
         f.len() == u64::from(nodes)
             && matches!(
@@ -989,7 +576,7 @@ fn read<S: ByteSource, T: Value + Default + Send>(
     Ok(values)
 }
 
-/// Adds the first column of `output` to `writer` as the result of `op` on the graph
+/// Adds the first column of `output` to `writer` as the result of `call` on the graph
 /// `graph` it was computed on, with `about` for the engine and the times;
 /// [`Writer::commit`] makes it stored.
 ///
@@ -1000,12 +587,12 @@ fn read<S: ByteSource, T: Value + Default + Send>(
 /// the other errors of [`Writer::add_result`].
 pub fn store<K: ByteSink>(
     writer: &mut Writer<K>,
-    op: &Operation<'_>,
+    call: &Call,
     graph: GraphIdentity,
     about: &Provenance,
     output: &Output,
 ) -> Result<(), ContainerError> {
-    let key = op.key(graph)?;
+    let key = key(call, graph)?;
     let Some((_, column)) = output.columns.first() else {
         return Ok(());
     };
@@ -1021,14 +608,4 @@ pub fn store<K: ByteSink>(
         Column::F32(values) => writer.add_result(&key, about, values.as_slice().ok_or(long)?),
     }
     .map(|_| ())
-}
-
-/// The values of `atomics`, in a column of the budget.
-fn to_column(atomics: &NodeArray<AtomicU32>, memory: &Memory) -> Result<NodeArray<u32>, RunError> {
-    Ok(NodeArray::try_from_fn(
-        memory,
-        "result column",
-        atomics.len(),
-        |i| atomics[i].load(std::sync::atomic::Ordering::Relaxed),
-    )?)
 }

@@ -597,7 +597,7 @@ impl<'s, S: Source> Filtered<'s, '_, S> {
     }
 
     /// Holds the view as the planner's rule says for work that reads every list
-    /// `passes` times (`planner::passes` for an operation), with what `memory` has free:
+    /// `passes` times (the most passes of the operation's counted work), with what `memory` has free:
     /// materialized or as a mask. Returns the form.
     ///
     /// # Errors
