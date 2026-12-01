@@ -88,6 +88,7 @@ pub fn operations() -> Vec<&'static operation::Entry> {
     vec![
         &pagerank::ENTRY,
         &components::ENTRY,
+        &scc::ENTRY,
         &kcore::ENTRY,
         &degrees::ENTRY,
         &traversal::ENTRY,

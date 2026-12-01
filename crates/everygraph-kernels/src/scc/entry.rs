@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The strong components of a directed graph (ADR 0032), called as
+//! `components(strong=True)`.
+
+use everygraph_core::Memory;
+
+use super::{PAIRS, scc};
+use crate::components::number;
+use crate::edge_map::{Error, Source};
+use crate::operation::{
+    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs, Output,
+    Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
+};
+
+/// Strongly connected components, numbered by decreasing size. Experimental: the pairs
+/// its searches find have no bound.
+pub(crate) static ENTRY: Entry = Entry::new(
+    "components",
+    Category::Structure,
+    "the strongly connected component of each node of a directed graph, numbered from 0 \
+     by decreasing size",
+    Returns::Fixed(Schema::stored(&[ColumnSpec::u32("component")])),
+    work,
+    &Strong,
+)
+.flag("strong")
+.sheet(Sheet::EXPERIMENTAL)
+.needs(|_, directed| {
+    if directed {
+        Ok(Needs::OUT.with(Rep::InLists, Use::Needs))
+    } else {
+        Err(
+            "an undirected graph has no direction to use: its strong components are its \
+             components",
+        )
+    }
+});
+
+/// The parts (8), the parent cells (4) and the batch of each node (1), the two searches
+/// of the first round at once (as BFS, 2 × 32), and four node sets; and the set of pairs
+/// the searches find, which grows with the graph's structure.
+fn work(_: &Args, c: &Counts) -> Work {
+    Work {
+        step: "search both ways from sources",
+        holders: vec![
+            Holder::upper("per-node state", Bytes::nodes(77).and(4 * c.node_set())),
+            Holder::unknown("pairs found", &[PAIRS]),
+        ],
+        readers: 1,
+        passes: vec![Pass::mixed("rounds", Times::Open("rounds that double"))],
+    }
+}
+
+struct Strong;
+
+impl Kernel for Strong {
+    fn run<S: Source>(
+        &self,
+        _: &Args,
+        lanes: &Lanes<'_, '_, '_, S>,
+        memory: &Memory,
+    ) -> Result<Output, Error> {
+        let inn = lanes
+            .inn
+            .ok_or(Error::Invalid("strong components without in-lists"))?;
+        let numbered = number(&scc(lanes.out, inn, memory)?, memory)?;
+        Ok(Output::column(
+            "component",
+            Column::labels(numbered.component),
+        ))
+    }
+}

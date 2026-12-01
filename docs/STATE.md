@@ -37,7 +37,6 @@ Development runs F0 and F1 with one agent per issue on separate parts of the cod
 - #541 `f1-18-registry-shape` (owns `operation.rs`, every `entry.rs`, the engine crate);
 - #167 `m2-19-allocator-policy` (owns core memory, the page backend, the CLI's scope);
 - #410 `f0-05-frontier-primitive` (owns the frontier driver and the kernel bodies);
-- #532 `f3-05-refinement-out-of-core` (lab arms; runs in the background).
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -65,7 +64,7 @@ Next once #541 merges: the result model (`f1-02`), the 2^27 lift (`f1-03`), plan
 
 ## Lessons that still change behaviour
 
-- A Windows-only lint broke `main` after a merge (#524 → #542): the PR's own CI had not run the Windows platform job on its last commit. Check that every platform job ran on the head commit before merging a PR that touches the platform crates.
+- Windows-only failures reached `main` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
 - Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
 - After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` and `docs/tools/check_adrs.py` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
 - A window script that runs official suites back to back is refused from the second suite

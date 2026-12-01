@@ -49,9 +49,12 @@
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
 //!
-//! A call whose entry has a spillable holder (strong components' pairs, Leiden's levels)
-//! needs more than its plan counts when the graph's structure asks for it: its plan says
-//! it is not a bound ([`Plan::bounded`]), and its refusal names no smallest budget.
+//! A call whose entry has a holder of no bound (strong components' pairs, Leiden's
+//! levels) needs more than its plan counts when the graph's structure asks for it: its
+//! plan says it is not a bound ([`Plan::bounded`]), and its refusal names no smallest
+//! budget. A stable entry has no such holder: its plan is refused. A spillable holder
+//! plans with the least it needs; it takes more only when the budget has room, and
+//! writes the rest to scratch ([`Plan::scratch_bytes`]).
 //!
 //! Every choice can be forced ([`Force`]). None changes a result: every source gives
 //! the same bits, for any thread count (DESIGN D14, the edge-map framework's rules),
@@ -70,13 +73,13 @@ use everygraph_core::{AccessHint, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
-use everygraph_kernels::operation::{Call, InLists as Use, Needs, Shape};
+use everygraph_kernels::operation::{Call, Needs, Rep, Shape, Stability, Times};
 
 use cost::Supplies;
 pub use cost::advice;
 pub use document::typed;
 
-use crate::represent::{self, Rep};
+use crate::represent;
 use crate::run;
 
 /// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).
@@ -402,6 +405,14 @@ const NO_REGIME: &str = "the operation does not run in this regime";
 const NO_TRANSPOSE: &str = "on a directed graph it needs the in-adjacency, which this file \
      does not hold, and building it needs its offsets and entries each in one segment";
 
+/// Why a stable operation's plan without a bound is refused: a defect of its entry.
+const NO_BOUND: &str = "it holds state of no memory bound, which a stable operation may \
+     not do";
+
+/// Why an operation that reads an edge property cannot run on a graph file yet.
+const NO_PROPERTY: &str = "it reads an edge property, and this version reads no edge \
+     property of a graph file";
+
 /// Why in-lists built from the out-lists cannot count edges.
 const NO_BUILT_WEIGHTS: &str = "on a directed graph it counts the edges of each pair along \
      the in-adjacency, which this file does not hold; in-lists built from the out-lists \
@@ -464,6 +475,10 @@ pub fn plan(
     let builds_in = plan.supplies.inn == Some(Supply::Build);
     let refusal = if let Some(reason) = run::unsupported(call, graph.directed, graph.nodes) {
         Some(reason)
+    } else if !plan.bounded() && call.entry().sheet.stability == Stability::Stable {
+        Some(NO_BOUND)
+    } else if plan.needs.reads(Rep::Property) {
+        Some(NO_PROPERTY)
     } else if plan.tier == Tier::Raw && !cost::raw_fits(graph) {
         Some(NO_RAW_COPY)
     } else if plan.tier == Tier::Raw && plan.reads_in() {
@@ -476,7 +491,7 @@ pub fn plan(
         Some(NO_REGIME)
     } else if builds_in && !represent::transposable(graph) {
         Some(NO_TRANSPOSE)
-    } else if builds_in && plan.needs.weights && graph.repeats {
+    } else if builds_in && plan.needs.reads(Rep::Events) && graph.repeats {
         Some(NO_BUILT_WEIGHTS)
     } else {
         None
@@ -505,10 +520,12 @@ fn supplies(needs: &Needs, graph: &Graph, held: &dyn Fn(Rep) -> bool) -> Supplie
             Supply::Build
         }
     };
-    let projection = needs.projection.then(|| kept_or_built(Rep::Projection));
+    let projection = needs
+        .reads(Rep::Projection)
+        .then(|| kept_or_built(Rep::Projection));
     let inn = if projection == Some(Supply::Held) {
         None
-    } else if graph.inn.is_some() && (needs.projection || needs.in_lists != Use::Never) {
+    } else if graph.inn.is_some() && (needs.reads(Rep::Projection) || needs.reads(Rep::InLists)) {
         Some(Supply::File)
     } else if needs.requires_in() {
         Some(kept_or_built(Rep::InLists))
@@ -536,9 +553,11 @@ fn choose(
         Some(t) => t,
         None => {
             // The raw copy holds the out-lists only: a run that reads the in-lists or
-            // the projection, or builds them, reads the compressed lists.
+            // the projection, or builds them, reads the compressed lists. It is in
+            // memory: a forced stream reads the compressed lists too.
             if usable(Rep::Raw)
-                && needs.raw
+                && needs.reads(Rep::Raw)
+                && request.force.regime != Some(Regime::Streamed)
                 && supplies.inn.is_none()
                 && supplies.projection.is_none()
                 && cost::raw_fits(graph)
@@ -560,6 +579,7 @@ fn choose(
                 Rep::Raw => tier == Tier::Raw && !build_raw,
                 Rep::InLists => supplies.inn == Some(Supply::Held),
                 Rep::Projection => supplies.projection == Some(Supply::Held),
+                Rep::Degrees | Rep::Events | Rep::Property => false,
             }
     };
     // A kept result is read into the budget instead of computed; the open file holds its
@@ -629,11 +649,11 @@ fn choose(
     for (rep, built) in &cost.builds {
         let runs = match rep {
             Rep::Raw => build_raw,
-            Rep::InLists | Rep::Projection => !graph.kept && tier == Tier::Compressed,
+            _ => !graph.kept && tier == Tier::Compressed,
         };
         if runs {
             phases.push(Phase {
-                name: represent::builder(*rep).phase,
+                name: represent::built(*rep).phase,
                 kept: false,
                 bytes_read: Some(Estimate::exact(built.bytes_read)),
                 advice: if *rep == Rep::Raw {
@@ -688,7 +708,9 @@ fn choose(
 /// reads; `high` is a bound. `None` for a search: a bottom-up step scans the lists again
 /// at each level, so its levels set its passes.
 fn bytes_read(cost: &cost::Cost) -> Option<Estimate> {
-    let (low, high) = cost.passes?;
+    let Times::Between(low, high) = cost.passes else {
+        return None;
+    };
     Some(Estimate {
         value: high.saturating_mul(cost.data),
         low: low.saturating_mul(cost.data),
@@ -848,18 +870,25 @@ impl Plan {
     }
 
     /// Whether the peak bounds what the run reserves: not for a call whose entry has a
-    /// spillable holder, which grows with the graph's structure, nor for an entry exempt
-    /// from the memory check.
+    /// holder of no bound, which grows with the graph's structure.
     #[must_use]
     pub fn bounded(&self) -> bool {
         self.cost.bounded()
     }
 
     /// The holder without a bound, when the plan is not [`bounded`](Self::bounded): its
-    /// name and the purposes its reservations are made under (none for an exempt entry).
+    /// name and the purposes its reservations are made under, none when its state is not
+    /// counted yet.
     #[must_use]
     pub fn unbounded(&self) -> Option<(&'static str, &'static [&'static str])> {
-        self.cost.spills
+        self.cost.unknown
+    }
+
+    /// The most the run writes to scratch: what its spillable holders do not keep in
+    /// memory.
+    #[must_use]
+    pub fn scratch_bytes(&self) -> u64 {
+        self.cost.scratch
     }
 
     /// Whether the run reads a directed graph's in-lists, or the projection made with

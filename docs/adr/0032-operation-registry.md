@@ -35,27 +35,44 @@ inputs; the reference documentation.
 A registry entry holds:
 
 - **name and version** (the version of the algorithm, which enters the result's cache
-  key; `docs/spec/eg-container.md` § 6);
-- **parameters** with their defaults, and which of them enter the key;
-- **result schema** (ADR 0033);
-- **capability sheet:** the graph properties and derived representations it needs; the
-  regimes it supports; whether its passes are order-free; whether its memory is bounded;
-  exact or approximate; deterministic, and its kernel class (ADR 0014); its stability
-  tier;
-- **counted work:** state bytes per node and per entry, per holder; passes, or a bound
-  on them for convergence kernels; the access pattern of each pass; bytes touched per
-  entry. These are formulas over the graph statistics, never machine constants. The
-  planner reads them (ADR 0031);
+  key; `docs/spec/eg-container.md` § 6), and a **category** (centrality, community,
+  paths, structure) by which help and the reference documentation group it;
+- **parameters** with their type (flag, count, signed integer, real, node, nodes,
+  choice, edge property), default, range and doc line, which of them enter the key, and
+  a lighter value a refusal may offer. The registry checks a call's values against them
+  before anything plans or runs it, and a refusal names the range. A kernel reads a
+  value through a typed handle made in a constant, so that a misspelled name or a
+  parameter of another type fails to compile;
+- **result schema** (ADR 0033); the bytes of the result follow from it;
+- **capability sheet:** whether it is deterministic; the regimes it supports; its
+  stability tier. Fields return to the sheet with their first reader: the kernel class
+  of ADR 0014, exact or approximate, order-free passes;
+- **needs:** the representations it reads besides the out-lists, each with how it uses
+  it (never, helps, reads when present, needs). The representations are named beside
+  the entry, so a crate of algorithms names any of them: the in-lists, the undirected
+  projection, the raw copy, each node's degree in the projection, the events of
+  repeated pairs, and an edge property that a parameter names. The last two reach the
+  kernel as one weight per entry;
+- **counted work:** state bytes per node, per entry and per worker, per holder; each
+  pass over the lists with its access pattern and its count, or a bound on it for
+  convergence kernels. These are formulas over the graph statistics, never machine
+  constants. The planner reads them (ADR 0031), and `explain` writes the passes in the
+  unit of ux-contract P-8;
 - **the kind of each holder's bound:** *exact* (the bytes are known before the run, as
   for PageRank's state), *upper* (a bound the run stays under, as for WCC: 12.54 GiB
-  estimated, 8.53 used at 2^29 nodes, r8 E1), or *spillable* (a smallest working size,
-  more when the budget allows, the rest written to scratch, as Leiden's quotient
-  aggregation and SCC's pairs). Neo4j GDS returns a range for the same reason; DuckDB
-  and Velox spill. No kernel spills yet: strong components' pairs grow in memory, so
-  their holder is `spillable` with no smallest size and their plan has no bound, and
-  Leiden, whose state is not counted yet, is marked exempt from the memory check
-  instead. `f1-18-registry-shape` separates "not bounded" from "spills";
+  estimated, 8.53 used at 2^29 nodes, r8 E1), *spillable* (a least working size, a most
+  it holds in memory when the budget allows, and the most it writes to scratch, each a
+  formula; Neo4j GDS returns a range for the same reason, DuckDB and Velox spill), or
+  *unknown* (no bound: SCC's pairs grow with the graph's structure, and Leiden's state
+  beyond its membership is not counted yet). The planner plans a spillable holder with
+  its least bytes and its scratch, and shows the range. An unknown holder leaves the
+  plan without a bound, and a stable entry may not have one: its plan is refused;
 - **run:** the call into the kernel.
+
+**One entry per algorithm.** An entry does not dispatch between algorithms by a
+parameter. When the public spelling joins two, a flag names the second entry:
+`components(strong=True)` reaches the entry of strong components, whose results keep
+the key that spelling gives.
 
 **Stability tiers.** An operation lands as `experimental` and becomes `stable` by the
 quality gates of CLAUDE.md § 6: an oracle or metamorphic relation, a certificate where
@@ -116,6 +133,8 @@ once per call, not per entry).
 
 ## Closed by
 
-#54 (the determinism grid driven by the registry); #541 (`f1-18-registry-shape`: the
-declaration's shape for the whole catalog); the CLI and Python derived from the
-registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
+#54 (the determinism grid driven by the registry); #419 (`f1-02-result-model`: scalar,
+wide, edge-shaped and table results declared by the entry); the CLI and Python derived
+from the registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
+Reading an edge property from a graph file is `f2-07-expose-kernels`'s, with the
+first operation that needs one.

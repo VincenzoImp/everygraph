@@ -374,10 +374,6 @@ class Graph:
         """
         self._no_weight(weight)
         _choice("precision", precision, ("full", "low"))
-        if not 0.0 <= damping <= 1.0:
-            raise ValueError(f"damping={damping}: between 0 and 1")
-        if not tol >= 0.0:
-            raise ValueError(f"tol={tol}: at least 0")
         if isinstance(max_iter, bool) or not isinstance(max_iter, int) or max_iter < 0:
             raise ValueError(f"max_iter={max_iter!r}: a whole number, at least 0")
         seeds = None if personalize is None else self._ids(personalize, "pagerank")

@@ -733,7 +733,9 @@ fn file_document(
     })
 }
 
-#[cfg(test)]
+// The worked example of § 6.2 is written with Unix paths; Windows renders the same
+// directory with a drive letter.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
