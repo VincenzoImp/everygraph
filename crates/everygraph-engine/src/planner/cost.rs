@@ -1,103 +1,183 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The cost model: the memory each operation of [`crate::run`] reserves.
+//! The cost model: the memory a call reserves, from its entry's counted work
+//! (`everygraph_kernels::operation::Work`), the builders of the representations it needs
+//! (`crate::represent`), and what the framework holds for any kernel: the readers'
+//! buffers and the drivers' partial values.
 //!
-//! **Memory** is an upper bound of what the run reserves against its budget, read from
-//! the code of each kernel and of `run::run`, term by term (below), and of what the open
-//! graph file holds beside it ([`Graph::held`](super::Graph::held)). `run`'s operations
-//! read no events column, so `everygraph_ingest::graph::Graph::events` (twice its
-//! section) is not in the bound. Every per-node
-//! array is exact. A frontier is bounded by the nodes it can hold, with the moment its
-//! buffer moves (`SegVec`'s growth keeps the old buffer and the new one). The readers'
-//! buffers are the edge-map framework's decode batches, one per worker. The bound is
-//! checked against `Budget::peak` on the oracle corpus (`tests/planner.rs`). On lj and
-//! orkut at 16 threads the runs reserve 0.86–0.99 of it for `PageRank`, BFS and degrees,
-//! 0.65–0.66 for components, whose bound holds a root for every node, and 0.59–0.67 for
-//! k-core, whose buckets and frontiers are bounded by every node at once.
+//! **Memory** is an upper bound of what the run reserves against its budget, and of what
+//! the open graph file holds beside it ([`Graph::held`](super::Graph::held)), when every
+//! holder of the entry has a bound (`Bound::Exact` or `Bound::Upper`). A frontier is
+//! bounded by the nodes it can hold, with the moment its buffer moves (`SegVec`'s growth
+//! keeps the old buffer and the new one). The readers' buffers are the edge-map
+//! framework's decode batches, one per worker. The bound is checked against
+//! `Budget::peak` on the oracle corpus for every entry (`tests/planner.rs`).
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::{AccessHint, MAX_ALLOCATION_BYTES, SystemMemory};
-use everygraph_format::adjacency::{Batch, index_bytes_bound};
+use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
-    Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, WAVE, Work,
+    Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
 };
+use everygraph_kernels::operation::{Access, Bound, Call, Counts, Needs};
 
-use super::{Graph, InLists, Regime, Tier};
-use crate::run::{self, Operation, Precision, Weight};
+use super::{Graph, InLists, Regime, Supply, Tier};
+use crate::represent::{self, Built, Rep};
 
 /// The default budget where free memory is not known (placeholder, as the CLI's).
 const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 /// The raw copy is built only if it and the state take at most this share of the
 /// budget, so that the rest of the session keeps room: a margin chosen, not measured.
 const RAW_SHARE: (u64, u64) = (9, 10);
-/// The most a node list of a small graph holds beyond its bound in nodes: its first
-/// buffer of 4 ids (`SegVec`'s `MIN_GROWTH`), beside the next while that one is made.
-const SMALLEST_LIST: u64 = 2 * 4 * 4;
-/// A degree at which k-core samples its hubs and holds two more arrays (`kcore.rs`,
-/// `Sampler::min_degree`).
-const KCORE_SAMPLED_DEGREE: u32 = 20_000;
-/// Nodes per task of a merge and of the union degrees (`adjacency/merge.rs`, `GRAIN`).
-const MERGE_GRAIN: u64 = 1 << 12;
 
 // ---- Memory -------------------------------------------------------------------------
 
-/// How a kernel reads its lists (ADR 0029).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Access {
-    /// Whole passes in node order.
-    Scan,
-    /// Frontiers by random access, and scans.
-    Mixed,
-}
-
-/// The memory of one operation on one graph, its phase and how it reads.
-#[derive(Clone, Copy, Debug)]
+/// The memory of one call on one graph, its phase and how it reads.
+#[derive(Clone, Debug)]
 pub(super) struct Cost {
-    /// The phase's name.
+    /// The phase's name: the operation's.
     pub phase: &'static str,
+    /// What the kernel does and how often, for `explain`.
+    pub step: (&'static str, String),
     /// How it reads.
     pub access: Access,
     /// Nodes.
     pub nodes: u64,
-    /// Bytes per node of the per-node arrays and their bounded frontiers.
-    pub per_node: u64,
-    /// Bytes besides, that grow with the nodes: node sets, a few constants.
-    pub sets: u64,
-    /// The readers' buffers (P-14's fixed buffers).
+    /// The kernel's holders, and the drivers' partial values.
+    pub kernel: u64,
+    /// The readers' buffers (P-14's fixed buffers), and the buffers of a build inside the
+    /// kernel's phase.
     pub buffers: u64,
     /// The readers at once that `buffers` holds.
     pub readers: u64,
     /// The raw copy of the adjacency, decoded into the budget.
     pub raw: u64,
-    /// Bytes of the result kept in the graph file.
-    pub output: u64,
+    /// In-lists built from the out-lists, held beside the kernel's state.
+    pub inn: u64,
     /// The undirected projection merged in memory, held beside the kernel's state.
     pub projection: u64,
-    /// The most the merge of the projection holds, before the kernel starts.
-    pub merging: u64,
+    /// The most the builds hold before the kernel starts.
+    pub building: u64,
+    /// Bytes of the result kept in the graph file.
+    pub output: u64,
     /// Bytes of the compressed data parts the run reads from the file.
     pub data: u64,
-    /// Whether [`peak`](Self::peak) bounds what the run reserves.
-    pub bounded: bool,
+    /// Whole passes over the lists: the fewest and the most; `None` for a search.
+    pub passes: Option<(u64, u64)>,
+    /// The first holder whose bound is only the least it needs, and the purposes its
+    /// reservations are made under; `None` when [`peak`](Self::peak) bounds what the run
+    /// reserves.
+    pub spills: Option<(&'static str, &'static [&'static str])>,
+    /// The representations the run may build first, with their counted work: the raw
+    /// copy of the raw tier (built unless the session holds it), in-lists, the
+    /// projection.
+    pub builds: Vec<(Rep, Built)>,
+}
+
+/// Where a plan takes the in-lists and the projection from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Supplies {
+    /// The in-lists of a directed graph, when the run reads them.
+    pub inn: Option<Supply>,
+    /// The undirected projection of a directed graph, when the run reads it.
+    pub projection: Option<Supply>,
 }
 
 impl Cost {
-    /// The cost of `op` on `graph` on `threads` threads, reading `tier`.
-    pub fn of(op: &Operation<'_>, graph: &Graph, threads: NonZeroUsize, tier: Tier) -> Self {
-        if let Some(inn) = graph.inn.filter(|_| graph.directed && run::projects(op)) {
-            return Self::projected(op, graph, inn, threads);
+    /// The cost of `call`, which `needs` what it says, on `graph` on `threads` threads,
+    /// reading `tier`, with the in-lists and the projection of `supplies`.
+    pub fn of(
+        call: &Call,
+        needs: &Needs,
+        graph: &Graph,
+        threads: NonZeroUsize,
+        tier: Tier,
+        supplies: Supplies,
+    ) -> Self {
+        let t = threads.get();
+        let in_counts = graph
+            .inn
+            .unwrap_or_else(|| represent::in_lists_bound(graph));
+        let built = |rep: Rep| (represent::builder(rep).work)(graph, t, in_counts);
+        let inn_held = match supplies.inn {
+            Some(Supply::Build | Supply::Held) => built(Rep::InLists).held,
+            _ => 0,
+        };
+        let mut builds = Vec::new();
+        if supplies.inn == Some(Supply::Build) {
+            builds.push((Rep::InLists, built(Rep::InLists)));
         }
+        let transposing = builds.first().map_or(0, |(_, b)| b.peak);
+        let file_inn = graph.inn.filter(|_| supplies.inn == Some(Supply::File));
+        let mut cost = if let Some(supply) = supplies.projection {
+            let both = represent::projection_graph(graph, in_counts);
+            let kernel = Self::lists(call, needs, &both, threads, Tier::Compressed, None);
+            let merge = built(Rep::Projection);
+            let mut merging = 0;
+            if supply == Supply::Build {
+                merging = inn_held + merge.peak;
+                builds.push((Rep::Projection, merge));
+            }
+            Self {
+                inn: inn_held,
+                projection: merge.held,
+                building: transposing.max(merging),
+                data: graph.data_bytes + file_inn.map_or(0, |i| i.data_bytes),
+                ..kernel
+            }
+        } else {
+            let read = tier == Tier::Compressed && supplies.inn.is_some();
+            let inn = read.then(|| file_inn.unwrap_or(in_counts));
+            let mut cost = Self::lists(call, needs, graph, threads, tier, inn);
+            if read {
+                cost.inn = inn_held;
+                cost.building = transposing;
+                cost.data += file_inn.map_or(0, |i| i.data_bytes);
+                if needs.projection_degrees.is_some() {
+                    cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
+                }
+            }
+            cost
+        };
+        cost.builds.extend(builds);
+        // A build without a bound leaves the plan without one; an entry exempt from the
+        // memory check has state its holders do not count.
+        let build = cost
+            .builds
+            .iter()
+            .find(|(_, b)| b.bound == Bound::Spillable)
+            .map(|(rep, _)| (represent::builder(*rep).step, &[][..]));
+        let exempt = call
+            .entry()
+            .sheet
+            .exempt
+            .then_some(("state it does not count yet", &[][..]));
+        cost.spills = cost.spills.or(build).or(exempt);
+        cost
+    }
+
+    /// The cost of `call` on the out-lists of `graph`, and on the in-lists `inn` when it
+    /// reads them.
+    fn lists(
+        call: &Call,
+        needs: &Needs,
+        graph: &Graph,
+        threads: NonZeroUsize,
+        tier: Tier,
+        inn: Option<InLists>,
+    ) -> Self {
         let n = u64::from(graph.nodes);
-        // On the compressed lists, everything but weak components reads the in-lists
-        // of a directed graph that has them: a search steps bottom-up along them.
-        let inn = graph.inn.filter(|_| {
-            graph.directed
-                && tier == Tier::Compressed
-                && !matches!(op, Operation::Components { strong: false })
-        });
-        let set = node_set_bytes(graph.nodes);
+        let counts = Counts {
+            nodes: graph.nodes,
+            entries: graph.entries,
+            max_degree: graph.max_degree,
+            directed: graph.directed,
+            in_lists: inn.is_some(),
+            repeats: graph.repeats && needs.weights,
+        };
+        let work = call.work(&counts);
         // A reader per task running at once: the tasks of a scan hold `chunk_entries`
         // entries each but the last, and a frontier runs in runs of `RUN_ENTRIES`
         // entries or fewer (`runs` below).
@@ -108,11 +188,10 @@ impl Cost {
         let runs = 2 * (graph.entries + n) / RUN_ENTRIES as u64
             + 2 * graph.entries / PART_ENTRIES as u64
             + groups;
-        let pieces = match op {
-            Operation::Bfs { .. } | Operation::KCore | Operation::Components { strong: true } => {
-                runs
-            }
-            _ => 0,
+        let pieces = if work.access == Access::Mixed {
+            runs
+        } else {
+            0
         };
         let workers = (threads.get() as u64).min(tasks.max(pieces).max(1));
         // A plan of the out-lists and one of the in-lists each keep their readers.
@@ -123,105 +202,18 @@ impl Cost {
             }
             Tier::Raw => 0,
         };
-        let mut bounded = true;
-        let mut buffers = 0;
-        let raw = match tier {
-            Tier::Compressed => 0,
-            Tier::Raw => 8 * (n + 1) + 4 * graph.entries,
-        };
-        let (phase, access, per_node, sets, readers, output) = match *op {
-            // Strengths (f64), the set of nodes with a kept loop, and three rank arrays
-            // (`pagerank::pagerank`); the result is one of them. Counted edges are one
-            // f64 per entry of each list it reads.
-            Operation::PageRank {
-                precision, weight, ..
-            } => {
-                let f = match precision {
-                    Precision::Full => 8,
-                    Precision::Low => 4,
-                };
-                let weights = match weight {
-                    Weight::Edges => 8 * graph.entries * (1 + u64::from(inn.is_some())),
-                    Weight::Pairs => 0,
-                };
-                ("pagerank", Access::Scan, 8 + 3 * f, set + weights, 1, f * n)
-            }
-            // At numbering, the labels, the sizes by node and the numbers (4 bytes each),
-            // and per component a root (8), a size (4) and a count by size (4, up to the
-            // largest): `12 c + 4 (largest + 2)`, at most `12 n + 12` since a graph of
-            // `c` components has one of at most `n + 1 - c` nodes; and the roots' offsets,
-            // two words per range of 2^14 nodes and one more (`components::number`).
-            // The parts (8), the parent cells (4) and the batch of each node (1), the two
-            // searches of the first round at once (as BFS below, 2 × 32), and four node
-            // sets, beside the set of pairs found, which this model does not bound.
-            Operation::Components { strong: true } => {
-                bounded = false;
-                ("components", Access::Mixed, 77, 4 * set, 1, 4 * n)
-            }
-            Operation::Components { strong: false } => {
-                let ranges = n.div_ceil(1 << 14);
-                (
-                    "components",
-                    Access::Scan,
-                    24,
-                    12 + (2 * ranges + 1) * 8,
-                    1,
-                    4 * n,
-                )
-            }
-            // Degrees and core numbers, the sample counters when a list is long enough
-            // to sample, and four node sets (`kcore::peel`, `Buckets`). The buckets hold
-            // each node once, in vectors that double (2 n ids), while one more list moves
-            // (n), with the list of moved nodes (n) and its distribution's scratch
-            // (2 n); the frontier, its next list, and their move (3 n). 9 n ids, and
-            // for a small graph the least of each of the 33 buckets and 7 lists.
-            Operation::KCore => {
-                let sampled = if graph.max_degree >= KCORE_SAMPLED_DEGREE {
-                    8
-                } else {
-                    0
-                };
-                let lists = 40 * SMALLEST_LIST;
-                (
-                    "kcore",
-                    Access::Mixed,
-                    8 + sampled + 36,
-                    4 * set + lists + long_lists(graph),
-                    2,
-                    4 * n,
-                )
-            }
-            // One column; a directed graph's out- and in-degrees come from the indexes
-            // alone, and its degrees from the union of each node's two lists, which a
-            // task at a time holds on each thread (`union_degrees`).
-            Operation::Degrees if graph.directed => match inn {
-                Some(i) => {
-                    let tasks = n.div_ceil(MERGE_GRAIN).max(1);
-                    buffers = (threads.get() as u64).min(tasks) * union_lists(graph, i);
-                    ("degrees", Access::Scan, 12, 0, 0, 12 * n)
-                }
-                None => ("degrees", Access::Scan, 4, 0, 0, 4 * n),
-            },
-            Operation::Degrees => ("degrees", Access::Scan, 4, 0, 1, 4 * n),
-            // Distances and parents (8), the next and the bottom-up set; the frontier of
-            // the largest level `m` with its move (8 m) and the counts of `l` levels with
-            // their move (24 l, a vector that doubles): `m + l <= n + 1`, so 24 (n + 1)
-            // at most, with the least of a list on a small graph. The two result columns
-            // (8) come beside the state when the frontiers are gone. A bottom-up step's
-            // later pieces of a list are read by a second reader (`Plan::scan_until`).
-            Operation::Bfs { .. } => {
-                let bottom_up = !graph.directed || inn.is_some();
-                let sets = if bottom_up { 2 * set } else { set } + 24 + SMALLEST_LIST;
-                (
-                    "bfs",
-                    Access::Mixed,
-                    32,
-                    sets,
-                    if bottom_up { 2 } else { 1 },
-                    0,
-                )
-            }
-        };
+        let mut builds = Vec::new();
+        if tier == Tier::Raw {
+            let none = InLists {
+                data_bytes: 0,
+                max_degree: 0,
+            };
+            builds.push((
+                Rep::Raw,
+                (represent::builder(Rep::Raw).work)(graph, threads.get(), none),
+            ));
+        }
+        let raw = builds.first().map_or(0, |(_, b)| b.held);
         // Each driver call holds one partial value per reduction block, a count at most.
         // `PageRank` keeps its exact sums per worker (`Plan::scan_keep`).
         let mut partials = n.div_ceil(u64::from(block_nodes(graph.nodes))) * 8;
@@ -234,87 +226,51 @@ impl Cost {
         // hold more than `RUN_ENTRIES` entries and nodes, so a frontier of `m` entries is
         // cut into at most `2 (m + n) / RUN_ENTRIES` runs, two more per long list and one
         // more per group (`runs` above).
-        if access == Access::Mixed {
-            let result = size_of::<Option<(u64, Work)>>()
-                .max(size_of::<Option<Result<(u64, Work), Error>>>());
+        if work.access == Access::Mixed {
+            let result = size_of::<Option<(u64, Done)>>()
+                .max(size_of::<Option<Result<(u64, Done), Error>>>());
             let run = 2 * result + size_of::<Range<usize>>() + 4 + 8;
             let group = result + 3 * size_of::<usize>();
             partials += runs * run as u64 + groups * group as u64;
         }
         Self {
-            phase,
-            access,
+            phase: call.name(),
+            access: work.access,
             nodes: n,
-            per_node,
-            sets: sets + partials,
-            buffers: buffers + readers * workers * reader,
-            readers: readers * workers * (1 + u64::from(inn.is_some())),
+            kernel: work.state(&counts) + partials,
+            buffers: work.readers * workers * reader,
+            readers: work.readers * workers * (1 + u64::from(inn.is_some())),
             raw,
-            output,
+            inn: 0,
             projection: 0,
-            merging: 0,
-            data: graph.data_bytes + inn.map_or(0, |i| i.data_bytes),
-            bounded,
+            building: 0,
+            output: work.output,
+            data: graph.data_bytes,
+            passes: work.passes,
+            spills: work
+                .holders
+                .iter()
+                .find(|h| h.bound == Bound::Spillable)
+                .map(|h| (h.name, h.purposes)),
+            builds,
+            step: work.step,
         }
     }
 
-    /// The cost of `op` on the undirected projection of the directed `graph`, whose
-    /// in-adjacency is `inn`: the merge (`adjacency::merge`), then the kernel on what it
-    /// made. A list of the projection holds at most the entries of the node's two
-    /// lists, so at most their entries and their longest lists together. A record codes
-    /// its first entry from the node and each other entry as a gap from the one before
-    /// it (`docs/spec/eg-adjacency.md` § 1). In the union every entry keeps a gap no
-    /// longer than in its own list, but one: the first entry of the list that starts
-    /// later becomes a gap from an entry of the other list, at most 4 bytes where it
-    /// took at least 1. So the projection's data is at most both data parts and 3 bytes
-    /// a node.
-    fn projected(op: &Operation<'_>, graph: &Graph, inn: InLists, threads: NonZeroUsize) -> Self {
-        let n = u64::from(graph.nodes);
-        let both = Graph {
-            entries: 2 * graph.entries,
-            data_bytes: graph.data_bytes + inn.data_bytes + 3 * n,
-            max_degree: graph.max_degree.saturating_add(inn.max_degree),
-            directed: false,
-            kept: false,
-            held: 0,
-            opened: 0,
-            inn: None,
-            ..graph.clone()
-        };
-        let undirected = op.undirected();
-        let kernel = Self::of(&undirected, &both, threads, Tier::Compressed);
-        let index = index_bytes_bound(n, both.entries, both.data_bytes).unwrap_or(u64::MAX);
-        let tasks = n.div_ceil(MERGE_GRAIN).max(1);
-        // The entry and byte offsets (16 per node), the data, the index while it is
-        // built, and a task's three lists on each thread; then the data, the index, and
-        // its parse beside it (`run::project`).
-        let merging = 16 * (n + 1)
-            + both.data_bytes
-            + index
-            + (threads.get() as u64).min(tasks) * union_lists(graph, inn);
-        Self {
-            projection: both.data_bytes.saturating_add(index.saturating_mul(3)),
-            merging,
-            data: graph.data_bytes + inn.data_bytes,
-            ..kernel
-        }
+    /// Whether [`peak`](Self::peak) bounds what the run reserves.
+    pub fn bounded(&self) -> bool {
+        self.spills.is_none()
     }
 
-    /// The state: the per-node arrays, the sets, the raw copy and the projection.
+    /// The state: the kernel's, the raw copy and the representations built.
     pub fn state(&self) -> u64 {
-        self.nodes * self.per_node + self.sets + self.raw + self.projection
+        self.kernel + self.raw + self.inn + self.projection
     }
 
     /// The most the run reserves: the smallest budget that fits (P-14).
     pub fn peak(&self) -> u64 {
-        (self.state() + self.buffers).max(self.merging)
+        (self.state() + self.buffers).max(self.building)
     }
-}
-
-/// The most one task of a merge holds for a node: both its lists and their union, with
-/// the decoders' slack (`adjacency/merge.rs`, `unions`).
-fn union_lists(graph: &Graph, inn: InLists) -> u64 {
-    (u64::from(graph.max_degree) + u64::from(inn.max_degree)) * 8 + 32
 }
 
 /// `cost` with the readers of a stream (`Compressed::streamed`, the streamed regime) in place
@@ -343,13 +299,6 @@ pub(super) fn streamed(mut cost: Cost, graph: &Graph, budget: u64) -> (Cost, usi
     (cost, window)
 }
 
-/// Bytes of a `NodeSet` of `n` nodes: a word per 64 nodes, and a summary word per 64
-/// words (`edge_map::node`).
-fn node_set_bytes(n: u32) -> u64 {
-    let words = u64::from(n).div_ceil(64);
-    (words + words.div_ceil(64)) * 8
-}
-
 /// The most one decode reader of the framework holds (`compressed.rs`, `DecodeReader`) on
 /// lists of `graph` whose longest has `max_degree` entries: its usual batch and, while
 /// it grows for a long list, the new buffer beside the old, each with the ends of up to
@@ -363,15 +312,6 @@ fn reader_bytes(graph: &Graph, max_degree: u32) -> u64 {
     let longest = usual.max((max_degree as usize).min(entries) + SLACK);
     let lists = (block_nodes(graph.nodes) as usize).max(FRONTIER_GRAIN);
     (Batch::bytes_for(usual, lists) + Batch::bytes_for(longest, lists)) as u64
-}
-
-/// What `Plan::push_with` holds for the long lists of one wave: their copy (no more
-/// entries than the longest list, or `WAVE`), and a range and a result per part.
-fn long_lists(graph: &Graph) -> u64 {
-    let entries = u64::from(graph.max_degree).max(WAVE as u64);
-    let parts = 2 * entries / PART_ENTRIES as u64 + 1;
-    let part = size_of::<(usize, Range<usize>)>() + size_of::<Option<(u64, Work)>>();
-    4 * entries + parts * part as u64
 }
 
 /// Nodes per reduction block, as the framework cuts them (`edge_map::block_nodes`).

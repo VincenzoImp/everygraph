@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::{BlockCache, ByteSource, CacheSettings, Memory, MemoryError};
 use everygraph_engine::planner;
-use everygraph_engine::run::{Direction, Operation, Precision, Weight};
+use everygraph_engine::run::Call;
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
@@ -25,6 +25,7 @@ use everygraph_kernels::components::{self, WccOptions};
 use everygraph_kernels::degrees::{self, Loop};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source};
 use everygraph_kernels::kcore;
+use everygraph_kernels::operation::Value;
 use everygraph_kernels::pagerank::{self, PageRank};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, bfs};
@@ -510,23 +511,16 @@ impl Op {
 
 impl Kernel {
     /// The operation of `run` this kernel is, as [`Kernel::run`] calls it.
-    fn operation(self) -> Option<Operation<'static>> {
-        match self {
-            Self::PageRank => Some(Operation::PageRank {
-                params: PageRank::default(),
-                precision: Precision::Full,
-                weight: Weight::Pairs,
-            }),
-            Self::Bfs => Some(Operation::Bfs {
-                source: 0,
-                max_hops: None,
-                direction: Direction::Out,
-            }),
-            Self::Wcc => Some(Operation::Components { strong: false }),
-            Self::KCore => Some(Operation::KCore),
-            Self::Degrees => Some(Operation::Degrees),
-            Self::Hops | Self::Sssp | Self::Leiden => None,
-        }
+    fn operation(self) -> Option<Call> {
+        let (name, given) = match self {
+            Self::PageRank => ("pagerank", None),
+            Self::Bfs => ("bfs", Some(("source", Value::Node(0)))),
+            Self::Wcc => ("components", None),
+            Self::KCore => ("kcore", None),
+            Self::Degrees => ("degrees", None),
+            Self::Hops | Self::Sssp | Self::Leiden => return None,
+        };
+        everygraph_engine::call(name, given).ok()
     }
 
     /// The planner's smallest budget for this kernel on [`THREADS`] threads, with the
@@ -547,7 +541,7 @@ impl Kernel {
         input: &Input,
         budget: u64,
         opened: u64,
-    ) -> Option<planner::Plan<'static>> {
+    ) -> Option<planner::Plan> {
         let op = self.operation()?;
         if g.directed() {
             return None;

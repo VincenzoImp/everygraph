@@ -38,6 +38,9 @@ use crate::edge_map::{
     one_segment, one_segment_mut,
 };
 
+mod entry;
+pub(crate) use entry::ENTRY;
+
 /// A node without a core number yet.
 const UNSET: u32 = u32::MAX;
 

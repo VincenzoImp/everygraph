@@ -8,8 +8,10 @@
 //!   and the four sources of the edge-map framework ([`Kind`]).
 //! - [`same`] runs one operation at every configuration and fails with every
 //!   configuration whose result differs from the first.
-//! - [`kernels`] and [`communities`] hash the output columns of every whole-graph
-//!   kernel and of Leiden (BLAKE3 over the little-endian bytes, floats by their bits).
+//! - [`kernels`] and [`communities`] hash the output columns of every call of every
+//!   entry of the registry (`everygraph_engine::operations`, `Entry::variants`), of the
+//!   kernels the registry does not list yet, and of Leiden with its options (BLAKE3 over
+//!   the little-endian bytes, floats by their bits).
 //!
 //! On a pull request the grid is a sample in which every thread count, chunking and
 //! source appears; with `EVERYGRAPH_DETERMINISM=full` (the nightly job of
@@ -33,10 +35,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
 use everygraph_core::{Memory, par};
-use everygraph_engine::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
+use everygraph_engine::run::{self, Call, Column, Lanes, RunError};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
+use everygraph_kernels::operation::{Lists as Dispatched, Value};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
@@ -417,12 +420,36 @@ fn column_hash(c: &Column) -> String {
     h.hex()
 }
 
-/// The hash of each output column of every whole-graph operation of `everygraph run`
-/// (`everygraph_engine::run`), then of weighted `PageRank`, eigenvector centrality and
-/// SSSP from node 0 with the per-entry `weights`. `PageRank` and eigenvector run 30
-/// iterations, never stopping early, so that a difference has room to grow.
+/// Every call of every deterministic entry of the registry, the iterations of a convergence kernel
+/// fixed (`tol` 0, `max_iter` 30) so that a difference has room to grow, a search from
+/// node 0.
 #[must_use]
-pub fn kernels<S: Source>(
+pub fn calls() -> Vec<Call> {
+    let fixed = |call: Call| {
+        let has = |name| call.entry().params.iter().any(|p| p.name == name);
+        let mut call = call.clone();
+        if has("tol") {
+            call = call.with("tol", Value::Real(0.0)).unwrap();
+        }
+        if has("max_iter") {
+            call = call.with("max_iter", Value::Count(30)).unwrap();
+        }
+        call
+    };
+    everygraph_engine::operations()
+        .into_iter()
+        .filter(|e| e.sheet.deterministic)
+        .flat_map(|e| e.variants(0))
+        .map(fixed)
+        .collect()
+}
+
+/// The hash of each output column of every call of [`calls`] on the undirected lists
+/// `source` (a call that cannot run on them, as strong components, is left out), then of
+/// weighted `PageRank`, eigenvector centrality and SSSP from node 0 with the per-entry
+/// `weights`, which the registry does not list yet.
+#[must_use]
+pub fn kernels<S: Dispatched>(
     source: &S,
     settings: Settings,
     weights: &[f64],
@@ -433,35 +460,22 @@ pub fn kernels<S: Source>(
         max_iter: 30,
         ..PageRank::default()
     };
-    let ops = [
-        Operation::PageRank {
-            params: fixed,
-            precision: Precision::Full,
-            weight: Weight::Pairs,
-        },
-        Operation::PageRank {
-            params: fixed,
-            precision: Precision::Low,
-            weight: Weight::Pairs,
-        },
-        Operation::Components { strong: false },
-        Operation::KCore,
-        Operation::Degrees,
-        Operation::Bfs {
-            source: 0,
-            max_hops: None,
-            direction: Direction::Out,
-        },
-    ];
+    let calls = calls();
     Plan::with(source, &memory, settings, |plan| {
         let mut out = Vec::new();
         if plan.nodes() == 0 {
             return out;
         }
-        for op in &ops {
-            let output = run::run(op, &Lanes::out(&plan, false), &memory).unwrap();
-            for (name, column) in &output.columns {
-                out.push((*name, column_hash(column)));
+        for call in &calls {
+            let lanes = Lanes::out(&plan, false).with_settings(settings);
+            match run::run(call, &lanes, &memory) {
+                Ok(output) => {
+                    for (name, column) in &output.columns {
+                        out.push((*name, column_hash(column)));
+                    }
+                }
+                Err(RunError::Unsupported(_)) => {}
+                Err(e) => panic!("{}: {e}", call.name()),
             }
         }
         let s = pagerank::strength(&plan, Some(weights), false, &memory).unwrap();

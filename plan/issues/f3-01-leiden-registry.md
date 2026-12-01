@@ -6,8 +6,7 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 **Goal.** A user runs community detection like any other operation: `everygraph run communities GRAPH` and `g.communities()`. The registry entry declares the counted work, so the planner checks feasibility and names the smallest budget before the run.
 
 **Context.**
-- Leiden is built (`crates/everygraph-community`, PR #232, #294) but cannot be dispatched: `run::Operation` lives in the kernels crate, below the community crate (REPORT § 1 item 4, § 6.3; `docs/research/review-2026-12/audit/components.md` § 2).
-- {{#f1-01-engine-registry}} creates the `everygraph-engine` crate above kernels and community, and ports Leiden's run path as its design test (REPORT § 7: "port PageRank and Leiden"). This issue completes Leiden's entry: all parameters, the result schema, the counted work and the CLI command.
+- Leiden is built (`crates/everygraph-community`, PR #232, #294). {{#f1-01-engine-registry}} ported its run path as the registry's design test (REPORT § 7): the entry `communities` (`crates/everygraph-community/src/entry.rs`) runs deterministic Leiden through the engine, on the projection of a directed graph, with `resolution` and `iterations` only and the membership as its one column. It is `experimental`, exempt from the memory-bound check, and its holders after the membership are one `spillable` holder of 0 bytes. This issue completes the entry: all parameters, the result schema, the counted work and the CLI command, and it lifts the exemption.
 - Leiden's memory today is a hand estimate in no planner (`crates/everygraph-community/src/leiden.rs`); its peak grows with the thread count ({{#m4-19-leiden-thread-budget}}).
 
 **Design.** As Neo4j GDS does for every algorithm (`.estimate`, refuse if it does not fit; REPORT § 6.3 "Why"), the entry states its memory as formulas over the graph statistics (`graph.stats`, {{#f1-05-graph-stats}}), never as machine constants.

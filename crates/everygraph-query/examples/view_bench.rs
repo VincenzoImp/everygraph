@@ -39,9 +39,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use everygraph_core::{Memory, par};
-use everygraph_engine::run::{self, Column, Direction, Lanes, Operation, Precision, Weight};
-use everygraph_kernels::edge_map::{Plan, Raw, Settings, Source};
-use everygraph_kernels::pagerank::PageRank;
+use everygraph_engine::run::{self, Column, Lanes};
+use everygraph_kernels::edge_map::{Plan, Raw, Settings, Source as _};
+use everygraph_kernels::operation::{Lists as Dispatched, Value};
 use everygraph_query::{Predicate, Test, Values, ViewSpec};
 
 /// A little-endian array file of `W`-byte words.
@@ -71,25 +71,17 @@ fn fnv(words: impl Iterator<Item = u64>) -> u64 {
 }
 
 /// The kernel `name` on `source`, timed; its result's hash.
-fn kernel<S: Source>(source: &S, name: &str) -> (f64, u64) {
-    let op = match name {
-        "pr64" => Operation::PageRank {
-            params: PageRank {
-                tol: 0.0,
-                max_iter: 20,
-                ..PageRank::default()
-            },
-            precision: Precision::Full,
-            weight: Weight::Pairs,
-        },
-        "bfs" => Operation::Bfs {
-            source: 0,
-            max_hops: None,
-            direction: Direction::Out,
-        },
-        "cc" => Operation::Components { strong: false },
+fn kernel<S: Dispatched>(source: &S, name: &str) -> (f64, u64) {
+    let (op, given) = match name {
+        "pr64" => (
+            "pagerank",
+            vec![("tol", Value::Real(0.0)), ("max_iter", Value::Count(20))],
+        ),
+        "bfs" => ("bfs", vec![("source", Value::Node(0))]),
+        "cc" => ("components", Vec::new()),
         other => panic!("unknown kernel {other}"),
     };
+    let op = everygraph_engine::call(op, given).expect("an operation of the registry");
     let memory = Memory::unlimited();
     let start = Instant::now();
     let out = Plan::with(source, &memory, Settings::default(), |p| {

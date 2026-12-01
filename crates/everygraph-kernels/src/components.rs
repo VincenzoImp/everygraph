@@ -32,6 +32,9 @@ use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix};
 
+mod entry;
+pub(crate) use entry::ENTRY;
+
 /// Nodes per task of the passes outside the drivers.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 14).expect("non-zero");
 

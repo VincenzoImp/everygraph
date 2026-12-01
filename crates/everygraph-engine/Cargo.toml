@@ -2,7 +2,7 @@
 
 [package]
 name = "everygraph-engine"
-description = "The engine of Everygraph: whole-graph operations by name, and the planner that runs each within its memory budget."
+description = "The engine of Everygraph: the registry of whole-graph operations, their dispatch by name, and the planner that runs each within its memory budget."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,8 @@ publish.workspace = true
 [dependencies]
 # A library does not decide whether threads exist (CONTRIBUTING.md, "Crates").
 everygraph-core = { path = "../everygraph-core", default-features = false }
+# The `communities` operation's entry.
+everygraph-community = { path = "../everygraph-community" }
 everygraph-format = { path = "../everygraph-format" }
 everygraph-kernels = { path = "../everygraph-kernels" }
 # The plan and error documents of `docs/ux-contract.md` § 3.6 and § 6.1, keys in the

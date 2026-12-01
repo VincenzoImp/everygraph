@@ -6,14 +6,13 @@
 #![forbid(unsafe_code)]
 
 use everygraph_core::{Memory, MemorySource};
-use everygraph_engine::run::{
-    Column, Direction, Lanes, Operation, Output, Precision, Weight, run, store, stored,
-};
+use everygraph_engine::call;
+use everygraph_engine::run::{Column, Lanes, Output, key, run, store, stored};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
-use everygraph_kernels::pagerank::PageRank;
+use everygraph_kernels::operation::{Shape, Value};
 
 fn values(output: &Output) -> &[u32] {
     match &output.columns[0].1 {
@@ -27,8 +26,9 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
     let (offsets, targets) = ([0, 1, 2], [1, 0]);
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
+    let degrees = call("degrees", []).unwrap();
     let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
-        run(&Operation::Degrees, &Lanes::out(&plan, false), &memory)
+        run(&degrees, &Lanes::out(&plan, false), &memory)
     })
     .unwrap();
     // A graph file of the lists `targets`, with the identity the build records.
@@ -48,7 +48,7 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
     let mut replaced = file(&[1, 1]);
     let refused = store(
         &mut replaced,
-        &Operation::Degrees,
+        &degrees,
         graph,
         &Provenance::default(),
         &output,
@@ -65,8 +65,9 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     let (offsets, targets) = ([0, 2, 4, 7, 8], [1, 2, 0, 2, 0, 1, 3, 2]);
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
+    let degrees = call("degrees", []).unwrap();
     let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
-        run(&Operation::Degrees, &Lanes::out(&plan, false), &memory)
+        run(&degrees, &Lanes::out(&plan, false), &memory)
     })
     .unwrap();
     assert_eq!(values(&output), [2, 2, 3, 1]);
@@ -75,7 +76,7 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     let graph = writer.graph_identity().unwrap();
     store(
         &mut writer,
-        &Operation::Degrees,
+        &degrees,
         graph,
         &Provenance::default(),
         &output,
@@ -85,63 +86,48 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     let file = Container::open(writer.into_sink()).unwrap();
     // A result is served only with one value per node.
     assert!(
-        stored(&file, &Operation::Degrees, false, 5, &memory)
+        stored(&file, &degrees, false, 5, &memory)
             .unwrap()
             .is_none()
     );
-    let found = stored(&file, &Operation::Degrees, false, 4, &memory)
-        .unwrap()
-        .unwrap();
+    let found = stored(&file, &degrees, false, 4, &memory).unwrap().unwrap();
     assert_eq!(found.columns[0].0, "degree");
     assert_eq!(values(&found), [2, 2, 3, 1]);
     for other in [
-        Operation::KCore,
-        Operation::Bfs {
-            source: 0,
-            max_hops: None,
-            direction: Direction::Out,
-        },
+        call("kcore", []).unwrap(),
+        call("bfs", [("source", Value::Node(0))]).unwrap(),
     ] {
         assert!(stored(&file, &other, false, 4, &memory).unwrap().is_none());
     }
-    let damped = |damping, weight| Operation::PageRank {
-        params: PageRank {
-            damping,
-            ..PageRank::default()
-        },
-        precision: Precision::Full,
-        weight,
+    let damped = |damping, weight| {
+        let given = [
+            ("damping", Value::Real(damping)),
+            ("weight", Value::Choice(weight)),
+        ];
+        call("pagerank", given).unwrap()
     };
-    let key = |op: Operation<'_>| op.key(file.graph_identity().unwrap()).unwrap();
-    assert_ne!(
-        key(damped(0.85, Weight::Pairs)),
-        key(damped(0.5, Weight::Pairs))
-    );
+    let graph = file.graph_identity().unwrap();
+    let key = |c: everygraph_engine::run::Call| key(&c, graph).unwrap();
+    assert_ne!(key(damped(0.85, "pairs")), key(damped(0.5, "pairs")));
     // Counted edges give other ranks; pairs keep the key every earlier version wrote.
-    assert_ne!(
-        key(damped(0.85, Weight::Edges)),
-        key(damped(0.85, Weight::Pairs))
-    );
+    assert_ne!(key(damped(0.85, "edges")), key(damped(0.85, "pairs")));
     assert!(
-        !damped(0.85, Weight::Pairs)
+        !damped(0.85, "pairs")
             .parameters()
             .iter()
             .any(|(name, _)| *name == "weight")
     );
-    assert_ne!(
-        key(Operation::Components { strong: true }),
-        key(Operation::Components { strong: false })
-    );
+    let strong = call("components", [("strong", Value::Bool(true))]).unwrap();
+    assert_ne!(key(strong), key(call("components", []).unwrap()));
     // One table per seed set, and three columns of a directed graph: never kept.
-    let seeds = [1_u32];
-    let personalized = Operation::PageRank {
-        params: PageRank {
-            personalize: Some(&seeds),
-            ..PageRank::default()
-        },
-        precision: Precision::Full,
-        weight: Weight::Pairs,
+    let seeds = call("pagerank", [("personalize", Value::Nodes(vec![1]))]).unwrap();
+    let kept = |c: &everygraph_engine::run::Call, directed| {
+        c.result(Shape {
+            directed,
+            in_lists: directed,
+        })
+        .stored
     };
-    assert!(!personalized.stored(false) && damped(0.85, Weight::Pairs).stored(true));
-    assert!(Operation::Degrees.stored(false) && !Operation::Degrees.stored(true));
+    assert!(!kept(&seeds, false) && kept(&damped(0.85, "pairs"), true));
+    assert!(kept(&degrees, false) && !kept(&degrees, true));
 }

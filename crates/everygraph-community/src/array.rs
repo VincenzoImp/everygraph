@@ -31,6 +31,20 @@ pub(crate) fn array<T: Send>(
     }
 }
 
+/// The values `load` reads from the counters `cells`, in an array of their own. A sum
+/// that threads add to is held as atomics from the start: a `u64` array cannot be viewed
+/// as `AtomicU64`s on 32-bit x86, where an `AtomicU64` is aligned to 8 bytes and a `u64`
+/// to 4.
+pub(crate) fn settled<A: Sync, T: Send>(
+    memory: &Memory,
+    purpose: &'static str,
+    cells: &NodeArray<A>,
+    load: impl Fn(&A) -> T + Send + Sync,
+) -> Result<NodeArray<T>, MemoryError> {
+    let cells = cells.whole();
+    array(memory, purpose, cells.len(), |i| load(&cells[i]))
+}
+
 /// The values of an array made by [`array`], as one slice.
 pub(crate) trait Whole<T> {
     fn whole(&self) -> &[T];

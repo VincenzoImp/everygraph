@@ -9,8 +9,10 @@ use std::fmt;
 use everygraph_core::{AccessHint, SystemMemory};
 use serde_json::{Value, json};
 
-use super::{Estimate, Origin, Plan, Refusal, Regime, Shortfall, Tier, Way};
-use crate::run::{Operation, Precision};
+use everygraph_kernels::operation::{Call, Type, Value as Arg};
+
+use super::{Estimate, Origin, Plan, Refusal, Regime, Shortfall, Supply, Tier, Way};
+use crate::represent::{self, Rep};
 
 /// For figures in text and in a document's floats.
 fn to_f64(x: u64) -> f64 {
@@ -108,31 +110,36 @@ fn advice_name(a: AccessHint) -> &'static str {
     }
 }
 
-/// How the Python call of `op` starts, before its keywords.
-fn python(op: &Operation<'_>) -> String {
-    match op {
-        Operation::Bfs { .. } => "g.bfs(source, ".to_owned(),
-        Operation::Components { strong: true } => "g.components(strong=True, ".to_owned(),
-        other => format!("g.{}(", other.name()),
+/// How the Python call of `call` starts, before its keywords: the parameters every call
+/// gives, by name, and the flags it sets.
+fn python(call: &Call) -> String {
+    let mut text = format!("g.{}(", call.name());
+    for p in call.entry().params {
+        if p.default.is_none() {
+            text.push_str(&format!("{}, ", p.name));
+        } else if p.ty == Type::Bool && *call.args().get(p.name) == Arg::Bool(true) {
+            text.push_str(&format!("{}=True, ", p.name));
+        }
     }
+    text
 }
 
-fn budget_way(op: &Operation<'_>, bytes: u64, note: &str) -> Way {
+fn budget_way(call: &Call, bytes: u64, note: &str) -> Way {
     let typed = typed(bytes);
     Way {
         command: format!("--memory {typed}"),
-        python: format!("{}memory=\"{typed}\")", python(op)),
+        python: format!("{}memory=\"{typed}\")", python(call)),
         note: note.to_owned(),
         needs_bytes: Some(bytes),
     }
 }
 
 /// P-16: a budget above the machine's memory in all.
-pub(super) fn too_much(op: &Operation<'_>, bytes: u64, memory: &SystemMemory) -> Refusal {
+pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory) -> Refusal {
     let free = memory.available();
     Refusal {
         error: "UsageError",
-        operation: op.name(),
+        operation: call.name(),
         message: "The memory budget is more than this machine has.".to_owned(),
         why: format!(
             "The budget asks for {}; this machine has {} of memory in all.",
@@ -142,7 +149,7 @@ pub(super) fn too_much(op: &Operation<'_>, bytes: u64, memory: &SystemMemory) ->
         shortfall: None,
         machine_memory_bytes: Some(memory.total()),
         ways_forward: vec![
-            budget_way(op, free, "what is free now"),
+            budget_way(call, free, "what is free now"),
             Way {
                 command: "leave out --memory".to_owned(),
                 python: "leave out memory=".to_owned(),
@@ -156,11 +163,11 @@ pub(super) fn too_much(op: &Operation<'_>, bytes: u64, memory: &SystemMemory) ->
 /// A plan that serves a kept result the file does not hold: it was made for another
 /// file, or told of a result `run::kept` did not find.
 impl Refusal {
-    pub(crate) fn not_kept(op: &Operation<'_>) -> Self {
+    pub(crate) fn not_kept(call: &Call) -> Self {
         Self {
             error: "Unsupported",
-            operation: op.name(),
-            message: format!("The kept result of {} is not in this file.", op.name()),
+            operation: call.name(),
+            message: format!("The kept result of {} is not in this file.", call.name()),
             why: "the plan was made for a kept result that the file does not hold".to_owned(),
             shortfall: None,
             machine_memory_bytes: None,
@@ -170,11 +177,11 @@ impl Refusal {
 }
 
 /// An operation that this graph, or this version, cannot run.
-pub(super) fn unsupported(op: &Operation<'_>, reason: &'static str) -> Refusal {
+pub(super) fn unsupported(call: &Call, reason: &'static str) -> Refusal {
     Refusal {
         error: "Unsupported",
-        operation: op.name(),
-        message: format!("{} cannot be done on this graph.", op.name()),
+        operation: call.name(),
+        message: format!("{} cannot be done on this graph.", call.name()),
         why: reason.to_owned(),
         shortfall: None,
         machine_memory_bytes: None,
@@ -184,14 +191,14 @@ pub(super) fn unsupported(op: &Operation<'_>, reason: &'static str) -> Refusal {
 
 /// P-13: the plan's state and buffers do not fit its budget, even on one thread when
 /// the planner chose `first` threads.
-pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal {
+pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
     let cost = &plan.cost;
     let machine = plan.machine.memory.map(|m| m.total());
     let smallest = plan.peak;
     let possible = machine.is_none_or(|m| smallest <= m);
     // Without a bound, the peak is the least the run needs, not a budget that works.
-    let known = possible && cost.bounded;
-    let op = &plan.op;
+    let known = possible && cost.bounded();
+    let call = &plan.call;
     let state = if plan.graph.kept {
         plan.peak
     } else {
@@ -199,11 +206,14 @@ pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal
     };
     let bytes_each = state / cost.nodes.max(1);
     let mut ways = Vec::new();
-    if !cost.bounded {
+    if !cost.bounded() {
         ways.push(budget_way(
-            op,
+            call,
             smallest,
-            "the least it needs; the pairs its searches find need more, by the graph",
+            &format!(
+                "the least it needs; the {} need more, by the graph",
+                cost.spills.map_or("rest", |(name, _)| name)
+            ),
         ));
     } else if possible {
         let note = if plan.threads < first {
@@ -216,7 +226,7 @@ pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal
         } else {
             "the smallest budget that works".to_owned()
         };
-        ways.push(budget_way(op, smallest, &note));
+        ways.push(budget_way(call, smallest, &note));
     } else {
         let at_least = format!("a machine with at least {} of memory", typed(smallest));
         ways.push(Way {
@@ -226,25 +236,42 @@ pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal
             needs_bytes: Some(smallest),
         });
     }
-    if let Operation::PageRank {
-        params,
-        precision: Precision::Full,
-        weight,
-    } = *op
-    {
-        let low = Operation::PageRank {
-            params,
-            precision: Precision::Low,
-            weight,
+    for p in call.entry().params {
+        let Some((value, note)) = &p.lighter else {
+            continue;
         };
-        let low = super::cost::Cost::of(&low, &plan.graph, plan.threads, plan.tier).peak();
-        let low = (plan.graph.held + low).max(plan.graph.opened);
-        if low <= plan.budget {
+        let Ok(lighter) = call.with(p.name, value.clone()) else {
+            continue;
+        };
+        if call.args().get(p.name) == value {
+            continue;
+        }
+        let cost = super::cost::Cost::of(
+            &lighter,
+            &plan.needs,
+            &plan.graph,
+            plan.threads,
+            plan.tier,
+            plan.supplies,
+        );
+        let needs = (plan.graph.held + cost.peak()).max(plan.graph.opened);
+        if needs <= plan.budget {
+            let shown = match value {
+                Arg::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
+                other => {
+                    let text = lighter
+                        .parameters()
+                        .into_iter()
+                        .find(|(name, _)| *name == p.name)
+                        .map_or_else(|| format!("{other:?}"), |(_, v)| v);
+                    (text.clone(), text)
+                }
+            };
             ways.push(Way {
-                command: "--precision low".to_owned(),
-                python: "g.pagerank(precision=\"low\")".to_owned(),
-                note: "32-bit state: about half the memory, slightly less exact".to_owned(),
-                needs_bytes: Some(low),
+                command: format!("--{} {}", p.name.replace('_', "-"), shown.0),
+                python: format!("g.{}({}={})", call.name(), p.name, shown.1),
+                note: (*note).to_owned(),
+                needs_bytes: Some(needs),
             });
         }
     }
@@ -252,6 +279,8 @@ pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal
         "per-node state and the raw copy of the edges"
     } else if cost.projection > 0 {
         "per-node state and the edges of both directions merged"
+    } else if cost.inn > 0 {
+        "per-node state and the edges turned around"
     } else {
         "per-node state"
     };
@@ -260,7 +289,7 @@ pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal
     let rest = smallest.saturating_sub(state);
     let mut why = format!(
         "{} needs {}: {} for {what} ({} nodes × {} bytes)",
-        op.name(),
+        call.name(),
         size(smallest),
         size(state),
         count(cost.nodes),
@@ -288,7 +317,7 @@ pub(super) fn refusal(plan: &Plan<'_>, first: std::num::NonZeroUsize) -> Refusal
     }
     Refusal {
         error: "InsufficientBudget",
-        operation: op.name(),
+        operation: call.name(),
         message: "Not enough memory for this step.".to_owned(),
         why,
         shortfall: Some(Shortfall {
@@ -374,7 +403,7 @@ struct Step {
     work: Option<String>,
 }
 
-impl Plan<'_> {
+impl Plan {
     fn steps(&self) -> Vec<Step> {
         let cost = &self.cost;
         if self.graph.kept {
@@ -388,20 +417,32 @@ impl Plan<'_> {
         let mut steps = vec![Step {
             what: "keep per-node state",
             place: "memory",
-            memory: Some(cost.state() - cost.raw - cost.projection),
-            work: (!cost.bounded).then(|| "and the pairs found: no bound".to_owned()),
+            memory: Some(cost.state() - cost.raw - cost.projection - cost.inn),
+            work: cost
+                .spills
+                .map(|(name, _)| format!("and the {name}: no bound")),
         }];
-        if cost.projection > 0 {
-            steps.push(Step {
-                what: "merge both directions into memory",
-                place: "memory",
-                memory: Some(cost.projection),
-                work: Some("once".to_owned()),
-            });
+        let kept = |supply| match supply {
+            Some(Supply::Build) => Some("once, kept for later calls"),
+            Some(Supply::Held) => Some("kept from an earlier call"),
+            _ => None,
+        };
+        for (rep, bytes, supply) in [
+            (Rep::InLists, cost.inn, self.supplies.inn),
+            (Rep::Projection, cost.projection, self.supplies.projection),
+        ] {
+            if let (Some(work), true) = (kept(supply), bytes > 0) {
+                steps.push(Step {
+                    what: represent::builder(rep).step,
+                    place: "memory",
+                    memory: Some(bytes),
+                    work: Some(work.to_owned()),
+                });
+            }
         }
         if self.tier == Tier::Raw {
             steps.push(Step {
-                what: "decode the edges into memory",
+                what: represent::builder(Rep::Raw).step,
                 place: "memory",
                 memory: Some(cost.raw),
                 work: Some(
@@ -414,35 +455,18 @@ impl Plan<'_> {
                 ),
             });
         }
-        let (what, work) = match self.op {
-            Operation::PageRank { params, .. } if params.tol > 0.0 => (
-                "compute ranks",
-                format!("{} iterations at most", params.max_iter),
-            ),
-            Operation::PageRank { params, .. } => {
-                ("compute ranks", format!("{} iterations", params.max_iter))
-            }
-            Operation::Components { strong: false } => ("join components", "2 passes".to_owned()),
-            Operation::Components { strong: true } => (
-                "search both ways from sources",
-                "rounds that double".to_owned(),
-            ),
-            Operation::KCore => ("peel cores", "a round per core number".to_owned()),
-            Operation::Degrees => ("count degrees", "1 pass".to_owned()),
-            Operation::Bfs { .. } => ("search from the source", "a level at a time".to_owned()),
-        };
         let place = if self.regime != Regime::InMemory && self.tier == Tier::Compressed {
             "edges from disk"
         } else {
             "memory"
         };
         steps.push(Step {
-            what,
+            what: cost.step.0,
             place,
             memory: Some(cost.buffers),
-            work: Some(work),
+            work: Some(cost.step.1.clone()),
         });
-        if self.op.stored(self.graph.directed) && self.graph.path.is_some() {
+        if self.stored && self.graph.path.is_some() {
             steps.push(Step {
                 what: "write the result",
                 place: "disk",
@@ -469,7 +493,7 @@ impl Plan<'_> {
     /// The peak as an estimate: exact as the model gives it, or, without a bound, from
     /// what it surely holds up to the whole budget, which the run never passes.
     fn peak_estimate(&self) -> Value {
-        let high = if self.cost.bounded {
+        let high = if self.cost.bounded() {
             self.peak
         } else {
             self.peak.max(self.budget)
@@ -483,7 +507,7 @@ impl Plan<'_> {
 
     fn parameters(&self) -> Value {
         let mut p = serde_json::Map::new();
-        for (name, value) in self.op.parameters() {
+        for (name, value) in self.call.parameters() {
             let v = match (value.parse::<u64>(), value.parse::<f64>()) {
                 (Ok(i), _) => json!(i),
                 (_, Ok(x)) => json!(x),
@@ -522,9 +546,7 @@ impl Plan<'_> {
                 phase
             })
             .collect();
-        let output_path = (self.op.stored(g.directed) && !g.kept)
-            .then(|| g.path.clone())
-            .flatten();
+        let output_path = (self.stored && !g.kept).then(|| g.path.clone()).flatten();
         let output = if output_path.is_some() {
             json!({"path": output_path, "kind": "result", "free_bytes": free_disk})
         } else {
@@ -539,7 +561,7 @@ impl Plan<'_> {
             .map_or(".", |(dir, _)| if dir.is_empty() { "/" } else { dir });
         let doc = json!({
             "schema": 1,
-            "operation": self.op.name(),
+            "operation": self.call.name(),
             "parameters": self.parameters(),
             "input": null,
             "graph": {
@@ -591,7 +613,7 @@ impl Plan<'_> {
     }
 }
 
-impl fmt::Display for Plan<'_> {
+impl fmt::Display for Plan {
     /// The step table of `explain` and `--dry-run` (ux-contract § 3.4).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = self
@@ -600,19 +622,19 @@ impl fmt::Display for Plan<'_> {
             .as_deref()
             .map_or("the graph", |p| p.rsplit(['/', '\\']).next().unwrap_or(p));
         let params: Vec<String> = self
-            .op
+            .call
             .parameters()
             .into_iter()
             .map(|(k, v)| format!("{k} {v}"))
             .collect();
-        write!(f, "Plan for {}() on {name}", self.op.name())?;
+        write!(f, "Plan for {}() on {name}", self.call.name())?;
         if !params.is_empty() {
             write!(f, " — {}", params.join(", "))?;
         }
         writeln!(f)?;
         let budget = size(self.budget);
         match &self.refusal {
-            None if !self.cost.bounded => writeln!(
+            None if !self.cost.bounded() => writeln!(
                 f,
                 "  fits     peak at least {} of {budget} budget: no bound",
                 size(self.peak)

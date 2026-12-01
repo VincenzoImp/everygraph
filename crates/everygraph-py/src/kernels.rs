@@ -19,7 +19,7 @@ use arrow_array::ArrayRef;
 use arrow_array::types::{Float32Type, Float64Type};
 use everygraph_core::{ByteSource, Memory, MemoryError, MemoryProbe, NodeArray, Reservation};
 use everygraph_engine::planner::{self, Machine, Origin, Request};
-use everygraph_engine::run::{self, Column, Lists, Operation, Output, RunError, Session, Weight};
+use everygraph_engine::run::{self, Call, Column, Lists, Output, RunError, Session};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::build::OUT_DATA;
@@ -88,15 +88,9 @@ pub(crate) struct Parts<'a> {
 
 impl<'a> Parts<'a> {
     /// The parts of `g` that `op` reads.
-    pub(crate) fn of(g: &'a Shared, op: &Operation<'_>) -> Result<Self, Failure> {
+    pub(crate) fn of(g: &'a Shared, op: &Call) -> Result<Self, Failure> {
         let file = g.file();
-        let counted = matches!(
-            op,
-            Operation::PageRank {
-                weight: Weight::Edges,
-                ..
-            }
-        );
+        let counted = op.needs(file.directed()).is_ok_and(|n| n.weights);
         let open = |events: Result<Option<Opened<'a>>, OpenError>| {
             events.map_err(|e| match e {
                 OpenError::Budget(refused) => error::budget(&refused, g.budget_bytes()),
@@ -165,13 +159,13 @@ impl<'a> Parts<'a> {
 ///
 /// A usage error for a budget above the machine (P-16), with the refusal's document;
 /// a damaged file.
-pub(crate) fn plan<'a>(
+pub(crate) fn plan(
     g: &Shared,
-    op: &Operation<'a>,
+    op: &Call,
     parts: &Parts<'_>,
     session: &Session,
     asked: Asked,
-) -> Result<planner::Plan<'a>, Failure> {
+) -> Result<planner::Plan, Failure> {
     let file = g.file();
     let mut facts = g.facts().clone();
     facts.held += parts.held();
@@ -190,21 +184,16 @@ pub(crate) fn plan<'a>(
 }
 
 /// The budget of the run of `plan`: what the plan's budget leaves beside what the
-/// graph holds in its own budget and the raw copy `session` keeps.
+/// graph holds in its own budget and what `session` keeps beside the run.
 pub(crate) fn budget_of(
     g: &Shared,
-    plan: &planner::Plan<'_>,
+    plan: &planner::Plan,
     parts: &Parts<'_>,
     session: &Session,
 ) -> u64 {
-    let raw = if plan.drops_raw() {
-        0
-    } else {
-        session.raw_bytes().unwrap_or(0)
-    };
     plan.budget()
         .saturating_sub(g.facts().held + parts.held())
-        .saturating_sub(raw)
+        .saturating_sub(session.held_beside(plan))
 }
 
 /// Runs `plan` on `g` within `memory`, in `session`, sending a phase event to
@@ -212,14 +201,14 @@ pub(crate) fn budget_of(
 /// in it. Returns the result and, when it could not be kept, why.
 pub(crate) fn execute(
     g: &Shared,
-    plan: &planner::Plan<'_>,
+    plan: &planner::Plan,
     parts: &Parts<'_>,
     session: &mut Session,
     memory: &Memory,
     events: &Events,
 ) -> Result<(Computed, Option<String>), Failure> {
     let started = now();
-    let op = plan.operation();
+    let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
     // A stream reads the data part by positional reads of the file, not through the map.
@@ -239,11 +228,8 @@ pub(crate) fn execute(
         None => lists,
     };
     let output = run::execute(plan, &lists, memory, session, &begin).map_err(fail)?;
-    let directed = g.file().directed();
     let unkept = match g.path() {
-        Some(path) if op.stored(directed) && !plan.kept() => {
-            keep(g, path, op, &output, started).err()
-        }
+        Some(path) if plan.stored() && !plan.kept() => keep(g, path, op, &output, started).err(),
         _ => None,
     };
     let computed = computed(output, memory).map_err(|e| fail(RunError::from(e)))?;
@@ -264,7 +250,7 @@ fn now() -> Option<i64> {
 fn keep(
     g: &Shared,
     path: &Path,
-    op: &Operation<'_>,
+    op: &Call,
     output: &Output,
     started: Option<i64>,
 ) -> Result<(), String> {
@@ -302,7 +288,7 @@ pub(crate) fn refused(r: &planner::Refusal) -> Failure {
 }
 
 /// The failure of `op` within a budget of `budget` bytes.
-fn failure(op: &Operation<'_>, e: RunError, budget: u64) -> Failure {
+fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
     match e {
         RunError::Kernel(e) => error::kernel(op.name(), e, budget),
         RunError::Unsupported(why) => Failure::new("Unsupported")

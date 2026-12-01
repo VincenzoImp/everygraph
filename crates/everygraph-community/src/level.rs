@@ -88,7 +88,7 @@ use everygraph_kernels::edge_map::{
     Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all, ids,
 };
 
-use crate::array::{GRAIN, Whole, array};
+use crate::array::{GRAIN, Whole, array, settled};
 use crate::leiden::{Mode, Objective, Options, Refinement};
 use crate::table::{Lent, Table, Tables};
 use crate::weights::{power_of_two, quantize};
@@ -427,20 +427,22 @@ impl Strengths {
     ) -> Result<Strengths, Error> {
         let count = count as usize;
         if let Some(m) = &self.mass {
-            let mut sums = array(memory, "community masses", count, |_| 0_u64)?;
-            let cells = AtomicU64::from_mut_slice(sums.whole_mut());
+            let sums = array(memory, "community masses", count, |_| AtomicU64::new(0))?;
+            let cells = sums.whole();
             plan.vertices((), |(): &mut (), (), _, v, _| {
                 cells[map[v.index()] as usize].fetch_add(m[v.index()], Relaxed);
             })?;
-            next.mass = Some(sums);
+            let load = |x: &AtomicU64| x.load(Relaxed);
+            next.mass = Some(settled(memory, "community masses", &sums, load)?);
         }
         if let Some(d) = &self.skew {
-            let mut sums = array(memory, "community skews", count, |_| 0_i64)?;
-            let cells = AtomicI64::from_mut_slice(sums.whole_mut());
+            let sums = array(memory, "community skews", count, |_| AtomicI64::new(0))?;
+            let cells = sums.whole();
             plan.vertices((), |(): &mut (), (), _, v, _| {
                 cells[map[v.index()] as usize].fetch_add(d[v.index()], Relaxed);
             })?;
-            next.skew = Some(sums);
+            let load = |x: &AtomicI64| x.load(Relaxed);
+            next.skew = Some(settled(memory, "community skews", &sums, load)?);
         }
         Ok(next)
     }
