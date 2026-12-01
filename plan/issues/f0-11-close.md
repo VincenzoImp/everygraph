@@ -20,6 +20,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - `docs/reports/F0.md` (CLAUDE.md § 10): each exit criterion of {{#f0-00-epic}} with its evidence; source and test lines per crate before and after F0 (`tools/count_lines.py`); what was deleted, what was kept and why.
 
 **Acceptance criteria**
+- [ ] No product code cites deleted lab code by a live path: `everygraph-kernels/src/proof.rs`, `everygraph-format/src/adjacency/svb.rs`, `everygraph-community/src/map/upper.rs` and `everygraph-community/examples/map_bench.rs` cite it as `79446ebc88b2:<path>` or no longer need it.
 - [ ] `cargo machete` reports nothing for product crates; its output in the pull request
 - [ ] `cargo machete` runs in the pull-request CI and fails on an unused dependency (a CI run on a branch that adds one, linked)
 - [ ] The unused-public-item check reports nothing, or each item has a named caller

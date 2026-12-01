@@ -22,6 +22,7 @@ Tracking issue for milestone F0.
 9. {{#f0-09-lab}}: `lab/` code with a production counterpart is frozen or deleted
 10. {{#f0-10-tests}}: tests that check nothing are rewritten or removed, in core, io, format and ingest (the crates F1 does not rewrite)
 11. {{#f0-11-close}}: no unused or duplicated code; the F0 report
+12. {{#f0-12-bench-inputs-from-product}}: benchmark inputs from the product; `lab/b1-core` goes (P2)
 
 **Exit criteria**
 - [ ] Every item above except {{#f0-07-ingest-ids}} is closed: reworked, merged or deleted, each with its evidence in its pull request
