@@ -4,7 +4,7 @@
 //! pairs of node ids, then the items each row sends to the lists of its ends.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
@@ -15,7 +15,7 @@ use xxhash_rust::xxh3::xxh3_64;
 use super::columns::FromRow;
 use super::{BuildError, GraphOptions, ONE, Phase, Progress, SelfLoops};
 use crate::ids::{ColumnType, Dictionary, DictionaryError, Key, KeySource};
-use crate::text::{Batch, IdType, Ids, OnInvalid, Tally, TextError, TextReader};
+use crate::text::{Batch, BlockBuffers, IdType, Ids, OnInvalid, Tally, TextError, TextReader};
 
 /// The input as the dictionary reads it: the source and target keys of every row, in
 /// input order. The position of a key is `(block << 32) | (2 * row + column)`, which
@@ -24,6 +24,7 @@ use crate::text::{Batch, IdType, Ids, OnInvalid, Tally, TextError, TextReader};
 /// `reading` phase.
 pub(super) struct TextKeys<'r, S> {
     reader: &'r TextReader<S>,
+    in_flight: &'r InFlight<'r, S>,
     blocks: usize,
     fingerprints: &'r Fingerprints,
     tallies: Mutex<Vec<Option<Tally>>>,
@@ -34,13 +35,14 @@ pub(super) struct TextKeys<'r, S> {
 
 impl<'r, S: ByteSource + Sync> TextKeys<'r, S> {
     pub(super) fn new(
-        reader: &'r TextReader<S>,
+        in_flight: &'r InFlight<'r, S>,
         fingerprints: &'r Fingerprints,
         progress: &'r dyn Progress,
     ) -> Self {
         let blocks = fingerprints.blocks();
         Self {
-            reader,
+            reader: in_flight.reader,
+            in_flight,
             blocks,
             fingerprints,
             tallies: Mutex::new((0..blocks).map(|_| None).collect()),
@@ -72,6 +74,14 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
         self.blocks
     }
 
+    fn begin(&self) -> Result<(), DictionaryError> {
+        Ok(self.in_flight.fill()?)
+    }
+
+    fn end(&self) {
+        self.in_flight.give_back();
+    }
+
     fn read_chunk(
         &self,
         chunk: usize,
@@ -81,21 +91,30 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
             return Err(DictionaryError::Input(Box::new(Stop)));
         }
         let changed = || DictionaryError::Input(Box::new(Changed));
-        let (batch, tally) = self.reader.read_block(chunk).map_err(|e| {
-            if truncated(&e) {
-                changed()
-            } else {
-                DictionaryError::Input(Box::new(e))
+        let mut buffers = self.in_flight.take()?;
+        let mut pieces = self
+            .reader
+            .read_block_into(chunk, &mut buffers)
+            .map_err(|e| {
+                if truncated(&e) {
+                    changed()
+                } else {
+                    DictionaryError::Input(Box::new(e))
+                }
+            })?;
+        let mut digest = Digest::default();
+        let mut at = widen(chunk) << 32;
+        while let Some(batch) = pieces.next() {
+            digest.add(batch);
+            for row in 0..batch.len() {
+                f(at, key(&batch.source, row))?;
+                f(at | 1, key(&batch.target, row))?;
+                at += 2;
             }
-        })?;
-        if !self.fingerprints.check(chunk, &batch) {
-            return Err(changed());
         }
-        let base = u64::try_from(chunk).unwrap_or(u64::MAX) << 32;
-        for row in 0..batch.len() {
-            let at = base | (u64::try_from(row).unwrap_or(u64::MAX) << 1);
-            f(at, key(&batch.source, row))?;
-            f(at | 1, key(&batch.target, row))?;
+        let tally = pieces.tally();
+        if !self.fingerprints.check(chunk, digest) {
+            return Err(changed());
         }
         let rows = tally.rows();
         let first = {
@@ -193,23 +212,48 @@ impl Fingerprints {
         Ok(Self(array))
     }
 
-    /// Records the digest of `batch`, the rows of block `block`, or compares it with
-    /// the one recorded; `false` if they differ.
-    fn check(&self, block: usize, batch: &Batch) -> bool {
-        const K: u64 = 0x9E37_79B9_7F4A_7C15;
-        let mut digest = (u64::try_from(batch.len()).unwrap_or(u64::MAX) + 1).wrapping_mul(K);
-        let mut mix = |x: u64| digest = (digest.rotate_left(23) ^ x).wrapping_mul(K);
-        for ids in [&batch.source, &batch.target] {
-            match ids {
-                Ids::Integer(values) => values.iter().for_each(|&v| mix(v)),
-                Ids::String(values) => values.iter().for_each(|s| mix(xxh3_64(s))),
-            }
-        }
-        let digest = digest | 1;
+    /// Records `digest`, of block `block`, or compares it with the one recorded;
+    /// `false` if they differ.
+    fn check(&self, block: usize, digest: Digest) -> bool {
+        let digest = digest.finish();
         match self.0[block].compare_exchange(0, digest, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => true,
             Err(earlier) => earlier == digest,
         }
+    }
+}
+
+/// The digest of a block's identifiers, taken row by row, so that it does not depend
+/// on how the block was cut into pieces.
+#[derive(Default)]
+struct Digest {
+    state: u64,
+    rows: u64,
+}
+
+impl Digest {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+
+    fn add(&mut self, batch: &Batch) {
+        let id = |ids: &Ids, row: usize| match ids {
+            Ids::Integer(values) => values[row],
+            Ids::String(values) => xxh3_64(values.get(row).unwrap_or_default()),
+        };
+        for row in 0..batch.len() {
+            self.mix(id(&batch.source, row));
+            self.mix(id(&batch.target, row));
+        }
+        self.rows += widen(batch.len());
+    }
+
+    fn mix(&mut self, x: u64) {
+        self.state = (self.state.rotate_left(23) ^ x).wrapping_mul(Self::K);
+    }
+
+    /// The digest, never 0 (the mark of a block not read yet).
+    fn finish(mut self) -> u64 {
+        self.mix(self.rows);
+        self.state | 1
     }
 }
 
@@ -238,51 +282,196 @@ pub(super) struct Rows<'a, 'd, S, D, T: FromRow> {
     graph: GraphOptions,
     fingerprints: &'a Fingerprints,
     progress: &'a dyn Progress,
-    /// Parse and mapping buffers of the blocks in flight, which live outside every
-    /// other reservation.
-    _buffers: Reservation,
-    /// The mapped pairs of each block, kept by the first pass when the budget holds
-    /// them, so that the next passes neither parse nor look up again; with what they
-    /// hold reserved.
-    cache: Option<(Vec<OnceLock<Mapped<T>>>, Reservation)>,
+    in_flight: InFlight<'a, S>,
+    /// The mapped pairs of each block, piece by piece, kept by the first pass when the
+    /// budget holds them, so that the next passes neither parse nor look up again; with
+    /// what they hold reserved.
+    cache: Option<(Vec<OnceLock<MappedBlock<T>>>, Reservation)>,
 }
 
 /// The rows of a block whose two keys are in the dictionary: `source << 32 | target`,
 /// and what the row's items carry.
 type Mapped<T> = Vec<(u64, <T as FromRow>::Payload)>;
 
+/// The mapped rows of a block, piece by piece.
+type MappedBlock<T> = Vec<Mapped<T>>;
+
 /// Bytes the cache of [`Rows`] holds per row.
 pub(super) fn cache_bytes_per_row<T: FromRow>() -> u64 {
     widen(size_of::<(u64, T::Payload)>())
 }
 
-/// Memory one block in flight holds per row: two ids (or two string ends) in its batch,
-/// a weight and a time when items carry them, and a mapped row. Besides, it holds its
-/// text twice: the reader's chunk and the bytes of string ids.
-pub(super) fn block_bytes_per_row<T: FromRow>() -> u64 {
-    let columns = if size_of::<T::Payload>() > 0 { 16 } else { 0 };
-    16 + columns + cache_bytes_per_row::<T>()
+/// Bytes the mapped rows of a piece of `reader` hold.
+pub(super) fn piece_bytes<S: ByteSource + Sync, T: FromRow>(reader: &TextReader<S>) -> u64 {
+    widen(reader.piece_rows()).saturating_mul(cache_bytes_per_row::<T>())
 }
 
-/// The blocks of a pass and what each holds while it is read.
-pub(super) struct Flight {
-    /// Blocks read at once: the size of the thread pool.
-    pub(super) threads: usize,
-    /// Blocks of the input.
-    pub(super) blocks: usize,
-    /// Bytes of text of a block.
-    pub(super) block_bytes: u64,
-    /// Rows of the largest block.
-    pub(super) most_rows: u64,
-    /// Bytes a block in flight holds per row ([`block_bytes_per_row`]).
-    pub(super) row_bytes: u64,
+/// What the blocks a pass reads at once hold: on each of `threads` threads (fewer if the
+/// input has fewer blocks), the buffers a block is read in, of `block_memory` bytes
+/// (`TextReader::block_memory`), and `piece_bytes` for the rows a piece maps to.
+pub(super) fn in_flight_bytes(
+    threads: usize,
+    blocks: usize,
+    block_memory: u64,
+    piece_bytes: u64,
+) -> u64 {
+    widen(threads.min(blocks)).saturating_mul(block_memory.saturating_add(piece_bytes))
 }
 
-impl Flight {
-    /// Bytes the blocks in flight hold at most.
-    pub(super) fn bytes(&self) -> u64 {
-        let per_block = 2 * self.block_bytes + self.most_rows.saturating_mul(self.row_bytes);
-        per_block.saturating_mul(u64::try_from(self.threads).unwrap_or(u64::MAX))
+/// The blocks a pass reads at once, each in buffers of its own (`TextReader::block_buffers`),
+/// reserved as "text blocks in flight" before the pass begins: one set per thread of the
+/// build, made when the pass begins ([`fill`](Self::fill)), and kept from block to
+/// block until it ends ([`give_back`](Self::give_back), or the end of the `InFlight`). A
+/// thread that finds none idle waits for one, so a larger pool reads no more blocks at
+/// once; but a thread that already holds a set (a nested parallel loop), or finds none
+/// made, gets one more, if the budget holds it, as it would otherwise wait for ever.
+pub(super) struct InFlight<'r, S> {
+    reader: &'r TextReader<S>,
+    memory: Memory,
+    /// Sets made by [`fill`](Self::fill).
+    sets: usize,
+    /// Bytes reserved for each block.
+    bytes: u64,
+    pool: Mutex<Pool>,
+    returned: Condvar,
+}
+
+/// The sets of an [`InFlight`] not lent, and how many exist.
+struct Pool {
+    idle: Vec<(BlockBuffers, Reservation)>,
+    made: usize,
+}
+
+std::thread_local! {
+    /// The [`InFlight`]s (by address) whose buffers this thread holds.
+    static HOLDING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What [`InFlight`] reserves.
+const IN_FLIGHT: &str = "text blocks in flight";
+
+impl<'r, S: ByteSource + Sync> InFlight<'r, S> {
+    /// The buffers of `threads` blocks of `reader` (fewer if it has fewer blocks), with
+    /// `piece_bytes` more for each, in `memory`, none made yet.
+    pub(super) fn new(
+        reader: &'r TextReader<S>,
+        memory: &Memory,
+        threads: usize,
+        blocks: usize,
+        piece_bytes: u64,
+    ) -> Self {
+        let sets = threads.min(blocks);
+        Self {
+            reader,
+            memory: memory.clone(),
+            sets,
+            bytes: reader.block_memory().saturating_add(piece_bytes),
+            pool: Mutex::new(Pool {
+                idle: Vec::with_capacity(sets),
+                made: 0,
+            }),
+            returned: Condvar::new(),
+        }
+    }
+
+    /// Makes the sets not made yet, all of them checked against the budget before any
+    /// is made: a refusal names their sum.
+    pub(super) fn fill(&self) -> Result<(), InsufficientBudget> {
+        let mut pool = lock(&self.pool);
+        let missing = self.sets.saturating_sub(pool.made);
+        let all = widen(missing).saturating_mul(self.bytes);
+        let available = self.memory.available();
+        if all > available {
+            return Err(InsufficientBudget::new(IN_FLIGHT, all, available));
+        }
+        for _ in 0..missing {
+            let held = self.make()?;
+            pool.idle.push(held);
+            pool.made += 1;
+        }
+        Ok(())
+    }
+
+    /// Gives back the idle sets, between passes.
+    pub(super) fn give_back(&self) {
+        let mut pool = lock(&self.pool);
+        pool.made -= pool.idle.len();
+        pool.idle.clear();
+    }
+
+    fn make(&self) -> Result<(BlockBuffers, Reservation), InsufficientBudget> {
+        let reservation = self
+            .memory
+            .reserve(IN_FLIGHT, MemoryKind::Anonymous, self.bytes)?;
+        Ok((self.reader.block_buffers(), reservation))
+    }
+
+    /// Buffers for one block, given back when dropped: idle ones, or the next ones
+    /// given back.
+    fn take(&self) -> Result<Lent<'_, 'r, S>, InsufficientBudget> {
+        let me = std::ptr::from_ref(self).addr();
+        let nested = HOLDING.with(|h| h.borrow().contains(&me));
+        let mut pool = lock(&self.pool);
+        let held = loop {
+            if let Some(held) = pool.idle.pop() {
+                break held;
+            }
+            if nested || pool.made == 0 {
+                let held = self.make()?;
+                pool.made += 1;
+                break held;
+            }
+            pool = self
+                .returned
+                .wait(pool)
+                .unwrap_or_else(PoisonError::into_inner);
+        };
+        drop(pool);
+        HOLDING.with(|h| h.borrow_mut().push(me));
+        Ok(Lent {
+            in_flight: self,
+            held: Some(held),
+        })
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Buffers lent by an [`InFlight`].
+struct Lent<'i, 'r, S> {
+    in_flight: &'i InFlight<'r, S>,
+    held: Option<(BlockBuffers, Reservation)>,
+}
+
+impl<S> std::ops::Deref for Lent<'_, '_, S> {
+    type Target = BlockBuffers;
+
+    fn deref(&self) -> &BlockBuffers {
+        &self.held.as_ref().expect("held until dropped").0
+    }
+}
+
+impl<S> std::ops::DerefMut for Lent<'_, '_, S> {
+    fn deref_mut(&mut self) -> &mut BlockBuffers {
+        &mut self.held.as_mut().expect("held until dropped").0
+    }
+}
+
+impl<S> Drop for Lent<'_, '_, S> {
+    fn drop(&mut self) {
+        let me = std::ptr::from_ref(self.in_flight).addr();
+        HOLDING.with(|h| {
+            let mut h = h.borrow_mut();
+            if let Some(at) = h.iter().position(|&i| i == me) {
+                h.swap_remove(at);
+            }
+        });
+        if let Some(held) = self.held.take() {
+            lock(&self.in_flight.pool).idle.push(held);
+            self.in_flight.returned.notify_one();
+        }
     }
 }
 
@@ -291,7 +480,7 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
         input: &super::Input<'a, 'd, S, D>,
         graph: GraphOptions,
         progress: &'a dyn Progress,
-        flight: &Flight,
+        threads: usize,
         memory: &Memory,
         cached_rows: Option<u64>,
     ) -> Result<Self, MemoryError> {
@@ -301,9 +490,9 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
             fingerprints,
             ..
         } = *input;
-        let bytes = flight.bytes();
-        let blocks = flight.blocks;
-        let buffers = memory.reserve("text blocks in flight", MemoryKind::Anonymous, bytes)?;
+        let blocks = fingerprints.blocks();
+        let in_flight = InFlight::new(reader, memory, threads, blocks, piece_bytes::<S, T>(reader));
+        in_flight.fill()?;
         let cache = match cached_rows {
             Some(rows) => {
                 let bytes = rows.saturating_mul(cache_bytes_per_row::<T>());
@@ -318,7 +507,7 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
             graph,
             fingerprints,
             progress,
-            _buffers: buffers,
+            in_flight,
             cache,
         })
     }
@@ -340,15 +529,16 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
         }
     }
 
-    /// The rows of block `block`, `batch`, whose two keys are in the dictionary.
-    fn map(&self, block: usize, batch: &Batch) -> Result<Mapped<T>, BuildError> {
+    /// The rows of `batch`, whose first row is at position `at`, whose two keys are in
+    /// the dictionary.
+    fn map(&self, batch: &Batch, at: u64) -> Result<Mapped<T>, BuildError> {
         let mut rows = Vec::with_capacity(batch.len());
         for row in 0..batch.len() {
             let source = self.dictionary.id_of_member(key(&batch.source, row))?;
             let target = self.dictionary.id_of_member(key(&batch.target, row))?;
             if let (Some(u), Some(v)) = (source, target) {
                 let pair = u64::from(u.get()) << 32 | u64::from(v.get());
-                rows.push((pair, T::payload(batch, block, row)));
+                rows.push((pair, T::payload(batch, row, at + widen(row))));
             }
         }
         Ok(rows)
@@ -372,38 +562,52 @@ impl<S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Items<T> for Rows<'
 
     /// One item per loop row kept, one per other row on a directed graph, and one in
     /// each direction on an undirected one, in input order.
-    fn items(&self, block: usize, f: impl FnMut(u32, T)) -> Result<BlockCounts, BuildError> {
+    fn items(&self, block: usize, mut f: impl FnMut(u32, T)) -> Result<BlockCounts, BuildError> {
         super::go_on(self.progress)?;
+        let mut counts = BlockCounts::default();
         let cached = self.cache.as_ref().map(|(blocks, _)| &blocks[block]);
-        if let Some(rows) = cached.and_then(OnceLock::get) {
-            let mut counts = BlockCounts::default();
-            self.send(rows, &mut counts, f);
+        if let Some(pieces) = cached.and_then(OnceLock::get) {
+            for rows in pieces {
+                self.send(rows, &mut counts, &mut f);
+            }
             return Ok(counts);
         }
-        let (batch, _) = self.reader.read_block(block).map_err(|e| {
-            if truncated(&e) {
-                BuildError::InputChanged
-            } else {
-                e.into()
+        let mut buffers = self.in_flight.take()?;
+        let mut pieces = self
+            .reader
+            .read_block_into(block, &mut buffers)
+            .map_err(|e| {
+                if truncated(&e) {
+                    BuildError::InputChanged
+                } else {
+                    e.into()
+                }
+            })?;
+        let mut digest = Digest::default();
+        let mut kept = Vec::new();
+        let mut at = widen(block) << 32;
+        while let Some(batch) = pieces.next() {
+            digest.add(batch);
+            let rows = self.map(batch, at)?;
+            let read = widen(batch.len());
+            at += read;
+            counts.rows += read;
+            counts.rejected += read - widen(rows.len());
+            // Identifiers that do not fit their kind were refused after the first pass,
+            // so under `Refuse` a row left out here was not there then.
+            if counts.rejected > 0 && self.reader.on_invalid() == OnInvalid::Refuse {
+                return Err(BuildError::InputChanged);
             }
-        })?;
-        if !self.fingerprints.check(block, &batch) {
+            self.send(&rows, &mut counts, &mut f);
+            if cached.is_some() {
+                kept.push(rows);
+            }
+        }
+        if !self.fingerprints.check(block, digest) {
             return Err(BuildError::InputChanged);
         }
-        let rows = self.map(block, &batch)?;
-        let mut counts = BlockCounts {
-            rows: u64::try_from(batch.len()).unwrap_or(u64::MAX),
-            ..BlockCounts::default()
-        };
-        counts.rejected = counts.rows - u64::try_from(rows.len()).unwrap_or(u64::MAX);
-        // Identifiers that do not fit their kind were refused after the first pass, so
-        // under `Refuse` a row left out here was not there then.
-        if counts.rejected > 0 && self.reader.on_invalid() == OnInvalid::Refuse {
-            return Err(BuildError::InputChanged);
-        }
-        self.send(&rows, &mut counts, f);
         if let Some(slot) = cached {
-            let _ = slot.set(rows);
+            let _ = slot.set(kept);
         }
         Ok(counts)
     }
@@ -498,5 +702,84 @@ impl ItemCounts {
     pub(super) fn values(&self) -> Option<impl Iterator<Item = u32> + '_> {
         (!self.overflow.load(Ordering::Relaxed))
             .then(|| self.counts.iter().map(|c| c.load(Ordering::Relaxed)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use everygraph_core::{Budget, MemorySource};
+
+    use super::*;
+    use crate::text::TextOptions;
+
+    /// What the blocks in flight reserve is reserved once, before any is made, and given
+    /// back on every path: a set given back, one more made for a thread that holds one,
+    /// that one refused, a thread that waits for a set given back, and the end of the
+    /// pass.
+    #[test]
+    fn blocks_in_flight_give_back_what_they_reserve() {
+        let text = b"1\t2\n3\t4\n".repeat(100);
+        let reader =
+            TextReader::open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), 64)
+                .unwrap();
+        let blocks = reader.blocks().unwrap().unwrap();
+        assert!(blocks > 2);
+        let per = reader.block_memory() + 10;
+        let refused = Memory::from(Arc::new(Budget::new(2 * per - 1)));
+        assert!(
+            InFlight::new(&reader, &refused, 2, blocks, 10)
+                .fill()
+                .is_err()
+        );
+        assert_eq!(refused.available(), 2 * per - 1);
+        // A pass over fewer blocks than threads makes one set per block.
+        let budget = Arc::new(Budget::new(3 * per));
+        let memory = Memory::from(Arc::clone(&budget));
+        let few = InFlight::new(&reader, &memory, 8, 2, 10);
+        few.fill().unwrap();
+        assert_eq!(budget.used(), 2 * per);
+        drop(few);
+        assert_eq!(budget.used(), 0);
+
+        // None made: a thread makes one rather than wait, and it is given back between
+        // passes; a second fill makes only what is missing.
+        let in_flight = InFlight::new(&reader, &memory, 2, blocks, 10);
+        drop(in_flight.take().unwrap());
+        assert_eq!(budget.used(), per);
+        in_flight.fill().unwrap();
+        assert_eq!(budget.used(), 2 * per);
+        in_flight.give_back();
+        assert_eq!(budget.used(), 0);
+        in_flight.fill().unwrap();
+        in_flight.fill().unwrap();
+        assert_eq!(budget.used(), 2 * per);
+        let a = in_flight.take().unwrap();
+        let b = in_flight.take().unwrap();
+        // This thread holds sets: one more, from the budget.
+        let c = in_flight.take().unwrap();
+        assert_eq!(budget.used(), 3 * per);
+        assert!(in_flight.take().is_err());
+        assert_eq!(budget.used(), 3 * per);
+        drop((a, b, c));
+        assert_eq!(budget.used(), 3 * per);
+        // Another thread waits for a set given back, and makes none.
+        let held: Vec<_> = (0..3).map(|_| in_flight.take().unwrap()).collect();
+        std::thread::scope(|s| {
+            let other = s.spawn(|| {
+                let mut buffers = in_flight.take().unwrap();
+                let pieces = reader.read_block_into(0, &mut buffers).unwrap();
+                pieces.tally().rows()
+            });
+            // It cannot go on while every set is held.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(!other.is_finished());
+            drop(held);
+            assert!(other.join().unwrap() > 0);
+        });
+        assert_eq!(budget.used(), 3 * per);
+        drop(in_flight);
+        assert_eq!(budget.used(), 0);
     }
 }

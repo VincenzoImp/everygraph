@@ -397,7 +397,8 @@ fn each_check_of_r7_decides_what_is_kept() {
     let cases: [(&str, Damage<'_>, Restart); 3] = [
         (
             "version",
-            &|root| edit(root, &|m| m["phase_versions"]["identifiers"] = 0.into()),
+            // Version 1, as a build before the digests of version 2 kept it.
+            &|root| edit(root, &|m| m["phase_versions"]["identifiers"] = 1.into()),
             Restart::Version(Phase::Reading),
         ),
         (

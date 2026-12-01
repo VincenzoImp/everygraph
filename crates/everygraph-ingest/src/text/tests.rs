@@ -64,6 +64,30 @@ fn read_with(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
     Ok((layout, flatten(&out.batches), out.summary))
 }
 
+/// As [`read_with`] for plain text, block by block in one set of buffers, piece by
+/// piece: the buffers hold [`TextReader::block_memory`] bytes, and never grow.
+fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
+    let reader = TextReader::open_tuned(MemorySource::new(bytes), options, tuning)
+        .map_err(|e| e.to_string())?;
+    let blocks = reader.blocks().unwrap().expect("plain text");
+    let mut buffers = reader.block_buffers();
+    let held = |b: &BlockBuffers| widen(b.text.capacity()) + parse::heap_bytes(&b.part.batch);
+    assert_eq!(held(&buffers), reader.block_memory());
+    let mut rows = Vec::new();
+    let mut tallies = Vec::new();
+    for block in 0..blocks {
+        let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+        while let Some(batch) = pieces.next() {
+            assert!(batch.len() <= tuning.piece_rows);
+            rows.extend(flatten(std::slice::from_ref(batch)));
+        }
+        tallies.push(pieces.tally());
+        assert_eq!(held(&buffers), reader.block_memory(), "block {block}");
+    }
+    let summary = reader.summarize(tallies).map_err(|e| e.to_string())?;
+    Ok((reader.layout().clone(), rows, summary))
+}
+
 fn read(bytes: &[u8], options: &TextOptions) -> (Layout, Vec<Row>, Summary) {
     read_with(bytes, &skip_all(options.clone()), TUNING).unwrap()
 }
@@ -147,6 +171,7 @@ fn tunings() -> Vec<Tuning> {
             window: chunk * 3,
             piece: chunk.div_ceil(2),
             max_line: 80,
+            piece_rows: step,
             zstd_group: widen(chunk) * 8,
         });
     }
@@ -175,6 +200,13 @@ fn assert_same_everywhere(text: &[u8], options: &TextOptions) {
         ("zstd", zstd_frames(text, usize::MAX)),
         ("zstd, frames", zstd_frames(text, 11)),
     ];
+    for tuning in tunings() {
+        let context = format!(
+            "blocks, {tuning:?}, text {:?}",
+            String::from_utf8_lossy(text)
+        );
+        assert_eq!(read_blocks(text, &options, tuning), expected, "{context}");
+    }
     for (name, bytes) in &encoded {
         for tuning in tunings() {
             let context = format!(
@@ -560,6 +592,7 @@ fn arbitrary_bytes_do_not_panic() {
                 tuning,
             ) {
                 let _ = reader.read(|b| b.len());
+                let _ = read_blocks(&bytes, &skip_all(TextOptions::default()), tuning);
             }
         }
     }
