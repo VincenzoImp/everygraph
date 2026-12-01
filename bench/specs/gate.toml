@@ -21,7 +21,7 @@
 
 schema = 1
 name = "gate"
-description = "Issue #55: the regression gate, a base build against the head build in paired, interleaved rounds"
+description = "The regression gate, a base build against the head build in paired, interleaved rounds"
 reference = "plan/issues/m3-12-perf-tracking.md"
 binaries = ["{gate}/base/everygraph-bench", "{gate}/head/everygraph-bench"]
 

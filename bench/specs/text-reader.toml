@@ -21,7 +21,7 @@
 schema = 1
 name = "text-reader"
 description = "everygraph-ingest text reader: parse rate of plain text, gzip and zstd"
-reference = "issue #32 (plan/issues/m2-05-text-reader.md), acceptance: >= 5 GB/s at 16 threads"
+reference = "plan/issues/m2-05-text-reader.md, acceptance: >= 5 GB/s at 16 threads"
 
 binaries = ["{parse}"]
 

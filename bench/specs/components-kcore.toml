@@ -30,7 +30,7 @@
 
 schema = 1
 name = "components-kcore"
-description = "Issues #48 and #50: components and core numbers on the edge-map framework"
+description = "Components and core numbers on the edge-map framework"
 reference = "plan/issues/m3-05-components.md; plan/issues/m3-07-kcore-degrees.md; docs/research/sota-kernels.md challenges 3 and 6"
 binaries = ["{bench}"]
 

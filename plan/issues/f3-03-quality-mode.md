@@ -7,7 +7,7 @@ labels: type:experiment, area:community, P1, risk:medium, size:M
 
 **Context.**
 - These experiments were planned in m4-01 (closed by PR #232) and sent to the "M4 window", which no longer exists. No open issue owned them (REPORT § 3.1 D-10, D-11, D-23 class).
-- Prolongation (a local-moving pass on each finer level after projecting back) is the largest cheap lever in two independent works: +0.0127 Q for +29% time in pLouvain (gilbert-2026-pleiden Table II), and PLMR "generally" improves PLM (staudt-2016-plm Fig. 6c). It exists as `Options::prolong`, off by default (`crates/everygraph-community/src/leiden.rs` l. 150–153; r3 T15).
+- Prolongation (a local-moving pass on each finer level after projecting back) is the largest cheap lever in two independent works: +0.0127 Q for +29% time in pLouvain (gilbert-2026-pleiden Table II), and PLMR "generally" improves PLM (staudt-2016-plm Fig. 6c). It exists as `Options::prolong`, off by default (`crates/everygraph-community/src/leiden.rs`; r3 T15).
 - Greedy refinement beat randomized refinement in time and modularity in GVE-Leiden at one iteration (sahu-2024-gveleiden Figs. 1–2), but forfeits Leiden's asymptotic guarantees (Traag et al. 2019). Keep greedy as the default; a seeded randomized merge (Traag's θ, drawn from `everygraph_core::rng`) is the quality-mode candidate (r3 T16).
 - Friendster has never run at 3 iterations or to convergence; our one-iteration results are Q 0.6038–0.6055 (lab, FINDINGS § M1-02).
 - Seed variance: deterministic Q varies 2–3× more from seed to seed than fast varies from run to run (sd 0.007–0.009 on orkut; m1-04 finding 7). A difference smaller than the seed spread is no difference.

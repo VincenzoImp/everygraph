@@ -31,7 +31,7 @@
 
 schema = 1
 name = "semi-external"
-description = "Issue #46: kernels on the compressed format streamed under memory limits below its size"
+description = "Kernels on the compressed format streamed under memory limits below its size"
 reference = "plan/issues/m3-03-semi-external.md; docs/FINDINGS.md § B1"
 binaries = ["{bench}"]
 
