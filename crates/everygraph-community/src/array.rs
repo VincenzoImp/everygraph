@@ -13,7 +13,8 @@ pub(crate) const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 14).expect("non-ze
 /// `[f(0), …, f(len - 1)]`, made in parallel after its size is reserved.
 ///
 /// The crate's loops index slices, so an array is one segment: always on 64-bit
-/// targets. On wasm32, whose segments hold at most 1 GiB, a longer array is refused.
+/// targets. On wasm32 a segment holds a power of two of elements, at most 1 GiB
+/// (768 MiB of 12-byte elements), and a longer array is refused after it is made.
 pub(crate) fn array<T: Send>(
     memory: &Memory,
     purpose: &'static str,

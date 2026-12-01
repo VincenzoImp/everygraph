@@ -114,8 +114,10 @@ impl Default for MapOptions {
 }
 
 /// The map tree. Region 0 is the root; every other region has a parent, and the
-/// regions with no children (the leaves) partition the nodes.
+/// regions with no children (the leaves) partition the nodes. Only this crate makes
+/// one, so its arrays are one segment each, as [`store`] indexes them.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct MapTree {
     /// The parent of each region; the root is its own.
     pub parent: SegVec<u32>,

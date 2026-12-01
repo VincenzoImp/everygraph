@@ -221,8 +221,10 @@ pub struct LevelStats {
     pub heavy: u32,
 }
 
-/// The result of [`leiden`].
+/// The result of [`leiden`]. Only this crate makes one, so its arrays are one segment
+/// each, as [`hierarchy::store`](crate::hierarchy::store) indexes them.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Communities {
     /// The community of each node, numbered from 0 in the order of each community's
     /// smallest node.
