@@ -31,17 +31,16 @@ session, replace what is no longer true.
 
 ## In flight
 
-Development runs F0 and F1 with one agent per issue on separate parts of the code, and
+Development runs F0 to F3 with one agent per issue on separate parts of the code, and
 `sccache` as the shared compiler cache:
 
-- #167 `m2-19-allocator-policy`, PR #546 in its second review (owns core memory, the
-  page backend, the CLI's scope);
-- #420 `f1-03-node-array`, PR #551 (owns `NodeArray`, the 2^27 lift, the Windows commit
-  limit);
-- #411 `f0-06-block-cache` (owns the block cache and its callers);
+- #167 `m2-19-allocator-policy`, PR #546: reviews done, on CI (owns core memory, the page
+  backend, the CLI's scope, the Python root);
+- #420 `f1-03-node-array`, PR #551: in review (owns `NodeArray`, the 2^27 lift, the
+  Windows memory probe); it rebases on #546 (both change `Pages`);
+- #427 `f1-10-defects`, PR #555: review fixes in, on CI;
 - #553 `f2-22-sssp-relax-locality` (owns `sssp.rs` and `Buckets`);
-- #507 `f0-12-bench-inputs-from-product` (owns the bench crate, `bench/specs`, `lab/`);
-- #427 `f1-10-defects`, PR #555 in review; #552 `f0-13-drift-checks`, PR #554 on CI.
+- #453 `f3-01-leiden-registry` (owns Leiden's entry and its memory declaration).
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -51,12 +50,15 @@ two crashes (#519), the graph statistics (#422), the frontier primitive (#410), 
 ingest (#40), the oracle's certificates and relations (#192), the validation matrix
 (#426) and its graphs (#24), the paired-round gate (#55), fault injection (#190), fuzzing
 in CI (#191), the supply-chain checks (#441), the Leiden schedule (#454), the selection
-model (#460), the chunked-hub no-go (#174), the lab cleanup (#414) and the M1 records
-(#428).
+model (#460), the chunked-hub no-go (#174), the lab cleanup (#414), the M1 records
+(#428), the drift checks (#552), the block cache deleted (#411), bench inputs from the
+product (#507) and the first result hints (part of #449).
 
-Next as agents free up: Python from the registry (`f1-14`), Leiden in the registry
-(`f3-01`), result hints (`f2-16`); planner v2 (`f1-07`) after `f1-03` and `f0-06`; scan
-tasks by entries (`f2-20`) after `f1-03`.
+Next after #546 merges: Python from the registry (`f1-14`), the ledger reclaim (`f1-13`),
+ingest's untracked memory (`f1-19`, a nightly no-OOM failure); after #551: the source seal
+(`f1-04`), planner v2 (`f1-07`), scan tasks by entries (`f2-20`). Then delete
+`$EVERYGRAPH_DATA/csr/` except `uk-2005` once the planner tests read `export/` and no
+agent reads it.
 
 ## Waiting on the owner's hands
 
