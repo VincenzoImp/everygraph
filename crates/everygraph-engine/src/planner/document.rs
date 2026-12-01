@@ -232,7 +232,11 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
         let (cli, py) = match value {
             Literal::Bool(false) if Some(*name) == flag => (format!("leave out --{option}"), None),
             Literal::Bool(b) => (
-                if *b { format!("--{option}") } else { format!("--no-{option}") },
+                if *b {
+                    format!("--{option}")
+                } else {
+                    format!("--no-{option}")
+                },
                 Some(format!("{name}={}", if *b { "True" } else { "False" })),
             ),
             Literal::Choice("pairs") if *name == "weight" => {

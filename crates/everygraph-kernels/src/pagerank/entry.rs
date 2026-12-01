@@ -36,7 +36,7 @@ static PARAMS: [Param; 6] = [
         "stop when the sum of absolute changes is below it, not scaled by the number of nodes \
          (unlike NetworkX)",
     )
-        .range(Range::Real(0.0, f64::INFINITY)),
+    .range(Range::Real(0.0, f64::INFINITY)),
     Param::choice(
         "weight",
         &["pairs", "edges"],

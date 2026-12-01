@@ -33,9 +33,9 @@ use everygraph_format::container::{
     Writer,
 };
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, one_segment_mut};
-pub use everygraph_kernels::operation::{Call, Lanes};
-use everygraph_kernels::operation::{Lists as Source, Rep, Shape};
 pub use everygraph_kernels::operation::Unsupported;
+pub use everygraph_kernels::operation::{Call, Lanes};
+use everygraph_kernels::operation::{DETERMINISTIC, Lists as Source, Rep, Shape};
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
@@ -136,10 +136,17 @@ fn described(
     graph: GraphIdentity,
     schema: &Schema,
 ) -> Result<ResultKey, ContainerError> {
+    // The key's own field holds whether the result is deterministic.
     call.parameters()
         .into_iter()
+        .filter(|(name, _)| *name != DETERMINISTIC)
         .try_fold(
-            ResultKey::new(graph, call.name(), call.entry().version, true)?,
+            ResultKey::new(
+                graph,
+                call.name(),
+                call.entry().version,
+                call.deterministic(),
+            )?,
             |key, (name, value)| key.with(name, &value),
         )?
         .describe(
@@ -936,7 +943,10 @@ pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
 
 /// The detail of a phase line: the facts that have a phrase, in the order the entry
 /// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
-pub fn phase_detail<'a>(facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>, dot: &str) -> String {
+pub fn phase_detail<'a>(
+    facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>,
+    dot: &str,
+) -> String {
     let mut out = String::new();
     for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
         let dot = if out.is_empty() { "" } else { dot };

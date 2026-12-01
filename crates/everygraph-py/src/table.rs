@@ -743,7 +743,7 @@ mod tests {
             let got = rows(&all, |a, i| a.as_boolean().value(i));
             assert_eq!(got, (0..len).map(|i| Some(i % 2 == 0)).collect::<Vec<_>>());
             let ints = lend_valid::<Int64Type>(
-                array(&memory, len, |i| -(i as i64)),
+                array(&memory, len, |i| -i64::try_from(i).unwrap()),
                 Some(&valid),
                 &memory,
             )
@@ -752,7 +752,7 @@ mod tests {
             assert_eq!(
                 got,
                 (0..len)
-                    .map(|i| want(i).map(|i| -(i as i64)))
+                    .map(|i| want(i).map(|i| -i64::try_from(i).unwrap()))
                     .collect::<Vec<_>>()
             );
             let wide = lend_valid::<UInt64Type>(
