@@ -226,7 +226,7 @@ What is mutated:
 
 ## CI
 
-GitHub Actions, six workflows under `.github/workflows/`, on GitHub-hosted runners only.
+GitHub Actions, the workflows under `.github/workflows/`, on GitHub-hosted runners only.
 A pull request's CI takes under 15 minutes (CLAUDE.md § 6). The workflows follow these
 rules:
 
@@ -257,6 +257,7 @@ rules:
 | `dco.yml` | every pull request | the `Signed-off-by` check ("Sign-off" below) |
 | `determinism.yml` | nightly at 01:53 UTC; by hand; pull requests that change it | **grid**: `everygraph-determinism` with `EVERYGRAPH_DETERMINISM=full` (every combination of 1, 2, 3, 8 and 32 threads, two chunkings and four sources, over a third of the CI corpus) and the determinism tests of the kernels, Leiden and the build, optimized. **schedules**: Miri with `-Zmiri-many-seeds` over seeds 0 to 15, in four jobs, on the tests of the core's `par`. A failed scheduled run opens an issue. The sampled grid runs in `ci.yml`'s test job |
 | `gate.yml` | pull requests that change a crate the gate measures (bench, core, format, ingest, io, kernels), `Cargo.lock` or the gate spec; a push of such a change to `main` (build only, to warm the cache); by hand | **build** base and head (two parallel jobs, release). **paired rounds**: `everygraph-bench run gate --interleave --compare-by build=base` on one free runner; red when a pair is slower by more than δ or has too few rounds (bench/README.md, "The regression gate"). Its verdicts are in the summary; its times are not results |
+| `reproducible.yml` | by hand; called by the release workflow; pull requests that change it or `tools/check_reproducible.sh` | **build a**, **build b**: `tools/check_reproducible.sh build`, a clean release build of the command line and the wheel, without a Rust cache, on two runners. **compare**: `tools/check_reproducible.sh compare`, byte for byte ("What dependencies do at build time" below) |
 
 Which jobs of `ci.yml` a pull request runs is decided by `.github/scripts/ci_changes.py`
 in the lint job, from `git diff` of GitHub's merge commit against its base (run it
@@ -355,7 +356,7 @@ its reason in a comment beside it.
 **Nothing unused, nothing duplicated.** A pull request leaves behind:
 
 - no unused dependency: `cargo machete` reports nothing for the product crates (run it
-  yourself; CI does not run it yet, `f2-08-supply-chain`);
+  yourself; CI does not run it yet, `f0-11-close`);
 - no public item whose only caller is a test: make it private or delete it;
 - no second copy of a helper that exists elsewhere in the workspace: move it to the
   crate both callers depend on;
@@ -635,6 +636,37 @@ minimum.
 The core takes no C or C++ dependency (DESIGN D1); the dependency allow-list described
 under "The portability rule" is what checks it. For the other crates nothing checks it
 yet.
+
+### What dependencies do at build time
+
+A build script or a procedural macro runs on the builder's machine, with the builder's
+rights. This scan of `Cargo.lock` (all features, all targets; `cargo metadata`, then a read
+of each `build.rs` and macro crate) lists every crate that has one, and what it does.
+**No build script or macro uses the network.** None writes outside its `OUT_DIR`, except
+blake3 on Windows targets (below). A pull request that adds a crate with a build script
+or a macro, or a `cargo update` that changes what one of them does, adds or updates its
+row here.
+
+"Shipped" means that the command line or the Python wheel builds the crate on Linux
+x86_64. The other crates are built only for tests, the harness, another target or another
+host.
+
+| What it does | Crates |
+|---|---|
+| Reads `CARGO_CFG_*` and other variables Cargo sets, and prints `cargo:` lines (cfg flags, link search paths). Nothing else | shipped: ahash, crossbeam-deque, crossbeam-epoch, crossbeam-utils, flatbuffers, getrandom 0.4, libm, num-traits, pyo3, pyo3-macros-backend, rayon-core, serde_json; other: generic-array, jsonschema-value, parking_lot_core, portable-atomic, rustls, tiny-keccak, wasm-bindgen, the eight `windows_*` import-library crates |
+| Runs `$RUSTC --version` (through `$RUSTC_WRAPPER` if set) to choose cfg flags | shipped: libc, paste, quote, zerocopy (which also reads its own `Cargo.toml`), zmij; other: crc32fast, getrandom 0.3, httparse |
+| Compiles a probe file with `$RUSTC` into `OUT_DIR` to choose cfg flags | shipped: proc-macro2, rustix |
+| Writes generated Rust into `OUT_DIR` from the compiler version or its own data | shipped: serde_core and target-lexicon (and `$RUSTC --version`); other: crunchy (unrolling macros), ref-cast and serde (and `$RUSTC --version`), rustversion (the compiler version, read by its macro), unicode-general-category (tables) |
+| Runs the Python interpreter (`PYO3_PYTHON`, or the one on `PATH`, unless maturin passes `PYO3_CONFIG_FILE`) to learn its version and ABI | shipped: pyo3-ffi, through pyo3-build-config |
+| Runs the C compiler | shipped: blake3, whose `pure` feature (all our uses) builds no C: on x86 it only asks the compiler whether it supports AVX-512; on Windows targets it deletes `.asm` files that clang-cl leaves in its own directory. Other: ring (C and assembly, for the TLS of the harness's downloads), iana-time-zone-haiku (C++, on Haiku only) |
+| Runs other programs | other: libc (`freebsd-version` on FreeBSD hosts, `emcc -dumpversion` for Emscripten), wasm-bindgen-shared (`git rev-parse HEAD` in its own directory, which fails outside a git checkout; it also hashes two of its source files) |
+| Links a prebuilt static library from its package | other: wit-bindgen (`libwit_bindgen_cabi.a`, on wasm32 only) |
+| Procedural macro that only transforms tokens | shipped: clap_derive, paste, pyo3-macros, seq-macro, zerocopy-derive; other: ref-cast-impl, serde_derive, strum_macros, wasm-bindgen-macro, windows-implement, windows-interface |
+| Procedural macro with an outside input | rustversion (the compiler version, from its build script); const-random-macro, which draws OS randomness at build time for ahash on wasm32 only, so a wasm32 build of the Python package's Arrow export is not reproducible (`deny.toml`) |
+
+The release binaries are checked for reproducible builds by `tools/check_reproducible.sh`:
+two clean builds of the command line and of the wheel, at the same path, must give the
+same bytes (workflow `reproducible.yml`, which the release runs before it publishes).
 
 ## Licensing, sign-off and review
 
