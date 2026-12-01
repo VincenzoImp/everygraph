@@ -1,7 +1,7 @@
 ---
 title: Direct-I/O bounce buffers are reserved in the ledger
 milestone: F2 · Engine on every machine
-labels: type:feature, area:memory, P1, risk:medium, size:S
+labels: type:feature, area:engine, P1, risk:medium, size:S
 ---
 **Goal.** Every buffer that direct I/O allocates is reserved in the process ledger, so a run that reads or writes with `O_DIRECT` stays inside its budget by count, not by the reserve.
 
