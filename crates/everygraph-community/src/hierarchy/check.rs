@@ -14,7 +14,7 @@ use everygraph_format::verify::Report;
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
 
 use super::{Hierarchy, HierarchyError, OPERATION};
-use crate::array::{GRAIN, Whole, array};
+use crate::array::{GRAIN, Whole, array, settled};
 use crate::level::Weights;
 use crate::map;
 use crate::quality::{Table, tally};
@@ -109,14 +109,19 @@ struct Sums {
     table: Table,
     /// `Σ A[u][v]·h(map[v])` over the entries of each community's nodes, modulo
     /// [`PRIME`].
-    weighted: NodeArray<u64>,
+    weighted: NodeArray<AtomicU64>,
 }
 
 impl Sums {
     fn same(&self, other: &Self) -> bool {
         self.table.internal.whole() == other.table.internal.whole()
             && self.table.volume.whole() == other.table.volume.whole()
-            && self.weighted.whole() == other.weighted.whole()
+            && self
+                .weighted
+                .whole()
+                .iter()
+                .map(|x| x.load(Relaxed))
+                .eq(other.weighted.whole().iter().map(|x| x.load(Relaxed)))
     }
 }
 
@@ -150,8 +155,8 @@ fn sums<S: Source>(
         u32::try_from(h.len()).map_err(|_| HierarchyError::Argument("too many communities"))?;
     Ok(Plan::with(source, memory, Settings::default(), |plan| {
         let table = tally(&plan, memory, w, None, None, map, count)?;
-        let mut weighted = array(memory, "check sums", h.len(), |_| 0_u64)?;
-        let cells = AtomicU64::from_mut_slice(weighted.whole_mut());
+        let weighted = array(memory, "check sums", h.len(), |_| AtomicU64::new(0))?;
+        let cells = weighted.whole();
         plan.scan((), all, |(): &mut (), (), _, row, _| {
             let mut sum = 0_u64;
             w.each(&row, |v, x| {
@@ -194,10 +199,10 @@ fn levels<S: ByteSource + Sync>(
     // The smallest node and the node count of every community, from the finest level up.
     let count = h.count(top)? as usize;
     let mut first = array(memory, "first nodes", count, |_| u32::MAX)?;
-    let mut size = array(memory, "community nodes", count, |_| 0_u64)?;
+    let counted = array(memory, "community nodes", count, |_| AtomicU64::new(0))?;
     let (firsts, sizes) = (
         AtomicU32::from_mut_slice(first.whole_mut()),
-        AtomicU64::from_mut_slice(size.whole_mut()),
+        counted.whole(),
     );
     let membership = membership.whole();
     par::for_each_range(membership.len(), GRAIN, |r| {
@@ -207,6 +212,8 @@ fn levels<S: ByteSource + Sync>(
             sizes[c].fetch_add(1, Relaxed);
         }
     });
+    let mut size = settled(memory, "community nodes", &counted, |x| x.load(Relaxed))?;
+    drop(counted);
     for level in (1..=top).rev() {
         let table = h.table(level, memory)?;
         let n = table.nodes.len();
