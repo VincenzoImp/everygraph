@@ -64,20 +64,16 @@ Next once #541 merges: the result model (`f1-02`), the 2^27 lift (`f1-03`), plan
   first); branch protection; RAPL access; a second release-rights holder (D-20).
 
 ## Lessons that still change behaviour
+
 - A Windows-only lint broke `main` after a merge (#524 → #542): the PR's own CI had not run the Windows platform job on its last commit. Check that every platform job ran on the head commit before merging a PR that touches the platform crates.
 - Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
-- After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
-
-A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
-
+- After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` and `docs/tools/check_adrs.py` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
 - A window script that runs official suites back to back is refused from the second suite
   on: the first suite's own load trips the idle gate. Wait for the 1-minute load to fall
   between suites, and take `rc=$?` before any `$(…)` in the log line.
 - Resume after a usage limit in two waves: the critical path and reviews first, then
   experiments and long research.
 - Send the findings of both reviews of a pull request to its author in one message.
-- After each merge that closes an issue, run `board.py sync` and
-  `docs/tools/check_adrs.py` in the same push.
 - A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives it
   its number before the merge (parallel authors picked the same number three times).
 - Before merging a pull request that removes or renames a public item, grep the other open
@@ -92,3 +88,5 @@ A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
 - Measure the configuration that ships.
 - The OpenAlex budget without a key is shared by IP; use the owner's key in
   `~/.config/openalex/key`, never printed.
+
+A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
