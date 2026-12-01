@@ -7,8 +7,8 @@ use everygraph_core::Memory;
 use super::{Loop, degrees};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Needs, Output,
-    Pass, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work,
+    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes,
+    Needs, Output, Pass, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work,
 };
 
 /// The degree of each node: the entries of its list, a kept loop counted twice on an
@@ -31,22 +31,34 @@ pub(crate) static ENTRY: Entry = Entry::new(
 });
 
 fn result(_: &Args, shape: Shape) -> Schema {
-    const UNDIRECTED: [ColumnSpec; 1] = [ColumnSpec::u32("degree")];
-    const OUT: [ColumnSpec; 1] = [ColumnSpec::u32("out_degree")];
+    const OUT_DEGREE: ColumnSpec =
+        ColumnSpec::new("out_degree", ColumnType::U32, "the edges out of the node");
+    const UNDIRECTED: [ColumnSpec; 1] = [ColumnSpec::new(
+        "degree",
+        ColumnType::U32,
+        "the edges at the node, a kept loop counted twice",
+    )];
+    const OUT: [ColumnSpec; 1] = [OUT_DEGREE];
     const BOTH: [ColumnSpec; 3] = [
-        ColumnSpec::u32("in_degree"),
-        ColumnSpec::u32("out_degree"),
-        ColumnSpec::u32(Rep::DEGREE),
+        ColumnSpec::new("in_degree", ColumnType::U32, "the edges into the node"),
+        OUT_DEGREE,
+        ColumnSpec::new(
+            Rep::DEGREE,
+            ColumnType::U32,
+            "the neighbours of the node, in either direction",
+        ),
     ];
     let columns: &'static [ColumnSpec] = match (shape.directed, shape.in_lists) {
         (false, _) => &UNDIRECTED,
         (true, false) => &OUT,
         (true, true) => &BOTH,
     };
-    // The file holds one column per result.
-    Schema {
-        columns,
-        stored: !shape.directed,
+    // A directed graph's columns depend on the lists its file holds.
+    let schema = Schema::nodes(columns);
+    if shape.directed {
+        schema.unstored()
+    } else {
+        schema
     }
 }
 
@@ -84,14 +96,14 @@ impl Kernel for Degrees {
         };
         let mut columns = Vec::new();
         if let Some(inn) = lanes.inn {
-            columns.push(("in_degree", Column::labels(degrees(inn, memory, own)?)));
+            columns.push(("in_degree", Column::U32(degrees(inn, memory, own)?)));
         }
         let name = if lanes.directed {
             "out_degree"
         } else {
             "degree"
         };
-        columns.push((name, Column::labels(degrees(lanes.out, memory, own)?)));
+        columns.push((name, Column::U32(degrees(lanes.out, memory, own)?)));
         Ok(Output::columns(columns))
     }
 }

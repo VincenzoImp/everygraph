@@ -90,9 +90,10 @@ fn kernel<S: Dispatched>(source: &S, name: &str) -> (f64, u64) {
     .expect("the kernel");
     let seconds = start.elapsed().as_secs_f64();
     let hash = match &out.columns[0].1 {
-        Column::U32 { values, .. } => fnv(values.iter().map(|&x| x.into())),
+        Column::Node(values) | Column::U32(values) => fnv(values.iter().map(|&x| x.into())),
         Column::F64(values) => fnv(values.iter().map(|x| x.to_bits())),
         Column::F32(values) => fnv(values.iter().map(|x| x.to_bits().into())),
+        other => panic!("no hash of a column of {:?}", other.ty()),
     };
     (seconds, hash)
 }

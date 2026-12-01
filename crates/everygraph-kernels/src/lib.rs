@@ -26,6 +26,8 @@
 //!
 //! - [`operation`]: the declaration of an operation (ADR 0032), and [`operations`], the
 //!   entries of this crate's: `pagerank`, `components`, `kcore`, `degrees`, `bfs`.
+//! - [`result`]: the result of an operation (ADR 0033): typed columns over a domain,
+//!   with the facts of its run.
 //!
 //! The engine that dispatches and plans the operations by name is `everygraph-engine`,
 //! above this crate.
@@ -77,6 +79,7 @@ pub mod kcore;
 pub mod operation;
 pub mod pagerank;
 pub mod proof;
+pub mod result;
 pub mod scc;
 pub mod sssp;
 pub mod traversal;

@@ -35,7 +35,7 @@ node	pagerank	rank
 c	0.2051669186769794	1
 e	0.20411998339951568	2
 a	0.13758199641304084	3
-  pagerank                                              kept
+  pagerank     76 iterations                            kept
 $ echo $?
 0
 ```
@@ -72,17 +72,17 @@ $ echo $?
 
 ```console
 $ everygraph info g.eg
-g.eg | 94.2 kB | created <date> from g.txt
+g.eg | 131 kB | created <date> from g.txt
 
   nodes     8
   edges     6 | undirected | duplicates kept as events | self-loops dropped
   ids       text
-  file      generation 4 | 17 sections | 12.3 kB reclaimable
+  file      generation 4 | 23 sections | 12.3 kB reclaimable
 
   computed so far
-    components  48 B | <time> | <date> | <age>
-    kcore       48 B | <time> | <date> | <age>
-    pagerank    80 B | <time> | <date> | <age>
+    components  5.3 kB | 3 components | <time> | <date> | <age>
+    kcore       5.2 kB | largest core number 2 | <time> | <date> | <age>
+    pagerank    5.4 kB | 76 iterations | <time> | <date> | <age>
 
   next: everygraph compact g.eg
 $ echo $?
@@ -99,7 +99,7 @@ $ echo $?
 
 ```console
 $ everygraph compact g.eg
-ok g.eg | 81.9 kB | 12.3 kB reclaimed | <time>
+ok g.eg | 119 kB | 12.3 kB reclaimed | <time>
 $ echo $?
 0
 ```
