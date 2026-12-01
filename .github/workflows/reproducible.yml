@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The double-build check (issue #441): two clean builds of the command line and of the
+# Python wheel, on two runners, must give the same bytes (tools/check_reproducible.sh).
+# The release workflow calls it before it publishes; by hand:
+#   gh workflow run reproducible.yml --ref <branch>
+# Also runs on a pull request that changes it or the script.
+
+name: Reproducible build
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/reproducible.yml"
+      - "tools/check_reproducible.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # No Rust cache: each build starts from nothing.
+  build:
+    name: Clean build ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        copy: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.28"
+      - name: Fetch the dependencies and maturin
+        run: |
+          fetch() { cargo fetch --locked && uvx --from maturin==1.16.0 maturin --version; }
+          fetch || { sleep 10; fetch; }
+      - name: Build
+        run: tools/check_reproducible.sh build "$RUNNER_TEMP/build-${{ matrix.copy }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: build-${{ matrix.copy }}
+          path: ${{ runner.temp }}/build-${{ matrix.copy }}/
+
+  compare:
+    name: Compare the two builds
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: ${{ runner.temp }}
+      - name: Compare
+        run: tools/check_reproducible.sh compare "$RUNNER_TEMP/build-a" "$RUNNER_TEMP/build-b"

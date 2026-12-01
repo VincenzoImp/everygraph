@@ -27,4 +27,4 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#f1-18-registry-shape}}

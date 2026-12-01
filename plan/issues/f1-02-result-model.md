@@ -24,6 +24,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 - Every operation of the registry returns this type. Python's `Table`, the CLI's table, JSON and TSV output, `everygraph info`, the result document and `explain` after a run are built from it.
 
 **Acceptance criteria**
+- [ ] The output model covers what the catalog needs (Fable review of PR #539): scalars, u64 and bool columns, edge-shaped results and non-node tables; run facts are declared by the entry (no hard-coded `iterations`/`converged`, no by-name summaries in `cli/src/run.rs`); each column has a doc line.
 - [ ] One result type in the engine; no operation returns a bare column
 - [ ] For every entry, the schema computed before the run equals the schema of the result (a test over the registry)
 - [ ] `pagerank` computed, then read back from the file, gives equal `meta` except `cached`, including `iterations` and `converged` (#248's test)
