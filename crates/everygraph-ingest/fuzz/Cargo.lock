@@ -76,6 +76,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "everygraph-fuzz-harness"
+version = "0.0.0"
+
+[[package]]
 name = "everygraph-ingest"
 version = "0.0.0"
 dependencies = [
@@ -91,6 +95,7 @@ name = "everygraph-ingest-fuzz"
 version = "0.0.0"
 dependencies = [
  "everygraph-core",
+ "everygraph-fuzz-harness",
  "everygraph-ingest",
  "flate2",
  "libfuzzer-sys",
