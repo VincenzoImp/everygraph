@@ -251,14 +251,16 @@ pub fn canonical(path: &Path) -> PathBuf {
 /// Bytes hashed at each end of an input for its identity (R-6, a placeholder value).
 const SAMPLE_BYTES: u64 = 1 << 20;
 
-/// The identity of the input file at `path` (`docs/ux-contract.md` R-6): its canonical
-/// name, its size, its modification time, and XXH3-128 of its first and last MiB.
-/// Taken once, when the input is opened, and recorded in the build's provenance.
+/// The input file at `path`, opened for the build's reader (through the page cache:
+/// it is read once, front to back, and then again only for the rows of a sample), and
+/// its identity (`docs/ux-contract.md` R-6): its canonical name, its size, its
+/// modification time, and XXH3-128 of its first and last MiB, taken from the source
+/// the build reads and recorded in the build's provenance.
 ///
 /// # Errors
 ///
 /// The file cannot be opened or read.
-pub fn identity(path: &Path) -> io::Result<Input> {
+pub fn open_input(path: &Path) -> io::Result<(FileSource, Input)> {
     let source = FileSource::open(path)?;
     let len = source.len();
     let head = len.min(SAMPLE_BYTES);
@@ -277,13 +279,14 @@ pub fn identity(path: &Path) -> io::Result<Input> {
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .and_then(|d| i64::try_from(d.as_nanos()).ok());
-    Ok(Input {
+    let identity = Input {
         name: canonical(path).display().to_string(),
         bytes: len,
         modified,
         algorithm: "xxh3-128-first-last-1MiB".into(),
         digest: hasher.digest128().to_le_bytes().to_vec(),
-    })
+    };
+    Ok((source, identity))
 }
 
 /// What a file at the output's path holds, before a build writes there.
@@ -696,7 +699,7 @@ mod tests {
         let dir = Dir::new("held");
         let input = dir.0.join("e.txt");
         std::fs::write(&input, b"1 2\n").expect("an input");
-        let identity = identity(&input).expect("its identity");
+        let (_, identity) = open_input(&input).expect("its identity");
         let layout = TextReader::open(MemorySource::new(&b"1 2\n"[..]), &TextOptions::default())
             .expect("an edge list")
             .layout()
@@ -760,7 +763,7 @@ mod tests {
         let dir = Dir::new("identity");
         let input = dir.0.join("e.txt");
         std::fs::write(&input, b"1,2\n2,3\n").expect("an input");
-        let first = identity(&input).expect("its identity");
+        let (_, first) = open_input(&input).expect("its identity");
         let time = std::fs::metadata(&input)
             .and_then(|m| m.modified())
             .expect("a time");
@@ -770,15 +773,16 @@ mod tests {
             .open(&input)
             .expect("the file");
         file.set_modified(time).expect("the old time");
-        let second = identity(&input).expect("its identity");
+        let (_, second) = open_input(&input).expect("its identity");
         assert_eq!(
             (first.bytes, first.modified),
             (second.bytes, second.modified)
         );
         assert_ne!(first.digest, second.digest);
         assert_eq!(
-            identity(&dir.0.join(".").join("e.txt"))
+            open_input(&dir.0.join(".").join("e.txt"))
                 .expect("again")
+                .1
                 .name,
             first.name
         );

@@ -35,6 +35,8 @@ use super::throttle::{Throttled, Traffic};
 pub enum Op {
     /// `PageRank`, f64, damping 0.85, 20 iterations, every pair counts 1.
     Pagerank,
+    /// The same with f32 state, as the read-mode A/B of r1 P1 ran it.
+    Pagerank32,
     /// Weak components.
     Wcc,
     /// Core numbers.
@@ -49,6 +51,14 @@ impl Op {
             Self::Pagerank => (
                 "pagerank",
                 vec![("tol", Arg::Real(0.0)), ("max_iter", Arg::Count(20))],
+            ),
+            Self::Pagerank32 => (
+                "pagerank",
+                vec![
+                    ("tol", Arg::Real(0.0)),
+                    ("max_iter", Arg::Count(20)),
+                    ("precision", Arg::Choice("low")),
+                ],
             ),
             Self::Wcc => ("components", Vec::new()),
             Self::Kcore => ("kcore", Vec::new()),
