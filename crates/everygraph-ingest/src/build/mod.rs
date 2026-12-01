@@ -526,9 +526,9 @@ impl From<DigestError> for BuildError {
         match e {
             DigestError::Container(e) => Self::Container(e),
             DigestError::Budget(refused) => Self::Budget(refused),
-            DigestError::TooLarge => Self::Memory(MemoryError::AllocationFailed {
+            DigestError::TooLarge(bytes) => Self::Memory(MemoryError::AllocationFailed {
                 purpose: "graph digest",
-                bytes: u64::MAX,
+                bytes,
             }),
             other => Self::Digest(other),
         }

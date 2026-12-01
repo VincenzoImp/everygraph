@@ -2725,7 +2725,7 @@ when the build's record does not say. Times are ISO 8601, UTC.
             "type": "object",
             "additionalProperties": {"type": "string"}
           },
-          "stale": {"enum": ["graph", "version", null]}
+          "stale": {"enum": ["graph", "input", "version", null]}
         }
       }
     }

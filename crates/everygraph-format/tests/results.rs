@@ -42,10 +42,37 @@ const NAME: &str = "nodes/arrow/name";
 /// The sections of [`graph`], its record included.
 const GRAPH_SECTIONS: usize = 7;
 
-/// A graph record that gives `graph` as the identity, and digests of `AGE` and `NAME`
-/// whose bytes are all `age` and all `name`.
+/// The sections of [`graph`] but its record: name, kind, and the seed and length of
+/// their bytes.
+const PARTS: [(&str, Kind, u64, usize); 5] = [
+    ("adjacency.out.index", Kind::ADJACENCY_INDEX, 0, 300),
+    ("adjacency.out.data", Kind::ADJACENCY_DATA, 1, 5000),
+    ("ids.keys", Kind::ID_DICTIONARY, 2, 40),
+    (AGE, Kind::COLUMN, 3, 100),
+    (NAME, Kind::COLUMN, 4, 100),
+];
+
+/// The hash of section `name` of [`graph`], as 64 hexadecimal digits.
+fn hash_of(name: &str) -> String {
+    let (_, _, seed, len) = PARTS.iter().find(|p| p.0 == name).unwrap();
+    blake3::hash(&bytes(*seed, *len)).to_hex().to_string()
+}
+
+/// A graph record made for the sections of [`graph`] (spec § 6): it gives `graph` as the
+/// identity, and digests of `AGE` and `NAME` whose bytes are all `age` and all `name`.
 fn ingest(graph: [u8; 32], age: u8, name: u8) -> Provenance {
-    let digest = |b: u8| ColumnDigest::from_bytes([b; 32]).to_string();
+    let digest =
+        |b: u8, column: &str| format!("{} {}", ColumnDigest::from_bytes([b; 32]), hash_of(column));
+    let mut sections = blake3::Hasher::new();
+    for name in ["adjacency.out.index", "adjacency.out.data"] {
+        sections.update(
+            blake3::hash(&bytes(
+                PARTS.iter().find(|p| p.0 == name).unwrap().2,
+                PARTS.iter().find(|p| p.0 == name).unwrap().3,
+            ))
+            .as_bytes(),
+        );
+    }
     Provenance {
         operation: "ingest".into(),
         parameters: [
@@ -53,8 +80,12 @@ fn ingest(graph: [u8; 32], age: u8, name: u8) -> Provenance {
                 "graph".to_owned(),
                 GraphIdentity::from_bytes(graph).to_string(),
             ),
-            (ColumnDigest::parameter(AGE), digest(age)),
-            (ColumnDigest::parameter(NAME), digest(name)),
+            (
+                "graph.sections".to_owned(),
+                sections.finalize().to_hex().to_string(),
+            ),
+            (ColumnDigest::parameter(AGE), digest(age, AGE)),
+            (ColumnDigest::parameter(NAME), digest(name, NAME)),
         ]
         .into_iter()
         .collect(),
@@ -69,18 +100,8 @@ fn graph() -> Writer<Mem> {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_provenance("provenance/ingest", &ingest(ID, 1, 2))
         .unwrap();
-    let record = Some("provenance/ingest");
-    for (seed, (name, kind, len)) in [
-        ("adjacency.out.index", Kind::ADJACENCY_INDEX, 300),
-        ("adjacency.out.data", Kind::ADJACENCY_DATA, 5000),
-        ("ids.keys", Kind::ID_DICTIONARY, 40),
-        (AGE, Kind::COLUMN, 100),
-        (NAME, Kind::COLUMN, 100),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        w.add_section(name, kind, &bytes(seed as u64, len), record)
+    for (name, kind, seed, len) in PARTS {
+        w.add_section(name, kind, &bytes(seed, len), Some("provenance/ingest"))
             .unwrap();
     }
     w.add_section("x.private", Kind::PRIVATE, &bytes(9, 10), None)
@@ -317,6 +338,29 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     };
     w.add_result(&key("from-plain"), &from_plain, &[4_u32])
         .unwrap();
+    // A result computed from a result that read a column names that column too, so
+    // that one level of checks finds its change (spec § 6, "Lineage").
+    let by_age = w.get(&key("by-age").section_name().unwrap()).unwrap();
+    let section = |e: &everygraph_format::container::Entry| Input {
+        name: e.name.to_string(),
+        bytes: e.len,
+        modified: None,
+        algorithm: "blake3".into(),
+        digest: e.hash.to_vec(),
+    };
+    let only_by_age = Provenance {
+        inputs: vec![section(by_age)],
+        ..about()
+    };
+    let from_age = Provenance {
+        inputs: vec![section(by_age), age.input(AGE)],
+        ..about()
+    };
+    assert!(matches!(
+        w.add_result(&key("from-age"), &only_by_age, &[6_u32]),
+        Err(ContainerError::InvalidResult(_))
+    ));
+    w.add_result(&key("from-age"), &from_age, &[6_u32]).unwrap();
     // A result whose inputs are not those the file holds is refused.
     for wrong in [
         reads(&[(AGE, name)]),
@@ -330,13 +374,13 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     }
     w.commit().unwrap();
     let file = reopen(w);
-    let ops = ["plain", "by-age", "by-name", "from-plain"];
+    let ops = ["plain", "by-age", "by-name", "from-plain", "from-age"];
     let served = |file: &Container<Mem>| -> Vec<bool> {
         ops.iter()
             .map(|op| file.find_result(&key(op)).unwrap().is_some())
             .collect()
     };
-    assert_eq!(served(&file), [true; 4]);
+    assert_eq!(served(&file), [true; 5]);
 
     // Column `age` changes: its record gives a new digest. The graph identity stays,
     // and only the result that read it is stale.
@@ -347,7 +391,7 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     w.commit().unwrap();
     let file = reopen(w);
     assert_eq!(file.graph_identity().unwrap(), id);
-    assert_eq!(served(&file), [true, false, true, true]);
+    assert_eq!(served(&file), [true, false, true, true, false]);
     let changed = |file: &Container<Mem>, op: &str| -> Vec<String> {
         let name = key(op).section_name().unwrap();
         let listed = file.results().unwrap();
@@ -365,12 +409,62 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     w.remove(NAME).unwrap();
     w.commit().unwrap();
     let file = reopen(w);
-    assert_eq!(served(&file), [true, false, false, false]);
+    assert_eq!(served(&file), [true, false, false, false, false]);
     assert_eq!(
         changed(&file, "from-plain"),
         [key("plain").section_name().unwrap()]
     );
     assert_eq!(changed(&file, "by-name"), [NAME]);
+}
+
+/// A digest or an identity holds only for the bytes it was computed from: a section
+/// written again, even with a reference to the old record, has none (spec § 6).
+#[test]
+fn a_section_written_again_does_not_keep_the_digest_of_its_old_bytes() {
+    let mut w = graph();
+    let id = w.graph_identity().unwrap();
+    let age = w.column_digest(AGE).unwrap().unwrap();
+    let key = ResultKey::new(id, "by-age", 1, true).unwrap();
+    let reads_age = Provenance {
+        inputs: vec![age.input(AGE)],
+        ..about()
+    };
+    w.add_result(&key, &reads_age, &[2_u32]).unwrap();
+    w.commit().unwrap();
+    let mut w = Writer::update(reopen(w).into_source()).unwrap();
+    w.remove(AGE).unwrap();
+    w.add_section(
+        AGE,
+        Kind::COLUMN,
+        b"other values",
+        Some("provenance/ingest"),
+    )
+    .unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert_eq!(file.column_digest(AGE).unwrap(), None);
+    assert!(file.find_result(&key).unwrap().is_none());
+    assert_eq!(
+        file.graph_identity().unwrap(),
+        id,
+        "the graph's sections are as they were"
+    );
+    // The same for the lists: the record names other sections, so no identity.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.remove("adjacency.out.data").unwrap();
+    w.add_section(
+        "adjacency.out.data",
+        Kind::ADJACENCY_DATA,
+        b"other lists",
+        Some("provenance/ingest"),
+    )
+    .unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert!(matches!(
+        file.graph_identity(),
+        Err(ContainerError::NoIdentity)
+    ));
 }
 
 #[test]

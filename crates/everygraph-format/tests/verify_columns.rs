@@ -318,10 +318,14 @@ fn a_column_digest_must_be_that_of_its_values() {
         seal(&mut w, "provenance/ingest", Provenance::default());
         if let Some(digest) = digest {
             let mut other = Provenance::default();
+            let hash = w.get(&format!("{PAIR}/arrow/w")).unwrap().hash;
+            let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
             if !digest.is_empty() {
+                // The digest, of the bytes the section holds (spec § 6).
+                let value = digest.replace("HASH", &hash);
                 other
                     .parameters
-                    .insert(format!("digest.{PAIR}/arrow/w"), digest);
+                    .insert(format!("digest.{PAIR}/arrow/w"), value);
             }
             w.add_provenance("provenance/other", &other).unwrap();
             w.set_provenance(&format!("{PAIR}/arrow/w"), Some("provenance/other"))
@@ -342,17 +346,19 @@ fn a_column_digest_must_be_that_of_its_values() {
             .collect()
     };
     assert_eq!(found(None), Vec::<String>::new());
-    let wrong = found(Some("00".repeat(32)));
+    let wrong = found(Some(format!("{} HASH", "00".repeat(32))));
     assert_eq!(wrong.len(), 1, "{wrong:?}");
     assert!(wrong[0].starts_with(&format!(
         "its provenance gives the digest {}",
         "00".repeat(32)
     )));
-    let none = found(Some(String::new()));
+    let none = [format!(
+        "its provenance holds no digest of these bytes (digest.{PAIR}/arrow/w)"
+    )];
+    assert_eq!(found(Some(String::new())), none);
+    // A digest of other bytes is no digest of these.
     assert_eq!(
-        none,
-        [format!(
-            "its provenance holds no digest (digest.{PAIR}/arrow/w)"
-        )]
+        found(Some(format!("{} {}", "00".repeat(32), "11".repeat(32)))),
+        none
     );
 }

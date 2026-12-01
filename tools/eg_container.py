@@ -133,12 +133,17 @@ def digest(text):  # 64 lowercase hexadecimal digits, or None
     return text if ok else None
 
 
-def identity(f, found):  # § 6: the `graph` parameter of the out-adjacency's record
+def identity(f, found):  # § 6: the `graph` parameter of the out-adjacency's record, if made for its sections
     by_name = {e[0]: e for e in found}
     index = by_name.get("adjacency.out.index")
     if index is None:  # no graph: the identity of the graph of no node, undirected
         return blake3(b"EGGRAPH\0" + struct.pack("<QBQQ", 0, 0, 0, 0)).hex()
-    if index[6] is None:
+    data, events = by_name.get("adjacency.out.data"), by_name.get("adjacency.out.events")
+    if index[6] is None or data is None:
+        return None
+    # The record holds the identity only for the sections it was computed from.
+    made_for = blake3(b"".join(e[5] for e in (index, data, events) if e is not None)).hex()
+    if parameter(f, by_name, index[6], "graph.sections") != made_for:
         return None
     return digest(parameter(f, by_name, index[6], "graph"))
 
@@ -147,8 +152,9 @@ def column_digests(f, found):  # § 6: `digest.<column section>` in each column'
     by_name, out = {e[0]: e for e in found}, {}
     for e in found:
         if e[1] == 7 and e[6] is not None:
-            d = digest(parameter(f, by_name, e[6], "digest." + e[0]))
-            if d:
+            value = parameter(f, by_name, e[6], "digest." + e[0]) or ""
+            d, _, made_for = value.partition(" ")
+            if digest(d) and made_for == e[5].hex():  # of the bytes the section holds
                 out[e[0]] = d
     return out
 

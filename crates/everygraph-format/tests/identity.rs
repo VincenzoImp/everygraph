@@ -235,7 +235,7 @@ fn column(
         c.write_batch(&[values], &[validity]).unwrap();
         c.finish().unwrap();
     }
-    digests(&w, false).columns["nodes/arrow/x"]
+    digests(&w, false).columns["nodes/arrow/x"].0
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn a_column_digest_is_of_its_values_not_of_their_encoding() {
             ..ColumnSpec::new("kind", ColumnType::Dictionary(width), 4)
         };
         write_column(&mut w, "edges", &spec, codes, None).unwrap();
-        digests(&w, false).columns["edges/arrow/kind"]
+        digests(&w, false).columns["edges/arrow/kind"].0
     };
     let swap_mint = text(&["swap", "mint"], CodeWidth::U8, Values::U8(&[1, 0, 0, 1]));
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_column_digest_is_of_its_values_not_of_their_encoding() {
                 .unwrap();
         }
         c.finish().unwrap();
-        digests(&w, false).columns["nodes/arrow/x"]
+        digests(&w, false).columns["nodes/arrow/x"].0
     };
     let with_nulls: Vec<u8> = (0..1000)
         .flat_map(|i| if i == 0 || i == 700 { 0 } else { values[i] }.to_le_bytes())
@@ -376,7 +376,7 @@ fn a_column_digest_is_of_its_values_not_of_their_encoding() {
     let mut bytes = bytes;
     bytes[50] = 0;
     assert_eq!(
-        *digests(&w, false).columns["nodes/arrow/x"].as_bytes(),
+        *digests(&w, false).columns["nodes/arrow/x"].0.as_bytes(),
         column_oracle((3, 0, 0), 100, &bytes, &[50])
     );
 }
@@ -459,5 +459,5 @@ fn sealing_records_the_digests_for_the_sections_without_a_record() {
         &oracle(true, &lists)
     );
     let age = w.column_digest("nodes/arrow/age").unwrap();
-    assert_eq!(age, Some(digests(&w, true).columns["nodes/arrow/age"]));
+    assert_eq!(age, Some(digests(&w, true).columns["nodes/arrow/age"].0));
 }

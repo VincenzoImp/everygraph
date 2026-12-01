@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode, encode_events};
-use everygraph_format::container::{Kind, Provenance, Writer};
+use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use proptest::prelude::*;
 
@@ -447,11 +447,23 @@ fn what_the_provenance_does_not_declare_is_reported_as_unchecked() {
 /// lists: a record that gives another one, or none, is a problem.
 #[test]
 fn the_graph_identity_must_be_that_of_the_lists() {
+    // What the sealed record says the identity was computed from.
+    let sections = Container::open(Mem::new(graph_of_triangle()))
+        .unwrap()
+        .provenance("adjacency.out.index")
+        .unwrap()
+        .unwrap()
+        .parameters["graph.sections"]
+        .clone();
     let with = |graph: Option<String>, directed: &str| -> Vec<Problem> {
         let mut w = Writer::update(Mem::new(graph_of_triangle())).unwrap();
         let mut record = built_with(&[("directed", directed), ("self_loops", "drop")]);
         if let Some(graph) = graph {
-            record.parameters.insert("graph".into(), graph);
+            let (graph, made_for) = graph.split_once(' ').unwrap_or((&graph, &sections));
+            record.parameters.insert("graph".into(), graph.to_owned());
+            record
+                .parameters
+                .insert("graph.sections".into(), made_for.to_owned());
         }
         w.add_provenance("provenance/other", &record).unwrap();
         w.set_provenance("adjacency.out.index", Some("provenance/other"))
@@ -473,7 +485,7 @@ fn the_graph_identity_must_be_that_of_the_lists() {
         ),
         // The identity holds whether the graph is directed.
         (
-            Some(sealed),
+            Some(sealed.clone()),
             "true",
             "its provenance gives the graph identity",
         ),
@@ -481,6 +493,12 @@ fn the_graph_identity_must_be_that_of_the_lists() {
             None,
             "false",
             "its provenance holds no graph identity (`graph`)",
+        ),
+        // The identity of other sections.
+        (
+            Some(format!("{sealed} {}", "00".repeat(32))),
+            "false",
+            "its provenance gives the identity of other sections",
         ),
     ] {
         let found = with(graph, directed);

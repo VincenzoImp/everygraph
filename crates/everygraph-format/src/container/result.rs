@@ -12,7 +12,8 @@ use everygraph_core::{ByteSink, ByteSource};
 
 use super::read::{Container, Section, read_record};
 use super::write::Writer;
-use super::{ContainerError, Entry, Input, Kind, Provenance, RESULTS};
+use super::{ContainerError, Entry, GRAPH_ADJACENCY, Input, Kind, Provenance, RESULTS};
+use crate::identity::sections_hash;
 
 const MAGIC: [u8; 8] = *b"EGRES\0\0\0";
 /// Magic, value type, reserved: the values start 16 bytes into the section.
@@ -31,6 +32,9 @@ const NOT_IN_KEY: [&str; 4] = ["memory", "progress", "temp_dir", "threads"];
 const GRAPH: &str = "graph";
 /// The section whose provenance record holds the graph identity.
 const GRAPH_INDEX: &str = "adjacency.out.index";
+/// The parameter of the graph's record that names the sections the identity was
+/// computed from ([`sections_hash`]).
+const GRAPH_SECTIONS: &str = "graph.sections";
 /// The algorithm a result's record gives an input that is a property column it read:
 /// the input's digest is then the column's [`ColumnDigest`] (spec § 6).
 pub const COLUMN_INPUT: &str = "eg-column";
@@ -133,55 +137,77 @@ impl ColumnDigest {
     }
 
     /// The parameter of a provenance record that holds the digest of column section
-    /// `column`: `digest.` and the section's name.
+    /// `column`: `digest.` and the section's name. Its value is the digest, a space and
+    /// the hash of the section it was computed from (spec § 6).
     #[must_use]
     pub fn parameter(column: &str) -> String {
         format!("digest.{column}")
     }
 }
 
-/// The identity of the graph whose out-adjacency index is `index`, as its record gives
-/// it; `read` decodes a record.
-fn recorded_identity(
-    index: Option<&Entry>,
+/// The identity of the graph whose out-adjacency `get` finds, as its record gives it,
+/// while the record was made for the sections the file holds (spec § 6); `read`
+/// decodes a record.
+fn recorded_identity<'e>(
+    get: impl Fn(&str) -> Option<&'e Entry>,
     read: impl FnOnce(&str) -> Result<Provenance, ContainerError>,
 ) -> Result<GraphIdentity, ContainerError> {
-    let Some(index) = index else {
+    let Some(index) = get(GRAPH_INDEX) else {
         return Ok(GraphIdentity::of_no_graph());
     };
+    let data = get(&format!("{GRAPH_ADJACENCY}.data")).ok_or(ContainerError::NoIdentity)?;
+    let events = get(&format!("{GRAPH_ADJACENCY}.events"));
     let record = index
         .provenance
         .as_deref()
         .ok_or(ContainerError::NoIdentity)?;
-    read(record)?
-        .parameters
+    let parameters = read(record)?.parameters;
+    let made_for = parameters.get(GRAPH_SECTIONS).and_then(|v| parse_hex(v));
+    if made_for != Some(sections_hash(index, data, events)) {
+        return Err(ContainerError::NoIdentity);
+    }
+    parameters
         .get(GRAPH)
         .and_then(|v| GraphIdentity::parse(v))
         .ok_or(ContainerError::NoIdentity)
 }
 
 /// The digest of column section `column`, whose entry is `entry`, as its record gives
-/// it; `None` when there is no such column or its record gives no digest.
+/// it; `None` when there is no such column, its record gives no digest, or the digest
+/// was computed from other bytes than the section holds (spec § 6).
 fn recorded_digest(
     entry: Option<&Entry>,
     column: &str,
     read: impl FnOnce(&str) -> Result<Provenance, ContainerError>,
 ) -> Result<Option<ColumnDigest>, ContainerError> {
-    let Some(record) = entry
+    let Some((entry, record)) = entry
         .filter(|e| e.kind == Kind::COLUMN)
-        .and_then(|e| e.provenance.as_deref())
+        .and_then(|e| Some((e, e.provenance.as_deref()?)))
     else {
         return Ok(None);
     };
-    Ok(read(record)?
-        .parameters
+    let parameters = read(record)?.parameters;
+    let Some((digest, made_for)) = parameters
         .get(&ColumnDigest::parameter(column))
-        .and_then(|v| ColumnDigest::parse(v)))
+        .and_then(|v| v.split_once(' '))
+    else {
+        return Ok(None);
+    };
+    if parse_hex(made_for) != Some(entry.hash) {
+        return Ok(None);
+    }
+    Ok(ColumnDigest::parse(digest))
 }
 
-/// The inputs of `record` that the file no longer holds as they were (spec § 6, rule
-/// R8): a column whose digest changed or that is gone, a result section whose bytes
-/// changed or that is gone. Other inputs (the files a build read) are not checked here.
+/// 64 lowercase hexadecimal digits as 32 bytes.
+fn parse_hex(text: &str) -> Option<[u8; 32]> {
+    ColumnDigest::parse(text).map(|d| d.0)
+}
+
+/// The inputs of `record` that the file no longer holds as they were (spec § 6,
+/// "Lineage"): a column whose digest changed or that is gone, a section of the file
+/// whose bytes changed, a result section that is gone. An input that names no section
+/// of the file (a file a build read) is not checked here.
 fn changed_inputs<'e>(
     record: &Provenance,
     get: impl Fn(&str) -> Option<&'e Entry>,
@@ -192,9 +218,11 @@ fn changed_inputs<'e>(
         let same = match input.algorithm.as_str() {
             COLUMN_INPUT => recorded_digest(get(&input.name), &input.name, &read)?
                 .is_some_and(|d| d.0[..] == input.digest[..]),
-            SECTION_INPUT if input.name.starts_with(RESULTS) => {
-                get(&input.name).is_some_and(|e| e.hash[..] == input.digest[..])
-            }
+            SECTION_INPUT => match get(&input.name) {
+                Some(e) => e.hash[..] == input.digest[..],
+                None if input.name.starts_with(RESULTS) => false,
+                None => continue,
+            },
             _ => continue,
         };
         if !same {
@@ -202,6 +230,39 @@ fn changed_inputs<'e>(
         }
     }
     Ok(changed)
+}
+
+/// Whether `about` names every input of each result section it names (spec § 6,
+/// "Lineage"), so that one level of [`changed_inputs`] finds a change anywhere below.
+fn inherits_inputs<'e>(
+    about: &Provenance,
+    get: impl Fn(&str) -> Option<&'e Entry>,
+    read: impl Fn(&str) -> Result<Provenance, ContainerError>,
+) -> Result<bool, ContainerError> {
+    for input in &about.inputs {
+        let record = match get(&input.name) {
+            Some(e) if input.algorithm == SECTION_INPUT && input.name.starts_with(RESULTS) => {
+                e.provenance.as_deref()
+            }
+            _ => None,
+        };
+        let Some(record) = record else {
+            continue;
+        };
+        let read_from = read(record)?;
+        // The inputs a reader checks: columns, and sections of the file.
+        let inherited = read_from.inputs.iter().filter(|i| {
+            i.algorithm == COLUMN_INPUT
+                || (i.algorithm == SECTION_INPUT
+                    && (get(&i.name).is_some() || i.name.starts_with(RESULTS)))
+        });
+        for i in inherited {
+            if !about.inputs.contains(i) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// What a stored result is found by: the graph it was computed on, the operation and
@@ -499,7 +560,7 @@ impl<S: ByteSource> Container<S> {
         if let Some(id) = self.identity.get() {
             return Ok(*id);
         }
-        let id = recorded_identity(self.get(GRAPH_INDEX), |r| self.read_provenance(r))?;
+        let id = recorded_identity(|n| self.get(n), |r| self.read_provenance(r))?;
         Ok(*self.identity.get_or_init(|| id))
     }
 
@@ -719,7 +780,7 @@ impl<S: ByteSink> Writer<S> {
     ///
     /// As [`Container::graph_identity`].
     pub fn graph_identity(&self) -> Result<GraphIdentity, ContainerError> {
-        recorded_identity(self.get(GRAPH_INDEX), |r| self.record(r))
+        recorded_identity(|n| self.get(n), |r| self.record(r))
     }
 
     /// The digest of column section `column` in the next commit: see
@@ -768,6 +829,11 @@ impl<S: ByteSink> Writer<S> {
         if !changed_inputs(about, |n| self.get(n), |r| self.record(r))?.is_empty() {
             return Err(ContainerError::InvalidResult(
                 "an input of the result is not the one this file holds",
+            ));
+        }
+        if !inherits_inputs(about, |n| self.get(n), |r| self.record(r))? {
+            return Err(ContainerError::InvalidResult(
+                "a result names every input of the results it read",
             ));
         }
         if !about.operation.is_empty() || !about.parameters.is_empty() {

@@ -246,7 +246,7 @@ pub(crate) fn verify_columns<S: ByteSource>(
                 Ok(None) => report.problem(
                     Some(name),
                     format!(
-                        "its provenance holds no digest ({})",
+                        "its provenance holds no digest of these bytes ({})",
                         ColumnDigest::parameter(name)
                     ),
                 ),

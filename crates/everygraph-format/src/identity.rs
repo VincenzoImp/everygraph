@@ -29,7 +29,10 @@ use everygraph_core::{
     ReadError, Reservation, par,
 };
 
-use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, Decoder, FormatError};
+use crate::adjacency::{
+    AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, events_section_bytes, index_bytes_bound,
+    record_bound,
+};
 use crate::columns::{Column, ColumnError, ColumnLayout, MAX_LAYOUT_BYTES};
 use crate::container::layout::small;
 use crate::container::{
@@ -64,21 +67,46 @@ const PURPOSE: &str = "graph digest";
 pub struct Digests {
     /// The graph identity.
     pub graph: GraphIdentity,
-    /// The digest of each property column that has one, by the name of its column
-    /// section (`<scope>/arrow/<column>`).
-    pub columns: BTreeMap<String, ColumnDigest>,
+    /// What the identity was computed from: [`sections_hash`] of the out-adjacency's
+    /// sections.
+    pub graph_sections: [u8; 32],
+    /// The digest of each property column that has one, and the hash of the column
+    /// section it was computed from, by the name of that section
+    /// (`<scope>/arrow/<column>`).
+    pub columns: BTreeMap<String, (ColumnDigest, [u8; 32])>,
 }
 
 impl Digests {
-    /// The parameters of the graph's provenance record that hold them: `graph`, and
-    /// `digest.<column section>` for each column.
+    /// The parameters of the graph's provenance record that hold them (spec § 6):
+    /// `graph` and `graph.sections`, and `digest.<column section>` for each column.
     pub fn parameters(&self) -> impl Iterator<Item = (String, String)> + '_ {
         let columns = self
             .columns
             .iter()
-            .map(|(name, d)| (ColumnDigest::parameter(name), d.to_string()));
-        std::iter::once(("graph".to_owned(), self.graph.to_string())).chain(columns)
+            .map(|(name, (d, hash))| (ColumnDigest::parameter(name), format!("{d} {}", hex(hash))));
+        [
+            ("graph".to_owned(), self.graph.to_string()),
+            ("graph.sections".to_owned(), hex(&self.graph_sections)),
+        ]
+        .into_iter()
+        .chain(columns)
     }
+}
+
+/// 64 lowercase hexadecimal digits.
+pub(crate) fn hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a graph identity was computed from (spec § 6): BLAKE3 of the 32-byte hashes of
+/// `index`, `data` and, when the adjacency has one, `events`, in this order. A reader
+/// takes the identity as the graph's only while this matches its sections.
+pub(crate) fn sections_hash(index: &Entry, data: &Entry, events: Option<&Entry>) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    for e in [Some(index), Some(data), events].into_iter().flatten() {
+        hasher.update(&e.hash);
+    }
+    *hasher.finalize().as_bytes()
 }
 
 /// Why [`compute`] failed.
@@ -99,8 +127,8 @@ pub enum DigestError {
     Column(ColumnError),
     /// A buffer does not fit the memory budget.
     Budget(InsufficientBudget),
-    /// A buffer would pass the limit on a single allocation.
-    TooLarge,
+    /// A buffer of this many bytes would pass the limit on a single allocation.
+    TooLarge(u64),
 }
 
 impl fmt::Display for DigestError {
@@ -113,9 +141,10 @@ impl fmt::Display for DigestError {
             Self::Missing(name) => write!(f, "the graph has no section {name}"),
             Self::Column(e) => e.fmt(f),
             Self::Budget(e) => e.fmt(f),
-            Self::TooLarge => {
-                f.write_str("a buffer of the graph digest passes the allocation limit")
-            }
+            Self::TooLarge(bytes) => write!(
+                f,
+                "a buffer of {bytes} bytes of the graph digest passes the allocation limit"
+            ),
         }
     }
 }
@@ -132,6 +161,23 @@ impl From<ReadError> for DigestError {
 impl From<ColumnError> for DigestError {
     fn from(e: ColumnError) -> Self {
         Self::Column(e)
+    }
+}
+
+impl From<FormatError> for DigestError {
+    fn from(e: FormatError) -> Self {
+        Self::Adjacency(e)
+    }
+}
+
+impl From<Stop> for DigestError {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Bad(node, what) => Self::List(node, what),
+            Stop::Budget(refused) => Self::Budget(refused),
+            Stop::TooLarge(bytes) => Self::TooLarge(bytes),
+            Stop::Read(e) => Self::Read(e),
+        }
     }
 }
 
@@ -156,33 +202,50 @@ pub fn compute<'a, S: ByteSource + Sync>(
     directed: bool,
     memory: &Memory,
 ) -> Result<Digests, DigestError> {
+    compute_within(source, entries, directed, memory, MAX_READ)
+}
+
+/// [`compute`], with no buffer above `limit` bytes but the sequences of the index, which
+/// every reader of the graph holds.
+fn compute_within<'a, S: ByteSource + Sync>(
+    source: &'a S,
+    entries: impl IntoIterator<Item = &'a Entry>,
+    directed: bool,
+    memory: &Memory,
+    limit: u64,
+) -> Result<Digests, DigestError> {
     let entries: BTreeMap<&str, &Entry> = entries.into_iter().map(|e| (&*e.name, e)).collect();
     let section = |suffix: &str| entries.get(&*format!("{GRAPH_ADJACENCY}{suffix}")).copied();
     let missing = |suffix: &str| DigestError::Missing(format!("{GRAPH_ADJACENCY}{suffix}"));
     let index_entry = section(".index").ok_or_else(|| missing(".index"))?;
     let data_entry = section(".data").ok_or_else(|| missing(".data"))?;
+    // The index is read a part at a time: the bytes of one part and the sequences
+    // already read, at most twice the section.
     let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-    let index_bytes = section_bytes(source, index_entry, &mut held)?;
     held.try_grow(index_entry.len.saturating_mul(2))
         .map_err(DigestError::Budget)?;
-    let index = AdjacencyIndex::parse(&index_bytes).map_err(DigestError::Adjacency)?;
-    let events_bytes = match (index.has_events(), section(".events")) {
+    let index = AdjacencyIndex::parse_parts(index_entry.len, |at, len| {
+        read_part(source, index_entry, at, len, limit)
+    })?;
+    let events_entry = match (index.has_events(), section(".events")) {
         (false, _) => None,
         (true, None) => return Err(missing(".events")),
-        (true, Some(entry)) => {
-            let bytes = section_bytes(source, entry, &mut held)?;
-            held.try_grow(entry.len.saturating_mul(2))
+        (true, Some(entry)) => Some(entry),
+    };
+    let events_bytes = match events_entry {
+        Some(entry) => {
+            held.try_grow(entry.len.saturating_mul(3))
                 .map_err(DigestError::Budget)?;
-            Some(bytes)
+            Some(read_part(source, entry, 0, small(entry.len), limit)?)
         }
+        None => None,
     };
     let events = events_bytes
         .as_deref()
         .map(|b| AdjacencyEvents::parse(b, &index))
-        .transpose()
-        .map_err(DigestError::Adjacency)?;
+        .transpose()?;
     if let Some(events) = &events {
-        events.check().map_err(DigestError::Adjacency)?;
+        events.check()?;
     }
     let data = Bytes::of(source, data_entry);
     if data.len != index.data_bytes() {
@@ -191,12 +254,11 @@ pub fn compute<'a, S: ByteSource + Sync>(
             actual: data.len,
         }));
     }
-    let found = scan(&index, &data, events.as_ref(), memory, true).map_err(|stop| match stop {
-        Stop::Bad(node, what) => DigestError::List(node, what),
-        Stop::NoMemory(Some(refused)) => DigestError::Budget(refused),
-        Stop::NoMemory(None) => DigestError::TooLarge,
-        Stop::Read(e) => DigestError::Read(e),
-    })?;
+    let pass = Pass {
+        digest: true,
+        sums: false,
+    };
+    let (found, _leaves) = scan(&index, &data, events.as_ref(), memory, pass)?;
     let events = events
         .as_ref()
         .map_or(index.entries(), AdjacencyEvents::events);
@@ -220,13 +282,78 @@ pub fn compute<'a, S: ByteSource + Sync>(
             return Err(ColumnError::Invalid("a layout section exceeds 16 MiB").into());
         }
         let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-        let bytes = section_bytes(source, layout_entry, &mut held)?;
+        held.try_grow(layout_entry.len.saturating_mul(2))
+            .map_err(DigestError::Budget)?;
+        let bytes = read_part(source, layout_entry, 0, small(layout_entry.len), limit)?;
         let layout = ColumnLayout::parse(&bytes)?;
         let column = Column::open(&layout, Section::of(source, entry))?;
         let (_, digest) = column.check_values()?;
-        columns.insert((*name).to_owned(), digest);
+        columns.insert((*name).to_owned(), (digest, entry.hash));
     }
-    Ok(Digests { graph, columns })
+    Ok(Digests {
+        graph,
+        graph_sections: sections_hash(index_entry, data_entry, events_entry),
+        columns,
+    })
+}
+
+/// Bytes `at .. at + len` of section `entry` of `source`: borrowed when it is in memory or
+/// mapped, read into a buffer of at most `limit` bytes otherwise.
+fn read_part<'f, S: ByteSource>(
+    source: &'f S,
+    entry: &Entry,
+    at: u64,
+    len: usize,
+    limit: u64,
+) -> Result<Cow<'f, [u8]>, DigestError> {
+    let start = entry.offset + at;
+    let end = start.saturating_add(len as u64);
+    if end > entry.offset.saturating_add(entry.len) {
+        return Err(FormatError::Truncated.into());
+    }
+    if let Some(bytes) = source.slice(start..end) {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    if len as u64 > limit {
+        return Err(DigestError::TooLarge(len as u64));
+    }
+    let mut buf = vec![0; len];
+    source.read_at(start, &mut buf)?;
+    Ok(Cow::Owned(buf))
+}
+
+/// The most memory [`compute`] reserves for the lists of a graph of `nodes` nodes and
+/// `entries` entries, whose records take `data_bytes`, with `events` stored events when
+/// it has a `.events` section, whose longest list has `longest` entries, on `threads`
+/// threads: the index read a part at a time (twice its bound), the `.events` section and
+/// its parse, the group starts and leaves, and per thread one group's records and one
+/// list. A build checks it before any work, with its other steps.
+#[must_use]
+pub fn pass_bytes(
+    nodes: u64,
+    entries: u64,
+    data_bytes: u64,
+    events: Option<u64>,
+    longest: u64,
+    threads: usize,
+) -> u64 {
+    let index = index_bytes_bound(nodes, entries, data_bytes).unwrap_or(u64::MAX);
+    let events = events.map_or(0, |e| {
+        events_section_bytes(entries, e).map_or(u64::MAX, |b| b.saturating_mul(3))
+    });
+    let groups = nodes / u64::from(GROUP) + entries / u64::from(GROUP) + 2;
+    // A group's records: at most a run of GROUP entries and one long list, and no more
+    // than the data.
+    let group = (u64::from(GROUP) + longest).min(entries);
+    let per_task = (record_bound(group) + u64::from(GROUP))
+        .min(data_bytes)
+        .saturating_add(4 * (longest + 3));
+    let tasks = (threads as u64).min(groups.div_ceil(GROUPS_PER_TASK.get() as u64));
+    index
+        .saturating_mul(2)
+        .saturating_add(events)
+        .saturating_add(groups * 36)
+        .saturating_add(per_task.saturating_mul(tasks))
 }
 
 /// Records what a build records (spec § 6): adds `record`, with the graph identity and
@@ -413,13 +540,22 @@ pub(crate) struct Scan {
 }
 
 impl Scan {
-    fn add(mut self, other: Self) -> Self {
+    fn add(&mut self, other: Self) {
         self.loops += other.loops;
         self.forward = self.forward.wrapping_add(other.forward);
         self.backward = self.backward.wrapping_add(other.backward);
         self.leaves.extend(other.leaves);
-        self
     }
+}
+
+/// What a pass over the lists computes besides its checks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pass {
+    /// The hash of each group (the graph identity's leaves).
+    pub(crate) digest: bool,
+    /// The loops and the sums of pair hashes of [`Scan`] (`verify`'s symmetry and
+    /// transposition checks).
+    pub(crate) sums: bool,
 }
 
 /// A 64-bit hash of the ordered pair `(u, v)`: the finalizer of `SplitMix64`, a
@@ -437,9 +573,10 @@ fn pair(u: u32, v: u32) -> u64 {
 pub(crate) enum Stop {
     /// A list is wrong: at this node, this.
     Bad(u32, &'static str),
-    /// A buffer does not fit in the memory budget (the refusal) or the single-allocation
-    /// limit.
-    NoMemory(Option<InsufficientBudget>),
+    /// A buffer does not fit in the memory budget.
+    Budget(InsufficientBudget),
+    /// A buffer of this many bytes would pass the limit on a single allocation.
+    TooLarge(u64),
     /// The source failed.
     Read(ReadError),
 }
@@ -485,20 +622,6 @@ impl<'f, S: ByteSource> Bytes<'f, S> {
     }
 }
 
-/// The bytes of the section `entry`, whole, reserved in `held`.
-fn section_bytes<'f, S: ByteSource>(
-    source: &'f S,
-    entry: &Entry,
-    held: &mut Reservation,
-) -> Result<Cow<'f, [u8]>, DigestError> {
-    match whole(source, entry, held) {
-        Ok(bytes) => Ok(bytes),
-        Err(Stop::Read(e)) => Err(DigestError::Read(e)),
-        Err(Stop::NoMemory(Some(refused))) => Err(DigestError::Budget(refused)),
-        Err(_) => Err(DigestError::TooLarge),
-    }
-}
-
 /// The bytes of the section `entry`, whole, borrowed or read into a buffer reserved in
 /// `held`.
 pub(crate) fn whole<'f, S: ByteSource>(
@@ -528,10 +651,10 @@ fn lengthen<T: Copy + Default>(
         let size = size_of::<T>() as u64;
         let (old, new) = (buf.capacity() as u64 * size, len as u64 * size);
         if new > MAX_READ {
-            return Err(Stop::NoMemory(None));
+            return Err(Stop::TooLarge(new));
         }
         held.try_resize(held.bytes().max(old + new))
-            .map_err(|refused| Stop::NoMemory(Some(refused)))?;
+            .map_err(Stop::Budget)?;
         buf.reserve_exact(len - buf.len());
         held.shrink(held.bytes().saturating_sub(buf.capacity() as u64 * size));
     }
@@ -577,10 +700,16 @@ pub(crate) fn scan<S: ByteSource + Sync>(
     data: &Bytes<'_, S>,
     events: Option<&AdjacencyEvents<'_>>,
     memory: &Memory,
-    digest: bool,
-) -> Result<Scan, Stop> {
+    Pass { digest, sums }: Pass,
+) -> Result<(Scan, Reservation), Stop> {
     let nodes = index.nodes();
     let many_events = events.is_some_and(|e| e.events() > index.entries());
+    // The group starts, and the leaves once: at most a group per GROUP nodes and per
+    // GROUP entries, and one more.
+    let groups = u64::from(nodes / GROUP) + index.entries() / u64::from(GROUP) + 2;
+    let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    held.try_grow(groups * (4 + if digest { 32 } else { 0 }))
+        .map_err(Stop::Budget)?;
     let starts = group_starts(index);
     let decoder = Decoder::best();
     let per_task = par::map_ranges(starts.len() - 1, GROUPS_PER_TASK, |groups| {
@@ -641,9 +770,11 @@ pub(crate) fn scan<S: ByteSource + Sync>(
                     if let Some(leaf) = &mut leaf {
                         leaf.entry(t, m);
                     }
-                    found.loops += u64::from(t == v);
-                    found.forward = found.forward.wrapping_add(pair(v, t).wrapping_mul(m));
-                    found.backward = found.backward.wrapping_add(pair(t, v).wrapping_mul(m));
+                    if sums {
+                        found.loops += u64::from(t == v);
+                        found.forward = found.forward.wrapping_add(pair(v, t).wrapping_mul(m));
+                        found.backward = found.backward.wrapping_add(pair(t, v).wrapping_mul(m));
+                    }
                 }
             }
             if let Some(leaf) = leaf {
@@ -652,7 +783,68 @@ pub(crate) fn scan<S: ByteSource + Sync>(
         }
         Ok(found)
     });
-    per_task
-        .into_iter()
-        .try_fold(Scan::default(), |all, task| Ok(all.add(task?)))
+    let mut all = Scan {
+        leaves: Vec::with_capacity(if digest { starts.len() - 1 } else { 0 }),
+        ..Scan::default()
+    };
+    for task in per_task {
+        all.add(task?);
+    }
+    Ok((all, held))
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_core::MemorySource;
+
+    use super::*;
+    use crate::adjacency::encode;
+
+    /// A source that is never mapped, as a file written through a sink.
+    struct Unmapped(MemorySource<Vec<u8>>);
+
+    impl ByteSource for Unmapped {
+        fn len(&self) -> u64 {
+            self.0.len()
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+            self.0.read_at(offset, buf)
+        }
+    }
+
+    /// An index larger than the limit on one buffer is read a part at a time: the
+    /// identity of a graph whose index passes the limit is still computed.
+    #[test]
+    fn an_index_above_the_buffer_limit_is_read_by_parts() {
+        let n = 20_000_u32;
+        let mut offsets = vec![0_u64];
+        let mut targets = Vec::new();
+        for v in 0..n {
+            let mut list: Vec<u32> = [(v * 7 + 1) % n, (v * 13 + 5) % n]
+                .into_iter()
+                .filter(|&t| t != v)
+                .collect();
+            list.sort_unstable();
+            list.dedup();
+            targets.extend(list);
+            offsets.push(targets.len() as u64);
+        }
+        let e = encode(&offsets, &targets).unwrap();
+        let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+            .unwrap();
+        w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+            .unwrap();
+        let entries: Vec<Entry> = w.entries().cloned().collect();
+        let mapped = compute(w.sink(), &entries, true, &Memory::unlimited()).unwrap();
+        let source = Unmapped(w.into_sink());
+        let limit = e.index.len() as u64 - 1;
+        let memory = Memory::unlimited();
+        let by_parts = compute_within(&source, &entries, true, &memory, limit).unwrap();
+        assert_eq!(by_parts, mapped);
+        // Read whole, the index would not fit.
+        let whole = read_part(&source, &entries[1], 0, e.index.len(), limit);
+        assert!(matches!(whole, Err(DigestError::TooLarge(_))));
+    }
 }

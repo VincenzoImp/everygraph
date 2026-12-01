@@ -43,11 +43,16 @@ fn record(operation: &str) -> Provenance {
             algorithm: "blake3".into(),
             digest: vec![9; 32],
         }],
-        // The container reads the graph identity from the graph's record (spec § 6).
-        parameters: [("graph", "ab".repeat(32)), ("seed", "42".to_owned())]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
+        // The container reads the graph identity from the graph's record, made for the
+        // adjacency sections of `base_file` (spec § 6).
+        parameters: [
+            ("graph", "ab".repeat(32)),
+            ("graph.sections", base_sections()),
+            ("seed", "42".to_owned()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect(),
     }
 }
 
@@ -66,6 +71,14 @@ fn contents<S: ByteSource>(file: &Container<S>) -> BTreeMap<String, Vec<u8>> {
 
 /// A small graph-like file: a provenance record, two sections that refer to it, one
 /// of an unknown kind, one empty.
+/// What the identity of `base_file`'s record was computed from: BLAKE3 of the hashes of
+/// its adjacency's index and data.
+fn base_sections() -> String {
+    let mut hashes = blake3::hash(&bytes(1, 300)).as_bytes().to_vec();
+    hashes.extend_from_slice(blake3::hash(&bytes(2, 5000)).as_bytes());
+    blake3::hash(&hashes).to_hex().to_string()
+}
+
 fn base_file() -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_provenance("provenance/ingest", &record("ingest"))

@@ -6,7 +6,9 @@
 #![forbid(unsafe_code)]
 
 use everygraph_core::{Memory, MemorySource};
+use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
+use everygraph_format::identity;
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
 use everygraph_kernels::pagerank::PageRank;
 use everygraph_kernels::run::{
@@ -29,24 +31,21 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
         run(&Operation::Degrees, &Lanes::out(&plan, false), &memory)
     })
     .unwrap();
-    // A graph file whose graph record gives the identity `digits` repeated.
-    let file = |digits: &str| {
+    // A graph file of the lists `targets`, with the identity the build records.
+    let file = |targets: &[u32]| {
+        let e = encode(&[0, 1, 2], targets).unwrap();
         let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-        let mut record = Provenance::default();
-        record.parameters.insert("graph".into(), digits.repeat(64));
-        w.add_provenance("p", &record).unwrap();
-        w.add_section(
-            "adjacency.out.index",
-            Kind::ADJACENCY_INDEX,
-            b"a",
-            Some("p"),
-        )
-        .unwrap();
+        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+            .unwrap();
+        w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+            .unwrap();
+        let record = Provenance::default();
+        identity::seal(&mut w, "p", record, true, &Memory::unlimited()).unwrap();
         w
     };
-    let graph = file("a").graph_identity().unwrap();
+    let graph = file(&[1, 0]).graph_identity().unwrap();
     // The file was replaced while the run computed: it now holds another graph.
-    let mut replaced = file("b");
+    let mut replaced = file(&[1, 1]);
     let refused = store(
         &mut replaced,
         &Operation::Degrees,

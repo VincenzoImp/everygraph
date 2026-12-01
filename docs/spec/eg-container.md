@@ -248,22 +248,28 @@ columns (each has a digest of its own, below), results and every other section d
 enter it. So adding the in-adjacency or a column keeps every stored result.
 
 The build computes it after the id mapping and writes it into the provenance record of
-`adjacency.out.index` as the parameter `graph`, 64 lowercase hexadecimal digits. A reader
-takes it from there and never computes it; `everygraph verify --deep` computes it from the
-lists and compares. A file whose `adjacency.out.index` refers to no record, or to one
-without a well-formed `graph`, records no identity: no result is served from it or stored
-in it, and it must be built again. A file without `adjacency.out.index` holds no graph; its
-identity is that of the graph of no node, undirected.
+`adjacency.out.index` as the parameter `graph`, 64 lowercase hexadecimal digits, with the
+parameter `graph.sections`: BLAKE3 of the 32-byte hashes of `adjacency.out.index`,
+`adjacency.out.data` and, when the file holds it, `adjacency.out.events`, in this order,
+as 64 lowercase hexadecimal digits. A reader takes the identity from the record, and only
+while `graph.sections` matches the hashes of those sections in the table of contents: a
+record does not vouch for bytes written after it. It never computes the identity;
+`everygraph verify --deep` computes it from the lists and compares. A file whose
+`adjacency.out.index` refers to no record, or to one without a well-formed `graph`, or
+whose `graph.sections` does not match, records no identity: no result is served from it
+or stored in it, and it must be built again. A file without `adjacency.out.index` holds
+no graph; its identity is that of the graph of no node, undirected.
 
 With `n` nodes, `P` pairs (the entries of the out-adjacency), `E` events (`P` without a
-`.events` section) and `e(v)` the number of entries before the list of `v`
-(`eg-adjacency.md` § 3):
+`.events` section), `e(v)` the number of entries before the list of `v`
+(`eg-adjacency.md` § 3), and `directed` the parameter `directed` (`true` or `false`) of
+the same record, which `verify` also reads:
 
 ```
 groups    the nodes, cut into runs of consecutive nodes: node v starts a group when v is
           a multiple of 65,536 (0 included), or when ⌊e(v) / 65,536⌋ ≠ ⌊e(v − 1) / 65,536⌋
 leaf(g)   BLAKE3, over the nodes v of group g in order, of
-            the degree of v                  u64
+            the number of entries of v's list  u64
             then, for each neighbour t of v in increasing order:
               t                              u32
               the events of the pair (v, t)  u64, only when E > P
@@ -275,7 +281,9 @@ identity  BLAKE3 of
             leaf(0), …, leaf(G − 1)          32 bytes each, for the G groups in order
 ```
 
-Neighbours are `u32`: a graph of this version has fewer than 2^32 nodes (ADR 0003). A group
+A graph of no node has no group. Neighbours are `u32` while `n` ≤ 2^32, and `u64` from
+there on, so that the 64-bit ids of ADR 0003 need no new rule; a graph of this version
+has fewer than 2^32 nodes. A group
 holds at most 65,536 nodes, and at most about 65,536 entries but for one long list. Its
 bounds are a function of the degrees alone: the build and `verify` hash groups in
 parallel, and no choice of the encoding (blocks, records cut into chunks) moves them.
@@ -283,7 +291,10 @@ parallel, and no choice of the encoding (blocks, records cut into chunks) moves 
 **Column digests.** Each property column (`eg-columns.md`) has a **digest** of its values.
 The build computes it with the graph identity and writes it into the record of the
 column's section of kind 7, as the parameter `digest.<section name>` (for example
-`digest.adjacency.out.pair/arrow/weight`), 64 lowercase hexadecimal digits. The columns of
+`digest.adjacency.out.pair/arrow/weight`): the digest, then a space, then the 32-byte hash
+of the column section it was computed from, each as 64 lowercase hexadecimal digits. A
+reader takes the digest only while that hash is the section's hash in the table of
+contents; a column written again has no digest until a new record gives one. The columns of
 the in-adjacency (`adjacency.in.*`, the values of the out-adjacency's columns in another
 order) and the columns of results have none. For a column of `r` rows whose type has the
 layout code `c` and parameters `p1` and `p2` (`eg-columns.md` § 2, § 4; `p1` written as 0
@@ -311,21 +322,30 @@ lists (rule R8 of `docs/research/review-2026-12/r9-dynamic/synthesis.md` § 3):
   known, `algorithm` `"eg-column"`, `digest` the column's 32-byte digest;
 - a stored result, in the order the operation read them (a layout reads a hierarchy, a
   hierarchy a community partition): `name` the section it read, `bytes` its length,
-  `modified` not known, `algorithm` `"blake3"`, `digest` its 32-byte section hash.
+  `modified` not known, `algorithm` `"blake3"`, `digest` its 32-byte section hash;
+- and every input of the kinds above that a result it read names: **inputs are listed
+  transitively**. A writer refuses a result that reads a stored result without naming
+  that result's column inputs and section inputs too. So one level of checks finds a
+  change anywhere below: a result computed from a result that read a column is stale as
+  soon as that column changes, before the result in between is computed again.
 
-A result is **stale** when the file no longer holds one of these as it was: a column
-whose digest changed or that is gone, a result section that was replaced or removed. A
-stale result is never served, and a listing names the inputs that changed. A writer
-refuses to store a result whose inputs are not those the file holds. So a changed column
-leaves every result that did not read it served, and a reader walks the chain of a
-result without computing anything again.
+A result is **stale** when the file no longer holds one of its inputs as it was: a column
+whose digest changed, is gone, or no longer has a digest of its bytes; a section of the
+file whose hash changed; a result section that was replaced or removed. An input that
+names no section of the file (a file a build read, `algorithm` `"blake3"` over the
+input file) is not checked here: it is the record's fingerprint of what lies outside the
+file. A stale result is never served, and a listing names the inputs that changed. A
+writer refuses to store a result whose inputs are not those the file holds. So a changed
+column leaves every result that did not read it served, and a reader checks a result
+without computing anything again.
 
 **The identity of a segmented file is a chain over its batches** (§ 13; ADR 0028, S6).
 `id_0` is the identity of the base run's graph, computed as above, and recorded in the
 manifest when the first segment is appended. After the append of batch `k`, the identity
 is `id_k = BLAKE3(id_{k−1} ‖ digest_k)`, the two values as 32 bytes each, where `digest_k`
-is the **batch digest**: the identity, by the rule above, of the graph that batch `k`'s
-run holds, as the append first wrote it. The manifest records each batch digest at the
+is the **batch digest**: the identity, by the rule above, of the lists that batch `k`'s
+run holds, as the append first wrote them, with `n` the node count `n_k` after the batch
+and the directedness of the file. The manifest records each batch digest at the
 append; it is never recomputed. A merge or a compaction writes new runs but keeps the
 manifest's batch digests, so it never changes the identity: a file whose runs were all
 merged keeps its manifest, required bit 0 and `id_k`. `verify` checks a merged run byte

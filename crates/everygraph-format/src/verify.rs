@@ -30,7 +30,7 @@
 //! source that is not mapped, each piece's bytes are read into a buffer reserved against
 //! the caller's [`Memory`], so the memory used is that of the largest pieces, not of the
 //! file. Symmetry and transposition are compared through a sum of pair hashes, each
-//! times the pair's stored events, in constant memory per block. Each provenance record is decoded once.
+//! times the pair's stored events, in constant memory per group. Each provenance record is decoded once.
 //!
 //! The identifier dictionary (`ids.*`) is checked by `everygraph_ingest::ids`, which this
 //! crate does not depend on.
@@ -46,7 +46,7 @@ use crate::adjacency::{AdjacencyEvents, AdjacencyIndex, FormatError};
 use crate::container::layout::{self, BLOCK_USIZE, Block, HEADER_USED, MAGIC, padded, small};
 use crate::container::read::hash_range;
 use crate::container::{Container, ContainerError, Entry, GRAPH_ADJACENCY, Kind, MAX_TOC_BYTES};
-use crate::identity::{Bytes, Scan, Stop, graph_identity, scan, whole};
+use crate::identity::{Bytes, Pass, Scan, Stop, graph_identity, scan, whole};
 
 /// The largest section whose hash [`Depth::Fast`] checks.
 pub const FAST_SECTION_BYTES: u64 = 1 << 20;
@@ -514,19 +514,17 @@ fn check_adjacency<S: ByteSource + Sync>(
         return Ok(None);
     }
     let graph = base == GRAPH_ADJACENCY;
-    let scan = match scan(
-        &index,
-        &data,
-        events.as_ref(),
-        memory,
-        graph && declared.is_some(),
-    ) {
+    let pass = Pass {
+        digest: graph && declared.is_some(),
+        sums: true,
+    };
+    let (scan, _groups) = match scan(&index, &data, events.as_ref(), memory, pass) {
         Ok(scan) => scan,
         Err(Stop::Bad(node, what)) => {
             report.problem(Some(&data_name), format!("node {node}: {what}"));
             return Ok(None);
         }
-        Err(Stop::NoMemory(_)) => {
+        Err(Stop::Budget(_) | Stop::TooLarge(_)) => {
             unchecked(report);
             return Ok(None);
         }
@@ -578,6 +576,19 @@ fn check_adjacency<S: ByteSource + Sync>(
                 Some(&index_name),
                 "its provenance holds no graph identity (`graph`)",
             ),
+            (_, Some(_))
+                if param("graph.sections")
+                    != Some(&*crate::identity::hex(&crate::identity::sections_hash(
+                        index_entry,
+                        data_entry,
+                        file.get(&events_name),
+                    ))) =>
+            {
+                report.problem(
+                    Some(&index_name),
+                    "its provenance gives the identity of other sections (`graph.sections`)",
+                );
+            }
             (Some(directed @ ("false" | "true")), Some(stored)) => {
                 let events = events
                     .as_ref()
