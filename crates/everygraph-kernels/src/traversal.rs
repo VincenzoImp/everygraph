@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{Memory, MemoryKind, Reservation, SegVec, par, usize_of};
+use everygraph_core::{Memory, NodeArray, SegVec, par, usize_of};
 
 use crate::edge_map::{Error, NodeList, Plan, Reduce, Source, one_segment, one_segment_mut};
 
@@ -43,15 +43,13 @@ pub struct Bfs {
 #[derive(Debug)]
 pub struct Hops {
     /// Hops from the source; [`UNREACHED`] where it is not reached.
-    pub distance: Vec<AtomicU32>,
+    pub distance: NodeArray<AtomicU32>,
     /// With [`Bfs::parents`]: the smallest node one hop closer to the source with an
     /// edge to the node; [`UNREACHED`] at the source and where it is not reached.
-    pub parent: Option<Vec<AtomicU32>>,
+    pub parent: Option<NodeArray<AtomicU32>>,
     /// The number of nodes at each distance, from 0, reserved in the budget: a path has
     /// as many levels as nodes.
     pub levels: SegVec<u64>,
-    /// The budget held by `distance` and `parent`.
-    pub held: Reservation,
 }
 
 /// Hop distances from `source` by direction-optimizing BFS (Beamer, SC'12), along the
@@ -83,10 +81,14 @@ pub fn bfs<'g, S: Source>(
             "bfs: in-lists with another number of entries",
         ));
     }
-    let words = if p.parents { 8 } else { 4 };
-    let held = memory.reserve("bfs state", MemoryKind::Anonymous, u64::from(n) * words)?;
-    let depth = unreached(n);
-    let at = out.per_node(&depth)?;
+    let depth = unreached(n, memory)?;
+    // Made before the search, so that a budget too small for it refuses before the work.
+    let parent = if p.parents {
+        Some(unreached(n, memory)?)
+    } else {
+        None
+    };
+    let at = out.per_node(one_segment(&depth)?)?;
     at[source].store(0, Relaxed);
     let max_hops = p.max_hops.unwrap_or(u32::MAX - 1);
     let mut levels = SegVec::new(memory, "bfs levels");
@@ -175,9 +177,8 @@ pub fn bfs<'g, S: Source>(
             }
         }
     }
-    let parent = if p.parents {
-        let parent = unreached(n);
-        let up = out.per_node(&parent)?;
+    if let Some(parent) = &parent {
+        let up = out.per_node(one_segment(parent)?)?;
         out.scan(
             (),
             |u| at[u].load(Relaxed) < max_hops,
@@ -190,21 +191,22 @@ pub fn bfs<'g, S: Source>(
                 }
             },
         )?;
-        Some(parent)
-    } else {
-        None
-    };
+    }
     Ok(Hops {
         distance: depth,
         parent,
         levels,
-        held,
     })
 }
 
-/// `n` cells holding [`UNREACHED`], filled in parallel; the caller reserves them.
-fn unreached(n: u32) -> Vec<AtomicU32> {
-    par::collect(usize_of(n), GRAIN, |_| AtomicU32::new(UNREACHED))
+/// `n` cells holding [`UNREACHED`], reserved against `memory`.
+fn unreached(n: u32, memory: &Memory) -> Result<NodeArray<AtomicU32>, Error> {
+    Ok(NodeArray::try_from_fn(
+        memory,
+        "bfs state",
+        usize_of(n),
+        |_| AtomicU32::new(UNREACHED),
+    )?)
 }
 
 /// Sources per batch of [`multi_bfs`]: the bits of a word.
@@ -217,9 +219,9 @@ pub struct MultiHops {
     /// the largest distance from any source.
     pub levels: Vec<Vec<u64>>,
     /// Per node: the sum of its distances from the sources that reach it.
-    pub distance_sum: SegVec<u64>,
+    pub distance_sum: NodeArray<u64>,
     /// Per node: the number of sources that reach it.
-    pub reached: SegVec<u32>,
+    pub reached: NodeArray<u32>,
 }
 
 /// One count per source of a batch, added lane by lane.
@@ -260,16 +262,20 @@ pub fn multi_bfs<S: Source>(
 ) -> Result<MultiHops, Error> {
     let n = usize_of(inn.nodes());
     let max_hops = max_hops.unwrap_or(u32::MAX);
-    let mut distance_sum = SegVec::try_with_len(memory, "distance sums", n, 0)?;
-    let mut reached = SegVec::try_with_len(memory, "sources reached", n, 0)?;
+    let mut distance_sum = NodeArray::try_from_fn(memory, "distance sums", n, |_| 0)?;
+    let mut reached = NodeArray::try_from_fn(memory, "sources reached", n, |_| 0)?;
     let mut levels: Vec<Vec<u64>> = Vec::new();
-    let _held = memory.reserve("seen bits", MemoryKind::Anonymous, n as u64 * 8)?;
-    let mut frontier = SegVec::try_with_len(memory, "frontier bits", n, 0_u64)?;
-    let mut next = SegVec::try_with_len(memory, "next bits", n, 0_u64)?;
+    let seen = NodeArray::try_from_fn(memory, "seen bits", n, |_| AtomicU64::new(0))?;
+    let mut frontier = NodeArray::try_from_fn(memory, "frontier bits", n, |_| 0_u64)?;
+    let mut next = NodeArray::try_from_fn(memory, "next bits", n, |_| 0_u64)?;
     for (b, batch) in sources.chunks(BATCH).enumerate() {
         let first = b * BATCH;
-        let seen: Vec<AtomicU64> = par::collect(n, GRAIN, |_| AtomicU64::new(0));
-        let at = inn.per_node(&seen)?;
+        for segment in seen.segments() {
+            par::for_each_range(segment.len(), GRAIN, |r| {
+                segment[r].iter().for_each(|w| w.store(0, Relaxed));
+            });
+        }
+        let at = inn.per_node(one_segment(&seen)?)?;
         frontier.fill(0);
         next.fill(0);
         let full = u64::MAX >> (BATCH - batch.len());
@@ -278,9 +284,7 @@ pub fn multi_bfs<S: Source>(
                 "multi-source bfs: a source that is not a node",
             ))?;
             at[v].fetch_or(1 << k, Relaxed);
-            if let Some(word) = frontier.get_mut(v.index()) {
-                *word |= 1 << k;
-            }
+            frontier[v.index()] |= 1 << k;
         }
         add_level(&mut levels, 0, first, &[1; BATCH][..batch.len()]);
         let mut level = 0;

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Every path of `everygraph_core::SegVec` and `ScratchPool` where the budget says yes
-//! and the allocator says no: the error is `MemoryError::AllocationFailed`, and the
-//! budget is left holding exactly what is still allocated.
+//! Every path of `everygraph_core::SegVec`, `NodeArray` and `ScratchPool` where the
+//! budget says yes and the allocator says no: the error is
+//! `MemoryError::AllocationFailed`, and the budget is left holding exactly what is still
+//! allocated.
 //!
 //! It needs a global allocator that can refuse, which needs `unsafe`. The test lives
-//! here because `everygraph-core` forbids `unsafe` in all its crate roots, tests
-//! included (`tools/check_core_portability.py`), and this crate is where the
-//! operating system — and its `unsafe` — is allowed.
+//! here because `everygraph-core` forbids `unsafe` in its test crates
+//! (`tools/check_core_portability.py`), and this crate is where the operating system —
+//! and its `unsafe` — is allowed.
 
 use std::sync::{Arc, Barrier};
 
-use everygraph_core::{Budget, Memory, MemoryError, ScratchPool, SegVec};
+use everygraph_core::{Budget, Memory, MemoryError, NodeArray, ScratchPool, SegVec};
 
 mod refusing {
     //! A global allocator that passes everything to `System`, except that the test
@@ -135,6 +136,23 @@ fn a_refused_segment_keeps_those_already_allocated() {
     assert_eq!(vec.reserved_bytes(), 256);
     vec.try_reserve(600).unwrap();
     assert_eq!(budget.used(), 600);
+}
+
+/// A new array in three segments: the first is granted, the second refused. Nothing is
+/// left allocated or reserved.
+#[test]
+fn a_refused_array_holds_nothing() {
+    let (budget, memory) = budget();
+    let result = refusing(256, 1, || {
+        NodeArray::try_from_fn_segmented(&memory, "bytes", 600, 8, |_| 1_u8)
+    });
+    assert_eq!(result.unwrap_err(), failed("bytes", 256));
+    assert_eq!(budget.used(), 0);
+    let result = refusing(256, 0, || {
+        NodeArray::try_from_fn(&memory, "bytes", 600, |_| 1_u8)
+    });
+    assert_eq!(result.unwrap_err(), failed("bytes", 600));
+    assert_eq!(budget.used(), 0);
 }
 
 #[test]

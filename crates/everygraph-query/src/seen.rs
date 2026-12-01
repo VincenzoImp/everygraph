@@ -7,7 +7,7 @@
 //! it is no larger than this query's largest table; a larger one is given back, and a
 //! table of the first size is made.
 
-use everygraph_core::{Memory, SegVec, usize_of, widen};
+use everygraph_core::{Memory, NodeArray, SegVec, usize_of, widen};
 use everygraph_kernels::edge_map::one_segment_mut;
 
 use crate::QueryError;
@@ -31,7 +31,7 @@ enum Mode {
     },
     /// A bit per node of a graph of `n` nodes, and the nodes set, to empty it.
     Bits {
-        words: SegVec<u64>,
+        words: NodeArray<u64>,
         n: u32,
         set: SegVec<u32>,
     },
@@ -113,7 +113,7 @@ impl Seen {
                 };
                 let words = usize_of(n).div_ceil(64);
                 self.mode = Mode::Bits {
-                    words: SegVec::try_with_len(&self.memory, purpose, words, 0)?,
+                    words: NodeArray::try_from_fn(&self.memory, purpose, words, |_| 0)?,
                     n,
                     set: SegVec::new(&self.memory, purpose),
                 };

@@ -13,11 +13,14 @@
 //! state (#47), the proof WCC, BFS (#49) — on the same graph made symmetric, over the raw and the
 //! compressed source, and hashes their results: the same kernels must compile to wasm32
 //! and give the native bytes.
+//!
+//! [`node_array_hash`] writes a `NodeArray` in small segments, so that wasm32 indexes
+//! across segment ends as it does for arrays above 1 GiB.
 
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{ByteSource, Memory, MemorySource, NodeId, par};
+use everygraph_core::{ByteSource, Memory, MemorySource, NodeArray, NodeId, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::{pagerank, proof, traversal};
@@ -137,7 +140,7 @@ fn kernels_on<S: Source>(source: &S) -> u64 {
         };
         let strength = s.as_slice().expect("one segment");
         let rank = pagerank::pagerank::<_, f64>(&g, strength, &p, &memory).expect("pagerank");
-        let (labels, _) = proof::wcc(&plan, &memory).expect("wcc");
+        let labels = proof::wcc(&plan, &memory).expect("wcc");
         let bfs = traversal::Bfs::default();
         let depth = traversal::bfs(&plan, Some(&plan), 0, &bfs, &memory).expect("bfs");
         let load = |a: &AtomicU32| u64::from(a.load(Relaxed));
@@ -190,6 +193,54 @@ pub fn kernels_hash(nodes: u32, edges: u32, seed: u64) -> u64 {
     let adjacency = Adjacency::new(&index, &encoded.data).expect("the data part");
     let compressed = kernels_on(&Compressed::new(adjacency));
     if raw == compressed { raw } else { 0 }
+}
+
+/// Log2 of the elements per segment in [`node_array_hash`].
+const SMALL_SEGMENT: u32 = 10;
+
+/// The number of segments and the hash of an array of `len` atomics in segments of
+/// 2^[`SMALL_SEGMENT`] elements, each written from a random other element's position,
+/// then read into a plain array of the same segments.
+///
+/// # Panics
+///
+/// If the arrays do not fit in memory.
+#[must_use]
+pub fn node_array_hash(len: u32, seed: u64) -> (u64, u64) {
+    let memory = Memory::unlimited();
+    let len = usize::try_from(len).expect("u32 fits in usize");
+    let sums =
+        NodeArray::try_from_fn_segmented(&memory, "toy", len, SMALL_SEGMENT, |_| AtomicU64::new(0))
+            .expect("atomics");
+    par::for_each_range(len, GRAIN, |r| {
+        for i in r {
+            let mut state = seed ^ i as u64;
+            let at = usize::try_from(splitmix64(&mut state) % len as u64).expect("below len");
+            sums[at].fetch_add(i as u64 + 1, Relaxed);
+        }
+    });
+    let plain = NodeArray::try_from_fn_segmented(&memory, "toy", len, SMALL_SEGMENT, |i| {
+        sums[i].load(Relaxed) ^ i as u64
+    })
+    .expect("values");
+    assert_eq!(plain.as_slice().is_none(), len > 1 << SMALL_SEGMENT);
+    let segments = plain.segments().count() as u64;
+    (segments, fnv1a64(plain.iter().copied()))
+}
+
+/// The entry point Node calls for [`node_array_hash`]: the hash; the segments are
+/// [`everygraph_toy_node_array_segments`].
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn everygraph_toy_node_array_hash(len: u32, seed: u64) -> u64 {
+    node_array_hash(len, seed).1
+}
+
+/// The segments of [`node_array_hash`].
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn everygraph_toy_node_array_segments(len: u32, seed: u64) -> u64 {
+    node_array_hash(len, seed).0
 }
 
 /// The entry point Node calls for [`kernels_hash`].

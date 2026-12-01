@@ -62,7 +62,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
-use everygraph_core::{ExactSum, Memory, MemoryKind, SegVec, usize_of};
+use everygraph_core::{ExactSum, Memory, MemoryKind, NodeArray, SegVec, usize_of};
 
 use crate::degrees::{Loop, scaled_strengths};
 use crate::edge_map::{
@@ -197,7 +197,7 @@ impl Default for Eigenvector {
 #[derive(Debug)]
 pub struct Ranks<F: Copy> {
     /// The values.
-    pub values: SegVec<F>,
+    pub values: NodeArray<F>,
     /// The iterations run.
     pub iterations: u32,
     /// The L1 change of the last iteration; infinite if none ran, or if `PageRank` ran
@@ -220,7 +220,7 @@ pub fn strength<S: Source>(
     weights: Option<&[f64]>,
     directed: bool,
     memory: &Memory,
-) -> Result<SegVec<f64>, Error> {
+) -> Result<NodeArray<f64>, Error> {
     let scale = match weights {
         Some(w) => column_scale(w, out.source().entries(), f64::EXPONENTS)?,
         None => 1.0,
@@ -275,9 +275,10 @@ pub fn pagerank<S: Source, F: Real>(
         _ => loops(g, memory)?,
     };
     let inv_n = 1.0 / float(n as u64);
-    let mut contrib = SegVec::try_with_len(memory, "pagerank contributions", n, F::ZERO)?;
-    let mut next = SegVec::try_with_len(memory, "pagerank next", n, F::ZERO)?;
-    let mut rank = SegVec::try_with_len(memory, "pagerank", n, F::from_f64(inv_n))?;
+    let mut contrib = NodeArray::try_from_fn(memory, "pagerank contributions", n, |_| F::ZERO)?;
+    let mut next = NodeArray::try_from_fn(memory, "pagerank next", n, |_| F::ZERO)?;
+    let uniform = F::from_f64(inv_n);
+    let mut rank = NodeArray::try_from_fn(memory, "pagerank", n, |_| uniform)?;
     let sinks: u64 = plan.vertices(one_segment_mut(&mut contrib)?, |sinks, c, i, v, _| {
         if s[v] == 0.0 {
             *sinks += 1;
@@ -370,8 +371,8 @@ pub fn eigenvector<S: Source>(
     };
     let looped = loops(g, memory)?;
     let start = 1.0 / float(n as u64);
-    let mut x = SegVec::try_with_len(memory, "eigenvector", n, start)?;
-    let mut y = SegVec::try_with_len(memory, "eigenvector next", n, 0.0)?;
+    let mut x = NodeArray::try_from_fn(memory, "eigenvector", n, |_| start)?;
+    let mut y = NodeArray::try_from_fn(memory, "eigenvector next", n, |_| 0.0)?;
     let (mut iterations, mut change) = (0, f64::INFINITY);
     while iterations < p.max_iter && change >= p.tol {
         let xs = plan.per_node(one_segment(&x)?)?;

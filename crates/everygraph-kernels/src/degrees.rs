@@ -18,7 +18,7 @@
 //! any thread count. A directed strength, out plus in, is rounded twice, so it may
 //! differ in the last bits from a sum over the projection's pairs.
 
-use everygraph_core::{Memory, SegVec};
+use everygraph_core::{Memory, NodeArray};
 
 use crate::edge_map::{Error, Plan, Source, all, one_segment_mut};
 
@@ -45,9 +45,9 @@ pub fn degrees<S: Source>(
     plan: &Plan<'_, '_, S>,
     memory: &Memory,
     own: Loop,
-) -> Result<SegVec<u32>, Error> {
+) -> Result<NodeArray<u32>, Error> {
     let n = usize::try_from(plan.nodes()).expect("a node count in memory");
-    let mut out = SegVec::try_with_len(memory, "degrees", n, 0_u32)?;
+    let mut out = NodeArray::try_from_fn(memory, "degrees", n, |_| 0_u32)?;
     count(plan, one_segment_mut(&mut out)?, own, |d| {
         u32::try_from(d).expect("a degree below 2^32")
     })?;
@@ -93,7 +93,7 @@ pub fn strengths<S: Source>(
     memory: &Memory,
     weights: Option<&[f64]>,
     own: Loop,
-) -> Result<SegVec<f64>, Error> {
+) -> Result<NodeArray<f64>, Error> {
     scaled_strengths(plan, memory, weights, 1.0, own)
 }
 
@@ -106,13 +106,13 @@ pub(crate) fn scaled_strengths<S: Source>(
     weights: Option<&[f64]>,
     scale: f64,
     own: Loop,
-) -> Result<SegVec<f64>, Error> {
+) -> Result<NodeArray<f64>, Error> {
     if weights.is_some_and(|w| (w.len() as u64) < plan.source().entries()) {
         return Err(Error::Invalid("weights: fewer than the entries"));
     }
     let n =
         usize::try_from(plan.nodes()).map_err(|_| Error::Invalid("a node count above memory"))?;
-    let mut out = SegVec::try_with_len(memory, "strengths", n, 0.0_f64)?;
+    let mut out = NodeArray::try_from_fn(memory, "strengths", n, |_| 0.0_f64)?;
     let column = one_segment_mut(&mut out)?;
     let Some(weights) = weights else {
         count(plan, column, own, exact)?;

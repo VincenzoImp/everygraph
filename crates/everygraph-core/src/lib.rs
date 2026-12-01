@@ -22,8 +22,10 @@
 //!   the `parallel` feature and on the calling thread without it, with equal results.
 //! - Memory accounting: [`Budget`] (the accountant), [`Memory`] (the handle kernels
 //!   receive), [`Reservation`], and the containers that own both a buffer and its
-//!   reservation: [`SegVec`], an array in segments of at most
-//!   [`MAX_ALLOCATION_BYTES`], and [`ScratchPool`], per-thread scratch. Every large
+//!   reservation: [`NodeArray`], the fixed-length array of per-node or per-entry
+//!   state, which applies the segment rule (ADR 0002); [`SegVec`], a vector that
+//!   grows, in segments of at most [`MAX_ALLOCATION_BYTES`]; and [`ScratchPool`],
+//!   per-thread scratch. Every large
 //!   allocation goes through them, and a request that does not fit the budget is
 //!   refused before anything is allocated (DESIGN D2, D11). Their buffers come from
 //!   the accountant's [`Pages`], which a native build points at an allocator that maps
@@ -55,16 +57,18 @@
 //! - **Dependencies.** Neither clippy nor the wasm32 build sees what a dependency does:
 //!   a crate that walks directories builds for wasm32 without complaint. The same
 //!   script compares the dependency tree with an allow-list.
-//! - **`unsafe`** is forbidden, so the crate cannot declare a foreign function or make
-//!   a system call of its own.
+//! - **`unsafe`** is denied, and allowed in one module, `node_array/fill.rs`, for one
+//!   `set_len` (CONTRIBUTING.md, "`unsafe`"). `tools/check_core_portability.py` checks
+//!   that no other file allows it and that the crate declares no foreign function, so
+//!   it cannot make a system call of its own.
 //!
 //! Not checked: blocking. `Mutex::lock`, `Condvar::wait`, `Barrier::wait` and a channel
 //! `recv` compile everywhere and must not be reached on a browser's main thread.
 
 // `forbid`, not `deny`: an inner `#[allow]` of any of these is a compile error (E0453).
-// `tools/check_core_portability.py` checks that this line stays.
+// `tools/check_core_portability.py` checks that this line stays. `unsafe_code` is denied
+// by the workspace and allowed in `node_array/fill.rs` alone.
 #![forbid(
-    unsafe_code,
     clippy::disallowed_methods,
     clippy::disallowed_types,
     clippy::disallowed_macros
@@ -78,6 +82,7 @@ mod ids;
 pub mod le;
 pub mod math;
 mod memory;
+mod node_array;
 pub mod par;
 pub mod rng;
 mod scratch;
@@ -96,6 +101,7 @@ pub use memory::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryError, MemoryKind, MemoryProbe,
     MemoryReport, Pages, PurposeUsage, Reservation, SystemMemory,
 };
+pub use node_array::{NodeArray, Placement};
 pub use scratch::ScratchPool;
 pub use seg_vec::{MAX_ALLOCATION_BYTES, SegColumns, SegRows, SegVec};
 pub use segment::{AlignedBuf, DEFAULT_SEGMENT_SIZE, SEGMENT_ALIGN, SegmentReader, Segments};

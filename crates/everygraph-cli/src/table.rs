@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{
-    ByteSource, InsufficientBudget, Memory, MemoryKind, NodeId, Reservation, SegVec,
+    ByteSource, InsufficientBudget, Memory, MemoryKind, NodeArray, NodeId, Reservation,
 };
 use everygraph_ingest::ids::{ColumnType, Dictionary, DictionaryError, KeyKind};
 use everygraph_io::table::{Format, TableWriter, Type, Values};
@@ -146,7 +146,7 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
 
 /// The values of a column as a slice: one segment, which `run::run` and `run::stored`
 /// make sure of.
-fn slice<T: Copy>(v: &SegVec<T>) -> &[T] {
+fn slice<T>(v: &NodeArray<T>) -> &[T] {
     v.as_slice().expect("a result column of one segment")
 }
 
@@ -655,10 +655,7 @@ mod tests {
 
     fn column(values: &[u32]) -> Column {
         let memory = Memory::unlimited();
-        let mut v = SegVec::try_with_len(&memory, "t", values.len(), 0_u32).unwrap();
-        for (i, x) in values.iter().enumerate() {
-            v[i] = *x;
-        }
+        let v = NodeArray::try_from_fn(&memory, "t", values.len(), |i| values[i]).unwrap();
         Column::U32 {
             values: v,
             null: Some(u32::MAX),
@@ -711,10 +708,8 @@ mod tests {
     #[test]
     fn decimals_tell_the_values_shown_apart() {
         let memory = Memory::unlimited();
-        let mut v = SegVec::try_with_len(&memory, "t", 3, 0.0_f64).unwrap();
-        v[0] = 0.123_456_7;
-        v[1] = 0.123_456_8;
-        v[2] = 0.5;
+        let values = [0.123_456_7, 0.123_456_8, 0.5];
+        let v = NodeArray::try_from_fn(&memory, "t", 3, |i| values[i]).unwrap();
         assert_eq!(decimals(&Column::F64(v), &[0, 1, 2]), 7);
     }
 

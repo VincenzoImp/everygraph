@@ -567,7 +567,7 @@ fn kernels<S: Source>(
             let rank = pagerank::pagerank::<_, f64>(&g, s.as_slice().unwrap(), &p, &memory)
                 .unwrap()
                 .values;
-            let (labels, _) = proof::wcc(&plan, &memory).unwrap();
+            let labels = proof::wcc(&plan, &memory).unwrap();
             let before = plan.work();
             let bfs = traversal::Bfs::default();
             let depth = traversal::bfs(&plan, Some(&plan), plan.nodes() / 2, &bfs, &memory)

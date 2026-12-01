@@ -19,7 +19,7 @@ use arrow_array::{
 use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer, ScalarBuffer, ToByteSlice};
 use arrow_schema::ffi::FFI_ArrowSchema;
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
-use everygraph_core::{Memory, MemoryError, MemoryKind, Reservation, SegVec};
+use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, Reservation};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyList, PyTuple};
@@ -30,9 +30,9 @@ use crate::graph::Shared;
 const BATCH_ROWS: usize = 1 << 20;
 
 /// A segment of a shared array, as the bytes of an Arrow buffer.
-struct Segment<T: Copy>(Arc<SegVec<T>>, usize);
+struct Segment<T>(Arc<NodeArray<T>>, usize);
 
-impl<T: Copy + arrow_buffer::ArrowNativeType> AsRef<[u8]> for Segment<T> {
+impl<T: arrow_buffer::ArrowNativeType> AsRef<[u8]> for Segment<T> {
     fn as_ref(&self) -> &[u8] {
         self.0
             .segments()
@@ -64,7 +64,7 @@ fn primitive<A: ArrowPrimitiveType>(owner: impl AsRef<[u8]> + Send + 'static) ->
 }
 
 /// The chunks of a column that lends `values` to Arrow, one per segment, without a copy.
-pub(crate) fn lend<A>(values: SegVec<A::Native>) -> Vec<ArrayRef>
+pub(crate) fn lend<A>(values: NodeArray<A::Native>) -> Vec<ArrayRef>
 where
     A: ArrowPrimitiveType,
     A::Native: Send + Sync,
@@ -73,7 +73,7 @@ where
         return vec![Arc::new(PrimitiveArray::<A>::from_iter_values([]))];
     }
     let values = Arc::new(values);
-    (0..values.segments().len())
+    (0..values.segments().count())
         .map(|i| primitive::<A>(Segment(Arc::clone(&values), i)))
         .collect()
 }
@@ -85,7 +85,7 @@ where
 ///
 /// A bitmap that does not fit the budget.
 pub(crate) fn lend_u32(
-    values: SegVec<u32>,
+    values: NodeArray<u32>,
     null: Option<u32>,
     memory: &Memory,
 ) -> Result<Vec<ArrayRef>, MemoryError> {

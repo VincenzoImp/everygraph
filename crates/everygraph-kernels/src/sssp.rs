@@ -35,9 +35,9 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
-use everygraph_core::{Memory, MemoryKind, Reservation, par, usize_of};
+use everygraph_core::{Memory, NodeArray, par, usize_of};
 
-use crate::edge_map::{Error, Node, NodeList, NodeSet, PerNode, Plan, Row, Source};
+use crate::edge_map::{Error, Node, NodeList, NodeSet, PerNode, Plan, Row, Source, one_segment};
 use crate::weights;
 
 /// Nodes a worker may hold in its local queue for bucket fusion (`GraphIt`'s 1,000).
@@ -67,11 +67,9 @@ pub struct Sssp {
 pub struct Distances {
     /// The bits of each node's distance as an `f64`: `f64::INFINITY` where the node is
     /// not reached. [`Distances::get`] reads one.
-    pub bits: Vec<AtomicU64>,
+    pub bits: NodeArray<AtomicU64>,
     /// The bucket width used.
     pub delta: f64,
-    /// The budget held by `bits`.
-    pub held: Reservation,
 }
 
 impl Distances {
@@ -146,10 +144,11 @@ pub fn sssp<S: Source>(
         _ => delta(out, costs),
     };
     let n = out.nodes();
-    let held = memory.reserve("sssp distances", MemoryKind::Anonymous, u64::from(n) * 8)?;
     let infinity = f64::INFINITY.to_bits();
-    let bits: Vec<AtomicU64> = par::collect(usize_of(n), GRAIN, |_| AtomicU64::new(infinity));
-    let dist = out.per_node(&bits)?;
+    let bits = NodeArray::try_from_fn(memory, "sssp distances", usize_of(n), |_| {
+        AtomicU64::new(infinity)
+    })?;
+    let dist = out.per_node(one_segment(&bits)?)?;
     dist[source].store(0.0_f64.to_bits(), Relaxed);
     let (near, far) = (out.node_set(memory)?, out.node_set(memory)?);
     near.insert(source);
@@ -208,11 +207,7 @@ pub fn sssp<S: Source>(
             return Err(e);
         }
     }
-    Ok(Distances {
-        bits,
-        delta: width,
-        held,
-    })
+    Ok(Distances { bits, delta: width })
 }
 
 /// The smallest distance of `list`'s nodes. Non-negative `f64`s order as their bits do.

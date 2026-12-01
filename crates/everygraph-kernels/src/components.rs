@@ -28,9 +28,8 @@ use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::rng::{Purpose, below, draw};
-use everygraph_core::{Memory, MemoryKind, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
-use crate::Atomics;
 use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix};
 
 /// Nodes per task of the passes outside the drivers.
@@ -113,8 +112,7 @@ fn giant<'g, S: Source>(plan: &Plan<'_, 'g, S>, parent: &NodeCells<'g>) -> Optio
 }
 
 /// Weakly connected components: `labels[v]` is the smallest node of the component of
-/// `v`. Returned as the atomics they were computed in, with the reservation that holds
-/// them ([`wcc_state_bytes`]).
+/// `v`. Returned as the atomics they were computed in ([`wcc_state_bytes`]).
 ///
 /// Lists may hold the node itself (a kept loop), which joins nothing.
 ///
@@ -125,7 +123,7 @@ pub fn wcc<S: Source>(
     plan: &Plan<'_, '_, S>,
     memory: &Memory,
     options: WccOptions,
-) -> Result<Atomics, Error> {
+) -> Result<NodeArray<AtomicU32>, Error> {
     let parent = plan.node_cells(memory)?;
     let mut skip = None;
     if options.sample && plan.source().entries() >= 3 * u64::from(plan.nodes()) {
@@ -180,7 +178,7 @@ pub fn wcc<S: Source>(
 pub struct Numbered {
     /// The number of each node's component: 0 for the largest; of two of equal size,
     /// the one with the earlier node comes first (`docs/api-sketch.md` § 2.12).
-    pub component: SegVec<u32>,
+    pub component: NodeArray<u32>,
     /// The number of nodes of each component, by number: not increasing.
     pub sizes: SegVec<u32>,
 }
@@ -196,7 +194,7 @@ pub struct Numbered {
 /// # Panics
 ///
 /// Never: sizes and numbers are counted before they are used as positions.
-pub fn number(labels: &[AtomicU32], memory: &Memory) -> Result<Numbered, Error> {
+pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered, Error> {
     let n = labels.len();
     let invalid = Error::Invalid("component labels: not the smallest node of each component");
     let label = |v: usize| ix(labels[v].load(Relaxed).into());
@@ -209,12 +207,7 @@ pub fn number(labels: &[AtomicU32], memory: &Memory) -> Result<Numbered, Error> 
     }
     // Sizes, by root. Runs of equal labels are added at once, so the giant component's
     // counter is not taken once per node.
-    let _held = memory.reserve(
-        "component sizes by node",
-        MemoryKind::Anonymous,
-        n as u64 * 4,
-    )?;
-    let size: Vec<AtomicU32> = par::collect(n, GRAIN, |_| AtomicU32::new(0));
+    let size = NodeArray::try_from_fn(memory, "component sizes by node", n, |_| AtomicU32::new(0))?;
     par::for_each_range(n, GRAIN, |r| {
         let mut run = (usize::MAX, 0);
         for v in r {
@@ -281,11 +274,8 @@ pub fn number(labels: &[AtomicU32], memory: &Memory) -> Result<Numbered, Error> 
         size[v].store(*next, Relaxed);
         *next += 1;
     }
-    let mut component = SegVec::try_with_len(memory, "component numbers", n, 0_u32)?;
-    component.for_each_chunk_mut(GRAIN, |first, out| {
-        for (i, c) in out.iter_mut().enumerate() {
-            *c = size[label(first + i)].load(Relaxed);
-        }
-    });
+    let component = NodeArray::try_from_fn(memory, "component numbers", n, |v| {
+        size[label(v)].load(Relaxed)
+    })?;
     Ok(Numbered { component, sizes })
 }

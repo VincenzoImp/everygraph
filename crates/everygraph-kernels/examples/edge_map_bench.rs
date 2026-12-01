@@ -52,7 +52,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 use everygraph_core::{ByteSource, Memory, MemorySource, par};
@@ -191,7 +191,7 @@ fn time_plan<S: Source>(
                 (hash, format!("{{\"iters\": {iters}}}"))
             }
             "wcc" | "cc" | "cc-one-pass" => {
-                let (labels, _held) = match kernel {
+                let labels = match kernel {
                     "wcc" => proof::wcc(plan, memory),
                     _ => {
                         let sample = kernel == "cc";
@@ -204,7 +204,7 @@ fn time_plan<S: Source>(
                 }
                 .expect("wcc");
                 secs.push(t.elapsed().as_secs_f64());
-                let labels: Vec<u32> = labels.into_iter().map(AtomicU32::into_inner).collect();
+                let labels: Vec<u32> = labels.iter().map(|l| l.load(Relaxed)).collect();
                 let components = labels.iter().zip(0..).filter(|&(&l, v)| l == v).count();
                 (
                     fnv(labels.iter().map(|&l| u64::from(l))),
@@ -218,11 +218,7 @@ fn time_plan<S: Source>(
                 };
                 let hops = bfs(plan, Some(plan), hub, &p, memory).expect("bfs");
                 secs.push(t.elapsed().as_secs_f64());
-                let depth: Vec<u32> = hops
-                    .distance
-                    .into_iter()
-                    .map(AtomicU32::into_inner)
-                    .collect();
+                let depth: Vec<u32> = hops.distance.iter().map(|d| d.load(Relaxed)).collect();
                 let reached = depth.iter().filter(|&&d| d != UNREACHED).count();
                 let sum: u64 = depth
                     .iter()
@@ -231,7 +227,7 @@ fn time_plan<S: Source>(
                     .sum();
                 let parents = hops
                     .parent
-                    .map_or(0, |p| fnv(p.into_iter().map(|x| u64::from(x.into_inner()))));
+                    .map_or(0, |p| fnv(p.iter().map(|x| u64::from(x.load(Relaxed)))));
                 let summary = format!(
                     "{{\"source\": {hub}, \"reached\": {reached}, \"depth_sum\": {sum}, \
                      \"levels\": {}, \"parents_hash\": \"{parents:016x}\"}}",
@@ -273,9 +269,9 @@ fn time_plan<S: Source>(
                 (hash, summary)
             }
             "kcore" => {
-                let (core, _held) = kcore(plan, memory).expect("kcore");
+                let core = kcore(plan, memory).expect("kcore");
                 secs.push(t.elapsed().as_secs_f64());
-                let core: Vec<u32> = core.into_iter().map(AtomicU32::into_inner).collect();
+                let core: Vec<u32> = core.iter().map(|c| c.load(Relaxed)).collect();
                 let max = core.iter().copied().max().unwrap_or(0);
                 let sum: u64 = core.iter().map(|&c| u64::from(c)).sum();
                 (
@@ -302,9 +298,9 @@ fn time_pair<S: Source>(out: &S, inn: &S, a: &Args, settings: Settings) -> (Vec<
         let mut labels = Vec::new();
         for _ in 0..reps {
             let t = Instant::now();
-            let (l, _held) = scc(&po, &pi, &memory).expect("scc");
+            let l = scc(&po, &pi, &memory).expect("scc");
             secs.push(t.elapsed().as_secs_f64());
-            labels = l.into_iter().map(AtomicU32::into_inner).collect();
+            labels = l.iter().map(|x| x.load(Relaxed)).collect();
         }
         let r = reps.max(1) as u64;
         let (wo, wi) = (po.work(), pi.work());

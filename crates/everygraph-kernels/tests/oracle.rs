@@ -36,10 +36,10 @@
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{BlockCache, CacheSettings, Memory, SegVec, par};
+use everygraph_core::{BlockCache, CacheSettings, Memory, NodeArray, SegVec, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
 use everygraph_io::{FileSource, MmapSource, PoolSettings, ReadPool};
 use everygraph_kernels::components::{WccOptions, wcc};
@@ -232,8 +232,8 @@ fn run_kernel<S: Source>(
         alternate: config.regime == Regime::Stream,
     };
     let e = |e: everygraph_kernels::edge_map::Error| e.to_string();
-    let load = |cells: Vec<AtomicU32>| -> Vec<u32> {
-        cells.into_iter().map(AtomicU32::into_inner).collect()
+    let load = |cells: NodeArray<AtomicU32>| -> Vec<u32> {
+        cells.iter().map(|a| a.load(Relaxed)).collect()
     };
     let reals = |v: &[f64]| Output::Reals(v.iter().map(|&x| Some(x)).collect());
     let directed = p.directed;
@@ -277,14 +277,14 @@ fn run_kernel<S: Source>(
                 };
                 wcc(&po, &memory, options)
                     .map_err(e)
-                    .map(|(l, _)| Output::Labels(load(l)))
+                    .map(|l| Output::Labels(load(l)))
             }
             Kernel::Scc => scc(&po, &pi, &memory)
                 .map_err(e)
-                .map(|(l, _)| Output::Labels(load(l))),
+                .map(|l| Output::Labels(load(l))),
             Kernel::CoreNumber => kcore(&po, &memory)
                 .map_err(e)
-                .map(|(c, _)| Output::Ints(load(c).into_iter().map(|c| Some(c.into())).collect())),
+                .map(|c| Output::Ints(load(c).into_iter().map(|c| Some(c.into())).collect())),
             Kernel::Degree | Kernel::DegreeOut | Kernel::DegreeIn => {
                 let own = if *kernel == Kernel::Degree {
                     Loop::Twice

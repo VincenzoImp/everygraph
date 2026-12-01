@@ -21,9 +21,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::{Budget, Memory, MemorySource, par};
+use everygraph_core::{Budget, Memory, MemorySource, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source};
@@ -182,8 +182,8 @@ struct All {
     multi: (Vec<Vec<u64>>, Vec<u64>, Vec<u32>),
 }
 
-fn load(cells: Vec<AtomicU32>) -> Vec<u32> {
-    cells.into_iter().map(AtomicU32::into_inner).collect()
+fn load(cells: NodeArray<AtomicU32>) -> Vec<u32> {
+    cells.iter().map(|a| a.load(Relaxed)).collect()
 }
 
 fn run_all<S: Source>(
@@ -232,7 +232,7 @@ fn run_all<S: Source>(
                 depth: load(hops.distance),
                 parent: load(hops.parent.unwrap()),
                 levels: hops.levels.iter().copied().collect(),
-                sssp: d.bits.into_iter().map(AtomicU64::into_inner).collect(),
+                sssp: d.bits.iter().map(|a| a.load(Relaxed)).collect(),
                 multi: (
                     multi.levels,
                     multi.distance_sum.iter().copied().collect(),

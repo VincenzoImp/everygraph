@@ -5,8 +5,9 @@
 tools/wasm-toy computes the degree of every node of a generated graph through the
 public pieces of everygraph-core (`ByteSource`, `NodeId`, `par::map_ranges`), and runs
 kernels of the edge-map framework (PageRank, the proof WCC, BFS; everygraph-kernels)
-on the same graph over the raw and the compressed source, and hashes the results. This
-script
+on the same graph over the raw and the compressed source, and hashes the results. It
+also writes a `NodeArray` in segments of 1,024 elements, so that wasm32 indexes across
+segment ends (`node-array`, with the number of segments). This script
 
 1. builds and runs it natively, with the `parallel` feature (rayon), and
 2. builds it for wasm32-unknown-unknown without threads, runs the module in Node,
@@ -52,7 +53,8 @@ def main():
     module = TARGET_DIR / "wasm32-unknown-unknown" / "release" / "everygraph_wasm_toy.wasm"
     wasm = run(["node", str(TOY / "run.mjs"), str(module), *GRAPH])
     print(f"wasm32: {wasm}")
-    if native and native == wasm and "kernels-hash" in wasm and "hash=0000000000000000" not in wasm:
+    crossed = "node-array" in wasm and "segments=1 " not in wasm
+    if native and native == wasm and "kernels-hash" in wasm and crossed and "hash=0000000000000000" not in wasm:
         print("ok: the native and the wasm32 runs agree")
         return 0
     print("FAILED: the native and the wasm32 runs differ")

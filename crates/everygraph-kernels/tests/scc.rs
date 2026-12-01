@@ -18,7 +18,7 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Budget, Memory, MemorySource, par};
@@ -115,8 +115,8 @@ fn labels<S: Source>(out: &S, inn: &S, threads: usize, chunk: u64) -> (Vec<u32>,
         settings: Settings,
     ) -> (Vec<u32>, Work, Work) {
         Plan::with_pair(out, inn, memory, settings, |po, pi| {
-            let (l, _held) = scc(&po, &pi, memory).unwrap();
-            let l = l.into_iter().map(AtomicU32::into_inner).collect();
+            let l = scc(&po, &pi, memory).unwrap();
+            let l = l.iter().map(|a| a.load(Relaxed)).collect();
             (l, po.work(), pi.work())
         })
         .unwrap()
@@ -330,8 +330,8 @@ fn a_hub_reached_by_many_sources_reserves_only_the_pairs_it_finds() {
     let budget = Arc::new(Budget::new(u64::MAX));
     let memory = Memory::from(budget.clone());
     let labels = Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
-        let (l, _held) = scc(&po, &pi, &memory).unwrap();
-        l.into_iter().map(AtomicU32::into_inner).collect::<Vec<_>>()
+        let l = scc(&po, &pi, &memory).unwrap();
+        l.iter().map(|a| a.load(Relaxed)).collect::<Vec<_>>()
     })
     .unwrap();
     assert_eq!(

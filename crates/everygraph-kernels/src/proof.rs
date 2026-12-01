@@ -8,11 +8,10 @@
 //! which samples first neighbours only. The production kernel is [`crate::components`]; this one stays
 //! as the first-neighbour baseline of its A/B (#48).
 
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use everygraph_core::Memory;
+use everygraph_core::{Memory, NodeArray};
 
-use crate::Atomics;
 use crate::edge_map::{Error, Node, NodeCells, Plan, Source, all};
 
 /// Hooks the larger of the two roots under the smaller: the final label of a component
@@ -57,12 +56,15 @@ fn sample_frequent<'g, S: Source>(
 /// Weakly connected components of a symmetric graph by Afforest (two sampling rounds,
 /// then every list outside the most frequent component; the lab's `wcc_afforest`).
 /// Each label is the smallest node of its component; the labels are returned as the
-/// atomics they were computed in, with the reservation that holds them.
+/// atomics they were computed in.
 ///
 /// # Errors
 ///
 /// From the plan's source, or the labels do not fit in the budget.
-pub fn wcc<S: Source>(plan: &Plan<'_, '_, S>, memory: &Memory) -> Result<Atomics, Error> {
+pub fn wcc<S: Source>(
+    plan: &Plan<'_, '_, S>,
+    memory: &Memory,
+) -> Result<NodeArray<AtomicU32>, Error> {
     const ROUNDS: usize = 2;
     let comp = plan.node_cells(memory)?;
     for r in 0..ROUNDS {
