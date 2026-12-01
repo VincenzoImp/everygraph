@@ -42,6 +42,7 @@ cites are deleted; git keeps them.
 | `m1-12-viewer-no-gpu` | #26, the lab viewer without a discrete GPU | FINDINGS § M1-12, `results/` (exploratory) | kept | #77 runs `measure_viewer.mjs` on the product viewer |
 | `m1-13-compressed` | #118, the default storage end to end | FINDINGS § M1-13 | code deleted | compressed storage is the product default (ADR 0004) |
 | `m1-15-mmap-hints-block-cache` | #172, mmap hints and a budgeted block cache | FINDINGS § M1-15, ADR 0029, `results/README.md` | code deleted | its spec `mmap-hints` is retired |
+| `m1-17-chunked-hub-records` | #174, chunked hub records before the `.eg` freeze | `README.md`, FINDINGS § M1-17, `docs/spec/eg-adjacency.md` § 4 | kept | it reproduces the decision of § 4; its arms (`ch ab`) are the starting point for intersections against hubs past RAM (#472) |
 | `m1-18-layout-baseline` | #175, our map layout against published large-graph layouts | FINDINGS § M1-18, `results/README.md` | kept | #67 measures the product layout with its metrics |
 | `m1-20-ldbc-graphalytics` | #177, LDBC Graphalytics as oracle and workload | FINDINGS § M1-20 | code deleted | `everygraph-oracle ldbc` checks the product |
 | `m2-03-codec` | #30, the production codec measured | `docs/spec/eg-adjacency.md` § 7, § 8 | kept | harness of `codec.toml`; the measured code is `everygraph-format` |

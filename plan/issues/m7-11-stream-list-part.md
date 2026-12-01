@@ -10,7 +10,7 @@ labels: type:feature, area:engine, P2, risk:medium, size:S
 - Cliff C6 (`docs/research/review-2026-12/audit/cliffs.md`): with hub lists and a small budget, each thread holds a hub-sized buffer, and the planner drops threads one by one until the peak fits. Reading parts removes the hub-sized buffer.
 - The sources are compressed (in memory or streamed), raw and view since {{#f0-01-sources}}; {{#f1-04-source-seal}} gives non-core methods defaults (REPORT § 6.6, § 6.13). The compressed stream is the only streamed source; it decodes a prefix alone since PR #291.
 
-**Design.** Read by offsets: the compressed stream reads the records that cover the part (the chunked hub records of {{#m1-17-chunked-hub-records}} where they exist, else whole records with prefix decode).
+**Design.** Read by offsets: the compressed stream reads the record from its start up to the part, with prefix decode: version 1 has no restart points inside a record ({{#m1-17-chunked-hub-records}}, `docs/spec/eg-adjacency.md` § 4), so a later part continues from the entry and byte where the earlier part stopped.
 
 **Acceptance criteria**
 - [ ] The query budget sweep (`crates/everygraph-query/tests/budget.rs`) and the kernels' oracle pass on the compressed stream in every read mode.
