@@ -27,4 +27,4 @@ labels: type:feature, area:python, P0, risk:medium, size:M
 
 **Design reference.** `docs/api-sketch.md` § 3.2 (`Graph` methods), § 3.4 (`Table`), § 6 (every public name); `design/preview/api.md`. Names, parameters and printed forms do not change.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-18-registry-shape}}

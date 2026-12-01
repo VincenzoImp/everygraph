@@ -17,7 +17,7 @@ labels: type:infra, area:launch, P0, risk:low, size:M
 **Design**
 - Production practice: Polars, DuckDB and Ruff release from CI by tag with trusted publishing, changelog and upgrade notes.
 - Versioning: semver for the API; separate version numbers for `.eg` and `.egmap` with the compatibility promise that files written by 0.1 stay readable.
-- Release automation: crates.io, PyPI (wheels from {{#m6-02-wheels}}), npm (the viewer), a GitHub release with CLI binaries and checksums.
+- Release automation: crates.io, PyPI (wheels from {{#m6-02-wheels}}), npm (the viewer), a GitHub release with CLI binaries and checksums. The release workflow first calls `.github/workflows/reproducible.yml` (two clean builds of the CLI and the wheel compared byte for byte, {{#f2-08-supply-chain}}) and stops if they differ.
 - Changelog since the last pre-release (operations whose output changed are named, {{#f5-02-api-stability}}), upgrade notes from the pre-releases, the security contact.
 - README: a 30-second demo (animated map), quickstart, an honest comparison table, links to the benchmark report. No telemetry, stated.
 - Launch material: a post with the method behind each claim, a short demo video, posts for Hacker News, relevant subreddits and the network-science and graph-database communities.

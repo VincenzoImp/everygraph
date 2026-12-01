@@ -27,4 +27,4 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 
 **Design reference.** `docs/api-sketch.md` § 2 (results, § 2.12 tie rules), § 3.3 (views), § 7 (names); `docs/ux-contract.md` § 3 (plans and refusals); `design/preview/style/terminal.html` and `notebook.html` (the plan card); `design/DECISIONS.md`.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}, {{#f1-18-registry-shape}}
