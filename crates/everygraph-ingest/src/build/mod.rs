@@ -17,8 +17,9 @@
 //!    for this pass, twice when something is in memory (the scatter counts first).
 //! 4. **Lists.** Bucket after bucket, in node order, each node's items are sorted; equal
 //!    targets are one pair, with their number of items as its events; the list is
-//!    encoded (module `finish`). Records go straight to the data section; the index and the
-//!    `.events` section (ADR 0028) are written at the end.
+//!    encoded (module `finish`). Records go straight to the data section; the statistics
+//!    (`docs/spec/eg-adjacency.md` § 3.3), the index and the `.events` section (ADR 0028)
+//!    are written at the end, the statistics counted on the way.
 //!
 //! When everything fits, nothing is written but the output: no spill.
 //!
@@ -88,6 +89,8 @@ pub const OUT_DATA: &str = "adjacency.out.data";
 pub const OUT_INDEX: &str = "adjacency.out.index";
 /// The `.events` section of the out-adjacency, when some pair has more than one event.
 pub const OUT_EVENTS: &str = "adjacency.out.events";
+/// The statistics of the out-adjacency (`docs/spec/eg-adjacency.md` § 3.3).
+pub const OUT_STATS: &str = "adjacency.out.stats";
 /// The data of the in-adjacency of a directed graph: the transpose of the out-adjacency
 /// (DESIGN D6), derived from it.
 pub const IN_DATA: &str = "adjacency.in.data";
@@ -96,6 +99,8 @@ pub const IN_INDEX: &str = "adjacency.in.index";
 /// The `.events` section of the in-adjacency: present exactly when the out-adjacency
 /// has one.
 pub const IN_EVENTS: &str = "adjacency.in.events";
+/// The statistics of the in-adjacency.
+pub const IN_STATS: &str = "adjacency.in.stats";
 /// The provenance record of the build.
 pub const PROVENANCE: &str = "provenance/ingest";
 
@@ -104,6 +109,7 @@ const OUT: Names = Names {
     data: OUT_DATA,
     index: OUT_INDEX,
     events: OUT_EVENTS,
+    stats: OUT_STATS,
 };
 
 /// What happens to a row from a node to itself (`docs/spec/graph-semantics.md` § 2.3).
@@ -682,18 +688,19 @@ pub struct KeyCounts {
 
 impl<'a, D: ByteSource> Keys<'a, D> {
     /// The keys of another run: its dictionary, its digests as [`blocks`](Self::blocks)
-    /// wrote them, and its counts.
+    /// wrote them, held in `memory`, and its counts.
     ///
     /// # Errors
     ///
-    /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests.
+    /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests;
+    /// [`BuildError::Budget`] when the digests do not fit.
     pub fn from_parts(
         dictionary: Dictionary<'a, D>,
         blocks: &[u8],
         counts: KeyCounts,
+        memory: &Memory,
     ) -> Result<Self, BuildError> {
-        let fingerprints =
-            rows::Fingerprints::from_le_bytes(blocks).ok_or(BuildError::InputChanged)?;
+        let fingerprints = rows::Fingerprints::from_le_bytes(memory, blocks)?;
         Ok(Self {
             dictionary,
             fingerprints,
@@ -748,7 +755,7 @@ where
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
     progress.begin(Phase::Reading, Some(widen(blocks)));
-    let fingerprints = rows::Fingerprints::new(blocks);
+    let fingerprints = rows::Fingerprints::new(memory, blocks)?;
     let keys = TextKeys::new(reader, &fingerprints, progress);
     // A row is at least `0 0` and a line end, so the text holds at most `bytes / 2 + 1`
     // keys: integer keys far above that can only take the hashed form, at any budget.

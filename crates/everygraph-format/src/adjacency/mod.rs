@@ -18,9 +18,14 @@
 //! a third part, the **events** ([`AdjacencyEvents`], announced by index flag bit 1),
 //! gives each entry's event offsets (ADR 0028).
 //!
+//! The **statistics** of an adjacency ([`AdjacencyStats`], its `.stats` section) are
+//! counts of its lists that a planner reads without a pass over them: a degree
+//! histogram, hubs, entries per node range, loops and log-gap bits. A file without the
+//! section gets its degree counts from the index ([`DegreeProfile::of`]).
+//!
 //! [`encode`] encodes a CSR held in memory. A build that does not hold the graph writes
 //! the same bytes list by list: [`append_record`] for the data, [`IndexBuilder`] for the
-//! index and [`encode_events`] for the events.
+//! index and its degree counts, and [`encode_events`] for the events.
 //!
 //! [`merge`] encodes the union of two adjacencies, list by list: the undirected
 //! projection of a directed graph from its out- and in-adjacency. [`union_degrees`]
@@ -51,6 +56,7 @@ mod events;
 mod index;
 mod merge;
 mod simd;
+mod stats;
 mod stream;
 mod svb;
 
@@ -65,6 +71,10 @@ pub use events::AdjacencyEvents;
 pub use index::AdjacencyIndex;
 pub use merge::{merge, union_degrees};
 pub use simd::Decoder;
+pub use stats::{
+    AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, LINE_SHIFT, ListCounts, MAX_RANGES,
+    MAX_SECTION_BYTES, STATS_HEAP_BYTES,
+};
 pub use stream::{
     IndexBuilder, append_record, encode_events, events_section_bytes, index_bytes_bound,
     record_bound,

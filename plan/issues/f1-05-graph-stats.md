@@ -28,8 +28,7 @@ Each field in the specification names its reader (a registry formula, `explain`,
 - [ ] The build writes it in the index pass; the build's peak and bytes written change by no more than the record's size (counted in a test)
 - [ ] `verify --deep` recomputes every count from the adjacency and compares (a test with one damaged count)
 - [ ] The container fuzz target covers the section
-- [ ] The planner and `explain` read the counts they need from it (counted in {{#f1-07-planner-v2}}, which reads today's `planner::Graph` fields until this lands)
-- [ ] A file without the section opens and plans the same as one with it (a test)
-- [ ] Entries per node reaches the planner's graph view (a test)
+- [ ] A file without the section opens with the same degree counts as one with it (a test)
+- The planner and `explain` reading the counts, a file without the section planning the same, and entries per node in the planner's graph view moved to {{#f1-07-planner-v2}}: the planner had another owner when this issue was built.
 - [ ] Tier-2 review (on-disk format)
 

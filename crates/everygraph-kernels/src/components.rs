@@ -28,9 +28,9 @@ use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::rng::{Purpose, below, draw};
-use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 
-use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix};
+use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix, one_segment, one_segment_mut};
 
 mod entry;
 pub(crate) use entry::ENTRY;
@@ -182,8 +182,6 @@ pub struct Numbered {
     /// The number of each node's component: 0 for the largest; of two of equal size,
     /// the one with the earlier node comes first (`docs/api-sketch.md` § 2.12).
     pub component: NodeArray<u32>,
-    /// The number of nodes of each component, by number: not increasing.
-    pub sizes: SegVec<u32>,
 }
 
 /// Numbers the components of `labels`, where `labels[v]` is the smallest node of the
@@ -192,12 +190,14 @@ pub struct Numbered {
 /// # Errors
 ///
 /// [`Error::Invalid`] if a label is not the smallest node of a component that holds
-/// itself; [`Error::Memory`] if the result does not fit in the budget.
+/// itself; [`Error::Memory`] if the result does not fit in the budget;
+/// [`Error::Invalid`] for labels in more than one segment (#169).
 ///
 /// # Panics
 ///
 /// Never: sizes and numbers are counted before they are used as positions.
 pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered, Error> {
+    let labels = one_segment(labels)?;
     let n = labels.len();
     let invalid = Error::Invalid("component labels: not the smallest node of each component");
     let label = |v: usize| ix(labels[v].load(Relaxed).into());
@@ -211,6 +211,7 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
     // Sizes, by root. Runs of equal labels are added at once, so the giant component's
     // counter is not taken once per node.
     let size = NodeArray::try_from_fn(memory, "component sizes by node", n, |_| AtomicU32::new(0))?;
+    let size = one_segment(&size)?;
     par::for_each_range(n, GRAIN, |r| {
         let mut run = (usize::MAX, 0);
         for v in r {
@@ -246,39 +247,40 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
         })
         .collect();
     let count = offsets[ranges];
-    let mut roots = SegVec::try_with_len(memory, "component roots", count, 0_usize)?;
-    roots.for_each_range_mut(&offsets, NonZeroUsize::MIN, |i, out| {
-        let first = i * GRAIN.get();
-        let nodes = (first..n.min(first + GRAIN.get())).filter(|&v| is_root(v));
-        for (slot, v) in out.iter_mut().zip(nodes) {
-            *slot = v;
-        }
-    })?;
-    let roots = || roots.iter().copied();
+    let mut roots = NodeArray::try_from_fn(memory, "component roots", count, |_| 0_usize)?;
+    par::for_each_range_mut(
+        one_segment_mut(&mut roots)?,
+        &offsets,
+        NonZeroUsize::MIN,
+        |i, out| {
+            let first = i * GRAIN.get();
+            let nodes = (first..n.min(first + GRAIN.get())).filter(|&v| is_root(v));
+            for (slot, v) in out.iter_mut().zip(nodes) {
+                *slot = v;
+            }
+        },
+    );
+    let roots = one_segment(&roots)?;
     // Rank by decreasing size, then by root: the components of size `s` start after all
     // larger ones, and take their numbers in root order.
     let size_of = |v: usize| ix(size[v].load(Relaxed).into());
-    let largest = roots().map(size_of).max().unwrap_or(0);
-    let mut start = SegVec::try_with_len(memory, "components by size", largest + 2, 0_u32)?;
-    for v in roots() {
-        *start.get_mut(size_of(v)).expect("a size up to the largest") += 1;
+    let largest = roots.iter().map(|&v| size_of(v)).max().unwrap_or(0);
+    let mut start = NodeArray::try_from_fn(memory, "components by size", largest + 2, |_| 0_u32)?;
+    let start = one_segment_mut(&mut start)?;
+    for &v in roots {
+        start[size_of(v)] += 1;
     }
     let mut above = 0;
-    for s in (0..=largest).rev() {
-        let here = start.get_mut(s).expect("a size up to the largest");
+    for here in start[..=largest].iter_mut().rev() {
         (*here, above) = (above, above + *here);
     }
-    let mut sizes = SegVec::try_with_len(memory, "component sizes", count, 0_u32)?;
-    for v in roots() {
-        let s = size_of(v);
-        let next = start.get_mut(s).expect("a size up to the largest");
-        *sizes.get_mut(ix((*next).into())).expect("a component") =
-            u32::try_from(s).expect("a size below 2^32");
+    for &v in roots {
+        let next = &mut start[size_of(v)];
         size[v].store(*next, Relaxed);
         *next += 1;
     }
     let component = NodeArray::try_from_fn(memory, "component numbers", n, |v| {
         size[label(v)].load(Relaxed)
     })?;
-    Ok(Numbered { component, sizes })
+    Ok(Numbered { component })
 }

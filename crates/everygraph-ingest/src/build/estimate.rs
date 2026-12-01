@@ -93,8 +93,8 @@ pub struct Estimate {
     /// The items the build sorts, 6 bytes each, or 30 with edge columns
     /// (`regime.working_bytes`).
     pub working_bytes: u64,
-    /// The smallest budget that can hold the blocks in flight and the fixed buffers;
-    /// a budget below it is refused before any work.
+    /// The smallest budget that can hold the blocks in flight, their digests and the fixed
+    /// buffers; a budget below it is refused before any work.
     pub smallest_budget: u64,
     /// The most memory the build will hold.
     pub peak_bytes: u64,
@@ -135,7 +135,9 @@ fn estimate_for<T: FromRow>(
         most_rows: sample.rows_per_block,
         row_bytes: block_bytes_per_row::<T>(),
     };
-    let held = flight.bytes() + fixed_bytes::<T>(threads.get(), &TUNING, columns);
+    // The blocks' digests (`rows::Fingerprints`) live through the whole build.
+    let digests = sample.blocks.saturating_mul(8);
+    let held = flight.bytes() + fixed_bytes::<T>(threads.get(), &TUNING, columns) + digests;
     let smallest_budget = held + DICTIONARY_BYTES;
     let items = sample.rows.saturating_mul(if directed { 1 } else { 2 });
     let adjacencies = if directed && options.in_adjacency {

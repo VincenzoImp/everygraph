@@ -205,7 +205,8 @@ its sections of all three kinds, and one that uses no column may leave them unre
 | 9 | the statistics of a numeric property column (`<scope>/stats/<column>`) | `eg-columns.md` § 5 |
 | 10 | the values of a result in the form written before the stored form of § 6 (EGRES); also a part of a result that holds typed values | § 6 |
 | 11, 12, 13 | an adjacency that is part of a result: its index, data and events, laid out as kinds 2, 3 and 5; it is not the graph's | § 6, `eg-adjacency.md` |
-| 14 … 0x7FFFFFFF | assigned by later specifications (layout, indexes) | — |
+| 14 | the statistics of an adjacency (`<name>.stats`): counts of its lists that a planner reads without a pass over them; optional | `eg-adjacency.md` § 3.3 |
+| 15 … 0x7FFFFFFF | assigned by later specifications (layout, indexes) | — |
 | 0x80000000 … 0xFFFFFFFF | private and experimental use; never assigned | — |
 
 The **codec** says how the stored bytes encode the content. Version 1.0 defines only 0:

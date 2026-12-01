@@ -13,7 +13,7 @@ labels: type:feature, area:python, P1, risk:low, size:M
   - a graph profile in one call;
   - bound parameters in filters (`g.filter(edges="value > $x", params={"x": 10})`, as GDS does).
 - The graph profile had no building issue (audit `issues.md`, #183). Two precedents: NetworKit's profiles and NetworkX 3.7's `describe()` (r12 T18).
-- The stats section ({{#f1-05-graph-stats}}, REPORT § 6.2) is written at build: degree histograms in log2 buckets (out, in, union), lists above each power of two, self-loops and multiplicity. So the degree part of the profile is read, not computed.
+- The `.stats` sections ({{#f1-05-graph-stats}}, `docs/spec/eg-adjacency.md` § 3.3) are written at build: a degree histogram in log2 buckets for each adjacency (out, and in on a directed graph; the union is not written at build), the lists and entries above each power of two, and self-loops; the largest multiplicity is the provenance parameter `multiplicity.max`. So the degree part of the profile is read, not computed.
 
 **Design**
 - Naming rule: a method is named for what you get (`docs/api-sketch.md` § 2).
