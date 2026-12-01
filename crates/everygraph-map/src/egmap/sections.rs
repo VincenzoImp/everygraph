@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use everygraph_core::{le, usize_of};
 
+use super::pmtiles::Span;
 use super::write::MapInfo;
 use super::{EgmapError, MAX_DECODED_BYTES, invalid, malformed};
 
@@ -211,12 +212,17 @@ pub(super) fn table_len(head: &[u8]) -> Result<usize, EgmapError> {
         .ok_or_else(|| malformed("a section table that does not fit"))
 }
 
+/// A parsed section table: the arrays of known element types, and the spans of the
+/// arrays skipped for an element type this version does not know (§ 5.1).
+pub(super) struct Table {
+    pub info: MapInfo,
+    pub sections: Vec<Section>,
+    pub skipped: Vec<Span>,
+}
+
 /// Parses the table, given exactly its bytes, and checks it against a file of
 /// `file_len` bytes (§ 5.1, § 5.3).
-pub(super) fn parse_table(
-    bytes: &[u8],
-    file_len: u64,
-) -> Result<(MapInfo, Vec<Section>), EgmapError> {
+pub(super) fn parse_table(bytes: &[u8], file_len: u64) -> Result<Table, EgmapError> {
     if bytes[44..48] != [0; 4] {
         return Err(malformed("reserved section table bytes are not zero"));
     }
@@ -227,6 +233,8 @@ pub(super) fn parse_table(
         summary: le::u32_at(bytes, 40),
     };
     let mut sections: Vec<Section> = Vec::new();
+    let mut skipped = Vec::new();
+    let mut last = "";
     for e in bytes[TABLE_HEADER..].chunks_exact(ENTRY) {
         let raw = &e[..NAME];
         let used = raw.iter().position(|&b| b == 0).unwrap_or(NAME);
@@ -234,11 +242,30 @@ pub(super) fn parse_table(
             .ok()
             .filter(|n| valid_name(n) && raw[used..].iter().all(|&b| b == 0))
             .ok_or_else(|| malformed("a section name is not valid"))?;
-        if sections.last().is_some_and(|s| s.name.as_str() >= name) {
+        if last >= name {
             return Err(malformed("section names are not in increasing order"));
         }
-        let element = Element::from_code(e[32])
-            .ok_or_else(|| malformed(format!("section {name}: an unknown element type")))?;
+        last = name;
+        let Some(element) = Element::from_code(e[32]) else {
+            // A later version's array: skipped, but still inside the file (§ 5.1).
+            let span = Span {
+                offset: le::u64_at(e, 48),
+                len: le::u64_at(e, 56),
+            };
+            if known(name).is_some()
+                || e[33..36] != [0; 3]
+                || span
+                    .offset
+                    .checked_add(span.len)
+                    .is_none_or(|end| end > file_len)
+            {
+                return Err(malformed(format!(
+                    "section {name}: an unknown element type"
+                )));
+            }
+            skipped.push(span);
+            continue;
+        };
         let s = Section {
             name: name.to_owned(),
             element,
@@ -259,11 +286,13 @@ pub(super) fn parse_table(
         sections.push(s);
     }
     check_known(&info, &sections)?;
-    Ok((info, sections))
+    Ok(Table {
+        info,
+        sections,
+        skipped,
+    })
 }
 
-/// The arrays this version defines: their type and length, and which come together
-/// (§ 5.3).
 /// The arrays of the region table (§ 5.3), which every map has.
 pub(super) const REGION_TABLE: [&str; 7] = [
     "regions.communities",
@@ -275,36 +304,41 @@ pub(super) const REGION_TABLE: [&str; 7] = [
     "regions.volume",
 ];
 
+/// The element type of an array this version defines (§ 5.3), or `None` for a name it
+/// does not know.
+fn known(name: &str) -> Option<Element> {
+    Some(match name {
+        "regions.kind" => Element::U8,
+        "regions.parent"
+        | "regions.communities"
+        | "regions.partner"
+        | "adjacency.targets"
+        | "matrix.pairs" => Element::U32,
+        "regions.nodes" | "regions.internal" | "regions.volume" | "adjacency.offsets"
+        | "matrix.offsets" | "matrix.weights" => Element::U64,
+        "positions" => Element::F32,
+        _ => return None,
+    })
+}
+
 pub(super) fn check_known(info: &MapInfo, sections: &[Section]) -> Result<(), EgmapError> {
     let get = |name: &str| sections.iter().find(|s| s.name == name);
-    let plus_one = |n: u64| n.checked_add(1);
-    let regions = Some(info.regions);
-    let expect = [
-        ("regions.parent", Element::U32, regions),
-        ("regions.kind", Element::U8, regions),
-        ("regions.nodes", Element::U64, regions),
-        ("regions.internal", Element::U64, regions),
-        ("regions.volume", Element::U64, regions),
-        ("regions.communities", Element::U32, regions),
-        ("regions.partner", Element::U32, regions),
-        ("positions", Element::F32, info.nodes.checked_mul(2)),
-        ("adjacency.offsets", Element::U64, plus_one(info.nodes)),
-        ("adjacency.targets", Element::U32, None),
-        ("matrix.offsets", Element::U64, plus_one(info.regions)),
-        ("matrix.pairs", Element::U32, None),
-        (
-            "matrix.weights",
-            Element::U64,
-            get("matrix.pairs").map(|s| s.count),
-        ),
-    ];
+    let count = |name: &str| match name {
+        "positions" => info.nodes.checked_mul(2),
+        "adjacency.offsets" => info.nodes.checked_add(1),
+        "matrix.offsets" => info.regions.checked_add(1),
+        "matrix.weights" => get("matrix.pairs").map(|s| s.count),
+        "adjacency.targets" | "matrix.pairs" => None,
+        _ => Some(info.regions),
+    };
     if info.regions == 0 || REGION_TABLE.iter().any(|n| get(n).is_none()) {
         return Err(malformed("the region table is missing"));
     }
-    for (name, element, count) in expect {
-        if let Some(s) = get(name)
-            && (s.element != element || count.is_some_and(|c| c != s.count))
+    for s in sections {
+        if let Some(element) = known(&s.name)
+            && (s.element != element || count(&s.name).is_some_and(|c| c != s.count))
         {
+            let name = &s.name;
             return Err(malformed(format!(
                 "section {name} has the wrong type or length"
             )));

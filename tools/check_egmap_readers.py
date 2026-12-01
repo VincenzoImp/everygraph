@@ -21,7 +21,10 @@
 5. Damaged copies are refused by both the Python and the Rust reader: header counts that
    disagree, a section table of another magic, a cut file, a run length of 2, a header
    max zoom deeper than the tiles, metadata that is not JSON, a tile block numbered 0,
-   a tile whose covering region is taken away, and a region tree 256 deep.
+   a tile whose covering region is taken away, a region tree 256 deep, and a known
+   array name with an unknown element code.
+6. An array of an unknown element code and an unknown name is skipped by both readers,
+   which read the rest of the file the same (§ 5.1).
 
 Usage: uv run --script tools/check_egmap_readers.py
 Exit status 0 if the check passes, 1 otherwise.
@@ -175,7 +178,7 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     sample = WORK / "sample.egmap"
     run([*SAMPLE, "write", sample])
-    rust = same(sample, "the sample")
+    rust = whole = same(sample, "the sample")
     tiles = {key(t): t for t in rust["tiles"]}
     print(f"ok: both readers read the sample: {len(tiles)} tiles, {len(rust['sections'])} arrays, no popping")
     js = official(sample, tiles)
@@ -219,6 +222,23 @@ def main():
     refused("metadata that is not JSON", with_metadata(data, b"not json at all"))
     refused("a tile block number 0", retile(data, block_zero))
     refused("a tile without the region that covers it", retile(data, uncovered))
+    # The entry of `positions`, renamed `positiont` (the order holds), with element code
+    # 200: an array of a later version, which both readers skip (§ 5.1).
+    t0 = 127 + root_len
+    n = struct.unpack_from("<I", data, t0 + 12)[0]
+    e = next(t0 + 48 + 64 * i for i in range(n) if data[t0 + 48 + 64 * i:][:10] == b"positions\0")
+    later = bytearray(data)
+    later[e + 8], later[e + 32] = ord("t"), 200
+    (WORK / "later.egmap").write_bytes(later)
+    read = same(WORK / "later.egmap", "a map with an array of an unknown element type")
+    if read["sections"] != [s for s in whole["sections"] if s["name"] != "positions"] or any(
+        read[k] != whole[k] for k in ("info", "tiles", "metadata")
+    ):
+        raise SystemExit("FAILED: skipping an array of an unknown element type changed what was read")
+    print("ok: an array of an unknown element type: skipped by both, the rest read the same")
+    known = bytearray(data)
+    known[e + 32] = 200
+    refused("a known array name with an unknown element type", bytes(known))
     chain = WORK / "chain.egmap"
     run([*SAMPLE, "chain", "256", chain])
     refused("a region tree 256 deep", chain.read_bytes())

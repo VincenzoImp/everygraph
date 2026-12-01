@@ -396,7 +396,12 @@ impl Shown<'_> {
                 }
                 text.clear();
                 for j in 0..batch.ids.len() {
-                    text.push_str(&self.cells(batch, j, None).join("\t"));
+                    for (k, cell) in self.cells(batch, j, None).iter().enumerate() {
+                        if k > 0 {
+                            text.push('\t');
+                        }
+                        escape(cell, &mut text);
+                    }
                     text.push('\n');
                 }
                 send(out, text.as_bytes(), &mut closed)
@@ -645,6 +650,21 @@ impl Drop for Partial {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
             let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Appends `value` to `out` with a tab, a newline, a carriage return and a backslash
+/// written `\t`, `\n`, `\r` and `\\`, as PostgreSQL's text `COPY` does
+/// (`docs/api-sketch.md` § 5.3).
+fn escape(value: &str, out: &mut String) {
+    for c in value.chars() {
+        match c {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
         }
     }
 }
