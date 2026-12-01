@@ -30,6 +30,8 @@ everygraph-io = { path = "../everygraph-io" }
 # `tests/support`).
 everygraph-ingest = { path = "../everygraph-ingest" }
 everygraph-oracle = { path = "../everygraph-oracle" }
+# Plans on synthetic counts.
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 # The planner's documents checked against the schemas of the docs.
 jsonschema = { version = "0.63", default-features = false }
 

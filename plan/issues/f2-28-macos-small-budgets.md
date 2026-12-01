@@ -8,6 +8,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:S
 **Context.** The matrix report (red in 30 of 30 runs, sweep of 2026-12-01, PR #571) finds 10 broken guarantees on macOS: PageRank with buffered reads at budgets of 48–56 MiB has a peak resident size of 52–66 MiB. On macOS the budget is measured, not enforced (no cgroup); the resident size there includes the pages of the mapped file (PR #546 found macOS over budget only from mapped pages). The question is whether the cells count memory the budget does not cover (file pages the system can drop) or a real excess.
 
 **Acceptance criteria**
+- [ ] Until fixed, the 10 macOS cells are listed as known failures in the matrix report, so the job is red only for a new break (sweep of PR #591: the same cells failed on every matrix run of 2026-12-01).
 - [ ] For each of the 10 cells: the share of file-backed and anonymous pages at the peak (macOS `task_info` or `footprint`), and whether the anonymous part is within the budget.
 - [ ] The matrix judges macOS cells by the memory the budget covers (ADR 0030 and the owner's rule: the budget covers the engine's memory), with the reason in ADR 0030; or the excess is fixed.
 - [ ] The matrix report job is green or each red cell names its issue.

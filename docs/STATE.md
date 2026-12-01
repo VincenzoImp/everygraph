@@ -126,4 +126,5 @@ once the planner tests read `export/` (`f1-07`).
   checkpoint refusal; the ledger at allocation is the guarantee against OOM; holders by
   stage with `{least, most, elastic}`; one counted allocator in the CLI and Python
   (`f1-22`) instead of a `mallopt` pin; tight bounds (`f2-29`) moved into F1.
+- ADR 0032 amended by PR #587 (planner slice 1b): a registry holder is `{least, most, elastic}`; `Bound` and the spillable kind are gone.
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

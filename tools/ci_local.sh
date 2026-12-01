@@ -17,7 +17,18 @@ step() {
   local name=$1; shift
   if "$@" >>"$log" 2>&1; then pass=$((pass + 1)); else fail=$((fail + 1)); failed+=("$name"); fi
 }
-step fmt cargo fmt --all --check
+step fmt tools/check_fmt.sh
+step docs-adrs python3 docs/tools/check_adrs.py
+step docs-drift python3 docs/tools/check_drift.py
+step docs-drift-tests python3 docs/tools/test_check_drift.py
+step docs-api-sketch python3 docs/tools/check_api_sketch.py
+step docs-graph-semantics python3 docs/tools/check_graph_semantics.py
+step docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
+step docs-schemas uv run -q --no-project --with jsonschema==4.26.0 python3 docs/tools/check_schemas.py docs/ux-contract.md docs/api-sketch.md
+step plan-publish python3 plan/publish.py VincenzoImp/everygraph --dry-run
+step design-build python3 design/system/tools/build.py --check
+step design-measure node design/system/tools/measure.mjs
+step design-colours python3 design/system/tools/lint_colours.py
 step clippy cargo clippy --workspace --all-targets -- -D warnings
 step clippy-windows cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --exclude everygraph-bench -- -D warnings
 step clippy-core-nodefault cargo clippy -p everygraph-core --no-default-features --all-targets -- -D warnings
