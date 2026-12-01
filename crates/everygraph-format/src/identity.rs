@@ -115,17 +115,8 @@ impl fmt::Display for DigestError {
     }
 }
 
-impl Error for DigestError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Read(e) => Some(e),
-            Self::Container(e) => Some(e),
-            Self::Adjacency(e) => Some(e),
-            Self::Column(e) => Some(e),
-            _ => None,
-        }
-    }
-}
+/// The message of the inner error is part of [`Display`](fmt::Display).
+impl Error for DigestError {}
 
 impl From<ReadError> for DigestError {
     fn from(e: ReadError) -> Self {

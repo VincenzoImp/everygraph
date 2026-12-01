@@ -17,8 +17,10 @@ use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
 };
-use everygraph_format::container::{ColumnDigest, Container, GraphIdentity, Kind, Writer, compact};
-use everygraph_format::identity::{Digests, GROUP, compute};
+use everygraph_format::container::{
+    ColumnDigest, Container, GraphIdentity, Kind, Provenance, Writer, compact,
+};
+use everygraph_format::identity::{Digests, GROUP, compute, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
 
@@ -322,4 +324,51 @@ fn columns_of_the_in_adjacency_and_of_results_have_no_digest() {
     let found = digests(&w, true);
     let names: Vec<&String> = found.columns.keys().collect();
     assert_eq!(names, ["adjacency.out.pair/arrow/w"]);
+}
+
+/// `seal` records what a build records: the identity and the digests in a new record,
+/// which becomes the record of the sections that had none; a section with a record of
+/// its own keeps it.
+#[test]
+fn sealing_records_the_digests_for_the_sections_without_a_record() {
+    let lists = random(5, 40, 3, 2);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_provenance("provenance/other", &Provenance::default())
+        .unwrap();
+    w.add_section("x.private", Kind::PRIVATE, b"x", Some("provenance/other"))
+        .unwrap();
+    add_adjacency(&mut w, "adjacency.out", &lists);
+    let spec = ColumnSpec::new("age", ColumnType::UInt32, 40);
+    write_column(&mut w, "nodes", &spec, &vec![3_u32; 40][..], None).unwrap();
+    seal(
+        &mut w,
+        "provenance/ingest",
+        Provenance::default(),
+        true,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    let record = |name: &str| {
+        w.get(name)
+            .unwrap()
+            .provenance
+            .as_deref()
+            .map(str::to_owned)
+    };
+    assert_eq!(record("x.private").as_deref(), Some("provenance/other"));
+    for name in [
+        "adjacency.out.index",
+        "adjacency.out.data",
+        "nodes/arrow/age",
+        "nodes/layout/age",
+    ] {
+        assert_eq!(record(name).as_deref(), Some("provenance/ingest"), "{name}");
+    }
+    assert_eq!(record("provenance/other"), None);
+    assert_eq!(
+        w.graph_identity().unwrap().as_bytes(),
+        &oracle(true, &lists)
+    );
+    let age = w.column_digest("nodes/arrow/age").unwrap();
+    assert_eq!(age, Some(digests(&w, true).columns["nodes/arrow/age"]));
 }
