@@ -212,6 +212,32 @@ greedily: a block closes before a list that would take it past 65,536 entries, o
 holds 65,536 nodes; a list longer than 65,536 entries therefore has a block of its own,
 and no list is ever split.
 
+**No restart points inside a list** (#174, `lab/m1-17-chunked-hub-records/README.md`).
+A record is decoded from its start; version 1 has no chunk directory. A reader splits
+the work on a long list in other ways: prefix decode stops near the entry a body needs,
+and a list decoded once can be handed out in parts. The decision rests on these
+exploratory counts and interleaved times (16 threads unless said):
+
+- The decode surplus of compressed BFS is 1.47–2.04× the entries examined on orkut,
+  twitter-sym and Friendster, and 1.67–1.76× for components. None of it is whole-block
+  decode; all of it is the overshoot of prefix decode's pieces. Long lists decoded by
+  one task cost 1.00–1.08× in a span model of BFS and components on eight graphs of
+  four families (1.24× on the smallest, rmat-20-a570).
+- Chunks of 256, 1,024 or 4,096 entries, each decodable alone, gave no gain on BFS,
+  3-hop, k-core, `PageRank` or the forward lists of triangle counting (twitter-sym,
+  sk-2005, Friendster; 16 and 1 threads); chunks of 256 made `PageRank` and the forward
+  lists slower on twitter-sym.
+- Chunks gain when one query reads one hub (twitter-sym, sk-2005): its whole list in
+  0.42–0.54× the time (the chunks decode in parallel), common neighbours with a small
+  node in 0.001–0.003× (a few chunks instead of the whole list). Hub lists held raw in memory beside the
+  adjacency, which needs no format change, gain as much or more: 0.28–0.29× and
+  0.001–0.005×. Restart offsets would cost 0.011 bits per entry at 1,024 entries per
+  chunk.
+
+The case left, an intersection against a hub that is not held raw (out of memory),
+can be served later by a block codec value with a chunk directory: a version-1 reader
+refuses the value (§ 6), so it needs no new version.
+
 **A merged run is byte-identical to the run an encoder writes for the same pairs** (and
 the same events): records, Elias–Fano sequences, the `.events` section and the greedy
 block rule are pure functions of the lists and their multiplicities. Every writer of
@@ -314,6 +340,9 @@ is the structure alone: the per-pair columns a graph with repeated pairs also st
   orkut 30% slower and random lists 12–24% slower, for 0.2–1.2% fewer bytes; per-list
   records keep random access to one list a single read
   (`lab/m2-03-codec/results/framing.jsonl`).
+- **No chunked records for long lists** (§ 4, #174): restart points inside a record
+  gained nothing that hub lists held raw in memory do not give; the out-of-memory case
+  is left to a later codec value.
 - **Readers ignore unused control fields** instead of refusing them: every decoder then
   counts record lengths the same way without a check per record.
 - **Pairs in the adjacency, events beside it** (ADR 0028), not equal neighbours in the
