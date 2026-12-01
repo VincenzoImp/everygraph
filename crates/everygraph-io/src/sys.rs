@@ -247,8 +247,8 @@ pub(crate) fn cached_bytes(file: &File, range: Range<u64>) -> Option<u64> {
 #[cfg(target_os = "linux")]
 fn may_see_cache(file: &File) -> bool {
     use std::os::fd::AsRawFd;
-    let owned = rustix::fs::fstat(file)
-        .is_ok_and(|s| s.st_uid == rustix::process::geteuid().as_raw());
+    let owned =
+        rustix::fs::fstat(file).is_ok_and(|s| s.st_uid == rustix::process::geteuid().as_raw());
     let writable = rustix::fs::accessat(
         rustix::fs::CWD,
         format!("/proc/self/fd/{}", file.as_raw_fd()),
