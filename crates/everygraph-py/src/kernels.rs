@@ -179,7 +179,8 @@ pub(crate) fn plan(
     // A budget asked for above the process's raises it once the plan fits.
     let root = graph::root(None);
     let (budget, from) = asked.memory.unwrap_or((root.limit(), Origin::Default));
-    let room = root.limit().max(budget).saturating_sub(root.used()) + g.held() + session.held_bytes();
+    let room =
+        root.limit().max(budget).saturating_sub(root.used()) + g.held() + session.held_bytes();
     let request = Request {
         memory: Some((budget.min(room), from)),
         threads: asked.threads,

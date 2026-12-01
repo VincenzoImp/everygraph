@@ -337,7 +337,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         directed: g.file.directed(),
     };
     // What the plan counts outside the run's own budget: the open graph's indexes, and
-    // the reserve for what no ledger counts (P-20).
+    // the reserve for what no ledger counts (P-21).
     let limit = plan
         .budget()
         .saturating_sub(g.facts.held.saturating_add(plan.reserve()));

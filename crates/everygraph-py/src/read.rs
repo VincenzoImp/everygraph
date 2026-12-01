@@ -276,7 +276,7 @@ pub(crate) fn read<'py>(
 ) -> PyResult<(Graph, Bound<'py, PyDict>)> {
     let columns = [source, target, weight, time];
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
-    // The build's ledger leaves out the reserve, which no ledger counts (P-20).
+    // The build's ledger leaves out the reserve, which no ledger counts (P-21).
     let reserve = everygraph_core::reserve(threads.get(), 0);
     let budget = graph::budget(memory.saturating_sub(reserve));
     let run_on = Run {

@@ -7,7 +7,7 @@
 //! frames that declare a large window (issue #191).
 //!
 //! This measures the heap as the program asks for it; the allocator's own retention on
-//! top of it is issue `m2-19-allocator-policy`.
+//! top of it is in the reserve (`docs/ux-contract.md` P-21).
 //!
 //! Counting needs a global allocator, which needs `unsafe` (module `counting`,
 //! CONTRIBUTING.md, "`unsafe`"). The cases here are small enough for CI; the large

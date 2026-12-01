@@ -105,11 +105,8 @@ impl Kept for Shelf {
     }
 
     fn give_back(&self, bytes: u64) {
-        let _ = self
-            .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |k| {
-                Some(k.saturating_sub(bytes))
-            });
+        let kept = self.0.load(Ordering::Relaxed);
+        self.0.store(kept.saturating_sub(bytes), Ordering::Relaxed);
     }
 }
 
@@ -130,7 +127,9 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     assert_eq!(SHELF.bytes(), 200, "800 held leave room for 200 kept");
     // A budget inside the root leaves the kept blocks to the root.
     let call = Arc::new(Budget::within(&root, 1_000, 0).unwrap());
-    let c = Memory::from(Arc::clone(&call)).reserve("c", ANON, 150).unwrap();
+    let c = Memory::from(Arc::clone(&call))
+        .reserve("c", ANON, 150)
+        .unwrap();
     assert_eq!(SHELF.bytes(), 50);
     drop((a, b, c));
     assert_eq!(root.used(), 0);

@@ -119,7 +119,7 @@ impl Plan {
             ..build::GraphOptions::default()
         };
         let options = build::BuildOptions::new(graph, threads);
-        // The build plans in the ledger: the budget less the reserve (P-20), which the
+        // The build plans in the ledger: the budget less the reserve (P-21), which the
         // smallest budget shown adds back.
         let reserve = everygraph_core::reserve(threads.get(), 0);
         let mut estimate = build::estimate(&sample.build, &options, budget.saturating_sub(reserve));

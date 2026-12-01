@@ -530,7 +530,7 @@ fn choose(
     threads: NonZeroUsize,
 ) -> Plan {
     // The process holds memory no ledger counts: the reserve comes out of the budget
-    // first, and every choice below is made in what is left (P-20).
+    // first, and every choice below is made in what is left (P-21).
     let reserve = everygraph_core::reserve(threads.get(), graph.bytes);
     let (whole, budget) = (budget, budget.saturating_sub(reserve));
     let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
@@ -778,7 +778,7 @@ impl Plan {
         self.budget
     }
 
-    /// The part of the budget that the process holds outside the ledger (P-20): its
+    /// The part of the budget that the process holds outside the ledger (P-21): its
     /// threads, the page tables of the graph file, the process itself. A run's ledger
     /// gets the budget less this.
     #[must_use]

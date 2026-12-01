@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The no-OOM promise as the kernel sees it (issue #53): each operation runs in a child
-//! process inside `systemd-run --user --scope -p MemoryMax=budget+slack -p
-//! MemorySwapMax=0`, with its buffers from the page backend, as the command line runs
-//! it. Each run must complete or refuse, never be killed, and its anonymous memory must
-//! stay within the ledger's peak plus a fixed gap. Every record is printed, and appended
-//! to the file `EVERYGRAPH_MEMTEST_RECORDS` names when it is set.
+//! process inside `systemd-run --user --scope -p MemoryMax=budget -p MemorySwapMax=0`,
+//! with its buffers from the page backend and its ledger the budget less the reserve, as
+//! the command line runs it (`docs/ux-contract.md` P-21). The scope also holds the
+//! input's own arrays, which the test keeps beside the operation as a host program would.
+//! Each run must complete or refuse, never be killed, and its anonymous memory must stay
+//! within the ledger's peak plus a fixed gap. Every record is printed, and appended to
+//! the file `EVERYGRAPH_MEMTEST_RECORDS` names when it is set.
 //!
 //! Where `systemd-run --user` does not work (no systemd user session) the tests fail,
 //! unless `EVERYGRAPH_MEMTEST_NO_CGROUP=1` skips them. The pull-request set is one graph
@@ -23,13 +25,6 @@ use std::path::Path;
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
 use everygraph_memtest::ops::{Input, OPS, Op, known};
-
-/// What the scope holds above the budget and the input's arrays: the test binary, its
-/// threads' stacks, and the page cache of the files it maps and writes, which the kernel
-/// reclaims before it kills. The files are on the build directory's disk: on a tmpfs
-/// they would be memory the kernel cannot reclaim without swap. Issue m3-25 runs the
-/// suite with it at 0.
-const SLACK: u64 = 96 << 20;
 
 /// Most anonymous bytes above the ledger's peak (the "untracked" gap): what the counting
 /// allocator allows (512 KiB in `no_oom.rs`), what the allocator keeps after frees,
@@ -79,12 +74,13 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
     }
 }
 
-/// Runs `op` on `input` at each budget in `budgets` (fractions of its ledger peak
-/// without a limit) and at the absolute `extra` budgets; returns the failures.
+/// Runs `op` on `input` at each budget in `budgets` (the reserve and fractions of the
+/// ledger's peak without a limit) and at the absolute `extra` budgets; returns the
+/// failures.
 fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u64]) -> Vec<String> {
     let mut failures = Vec::new();
     let mut one = |budget: Option<u64>| {
-        let scope = budget.map_or(UNLIMITED_SCOPE, |b| b + SLACK + input.heap_bytes());
+        let scope = budget.map_or(UNLIMITED_SCOPE, |b| b + input.heap_bytes());
         match cgroup::run(CHILD, op, &input.dir, budget, scope) {
             Ok(r) => {
                 record(op, recipe, budget, &r);
@@ -108,7 +104,7 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
     };
     let peak = unlimited.ledger_peak.max(1);
     for &f in fractions {
-        one(Some((peak as f64 * f) as u64));
+        one(Some(input.reserve() + (peak as f64 * f) as u64));
     }
     for &b in extra {
         one(Some(b));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The reserve: the memory a process holds that no ledger counts (`docs/ux-contract.md`,
-//! P-20). A budget is the process's; its ledger gets the budget less the reserve.
+//! P-21). A budget is the process's; its ledger gets the budget less the reserve.
 
 /// The process before any work: the runtime's data, the main thread's stack, the
 /// allocator's first arena, and what the kernel holds for the process. The validation

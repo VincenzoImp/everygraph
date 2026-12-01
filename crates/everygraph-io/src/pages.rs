@@ -108,7 +108,7 @@ impl Shelf {
             (b.len == len || (b.len > len && !cfg!(miri)))
                 && (len < sys::HUGE_PAGE
                     || cfg!(miri)
-                    || b.start.addr().get() % sys::HUGE_PAGE == 0)
+                    || b.start.addr().get().is_multiple_of(sys::HUGE_PAGE))
         };
         let (at, _) = blocks
             .iter()

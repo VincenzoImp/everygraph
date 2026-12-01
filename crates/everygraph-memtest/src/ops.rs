@@ -98,6 +98,13 @@ impl Input {
         }
     }
 
+    /// The reserve of an operation on this input (`docs/ux-contract.md` P-21): its
+    /// threads and the page tables of its graph file.
+    #[must_use]
+    pub fn reserve(&self) -> u64 {
+        everygraph_core::reserve(THREADS.get(), self.graph.len())
+    }
+
     /// Heap bytes the input holds: what a child process holds before the operation.
     #[must_use]
     pub fn heap_bytes(&self) -> u64 {

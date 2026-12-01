@@ -398,6 +398,25 @@ Rules for the lines:
   Linux, macOS and Windows report these figures; on a platform that reports none, the
   default is the smallest budget that fits, and the plan says why. The `budget` line always says where the figure came
   from. This is the one setting a user may give; nothing else needs configuring.
+- **P-21** The budget bounds the process, and the ledger gets the budget less a
+  **reserve** for the memory that no ledger counts. A plan's `peak` and its smallest
+  budget include the reserve, so a run at its smallest budget fits under a hard limit
+  equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
+  maps `m` bytes of files is `16 MiB + t × 2 MiB + m / 512`:
+  - *16 MiB, the process.* The runtime's data, the main thread's stack, the
+    allocator's first arena and the kernel's memory for the process. Measured: up to
+    10.7 MiB above the ledger's peak with one thread, the cgroup's `memory.peak`
+    (validation matrix, Linux on this host and on the x86 and Arm runners).
+  - *2 MiB a thread.* The touched pages of its stack, its kernel stack (16 KiB on
+    Linux), and the blocks below 128 KiB that the allocator keeps for it. Measured: up
+    to 1.6 MiB a thread above the one-thread figure, at 2, 4 and 16 threads.
+  - *`m / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped graph
+    file; fewer with larger pages.
+
+  The process's ledger counts the freed blocks that the page backend keeps for reuse,
+  and gives them back before they would take it above its limit. In Python the budget is
+  the engine's: what the host program allocates itself is not counted, and each call
+  holds its reserve in the process's ledger while it runs.
 
 A dry run prints the same blocks, then what would happen instead of doing it. All of it
 is on standard output, because the plan is the result of a dry run (§ 2.1):

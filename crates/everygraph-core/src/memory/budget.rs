@@ -422,9 +422,7 @@ impl MemoryAccountant for Budget {
             let previous = update(&self.used, |used| {
                 used.checked_add(bytes).filter(|&total| total <= limit)
             })
-            .map_err(|used| {
-                InsufficientBudget::new(purpose, bytes, self.available_beside(used))
-            })?;
+            .map_err(|used| InsufficientBudget::new(purpose, bytes, self.available_beside(used)))?;
             if let Some(link) = &self.root {
                 if let Err(refused) = link.take(purpose, bytes) {
                     let _ = update(&self.used, |used| used.checked_sub(bytes));

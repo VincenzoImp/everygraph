@@ -34,7 +34,8 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     assert_eq!(again, first);
     assert_eq!(PAGES.kept(), 0);
     // SAFETY: the block is 1 MiB and live.
-    assert!(unsafe { std::slice::from_raw_parts(again.as_ptr(), MIB) }.iter().all(|&b| b == 0));
+    let bytes = unsafe { std::slice::from_raw_parts(again.as_ptr(), MIB) };
+    assert!(bytes.iter().all(|&b| b == 0));
     // SAFETY: allocated above with this layout, not used again.
     unsafe { pages.deallocate(again, layout(MIB)) };
 
@@ -44,7 +45,10 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     unsafe { pages.deallocate(big, layout(4 * MIB)) };
     assert_eq!(PAGES.kept(), 5 * MIB as u64);
     let cut = pages.allocate(layout(LARGE_BLOCK)).unwrap().cast::<u8>();
-    assert_eq!(cut, first, "the 1 MiB block is the smallest that holds 128 KiB");
+    assert_eq!(
+        cut, first,
+        "the 1 MiB block is the smallest that holds 128 KiB"
+    );
     assert_eq!(PAGES.kept(), 4 * MIB as u64);
     // SAFETY: allocated above with this layout, not used again.
     unsafe { pages.deallocate(cut, layout(LARGE_BLOCK)) };
@@ -66,7 +70,9 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     let limit = kept + 8 * MIB as u64;
     let root = Arc::new(Budget::new(limit).with_pages(PAGES));
     let memory = Memory::from(Arc::clone(&root));
-    let held = memory.reserve("state", MemoryKind::Anonymous, 16 * MIB as u64).unwrap();
+    let held = memory
+        .reserve("state", MemoryKind::Anonymous, 16 * MIB as u64)
+        .unwrap();
     assert!(root.used() + PAGES.kept() <= limit);
     drop(held);
     // The containers draw on the kept blocks: a vector as large as a kept block takes it.

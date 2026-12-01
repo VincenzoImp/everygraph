@@ -235,6 +235,9 @@ pub fn child() -> bool {
         "no memory.stat in {}",
         group.display()
     );
+    // The budget is the scope's: the ledger gets it less the reserve, as the command
+    // line gives it.
+    let limit = limit.map(|b: u64| b.saturating_sub(input.reserve()));
     let ledger = Arc::new(Ledger::new(limit, everygraph_io::PAGES, None));
     let memory = Memory::from(Arc::clone(&ledger));
     let anon_before = stat(&group).get("anon").copied().unwrap_or(0);
