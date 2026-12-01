@@ -302,6 +302,44 @@ fn a_column_digest_is_of_its_values_not_of_their_encoding() {
         text(&["swap", "mint"], CodeWidth::U8, Values::U8(&[1, 0, 1, 1])),
         swap_mint
     );
+    // The spec's digest, computed here from the values: int64 with nulls at rows 0 and
+    // 700, written in batches of 256; booleans, one bit per row.
+    let mut nulls = vec![0xFF_u8; 125];
+    nulls[0] &= !1;
+    nulls[700 / 8] &= !(1 << (700 % 8));
+    let batched = {
+        let mut w = graph(&Vec::new());
+        let spec = ColumnSpec {
+            nullable: true,
+            batch_rows: 256,
+            ..ColumnSpec::new("x", ColumnType::Int64, rows)
+        };
+        let mut c = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+        for start in (0..1000).step_by(256) {
+            let end = (start + 256).min(1000);
+            let validity = Bits {
+                bytes: &nulls,
+                offset: start as u64,
+                len: (end - start) as u64,
+            };
+            c.write_batch(&[Values::I64(&values[start..end])], &[validity])
+                .unwrap();
+        }
+        c.finish().unwrap();
+        digests(&w, false).columns["nodes/arrow/x"]
+    };
+    let with_nulls: Vec<u8> = (0..1000)
+        .flat_map(|i| if i == 0 || i == 700 { 0 } else { values[i] }.to_le_bytes())
+        .collect();
+    assert_eq!(
+        *batched.as_bytes(),
+        column_oracle((1, 64, 1), 1000, &with_nulls, &[0, 700])
+    );
+    assert_eq!(
+        column(ColumnType::Int64, Values::I64(&values), rows, 1024, &nulls),
+        batched
+    );
+
     // Booleans, one bit per row: the same with another batch size, not when one flips.
     let flags: Vec<bool> = (0..100).map(|i| i % 3 == 0).collect();
     let mut flipped = flags.clone();
@@ -309,6 +347,30 @@ fn a_column_digest_is_of_its_values_not_of_their_encoding() {
     let b = |v: &[bool], batch| column(ColumnType::Bool, Values::Bool(v), 100, batch, &[]);
     assert_eq!(b(&flags, 8), b(&flags, 128));
     assert_ne!(b(&flags, 128), b(&flipped, 128));
+    let bytes: Vec<u8> = flags.iter().map(|&f| u8::from(f)).collect();
+    assert_eq!(
+        *b(&flags, 8).as_bytes(),
+        column_oracle((3, 0, 0), 100, &bytes, &[])
+    );
+}
+
+/// Spec § 6, "Column digests", from its text: the type's layout code and parameters,
+/// the rows, the hash of the values' bytes and the hash of the null rows.
+fn column_oracle(
+    (code, p1, p2): (u8, u32, u32),
+    rows: u64,
+    values: &[u8],
+    nulls: &[u64],
+) -> [u8; 32] {
+    let mut top = b"EGCOLUMN".to_vec();
+    top.push(code);
+    top.extend_from_slice(&p1.to_le_bytes());
+    top.extend_from_slice(&p2.to_le_bytes());
+    top.extend_from_slice(&rows.to_le_bytes());
+    top.extend_from_slice(blake3::hash(values).as_bytes());
+    let nulls: Vec<u8> = nulls.iter().flat_map(|r| r.to_le_bytes()).collect();
+    top.extend_from_slice(blake3::hash(&nulls).as_bytes());
+    *blake3::hash(&top).as_bytes()
 }
 
 #[test]
