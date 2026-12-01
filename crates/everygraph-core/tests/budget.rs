@@ -138,7 +138,15 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
         .reserve("c", ANON, 150)
         .unwrap();
     assert_eq!(SHELF.bytes(), 50);
-    drop((a, b, c));
+    drop((a, b, c, call));
+    // A claim pays for what is reserved inside it, so the root makes room beside it too.
+    let call = Arc::new(Budget::within(&root, 1_000, 500).unwrap());
+    SHELF.0.store(600, Ordering::Relaxed);
+    let d = Memory::from(Arc::clone(&call))
+        .reserve("d", ANON, 100)
+        .unwrap();
+    assert_eq!(SHELF.bytes(), 500, "500 claimed leave room for 500 kept");
+    drop((d, call));
     assert_eq!(root.used(), 0);
 }
 

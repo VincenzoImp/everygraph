@@ -647,3 +647,25 @@ def test_graphs_and_calls_of_a_process_share_one_ledger(tmp_path, case):
     from everygraph import _text
 
     assert _text.parse_size(held[1] + held[2]) >= call * 0.9, (held[0], call)
+
+
+def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
+    """The process holds 16 MiB of its own beside every call (P-21): a smaller process
+    budget is refused before any work, with the smallest that works."""
+    import os
+    import subprocess
+
+    script = (
+        "import sys, everygraph as eg\n"
+        "try:\n"
+        "    eg.read(sys.argv[1], progress=False)\n"
+        "except eg.InsufficientBudget as e:\n"
+        "    print(e.smallest_budget_bytes); print(e)\n"
+    )
+    path = write_edges(tmp_path / "e.csv", [(0, 1), (1, 2)])
+    env = {**os.environ, "EVERYGRAPH_MEMORY": "8MB"}
+    done = subprocess.run([sys.executable, "-c", script, str(path)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    smallest, text = done.stdout.split("\n", 1)
+    assert int(smallest) == 16 << 20, done.stdout
+    assert "EVERYGRAPH_MEMORY=" in text, text

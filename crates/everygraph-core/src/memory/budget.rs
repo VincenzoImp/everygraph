@@ -368,8 +368,11 @@ impl Link {
         claim.left -= from_claim;
         claim.extra += beyond;
         // What the claim pays for will be allocated: the blocks the pages keep must
-        // leave room for it, as for a reservation of the root itself.
-        self.root.give_back_kept();
+        // leave room for it, as for a reservation of the root itself (which gave them
+        // back already when the reservation went beyond the claim).
+        if beyond == 0 {
+            self.root.give_back_kept();
+        }
         Ok(())
     }
 

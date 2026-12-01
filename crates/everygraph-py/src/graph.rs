@@ -40,36 +40,51 @@ use crate::run::{Event, run};
 use crate::source::Bytes;
 use crate::table::{NULL, Table};
 
-/// The ledger of the process: its limit is the process budget, set when it is first
-/// used to `EVERYGRAPH_MEMORY` (which the package reads and passes) or the default
-/// budget (P-11), and raised to any larger budget given to a call or a build once it
-/// fits. It holds the process's own part of the reserve once (P-21), so that no call
-/// claims it again. Its large buffers are on pages of their own (`design/DECISIONS.md`,
-/// "Large buffers get pages of their own").
-pub(crate) fn root(process: Option<u64>) -> &'static Arc<Budget> {
-    static ROOT: OnceLock<Arc<Budget>> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        let limit = process.unwrap_or_else(|| {
-            let memory = everygraph_io::ProcMemoryProbe::new().probe().ok();
-            planner::default_budget(memory)
-        });
-        let root = Budget::new(limit).with_pages(everygraph_io::PAGES);
-        // Never released: the process holds it for as long as it runs. A process budget
-        // below it leaves no room for anything, and every call is refused.
-        let _ = root.try_reserve("the process", MemoryKind::Anonymous, PROCESS_RESERVE);
-        Arc::new(root)
-    })
+static ROOT: OnceLock<Arc<Budget>> = OnceLock::new();
+
+/// The ledger of the process: its limit is the process budget, set by
+/// [`process_budget`] when a graph or a call first needs it, and raised to any larger
+/// budget given to a call or a build once it fits. It holds the process's own part of
+/// the reserve once (P-21), so that no call claims it again. Its large buffers are on
+/// pages of their own (`design/DECISIONS.md`, "Large buffers get pages of their own").
+///
+/// # Panics
+///
+/// If the package did not set the process budget first.
+pub(crate) fn root() -> &'static Arc<Budget> {
+    ROOT.get()
+        .expect("the package sets the process budget first")
 }
 
-/// Sets the process budget, the first time only: `bytes`, or the default.
+/// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which
+/// the package reads and passes), or the default (P-11). Returns it.
+///
+/// # Errors
+///
+/// `InsufficientBudget` when it is less than the process's own part of the reserve:
+/// every call would be refused.
 #[pyfunction]
-pub(crate) fn process_budget(bytes: Option<u64>) -> u64 {
-    root(bytes).limit()
+pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<u64> {
+    if let Some(root) = ROOT.get() {
+        return Ok(root.limit());
+    }
+    let limit = bytes.unwrap_or_else(|| {
+        let memory = everygraph_io::ProcMemoryProbe::new().probe().ok();
+        planner::default_budget(memory)
+    });
+    let root = Budget::new(limit).with_pages(everygraph_io::PAGES);
+    // Never released: the process holds it for as long as it runs.
+    if let Err(refused) =
+        root.try_reserve("the process itself", MemoryKind::Anonymous, PROCESS_RESERVE)
+    {
+        return Err(error::budget(&refused, limit).into_err(py));
+    }
+    Ok(ROOT.get_or_init(|| Arc::new(root)).limit())
 }
 
 /// A budget of `limit` bytes inside the process's ledger: a graph's, or a build's.
 pub(crate) fn budget(limit: u64) -> Arc<Budget> {
-    let root = root(None);
+    let root = root();
     Arc::new(Budget::within(root, limit, 0).expect("a budget that claims nothing is never refused"))
 }
 
@@ -408,7 +423,7 @@ impl Shared {
         };
         let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
         let mut session = self.sessions.take(py);
-        let root = root(None);
+        let root = root();
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let document = plan.to_json();
         let info = PyDict::new(py);

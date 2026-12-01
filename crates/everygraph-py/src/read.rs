@@ -493,7 +493,7 @@ impl Build<'_> {
                 .into());
         }
         // The build fits its budget: a budget above the process's raises it (P-17).
-        graph::root(None).raise_to(limit);
+        graph::root().raise_to(limit);
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: SystemTime::now()

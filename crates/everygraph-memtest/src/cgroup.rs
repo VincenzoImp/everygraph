@@ -70,6 +70,13 @@ impl Record {
         s(self.anon_peak) - s(self.anon_before) - s(self.ledger_peak)
     }
 
+    /// Whether the run's memory was seen: a run that reserved something grew its
+    /// anonymous memory. One that did not was not measured, and its gap says nothing.
+    #[must_use]
+    pub fn measured(&self) -> bool {
+        self.ledger_peak == 0 || self.anon_peak > self.anon_before
+    }
+
     fn line(&self) -> String {
         format!(
             "{MARK} outcome={} ledger_peak={} anon_before={} anon_peak={} memory_peak={} \
@@ -245,15 +252,17 @@ pub fn child() -> bool {
     let call = Budget::within(&root, ledger_limit, claim).expect("the root holds the claim");
     let ledger = Arc::new(Ledger::over(call));
     let memory = Memory::from(Arc::clone(&ledger));
-    let anon_before = stat(&group).get("anon").copied().unwrap_or(0);
+    // The process's own anonymous memory (`RssAnon`), not the group's `memory.stat`:
+    // the kernel flushes the group's counters lazily, so they lag by up to a few MiB and
+    // read an allocation of 2 MiB as no growth for up to 2 s (review of PR #546). The
+    // child is alone in its scope.
+    let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);
     let done = AtomicBool::new(false);
     let result = std::thread::scope(|s| {
         s.spawn(|| {
             while !done.load(Relaxed) {
-                if let Some(&anon) = stat(&group).get("anon") {
-                    peak.fetch_max(anon, Relaxed);
-                }
+                peak.fetch_max(rss_anon(), Relaxed);
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
@@ -273,7 +282,7 @@ pub fn child() -> bool {
         outcome: outcome.into(),
         ledger_peak: ledger.budget().peak(),
         anon_before,
-        anon_peak: peak.into_inner().max(get("anon")),
+        anon_peak: peak.into_inner().max(rss_anon()),
         memory_peak: read(&group.join("memory.peak")).trim().parse().unwrap_or(0),
         pagetables: get("pagetables"),
         kernel: get("kernel"),
@@ -298,6 +307,22 @@ fn own_group() -> PathBuf {
         .find_map(|l| l.strip_prefix("0::"))
         .expect("a cgroup v2 membership");
     Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/'))
+}
+
+/// `RssAnon` of `/proc/self/status`, in bytes.
+///
+/// # Panics
+///
+/// If it cannot be read: a run whose memory is not measured fails.
+fn rss_anon() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("RssAnon:"))
+        .and_then(|v| v.trim().strip_suffix("kB"))
+        .and_then(|kib| kib.trim().parse::<u64>().ok())
+        .map(|kib| kib << 10)
+        .expect("RssAnon in /proc/self/status")
 }
 
 fn read(path: &Path) -> String {

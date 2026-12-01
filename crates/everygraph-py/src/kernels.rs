@@ -180,7 +180,7 @@ pub(crate) fn plan(
     // A call plans against what the process's ledger has left, beside what this graph
     // and its session hold already, which the plan counts (ADR 0031, "Promise 2").
     // A budget asked for above the process's raises it once the plan fits.
-    let root = graph::root(None);
+    let root = graph::root();
     let (budget, from) = asked.memory.unwrap_or((root.limit(), Origin::Default));
     // The plan counts the process's part of the reserve, which the root holds already.
     let room = root.limit().max(budget).saturating_sub(root.used())
@@ -222,7 +222,7 @@ pub(crate) fn budget_of(
 /// session, beside the process's own part of the reserve.
 pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
     let own = g.held() + session.held_bytes() + everygraph_core::PROCESS_RESERVE;
-    graph::root(None).used().saturating_sub(own)
+    graph::root().used().saturating_sub(own)
 }
 
 /// Runs `plan` on `g` within `memory`, in `session`, sending a phase event to
@@ -309,7 +309,7 @@ pub(crate) fn refused(r: &planner::Refusal, elsewhere: u64) -> Failure {
     let f = Failure::new("Refusal")
         .text("document", r.to_json())
         .count("held_elsewhere_bytes", elsewhere)
-        .count("process_budget_bytes", graph::root(None).limit());
+        .count("process_budget_bytes", graph::root().limit());
     match &r.shortfall {
         Some(s) => f
             .count("state_bytes", s.state_bytes)
@@ -326,12 +326,12 @@ pub(crate) fn claim_refused(plan: &planner::Plan, claim: u64, elsewhere: u64) ->
         &everygraph_core::InsufficientBudget::new(
             plan.call().name(),
             claim,
-            graph::root(None).available(),
+            graph::root().available(),
         ),
         plan.budget(),
     )
     .count("held_elsewhere_bytes", elsewhere)
-    .count("process_budget_bytes", graph::root(None).limit())
+    .count("process_budget_bytes", graph::root().limit())
 }
 
 /// The failure of `op` within a budget of `budget` bytes.

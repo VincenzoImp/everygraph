@@ -66,7 +66,23 @@ def _process() -> None:
     `EVERYGRAPH_MEMORY`, else the default. Every graph and call of the process shares it;
     a larger budget given to one raises it (ADR 0031, "Promise 2")."""
     value = os.environ.get("EVERYGRAPH_MEMORY")
-    _native.process_budget(_text.parse_size(value) if value else None)
+    try:
+        _native.process_budget(_text.parse_size(value) if value else None)
+    except _native.NativeError as e:
+        f = dict(e.args[1])
+        smallest, budget = f["needs_bytes"], f["budget_bytes"]
+        typed = _text.typed(smallest)
+        raise _errors.InsufficientBudget(
+            f"The process budget is {_text.size(budget)}, less than the {_text.size(smallest)} "
+            "that the process itself holds.",
+            why="The engine keeps this much for its own runtime, once, beside every call (P-21).",
+            ways_forward=[_errors.Way(f"EVERYGRAPH_MEMORY={typed}", f"EVERYGRAPH_MEMORY={typed}",
+                                      "the smallest process budget", smallest)],
+            step=f["step"],
+            needs_bytes=smallest,
+            budget_bytes=budget,
+            smallest_budget_bytes=smallest,
+        ) from None
 
 
 def _memory(value: Size | None, given: str = "memory=") -> tuple[int, str]:

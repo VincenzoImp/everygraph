@@ -420,18 +420,17 @@ Rules for the lines:
     x86-64 and arm64 runners; no anonymous peak above its budget; on Windows no peak
     commit charge above it; on macOS no peak resident memory above it once the mapped
     graph file's pages, which the budget does not count, are taken off;
-  - beside the ledger and the kept blocks, the cgroup's memory without its page cache
-    held at most 7.2 MiB with one thread and 21.9 MiB with 16 threads on this host, and
-    at most 2.0 MiB with one to four threads on the runners: under the 16 MiB of the
-    process and the 2 MiB of each thread;
-  - the anonymous memory above the ledger in the streamed cells is the kept blocks:
-    with keeping turned off, the same cells held at most 3.4 MiB above the ledger at 16
-    threads (A/B on this host, PR #546).
+  - the rows test the rule; they do not fit its terms. The 16 MiB and the 2 MiB a
+    thread are checked by the absence of kills and of anonymous peaks above the budget:
+    at 1 to 16 threads on this host, and at 1 to 4 threads on the runners, so the term
+    of a thread above 4 rests on this host alone. Every row reads its graph through the
+    page cache (buffered): a direct read's bounce buffer is in no row.
 
   The process's ledger counts the freed blocks that the page backend keeps for reuse,
   and after every reservation gives back what would take it above its limit. In Python
   the budget is the engine's: what the host program allocates itself is not counted.
-  The process's ledger holds the process's part of the reserve once; each call claims
+  The process's ledger holds the process's part of the reserve once, and a process
+  budget smaller than that part is refused before any work; each call claims
   its threads' and page tables' part with its plan while it runs. A build (`eg.read`)
   claims nothing, so its threads' part is not held in the process's ledger: beside a
   call, the two share the call's part.

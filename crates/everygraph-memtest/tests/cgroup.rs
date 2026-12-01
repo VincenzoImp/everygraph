@@ -88,7 +88,9 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 let allowed =
                     GAP + known(op).map_or(0, |k| i64::try_from(k.bound).unwrap_or(i64::MAX));
                 let gap = r.gap() > allowed;
-                if !clean || r.oom_kill > 0 || gap {
+                if !r.measured() {
+                    failures.push(format!("{} at {budget:?}: not measured: {r:?}", op.name()));
+                } else if !clean || r.oom_kill > 0 || gap {
                     failures.push(format!("{} at {budget:?}: {r:?}", op.name()));
                 }
                 Some(r)
