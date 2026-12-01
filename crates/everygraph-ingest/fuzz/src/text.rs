@@ -100,7 +100,12 @@ fn run(bytes: &[u8], seen: &mut Outcome) {
     if let Ok(Some(blocks)) = reader.blocks() {
         let mut buffers = reader.block_buffers();
         let tallies: Option<Vec<_>> = (0..blocks)
-            .map(|b| reader.read_block_into(b, &mut buffers).ok().map(|p| p.tally()))
+            .map(|b| {
+                reader
+                    .read_block_into(b, &mut buffers)
+                    .ok()
+                    .map(|p| p.tally())
+            })
             .collect();
         let by_blocks = tallies.map(|t| reader.summarize(t));
         if let (Some(Ok(by_blocks)), Ok(first)) = (by_blocks, &first) {
