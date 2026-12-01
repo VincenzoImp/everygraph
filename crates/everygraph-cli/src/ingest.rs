@@ -194,18 +194,9 @@ fn run(args: &Args) -> Result<u8, Failure> {
     let text = plan.text(args, &reader, err, plan.long());
     let found = job.found();
     let headline = text.lines().next().unwrap_or_default();
-    if found.kept.is_empty() {
-        let _ = writeln!(io::stderr(), "{text}");
-    } else if found.restarts.is_empty() {
-        let since = found.stopped.map_or(0, seconds_since);
-        let line = format!(
-            "Continuing the run stopped {}: the file has not changed since.",
-            age(since)
-        );
-        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line));
-    }
+    let since = found.stopped.map_or(0, seconds_since);
     if !found.restarts.is_empty() {
-        let since = found.stopped.map_or(0, seconds_since);
+        // The kept work that cannot be used, then a full run's summary and plan.
         let mut lines = String::new();
         for restart in &found.restarts {
             lines.push_str(&wrap("  ", 2, &restart_line(*restart, since)));
@@ -213,6 +204,14 @@ fn run(args: &Args) -> Result<u8, Failure> {
         }
         let rest = text.split_once('\n').map_or("", |(_, rest)| rest);
         let _ = writeln!(io::stderr(), "{headline}\n{lines}{rest}");
+    } else if found.kept.is_empty() {
+        let _ = writeln!(io::stderr(), "{text}");
+    } else {
+        let line = format!(
+            "Continuing the run stopped {}: the file has not changed since.",
+            age(since)
+        );
+        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line));
     }
 
     let run = Run {

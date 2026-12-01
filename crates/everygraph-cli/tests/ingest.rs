@@ -505,6 +505,61 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
     assert!(stopped > 0, "every run ended before its signal");
 }
 
+/// R-7 and § 5.4: kept work of an input that changed since is not used; the line says
+/// so once, the old scratch is gone, and a full run follows with its summary.
+#[cfg(unix)]
+#[test]
+fn a_changed_input_starts_again_and_says_so() {
+    let dir = dir("changed");
+    let text = edges(400_000);
+    std::fs::write(dir.join("edges.txt"), &text).unwrap();
+    for _ in 0..5 {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_everygraph"))
+            .current_dir(&dir)
+            .args(["ingest", "edges.txt"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let err = std::io::BufReader::new(child.stderr.take().unwrap());
+        for line in std::io::BufRead::lines(err) {
+            if line.unwrap().starts_with("  identifiers ") {
+                let pid = child.id().to_string();
+                Command::new("kill").args(["-INT", &pid]).status().unwrap();
+                break;
+            }
+        }
+        if child.wait().unwrap().code() == Some(130) {
+            break;
+        }
+        std::fs::remove_file(dir.join("edges.eg")).unwrap();
+    }
+    let kept = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with(".everygraph-"))
+        .expect("a run stopped with kept phases");
+    std::fs::write(dir.join("edges.txt"), format!("{text}1 2\n")).unwrap();
+    let out = run(&dir, &["ingest", "edges.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stderr(&out);
+    assert_eq!(
+        text.matches("The file has changed since the run stopped")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(text.matches("edges.txt |").count(), 1, "{text}");
+    assert!(
+        text.contains("  columns ") && !text.contains("Continuing"),
+        "{text}"
+    );
+    assert!(!text.lines().any(|l| l.ends_with("kept")), "{text}");
+    assert!(!dir.join(kept).exists());
+    only(&dir, &["edges.eg", "edges.txt"]);
+}
+
 /// A graph with a repeated pair has a `.events` section that its index announces, and
 /// `everygraph verify --deep` finds it intact.
 #[test]
