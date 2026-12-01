@@ -7,7 +7,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 
 **Context**
 - The CLI bypasses the planner: `crates/everygraph-cli/src/run.rs` l. 370–383 always runs `Compressed::mapped` with default settings, with 15 `Operation` sites of its own (r11 synthesis § 3.1 fact 5; REPORT § 3.3 "Plans first … says exactly why" fails).
-- D-14: CLI threads are every hardware thread (`cli/src/machine.rs` l. 68–72); the approved default and Python use physical cores (`design/preview/choices.md` l. 28).
+- D-14 (the default thread count) is fixed in {{#f1-10-defects}}.
 - D-16: the CLI refuses `run pagerank`/`kcore` on every directed file and `bfs --direction in|both`, saying the file lacks the in-adjacency (`cli/src/run.rs` l. 200–203, 362, 370–383), although ingest writes it by default (`ingest/src/build/transpose.rs` l. 21–22). #274 (directed files in the CLI) is merged here.
 - D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs` l. 245–251); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
 - `design/DECISIONS.md` rows of 2026-11-26 ("`everygraph run` before the planner", "`smallest_budget_bytes: null` before the planner") describe the state this issue ends; the coordinator's row of 2026-11-30 names this issue as the one that brings the CLI to the planner.
@@ -23,7 +23,6 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 - [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
 - [ ] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests)
 - [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests)
-- [ ] D-14: the default thread count is the physical core count (a test with the memory and core query stubbed)
 - [ ] `--dry-run` and `explain` print the plan of {{#f1-07-planner-v2}}
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.

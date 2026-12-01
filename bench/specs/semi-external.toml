@@ -7,7 +7,8 @@
 # `read_bytes` from /proc/self/io for the first repetition. Each case starts from a data
 # part evicted from the page cache (`posix_fadvise` DONTNEED), so the first pass is cold.
 # The cases read the stores under {stores}, not a dataset of the registry, so they name
-# no `dataset_path` and evict what they read themselves.
+# no `dataset_path` and evict what they read themselves (`evicts = true`: the rows record
+# a cold cache).
 #
 # - `pr-ram`: PageRank f32, 10 iterations, data part read into the heap (`compressed`),
 #   under a limit that holds it: the in-RAM reference on the same format.
@@ -37,7 +38,7 @@ binaries = ["{bench}"]
 [defaults]
 memory_limit = "8G"
 repetitions = 3
-warmup = 0
+evicts = true
 threads = [16]
 timeout = "15m"
 

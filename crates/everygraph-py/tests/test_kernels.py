@@ -7,6 +7,7 @@ from __future__ import annotations
 import pathlib
 import random
 import re
+import sys
 
 import networkx as nx
 import pyarrow as pa
@@ -109,6 +110,17 @@ def test_numeric_columns_cross_without_a_copy(small):
     first = pa.table(pr)["pagerank"].chunk(0).buffers()[1].address
     again = pa.table(pr)["pagerank"].chunk(0).buffers()[1].address
     assert first == again, "both exports point at the engine's array"
+
+
+def test_to_arrow_without_pyarrow_says_how_to_install_it(small, monkeypatch):
+    _, path = small
+    pr = eg.read(path, progress=False).pagerank(progress=False)
+    monkeypatch.setitem(sys.modules, "pyarrow", None)
+    for method in (pr.to_arrow, pr.to_pandas):
+        with pytest.raises(ModuleNotFoundError) as e:
+            method()
+        assert e.value.name == "pyarrow"
+        assert "pip install pyarrow" in str(e.value), str(e.value)
 
 
 def test_meta_travels_with_the_arrow_schema(small):

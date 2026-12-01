@@ -329,7 +329,6 @@ impl Plan {
             estimate_json(to_f64(rows), "sampled")
         };
         let memory = self.machine.memory;
-        let free = memory.map_or(0, |m| m.available());
         let source = layout.column_name(layout.source);
         let target = layout.column_name(layout.target);
         let compression = match layout.compression {
@@ -357,14 +356,7 @@ impl Plan {
             DirectedFrom::ColumnNames => "column names",
             DirectedFrom::Default => "default",
         };
-        let (scratch_free, memory_backed) = self
-            .scratch
-            .as_ref()
-            .map_or((0, false), |d| (d.free, d.memory_backed));
-        let output_free = self
-            .output_disk
-            .as_ref()
-            .map_or_else(String::new, |d| format!(",\"free_bytes\":{}", d.free));
+        let memory_backed = self.scratch.is_some_and(|d| d.memory_backed);
         let mut out = String::new();
         let _ = write!(
             out,
@@ -378,8 +370,7 @@ impl Plan {
              \"edges\":{{\"directed\":{dir},\"directed_from\":\"{directed_from}\",\
              \"duplicates\":\"{dup_text}\",\"self_loops\":\"{loop_text}\"}},\
              \"columns\":[{columns}]}},\
-             \"machine\":{{\"cores\":{cores},\"hardware_threads\":{hw},\"memory_bytes\":{total},\
-             \"memory_free_bytes\":{free},\"memory_limit_bytes\":{limit}}},\
+             \"machine\":{machine},\
              \"budget\":{{\"memory_bytes\":{budget},\"memory_from\":\"{memory_from}\",\
              \"above_free\":{above},\"threads\":{threads},\"threads_from\":\"{threads_from}\"}},\
              \"regime\":{{\"name\":\"{regime}\",\"reason\":{reason},\
@@ -388,7 +379,7 @@ impl Plan {
              \"estimate\":{{\"peak_memory_bytes\":{peak},\
              \"scratch_bytes\":{scratch},\"output_bytes\":{output_bytes}}},\
              \"scratch\":{{\"path\":{scratch_path},\"from\":\"{scratch_from}\",\
-             \"memory_backed\":{memory_backed},\"free_bytes\":{scratch_free}}},\
+             \"memory_backed\":{memory_backed}{scratch_free}}},\
              \"output\":{{\"path\":{output}{output_free},\"kind\":\"graph\"}},\
              \"fits\":{fits},\"refusal\":{refusal}}}",
             s = json_string(&source),
@@ -425,15 +416,10 @@ impl Plan {
             bytes = reader.source().len(),
             dup_text = duplicates_text(args),
             loop_text = loops_text(args),
-            cores = self.machine.cores,
-            hw = self.machine.hardware_threads,
-            total = memory.map_or(0, |m| m.machine_total),
-            limit = memory
-                .and_then(|m| m.limit)
-                .map_or_else(|| "null".to_owned(), |l| l.to_string()),
+            machine = machine_json(&self.machine),
             budget = self.budget,
             memory_from = origin(args.common.memory.is_some()),
-            above = memory.is_some_and(|_| self.budget > free),
+            above = memory.is_some_and(|m| self.budget > m.available()),
             threads = self.threads,
             threads_from = origin(args.common.threads.is_some()),
             reason = json_string(&self.reason("×")),
@@ -443,6 +429,8 @@ impl Plan {
             peak = estimate_json(to_f64(self.estimate.peak_bytes), "model"),
             scratch = estimate_json(to_f64(self.estimate.scratch_bytes), "model"),
             output_bytes = estimate_json(to_f64(self.estimate.output_bytes), "model"),
+            scratch_free = free_bytes(self.scratch),
+            output_free = free_bytes(self.output_disk),
             scratch_path = json_string(&self.scratch_root.display().to_string()),
             scratch_from = origin(args.temp_dir.is_some()),
             output = json_string(&self.output.display().to_string()),
@@ -451,6 +439,31 @@ impl Plan {
         );
         out
     }
+}
+
+/// The `machine` object of the plan document. A value the platform does not report
+/// is absent, never 0 (`docs/ux-contract.md` § 3.6).
+fn machine_json(machine: &Machine) -> String {
+    let memory = machine.memory;
+    format!(
+        "{{\"cores\":{},\"hardware_threads\":{},\"memory_bytes\":{}{},\
+         \"memory_limit_bytes\":{}}}",
+        machine.cores,
+        machine.hardware_threads,
+        memory.map_or(0, |m| m.machine_total),
+        memory.map_or_else(String::new, |m| format!(
+            ",\"memory_free_bytes\":{}",
+            m.available()
+        )),
+        memory
+            .and_then(|m| m.limit)
+            .map_or_else(|| "null".to_owned(), |l| l.to_string()),
+    )
+}
+
+/// The `free_bytes` key of a disk, or nothing where its free space is not known.
+fn free_bytes(disk: Option<Disk>) -> String {
+    disk.map_or_else(String::new, |d| format!(",\"free_bytes\":{}", d.free))
 }
 
 /// The `duplicates` value of `detected.edges`.
@@ -478,4 +491,36 @@ fn estimate_json(value: f64, basis: &str) -> String {
         _ => (value / 2.0, value * 2.0),
     };
     format!("{{\"value\":{value},\"low\":{low},\"high\":{high},\"basis\":\"{basis}\"}}")
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_core::SystemMemory;
+    use serde_json::Value;
+
+    use super::{free_bytes, machine_json};
+    use crate::machine::{Disk, Machine};
+
+    #[test]
+    fn a_value_the_platform_does_not_report_is_absent() {
+        let unknown = Machine {
+            cores: 2,
+            hardware_threads: 2,
+            memory: None,
+        };
+        let doc: Value = serde_json::from_str(&machine_json(&unknown)).unwrap();
+        assert!(doc.get("memory_free_bytes").is_none(), "{doc}");
+        let known = Machine {
+            memory: Some(SystemMemory::new(100, 60, None, None)),
+            ..unknown
+        };
+        let doc: Value = serde_json::from_str(&machine_json(&known)).unwrap();
+        assert_eq!(doc["memory_free_bytes"], 60, "{doc}");
+        assert_eq!(free_bytes(None), "");
+        let disk = Disk {
+            free: 7,
+            memory_backed: false,
+        };
+        assert_eq!(free_bytes(Some(disk)), ",\"free_bytes\":7");
+    }
 }

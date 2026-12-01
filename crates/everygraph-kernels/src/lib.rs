@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The edge-map framework and the kernels written on it once for every execution regime
-//! (`PageRank`, components, traversals, k-core, triangles, centrality).
+//! (`PageRank` and eigenvector centrality, traversals, shortest paths, components, k-core,
+//! degrees).
 //!
 //! What lives here:
 //!

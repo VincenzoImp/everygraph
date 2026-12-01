@@ -80,7 +80,11 @@ impl<S: ByteSource> MapReader<S> {
         let table = head
             .get(table_at..table_at + table_len)
             .ok_or_else(|| malformed("the section table does not end within the first 16 KiB"))?;
-        let (info, sections) = sections::parse_table(table, file_len)?;
+        let sections::Table {
+            info,
+            sections,
+            skipped,
+        } = sections::parse_table(table, file_len)?;
         let mut spans = vec![
             Span {
                 offset: 0,
@@ -94,6 +98,7 @@ impl<S: ByteSource> MapReader<S> {
             offset: s.offset,
             len: s.len,
         }));
+        spans.extend(skipped);
         spans.retain(|s| s.len > 0);
         spans.sort_by_key(|s| s.offset);
         if spans.windows(2).any(|w| w[1].offset < w[0].end()) {

@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import types
 from collections.abc import Mapping
 from typing import Any
 
-from . import _native
+from . import _errors, _native
 
 _SHOWN = 10
 """A table of more rows shows its first five, a row of `…`, and its last."""
@@ -91,12 +92,11 @@ class Table:
 
     def to_arrow(self) -> Any:
         """The table as a `pyarrow.Table` (needs pyarrow)."""
-        import pyarrow as pa
-
-        return pa.table(self)
+        return _needs("pyarrow", "to_arrow").table(self)
 
     def to_pandas(self) -> Any:
         """The table as a `pandas.DataFrame` (needs pyarrow and pandas)."""
+        _needs("pandas", "to_pandas")
         return self.to_arrow().to_pandas()
 
     def __arrow_c_schema__(self) -> object:
@@ -110,6 +110,21 @@ class Table:
 
     def __repr__(self) -> str:
         return _grid(self)
+
+
+def _needs(module: str, method: str) -> types.ModuleType:
+    """`module`, which `method` needs and `everygraph` does not depend on; if it is not
+    installed, a `ModuleNotFoundError` whose message says how to install it, in the form
+    of the engine's errors."""
+    try:
+        return importlib.import_module(module)
+    except ModuleNotFoundError as e:
+        way = f"pip install {module}"
+        message = _errors.text(f"{method}() needs {module}, which is not installed.",
+                               f"{module} is not a dependency of everygraph.",
+                               [_errors.Way(way, way, f"then call {method}() again")],
+                               "Nothing was changed.")
+        raise ModuleNotFoundError(message, name=module) from e
 
 
 def _count(n: int, name: str) -> int:

@@ -188,6 +188,8 @@ pub struct Defaults {
     pub warmup: Option<u32>,
     /// Page-cache state.
     pub cache: Option<CacheMode>,
+    /// The command evicts its own data first ([`Case::evicts`]).
+    pub evicts: Option<bool>,
     /// Private copies a cold-cache case rotates over (at least 2).
     pub cold_copies: Option<u32>,
     /// Thread counts; each makes a case.
@@ -275,6 +277,8 @@ pub struct BenchmarkDef {
     pub warmup: Option<u32>,
     /// Page-cache state.
     pub cache: Option<CacheMode>,
+    /// The command evicts its own data first.
+    pub evicts: Option<bool>,
     /// Private copies for cold cache.
     pub cold_copies: Option<u32>,
     /// Kill after this long.
@@ -513,8 +517,12 @@ pub struct Case {
     pub repetitions: u32,
     /// Untimed runs first.
     pub warmup: u32,
-    /// Page-cache state.
+    /// Page-cache state the harness prepares.
     pub cache: CacheMode,
+    /// The command evicts what it reads from the page cache before it reads (a case
+    /// whose data is not a dataset the harness can copy): the harness neither warms nor
+    /// evicts, and the rows record a cold cache ([`first_pass`](Self::first_pass)).
+    pub evicts: bool,
     /// Private copies (cold cache).
     pub cold_copies: u32,
     /// Kill after this long.
@@ -557,6 +565,18 @@ pub struct Case {
     pub unavailable: Option<String>,
     /// Why warm is right below the dataset's size ([`BenchmarkDef::warm_ok`]).
     pub warm_ok: Option<String>,
+}
+
+impl Case {
+    /// The page-cache state a measured repetition starts from, as its row records it.
+    #[must_use]
+    pub fn first_pass(&self) -> CacheMode {
+        if self.evicts {
+            CacheMode::Cold
+        } else {
+            self.cache
+        }
+    }
 }
 
 /// A resolved preparation step.
@@ -838,10 +858,14 @@ fn expand_benchmark(
         return Err("repetitions must be at least 1".into());
     }
     let cache = b.cache.or(d.cache).unwrap_or(CacheMode::Warm);
+    let evicts = b.evicts.or(d.evicts).unwrap_or(false);
+    if evicts && cache == CacheMode::Cold {
+        return Err("evicts = true and cache = \"cold\" evict twice: give one".into());
+    }
     let warmup = b
         .warmup
         .or(d.warmup)
-        .unwrap_or(u32::from(cache == CacheMode::Warm));
+        .unwrap_or(u32::from(cache == CacheMode::Warm && !evicts));
     let cold_copies = b
         .cold_copies
         .or(d.cold_copies)
@@ -1106,6 +1130,7 @@ fn expand_benchmark(
                 repetitions,
                 warmup,
                 cache,
+                evicts,
                 cold_copies,
                 timeout,
                 settle,
@@ -1254,6 +1279,23 @@ command = ["sleep", "0"]
     }
 
     #[test]
+    fn a_case_whose_command_evicts_starts_cold() {
+        let bench = |body: &str| format!("{MINIMAL}\n[[benchmark]]\nname = \"b\"\n{body}\n");
+        let spec = Spec::parse(&bench("command = [\"x\"]\nevicts = true")).expect("valid");
+        let c = spec.cases.iter().find(|c| c.benchmark == "b").unwrap();
+        assert_eq!(
+            (c.cache, c.first_pass(), c.warmup),
+            (CacheMode::Warm, CacheMode::Cold, 0)
+        );
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../bench/specs/semi-external.toml"
+        );
+        let spec = Spec::load(std::path::Path::new(path)).expect("valid");
+        assert!(spec.cases.iter().all(|c| c.first_pass() == CacheMode::Cold));
+    }
+
+    #[test]
     fn a_spec_without_a_memory_limit_is_an_error() {
         let text = MINIMAL.replace("memory_limit = \"1G\"", "");
         assert!(err(&text).contains("has no memory_limit"));
@@ -1326,6 +1368,10 @@ command = ["x"]
             ("command = []", "non-empty command"),
             ("command = [\"x\", \"{nope}\"]", "{nope}"),
             ("command = [\"x\"]\ncache = \"cold\"", "needs a dataset"),
+            (
+                "command = [\"x\"]\ncache = \"cold\"\ndataset = \"d\"\nevicts = true",
+                "evict twice",
+            ),
             (
                 "command = [\"x\"]\ncache = \"cold\"\ndataset = \"d\"\ncold_copies = 1",
                 "at least 2",
