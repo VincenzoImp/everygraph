@@ -51,7 +51,7 @@ fn check(layout: &[u8], stats: &[u8], column: &[u8]) -> (bool, Option<bool>) {
     let Ok(column) = Column::open(&layout, Mem::new(column.to_vec())) else {
         return (false, None);
     };
-    let agree = match (column.check_values(), stored) {
+    let agree = match (column.check_values().map(|(stats, _digest)| stats), stored) {
         (Ok(Some(computed)), Ok(stored)) => Some(key(&computed) == key(&stored)),
         (Ok(None), _) => Some(stats.is_empty()),
         _ => None,
