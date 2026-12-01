@@ -64,8 +64,7 @@ pub(crate) fn process_budget(bytes: Option<u64>) -> u64 {
 pub(crate) fn budget(limit: u64) -> Arc<Budget> {
     let root = root(None);
     root.raise_to(limit);
-    // Nothing is claimed, so nothing can be refused.
-    Arc::new(Budget::within(root, limit, 0).unwrap_or_else(|_| Budget::new(0)))
+    Arc::new(Budget::within(root, limit, 0).expect("a budget that claims nothing is never refused"))
 }
 
 /// What a graph and its results share.
