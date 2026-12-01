@@ -46,7 +46,7 @@
 
 schema = 1
 name = "kernels"
-description = "Issues #47 and #49: PageRank, eigenvector, BFS, multi-source BFS and SSSP on the edge-map framework"
+description = "PageRank, eigenvector, BFS, multi-source BFS and SSSP on the edge-map framework"
 reference = "plan/issues/m3-04-pagerank.md; plan/issues/m3-06-traversal.md; docs/FINDINGS.md § B1"
 binaries = ["{bench}", "{py}", "{runners}/run.py"]
 
@@ -152,7 +152,7 @@ dataset_path = "export/orkut"
 threads = [1, 4, 16]
 matrix = { kernel = ["pr64", "pr32"], source = ["raw", "compressed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/orkut", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "orkut", code = "everygraph-kernels pagerank (#47)", kernel = "{kernel}", storage = "{source}, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
+conditions = { graph = "orkut", code = "everygraph-kernels pagerank", kernel = "{kernel}", storage = "{source}, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
@@ -169,7 +169,7 @@ dataset_path = "export/{graph}"
 threads = [1, 16]
 matrix = { graph = ["orkut", "roadnet-ca"], kernel = ["bfs", "bfs-parents", "msbfs"], source = ["raw", "compressed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/{graph}", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels traversal (#49)", kernel = "{kernel}", storage = "{source}, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
+conditions = { graph = "{graph}", code = "everygraph-kernels traversal", kernel = "{kernel}", storage = "{source}, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
@@ -184,7 +184,7 @@ description = "SSSP by Δ*-stepping with bucket fusion: a sweep of the bucket wi
 dataset_path = "export/{graph}"
 matrix = { graph = ["orkut", "roadnet-ca"], costs = ["uniform", "skewed"], scale = ["0.0625", "0.25", "1", "4", "16"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "sssp", "--costs", "{costs}", "--delta-scale", "{scale}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "{graph}", code = "everygraph-kernels sssp (#49)", costs = "{costs}", delta = "data rule × {scale}", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
+conditions = { graph = "{graph}", code = "everygraph-kernels sssp", costs = "{costs}", delta = "data rule × {scale}", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
 record_json = { hash = "/hash", delta = "/result/delta" }
 metric = [
   { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
@@ -199,7 +199,7 @@ description = "SSSP on the natural weights of LDBC dota-league: the Δ sweep"
 threads = [1, 16]
 matrix = { scale = ["0.0625", "0.25", "1", "4", "16"] }
 command = ["{bench}", "run", "--graph", "{work}/csr/dota-league", "--source", "raw", "--kernel", "sssp", "--costs", "file", "--delta-scale", "{scale}", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "dota-league", code = "everygraph-kernels sssp (#49)", costs = "the data set's weights", delta = "data rule × {scale}", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
+conditions = { graph = "dota-league", code = "everygraph-kernels sssp", costs = "the data set's weights", delta = "data rule × {scale}", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
 record_json = { hash = "/hash", delta = "/result/delta" }
 metric = [
   { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
@@ -213,7 +213,7 @@ group = "pagerank"
 description = "Eigenvector centrality, 20 iterations, orkut"
 dataset_path = "export/orkut"
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "eig", "--threads", "{threads}", "--reps", "5"]
-conditions = { graph = "orkut", code = "everygraph-kernels eigenvector (#47)", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations" }
+conditions = { graph = "orkut", code = "everygraph-kernels eigenvector", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },
@@ -233,7 +233,7 @@ warmup = 0
 cache = "cold"
 dataset_path = "{work}/stores/friendster"
 command = ["{bench}", "run", "--graph", "{data}/export/friendster", "--store", "{dataset}", "--source", "mmap", "--kernel", "bfs", "--threads", "{threads}", "--reps", "1"]
-conditions = { graph = "friendster", code = "everygraph-kernels traversal (#49)", storage = "compressed data part memory-mapped, 2 GiB limit, evicted before the run", level = "in-process kernel time" }
+conditions = { graph = "friendster", code = "everygraph-kernels traversal", storage = "compressed data part memory-mapped, 2 GiB limit, evicted before the run", level = "in-process kernel time" }
 record_json = { hash = "/hash" }
 metric = [
   { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s" },

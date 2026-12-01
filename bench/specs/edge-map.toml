@@ -30,7 +30,7 @@
 
 schema = 1
 name = "edge-map"
-description = "Issue #44: the kernels on the edge-map framework, raw and compressed"
+description = "The kernels on the edge-map framework, raw and compressed"
 reference = "plan/issues/m3-01-edge-map.md; docs/FINDINGS.md § B1, § M1-13"
 binaries = ["{bench}"]
 

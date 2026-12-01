@@ -8,8 +8,8 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 **Context**
 - The CLI bypasses the planner: `compute` in `crates/everygraph-cli/src/run.rs` always runs `Compressed::mapped` with default settings, and the CLI keeps its own list of names (`run::NAMES`) and help text (r11 synthesis § 3.1 fact 5; REPORT § 3.3 "Plans first … says exactly why" fails).
 - D-14 (the default thread count) is fixed in {{#f1-10-defects}}.
-- D-16: the CLI refuses `run pagerank`/`kcore` on every directed file and `bfs --direction in|both`, saying the file lacks the in-adjacency (`cli/src/run.rs` l. 200–203, 362, 370–383), although ingest writes it by default (`ingest/src/build/transpose.rs` l. 21–22). #274 (directed files in the CLI) is merged here.
-- D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs` l. 245–251); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
+- D-16: the CLI refuses `run pagerank`/`kcore` on every directed file and `bfs --direction in|both`, saying the file lacks the in-adjacency (`cli/src/run.rs`), although ingest writes it by default (`ingest/src/build/transpose.rs`). #274 (directed files in the CLI) is merged here.
+- D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs`); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
 - `design/DECISIONS.md` rows of 2026-11-26 ("`everygraph run` before the planner", "`smallest_budget_bytes: null` before the planner") describe the state this issue ends; the coordinator's row of 2026-11-30 names this issue as the one that brings the CLI to the planner.
 - GDAL derives command-line parsing, help and `--json-usage` from arguments declared once (r11 § 3.2).
 - The CLI part of #247 that needs the planner is here. `map`, `open` and `doctor` stay in {{#m8-12-cli-rest}}; the query commands are exposed by {{#f2-07-expose-kernels}}; the out-of-core query path comes with {{#m7-02-shortest-paths}} in 0.2; `--events` is {{#v02-01-cli-events}}'s.
