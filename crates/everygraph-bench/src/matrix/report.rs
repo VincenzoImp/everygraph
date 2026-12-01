@@ -131,9 +131,13 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
         }
         let budget = r["cell"]["budget_bytes"].as_u64();
         // The budget bounds anonymous memory; a mapped graph's pages are the file's.
-        let peak = r["process"]["anon_peak_bytes"]
-            .as_u64()
-            .or_else(|| r["process"]["peak_bytes"].as_u64());
+        let (kind, peak) = match r["process"]["anon_peak_bytes"].as_u64() {
+            Some(anon) => ("anonymous peak", Some(anon)),
+            None => (
+                r["process"]["peak_kind"].as_str().unwrap_or("process peak"),
+                r["process"]["peak_bytes"].as_u64(),
+            ),
+        };
         if let (Some(b), Some(p), Some(true)) =
             (budget, peak, r["matrix"]["budget_bound"].as_bool())
         {
@@ -141,8 +145,7 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
                 broken.insert(Broken {
                     guarantee: "the process within its budget",
                     detail: format!(
-                        "{key}: {} peak {} over a budget of {}",
-                        r["process"]["peak_kind"].as_str().unwrap_or("process"),
+                        "{key}: {kind} {} over a budget of {}",
                         human_size(p),
                         human_size(b)
                     ),
