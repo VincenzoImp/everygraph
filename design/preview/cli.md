@@ -93,6 +93,57 @@ $ everygraph run communities transfers.eg --memory 4GB
 Nothing was changed.
 ```
 
+### What the plan holds, and a refusal found during the run
+
+`explain` lists what the peak holds, one row each, with the count behind it. A row whose
+figure is an upper bound starts with `≤`; a row that can move to disk ends with `· spills`.
+
+```console
+$ everygraph explain pagerank twitter.eg
+pagerank on twitter.eg · 41.6 M nodes · 1.47 B edges
+
+  machine   16 cores · 61 GB RAM (40 GB free)
+  budget    8.0 GB memory (default)
+  plan      streamed · direct reads — the edges (6.2 GB)
+            do not fit beside the budget
+
+  at its peak
+    ranks, twice        41.6 M × 16 bytes     666 MB
+    out-degrees         41.6 M × 4 bytes      166 MB
+    graph index                               333 MB
+    read windows        16 × 4 MiB             67 MB
+    outside the ledger  reserve                48 MB
+  needs     peak 1.28 GB · no scratch · result 333 MB
+```
+
+A refusal names two budgets when they differ: the smallest that works, on one thread,
+and the one for all threads.
+
+```console
+  Ways forward:
+    --memory 6GB    the smallest budget that works (1 thread)
+    --memory 9GB    the budget for all 16 threads
+```
+
+Some sizes are known only during the run (the levels of community detection). The run
+then stops at its checkpoint, after the progress lines, with the figure now counted
+exactly; the file is not changed.
+
+```console
+$ everygraph run communities transfers.eg --memory 6GB
+  communities   ████████░░░░░░░░  level 2               2 min 4 s
+
+✗ Not enough memory to go on.
+
+  Level 2 has 9,402,117 communities and 1.1 B links:
+  it needs 7.2 GB, now counted exactly. The budget is 6.0 GB.
+
+  Ways forward:
+    --memory 8GB    the smallest budget that works for this graph
+
+Nothing was changed.
+```
+
 ## 3. Questions from the terminal
 
 ```console
