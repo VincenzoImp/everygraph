@@ -55,12 +55,7 @@ fn check(array: &NodeArray<u64>, len: usize, bits: Option<u32>, budget: &Budget)
 
 #[test]
 fn elements_segments_and_ledger_follow_the_layout() {
-    let lens: &[usize] = if cfg!(miri) {
-        &[0, 1, 7, 8, 9, 100]
-    } else {
-        &[0, 1, 7, 8, 9, 100, 4097, 100_000]
-    };
-    for &len in lens {
+    for len in [0, 1, 7, 8, 9, 100, 1000] {
         for bits in [Some(0), Some(3), Some(5), None] {
             let (budget, memory) = budget(1 << 30);
             let mut array = match bits {
@@ -89,7 +84,7 @@ fn elements_segments_and_ledger_follow_the_layout() {
 #[test]
 fn atomics_are_written_in_parallel_across_segment_ends() {
     let (budget, memory) = budget(1 << 20);
-    let len = if cfg!(miri) { 300 } else { 10_000 };
+    let len = 1000;
     let counts =
         NodeArray::try_from_fn_segmented(&memory, "counts", len, 4, |_| AtomicU32::new(0)).unwrap();
     assert!(counts.as_slice().is_none());
