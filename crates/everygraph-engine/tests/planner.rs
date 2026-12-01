@@ -2432,8 +2432,7 @@ fn leiden_within_its_plan(s: &Stored) {
         )
         .unwrap()
         .peak_bytes();
-        let (plan, got, budget) =
-            planned_budget(&s, &communities, peak, force, &mut Session::new());
+        let (plan, got, budget) = planned_budget(s, &communities, peak, force, &mut Session::new());
         assert!(plan.fits(), "{plan}");
         got.unwrap_or_else(|e| panic!("{t} threads, budget {peak}: {e}"));
         let quotient = budget
