@@ -52,30 +52,42 @@
 #   other tool reads the graph into the heap; load time is apart from kernel time where
 #   the tool reports it; peak memory from the cgroup for every row.
 #
-# Graphs: lj, orkut (social), roadnet-ca (road, diameter in the hundreds), web-google
-# (web), all tools, 1 and 16 threads (on orkut, SSSP, triangles and Leiden at 16 only);
-# twitter-sym, the C++ tools and Everygraph at 16 threads; Friendster, components, k-core
-# and BFS at 16 threads (40 GiB). NetworKit and igraph build their graphs from Python
-# arrays: not on twitter-sym or Friendster.
+# Graphs, one or more of each family of the matrix (REPORT § 8.1): lj, orkut, twitter-sym
+# and Friendster (social); web-google and uk-2005 (web; uk-2005 in crawl order, 39.5 M
+# nodes, 783 M undirected edges); roadnet-ca and europe-osm (road; europe-osm 50.9 M
+# nodes, 54 M edges); rmat-20-a570 (R-MAT, a = 0.57); forest-20 (190,391 components, the
+# largest 0.9% of the nodes). Every tool on the medium graphs at 1 and 16 threads (on
+# orkut, SSSP, triangles and Leiden at 16 only); the C++ tools and Everygraph on
+# twitter-sym, uk-2005 and europe-osm at 16 threads; Friendster, components, k-core and
+# BFS at 16 threads (40 GiB). NetworKit and igraph build their graphs from Python arrays:
+# not on the big graphs. forest-20, rmat-20-a570 and uk-2005 are CSR directories made
+# from the registry's files by g1tool (docs/research/review-2026-12/r11-architecture/
+# experiments/g1/tools, as sk-2005 and europe-osm were; uk-2005 without its 5,462
+# isolated nodes); `meta.json` says how. f0-12-bench-inputs-from-product replaces them
+# with an export of the .eg files.
 #
 # Ratios between tools are read only from an official run (CLAUDE.md § 3; #265). The
-# orkut window of the review's experiment F4: the preparation before the window (builds,
-# conversions, downloads), then validation, then the timed cases, without preparation:
-#   everygraph-bench run references --prepare-only --only graph=orkut/ --only validate/on=orkut --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only validate/on=orkut --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only graph=orkut/ --repetitions 6 --data /home/tux/graphlab/data
-# About 3 h, an estimate (32 min per repetition of the orkut cases in an exploratory
-# pass on a loaded machine, lab/m3-12-reference-runs/results/once.jsonl). The whole spec:
-# the same three commands without the --only and --repetitions options, about 8 h at 3
-# repetitions (an extrapolation from the same pass). The preparation downloads the
-# sources and wheels the first time (the network is needed then) and writes about
-# 100 GB of converted graphs under {work}/refs.
+# official window, each command after the one before (preparation first: builds,
+# conversions, downloads; then validation; then the timed cases without preparation):
+#   everygraph-bench run references --prepare-only --data /home/tux/graphlab/data
+#   everygraph-bench run references --official --skip-prepare --only validate --data /home/tux/graphlab/data
+#   everygraph-bench run references --official --skip-prepare --only graph= --repetitions 6 --data /home/tux/graphlab/data
+#   everygraph-bench run references --official --skip-prepare --only friendster- --data /home/tux/graphlab/data
+#   everygraph-bench run references --official --skip-prepare --only native- --interleave --compare-by flavour=generic --data /home/tux/graphlab/data
+#   everygraph-bench run references --official --skip-prepare --only capacity- --data /home/tux/graphlab/data
+# The order check (#265): the orkut cases of `lab/m3-12-reference-runs/README.md`,
+# consecutive and then interleaved, in the same window.
+# The orkut cases alone took about 3 h at 6 repetitions (the window of
+# bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl); the whole spec takes
+# longer, an estimate in lab/m3-12-reference-runs/README.md. The preparation downloads
+# the sources and wheels the first time (the network is needed then) and writes about
+# 150 GB of converted graphs under {work}/refs.
 
 schema = 1
 name = "references"
 description = "Issues #55 and #265: Everygraph's kernels against GAP, GBBS, ConnectIt, Parallel-KCore, PASGAL, COST, NetworKit, igraph and GVE-Leiden, validated, measured alike"
 reference = "plan/issues/m3-12-perf-tracking.md; plan/issues/m3-26-benchmark-validity.md; plan/issues/m8-03-public-benchmarks.md; lab/m3-12-reference-runs"
-binaries = ["{eg}", "{cost}", "{py}", "{runners}/run.py", "{repo}/bench/references/build.sh", "{pin}"]
+binaries = ["{eg}", "{egb}", "{cost}", "{py}", "{runners}/run.py", "{repo}/bench/references/build.sh", "{pin}"]
 
 [defaults]
 memory_limit = "24G"
@@ -90,6 +102,7 @@ timeout = "40m"
 refs = "{work}/refs"
 trees = "{refs}/generic"
 eg = "{work}/eg-driver-generic/release/eg-driver"
+egb = "{work}/eg-bench-generic/release/everygraph-bench"
 cost = "{work}/cost-line-generic/release/cost-line"
 b2 = "{work}/lab-b2/release/b2"
 runners = "{repo}/bench/runners"
@@ -118,6 +131,23 @@ RUSTFLAGS= CARGO_TARGET_DIR={work}/lab-b2 cargo build --release --offline --lock
 """
 
 [[prepare]]
+name = "build-product"
+cwd = "{repo}"
+# The product's path for the capacity curve: `everygraph-bench matrix cell`, generic.
+shell = "RUSTFLAGS= CARGO_TARGET_DIR={work}/eg-bench-generic cargo build --release --offline --locked -p everygraph-bench"
+needed_by = ["capacity-eg"]
+
+[[prepare]]
+name = "build-native"
+cwd = "{repo}"
+shell = """
+set -e
+RUSTFLAGS='-C target-cpu=native' CARGO_TARGET_DIR={work}/eg-driver-native cargo build --release --offline --locked --manifest-path bench/references/eg-driver/Cargo.toml
+sh {repo}/bench/references/build.sh native {refs} {repo}
+"""
+needed_by = ["native-eg", "native-gap", "native-gbbs", "native-ucr"]
+
+[[prepare]]
 name = "build-cpp"
 shell = "sh {repo}/bench/references/build.sh generic {refs} {repo}"
 
@@ -128,7 +158,7 @@ memory_limit = "24G"
 shell = """
 set -e
 mkdir -p {sources}
-for g in lj orkut roadnet-ca web-google twitter-sym friendster; do
+for g in lj orkut roadnet-ca web-google forest-20 rmat-20-a570 twitter-sym uk-2005 europe-osm friendster; do
   for k in sg gbbs; do
     f={refs}/$g.$k; [ $k = gbbs ] && f={refs}/$g.adj
     [ -s $f ] || {run} convert $k --graph {data}/csr/$g --out $f
@@ -137,7 +167,7 @@ for g in lj orkut roadnet-ca web-google twitter-sym friendster; do
   [ -e {refs}/$g.bin ] || ln -s $g.adj {refs}/$g.bin
   [ -s {sources}/$g.txt ] || {{ OMP_NUM_THREADS=16 {trees}/gapbs/gap_sources -f {refs}/$g.sg -n 64 | grep -E '^[0-9]+$' > {sources}/$g.part && mv {sources}/$g.part {sources}/$g.txt; }}
 done
-for g in lj orkut roadnet-ca web-google; do
+for g in lj orkut roadnet-ca web-google forest-20 rmat-20-a570; do
   [ -s {refs}/$g-sym-f64.wsg ] || {run} convert wsg-sym64 --graph {data}/csr/$g --out {refs}/$g-sym-f64.wsg
   [ -s {refs}/$g.edges ] || {run} convert edges --graph {data}/csr/$g --out {refs}/$g.edges
   [ -s {refs}/$g.mtx ] || {run} convert mtx --graph {data}/csr/$g --out {refs}/$g.mtx
@@ -152,7 +182,7 @@ group = "validation"
 description = "every tool's output against Everygraph's, from one run of each, 16 threads"
 dataset_path = "csr/{on}"
 threads = [16]
-matrix = { on = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { on = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 repetitions = 1
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=16 PARLAY_NUM_THREADS=16 exec {run} validate --graph {dataset} {tool} --sources {sources}/{on}.txt --binary {eg} --cost {cost} --b2 {b2} --out {refs}/validation/{on}.json --python --tc --leiden"]
 conditions = { graph = "{on}", check = "partition, core numbers, distances from the first source, every parent, PageRank L1 <= 1e-6, triangle counts, Leiden modularity floor" }
@@ -174,9 +204,9 @@ description = "the C++ tools' outputs against Everygraph's on the big graphs, 16
 memory_limit = "40G"
 dataset_path = "csr/{on}"
 threads = [16]
-matrix = { on = ["twitter-sym", "friendster"] }
+matrix = { on = ["twitter-sym", "uk-2005", "europe-osm", "friendster"] }
 repetitions = 1
-# twitter-sym has no f64 GAP; Friendster runs components, k-core and BFS only.
+# The big graphs have no f64 GAP; Friendster runs components, k-core and BFS only.
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=16 PARLAY_NUM_THREADS=16 exec {run} validate --graph {dataset} {tool} --sources {sources}/{on}.txt --binary {eg} --cost {cost} --out {refs}/validation/{on}.json --without gap-f64 --kernels $([ {on} = friendster ] && echo cc,kcore,bfs || echo cc,kcore,pr64,bfs,sssp)"]
 conditions = { graph = "{on}", check = "partition, core numbers, distances from the first source, every parent, PageRank L1 <= 1e-6" }
 metric = [
@@ -196,8 +226,8 @@ reference = [
 name = "pagerank-eg"
 group = "pagerank"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "{eg}", "--graph", "{dataset}", "--kernel", "pr64", "--threads", "{threads}", "--reps", "5"]
 record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph_kernels::pagerank (pull, Jacobi), f64, strength included", options = "damping 0.85, 20 iterations, tol 0; raw CSR in the heap; median of 5" }
 record_json = { hash = "/hash" }
@@ -213,8 +243,8 @@ name = "pagerank-gap"
 group = "pagerank"
 runner = "gap"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap pr --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GAP", kernel = "pagerank", precision = "f64 (ScoreT = double; kDamp and 1/n stay f32)", storage = "heap", placement = "{bound}" }
@@ -229,8 +259,8 @@ name = "pagerank-gbbs"
 group = "pagerank"
 runner = "gbbs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs pr --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "pagerank", precision = "f64", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
@@ -245,7 +275,7 @@ group = "pagerank"
 description = "the COST line: McSherry's single-thread PageRank, f64"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "{cost}", "--graph", "{dataset}", "--kernel", "pr", "--reps", "5"]
 record = { tool = "COST", version = "frankmcsherry/COST d5bef75 (bench/references/cost-line)", algorithm = "single-thread PageRank over the edges in CSR order, f64, 20 iterations", options = "median of 5" }
 conditions = { graph = "{graph}", tool = "COST line", kernel = "pagerank", precision = "f64", storage = "heap", placement = "{single}" }
@@ -260,7 +290,7 @@ name = "pagerank-networkit"
 group = "pagerank"
 runner = "networkit"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit pagerank --graph {dataset} --threads {threads} --trials 5"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "pagerank", precision = "f64", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
@@ -283,8 +313,8 @@ command = ["true"]
 name = "cc-eg"
 group = "components"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "{eg}", "--graph", "{dataset}", "--kernel", "cc", "--threads", "{threads}", "--reps", "5"]
 record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph_kernels::components::wcc, hybrid sampling (edge_map_bench --kernel cc)", options = "raw CSR in the heap; median of 5" }
 record_json = { hash = "/hash" }
@@ -300,8 +330,8 @@ name = "cc-gap"
 group = "components"
 runner = "gap"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap cc --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GAP", kernel = "components", storage = "heap", placement = "{bound}" }
@@ -316,8 +346,8 @@ name = "cc-gbbs"
 group = "components"
 runner = "gbbs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs cc --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "components", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
@@ -331,8 +361,8 @@ name = "cc-connectit"
 group = "components"
 runner = "gbbs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs connectit --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "ConnectIt", kernel = "components", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
@@ -347,7 +377,7 @@ group = "components"
 description = "the COST line: McSherry's single-thread union-find"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
 command = ["{pin}", "{cost}", "--graph", "{dataset}", "--kernel", "uf", "--reps", "5"]
 record = { tool = "COST", version = "frankmcsherry/COST d5bef75 (bench/references/cost-line)", algorithm = "single-thread union-find by rank over the edges in CSR order", options = "median of 5" }
 conditions = { graph = "{graph}", tool = "COST line", kernel = "components", storage = "heap", placement = "{single}" }
@@ -362,7 +392,7 @@ name = "cc-networkit"
 group = "components"
 runner = "networkit"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit parallel_components --graph {dataset} --threads {threads} --trials 5"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "components", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
@@ -378,7 +408,7 @@ group = "components"
 runner = "igraph"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} igraph components --graph {dataset} --edges {refs}/{graph}.edges --threads 1 --trials 5"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "python-igraph", kernel = "components", level = "in-process call from Python", storage = "heap", placement = "{single}" }
@@ -394,8 +424,8 @@ metric = [
 name = "kcore-eg"
 group = "kcore"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "{eg}", "--graph", "{dataset}", "--kernel", "kcore", "--threads", "{threads}", "--reps", "5"]
 record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph_kernels::kcore (Liu et al. SIGMOD 2025)", options = "raw CSR in the heap; median of 5" }
 record_json = { hash = "/hash" }
@@ -411,8 +441,8 @@ name = "kcore-gbbs"
 group = "kcore"
 runner = "gbbs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs kcore --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "kcore", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
@@ -426,8 +456,8 @@ name = "kcore-pkc"
 group = "kcore"
 runner = "pkc"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} pkc kcore --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "Parallel-KCore", kernel = "kcore", storage = "heap", placement = "{unbound}" }
@@ -441,7 +471,7 @@ name = "kcore-networkit"
 group = "kcore"
 runner = "networkit"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit kcore --graph {dataset} --threads {threads} --trials 5"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "kcore", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
@@ -457,7 +487,7 @@ group = "kcore"
 runner = "igraph"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} igraph kcore --graph {dataset} --edges {refs}/{graph}.edges --threads 1 --trials 5"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "python-igraph", kernel = "kcore", level = "in-process call from Python", storage = "heap", placement = "{single}" }
@@ -473,8 +503,8 @@ metric = [
 name = "bfs-eg"
 group = "bfs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "{eg}", "--graph", "{dataset}", "--kernel", "bfs", "--threads", "{threads}", "--sources", "{sources}/{graph}.txt"]
 record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph_kernels::traversal::bfs, direction-optimizing, parents and distances", options = "GAP's 64 sources; raw CSR in the heap; mean per source" }
 record_json = { hash = "/hash" }
@@ -489,8 +519,8 @@ name = "bfs-gap"
 group = "bfs"
 runner = "gap"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap bfs64 --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GAP", kernel = "bfs", output = "parents", storage = "heap", placement = "{bound}" }
@@ -504,8 +534,8 @@ name = "bfs-gbbs"
 group = "bfs"
 runner = "gbbs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs bfs64 --graph {dataset} {tool} --sources {sources}/{graph}.txt"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "GBBS", kernel = "bfs", output = "parents", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
@@ -516,8 +546,8 @@ name = "bfs-pasgal"
 group = "bfs"
 runner = "pasgal"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} pasgal bfs --graph {dataset} {tool} --sources {sources}/{graph}.txt"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "PASGAL", kernel = "bfs", output = "distances", storage = "heap", placement = "{unbound}" }
@@ -530,7 +560,7 @@ runner = "networkit"
 description = "NetworKit's BFS is sequential: one thread count"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} networkit bfs64 --graph {dataset} --threads 1 --sources {sources}/{graph}.txt"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "NetworKit", kernel = "bfs", output = "distances", level = "in-process call from Python", storage = "heap", placement = "{bound}" }
@@ -545,7 +575,7 @@ group = "bfs"
 runner = "igraph"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} igraph bfs64 --graph {dataset} --edges {refs}/{graph}.edges --threads 1 --sources {sources}/{graph}.txt"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
 conditions = { graph = "{graph}", tool = "python-igraph", kernel = "bfs", output = "parents as Python lists", level = "in-process call from Python", storage = "heap", placement = "{single}" }
@@ -560,8 +590,8 @@ metric = [
 name = "sssp-eg"
 group = "sssp"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "orkut", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }, { graph = "orkut", threads = 1 }]
 memory_limit = "32G"
 command = ["{pin}", "{eg}", "--graph", "{dataset}", "--kernel", "sssp", "--threads", "{threads}", "--sources", "{sources}/{graph}.txt"]
 record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph_kernels::sssp, delta-stepping, width of the data rule", options = "f64 pair costs 1..255; the width computed once before the timed searches; GAP's 64 sources; mean per source" }
@@ -577,8 +607,8 @@ name = "sssp-gap"
 group = "sssp"
 runner = "gap"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "orkut", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }, { graph = "orkut", threads = 1 }]
 memory_limit = "32G"
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap sssp64 --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -593,7 +623,7 @@ name = "sssp-gap-f64"
 group = "sssp"
 runner = "gap"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap sssp64-f64 --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -608,8 +638,8 @@ name = "sssp-pasgal"
 group = "sssp"
 runner = "pasgal"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym"] }
-exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "orkut", threads = 1 }]
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005", "europe-osm"] }
+exclude = [{ graph = "twitter-sym", threads = 1 }, { graph = "uk-2005", threads = 1 }, { graph = "europe-osm", threads = 1 }, { graph = "orkut", threads = 1 }]
 memory_limit = "32G"
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} pasgal sssp --graph {dataset} {tool} --sources {sources}/{graph}.txt"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -623,7 +653,7 @@ name = "tc-gap"
 group = "triangles"
 runner = "gap"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap tc --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -639,7 +669,7 @@ name = "tc-gbbs"
 group = "triangles"
 runner = "gbbs"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs tc --graph {dataset} {tool}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -655,7 +685,7 @@ name = "tc-networkit"
 group = "triangles"
 runner = "networkit"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit triangles --graph {dataset} --threads {threads} --trials 5"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -677,7 +707,7 @@ name = "leiden-lab"
 group = "communities"
 description = "lab/b2-leiden, default (asynchronous) mode; the graph memory-mapped"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "{b2}", "run", "--graph", "{dataset}", "--algo", "leiden", "--threads", "{threads}", "--iterations", "2"]
 record = { tool = "lab/b2-leiden", version = "this revision", algorithm = "Leiden, asynchronous local moves, one refinement", options = "2 Leiden iterations, defaults otherwise (gamma 1); one run per process" }
@@ -695,7 +725,7 @@ name = "leiden-lab-det"
 group = "communities"
 description = "lab/b2-leiden, deterministic mode (--det)"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "{b2}", "run", "--graph", "{dataset}", "--algo", "leiden", "--threads", "{threads}", "--det", "--iterations", "2"]
 record = { tool = "lab/b2-leiden", version = "this revision", algorithm = "Leiden, deterministic sub-rounds, one refinement", options = "--det, 2 Leiden iterations, defaults otherwise; one run per process" }
@@ -713,7 +743,7 @@ group = "communities"
 runner = "gve"
 description = "GVE-Leiden on MatrixMarket input; the time is the binary's own, one run per process"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"], type = ["f32", "f64"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"], type = ["f32", "f64"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "{trees}/gve/leiden-{type}-t{threads}", "{refs}/{graph}.mtx", "1", "0"]
 record = { tool = "GVE-Leiden", version = "puzzlef/leiden-communities-openmp f741a40", algorithm = "leidenStaticOmp", options = "TYPE {type}, MAX_THREADS={threads}, REPEAT_METHOD=1; input MatrixMarket, symmetric, unweighted" }
@@ -728,7 +758,7 @@ name = "leiden-networkit"
 group = "communities"
 runner = "networkit"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit leiden --graph {dataset} --threads {threads}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -745,7 +775,7 @@ name = "louvain-networkit"
 group = "communities"
 runner = "networkit"
 dataset_path = "csr/{graph}"
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} networkit plm --graph {dataset} --threads {threads}"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -763,7 +793,7 @@ group = "communities"
 runner = "igraph"
 dataset_path = "csr/{graph}"
 threads = [1]
-matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google"] }
+matrix = { graph = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570"] }
 exclude = [{ graph = "orkut", threads = 1 }]
 command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS=1 exec {run} igraph leiden --graph {dataset} --edges {refs}/{graph}.edges --threads 1"]
 record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
@@ -848,3 +878,137 @@ metric = [
   { name = "seconds", json = "/seconds", unit = "s" },
   { name = "load_seconds", json = "/load_seconds", unit = "s" },
 ]
+
+# --- -march=native against generic (#265): orkut, 16 threads, each tool built both ways ------
+# One interleaved run gives the paired ratio native / generic of each tool and kernel:
+#   everygraph-bench run references --interleave --only native- --compare-by flavour=generic
+# 13 pairs need at least 10 rounds for a 95% interval over all of them.
+
+[[benchmark]]
+name = "native-eg"
+group = "native"
+dataset_path = "csr/orkut"
+threads = [16]
+repetitions = 12
+matrix = { flavour = ["generic", "native"], kernel = ["pr64", "cc", "kcore", "bfs"] }
+command = ["{pin}", "{work}/eg-driver-{flavour}/release/eg-driver", "--graph", "{dataset}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5", "--sources", "{sources}/orkut.txt"]
+record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph_kernels {kernel}", options = "raw CSR in the heap; median of 5, or the mean over GAP's 64 sources; RUSTFLAGS by flavour" }
+conditions = { graph = "orkut", tool = "Everygraph", kernel = "{kernel}", build = "{flavour}", storage = "heap", placement = "{unbound}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+
+[[benchmark]]
+name = "native-gap"
+group = "native"
+runner = "gap"
+dataset_path = "csr/orkut"
+threads = [16]
+repetitions = 12
+matrix = { flavour = ["generic", "native"], kernel = ["pr", "cc", "bfs64"] }
+command = ["{pin}", "sh", "-c", "OMP_NUM_THREADS={threads} exec {run} gap {kernel} --graph {dataset} --work {refs} --trees {refs}/{flavour} --threads {threads}"]
+record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
+conditions = { graph = "orkut", tool = "GAP", kernel = "{kernel}", build = "{flavour}", storage = "heap", placement = "{bound}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+
+[[benchmark]]
+name = "native-gbbs"
+group = "native"
+runner = "gbbs"
+dataset_path = "csr/orkut"
+threads = [16]
+repetitions = 12
+matrix = { flavour = ["generic", "native"], kernel = ["pr", "cc", "kcore", "bfs64"] }
+command = ["{pin}", "sh", "-c", "PARLAY_NUM_THREADS={threads} exec {run} gbbs {kernel} --graph {dataset} --work {refs} --trees {refs}/{flavour} --threads {threads} --sources {sources}/orkut.txt"]
+record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
+conditions = { graph = "orkut", tool = "GBBS", kernel = "{kernel}", build = "{flavour}", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+
+[[benchmark]]
+name = "native-ucr"
+group = "native"
+dataset_path = "csr/orkut"
+threads = [16]
+repetitions = 12
+matrix = { flavour = ["generic", "native"], kernel = ["pkc/kcore", "pasgal/bfs"] }
+command = ["{pin}", "sh", "-c", "k={kernel}; PARLAY_NUM_THREADS={threads} exec {run} ${{k%/*}} ${{k#*/}} --graph {dataset} --work {refs} --trees {refs}/{flavour} --threads {threads} --sources {sources}/orkut.txt"]
+record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
+conditions = { graph = "orkut", tool = "{kernel}", build = "{flavour}", storage = "heap", placement = "{unbound}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+
+# --- The capacity curve (S9): Friendster, PageRank and components, 16 threads, under MemoryMax --
+# Each process runs under the budget as its cgroup's memory.max: time, or OOM, or timeout.
+# Before it runs, its input files leave the page cache (`run.py evict`), so every byte it
+# reads is read inside the cgroup and charged to it: the row's read_bytes, file and
+# anonymous peaks, major faults and refaults (memory.stat) show where the data lived.
+# Everygraph is the product with its budget equal to the limit (`--memory`, no slack: the
+# guarantee as promised), the planner's choice of regime; a refusal is a row with its
+# status (`recorded`). The heap tools need the whole graph in memory (GAP and the
+# COST line: about 15 GiB of arrays); GBBS maps its file.
+#   everygraph-bench run references --only capacity- --data /home/tux/graphlab/data
+
+[[benchmark]]
+name = "capacity-eg"
+group = "capacity"
+dataset_path = "com-friendster/com-friendster.eg"
+threads = [16]
+repetitions = 3
+timeout = "30m"
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], op = ["pagerank", "wcc"] }
+command = ["{pin}", "sh", "-c", "{run} evict {dataset} && exec {egb} matrix cell {dataset} --op {op} --threads {threads} --repetitions 3 --memory $(({budget} << 30))"]
+record = { tool = "Everygraph", version = "this revision", algorithm = "everygraph-bench matrix cell --op {op}: the planner's choice at a budget equal to the limit", options = "PageRank f64, 20 iterations; weak components; median of 3 runs in the process" }
+record_json = { status = "/status" }
+conditions = { graph = "friendster", tool = "Everygraph", kernel = "{op}", budget = "{budget} GiB", storage = "the .eg file, compressed; the planner's regime", placement = "{unbound}" }
+metric = [
+  { name = "seconds", json = "/seconds_all", reduce = "median", unit = "s", optional = true },
+  { name = "ledger_peak", json = "/ledger_peak_bytes", unit = "B", optional = true },
+  { name = "threads_used", json = "/threads", optional = true },
+]
+warm_ok = "run.py evict drops the file from the page cache before each run"
+
+[[benchmark]]
+name = "capacity-gap"
+group = "capacity"
+runner = "gap"
+dataset_path = "csr/friendster"
+threads = [16]
+repetitions = 3
+timeout = "30m"
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], kernel = ["pr", "cc"] }
+command = ["{pin}", "sh", "-c", "{run} evict {refs}/friendster.sg && OMP_NUM_THREADS={threads} exec {run} gap {kernel} --graph {dataset} {tool}"]
+record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
+conditions = { graph = "friendster", tool = "GAP", kernel = "{kernel}", budget = "{budget} GiB", storage = "heap", placement = "{bound}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+warm_ok = "run.py evict drops the file from the page cache before each run"
+
+[[benchmark]]
+name = "capacity-gbbs"
+group = "capacity"
+runner = "gbbs"
+dataset_path = "csr/friendster"
+threads = [16]
+repetitions = 3
+timeout = "30m"
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], kernel = ["pr", "cc"] }
+command = ["{pin}", "sh", "-c", "{run} evict {refs}/friendster.adj && PARLAY_NUM_THREADS={threads} exec {run} gbbs {kernel} --graph {dataset} {tool}"]
+record_json = { tool = "/tool", version = "/version", algorithm = "/algorithm", options = "/options" }
+conditions = { graph = "friendster", tool = "GBBS", kernel = "{kernel}", budget = "{budget} GiB", storage = "GBBS binary graph, memory-mapped", placement = "{unbound}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+warm_ok = "run.py evict drops the file from the page cache before each run"
+
+[[benchmark]]
+name = "capacity-cost"
+group = "capacity"
+description = "the COST line, one thread"
+dataset_path = "csr/friendster"
+threads = [1]
+repetitions = 3
+timeout = "30m"
+memory_limit = "{budget}G"
+matrix = { budget = ["2", "4", "8", "12", "16", "24"], kernel = ["pr", "uf"] }
+command = ["{pin}", "sh", "-c", "{run} evict {dataset} && exec {cost} --graph {dataset} --kernel {kernel} --reps 5"]
+record = { tool = "COST", version = "frankmcsherry/COST d5bef75 (bench/references/cost-line)", algorithm = "single-thread {kernel} over the edges in CSR order", options = "median of 5" }
+conditions = { graph = "friendster", tool = "COST line", kernel = "{kernel}", budget = "{budget} GiB", storage = "heap", placement = "{single}" }
+metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
+warm_ok = "run.py evict drops the file from the page cache before each run"

@@ -19,12 +19,12 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
-use everygraph_core::{Memory, MemoryKind, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 use everygraph_kernels::edge_map::{Error, NodeList, Plan, Raw, Settings, Source};
 
 use super::{Kind, Tree};
 use crate::aggregate::{Members, Parts, ix};
-use crate::column::{Column, GRAIN, offsets};
+use crate::array::{GRAIN, Whole, array, offsets};
 use crate::{Options, leiden};
 
 /// Entries (the sum of the members' degrees) from which a region is solved alone: its
@@ -45,15 +45,15 @@ pub(super) fn split<S: Source>(
     options: &Options,
     leaf_max: u32,
     tree: &mut Tree,
-    leaf: &mut Column<u32>,
+    leaf: &mut [u32],
     mut from: u32,
 ) -> Result<u32, Error> {
     let mut rounds = 0;
     loop {
         let to = tree.len();
         let large = (from..to).filter(|&r| tree.nodes[r as usize] > leaf_max);
-        let mut active = Column::new(memory, "regions to split", large.clone().count(), |_| 0)?;
-        for (a, r) in active.iter_mut().zip(large) {
+        let mut active = array(memory, "regions to split", large.clone().count(), |_| 0)?;
+        for (a, r) in active.whole_mut().iter_mut().zip(large) {
             *a = r;
         }
         if active.is_empty() {
@@ -72,7 +72,7 @@ pub(super) fn split<S: Source>(
             id: active[i],
             members: members.of(active[i]),
         };
-        let alone = Column::new(memory, "regions to split", active.len(), |i| {
+        let alone = array(memory, "regions to split", active.len(), |i| {
             let degrees = region(i)
                 .members
                 .iter()
@@ -85,7 +85,8 @@ pub(super) fn split<S: Source>(
             .reserve("split outcomes", MemoryKind::Anonymous, bytes)
             .map_err(Error::from)?;
         let found = Plan::with(source, memory, settings, |plan| {
-            let solve = |i: usize| region(i).solve(&plan, memory, settings, options, leaf, &local);
+            let solve =
+                |i: usize| region(i).solve(&plan, memory, settings, options, leaf, local.whole());
             let mut small: Vec<Outcome> = par::map_ranges(active.len(), NonZeroUsize::MIN, |r| {
                 if alone[r.start] {
                     Ok(None)
@@ -125,16 +126,17 @@ pub(super) fn split<S: Source>(
 }
 
 /// The place of every node in its region's members.
-fn places(memory: &Memory, members: &Members, leaf: &[u32]) -> Result<Column<u32>, Error> {
-    let local = Column::new(memory, "region places", leaf.len(), |_| AtomicU32::new(0))?;
+fn places(memory: &Memory, members: &Members, leaf: &[u32]) -> Result<NodeArray<u32>, Error> {
+    let mut local = array(memory, "region places", leaf.len(), |_| 0_u32)?;
+    let places = AtomicU32::from_mut_slice(local.whole_mut());
     par::for_each_range(members.ids.len(), GRAIN, |range| {
         for i in range {
             let v = members.ids[i] as usize;
             let first = members.starts[leaf[v] as usize];
-            local[v].store(u32::try_from(i as u64 - first).expect("a place"), Relaxed);
+            places[v].store(u32::try_from(i as u64 - first).expect("a place"), Relaxed);
         }
     });
-    Ok(local.map(AtomicU32::into_inner))
+    Ok(local)
 }
 
 /// A region and its nodes, increasing.
@@ -146,7 +148,7 @@ struct Region<'a> {
 /// The communities Leiden found in a region: the community of each member, numbered
 /// by smallest node, and their count, 2 or more.
 struct Found {
-    membership: Column<u32>,
+    membership: NodeArray<u32>,
     count: u32,
 }
 
@@ -165,13 +167,18 @@ impl Region<'_> {
         // Leiden makes each node of a region with no edge between two of its nodes a
         // community of its own; such a region stays a leaf.
         let paired = (0..self.members.len()).any(|i| {
-            let row = &targets[ix(offsets[i])..ix(offsets[i + 1])];
+            let row = &targets.whole()[ix(offsets[i])..ix(offsets[i + 1])];
             row.iter().any(|&t| t as usize != i)
         });
         if !paired {
             return Ok(None);
         }
-        let found = leiden(&Raw::new(&offsets, &targets)?, memory, settings, options)?;
+        let found = leiden(
+            &Raw::new(offsets.whole(), targets.whole())?,
+            memory,
+            settings,
+            options,
+        )?;
         Ok((found.count > 1).then_some(Found {
             membership: found.membership,
             count: found.count,
@@ -188,15 +195,17 @@ impl Region<'_> {
         found: &Found,
     ) -> Result<(), Error> {
         let count = found.count as usize;
-        let mut size = Column::new(memory, "subcommunity nodes", count, |_| 0_u32)?;
+        let mut size = array(memory, "subcommunity nodes", count, |_| 0_u32)?;
         for &c in found.membership.iter() {
             size[c as usize] += 1;
         }
-        let mut order = Column::new(memory, "subcommunity order", count, |c| {
+        let mut order = array(memory, "subcommunity order", count, |c| {
             u32::try_from(c).expect("a community")
         })?;
-        order.sort_unstable_by_key(|&c| (Reverse(size[c as usize]), c));
-        let mut region = Column::new(memory, "subcommunity regions", count, |_| 0_u32)?;
+        order
+            .whole_mut()
+            .sort_unstable_by_key(|&c| (Reverse(size[c as usize]), c));
+        let mut region = array(memory, "subcommunity regions", count, |_| 0_u32)?;
         for &c in order.iter() {
             region[c as usize] = tree.add(self.id, Kind::Subcommunity, size[c as usize])?;
         }
@@ -214,7 +223,7 @@ impl Region<'_> {
         memory: &Memory,
         leaf: &[u32],
         local: &[u32],
-    ) -> Result<(Column<u64>, Column<u32>), Error> {
+    ) -> Result<(NodeArray<u64>, NodeArray<u32>), Error> {
         let mut list = NodeList::new(memory);
         for &v in self.members {
             list.push(
@@ -224,7 +233,7 @@ impl Region<'_> {
         }
         let nodes = list.as_slice()?;
         let k = self.members.len();
-        let degree = Column::new(memory, "region degrees", k, |_| AtomicU32::new(0))?;
+        let degree = array(memory, "region degrees", k, |_| AtomicU32::new(0))?;
         plan.frontier(nodes, |(): &mut (), row, _| {
             let d = row
                 .list
@@ -238,16 +247,15 @@ impl Region<'_> {
             u64::from(degree[i].load(Relaxed))
         })?;
         drop(degree);
-        let targets = Column::new(memory, "region lists", ix(offsets[k]), |_| {
-            AtomicU32::new(0)
-        })?;
+        let mut targets = array(memory, "region lists", ix(offsets[k]), |_| 0_u32)?;
+        let cells = AtomicU32::from_mut_slice(targets.whole_mut());
         plan.frontier(nodes, |(): &mut (), row, _| {
             let first = ix(offsets[local[row.node.index()] as usize]);
             let inside = row.list.iter().filter(|w| leaf[w.index()] == self.id);
             for (at, w) in (first..).zip(inside) {
-                targets[at].store(local[w.index()], Relaxed);
+                cells[at].store(local[w.index()], Relaxed);
             }
         })?;
-        Ok((offsets, targets.map(AtomicU32::into_inner)))
+        Ok((offsets, targets))
     }
 }

@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
-use everygraph_core::{ByteSink, Memory, MemoryKind, par};
+use everygraph_core::{ByteSink, Memory, MemoryKind, NodeArray, par};
 use everygraph_format::adjacency::{
     IndexBuilder, append_record, encode_events, events_section_bytes, record_bound,
 };
@@ -17,7 +17,7 @@ use everygraph_kernels::edge_map::{Error, Plan, Settings, Source};
 use super::{HierarchyError, INTERNAL, MEMBERSHIP, NODES, PARENT, QUOTIENT, VOLUME, part};
 use crate::Communities;
 use crate::aggregate::{Members, Parts, Quotient, ix, quotient};
-use crate::column::{Column, GRAIN};
+use crate::array::{GRAIN, Whole, array};
 use crate::level::Weights;
 use crate::quality::{Table, tally};
 use crate::table::Tables;
@@ -30,10 +30,10 @@ const WINDOW: u64 = 1 << 21;
 struct Level<'c> {
     parts: Parts<'c>,
     /// Input nodes in each community.
-    size: Column<u32>,
+    size: NodeArray<u32>,
     /// The community of each new id, and the new id of each community.
-    old_of: Column<u32>,
-    new_of: Column<u32>,
+    old_of: NodeArray<u32>,
+    new_of: NodeArray<u32>,
 }
 
 /// Stores the hierarchy of `communities`, found on `source` (the graph of the file the
@@ -156,7 +156,7 @@ fn write_levels<G: Source, K: ByteSink>(
             Some(b) => {
                 let csr = b.csr()?;
                 Plan::with(&csr, memory, settings, |plan| {
-                    aggregate(&plan, memory, Weights::Entries(&b.weights), at.parts)
+                    aggregate(&plan, memory, Weights::Entries(b.weights.whole()), at.parts)
                 })
             }
         }?;
@@ -194,9 +194,9 @@ fn levels_of(n: u32, c: &Communities) -> Vec<&[u32]> {
         .into_iter()
         .all(|ok| ok);
     if composes {
-        c.levels.iter().map(|l| &l[..]).collect()
+        c.levels.iter().map(Whole::whole).collect()
     } else {
-        vec![&c.membership[..]]
+        vec![c.membership.whole()]
     }
 }
 
@@ -233,20 +233,22 @@ fn numbered<'c>(memory: &Memory, maps: &[Parts<'c>]) -> Result<Vec<Level<'c>>, H
     let mut levels: Vec<Level<'c>> = Vec::new();
     for &parts in maps {
         let count = parts.count as usize;
-        let size = Column::new(memory, "community nodes", count, |_| AtomicU32::new(0))?;
-        let below = levels.last().map(|l| &l.size);
+        let mut size = array(memory, "community nodes", count, |_| 0_u32)?;
+        let sizes = AtomicU32::from_mut_slice(size.whole_mut());
+        let below = levels.last().map(|l| l.size.whole());
         par::for_each_range(parts.map.len(), GRAIN, |r| {
             for x in r {
                 let s = below.map_or(1, |b| b[x]);
-                size[parts.map[x] as usize].fetch_add(s, Relaxed);
+                sizes[parts.map[x] as usize].fetch_add(s, Relaxed);
             }
         });
-        let size = size.map(AtomicU32::into_inner);
-        let mut old_of = Column::new(memory, "community order", count, |c| {
+        let mut old_of = array(memory, "community order", count, |c| {
             u32::try_from(c).expect("a community")
         })?;
-        old_of.sort_unstable_by_key(|&c| (Reverse(size[c as usize]), c));
-        let mut new_of = Column::new(memory, "community numbers", count, |_| 0_u32)?;
+        old_of
+            .whole_mut()
+            .sort_unstable_by_key(|&c| (Reverse(size[c as usize]), c));
+        let mut new_of = array(memory, "community numbers", count, |_| 0_u32)?;
         for (r, &c) in old_of.iter().enumerate() {
             new_of[c as usize] = u32::try_from(r).expect("a community");
         }
@@ -275,9 +277,9 @@ fn aggregate<S: Source>(
     let agree = par::map_ranges(parts.count as usize, GRAIN, |r| {
         r.into_iter().all(|c| {
             let row = ix(q.offsets[c])..ix(q.offsets[c + 1]);
-            let inside = q.targets[row.clone()]
+            let inside = q.targets.whole()[row.clone()]
                 .iter()
-                .zip(&q.weights[row])
+                .zip(&q.weights.whole()[row])
                 .find(|&(&t, _)| t as usize == c)
                 .map_or(0, |(_, &x)| x);
             k.of[c] == table.volume[c] && inside == 2 * table.internal[c]
@@ -351,9 +353,9 @@ fn encode(
         let span = ix(q.offsets[c])..ix(q.offsets[c + 1]);
         row.clear();
         row.extend(
-            q.targets[span.clone()]
+            q.targets.whole()[span.clone()]
                 .iter()
-                .zip(&q.weights[span])
+                .zip(&q.weights.whole()[span])
                 .map(|(&t, &x)| {
                     let t = at.new_of[t as usize];
                     (t, if t as usize == r { x / 2 } else { x })

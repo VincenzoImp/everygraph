@@ -330,6 +330,7 @@ class MapFile:
                  (meta_off, meta_len, "metadata"), (leaf_off, leaf_len, "leaf directories"),
                  (data_off, data_len, "tile data")]
         spans += [(a.offset, a.length, f"array {a.name}") for a in self.table["arrays"]]
+        spans += self.skipped
         spans = sorted(s for s in spans if s[1] > 0)
         for a, b in zip(spans, spans[1:]):
             need(a[0] + a[1] <= b[0], f"{a[2]} and {b[2]} overlap")
@@ -343,7 +344,7 @@ class MapFile:
         need(regions >= 1, "section table: regions is 0")
         self.table_end = t0 + 48 + 64 * n
         need(self.table_end <= len(first), "section table does not fit in the first 16384 bytes")
-        arrays, names = [], []
+        arrays, names, self.skipped = [], [], []
         for i in range(n):
             raw, el, res3, chunk, count, off, ln = ENTRY.unpack_from(first, t0 + 48 + 64 * i)
             cut = raw.find(b"\0") if b"\0" in raw else 32
@@ -352,9 +353,14 @@ class MapFile:
             need(not names or names[-1] < name, "section table: names do not increase strictly")
             names.append(name)
             name = name.decode()
-            need(el in WIDTH and not any(res3), f"section table: bad element or reserved bytes for {name}")
-            need(1 <= chunk and chunk * WIDTH[el] <= CAP, f"section table: bad chunk for {name}")
+            need(not any(res3), f"section table: reserved bytes not zero for {name}")
             need(off + ln <= self.size, f"array {name} lies outside the file")
+            if el not in WIDTH:
+                # A later version's array: skipped, unless its name is one this version knows.
+                need(name not in KNOWN, f"section table: bad element for {name}")
+                self.skipped.append((off, ln, f"array {name}"))
+                continue
+            need(1 <= chunk and chunk * WIDTH[el] <= CAP, f"section table: bad chunk for {name}")
             need(8 * (-(-count // chunk) + 1) <= ln, f"array {name}: shorter than its chunk index")
             arrays.append(Array(name, el, chunk, count, off, ln))
         self.table = {"nodes": nodes, "regions": regions, "edges": edges, "summary": k, "arrays": arrays}

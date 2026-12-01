@@ -1,12 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """The tables of bench/specs/references.toml, from its rows and its validation:
 
-    python3 tables.py DIR ROWS.jsonl [ROWS.jsonl ...] [--times]
+    python3 tables.py DIR ROWS.jsonl [ROWS.jsonl ...] [--times | --best]
+    python3 tables.py --order CONSECUTIVE.jsonl INTERLEAVED.jsonl
+    python3 tables.py --capacity ROWS.jsonl
 
 - the validation of every tool's output against Everygraph's (`validation-<graph>.json` in
   DIR, lines of `bench/runners/run.py validate`);
 - memory peaks, and with `--times` (official rows only) the median kernel time of each
   case with its spread, and for Leiden its modularity with its spread.
+
+With `--best` (official rows only): per kernel, graph and thread count, Everygraph against
+the fastest other tool that passed its validation, with algorithm, precision, storage and
+measurement level of both in the same row, the ratio of the medians, and the cause and
+issue of a gap (`GAPS`).
+
+With `--order`: the order check of #265, the same cases run consecutively and then
+interleaved; per case the median of each run and their ratio with a 95% percentile
+bootstrap interval (each run resampled on its own, 10,000 resamples, seeded).
+
+With `--capacity`: the capacity curve of the `capacity` group, per tool, kernel and
+budget: the outcome (seconds, OOM, refusal, timeout) and the counters that show where
+the data lived: anonymous and file peaks, bytes read, major faults (memory.stat).
 
 A row is shown only when its tool passed the last validation of its graph and kernel
 (`passed`): a tool whose output was not checked, or differs, is not reported (#265).
@@ -20,7 +35,8 @@ import statistics
 import sys
 from collections import defaultdict
 
-GRAPHS = ["lj", "orkut", "roadnet-ca", "web-google", "twitter-sym", "friendster"]
+GRAPHS = ["lj", "orkut", "roadnet-ca", "web-google", "forest-20", "rmat-20-a570", "twitter-sym", "uk-2005",
+          "europe-osm", "friendster"]
 GIB = 1 << 30
 KERNELS = {"pagerank": "pr64", "cc": "cc", "kcore": "kcore", "bfs": "bfs", "sssp": "sssp", "tc": "tc",
            "leiden": "leiden", "louvain": "leiden"}
@@ -114,11 +130,138 @@ def case_table(rows, validation, times):
         print(line)
 
 
+# The cause of each kernel's gap as far as it is known, and the issue that works on it.
+GAPS = {
+    "pr64": "cause not isolated; candidates: the strength pass, f64 strengths read per iteration, the inner "
+            "loop (f2-05-kernel-gaps, PageRank arm)",
+    "cc": "cause not isolated; Afforest's sampled skip against our hybrid sampling (f2-05-kernel-gaps, "
+          "components arms)",
+    "kcore": "sampled hub degrees read again: 1.47x the graph on twitter-sym (f2-05-kernel-gaps, k-core arm)",
+    "bfs": "the parents: a second pass over each reached list, for the same result at any thread count "
+           "(f2-04-bfs-parents)",
+    "sssp": "cause not isolated; candidates: the bucket width, the f64 representation (f2-05-kernel-gaps, "
+            "SSSP arm)",
+}
+# The 0.1 kernels the spec cannot compare yet, and why.
+NOT_COMPARED = {
+    "triangles": "no Everygraph kernel yet (m3-08-triangles); GAP, GBBS and NetworKit run",
+    "label propagation": "no Everygraph kernel yet (m4-09-label-propagation)",
+    "Leiden": "the lab Leiden, not the product (f3-01-leiden-registry); settings differ, so time stands "
+              "next to modularity, no ratio",
+}
+
+
+def level(row):
+    """The measurement level of a row's primary metric, for people."""
+    lv = (row.get("levels") or {}).get(row["primary"])
+    if lv is None:
+        return "kernel in process, level not recorded"
+    if lv == "process":
+        return "kernel in process, one number per process"
+    return f"kernel in process, {next(iter(lv.values()))} of iterations"
+
+
+def described(row):
+    c, rec = row["conditions"], row.get("recorded") or {}
+    return (f"{rec.get('algorithm', c.get('tool'))}; {c.get('precision', 'exact')}; {c.get('storage')}; "
+            f"{level(row)}")
+
+
+def best_table(rows, validation):
+    """Everygraph against the fastest validated other tool, per kernel, graph and threads."""
+    by = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["status"] != "ok" or r["group"] in ("validation", "communities", "triangles", "native", "capacity"):
+            continue
+        if not r["official"] or r.get("disturbance", {}).get("disturbed") or not passed(r, validation):
+            continue
+        graph, kernel, tool = check_of(r)
+        # Like for like: Everygraph's SSSP is f64; the integer codes are not its peers.
+        if kernel == "sssp" and tool not in ("eg", "gap-f64"):
+            continue
+        by[(kernel, graph, r["threads"])][tool].append(r)
+    print("| kernel | graph | threads | Everygraph: algorithm; precision; storage; level | s | "
+          "best known: tool; algorithm; precision; storage; level | s | ratio | gap: cause and issue |")
+    print("|" + "---|" * 9)
+    for (kernel, graph, threads), tools in sorted(by.items(), key=lambda k: (k[0][0], GRAPHS.index(k[0][1])
+                                                                              if k[0][1] in GRAPHS else 99, k[0][2])):
+        ours = tools.get("eg")
+        others = {t: rs for t, rs in tools.items() if t != "eg"}
+        if not ours or not others:
+            continue
+        med = {t: statistics.median(r["metrics"][r["primary"]] for r in rs) for t, rs in tools.items()}
+        best = min(others, key=med.get)
+        ratio = med["eg"] / med[best]
+        gap = GAPS.get(kernel, "") if ratio > 1 else "none: Everygraph is the fastest here"
+        print(f"| {kernel} | {graph} | {threads} | {described(ours[0])} | {med['eg']:.4g} | "
+              f"{best}: {described(others[best][0])} | {med[best]:.4g} | {ratio:.2f} | {gap} |")
+    for kernel, why in NOT_COMPARED.items():
+        print(f"| {kernel} | — | — | {why} | | | | | |")
+
+
+def order_table(consecutive, interleaved):
+    """Interleaved against consecutive order, per case: medians and their ratio."""
+    import random
+
+    def counted(rows):
+        by = defaultdict(list)
+        for r in rows:
+            if r["status"] == "ok" and not r.get("disturbance", {}).get("disturbed"):
+                by[r["case"]].append(r["metrics"][r["primary"]])
+        return by
+
+    a, b = counted(consecutive), counted(interleaved)
+    rng = random.Random(265)
+    print("| case | consecutive s | interleaved s | ratio [95% interval] | n |")
+    print("|---|---|---|---|---|")
+    for case in a:
+        if case not in b or len(a[case]) < 2 or len(b[case]) < 2:
+            continue
+        ratios = sorted(statistics.median(rng.choices(b[case], k=len(b[case])))
+                        / statistics.median(rng.choices(a[case], k=len(a[case]))) for _ in range(10000))
+        ma, mb = statistics.median(a[case]), statistics.median(b[case])
+        print(f"| {case} | {ma:.4g} | {mb:.4g} | {mb / ma:.3f} [{ratios[250]:.3f}, {ratios[9749]:.3f}] | "
+              f"{len(a[case])}, {len(b[case])} |")
+
+
+def capacity_table(rows):
+    """The capacity curve: one line per tool, kernel and budget, in budget order."""
+    def outcome(r):
+        if r["status"] == "ok" and (r.get("recorded") or {}).get("status", "ok") != "ok":
+            return r["recorded"]["status"]
+        if r["status"] != "ok":
+            return r["status"]
+        return f"{r['metrics'][r['primary']]:.3g} s"
+
+    lines = []
+    for r in rows:
+        if r["group"] != "capacity":
+            continue
+        v, m, io = r["vars"], r.get("memory") or {}, r.get("io") or {}
+        kernel = v.get("op") or v.get("kernel")
+        lines.append(((r["conditions"]["tool"], kernel, int(v["budget"])), [
+            outcome(r), f"{m.get('anon_peak_bytes', 0) / GIB:.2f}", f"{m.get('file_peak_bytes', 0) / GIB:.2f}",
+            f"{io.get('read_bytes', 0) / GIB:.2f}", str(m.get("major_faults", "—"))]))
+    print("| tool | kernel | budget GiB | outcome | anon peak GiB | file peak GiB | read GiB | major faults |")
+    print("|---|---|---|---|---|---|---|---|")
+    for (tool, kernel, budget), cells in sorted(lines):
+        print(f"| {tool} | {kernel} | {budget} | " + " | ".join(cells) + " |")
+
+
 def main(argv):
-    times = "--times" in argv
-    args = [a for a in argv if a != "--times"]
+    if argv[:1] == ["--capacity"]:
+        capacity_table([json.loads(line) for path in argv[1:] for line in open(path)])
+        return
+    if argv[:1] == ["--order"]:
+        order_table(*([json.loads(line) for line in open(path)] for path in argv[1:3]))
+        return
+    times, best = "--times" in argv, "--best" in argv
+    args = [a for a in argv if a not in ("--times", "--best")]
     validation = load_validation(args[0])
     rows = [json.loads(line) for path in args[1:] for line in open(path)]
+    if best:
+        best_table(rows, validation)
+        return
     validation_table(validation)
     case_table(rows, validation, times)
 

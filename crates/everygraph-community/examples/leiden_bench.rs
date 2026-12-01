@@ -12,7 +12,8 @@
 //!     [--seed S] [--refine greedy|random|louvain] [--theta X] [--prolong 1]
 //!     [--split last|every] [--levels L] [--gamma X] [--objective modularity|cpm]
 //!     [--weights ones|wide|f32]
-//!     [--chunk ENTRIES] [--budget-gib G | --budget-mib M] [--check 1] [--hier FILE]
+//!     [--chunk ENTRIES] [--budget-gib G | --budget-mib M] [--pages heap|io]
+//!     [--check 1] [--hier FILE]
 //!     [--cache-mib M] [--read-ahead K] [--pool-threads P] [--direct 1] [--prefetch 1]
 //! ```
 //!
@@ -36,7 +37,8 @@
 //! count and chunking in the deterministic mode), the statistics of each level, and with
 //! `--check 1` the modularity and the quality evaluated again on the result and the number of
 //! disconnected communities. `--budget-gib` bounds what Leiden reserves (not the graph,
-//! which is loaded first). `--hier FILE` then stores the hierarchy (#62) in a new
+//! which is loaded first). `--pages io` allocates Leiden's arrays from the page backend
+//! of the command line (`everygraph_io::PAGES`) instead of the heap. `--hier FILE` then stores the hierarchy (#62) in a new
 //! container `FILE` and reports its time, its bytes, the budget's peak while Leiden ran
 //! and while the hierarchy was written, and the time to read the table of each level.
 //! With `--source eg`, Leiden reads the `adjacency.out` of the graph file `--hier FILE`
@@ -265,16 +267,22 @@ fn pair_weights<S: Source>(source: &S, kind: &str) -> Vec<f64> {
     out
 }
 
-/// The budget of `--budget-mib` or `--budget-gib`, unlimited without either.
+/// The budget of `--budget-mib` or `--budget-gib`, unlimited without either; its
+/// buffers from the page backend the command line uses with `--pages io`, else from
+/// the heap.
 fn budget(a: &Args) -> Arc<Budget> {
     let mib = |m: &String| m.parse::<u64>().expect("--budget-mib") << 20;
     let gib = |g: &String| g.parse::<u64>().expect("--budget-gib") << 30;
-    Arc::new(
-        a.get("budget-mib")
-            .map(mib)
-            .or_else(|| a.get("budget-gib").map(gib))
-            .map_or_else(Budget::unlimited, Budget::new),
-    )
+    let budget = a
+        .get("budget-mib")
+        .map(mib)
+        .or_else(|| a.get("budget-gib").map(gib))
+        .map_or_else(Budget::unlimited, Budget::new);
+    Arc::new(match a.get("pages").map(String::as_str) {
+        None | Some("heap") => budget,
+        Some("io") => budget.with_pages(everygraph_io::PAGES),
+        Some(other) => panic!("--pages {other}: heap or io"),
+    })
 }
 
 /// The process's peak resident memory so far (`VmHWM` of `/proc/self/status`), in
@@ -343,7 +351,14 @@ fn time_in<S: Source>(source: &S, a: &Args, settings: Settings, budget: &Arc<Bud
         })
         .collect();
     let check = if a.get("check").is_some_and(|c| c == "1") {
-        let t = weighted_table(source, w, &memory, settings, &c.membership).expect("q");
+        let t = weighted_table(
+            source,
+            w,
+            &memory,
+            settings,
+            c.membership.as_slice().unwrap(),
+        )
+        .expect("q");
         // As `Communities::modularity` and `quality`.
         let (m, q) = match o.objective {
             Objective::Modularity => (t.modularity(o.resolution), t.modularity(o.resolution)),
@@ -351,7 +366,7 @@ fn time_in<S: Source>(source: &S, a: &Args, settings: Settings, budget: &Arc<Bud
         };
         format!(
             ", \"check_modularity\": {m}, \"check_quality\": {q}, \"disconnected\": {}",
-            disconnected(source, &c.membership)
+            disconnected(source, c.membership.as_slice().unwrap())
         )
     } else {
         String::new()

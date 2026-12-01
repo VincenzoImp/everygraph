@@ -256,6 +256,7 @@ rules:
 | `docs.yml` | every pull request and every push to `main` | the document checks: `docs/tools/check_adrs.py`, `check_api_sketch.py`, `check_graph_semantics.py`, `check_transcripts.py docs/ux-contract.md`, `check_schemas.py docs/ux-contract.md docs/api-sketch.md` (with `jsonschema`, through `uv`), `plan/publish.py VincenzoImp/everygraph --dry-run`, and the design system: `design/system/tools/build.py --check`, `measure.mjs` (Node), `lint_colours.py`. Standard library only, except the schema check |
 | `dco.yml` | every pull request | the `Signed-off-by` check ("Sign-off" below) |
 | `determinism.yml` | nightly at 01:53 UTC; by hand; pull requests that change it | **grid**: `everygraph-determinism` with `EVERYGRAPH_DETERMINISM=full` (every combination of 1, 2, 3, 8 and 32 threads, two chunkings and four sources, over a third of the CI corpus) and the determinism tests of the kernels, Leiden and the build, optimized. **schedules**: Miri with `-Zmiri-many-seeds` over seeds 0 to 15, in four jobs, on the tests of the core's `par`. A failed scheduled run opens an issue. The sampled grid runs in `ci.yml`'s test job |
+| `gate.yml` | pull requests that change a crate the gate measures (bench, core, format, ingest, io, kernels), `Cargo.lock` or the gate spec; a push of such a change to `main` (build only, to warm the cache); by hand | **build** base and head (two parallel jobs, release). **paired rounds**: `everygraph-bench run gate --interleave --compare-by build=base` on one free runner; red when a pair is slower by more than δ or has too few rounds (bench/README.md, "The regression gate"). Its verdicts are in the summary; its times are not results |
 
 Which jobs of `ci.yml` a pull request runs is decided by `.github/scripts/ci_changes.py`
 in the lint job, from `git diff` of GitHub's merge commit against its base (run it
@@ -382,7 +383,8 @@ scale.
 **Performance changes: the paired-round gate.** A claim that a change is faster or
 slower comes from A and B run in paired, interleaved rounds inside one harness run,
 with one of three verdicts: faster, slower, or no detectable change
-(`m3-12-perf-tracking`). Never compare against a stored number from another day.
+(`run --interleave --compare-by`, bench/README.md "The regression gate"; `gate.yml` on
+pull requests). Never compare against a stored number from another day.
 `CLAUDE.md` § 3 says which numbers are official and which exploratory.
 
 **The validation-matrix rule.** No default, constant or threshold rests on a few graphs
@@ -405,7 +407,7 @@ target, and no criterion is written as "within N×" or "under N seconds".
 
 | Crate | What lives there | Must build for wasm32 |
 |---|---|---|
-| `everygraph-core` | id types, `ByteSource` and its writable counterpart `ByteSink`, the parallel facade, the memory accountant (`Budget`, `Memory`, `Reservation`), segmented arrays (`SegVec`), per-thread scratch (`ScratchPool`), the `MemoryProbe` interface, the `Storage` a file is on, the block cache (`BlockCache`) | yes, enforced |
+| `everygraph-core` | id types, `ByteSource` and its writable counterpart `ByteSink`, the parallel facade, the memory accountant (`Budget`, `Memory`, `Reservation`), arrays of fixed length (`NodeArray`), vectors that grow (`SegVec`), per-thread scratch (`ScratchPool`), the `MemoryProbe` interface, the `Storage` a file is on, the block cache (`BlockCache`) | yes, enforced |
 | `everygraph-io` | native `ByteSource` backends (file, mmap, direct I/O) and sinks (`FileSink` is the native `ByteSink`); the Linux `MemoryProbe` (`/proc/meminfo` and cgroup limits), physical cores and the storage of a directory; the read-ahead pool of the block cache (`ReadPool`); with the feature `faults`, the fault-injecting wrapper of tests | no — the one crate for OS I/O |
 | `everygraph-format` | the `.eg` container, the adjacency codec, property columns, and `verify` | yes, enforced (with and without `simd128`) |
 | `everygraph-ingest` | text and Parquet readers, id dictionary, build pipeline | yes, built in CI (browser ingest, D22) |
@@ -494,12 +496,13 @@ checked only by the wasm32 builds and by review. The lists do not apply to `ever
 Every large buffer is reserved against the user's memory budget before it is allocated
 (DESIGN D11; issue #31). Code that allocates takes a `Memory` handle and holds memory
 through the types of `everygraph-core` that own both the buffer and its reservation:
-`SegVec` for arrays (growth reserves first; segments of at most 1 GiB, for wasm32),
-`ScratchPool` for per-thread scratch (one buffer per chunk that can run at once, the
+`NodeArray` for an array of fixed length (per node, per community, per entry; one
+segment on 64-bit targets, segments of at most 1 GiB on wasm32), `SegVec` for a vector
+that grows (growth reserves first; segments of at most 1 GiB), `ScratchPool` for per-thread scratch (one buffer per chunk that can run at once, the
 plan's thread count), and a `Reservation` kept next to anything else (a hash table) —
 sized by the caller, so it is the last resort. A refusal is a typed error
 (`MemoryError::Budget` carrying `InsufficientBudget { needed, available }`), never an
-abort. A plan adds up the sizes first (`SegVec::<T>::bytes_for`, in `u64`) so that a
+abort. A plan adds up the sizes first (`NodeArray::<T>::bytes_for` and `SegVec::<T>::bytes_for`, in `u64`) so that a
 kernel is refused before it allocates anything.
 
 In the kernel crates (`everygraph-kernels`, `everygraph-engine`, `everygraph-community`,

@@ -898,3 +898,42 @@ fn the_memory_verify_keeps_per_region_is_held_to_the_budget() {
     let small = Memory::from(Arc::new(Budget::new(16 << 20)));
     assert!(matches!(reader.verify(&small), Err(EgmapError::Memory(_))));
 }
+
+#[test]
+fn an_array_of_an_unknown_element_type_is_skipped_unless_its_name_is_known() {
+    let p = pyramid(1, 4);
+    let file = write(&p, 7);
+    let table = file.windows(8).position(|w| w == b"EGMAPTBL").unwrap();
+    let n = u32::from_le_bytes(file[table + 12..table + 16].try_into().unwrap()) as usize;
+    // The entry of `positions`, renamed `positiont` (the order holds) with code 200.
+    let e = (0..n)
+        .map(|i| table + 48 + 64 * i)
+        .find(|&e| &file[e..e + 10] == b"positions\0")
+        .unwrap();
+    let mut later = file.clone();
+    later[e + 8] = b't';
+    later[e + 32] = 200;
+    let known = MapReader::open(Mem::new(file.clone())).unwrap();
+    let reader = MapReader::open(Mem::new(later.clone())).unwrap();
+    assert_eq!(reader.info(), known.info());
+    assert!(reader.section("positions").is_none() && reader.section("positiont").is_none());
+    assert_eq!(reader.sections().len() + 1, known.sections().len());
+    for s in reader.sections() {
+        assert_eq!(read_array(&reader, &s.name), read_array(&known, &s.name));
+    }
+    for t in &p.tiles {
+        assert_eq!(reader.tile(t.z, t.x, t.y).unwrap().as_ref(), Some(t));
+    }
+    let mut code = file;
+    code[e + 32] = 200;
+    refused(
+        MapReader::open(Mem::new(code)),
+        "a known name with an unknown code",
+    );
+    let mut overlap = later;
+    overlap[e + 48..e + 56].copy_from_slice(&0_u64.to_le_bytes());
+    refused(
+        MapReader::open(Mem::new(overlap)),
+        "a skipped array over the header",
+    );
+}

@@ -229,7 +229,14 @@ fn shape<S: Source>(source: &S, o: &MapOptions, threads: NonZeroUsize) -> (Strin
     let leiden_s = t0.elapsed().as_secs_f64();
     let leiden_peak = budget.peak();
     let t1 = Instant::now();
-    let t = map::build(source, &memory, settings, &c.membership, o).expect("map");
+    let t = map::build(
+        source,
+        &memory,
+        settings,
+        c.membership.as_slice().unwrap(),
+        o,
+    )
+    .expect("map");
     let map_s = t1.elapsed().as_secs_f64();
     let s = &t.shape;
     let mut kinds = [0_u32; 5];

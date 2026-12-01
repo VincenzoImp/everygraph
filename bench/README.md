@@ -52,8 +52,8 @@ everygraph-bench selftest                    # on an idle machine, before offici
 everygraph-bench run kernels --only pagerank --repetitions 1   # exploratory
 everygraph-bench run kernels --official      # an official run (see below)
 everygraph-bench report bench/results/references/*.jsonl --json chart.json
-everygraph-bench report --compare A.jsonl B.jsonl --max-diff 0.05
-everygraph-bench run SPEC --interleave --seed 1 --compare-by build=main   # an A/B
+everygraph-bench run SPEC --interleave --seed 1 --compare-by build=main   # an A/B: the gate
+everygraph-bench report ROWS.jsonl --compare build=main --delta 0.01      # the gate on rows
 everygraph-bench clean
 ```
 
@@ -69,7 +69,7 @@ preparation steps, which make it.
 `--data` (or `$EVERYGRAPH_DATA`) is the data root; on the lab machine
 `/home/tux/graphlab/data`. Progress goes to standard error, the report of the run to
 standard output. Exit status: 0; 1 (failure, a row that did not complete, a report
-with a reference off or unchecked, a comparison over the limit or not comparable, a
+with a reference off or unchecked, a gate verdict *slower* or *not comparable*, a
 failed self-test); 2 (usage); 3 (an official run refused to start).
 
 ## Protocol
@@ -204,7 +204,8 @@ warm-up fails leaves the later rounds. Interleaving changes the drive state and 
 cold copy each repetition starts from: a spec with cold-cache cases must opt in with
 `interleave = true`, and `interleave = false` forbids it (both refuse with exit 3).
 Interleave every A/B (CLAUDE.md § 6): put the two binaries or settings in a matrix
-variable and add `--compare-by VAR=BASELINE` to get the ratio after the run.
+variable and add `--compare-by VAR=BASELINE` to get the gate's verdicts after the run
+([below](#the-regression-gate)).
 
 **Repetitions and intervals.** The report gives each median with an exact rank interval
 `[x(j), x(n+1-j)]` at the largest `j` whose confidence, `1 - 2 P(Binomial(n, 1/2) < j)`,
@@ -387,21 +388,43 @@ the report exits 1 if any reference is off or unchecked. `--json FILE` writes th
 numbers as chart-ready series (one per case and metric, with conditions, level, values,
 interval, confidence and repetitions needed).
 
-`--compare` gives, for the primary metric, the ratio of medians (case / baseline) with a
-95% percentile-bootstrap interval (10,000 seeded resamples, each side resampled on its
-own; Efron and Tibshirani, 1993, § 13.3). A pair passes when the interval lies within
-1 ± δ; δ is `--max-diff` (default 0.05), or the case's entry in `--deltas FILE`. Two
-modes:
-- across runs, each later run against the first: only official runs of the same spec
-  (same SHA-256) on the same machine. To calibrate δ, compare two official runs of one
-  revision (an A/A comparison) with `--write-deltas FILE`: it writes, per case, the
-  smallest δ its interval meets, rounded up to 0.1%.
-- `--by VAR=BASELINE`, within each run: the cases with that matrix value against those
-  that differ from them only in `VAR`. Exploratory runs are allowed here: their ratios,
-  never their times, may be quoted (CLAUDE.md § 3).
+## The regression gate
 
-Each side needs at least two counted repetitions; the command exits 1 when an interval
-leaves 1 ± δ or a pair is not comparable.
+`run SPEC --interleave --compare-by VAR=BASE` (or `report ROWS --compare VAR=BASE` on
+the rows of such a run) compares, inside each run, the cases with `VAR = BASE` with the
+cases that differ from them only in `VAR`: two builds, two settings. It never compares a
+number with one of another run: across runs, the run itself is a source of variance
+that a stored baseline cannot see (Kalibera and Jones, ISMM'13; review r7 E5: a δ fitted
+to one A/A run alarmed on 47% of unchanged cases).
+
+- **Paired rounds.** Each round of an interleaved run measured both sides of a pair
+  once, so each round gives one ratio case / baseline of the primary metric (Bulej et
+  al., "Duet benchmarking", 2020). Drift between rounds weighs on both sides alike.
+  A round in which one side did not count leaves the pair.
+- **The interval** is the exact rank interval of the median of the paired ratios (the
+  sign-test interval: no assumption on their distribution). Its level is simultaneous
+  over the pairs of the comparison (Bonferroni: `1 - 0.05 / pairs` each), so that the
+  whole comparison holds with 95%.
+- **Three verdicts**, with δ the change that matters (`--delta`, default 1%), chosen
+  and not fitted to noise: *slower* when the whole interval lies above `1 + δ`;
+  *faster* when it lies below `1 - δ`; *no detectable change* otherwise. A change of at
+  most δ therefore gives a verdict in at most 5% of runs, at any number of rounds. A pair
+  whose rounds are too few for its level is *not comparable* and names the rounds it
+  needs: at least 6 for one pair, 10 for 12 pairs.
+- The exit status is 1 when a pair is slower or not comparable.
+
+`tests/compare.rs` checks the rule on simulated runs with drift between rounds and
+outliers (12 pairs, 20 rounds): no verdict on a change of 0 or δ in at least 95% of
+runs; a change of 5% found in at least 75% of pairs and of 10% in at least 99%.
+
+**The gate on pull requests.** `specs/gate.toml` runs the base revision
+(`EVERYGRAPH_GATE_BASE`, default `origin/main`, built from `git archive`) against the
+working tree, through `everygraph-bench matrix cell` (the product's planner and
+`run::execute`), on 4 graphs (social, web, road, R-MAT) × PageRank, components and core
+numbers, 4 threads, 20 rounds. The `gate` workflow runs it on every pull request that
+changes a measured crate, on one free runner, with the two builds made in parallel jobs.
+Only its verdicts are results; its times are not (REPORT § 8.3). With
+`EVERYGRAPH_GATE_BASE=HEAD` both builds are of one source: an A/A run.
 
 ## The validation matrix
 

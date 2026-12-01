@@ -17,11 +17,11 @@ use std::num::NonZeroU32;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
-use everygraph_core::Memory;
+use everygraph_core::{Memory, NodeArray};
 use everygraph_kernels::edge_map::{Error, NodeCells, Plan, Settings, Source};
 
 use crate::aggregate::{Dense, Members, Quotient, dense, quotient};
-use crate::column::Column;
+use crate::array::{Whole, array};
 use crate::level::{
     Ctx, Graph, Moving, Ranks, Schedule, Strengths, Weights, local_move, refine, split, strengths,
 };
@@ -221,12 +221,14 @@ pub struct LevelStats {
     pub heavy: u32,
 }
 
-/// The result of [`leiden`].
+/// The result of [`leiden`]. Only this crate makes one, so its arrays are one segment
+/// each, as [`hierarchy::store`](crate::hierarchy::store) indexes them.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Communities {
     /// The community of each node, numbered from 0 in the order of each community's
     /// smallest node.
-    pub membership: Column<u32>,
+    pub membership: NodeArray<u32>,
     /// The number of communities.
     pub count: u32,
     /// The modularity of `membership`: at the run's resolution for modularity (directed
@@ -243,7 +245,7 @@ pub struct Communities {
     /// The levels of the last iteration: `levels[0]` maps the nodes to the nodes of
     /// level 1 (refined communities), and so on; the last maps to the communities.
     /// Without prolongation, `membership` is their composition.
-    pub levels: Vec<Column<u32>>,
+    pub levels: Vec<NodeArray<u32>>,
     /// The mode that produced it.
     pub mode: Mode,
     /// Iterations run.
@@ -256,10 +258,10 @@ pub struct Communities {
 struct Level {
     /// Its nodes' places one level up; `None` if the level merged nothing and so ends
     /// the iteration where the level below ended.
-    map: Option<Column<u32>>,
+    map: Option<NodeArray<u32>>,
     /// The next level, its strengths and its nodes' starting communities (alone for
     /// Louvain), unless this was the last.
-    next: Option<(Quotient, Strengths, Option<Column<u32>>)>,
+    next: Option<(Quotient, Strengths, Option<NodeArray<u32>>)>,
     /// The modularity and the quality of the communities of the last level.
     score: (f64, f64),
     stats: LevelStats,
@@ -279,9 +281,9 @@ fn labels<'g, S: Source>(
     plan: &Plan<'_, 'g, S>,
     memory: &Memory,
     cells: &NodeCells<'g>,
-) -> Result<Column<u32>, Error> {
-    let mut out = Column::new(memory, "labels", plan.nodes() as usize, |_| 0_u32)?;
-    plan.vertices(&mut out[..], |(): &mut (), out, i, v, _| {
+) -> Result<NodeArray<u32>, Error> {
+    let mut out = array(memory, "labels", plan.nodes() as usize, |_| 0_u32)?;
+    plan.vertices(out.whole_mut(), |(): &mut (), out, i, v, _| {
         out[i] = cells.load(v, Relaxed).get();
     })?;
     Ok(out)
@@ -306,7 +308,7 @@ fn level<S: Source>(
         ..LevelStats::default()
     };
     let tables = Tables::new(memory);
-    let ranks = Ranks::new(&k.of);
+    let ranks = Ranks::new(k.of.whole());
     let g = Graph::new(plan, w, k);
     let schedule = Schedule::moving(g, &ranks, memory, ctx)?;
     let mut st = Moving::new(plan, memory, k, &ranks, bound, ctx)?;
@@ -353,7 +355,15 @@ fn level<S: Source>(
             dense(plan, memory, |v| parts.load(v, Relaxed).get())?
         };
         stats.communities = d.count;
-        let table = tally(plan, memory, w, Some(k), ctx.weight_scale, &d.map, d.count)?;
+        let table = tally(
+            plan,
+            memory,
+            w,
+            Some(k),
+            ctx.weight_scale,
+            d.map.whole(),
+            d.count,
+        )?;
         let map = (d.count < n || ctx.level == 0).then_some(d.map);
         return Ok(Level {
             map,
@@ -365,7 +375,7 @@ fn level<S: Source>(
     drop(refined);
     let members = Members::new(memory, d.parts())?;
     let (q, kq) = quotient(plan, memory, w, d.parts(), &members, &tables)?;
-    let kq = k.above(plan, memory, &d.map, d.count, kq)?;
+    let kq = k.above(plan, memory, d.map.whole(), d.count, kq)?;
     let bound = if louvain {
         None
     } else {
@@ -387,13 +397,13 @@ fn next_bound<'g, S: Source>(
     st: &Moving<'g>,
     d: &Dense,
     members: &Members,
-) -> Result<Column<u32>, Error> {
+) -> Result<NodeArray<u32>, Error> {
     let n = plan.nodes() as usize;
-    let least = Column::new(memory, "least refined", n, |_| AtomicU32::new(u32::MAX))?;
+    let least = array(memory, "least refined", n, |_| AtomicU32::new(u32::MAX))?;
     plan.vertices((), |(): &mut (), (), _, v, _| {
         least[st.comm.load(v, Relaxed).index()].fetch_min(d.map[v.index()], Relaxed);
     })?;
-    let bound = Column::new(memory, "starting communities", d.count as usize, |c| {
+    let bound = array(memory, "starting communities", d.count as usize, |c| {
         let first = members.of(u32::try_from(c).expect("a community"))[0];
         let v = plan.node(first).expect("a member is a node");
         least[st.comm.load(v, Relaxed).index()].load(Relaxed)
@@ -410,10 +420,10 @@ fn polish<S: Source>(
     k: &Strengths,
     start: &[u32],
     ctx: &Ctx<'_>,
-) -> Result<(Column<u32>, LevelStats), Error> {
+) -> Result<(NodeArray<u32>, LevelStats), Error> {
     let n = plan.nodes();
     let tables = Tables::new(memory);
-    let ranks = Ranks::new(&k.of);
+    let ranks = Ranks::new(k.of.whole());
     let g = Graph::new(plan, w, k);
     let schedule = Schedule::moving(g, &ranks, memory, ctx)?;
     let st = Moving::new(plan, memory, k, &ranks, Some(start), ctx)?;
@@ -442,8 +452,8 @@ fn polish<S: Source>(
 
 /// `labels` of a level's nodes taken through `map` one level up: `out[v] =
 /// above[map[v]]`.
-fn project(memory: &Memory, map: &[u32], above: &[u32]) -> Result<Column<u32>, Error> {
-    Ok(Column::new(memory, "membership", map.len(), |v| {
+fn project(memory: &Memory, map: &[u32], above: &[u32]) -> Result<NodeArray<u32>, Error> {
+    Ok(array(memory, "membership", map.len(), |v| {
         above[map[v] as usize]
     })?)
 }
@@ -554,7 +564,7 @@ pub(crate) fn leiden_with<S: Source>(
     })?;
     let total = k0.total;
     if total == 0 {
-        let single = Column::new(memory, "membership", n as usize, |v| {
+        let single = array(memory, "membership", n as usize, |v| {
             u32::try_from(v).expect("a node id")
         })?;
         return Ok(Communities {
@@ -580,7 +590,7 @@ pub(crate) fn leiden_with<S: Source>(
         Iterations::Converge { max } => (max.get(), true),
     };
     let mut stats = Vec::new();
-    let mut previous: Option<(Column<u32>, u32, (f64, f64))> = None;
+    let mut previous: Option<(NodeArray<u32>, u32, (f64, f64))> = None;
     let mut levels = Vec::new();
     let mut iterations = 0;
     for iteration in 0..max {
@@ -597,7 +607,7 @@ pub(crate) fn leiden_with<S: Source>(
             stage: 0,
             coarsening,
         };
-        let bound = previous.as_ref().map(|p| &p.0[..]);
+        let bound = previous.as_ref().map(|p| p.0.whole());
         let mut out = Plan::with(source, memory, settings, |plan| {
             level(&plan, memory, w0, &k0, bound, &ctx)
         })?;
@@ -609,9 +619,16 @@ pub(crate) fn leiden_with<S: Source>(
             };
             ctx.level += 1;
             let csr = q.csr()?;
-            let w = Weights::Entries(&q.weights);
+            let w = Weights::Entries(q.weights.whole());
             out = Plan::with(&csr, memory, settings, |plan| {
-                level(&plan, memory, w, &kq, bound.as_deref(), &ctx)
+                level(
+                    &plan,
+                    memory,
+                    w,
+                    &kq,
+                    bound.as_ref().map(Whole::whole),
+                    &ctx,
+                )
             })?;
             if options.prolong {
                 graphs.push((q, kq));
@@ -624,38 +641,47 @@ pub(crate) fn leiden_with<S: Source>(
             ctx.stage = 1;
             let top = graphs.len();
             let mut above = match (levels.get(top), graphs.last()) {
-                (Some(map), _) => Column::new(memory, "membership", map.len(), |v| map[v])?,
-                (None, Some((q, _))) => {
-                    Column::new(memory, "membership", q.offsets.len() - 1, |v| {
-                        u32::try_from(v).expect("a node id")
-                    })?
-                }
+                (Some(map), _) => array(memory, "membership", map.len(), |v| map[v])?,
+                (None, Some((q, _))) => array(memory, "membership", q.offsets.len() - 1, |v| {
+                    u32::try_from(v).expect("a node id")
+                })?,
                 (None, None) => unreachable!("level 0 always keeps its map"),
             };
             for at in (1..=top).rev() {
                 ctx.level = u32::try_from(at).expect("a level");
                 let (q, kq) = &graphs[at - 1];
                 let csr = q.csr()?;
-                let w = Weights::Entries(&q.weights);
+                let w = Weights::Entries(q.weights.whole());
                 let (labels, s) = Plan::with(&csr, memory, settings, |plan| {
-                    polish(&plan, memory, w, kq, &above, &ctx)
+                    polish(&plan, memory, w, kq, above.whole(), &ctx)
                 })?;
                 stats.push(s);
-                above = project(memory, &levels[at - 1], &labels)?;
+                above = project(memory, levels[at - 1].whole(), labels.whole())?;
             }
             ctx.level = 0;
             let (labels, s) = Plan::with(source, memory, settings, |plan| {
-                polish(&plan, memory, w0, &k0, &above, &ctx)
+                polish(&plan, memory, w0, &k0, above.whole(), &ctx)
             })?;
             stats.push(s);
             let (m, c, r) = Plan::with(source, memory, settings, |plan| {
                 let d = dense(&plan, memory, |v| labels[v.index()])?;
-                let table = tally(&plan, memory, w0, Some(&k0), weight_scale, &d.map, d.count)?;
+                let table = tally(
+                    &plan,
+                    memory,
+                    w0,
+                    Some(&k0),
+                    weight_scale,
+                    d.map.whole(),
+                    d.count,
+                )?;
                 Ok::<_, Error>((d.map, d.count, score(&table, options)))
             })?;
             (membership, communities, result) = (m, c, r);
         }
-        let stable = converge && previous.as_ref().is_some_and(|p| p.0[..] == membership[..]);
+        let stable = converge
+            && previous
+                .as_ref()
+                .is_some_and(|p| p.0.whole() == membership.whole());
         previous = Some((membership, communities, result));
         if stable {
             break;
@@ -677,9 +703,9 @@ pub(crate) fn leiden_with<S: Source>(
 }
 
 /// The composition of `levels`: the place of each node of the first in the last.
-fn compose(memory: &Memory, levels: &[Column<u32>]) -> Result<Column<u32>, Error> {
-    let n = levels.first().map_or(0, |l| l.len());
-    Ok(Column::new(memory, "membership", n, |v| {
+fn compose(memory: &Memory, levels: &[NodeArray<u32>]) -> Result<NodeArray<u32>, Error> {
+    let n = levels.first().map_or(0, NodeArray::len);
+    Ok(array(memory, "membership", n, |v| {
         levels
             .iter()
             .fold(u32::try_from(v).expect("a node id"), |x, l| l[x as usize])

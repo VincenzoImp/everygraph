@@ -979,66 +979,75 @@ fn clean_deletes_only_a_marked_work_directory() {
     assert!(!work.exists());
 }
 
-/// Acceptance of #195: an A/B of two binaries runs as one harness command, interleaved,
-/// and reports a ratio interval. The "binaries" are two scripts whose times differ by a
-/// factor of 2.
+/// The regression gate (#55, #195): an A/B of binaries runs as one harness command,
+/// interleaved, and gives one verdict per pair from the rounds. `same` is the baseline
+/// again (an A/A pair), `slow` takes twice as long. Their numbers are fixed, so the
+/// verdicts are certain; `tests/compare.rs` checks the statistics on noisy data.
 #[test]
-fn an_interleaved_ab_of_two_binaries_reports_a_ratio_interval() {
+fn an_interleaved_ab_gives_a_verdict_per_pair() {
     if !systemd_run_works() {
         eprintln!("skipped: systemd-run --user --scope does not work here (no user session)");
         return;
     }
     let bins = scratch("ab-bins");
-    for (name, seconds) in [("old", 0.5), ("new", 1.0)] {
+    for (name, seconds) in [("old", 0.5), ("same", 0.5), ("slow", 1.0)] {
         std::fs::write(
             bins.join(format!("{name}.sh")),
             format!("echo '{{\"seconds\": {seconds}}}'\n"),
         )
         .expect("script");
     }
-    let spec = format!(
-        r#"
+    let spec = |builds: &str| {
+        format!(
+            r#"
 schema = 1
 name = "selftest"
 description = "A/B"
 [defaults]
 memory_limit = "64M"
 settle = "10ms"
-repetitions = 3
+repetitions = 7
 [vars]
 bins = "{}"
 [[benchmark]]
 name = "ab"
-matrix = {{ build = ["old", "new"] }}
+matrix = {{ build = [{builds}] }}
 command = ["sh", "{{bins}}/{{build}}.sh"]
 metric = [{{ name = "seconds", json = "/seconds", unit = "s" }}]
 "#,
-        bins.display()
-    );
-    let (out, rows, _dir) = exploratory(
-        "ab",
-        &spec,
-        &["--interleave", "--seed", "7", "--compare-by", "build=old"],
-    );
+            bins.display()
+        )
+    };
+    let gate = ["--interleave", "--seed", "7", "--compare-by", "build=old"];
+    let (out, rows, _dir) = exploratory("ab", &spec(r#""old", "same", "slow""#), &gate);
     let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
-    assert!(out.status.success(), "{stderr}");
-    assert_eq!(rows.len(), 6, "{stderr}");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(rows.len(), 21, "{stderr}");
     for r in &rows {
         assert_eq!(r.seed, Some(7));
         assert!(r.round.is_some() && r.position.is_some(), "{r:?}");
     }
-    // ABBA: the case that ends round 1 starts round 2.
-    assert_eq!(rows[2].case, rows[1].case);
-    assert_ne!(rows[0].case, rows[1].case);
+    // Each even round reverses the one before.
+    assert_eq!(rows[3].case, rows[2].case);
     assert!(
-        stdout.contains("| `ab/build=new/t1` | `ab/build=old/t1` |")
-            && stdout.contains("| 2.000 [2.000, 2.000] |"),
+        stdout.contains("| `ab/build=slow/t1` | `ab/build=old/t1` |")
+            && stdout.contains("| 7 | 2.000 [2.000, 2.000] | **slower** |")
+            && stdout.contains("| 7 | 1.000 [1.000, 1.000] | no detectable change |")
+            && stdout.contains("1 slower, 0 faster, 1 no detectable change, 0 not comparable."),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("Interleaved: rounds over the cases"),
-        "{stdout}"
+    // Two pairs: each interval at 97.5%, which 7 rounds reach (99.2%).
+    assert!(stdout.contains("at 97.50% for each pair"), "{stdout}");
+    let (out, _, _dir) = exploratory("aa", &spec(r#""old", "same""#), &gate);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    // Too few rounds for the level: not comparable, and the gate fails.
+    let (out, _, _dir) = exploratory(
+        "aa-short",
+        &spec(r#""old", "same""#),
+        &[&gate[..], &["--repetitions", "5"]].concat(),
     );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stdout).contains("5 paired rounds; a 95.00% interval needs 6"));
 }
 
 /// Interleaving reorders cold-cache cases only in a spec that opts in, and never in one
