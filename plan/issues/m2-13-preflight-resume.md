@@ -21,7 +21,7 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M
 - [ ] Interruption at each phase, then resume under another `--threads` and a smaller `--memory`: the output is byte-identical to an uninterrupted run (the tests that `docs/ux-contract.md` § 8 assigns to this issue)
 - [ ] `kill -9` at ten random points during a Friendster ingest: every resume completes, byte-identical to an uninterrupted run (under `systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`)
 - [ ] The ingest report's identities (`rows = rejected + dropped.self_loops + dropped.duplicates + merged + edges`, `edges = pairs + repeated`) hold on every oracle graph after an interruption and resume at each phase
-- [ ] The fingerprint and R-7 table tests; the clean-up tests; the fault-injection sweep of the manifest ({{#m2-29-fault-injection-io}})
+- [ ] The fingerprint and R-7 table tests; the clean-up tests; the fault-injection sweep of the manifest ({{#m2-29-fault-injection-io}}), and an ALICE-style multi-file crash model of the manifest and of `everygraph_io::persist` (the rename and the directory sync), with short exhaustive workloads (pillai-2014-alice, mohan-2018-crashmonkey)
 - [ ] `--dry-run` shows no predicted time
 
 **Design reference.** `docs/ux-contract.md` § 3 (preflight), § 5 (stopping and continuing; § 5.4 the words), § 8 (test hooks); `docs/api-sketch.md` Story 9 (an interrupted job, resumed).

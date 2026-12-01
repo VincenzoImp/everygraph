@@ -33,8 +33,10 @@
 //! implements `len` and `read_at` (one range request each, or served from a block
 //! cache) and may take [`AccessHint::WillNeed`] as the signal to prefetch.
 //!
-//! **Tests:** with the feature `faults`, `faults::Faulty` wraps any source or sink and
-//! fails its k-th operation (`ENOSPC`, `EIO`, a short read).
+//! **Tests:** with the feature `faults`, `faults::Faulty` wraps any source or sink, and
+//! `faults::FaultyWriter` any writer, and fails the k-th operation (`ENOSPC`, `EIO`, a
+//! short read), loses a synced write, or keeps the pages of a failed sync from ever
+//! becoming durable.
 //!
 //! **Tables:** with the feature `tables`, `table::TableWriter` writes a result table as
 //! Parquet, Arrow IPC, CSV or JSON.

@@ -7,11 +7,22 @@
 #   tools/fuzz.sh replay [TARGET...]      run each corpus once (seconds; every PR)
 #   tools/fuzz.sh run TARGET SECONDS      fuzz TARGET, adding what it finds to its corpus
 #   tools/fuzz.sh cmin TARGET             shrink TARGET's corpus to the inputs that matter
+#   tools/fuzz.sh compare [TARGET...]     replay each corpus in a release build and in a
+#                                         build with overflow checks; the digests of
+#                                         every input must be equal (any toolchain)
+#   tools/fuzz.sh miri TARGET             replay TARGET's corpus under Miri
+#   tools/fuzz.sh canary SECONDS          fuzz `adjacency`, built with its planted bug
+#                                         (`--cfg everygraph_canary`), from an empty
+#                                         corpus; fails unless it finds the bug, and
+#                                         prints the seconds it took
 #
-# TARGET is a name from `list` (adjacency, container, columns, hierarchy, egmap, text). The toolchain is the
-# pinned nightly of tools/nightly-toolchain unless FUZZ_TOOLCHAIN says otherwise.
-# Every run refuses a single allocation above 64 MiB, so that a size an input declares
-# (a zstd window) never turns into memory (docs/research/sota-testing.md, challenge 10).
+# TARGET is a name from `list` (adjacency, container, columns, hierarchy, egmap, text).
+# The toolchain is the pinned nightly of tools/nightly-toolchain unless FUZZ_TOOLCHAIN
+# says otherwise; `compare` uses the default toolchain. Every libFuzzer run refuses a
+# single allocation above 64 MiB, so that a size an input declares (a zstd window) never
+# turns into memory (docs/research/sota-testing.md, challenge 10), and an input that
+# runs for more than 10 seconds. The targets also bound the work and the heap of each
+# input (tools/fuzz-harness).
 
 set -euo pipefail
 
@@ -27,7 +38,7 @@ limits() {
     [ "$1" = hierarchy ] && len=65536
     # A map's tile data starts at byte 16384, after its first 16 KiB.
     [ "$1" = egmap ] && len=65536
-    echo "-malloc_limit_mb=64 -rss_limit_mb=2048 -max_len=$len"
+    echo "-malloc_limit_mb=64 -rss_limit_mb=2048 -timeout=10 -max_len=$len"
 }
 
 crate_of() {
@@ -48,6 +59,17 @@ fuzz() {
     dir="$root/crates/$(crate_of "$target")"
     mkdir -p "$dir/fuzz/corpus/$target"
     (cd "$dir" && cargo "+$toolchain" fuzz "$@")
+}
+
+# The replay example of TARGET's package (`cargo run` arguments before `--`), on its
+# corpus; prints `file digest length work heap` per input.
+replay_example() {
+    local target="$1"
+    shift
+    local dir
+    dir="$root/crates/$(crate_of "$target")/fuzz"
+    (cd "$dir" && RUSTFLAGS="${RUSTFLAGS:-} --cfg fuzzing" cargo "$@" --locked --quiet --example replay -- \
+        "$target" "corpus/$target")
 }
 
 case "${1:-}" in
@@ -71,13 +93,56 @@ case "${1:-}" in
         # shellcheck disable=SC2046
         fuzz "$2" run "$2" "fuzz/corpus/$2" -- -max_total_time="$3" $(limits "$2")
         ;;
+    compare)
+        shift
+        names=("$@")
+        if [ ${#names[@]} -eq 0 ]; then
+            for t in "${targets[@]}"; do names+=("${t#*/}"); done
+        fi
+        failed=0
+        mkdir -p "$root/target"
+        for target in "${names[@]}"; do
+            echo "== compare $target"
+            replay_example "$target" run --release | cut -d' ' -f1,2 >"$root/target/fuzz-release.txt" || failed=1
+            replay_example "$target" run --profile checked | cut -d' ' -f1,2 >"$root/target/fuzz-checked.txt" || failed=1
+            if ! diff "$root/target/fuzz-checked.txt" "$root/target/fuzz-release.txt"; then
+                echo "$target: a release build and a build with overflow checks disagree (above: checked <, release >)"
+                failed=1
+            fi
+        done
+        exit $failed
+        ;;
+    miri)
+        [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh miri TARGET" >&2; exit 2; }
+        # Isolation off: the replay reads the corpus directory.
+        MIRIFLAGS="${MIRIFLAGS:-} -Zmiri-disable-isolation" replay_example "$2" "+$toolchain" miri run >/dev/null
+        ;;
+    canary)
+        [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh canary SECONDS" >&2; exit 2; }
+        export RUSTFLAGS="--cfg everygraph_canary"
+        fuzz adjacency build adjacency
+        empty="$root/target/fuzz-canary"
+        rm -rf "$empty" && mkdir -p "$empty"
+        start=$(date +%s)
+        # shellcheck disable=SC2046
+        if fuzz adjacency run adjacency "$empty" -- -max_total_time="$2" $(limits adjacency) \
+            2>&1 | tee "$empty.log" | tail -n 40; then
+            echo "the planted bug was not found in $2 seconds"
+            exit 1
+        fi
+        if ! grep -q "a round trip changed the lists" "$empty.log"; then
+            echo "the run failed, but not on the planted bug (above)"
+            exit 1
+        fi
+        echo "the planted bug was found in $(($(date +%s) - start)) seconds"
+        ;;
     cmin)
         [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh cmin TARGET" >&2; exit 2; }
         # shellcheck disable=SC2046
         fuzz "$2" cmin "$2" "fuzz/corpus/$2" -- $(limits "$2")
         ;;
     *)
-        sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '4,30p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
