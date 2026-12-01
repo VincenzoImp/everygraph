@@ -16,8 +16,8 @@ checked here:
 3. The `forbid` line. The lints cannot be switched off with an inner `#[allow]`
    because the crate root forbids them. So every crate root of everygraph-core
    (lib.rs, and any file under tests/, benches/, examples/ or src/bin/) must
-   carry that line. lib.rs leaves out `unsafe_code`, which the workspace denies:
-   UNSAFE_MODULE alone allows it, for one `set_len`. So no other file may allow
+   carry that line. lib.rs leaves out `unsafe_code` and denies it instead, on a
+   line of its own: UNSAFE_MODULE alone allows it, for one `set_len`. So no other file may allow
    it, and no file may declare a foreign function, which is how the crate could
    make a system call of its own.
 4. The lists themselves. Clippy reports an entry of clippy.toml that names nothing
@@ -160,6 +160,7 @@ def check_cfg():
 
 
 FORBID = re.compile(r"#!\[forbid\(([^\]]*)\)\]")
+DENY_UNSAFE = re.compile(r"^#!\[deny\(unsafe_code\)\]", re.MULTILINE)
 
 
 def check_forbid():
@@ -171,10 +172,15 @@ def check_forbid():
     for path in roots:
         if not path.exists():
             continue
+        text = path.read_text(encoding="utf-8")
         forbidden = set()
-        for match in FORBID.finditer(path.read_text(encoding="utf-8")):
+        for match in FORBID.finditer(text):
             forbidden |= {lint.strip() for lint in match.group(1).split(",")}
-        required = REQUIRED_FORBID - {"unsafe_code"} if path.name == "lib.rs" else REQUIRED_FORBID
+        required = REQUIRED_FORBID
+        if path == CORE / "src" / "lib.rs":
+            required = REQUIRED_FORBID - {"unsafe_code"}
+            if not DENY_UNSAFE.search(text):
+                problems.append(f"{path.relative_to(ROOT)}: crate root lacks `#![deny(unsafe_code)]`")
         for lint in sorted(required - forbidden):
             problems.append(f"{path.relative_to(ROOT)}: crate root lacks `#![forbid({lint})]`")
     return problems

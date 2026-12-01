@@ -269,7 +269,7 @@ impl<T: Copy> Segmented for SegVec<T> {
 }
 
 /// The values of `v` as one slice, as the drivers take per-node state. A [`NodeArray`]
-/// is always one slice on 64-bit targets.
+/// made by `NodeArray::try_from_fn` is always one slice on 64-bit targets.
 ///
 /// # Errors
 ///

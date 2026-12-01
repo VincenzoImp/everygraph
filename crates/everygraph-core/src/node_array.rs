@@ -42,14 +42,16 @@ pub enum Placement {
 /// **Elements own no memory**: a type that needs drop (a `Vec`, a `String`) would
 /// allocate outside the budget. There is no `Clone`, which would be an untracked copy.
 ///
-/// **The segment rule** (ADR 0002) is chosen here and nowhere else. On 64-bit targets
-/// the array is one segment, as large as it needs, limited only by the budget. On
-/// 32-bit targets (wasm32) its segments hold at most [`MAX_ALLOCATION_BYTES`], because
-/// wasm32 refuses a single allocation above 2 GiB. Element `i` lives in segment
+/// **The segment rule** (ADR 0002) is chosen here and nowhere else, and
+/// [`try_from_fn`](Self::try_from_fn) applies it. On 64-bit targets the array is one
+/// segment, as large as it needs, limited only by the budget. On 32-bit targets
+/// (wasm32) its segments hold at most [`MAX_ALLOCATION_BYTES`], because wasm32 refuses
+/// a single allocation above 2 GiB. [`try_from_fn_segmented`](Self::try_from_fn_segmented)
+/// makes smaller segments on any target, for tests. Element `i` lives in segment
 /// `i >> k` at offset `i & (2^k − 1)`; every segment but the last holds `2^k` elements.
 ///
-/// **Hot loops** take [`as_slice`](Self::as_slice) once and index the slice: on 64-bit
-/// targets it is always the whole array. Indexing the array (`a[i]`) costs what a slice
+/// **Hot loops** take [`as_slice`](Self::as_slice) once and index the slice: for an
+/// array made by `try_from_fn` on a 64-bit target it is always the whole array. Indexing the array (`a[i]`) costs what a slice
 /// index costs within the first segment.
 ///
 /// **Indices** are `usize`, so node ids wider than the `u32` of today need no change
@@ -58,7 +60,7 @@ pub enum Placement {
 /// A result must not depend on where segments end (DESIGN D14): their length depends
 /// on the target and on `size_of::<T>()`.
 pub struct NodeArray<T> {
-    /// Elements `0..min(len, 2^bits)`: all of them on 64-bit targets.
+    /// Elements `0..min(len, 2^bits)`: all of them under the 64-bit rule.
     first: Segment<T>,
     /// The other segments, in order.
     rest: Vec<Segment<T>>,
@@ -127,8 +129,8 @@ impl<T> NodeArray<T> {
         self.placement
     }
 
-    /// The elements as one slice, when they are in one segment: always on 64-bit
-    /// targets.
+    /// The elements as one slice, when they are in one segment: always for an array
+    /// made by [`try_from_fn`](Self::try_from_fn) on a 64-bit target.
     #[inline]
     #[must_use]
     pub fn as_slice(&self) -> Option<&[T]> {

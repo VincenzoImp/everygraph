@@ -594,8 +594,8 @@ jobs:
 
   # The core under Miri. The core's only `unsafe` is in `node_array/fill.rs`, which the
   # sanitizers job runs on pull requests; these runs check it, the standard library and
-  # rayon under all of the core's tests, and the 32-bit `usize`. On a push to main, nightly and in a full run; the native i686 tests
-  # (job `i686`) run on pull requests. Tests named `*full_size` are skipped: the numerics
+  # rayon under all of the core's tests, and the 32-bit `usize`. On a push to main,
+  # nightly and in a full run; the native i686 tests (job `i686`) run on pull requests. Tests named `*full_size` are skipped: the numerics
   # golden vectors and the exact sum over chunks of 65,536 take minutes under Miri, and
   # run natively on every target. nextest does not run doc tests, hence the `--doc` runs.
   miri-core:

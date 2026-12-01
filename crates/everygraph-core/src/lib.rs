@@ -25,11 +25,10 @@
 //!   reservation: [`NodeArray`], the fixed-length array of per-node or per-entry
 //!   state, which applies the segment rule (ADR 0002); [`SegVec`], a vector that
 //!   grows, in segments of at most [`MAX_ALLOCATION_BYTES`]; and [`ScratchPool`],
-//!   per-thread scratch. Every large
-//!   allocation goes through them, and a request that does not fit the budget is
-//!   refused before anything is allocated (DESIGN D2, D11). Their buffers come from
-//!   the accountant's [`Pages`], which a native build points at an allocator that maps
-//!   large blocks on their own pages. [`MemoryProbe`] is the
+//!   per-thread scratch. Every large allocation goes through them, and a request that
+//!   does not fit the budget is refused before anything is allocated (DESIGN D2,
+//!   D11). Their buffers come from the accountant's [`Pages`], which a native build
+//!   points at an allocator that maps large blocks on their own pages. [`MemoryProbe`] is the
 //!   interface through which the layers above read what the machine has, and
 //!   [`Storage`] what holds a file.
 //! - Numerics that give the same bits on every platform (DESIGN D14): [`math`], the
@@ -66,13 +65,14 @@
 //! `recv` compile everywhere and must not be reached on a browser's main thread.
 
 // `forbid`, not `deny`: an inner `#[allow]` of any of these is a compile error (E0453).
-// `tools/check_core_portability.py` checks that this line stays. `unsafe_code` is denied
-// by the workspace and allowed in `node_array/fill.rs` alone.
+// `unsafe_code` is denied here, not forbidden, so that `node_array/fill.rs` alone can
+// allow it. `tools/check_core_portability.py` checks that both lines stay.
 #![forbid(
     clippy::disallowed_methods,
     clippy::disallowed_types,
     clippy::disallowed_macros
 )]
+#![deny(unsafe_code)]
 
 mod block_cache;
 mod byte_sink;

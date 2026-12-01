@@ -8,7 +8,7 @@
 //! parallel only after its elements exist, so it would first write every element on
 //! one thread: a second pass, and every page touched by that one thread. That costs
 //! 1.70× the parallel fill at 2^24 four-byte elements and 2.12× at 2^27, at 16 threads
-//! (exploratory, interleaved, on a loaded host; the pull request of #407). At 3 M
+//! (exploratory, interleaved, on a loaded host; PR #527). At 3 M
 //! elements the two are within noise. So the elements are written in parallel into the
 //! vector's spare capacity, and one `set_len` takes them. This is the core's only
 //! `unsafe` code (CONTRIBUTING.md, "`unsafe`").

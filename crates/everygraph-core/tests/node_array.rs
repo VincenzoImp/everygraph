@@ -101,6 +101,26 @@ fn atomics_are_written_in_parallel_across_segment_ends() {
     assert_eq!(budget.used(), 4 * len as u64);
 }
 
+/// A panic in `f` while the array is filled, after other elements and segments were
+/// written: nothing is left allocated or reserved (the unwinding path of the core's
+/// `unsafe` fill).
+#[test]
+fn a_panic_while_filling_leaves_nothing_reserved() {
+    let (budget, memory) = budget(1 << 20);
+    for at in [1, 70, 99] {
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            NodeArray::try_from_fn_segmented(&memory, "test", 100, 4, |i| {
+                assert!(i != at, "a value that cannot be made");
+                AtomicU32::new(0)
+            })
+        }));
+        assert!(made.is_err());
+        assert_eq!(budget.used(), 0, "panic at {at}");
+    }
+    let array = NodeArray::try_from_fn_segmented(&memory, "test", 100, 4, value).unwrap();
+    check(&array, 100, Some(4), &budget);
+}
+
 #[test]
 fn a_refusal_allocates_nothing_and_names_the_size() {
     let (budget, memory) = budget(1000);
@@ -123,6 +143,7 @@ fn a_refusal_allocates_nothing_and_names_the_size() {
 #[should_panic(expected = "larger than this target allows")]
 fn segments_on_32_bit_targets_hold_at_most_one_gib() {
     let memory = Memory::unlimited();
+    assert!(NodeArray::try_from_fn_segmented(&memory, "test", 0, 28, |_| 0_u32).is_ok());
     let _ = NodeArray::try_from_fn_segmented(&memory, "test", 0, 29, |_| 0_u32);
 }
 
