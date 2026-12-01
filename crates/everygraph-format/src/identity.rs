@@ -205,8 +205,10 @@ pub fn compute<'a, S: ByteSource + Sync>(
     compute_within(source, entries, directed, memory, MAX_READ)
 }
 
-/// [`compute`], with no buffer above `limit` bytes but the sequences of the index, which
-/// every reader of the graph holds.
+/// [`compute`], with `limit` bytes for each buffer read from a source that is not mapped:
+/// each part of the index (its header, block directory, block codecs, and each
+/// Elias–Fano sequence) and the whole `.events` section are read into one buffer, and
+/// one larger than `limit` stops the pass with [`DigestError::TooLarge`].
 fn compute_within<'a, S: ByteSource + Sync>(
     source: &'a S,
     entries: impl IntoIterator<Item = &'a Entry>,

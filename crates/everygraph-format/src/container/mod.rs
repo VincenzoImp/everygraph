@@ -67,8 +67,8 @@ pub use layout::{MAJOR, MINOR};
 pub use provenance::{Input, Provenance};
 pub use read::{Container, Section};
 pub use result::{
-    COLUMN_INPUT, ColumnDigest, GraphIdentity, ListedResult, ResultKey, StoredResult, Value,
-    ValueType,
+    COLUMN_INPUT, ColumnDigest, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT,
+    StoredResult, Value, ValueType,
 };
 pub use write::{SectionWriter, Writer, compact};
 

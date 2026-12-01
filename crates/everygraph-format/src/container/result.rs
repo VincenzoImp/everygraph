@@ -5,14 +5,14 @@
 //! result is found by, the inputs that make it stale, and result sections of typed
 //! values.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use everygraph_core::{ByteSink, ByteSource};
 
 use super::read::{Container, Section, read_record};
 use super::write::Writer;
-use super::{ContainerError, Entry, GRAPH_ADJACENCY, Input, Kind, Provenance, RESULTS};
+use super::{ContainerError, Entry, GRAPH_ADJACENCY, Input, Kind, Provenance};
 use crate::identity::sections_hash;
 
 const MAGIC: [u8; 8] = *b"EGRES\0\0\0";
@@ -38,8 +38,9 @@ const GRAPH_SECTIONS: &str = "graph.sections";
 /// The algorithm a result's record gives an input that is a property column it read:
 /// the input's digest is then the column's [`ColumnDigest`] (spec § 6).
 pub const COLUMN_INPUT: &str = "eg-column";
-/// The algorithm of an input that is a result section, by its section hash.
-const SECTION_INPUT: &str = "blake3";
+/// The algorithm a result's record gives an input that is a section of the file (a
+/// result it read), by its section hash.
+pub const SECTION_INPUT: &str = "eg-section";
 
 macro_rules! digest {
     ($(#[$doc:meta])* $name:ident) => {
@@ -204,65 +205,44 @@ fn parse_hex(text: &str) -> Option<[u8; 32]> {
     ColumnDigest::parse(text).map(|d| d.0)
 }
 
-/// The inputs of `record` that the file no longer holds as they were (spec § 6,
-/// "Lineage"): a column whose digest changed or that is gone, a section of the file
-/// whose bytes changed, a result section that is gone. An input that names no section
-/// of the file (a file a build read) is not checked here.
+/// The inputs of `record`, and of every result it read, recursively, that the file no
+/// longer holds as they were (spec § 6, "Lineage"): a column whose digest changed or
+/// that is gone, a section of the file whose bytes changed or that is gone. An input
+/// that names a file outside (`blake3`) is not checked. Each record is read once.
 fn changed_inputs<'e>(
     record: &Provenance,
     get: impl Fn(&str) -> Option<&'e Entry>,
     read: impl Fn(&str) -> Result<Provenance, ContainerError>,
 ) -> Result<Vec<String>, ContainerError> {
     let mut changed = Vec::new();
-    for input in &record.inputs {
-        let same = match input.algorithm.as_str() {
-            COLUMN_INPUT => recorded_digest(get(&input.name), &input.name, &read)?
-                .is_some_and(|d| d.0[..] == input.digest[..]),
-            SECTION_INPUT => match get(&input.name) {
-                Some(e) => e.hash[..] == input.digest[..],
-                None if input.name.starts_with(RESULTS) => false,
-                None => continue,
-            },
-            _ => continue,
-        };
-        if !same {
-            changed.push(input.name.clone());
+    let mut seen = BTreeSet::new();
+    let mut below: Vec<Provenance> = Vec::new();
+    let mut next = Some(record.clone());
+    while let Some(record) = next.take().or_else(|| below.pop()) {
+        for input in &record.inputs {
+            let same = match input.algorithm.as_str() {
+                COLUMN_INPUT => recorded_digest(get(&input.name), &input.name, &read)?
+                    .is_some_and(|d| d.0[..] == input.digest[..]),
+                SECTION_INPUT => match get(&input.name) {
+                    Some(e) => {
+                        // A result it read: its inputs are checked too.
+                        if let Some(r) = e.provenance.as_deref().filter(|_| e.kind == Kind::RESULT)
+                            && seen.insert(r.to_owned())
+                        {
+                            below.push(read(r)?);
+                        }
+                        e.hash[..] == input.digest[..]
+                    }
+                    None => false,
+                },
+                _ => continue,
+            };
+            if !same && !changed.contains(&input.name) {
+                changed.push(input.name.clone());
+            }
         }
     }
     Ok(changed)
-}
-
-/// Whether `about` names every input of each result section it names (spec § 6,
-/// "Lineage"), so that one level of [`changed_inputs`] finds a change anywhere below.
-fn inherits_inputs<'e>(
-    about: &Provenance,
-    get: impl Fn(&str) -> Option<&'e Entry>,
-    read: impl Fn(&str) -> Result<Provenance, ContainerError>,
-) -> Result<bool, ContainerError> {
-    for input in &about.inputs {
-        let record = match get(&input.name) {
-            Some(e) if input.algorithm == SECTION_INPUT && input.name.starts_with(RESULTS) => {
-                e.provenance.as_deref()
-            }
-            _ => None,
-        };
-        let Some(record) = record else {
-            continue;
-        };
-        let read_from = read(record)?;
-        // The inputs a reader checks: columns, and sections of the file.
-        let inherited = read_from.inputs.iter().filter(|i| {
-            i.algorithm == COLUMN_INPUT
-                || (i.algorithm == SECTION_INPUT
-                    && (get(&i.name).is_some() || i.name.starts_with(RESULTS)))
-        });
-        for i in inherited {
-            if !about.inputs.contains(i) {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
 }
 
 /// What a stored result is found by: the graph it was computed on, the operation and
@@ -829,11 +809,6 @@ impl<S: ByteSink> Writer<S> {
         if !changed_inputs(about, |n| self.get(n), |r| self.record(r))?.is_empty() {
             return Err(ContainerError::InvalidResult(
                 "an input of the result is not the one this file holds",
-            ));
-        }
-        if !inherits_inputs(about, |n| self.get(n), |r| self.record(r))? {
-            return Err(ContainerError::InvalidResult(
-                "a result names every input of the results it read",
             ));
         }
         if !about.operation.is_empty() || !about.parameters.is_empty() {

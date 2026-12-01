@@ -320,24 +320,23 @@ lists (rule R8 of `docs/research/review-2026-12/r9-dynamic/synthesis.md` § 3):
 - a property column: `name` its column section (`<scope>/arrow/<column>`; for a column of
   the in-adjacency, the same column of the out-adjacency), `bytes` 0, `modified` not
   known, `algorithm` `"eg-column"`, `digest` the column's 32-byte digest;
-- a stored result, in the order the operation read them (a layout reads a hierarchy, a
-  hierarchy a community partition): `name` the section it read, `bytes` its length,
-  `modified` not known, `algorithm` `"blake3"`, `digest` its 32-byte section hash;
-- and every input of the kinds above that a result it read names: **inputs are listed
-  transitively**. A writer refuses a result that reads a stored result without naming
-  that result's column inputs and section inputs too. So one level of checks finds a
-  change anywhere below: a result computed from a result that read a column is stale as
-  soon as that column changes, before the result in between is computed again.
+- a section of the file, a stored result above all, in the order the operation read them
+  (a layout reads a hierarchy, a hierarchy a community partition): `name` the section it
+  read, `bytes` its length, `modified` not known, `algorithm` `"eg-section"`, `digest`
+  its 32-byte section hash.
 
 A result is **stale** when the file no longer holds one of its inputs as it was: a column
-whose digest changed, is gone, or no longer has a digest of its bytes; a section of the
-file whose hash changed; a result section that was replaced or removed. An input that
-names no section of the file (a file a build read, `algorithm` `"blake3"` over the
-input file) is not checked here: it is the record's fingerprint of what lies outside the
-file. A stale result is never served, and a listing names the inputs that changed. A
-writer refuses to store a result whose inputs are not those the file holds. So a changed
-column leaves every result that did not read it served, and a reader checks a result
-without computing anything again.
+whose digest changed, is gone, or no longer has a digest of its bytes; a section whose
+hash changed or that is gone. **The check is recursive:** a reader also checks the inputs
+of every result section it names, and of theirs, each record read once. A record need
+not list what the results it read read, and one written by another program cannot hide a
+change below it: a result computed from a result that read a column is stale as soon as
+that column changes. An input of another `algorithm` (a file a build read, `"blake3"`
+over that file) is the record's fingerprint of what lies outside the file and is not
+checked here. A stale result is never served, and a listing names the inputs that
+changed. A writer refuses to store a result whose inputs are not those the file holds.
+So a changed column leaves every result that did not read it served, and a reader
+checks a result without computing anything again.
 
 **The identity of a segmented file is a chain over its batches** (§ 13; ADR 0028, S6).
 `id_0` is the identity of the base run's graph, computed as above, and recorded in the

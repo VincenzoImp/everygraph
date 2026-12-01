@@ -14,7 +14,7 @@
 use everygraph_core::MemorySource;
 use everygraph_format::container::{
     ColumnDigest, Container, ContainerError, GraphIdentity, Input, Kind, Provenance, ResultKey,
-    Value, ValueType, Writer,
+    SECTION_INPUT, Value, ValueType, Writer,
 };
 use everygraph_oracle::rng::SplitMix64;
 
@@ -296,6 +296,80 @@ fn a_result_is_served_only_under_its_own_key_and_graph() {
     assert!(listed.len() == 2 && listed.iter().all(|r| !r.of_this_graph));
 }
 
+/// The input that names section `e` of the file.
+fn section_input(e: &everygraph_format::container::Entry) -> Input {
+    Input {
+        name: e.name.to_string(),
+        bytes: e.len,
+        modified: None,
+        algorithm: SECTION_INPUT.into(),
+        digest: e.hash.to_vec(),
+    }
+}
+
+/// A result written through the container's public calls, by another writer, need not
+/// list the inputs of the results it read: the reader finds a change below anyway; and
+/// a section of the file it read that is gone makes it stale.
+#[test]
+fn the_reader_checks_the_inputs_of_the_results_a_result_read() {
+    let mut w = graph();
+    let id = w.graph_identity().unwrap();
+    let age = w.column_digest(AGE).unwrap().unwrap();
+    let a = ResultKey::new(id, "a", 1, true).unwrap();
+    let reads_age = Provenance {
+        inputs: vec![age.input(AGE)],
+        ..about()
+    };
+    w.add_result(&a, &reads_age, &[1_u32]).unwrap();
+    let from = |input: Input, op: &str| {
+        let b = ResultKey::new(id, op, 1, true).unwrap();
+        let record = Provenance {
+            inputs: vec![input],
+            ..record_of(&b)
+        };
+        (b, record)
+    };
+    // `b` names `a` alone; `c` names the dictionary section `ids.keys`.
+    let (b, b_record) = from(
+        section_input(w.get(&a.section_name().unwrap()).unwrap()),
+        "b",
+    );
+    let (c, c_record) = from(section_input(w.get("ids.keys").unwrap()), "c");
+    for (key, record) in [(&b, &b_record), (&c, &c_record)] {
+        let name = key.section_name().unwrap();
+        let record_name = format!("{name}.provenance");
+        w.add_provenance(&record_name, record).unwrap();
+        w.add_section(
+            &name,
+            Kind::RESULT,
+            &result_bytes(1, &7_u32.to_le_bytes()),
+            Some(&record_name),
+        )
+        .unwrap();
+    }
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert_eq!(find::<u32>(&file, &b), Some(vec![7]));
+    assert_eq!(find::<u32>(&file, &c), Some(vec![7]));
+    // `age` changes, and `ids.keys` is removed.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.add_provenance("provenance/age", &ingest(ID, 9, 2))
+        .unwrap();
+    w.set_provenance(AGE, Some("provenance/age")).unwrap();
+    w.remove("ids.keys").unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    assert!(file.find_result(&a).unwrap().is_none());
+    assert!(
+        file.find_result(&b).unwrap().is_none(),
+        "b read a, which read age"
+    );
+    assert!(
+        file.find_result(&c).unwrap().is_none(),
+        "c read a section now gone"
+    );
+}
+
 #[test]
 fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
     let mut w = graph();
@@ -331,35 +405,20 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
             name: plain.name.to_string(),
             bytes: plain.len,
             modified: None,
-            algorithm: "blake3".into(),
+            algorithm: SECTION_INPUT.into(),
             digest: plain.hash.to_vec(),
         }],
         ..about()
     };
     w.add_result(&key("from-plain"), &from_plain, &[4_u32])
         .unwrap();
-    // A result computed from a result that read a column names that column too, so
-    // that one level of checks finds its change (spec § 6, "Lineage").
+    // A result computed from a result that read a column names only that result: the
+    // reader checks the inputs of the results it read too (spec § 6, "Lineage").
     let by_age = w.get(&key("by-age").section_name().unwrap()).unwrap();
-    let section = |e: &everygraph_format::container::Entry| Input {
-        name: e.name.to_string(),
-        bytes: e.len,
-        modified: None,
-        algorithm: "blake3".into(),
-        digest: e.hash.to_vec(),
-    };
-    let only_by_age = Provenance {
-        inputs: vec![section(by_age)],
-        ..about()
-    };
     let from_age = Provenance {
-        inputs: vec![section(by_age), age.input(AGE)],
+        inputs: vec![section_input(by_age)],
         ..about()
     };
-    assert!(matches!(
-        w.add_result(&key("from-age"), &only_by_age, &[6_u32]),
-        Err(ContainerError::InvalidResult(_))
-    ));
     w.add_result(&key("from-age"), &from_age, &[6_u32]).unwrap();
     // A result whose inputs are not those the file holds is refused.
     for wrong in [
