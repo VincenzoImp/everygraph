@@ -1,4 +1,5 @@
-//! Stream VByte (Lemire et al.) with the SSSE3 pshufb decoder from lab/c-compression/bench/src/svb.rs.
+//! Stream VByte (Lemire et al.) with the SSSE3 pshufb decoder from
+//! `79446ebc88b2:lab/c-compression/bench/src/svb.rs`.
 //! Layout: ceil(k/4) control bytes (2 bits per value: byte length - 1), then the data bytes.
 //! The decoders may over-read up to 16 bytes past the end of the data: the blob must be padded.
 //!
