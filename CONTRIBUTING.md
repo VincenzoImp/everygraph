@@ -267,7 +267,7 @@ locally with `--base main` to see what your branch would run):
 | Job | Runs on a pull request when it changes |
 |---|---|
 | lint, build, test, wasm, readers, canary, fuzz-replay, fuzz-release, ci-ok | always |
-| platforms (on the four crates) | `crates/everygraph-core/`, `-io/`, `-format/`, `-ingest/` |
+| platforms (on the five crates) | `crates/everygraph-core/`, `-io/`, `-format/`, `-ingest/`, `-cli/` |
 | fuzz-campaign | `everygraph-format` and the crates it builds on (`-core`, `-kernels`, `-community`, `-map`), `everygraph-ingest`, `tools/fuzz.sh`, `tools/fuzz-harness/` |
 | sanitizers (Miri, ThreadSanitizer), i686 | `crates/everygraph-core/`, a module of the `unsafe` table below, `tools/nightly-toolchain`, `tools/check_tsan.py`, `tools/canary/tsan/` |
 | oracle, and the oracle crate's tests in build | `crates/everygraph-oracle/`, `oracle/`, the kernel crates (`everygraph-kernels`, `-community`, `-map`), `everygraph-engine`, `datasets/`, `crates/everygraph-bench/src/datasets/` |
