@@ -2237,6 +2237,62 @@ fn bounds_plan_as_their_kind_says() {
     assert_eq!(doc["estimate"]["peak_memory_bytes"]["high"], 1_u64 << 30);
 }
 
+/// When another moment of the run holds more than the kernel's phase (here the opening of
+/// the file; the builds go the same way), the holders that may still grow past it stay in
+/// the plan: the high end of the peak is the larger of the two moments' high ends, and
+/// the whole budget for a holder without a bound. A kept result runs no kernel, so its
+/// plan has a bound, and its refusal names its smallest budget.
+#[test]
+fn a_moment_that_holds_more_keeps_the_holders_that_may_grow() {
+    let s = small();
+    let n = u64::from(s.graph().nodes);
+    let at = |g: &Graph, op: &Call, budget| {
+        planner::plan(op, g, &machine(), &request(budget, Force::default())).unwrap()
+    };
+    let high = |p: &Plan| json(&p.to_json())["estimate"]["peak_memory_bytes"]["high"].clone();
+    let spilling = toy::SPILLING.call([]).unwrap();
+    let plain = at(&s.graph(), &spilling, PLENTY);
+    let least = plain.peak_bytes() - plain.reserve();
+    // The kernel's phase holds 4 bytes a node of runs at least, 40 at most.
+    for (opened, more) in [(least + 10 * n, 26 * n), (least + 100 * n, 0)] {
+        let g = Graph {
+            opened,
+            ..s.graph()
+        };
+        let p = at(&g, &spilling, PLENTY);
+        assert_eq!(p.peak_bytes() - p.reserve(), opened);
+        let runs = p.holders().iter().find(|h| h.name == "runs");
+        assert_eq!(
+            runs.map(|h| (h.bytes, h.kind)),
+            Some((0, planner::Kind::Spillable(more)))
+        );
+        assert_eq!(high(&p), p.peak_bytes() + more);
+    }
+    let d = directed(40, 160, 3);
+    let g = Graph {
+        opened: 1 << 24,
+        ..d.graph()
+    };
+    let p = at(&g, &strong(), 1 << 30);
+    assert_eq!(p.holders()[0].name, "opening the graph file");
+    assert!(!p.bounded() && p.fits());
+    assert_eq!(high(&p), 1_u64 << 30);
+    let kept = Graph {
+        kept: true,
+        ..d.graph()
+    };
+    let refused = at(&kept, &strong(), 1);
+    assert!(refused.bounded());
+    let smallest = refused
+        .refusal()
+        .unwrap()
+        .shortfall
+        .unwrap()
+        .smallest_budget_bytes;
+    assert_eq!(smallest, Some(refused.peak_bytes()));
+    assert!(at(&kept, &strong(), refused.peak_bytes()).fits());
+}
+
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
 /// that bind at their defaults, at most one edge property, a bound kind for every
 /// holder, none without a bound in a stable entry, and a listing. The engine builds

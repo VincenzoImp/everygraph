@@ -319,8 +319,9 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 The facts of the run (`meta.run.read_mode`, `docs/api-sketch.md` § 5.3) say how it
 read, and `meta.run.bytes_read` the bytes a stream read, counted in its own read path.
 
-`regime.resident_share` is the share of the edge bytes held in memory across passes,
-from 0 to 1. It starts at 0 for a streamed
+`regime.resident_share` is the share of the edge bytes that a streamed operation holds
+in memory across passes, from 0 to 1. It is 0 in the other regimes, whose `name` and
+`read_mode` say where the edges are. It starts at 0 for a streamed
 operation; after the first pass the executor may raise it, from the rates it measured,
 when budget is left and the operation re-reads its data (REPORT § 6.8, step 3). Every
 such change happens at a pass boundary, never changes a result (DESIGN D14), and is
@@ -920,12 +921,12 @@ result document of `docs/api-sketch.md` § 5.3:
     "holder": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "bytes", "reclaimable"],
+      "required": ["name", "bytes", "kind", "reclaimable"],
       "properties": {
         "name": {"type": "string"},
         "bytes": {"$ref": "#/$defs/count"},
-        "reclaimable": {"type": "boolean"},
-        "kind": {"enum": ["exact", "upper", "spillable", "unbounded"]}
+        "kind": {"enum": ["exact", "upper", "spillable", "unbounded"]},
+        "reclaimable": {"type": "boolean"}
       }
     },
     "measured": {
@@ -1053,8 +1054,10 @@ and three of the four phases are left out here, not in the real output):
     "resident_share": 0
   },
   "holders": [
-    {"name": "sort buffers", "bytes": 5100000000, "reclaimable": false},
-    {"name": "identifier table", "bytes": 800000000, "reclaimable": false}
+    {"name": "sort buffers", "bytes": 5100000000, "kind": "upper",
+     "reclaimable": false},
+    {"name": "identifier table", "bytes": 800000000, "kind": "upper",
+     "reclaimable": false}
   ],
   "measured": null,
   "phases": [

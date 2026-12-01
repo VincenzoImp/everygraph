@@ -290,11 +290,6 @@ impl Cost {
         }
     }
 
-    /// Whether [`peak`](Self::peak) bounds what the run reserves.
-    pub fn bounded(&self) -> bool {
-        self.unknown.is_none()
-    }
-
     /// The kernel's holders, their least bytes.
     pub fn kernel_bytes(&self) -> u64 {
         self.kernel.iter().map(|h| h.bytes).sum()
@@ -325,18 +320,11 @@ impl Cost {
     /// What the run holds at its peak: the builds before the kernel starts, when they
     /// hold more than the kernel's phase; else the kernel's holders, the readers'
     /// buffers, the representations it reads, and the pages their arrays are rounded to.
-    /// A holder without a bound is always in it.
+    /// A holder without a bound or a spillable one is always in it
+    /// ([`Holder::dominated`]).
     pub fn at_peak(&self) -> Vec<Holder> {
-        if self.building.bytes > self.state() + self.buffers {
-            // A kernel's holder without a bound holds nothing yet, and may hold anything
-            // later.
-            let unbounded = self.kernel.iter().filter(|h| h.kind == Kind::Unbounded);
-            return std::iter::once(self.building)
-                .chain(unbounded.map(|h| Holder { bytes: 0, ..*h }))
-                .collect();
-        }
-        let mut holders = self.kernel.clone();
-        holders.extend(
+        let mut phase = self.kernel.clone();
+        phase.extend(
             [
                 Holder::new("read buffers", self.buffers, Kind::Upper),
                 self.raw,
@@ -347,7 +335,10 @@ impl Cost {
             .into_iter()
             .filter(|h| h.bytes > 0),
         );
-        holders
+        if self.building.bytes > self.state() + self.buffers {
+            return Holder::dominated(self.building, &phase);
+        }
+        phase
     }
 }
 

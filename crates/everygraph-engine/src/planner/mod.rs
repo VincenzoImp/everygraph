@@ -470,7 +470,40 @@ impl Holder {
         Self::new(represent::built(rep).holds, 0, Kind::Exact)
     }
 
-    /// The most the `builds` hold before the kernel starts, `bytes`.
+    /// `by`, a moment of the run that holds more than the holders `rest` of another, with
+    /// those of `rest` that may still grow past it at the high end: each holder without a
+    /// bound, and each spillable holder, at 0 bytes, which may take up to what `rest` holds
+    /// at its high end beyond `by`.
+    fn dominated(by: Self, rest: &[Self]) -> Vec<Self> {
+        let high = rest
+            .iter()
+            .map(|h| match h.kind {
+                Kind::Spillable(most) => most,
+                _ => h.bytes,
+            })
+            .fold(0, u64::saturating_add);
+        let mut beyond = high.saturating_sub(by.bytes);
+        let mut holders = vec![by];
+        for h in rest {
+            match h.kind {
+                Kind::Unbounded => holders.push(Self { bytes: 0, ..*h }),
+                Kind::Spillable(most) => {
+                    let takes = most.min(beyond);
+                    beyond -= takes;
+                    holders.push(Self {
+                        bytes: 0,
+                        kind: Kind::Spillable(takes),
+                        ..*h
+                    });
+                }
+                Kind::Exact | Kind::Upper => {}
+            }
+        }
+        holders
+    }
+
+    /// The most the `builds` hold before the kernel starts, `bytes`; without a bound when
+    /// a build has none, so that the plan has none either ([`Plan::bounded`]).
     fn building(bytes: u64, builds: &[(Rep, represent::Built)]) -> Self {
         let unbounded = builds.iter().any(|(_, b)| b.bound == Bound::Unknown);
         let kind = if unbounded {
@@ -656,7 +689,8 @@ pub fn plan(
     if let Some(refused) = refusal {
         plan.refusal = Some(document::unsupported(call, refused));
     } else if plan.peak_bytes() > budget {
-        plan.refusal = Some(document::refusal(&plan, first));
+        let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
+        plan.refusal = Some(document::refusal(&plan, first, &on));
     }
     Ok(plan)
 }
@@ -769,11 +803,8 @@ fn choose(
             }
         }
         if graph.opened > sum(&holders) {
-            holders = vec![Holder::new(
-                "opening the graph file",
-                graph.opened,
-                Kind::Exact,
-            )];
+            let opening = Holder::new("opening the graph file", graph.opened, Kind::Exact);
+            holders = Holder::dominated(opening, &holders);
         }
         holders.retain(|h| h.bytes > 0 || matches!(h.kind, Kind::Spillable(_) | Kind::Unbounded));
         (holders, drops)
@@ -1172,7 +1203,7 @@ impl Plan {
     /// holder of no bound, which grows with the graph's structure.
     #[must_use]
     pub fn bounded(&self) -> bool {
-        self.cost.bounded()
+        !self.holders.iter().any(|h| h.kind == Kind::Unbounded)
     }
 
     /// The holder without a bound, when the plan is not [`bounded`](Self::bounded): its
@@ -1180,7 +1211,7 @@ impl Plan {
     /// counted yet.
     #[must_use]
     pub fn unbounded(&self) -> Option<(&'static str, &'static [&'static str])> {
-        self.cost.unknown
+        self.cost.unknown.filter(|_| !self.bounded())
     }
 
     /// The most the run writes to scratch: what its spillable holders do not keep in

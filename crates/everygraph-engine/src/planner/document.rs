@@ -264,15 +264,20 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
 }
 
 /// P-13: the plan's state and buffers do not fit its budget, even on one thread when
-/// the planner chose `first` threads.
-pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
+/// the planner chose `first` threads. `on` plans another call as `plan` was planned, on
+/// its threads: a lighter value of a parameter is offered when its plan fits.
+pub(super) fn refusal(
+    plan: &Plan,
+    first: std::num::NonZeroUsize,
+    on: &dyn Fn(&Call) -> Plan,
+) -> Refusal {
     let cost = &plan.cost;
     let machine = plan.machine.memory.map(|m| m.total());
     let smallest = plan.peak_bytes();
     let possible = machine.is_none_or(|m| smallest <= m);
     // Without a bound, the peak is the least the run needs, not a budget that works.
     // With one, it is the smallest budget that works, whether this machine has it or not.
-    let known = cost.bounded();
+    let known = plan.bounded();
     let call = &plan.call;
     let state = if plan.graph.kept {
         smallest
@@ -281,7 +286,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
     };
     let bytes_each = state / cost.nodes.max(1);
     let mut ways = Vec::new();
-    if !cost.bounded() {
+    if !known {
         ways.push(budget_way(
             call,
             smallest,
@@ -321,17 +326,7 @@ pub(super) fn refusal(plan: &Plan, first: std::num::NonZeroUsize) -> Refusal {
         if call.args().value(p.name) == Some(&Arg::from(*value)) {
             continue;
         }
-        let cost = super::cost::Cost::of(
-            &lighter,
-            &plan.needs,
-            &plan.graph,
-            plan.threads,
-            plan.tier,
-            plan.supplies,
-            plan.machine.pages,
-        );
-        let ledger = (plan.graph.held + cost.peak()).max(plan.graph.opened);
-        let needs = ledger + everygraph_core::reserve(plan.threads.get(), plan.graph.bytes, ledger);
+        let needs = on(&lighter).peak_bytes();
         if needs <= plan.budget {
             let shown = match value {
                 Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
@@ -797,7 +792,7 @@ impl fmt::Display for Plan {
         writeln!(f)?;
         let budget = size(self.budget);
         match &self.refusal {
-            None if !self.cost.bounded() => writeln!(
+            None if !self.bounded() => writeln!(
                 f,
                 "  fits     peak at least {} of {budget} budget: no bound",
                 size(self.peak_bytes())

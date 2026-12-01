@@ -284,6 +284,14 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         }),
         ["a refusal's smallest budget runs"]
     );
+    // A smallest budget above the machine's memory names a larger machine (P-15).
+    assert_eq!(
+        broken(&|r| {
+            r.remove(1);
+            r[0]["cell"]["machine"] = json!({"total_bytes": 99});
+        }),
+        Vec::<&str>::new()
+    );
     assert_eq!(
         broken(&|r| r[1]["process"]["oom"] = json!(true)),
         ["a refusal's smallest budget runs", "no OOM"]
