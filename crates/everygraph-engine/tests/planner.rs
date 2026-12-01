@@ -649,12 +649,6 @@ impl MemoryAccountant for Apart {
     }
 }
 
-/// Whether a call gives the same bits at any thread count, chunking and source: every
-/// call but one that trades that for speed (`deterministic=false`).
-fn repeatable(op: &Call) -> bool {
-    op.args().value("deterministic") != Some(&Arg::Bool(false))
-}
-
 const PLENTY: u64 = 1 << 40;
 
 /// Checks one graph: every forced choice against the reference, the plan's peak, and
@@ -724,7 +718,7 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                     }
                     let got = got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
                     assert!(
-                        got == reference || !repeatable(&op),
+                        got == reference || !op.deterministic(),
                         "{name} {} {tier:?} {regime:?} {t}",
                         op.name()
                     );
@@ -754,7 +748,7 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
             !plan.bounded()
                 || got
                     .as_ref()
-                    .is_ok_and(|g| *g == reference || !repeatable(&op)),
+                    .is_ok_and(|g| *g == reference || !op.deterministic()),
             "{name} {} at its smallest budget {smallest}: {:?}",
             op.name(),
             got.err()
@@ -1674,10 +1668,14 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
             );
         }
         for op in operations(s.nodes()) {
+            let (plan, out, peak) = planned(&s, &op, PLENTY, force, &mut Session::new());
+            // Strong components: an undirected graph has no direction to use.
             if op.needs(false).is_err() {
+                let r = plan.refusal().map(|r| r.error);
+                assert_eq!(r, Some("Unsupported"), "{name} {}", op.name());
+                assert!(matches!(out, Err(RunError::Refused(_))) && peak == 0);
                 continue;
             }
-            let (plan, out, peak) = planned(&s, &op, PLENTY, force, &mut Session::new());
             assert!(
                 out.is_ok() && peak <= plan.peak_bytes(),
                 "{name} {}",
@@ -1698,7 +1696,7 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
                 };
                 let got = planned(&s, &op, PLENTY, other, &mut Session::new()).1;
                 assert!(
-                    got.unwrap() == out || !repeatable(&op),
+                    got.unwrap() == out || !op.deterministic(),
                     "{name} {} {tier:?} {regime:?}",
                     op.name()
                 );

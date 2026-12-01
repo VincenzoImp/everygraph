@@ -8,9 +8,9 @@ use std::num::NonZeroU32;
 use everygraph_core::Memory;
 use everygraph_kernels::edge_map::{Error, Source, one_segment};
 use everygraph_kernels::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
-    FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Range, Rep, Returns,
-    Schema, Times, Use, Work, kind,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, DETERMINISTIC, Entry, Fact,
+    FactSpec, FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Range, Rep,
+    Returns, Schema, Times, Use, Work, kind,
 };
 
 use crate::leiden::{Coarsening, Iterations, Mode, Objective, Options, leiden_weighted};
@@ -43,7 +43,7 @@ static PARAMS: [Param; 7] = [
     )
     .key_unless(Literal::Choice("pairs")),
     Param::flag(
-        "deterministic",
+        DETERMINISTIC,
         true,
         "the same communities at any thread count; false is faster and changes from run to run",
     ),
@@ -59,7 +59,7 @@ const RESOLUTION: Arg<kind::Real> = Arg::new(&PARAMS, "resolution");
 const OBJECTIVE: Arg<kind::Choice> = Arg::new(&PARAMS, "objective");
 const ITERATIONS: Arg<kind::Count> = Arg::new(&PARAMS, "iterations");
 const WEIGHT: Arg<kind::Choice> = Arg::new(&PARAMS, "weight");
-const DETERMINISTIC: Arg<kind::Flag> = Arg::new(&PARAMS, "deterministic");
+const REPEATABLE: Arg<kind::Flag> = Arg::new(&PARAMS, DETERMINISTIC);
 const SEED: Arg<kind::Int> = Arg::new(&PARAMS, "seed");
 
 static FACTS: [FactSpec; 6] = [
@@ -188,7 +188,7 @@ const SCATTER_BLOCK: u64 = 1024 * 24 + 64;
 /// [`MAX_SWEEPS`] at most), in refinement, and in the quotient graph's two passes or the
 /// last level's split and table.
 fn work(args: &Args, c: &Counts) -> Work {
-    let (deterministic, cpm) = (args.get(DETERMINISTIC), cpm(args));
+    let (deterministic, cpm) = (args.get(REPEATABLE), cpm(args));
     let weighted = edges(args) && c.repeats;
     let iterations = u64::from(args.get(ITERATIONS));
     let levels = u64::from(Coarsening::USUAL.levels());
@@ -251,7 +251,7 @@ impl Kernel for Communities {
         memory: &Memory,
     ) -> Result<Output, Error> {
         let options = Options {
-            mode: if args.get(DETERMINISTIC) {
+            mode: if args.get(REPEATABLE) {
                 Mode::Deterministic
             } else {
                 Mode::Fast

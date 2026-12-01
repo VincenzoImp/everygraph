@@ -51,9 +51,10 @@
 //!
 //! A call whose entry has a holder of no bound (strong components' pairs) needs more
 //! than its plan counts when the graph's structure asks for it: its plan says it is not
-//! a bound ([`Plan::bounded`]), and its refusal names no smallest budget. A stable entry has no such holder: its plan is refused. A spillable holder
-//! plans with the least it needs; it takes more only when the budget has room, and
-//! writes the rest to scratch ([`Plan::scratch_bytes`]).
+//! a bound ([`Plan::bounded`]), and its refusal names no smallest budget. A stable entry
+//! has no such holder: its plan is refused. A spillable holder plans with the least it
+//! needs; it takes more only when the budget has room, and writes the rest to scratch
+//! ([`Plan::scratch_bytes`]).
 //!
 //! Every choice can be forced ([`Force`]). None changes a result: every source gives
 //! the same bits, for any thread count (DESIGN D14, the edge-map framework's rules),
