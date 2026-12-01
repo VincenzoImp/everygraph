@@ -34,7 +34,7 @@ all of them (see "CI" below); run them yourself before pushing, because a red ru
 a place in the shared queue and a round trip.
 
 ```sh
-cargo fmt --all --check
+tools/check_fmt.sh                          # rustfmt: the workspace and the crates outside it
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p everygraph-core --no-default-features --all-targets -- -D warnings
 cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --all-targets -- -D warnings
@@ -74,9 +74,10 @@ python3 tools/check_tsan.py                 # ThreadSanitizer; needs the pinned 
 tools/check_nested_crates.sh                # clippy over the crates outside the workspace
 ```
 
-`tools/ci_local.sh` runs both lists (not the release build) and prints which steps failed (`--miri`
-adds the Miri and ThreadSanitizer runs, `--oracle` the oracle). Run it under a hard memory
-limit: `systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/ci_local.sh`.
+`tools/ci_local.sh` runs both lists (not the release build) and the checks of `docs.yml`,
+and prints which steps failed (`--miri` adds the Miri and ThreadSanitizer runs, `--oracle`
+the oracle). Run it under a hard memory limit:
+`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/ci_local.sh`.
 It covers Linux x86_64 only.
 
 The four clippy runs are not redundant: the core is linted once for each configuration
