@@ -26,6 +26,7 @@ on:
       - "crates/everygraph-ingest/**"
       - "crates/everygraph-io/**"
       - "crates/everygraph-kernels/**"
+      - "crates/everygraph-engine/**"
   push:
     branches: [main]
     paths:
@@ -37,6 +38,7 @@ on:
       - "crates/everygraph-ingest/**"
       - "crates/everygraph-io/**"
       - "crates/everygraph-kernels/**"
+      - "crates/everygraph-engine/**"
   workflow_dispatch:
 
 permissions:
