@@ -464,36 +464,28 @@ fn adjacency<'a>(
 }
 
 /// The weight of each entry, its number of edges from `events`, when the call `counts`
-/// them and some pair repeats: written in parallel, each task from its own first entry.
+/// them and some pair repeats: written in parallel, each task decoding its own entries.
 fn edge_weights(
     counts: bool,
     events: Option<&AdjacencyEvents<'_>>,
     memory: &Memory,
 ) -> Result<Option<NodeArray<f64>>, Error> {
-    const GRAIN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 16).expect("> 0");
     let Some(events) = events.filter(|_| counts) else {
         return Ok(None);
     };
     let entries = usize::try_from(events.entries())
         .map_err(|_| Error::Invalid("more entries than the address space"))?;
     events.check().map_err(Error::Format)?;
-    let mut w = NodeArray::try_from_fn(memory, "pair weights", entries, |_| 0.0)?;
-    let mut first = 0;
-    for segment in w.segments_mut() {
-        par::for_each_chunk_mut(segment, GRAIN, |start, chunk| {
-            let counts = events
-                .multiplicities_from(first + start as u64)
-                .expect("checked above");
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a count of events, exact below 2^53"
-            )]
-            for (slot, m) in chunk.iter_mut().zip(counts) {
-                *slot = m as f64;
-            }
-        });
-        first += segment.len() as u64;
-    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a count of events, exact below 2^53"
+    )]
+    let w = NodeArray::try_from_chunks(memory, "pair weights", entries, |range| {
+        events
+            .multiplicities_from(range.start as u64)
+            .expect("checked above")
+            .map(|m| m as f64)
+    })?;
     Ok(Some(w))
 }
 

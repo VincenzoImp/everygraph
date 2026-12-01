@@ -959,6 +959,25 @@ impl Bytes {
             .saturating_add(self.per_worker.saturating_mul(counts.workers))
             .saturating_add(self.fixed)
     }
+
+    /// The most blocks of `from` bytes or more that these bytes are held in, on a graph of
+    /// `counts`: the blocks a page backend rounds (`everygraph_core::Rounding`). An array
+    /// sized by the nodes or the entries holds at least a byte per node or entry, so
+    /// there are at most `per_node + per_entry` of them; the rest holds at most one
+    /// block per `from` bytes, and so do all the bytes.
+    #[must_use]
+    pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
+        let from = from.max(1);
+        let rest = self
+            .per_worker
+            .saturating_mul(counts.workers)
+            .saturating_add(self.fixed);
+        let sized = self
+            .per_node
+            .saturating_add(self.per_entry)
+            .saturating_add(rest / from);
+        (self.of(counts) / from).min(sized)
+    }
 }
 
 /// The kind of a holder's bound (ADR 0032).
@@ -1068,6 +1087,17 @@ impl Holder {
         }
     }
 
+    /// The most blocks of `from` bytes or more it holds on a graph of these counts
+    /// ([`Bytes::blocks`]).
+    #[must_use]
+    pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
+        let least = self.bytes.blocks(counts, from);
+        match self.bound {
+            Bound::Spillable { most, .. } => most.blocks(counts, from).max(least),
+            _ => least,
+        }
+    }
+
     /// The most it writes to scratch on a graph of these counts.
     #[must_use]
     pub fn scratch(&self, counts: &Counts) -> u64 {
@@ -1156,6 +1186,12 @@ impl Work {
     #[must_use]
     pub fn state(&self, counts: &Counts) -> u64 {
         self.holders.iter().map(|h| h.bytes(counts)).sum()
+    }
+
+    /// The most blocks of `from` bytes or more its holders hold ([`Holder::blocks`]).
+    #[must_use]
+    pub fn blocks(&self, counts: &Counts, from: u64) -> u64 {
+        self.holders.iter().map(|h| h.blocks(counts, from)).sum()
     }
 
     /// How it reads: by frontiers when one pass does.

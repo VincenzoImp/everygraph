@@ -156,3 +156,19 @@ fn segments_on_64_bit_targets_hold_any_array() {
     assert_eq!(array.as_slice(), Some(&[0, 0, 0][..]));
     assert_eq!(everygraph_core::MAX_SEGMENT_BYTES, (1 << 63) - 1);
 }
+
+/// Made by chunks, an array holds each chunk's items in order, whatever the length; an
+/// iterator that ends early panics and leaves nothing reserved.
+#[test]
+fn chunks_give_their_items_in_order() {
+    let (budget, memory) = budget(1 << 30);
+    for len in [0, 1, 7, 100, (1 << 14) + 3, 5 << 14] {
+        let array = NodeArray::try_from_chunks(&memory, "test", len, |r| r.map(value)).unwrap();
+        check(&array, len, None, &budget);
+    }
+    let short = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        NodeArray::try_from_chunks(&memory, "test", 1 << 15, |r| r.skip(1).map(value))
+    }));
+    assert!(short.is_err());
+    assert_eq!(budget.used(), 0);
+}

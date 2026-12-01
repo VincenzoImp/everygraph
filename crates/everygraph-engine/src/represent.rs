@@ -195,7 +195,8 @@ fn union_buffers(g: &Graph, threads: usize, inn: InLists) -> u64 {
 /// segment, which only wasm32 limits (ADR 0002).
 #[must_use]
 pub fn transposable(g: &Graph) -> bool {
-    8 * (u64::from(g.nodes) + 1) <= MAX_SEGMENT_BYTES && 4 * g.entries <= MAX_SEGMENT_BYTES
+    8 * (u64::from(g.nodes) + 1) <= MAX_SEGMENT_BYTES
+        && g.entries.saturating_mul(4) <= MAX_SEGMENT_BYTES
 }
 
 /// An adjacency encoded in memory: its index, parsed, its data part, and the reservation

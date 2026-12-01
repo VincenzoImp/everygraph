@@ -17,7 +17,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, SystemMemory};
+use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding, SystemMemory};
 use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
@@ -63,6 +63,9 @@ pub(super) struct Cost {
     pub building: u64,
     /// Bytes of the result kept in the graph file.
     pub output: u64,
+    /// The most the page backend adds to the arrays above by rounding their blocks to
+    /// whole pages (`Rounding::most`), as the ledger counts them.
+    pub pages: u64,
     /// Bytes of the compressed data parts the run reads from the file.
     pub data: u64,
     /// The kernel's passes over the lists.
@@ -99,6 +102,7 @@ impl Cost {
         threads: NonZeroUsize,
         tier: Tier,
         supplies: Supplies,
+        pages: Rounding,
     ) -> Self {
         let t = threads.get();
         let in_counts = graph
@@ -113,11 +117,13 @@ impl Cost {
         if supplies.inn == Some(Supply::Build) {
             builds.push((Rep::InLists, built(Rep::InLists)));
         }
-        let transposing = builds.first().map_or(0, |(_, b)| b.peak);
+        // The in-lists are built in three arrays: offsets, targets and a block's lists
+        // (`represent::transpose`).
+        let transposing = builds.first().map_or(0, |(_, b)| b.peak + pages.most(3));
         let file_inn = graph.inn.filter(|_| supplies.inn == Some(Supply::File));
         let mut cost = if let Some(supply) = supplies.projection {
             let both = represent::projection_graph(graph, in_counts);
-            let kernel = Self::lists(call, needs, &both, threads, Tier::Compressed, None);
+            let kernel = Self::lists(call, needs, &both, threads, Tier::Compressed, None, pages);
             let merge = built(Rep::Projection);
             let mut merging = 0;
             if supply == Supply::Build {
@@ -134,13 +140,15 @@ impl Cost {
         } else {
             let read = tier == Tier::Compressed && supplies.inn.is_some();
             let inn = read.then(|| file_inn.unwrap_or(in_counts));
-            let mut cost = Self::lists(call, needs, graph, threads, tier, inn);
+            let mut cost = Self::lists(call, needs, graph, threads, tier, inn, pages);
             if read {
                 cost.inn = inn_held;
                 cost.building = transposing;
                 cost.data += file_inn.map_or(0, |i| i.data_bytes);
                 if needs.reads(Rep::Degrees) {
                     cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
+                    // The degrees in the projection: one array.
+                    cost.pages += pages.most(1);
                 }
             }
             cost
@@ -165,6 +173,7 @@ impl Cost {
         threads: NonZeroUsize,
         tier: Tier,
         inn: Option<InLists>,
+        pages: Rounding,
     ) -> Self {
         let n = u64::from(graph.nodes);
         let counts = Counts {
@@ -210,6 +219,12 @@ impl Cost {
             ));
         }
         let raw = builds.first().map_or(0, |(_, b)| b.held);
+        // The raw copy's offsets and parts (`Raw::decode`).
+        let raw_blocks = if raw > 0 {
+            1 + graph.entries.div_ceil(Raw::PART_ENTRIES)
+        } else {
+            0
+        };
         // Each driver call holds one partial value per reduction block, a count at most.
         // `PageRank` keeps its exact sums per worker (`Plan::scan_keep`).
         let mut partials = n.div_ceil(u64::from(block_nodes(graph.nodes))) * 8;
@@ -250,7 +265,9 @@ impl Cost {
             inn: 0,
             projection: 0,
             building: 0,
-            output: output.bytes(graph.nodes),
+            // A kept column, and the validity of a nullable one, is read into an array.
+            output: output.bytes(graph.nodes) + pages.most(2 * output.columns.len() as u64),
+            pages: pages.most(work.blocks(&counts, pages.from) + raw_blocks),
             data: graph.data_bytes,
             passes: work.times(),
             unknown: work
@@ -270,9 +287,10 @@ impl Cost {
         self.unknown.is_none()
     }
 
-    /// The state: the kernel's, the raw copy and the representations built.
+    /// The state: the kernel's, the raw copy and the representations built, with the
+    /// pages their arrays are rounded to.
     pub fn state(&self) -> u64 {
-        self.kernel + self.raw + self.inn + self.projection
+        self.kernel + self.raw + self.inn + self.projection + self.pages
     }
 
     /// The most the run reserves: the smallest budget that fits (P-14).
@@ -338,7 +356,7 @@ pub(super) fn fits_with_margin(peak: u64, budget: u64) -> bool {
 pub(super) fn one_segment(graph: &Graph, needs: &Needs) -> bool {
     let weighted = needs.reads(Rep::Events) || needs.reads(Rep::Property);
     8 * (u64::from(graph.nodes) + 1) <= MAX_SEGMENT_BYTES
-        && (!weighted || 8 * graph.entries <= MAX_SEGMENT_BYTES)
+        && (!weighted || graph.entries.saturating_mul(8) <= MAX_SEGMENT_BYTES)
 }
 
 /// Whether `graph` has a raw copy: its offsets in one segment, and every list within

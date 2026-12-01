@@ -411,7 +411,7 @@ pub(crate) fn create_temp(dir: &Path) -> io::Result<File> {
 #[cfg(windows)]
 pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
     use windows_sys::Win32::System::JobObjects::{
-        JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        IsProcessInJob, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         QueryInformationJobObject,
     };
@@ -432,40 +432,47 @@ pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
     if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut job = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    // SAFETY: a null job handle asks for the job of the calling process; `job` is a live
-    // structure of the size passed, and no return length is asked for.
-    let in_job = unsafe {
-        QueryInformationJobObject(
-            std::ptr::null_mut(),
-            JobObjectExtendedLimitInformation,
-            (&raw mut job).cast(),
-            size::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
-            std::ptr::null_mut(),
-        )
-    } != 0;
-    let flags = job.BasicLimitInformation.LimitFlags;
-    let limits = [
-        (flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY != 0).then_some(job.ProcessMemoryLimit),
-        (flags & JOB_OBJECT_LIMIT_JOB_MEMORY != 0).then_some(job.JobMemoryLimit),
-    ];
-    let limit = limits
-        .into_iter()
-        .flatten()
-        .map(|l| l as u64)
-        .min()
-        .filter(|_| in_job);
+    // SAFETY: no argument; the pseudo handle of the calling process needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    let mut in_job = 0;
+    // SAFETY: a live process handle, a null job (any job), and a live `BOOL` to write.
+    if unsafe { IsProcessInJob(process, std::ptr::null_mut(), &mut in_job) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut limit = None;
+    if in_job != 0 {
+        let mut job = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: a null job handle asks for the job of the calling process; `job` is a
+        // live structure of the size passed, and no return length is asked for.
+        let read = unsafe {
+            QueryInformationJobObject(
+                std::ptr::null_mut(),
+                JobObjectExtendedLimitInformation,
+                (&raw mut job).cast(),
+                size::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let flags = job.BasicLimitInformation.LimitFlags;
+        let limits = [
+            (flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY != 0).then_some(job.ProcessMemoryLimit),
+            (flags & JOB_OBJECT_LIMIT_JOB_MEMORY != 0).then_some(job.JobMemoryLimit),
+        ];
+        limit = limits.into_iter().flatten().map(|l| l as u64).min();
+    }
     let mut counters = PROCESS_MEMORY_COUNTERS {
         cb: size::<PROCESS_MEMORY_COUNTERS>(),
         ..PROCESS_MEMORY_COUNTERS::default()
     };
-    // SAFETY: no argument; the pseudo handle of the calling process needs no closing.
-    let process = unsafe { GetCurrentProcess() };
     // SAFETY: `counters` is a live structure whose `cb` is its size, as passed.
     if unsafe { K32GetProcessMemoryInfo(process, &mut counters, counters.cb) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // The process's own commit charge: other processes of the job are not counted.
+    // The process's own commit charge: other processes of a job with a job-wide limit are
+    // not counted, so what such a limit leaves is read high (ADR 0002).
     let committed = counters.PagefileUsage as u64;
     Ok(everygraph_core::SystemMemory::new(
         status.ullTotalPhys,

@@ -8,7 +8,7 @@ mod fill;
 use std::alloc::Allocator;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::ops::{Index, IndexMut};
+use std::ops::{Index, IndexMut, Range};
 
 use crate::memory::{Memory, MemoryError, MemoryKind};
 use crate::{MAX_ALLOCATION_BYTES, Reservation, par, widen};
@@ -63,7 +63,7 @@ pub enum Placement {
 ///
 /// **Pages.** The reservation is what the accountant's [`Pages`](crate::Pages) hold for
 /// the segments: each segment's bytes rounded up to the pages the backend maps for it
-/// ([`Pages::footprint`](crate::Pages::footprint)). An array is reserved whole before
+/// ([`Pages::rounding`](crate::Pages::rounding)). An array is reserved whole before
 /// any page is allocated, so where the system commits memory when it is allocated
 /// (Windows), the ledger has counted every committed byte first.
 ///
@@ -250,6 +250,47 @@ impl<T: Send> NodeArray<T> {
     where
         F: Fn(usize) -> T + Send + Sync,
     {
+        Self::make(memory, purpose, len, bits, &|range: Range<usize>| {
+            range.map(&f)
+        })
+    }
+
+    /// An array of `len` elements written in parallel by chunks: the elements of each
+    /// chunk `range` are the items of `chunk(range)`, in order. For values that a decoder
+    /// gives faster in a run than one at a time.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_from_fn`](Self::try_from_fn).
+    ///
+    /// # Panics
+    ///
+    /// If an iterator gives fewer items than its range.
+    pub fn try_from_chunks<I, F>(
+        memory: &Memory,
+        purpose: &'static str,
+        len: usize,
+        chunk: F,
+    ) -> Result<Self, MemoryError>
+    where
+        I: Iterator<Item = T>,
+        F: Fn(Range<usize>) -> I + Send + Sync,
+    {
+        Self::make(memory, purpose, len, Self::SEGMENT_BITS, &chunk)
+    }
+
+    /// The array of `len` elements in segments of `2^bits`, made by chunks.
+    fn make<I, F>(
+        memory: &Memory,
+        purpose: &'static str,
+        len: usize,
+        bits: u32,
+        chunk: &F,
+    ) -> Result<Self, MemoryError>
+    where
+        I: Iterator<Item = T>,
+        F: Fn(Range<usize>) -> I + Sync,
+    {
         assert!(
             bits <= Self::SEGMENT_BITS,
             "segments of 2^{bits} elements of {} bytes are larger than this target allows",
@@ -262,7 +303,8 @@ impl<T: Send> NodeArray<T> {
         let pages = memory.pages();
         let segment_len = 1_usize << bits;
         let (full, last) = (len / segment_len, len % segment_len);
-        let held = |elements: usize| Self::bytes_for(widen(elements)).map(|b| pages.footprint(b));
+        let rounding = pages.rounding();
+        let held = |elements: usize| Self::bytes_for(widen(elements)).map(|b| rounding.block(b));
         let bytes = held(segment_len)
             .and_then(|b| b.checked_mul(widen(full)))
             .zip(held(last))
@@ -272,7 +314,7 @@ impl<T: Send> NodeArray<T> {
         let allocator = pages.allocator();
         let segment = |start: usize| {
             let size = (len - start).min(segment_len);
-            fill::segment(allocator, start, size, &f).ok_or_else(|| failed(size))
+            fill::segment(allocator, start, size, chunk).ok_or_else(|| failed(size))
         };
         let first = segment(0)?;
         let mut rest = Vec::new();

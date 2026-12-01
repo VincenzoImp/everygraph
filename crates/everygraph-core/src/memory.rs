@@ -57,14 +57,49 @@ mod budget;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
 
+/// How a page backend rounds a block: a block of [`from`](Self::from) bytes or more
+/// holds whole pages of [`page`](Self::page) bytes. A ledger counts each array so
+/// rounded, and a plan adds the most that rounding can add, so the two agree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rounding {
+    /// The smallest block that holds whole pages.
+    pub from: u64,
+    /// The size of a page: a power of two.
+    pub page: u64,
+}
+
+impl Rounding {
+    /// No rounding: each block holds its size.
+    pub const NONE: Self = Self {
+        from: u64::MAX,
+        page: 1,
+    };
+
+    /// Bytes a block of `bytes` holds.
+    #[must_use]
+    pub const fn block(self, bytes: u64) -> u64 {
+        if bytes >= self.from {
+            bytes.next_multiple_of(self.page)
+        } else {
+            bytes
+        }
+    }
+
+    /// The most that `blocks` blocks hold beyond their sizes.
+    #[must_use]
+    pub const fn most(self, blocks: u64) -> u64 {
+        blocks.saturating_mul(self.page - 1)
+    }
+}
+
 /// The allocator that buffers held through an accountant come from, with a name for
-/// reports and the bytes it holds for a block. Copying it is cheap: it is a reference to
-/// a static allocator and a function.
+/// reports and the [`Rounding`] of its blocks. Copying it is cheap: it is a reference to a
+/// static allocator and a function.
 #[derive(Clone, Copy)]
 pub struct Pages {
     name: &'static str,
     allocator: &'static (dyn Allocator + Sync),
-    footprint: fn(u64) -> u64,
+    rounding: fn() -> Rounding,
 }
 
 impl Pages {
@@ -74,18 +109,21 @@ impl Pages {
     /// Buffers from `allocator`, reported as `name`, each holding its own size.
     #[must_use]
     pub const fn new(name: &'static str, allocator: &'static (dyn Allocator + Sync)) -> Self {
+        const fn none() -> Rounding {
+            Rounding::NONE
+        }
         Self {
             name,
             allocator,
-            footprint: std::convert::identity,
+            rounding: none,
         }
     }
 
-    /// The same allocator, which holds `footprint(bytes)` bytes for a block of `bytes`:
-    /// for a backend that maps blocks, their size rounded up to whole pages.
+    /// The same allocator, whose blocks are rounded as `rounding` says: a function,
+    /// because a backend reads its page size when it runs.
     #[must_use]
-    pub const fn with_footprint(self, footprint: fn(u64) -> u64) -> Self {
-        Self { footprint, ..self }
+    pub const fn with_rounding(self, rounding: fn() -> Rounding) -> Self {
+        Self { rounding, ..self }
     }
 
     /// The name given to [`new`](Self::new).
@@ -100,10 +138,10 @@ impl Pages {
         self.allocator
     }
 
-    /// Bytes the allocator holds for a block of `bytes`: what a ledger counts for it.
+    /// How the allocator rounds a block: what a ledger counts for it.
     #[must_use]
-    pub fn footprint(&self, bytes: u64) -> u64 {
-        (self.footprint)(bytes)
+    pub fn rounding(&self) -> Rounding {
+        (self.rounding)()
     }
 }
 

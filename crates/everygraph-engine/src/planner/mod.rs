@@ -69,7 +69,7 @@ mod document;
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::{AccessHint, Storage, SystemMemory};
+use everygraph_core::{AccessHint, Rounding, Storage, SystemMemory};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
@@ -115,6 +115,9 @@ pub struct Machine {
     pub memory: Option<SystemMemory>,
     /// The storage of the graph file, if it could be read.
     pub storage: Option<Storage>,
+    /// How the page backend of the run's budget rounds a block (`Pages::rounding`): the
+    /// plan adds the most it can add to the arrays it counts.
+    pub pages: Rounding,
 }
 
 /// What the graph file says about the graph, without a pass over its edges.
@@ -555,7 +558,7 @@ fn choose(
     let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
     let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
     let supplies = supplies(&needs, graph, &usable);
-    let of = |tier| cost::Cost::of(call, &needs, graph, threads, tier, supplies);
+    let of = |tier| cost::Cost::of(call, &needs, graph, threads, tier, supplies, machine.pages);
     let (compressed, raw) = (of(Tier::Compressed), of(Tier::Raw));
     let tier = match request.force.tier {
         Some(t) => t,

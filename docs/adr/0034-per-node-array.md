@@ -62,9 +62,16 @@ wasm32 with the new type. Eager commit on Windows is tested pass/fail (ADR 0002)
   only the unchecked indexing by a node of its plan (`edge_map/node.rs`), as the other
   branded views do. `m9-13-server-cartography` adds interleaved and replicated
   placement and huge pages.
-- The ledger counts each array's bytes rounded up to the pages of the page backend
-  (`Pages::footprint`). The planner's estimate leaves that rounding out: at most one
-  page per array.
+- Page rounding has one rule, `Rounding` (`Pages::rounding`): a block of `from` bytes or
+  more holds whole pages. The ledger counts each array's blocks so rounded. The planner
+  adds the most the rule can add to the arrays it counts: a page less one byte per
+  array, the arrays of a holder bounded by its bytes (`Bytes::blocks`). So a plan that
+  fits at its smallest budget is not refused during its run by the rounding.
+- On Windows the arrays come from the process heap, which commits a large block in
+  whole pages beside a header of its own. The rule there is no rounding: the heap's
+  threshold and header are not a documented interface, so a stated rule could be
+  wrong in either direction. The gap is less than one page per array, and the reserve
+  inside the budget carries it.
 - Placement is chosen from what the operating system states (memory nodes, page sizes),
   never from a probe of rates (ADR 0031).
 

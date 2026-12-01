@@ -96,7 +96,7 @@ pub use exact_sum::ExactSum;
 pub use ids::{EdgeOffset, NodeId, NodeIdOverflow, OffsetOverflow};
 pub use memory::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryError, MemoryKind, MemoryProbe,
-    MemoryReport, Pages, PurposeUsage, Reservation, SystemMemory,
+    MemoryReport, Pages, PurposeUsage, Reservation, Rounding, SystemMemory,
 };
 pub use node_array::{MAX_SEGMENT_BYTES, NodeArray, Placement};
 pub use scratch::ScratchPool;

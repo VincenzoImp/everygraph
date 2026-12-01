@@ -74,6 +74,7 @@ fn machine(dir: Option<&Path>) -> Machine {
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
         memory: everygraph_io::ProcMemoryProbe::new().probe().ok(),
         storage: dir.and_then(everygraph_io::storage),
+        pages: everygraph_io::PAGES.rounding(),
     }
 }
 

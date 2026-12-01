@@ -12,12 +12,13 @@
 //! never raise its threshold. Blocks that other code takes from the global allocator
 //! directly still can.
 //!
-//! Two costs come with it, which the planner's headroom carries:
+//! Two costs come with it:
 //!
 //! - A mapped block holds its size rounded up to whole pages: at most one page more per
-//!   block, 3.1 % at the smallest mapped size. [`PAGES`] states it
-//!   ([`Pages::footprint`](everygraph_core::Pages::footprint)), and a `NodeArray`
-//!   reserves it; a growing `SegVec` reserves its capacity, and the headroom carries
+//!   block, 3.1 % at the smallest mapped size. [`PAGES`] states the rule
+//!   ([`Pages::rounding`](everygraph_core::Pages::rounding)): a `NodeArray` reserves
+//!   its blocks so rounded, and a plan adds the most the rounding can add to the arrays
+//!   it counts. A growing `SegVec` reserves its capacity; the planner's headroom carries
 //!   its last page.
 //! - Every live mapped block is one kernel mapping, unless it touches a neighbour. A
 //!   process may hold `vm.max_map_count` mappings (65,530 by default on Linux); past
@@ -36,7 +37,7 @@
 use std::alloc::{AllocError, Allocator, Global, Layout};
 use std::ptr::{self, NonNull};
 
-use everygraph_core::Pages;
+use everygraph_core::{Pages, Rounding};
 
 /// Blocks of this size or more are mapped on their own: 128 KiB, glibc's own mmap
 /// threshold before it rises. At 1 MiB the blocks between the two stayed in glibc's
@@ -52,16 +53,19 @@ pub const LARGE_BLOCK: usize = 128 << 10;
 /// aligned to more than a page, come from the global allocator. Elsewhere every block
 /// does: on Windows the heap commits a large block when it is allocated, and the
 /// ledger has reserved it before (ADR 0002).
-pub static PAGES: Pages = Pages::new("anonymous maps", &Maps).with_footprint(footprint);
+pub static PAGES: Pages = Pages::new("anonymous maps", &Maps).with_rounding(rounding);
 
-/// Bytes a block of `bytes` holds, aligned to at most a page: a mapped block's whole
-/// pages. The transparent huge pages that may back a map lie inside it.
-fn footprint(bytes: u64) -> u64 {
-    let page = || everygraph_core::widen(sys::page());
-    if cfg!(unix) && bytes >= everygraph_core::widen(LARGE_BLOCK) {
-        bytes.next_multiple_of(page())
+/// How [`PAGES`] rounds a block aligned to at most a page: a mapped block holds whole
+/// pages, and the transparent huge pages that may back a map lie inside it. On Windows
+/// the heap's own rounding is not counted (ADR 0034).
+fn rounding() -> Rounding {
+    if cfg!(unix) {
+        Rounding {
+            from: everygraph_core::widen(LARGE_BLOCK),
+            page: everygraph_core::widen(sys::page()),
+        }
     } else {
-        bytes
+        Rounding::NONE
     }
 }
 
@@ -449,12 +453,15 @@ mod tests {
 
     static HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-    fn forced(bytes: u64) -> u64 {
-        bytes.next_multiple_of(FORCED_PAGE)
+    fn forced() -> Rounding {
+        Rounding {
+            from: 1,
+            page: FORCED_PAGE,
+        }
     }
 
     fn whole_pages(layout: Layout) -> Layout {
-        let size = usize::try_from(forced(layout.size() as u64)).unwrap();
+        let size = usize::try_from(forced().block(layout.size() as u64)).unwrap();
         Layout::from_size_align(size, layout.align()).unwrap()
     }
 
@@ -485,7 +492,7 @@ mod tests {
         use std::sync::atomic::Ordering::Relaxed;
 
         static FORCED: Forced = Forced;
-        let pages = everygraph_core::Pages::new("forced", &FORCED).with_footprint(forced);
+        let pages = Pages::new("forced", &FORCED).with_rounding(forced);
         // Every length up to three segments, at segment sizes below, at and above a page.
         let shapes = [10, 13, 15].into_iter().flat_map(|bits: u32| {
             let lens = (0..=3 << bits).step_by((1 << bits) / 16 + 1);

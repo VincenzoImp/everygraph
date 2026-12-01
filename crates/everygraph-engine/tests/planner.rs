@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, Pages, Storage, SystemMemory, par,
+    MemorySource, Pages, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
@@ -72,6 +72,7 @@ fn machine() -> Machine {
             memory_backed: false,
             free_bytes: 1 << 40,
         }),
+        pages: Rounding::NONE,
     }
 }
 
@@ -1670,6 +1671,7 @@ fn probed(dir: &std::path::Path) -> Machine {
         hardware_threads: hardware,
         memory: everygraph_io::ProcMemoryProbe::new().probe().ok(),
         storage: everygraph_io::storage(dir),
+        pages: everygraph_io::PAGES.rounding(),
     }
 }
 
@@ -2500,4 +2502,60 @@ fn edge_counted_pagerank_runs_above_2_27_entries() {
     assert!(peak <= named, "peak {peak} above the plan's {named}");
     let sum: f64 = ranks[2..].iter().map(|&b| f64::from_bits(b)).sum();
     assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+}
+
+/// The plan counts the pages the ledger rounds each array to (`Pages::rounding`): with
+/// pages of a forced size, every operation runs at the budget its own plan names, and
+/// the ledger's peak stays within it. Without the rounding in the plan, a plan that fits
+/// is refused during its run.
+#[test]
+fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
+    fn forced() -> Rounding {
+        Rounding {
+            from: 1 << 10,
+            page: 1 << 16,
+        }
+    }
+    let pages = Pages::HEAP.with_rounding(forced);
+    let m = Machine {
+        pages: forced(),
+        ..machine()
+    };
+    let mut graphs: Vec<(String, Stored)> = vec![
+        ("directed".into(), directed(300, 900, 7)),
+        (
+            "counted".into(),
+            Stored::with_counts(&multigraph(200, 700, 5, true), true),
+        ),
+        ("star".into(), star(20_001)),
+        ("path".into(), path(20_001)),
+    ];
+    let step = if cfg!(debug_assertions) { 23 } else { 3 };
+    for entry in entries(Corpus::Ci).into_iter().step_by(step) {
+        let p = Projection::new(&entry.graph);
+        graphs.push((entry.graph.name.clone(), Stored::of(&p)));
+    }
+    let mut checked = 0;
+    for (name, s) in &graphs {
+        let g = s.graph();
+        for op in operations(s.nodes()) {
+            let ask =
+                |budget| planner::plan(&op, &g, &m, &request(budget, Force::default())).unwrap();
+            let plenty = ask(PLENTY);
+            if plenty.refusal().is_some() || plenty.unbounded().is_some() {
+                continue;
+            }
+            let named = plenty.peak_bytes();
+            let plan = ask(named);
+            assert!(plan.fits(), "{name} {}: {plan}", op.name());
+            let budget = Arc::new(Budget::new(named - g.held).with_pages(pages));
+            let memory = Memory::from(Arc::clone(&budget));
+            let lists = s.lists(plan.regime() == Regime::Mapped);
+            let got = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {});
+            got.unwrap_or_else(|e| panic!("{name} {}: {e}\n{plan}", op.name()));
+            assert!(budget.peak() <= named - g.held, "{name} {}", op.name());
+            checked += 1;
+        }
+    }
+    assert!(checked > 20, "{checked}");
 }

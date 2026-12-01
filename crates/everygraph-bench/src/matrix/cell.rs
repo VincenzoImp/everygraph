@@ -149,6 +149,7 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
         memory: ProcMemoryProbe::new().probe().ok(),
         storage: path.parent().and_then(everygraph_io::storage),
+        pages: everygraph_io::PAGES.rounding(),
     };
     Ok(Opened {
         file,
