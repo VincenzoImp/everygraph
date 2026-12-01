@@ -15,7 +15,8 @@
 //!
 //! On a pull request the grid is a sample in which every thread count, chunking and
 //! source appears; with `EVERYGRAPH_DETERMINISM=full` (the nightly job of
-//! `.github/workflows/determinism.yml`) it is every combination. Either way the first
+//! `.github/workflows/determinism.yml`) it is every combination for the sources in
+//! memory, and each stream once per graph ([`grid`] says why). Either way the first
 //! configuration runs again at the end.
 
 #![forbid(unsafe_code)]
@@ -73,6 +74,14 @@ pub enum Kind {
     Direct,
 }
 
+impl Kind {
+    /// Whether it reads a file in windows.
+    #[must_use]
+    pub fn streams(self) -> bool {
+        matches!(self, Self::Buffered | Self::Direct)
+    }
+}
+
 /// Every kind.
 pub const KINDS: [Kind; 5] = [
     Kind::Raw,
@@ -105,16 +114,23 @@ impl Config {
     }
 }
 
-/// The configurations: every combination when [`full`]; else each thread count once,
-/// with the chunkings and kinds turned by `turn` so that a test over many graphs meets
-/// every pair. Then the first configuration again: a repeated run.
+/// The configurations: when [`full`], every thread count and chunking for the sources in
+/// memory, and each stream once, at a thread count and chunking turned by `turn`; else
+/// each thread count once, with the chunkings and kinds turned by `turn` so that a test
+/// over many graphs meets every pair. Then the first configuration again: a repeated run.
+///
+/// A stream reads the bytes the map holds, and the bits never depend on how they were
+/// read (`tests/read_modes.rs` runs every operation in every read mode). What depends on
+/// the thread count and the chunking is the framework's, which the sources in memory
+/// cover at every pair. A stream at every pair, direct reads included, took the full
+/// grid past its time on the runners, whose drive serves each direct read.
 #[must_use]
 pub fn grid(turn: usize) -> Vec<Config> {
     let mut out = Vec::new();
     for (i, threads) in THREADS.into_iter().enumerate() {
         if full() {
             for chunk in CHUNKS {
-                for kind in KINDS {
+                for kind in KINDS.into_iter().filter(|k| !k.streams()) {
                     out.push(Config {
                         threads,
                         chunk,
@@ -127,6 +143,15 @@ pub fn grid(turn: usize) -> Vec<Config> {
                 threads,
                 chunk: CHUNKS[(i + turn) % CHUNKS.len()],
                 kind: KINDS[(i + turn / 2) % KINDS.len()],
+            });
+        }
+    }
+    if full() {
+        for kind in KINDS.into_iter().filter(|k| k.streams()) {
+            out.push(Config {
+                threads: THREADS[turn % THREADS.len()],
+                chunk: CHUNKS[turn / THREADS.len() % CHUNKS.len()],
+                kind,
             });
         }
     }

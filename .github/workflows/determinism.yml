@@ -5,9 +5,10 @@
 # every other test.
 #
 # - `grid`: crates/everygraph-determinism with EVERYGRAPH_DETERMINISM=full (every
-#   combination of 1, 2, 3, 8 and 32 threads, two chunkings and five sources, the
-#   streams in each read mode, over a third of the CI corpus), and the determinism tests of the kernels, Leiden, the map
-#   and the build at their release sizes. Optimized without LTO: the shipped profile's
+#   combination of 1, 2, 3, 8 and 32 threads, two chunkings and the three sources in
+#   memory, and the buffered and direct streams once per graph, over a third of the CI
+#   corpus), and the determinism tests of the kernels, Leiden, the map and the build at
+#   their release sizes. Optimized without LTO: the shipped profile's
 #   fat LTO adds minutes of linking per test binary and cannot change a float result
 #   (rustc never fuses `a*b + c`, docs/research/sota-numerics.md § 3.2).
 # - `schedules`: Miri over 16 schedules of each test of the parallel facade

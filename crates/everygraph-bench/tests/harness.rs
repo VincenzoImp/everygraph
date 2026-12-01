@@ -218,8 +218,11 @@ impl Drop for Busy {
 fn a_second_official_run_fails_fast_and_the_lock_comes_first() {
     let dir = scratch("lock");
     let lock = dir.join("official.lock");
-    let _held = OfficialLock::take(&lock, "process 1, spec headline, run 20261125T000000Z-test")
-        .expect("free");
+    let _held = OfficialLock::take(
+        &lock,
+        "process 1, spec headline, started 2026-11-25T00:00:00Z",
+    )
+    .expect("free");
     let started = Instant::now();
     let out = bench(
         &[
