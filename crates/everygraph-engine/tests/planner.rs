@@ -542,7 +542,7 @@ fn request(memory: u64, force: Force) -> Request {
 }
 
 /// Plans `op` under `budget` with `force` for `session`, and runs it in `memory`; the
-/// mapped regime reads the memory maps. Each phase that begins is named in `began`.
+/// mapped regime reads the memory maps. Each phase that begins is named to `begin`.
 fn planned_with(
     s: &Stored,
     op: &Call,
@@ -550,7 +550,7 @@ fn planned_with(
     force: Force,
     session: &mut Session,
     memory: &Memory,
-    began: &Mutex<Vec<&'static str>>,
+    begin: &(dyn Fn(&'static str) + Sync),
 ) -> (Plan, Result<Vec<u64>, RunError>) {
     let heap = s.lists(false);
     let plan = planner::plan(
@@ -561,8 +561,7 @@ fn planned_with(
     )
     .unwrap();
     let lists = s.lists(plan.regime() == Regime::Mapped);
-    let begin = |p: &planner::Phase| began.lock().unwrap().push(p.name);
-    let out = execute(&plan, &lists, memory, session, &begin).map(|o| {
+    let out = execute(&plan, &lists, memory, session, &|p| begin(p.name)).map(|o| {
         // A run reads in the read mode of its plan.
         if !plan.kept() {
             assert_eq!(o.run.read_mode, Some(plan.read_mode()), "{}", op.name());
@@ -581,8 +580,25 @@ fn planned_in(
     session: &mut Session,
     memory: &Memory,
 ) -> (Plan, Result<Vec<u64>, RunError>) {
+    planned_in_with(s, op, budget, force, session, memory, &|_| {})
+}
+
+/// As [`planned_in`], naming each phase that begins to `begin` too.
+fn planned_in_with(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+    memory: &Memory,
+    begin: &(dyn Fn(&'static str) + Sync),
+) -> (Plan, Result<Vec<u64>, RunError>) {
     let began = Mutex::new(Vec::new());
-    let (plan, out) = planned_with(s, op, budget, force, session, memory, &began);
+    let begin = |name| {
+        began.lock().unwrap().push(name);
+        begin(name);
+    };
+    let (plan, out) = planned_with(s, op, budget, force, session, memory, &begin);
     if out.is_ok() && !plan.kept() {
         let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
         assert_eq!(began.into_inner().unwrap(), names, "{}", op.name());
@@ -599,49 +615,89 @@ fn planned(
     session: &mut Session,
 ) -> (Plan, Result<Vec<u64>, RunError>, u64) {
     let (plan, out, accountant) = planned_budget(s, op, budget, force, session);
-    (plan, out, accountant.peak())
+    (plan, out, accountant.budget.peak())
 }
 
-/// As [`planned`], with the run's own budget. The reservations of a holder the plan has
-/// no bound for are kept apart from it ([`Apart`]): its peak is the one the plan bounds.
+/// As [`planned`], with the run's own budget, which keeps the peak of each stage. The
+/// reservations of a holder the plan has no bound for are kept apart from it
+/// ([`Apart`]): its peak is the one the plan bounds.
 fn planned_budget(
     s: &Stored,
     op: &Call,
     budget: u64,
     force: Force,
     session: &mut Session,
-) -> (Plan, Result<Vec<u64>, RunError>, Arc<Budget>) {
+) -> (Plan, Result<Vec<u64>, RunError>, Arc<Apart>) {
     let unbounded = planner::plan(op, &s.graph(), &machine(), &request(budget, force))
         .unwrap()
         .unbounded();
     // As Python does, the run's own budget leaves out what the plan counts of the open
     // graph (`held`), which the graph holds in its own.
-    let accountant = Arc::new(Budget::new(budget.saturating_sub(s.graph().held)));
-    let memory = Memory::new(Arc::new(Apart {
-        budget: Arc::clone(&accountant),
-        aside: unbounded.map_or(&[][..], |(_, purposes)| purposes),
-        apart: Budget::unlimited(),
-    }));
-    let (plan, out) = planned_in(s, op, budget, force, session, &memory);
+    let accountant = Arc::new(Apart::new(
+        Budget::new(budget.saturating_sub(s.graph().held)),
+        unbounded.map_or(&[][..], |(_, purposes)| purposes),
+    ));
+    let memory = Memory::from(Arc::clone(&accountant));
+    let begin = |name| accountant.begin(name);
+    let (plan, out) = planned_in_with(s, op, budget, force, session, &memory, &begin);
     (plan, out, accountant)
 }
 
 /// An accountant that keeps the reservations made under the purposes `aside` apart from
-/// `budget`, so that the budget's peak is the peak of the others.
+/// `budget`, so that the budget's peak is the peak of the others, and keeps that peak for
+/// each stage of the run ([`Apart::begin`]).
 #[derive(Debug)]
 struct Apart {
-    budget: Arc<Budget>,
+    budget: Budget,
     aside: &'static [&'static str],
     apart: Budget,
+    stages: Mutex<Stages>,
+}
+
+/// The peak of the budget in each stage that has ended, and in the one that runs.
+#[derive(Debug, Default)]
+struct Stages {
+    ended: Vec<(&'static str, u64)>,
+    running: Option<&'static str>,
+    peak: u64,
 }
 
 impl Apart {
+    fn new(budget: Budget, aside: &'static [&'static str]) -> Self {
+        Self {
+            budget,
+            aside,
+            apart: Budget::unlimited(),
+            stages: Mutex::new(Stages::default()),
+        }
+    }
+
     fn of(&self, purpose: &str) -> &Budget {
         if self.aside.contains(&purpose) {
             &self.apart
         } else {
             &self.budget
         }
+    }
+
+    /// Ends the stage that runs, and starts `name`. What was reserved before the first
+    /// stage counts in it.
+    fn begin(&self, name: &'static str) {
+        let mut stages = self.stages.lock().unwrap();
+        if let Some(running) = stages.running {
+            let peak = stages.peak;
+            stages.ended.push((running, peak));
+            stages.peak = self.budget.used();
+        }
+        stages.running = Some(name);
+    }
+
+    /// The budget's peak in each stage, in order.
+    fn stage_peaks(&self) -> Vec<(&'static str, u64)> {
+        let stages = self.stages.lock().unwrap();
+        let mut peaks = stages.ended.clone();
+        peaks.extend(stages.running.map(|name| (name, stages.peak)));
+        peaks
     }
 }
 
@@ -652,10 +708,15 @@ impl MemoryAccountant for Apart {
         kind: MemoryKind,
         bytes: u64,
     ) -> Result<(), InsufficientBudget> {
-        self.of(purpose).try_reserve(purpose, kind, bytes)
+        // One reservation at a time, so that each stage's peak is exact.
+        let mut stages = self.stages.lock().unwrap();
+        self.of(purpose).try_reserve(purpose, kind, bytes)?;
+        stages.peak = stages.peak.max(self.budget.used());
+        Ok(())
     }
 
     fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        let _one = self.stages.lock().unwrap();
         self.of(purpose).release(purpose, kind, bytes);
     }
 
@@ -665,6 +726,32 @@ impl MemoryAccountant for Apart {
 
     fn pages(&self) -> Pages {
         self.budget.pages()
+    }
+}
+
+/// Each stage a run went through, as `accountant` measured it, held no more than the plan
+/// counts for it in the ledger, with `held` bytes of the open graph beside it; and the run
+/// went through every stage of the plan after the opening.
+fn check_stages(plan: &Plan, accountant: &Apart, held: u64, what: &str) {
+    let peaks = accountant.stage_peaks();
+    let ran: Vec<&str> = peaks.iter().map(|(name, _)| *name).collect();
+    let planned: Vec<&str> = plan
+        .stages()
+        .iter()
+        .map(|s| s.name)
+        .filter(|name| *name != "opening")
+        .collect();
+    assert_eq!(ran, planned, "{what}");
+    for ((name, peak), stage) in peaks
+        .iter()
+        .zip(plan.stages().iter().filter(|s| s.name != "opening"))
+    {
+        let (_, ledger) = stage.holders.split_last().unwrap();
+        let counted: u64 = ledger.iter().map(planner::Holder::planned).sum();
+        assert!(
+            peak + held <= counted,
+            "{what}: stage {name} reserved {peak} beside {held}, planned {counted}"
+        );
     }
 }
 
@@ -725,9 +812,9 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                         read_mode: Some(read_mode),
                         ..Force::default()
                     };
-                    let (plan, got, budget) =
+                    let (plan, got, accountant) =
                         planned_budget(s, &op, PLENTY, force, &mut Session::new());
-                    let peak = budget.peak();
+                    let peak = accountant.budget.peak();
                     let refused = (tier, regime) == (Tier::Raw, Regime::Streamed)
                         || (tier == Tier::Raw && no_raw)
                         || (regime == Regime::Streamed && no_stream);
@@ -744,13 +831,14 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                         op.name()
                     );
                     // A holder without a bound (strong components' pairs) is kept apart;
-                    // the rest must stay within the plan.
+                    // the rest must stay within the plan's ledger, stage by stage.
+                    let what = format!("{name} {} {tier:?} {regime:?} {t} threads", op.name());
+                    let ledger = plan.peak_bytes() - plan.reserve();
                     assert!(
-                        peak + s.graph().held <= plan.peak_bytes(),
-                        "{name} {} {tier:?} {t} threads: reserved {peak}, planned {}",
-                        op.name(),
-                        plan.peak_bytes()
+                        peak + s.graph().held <= ledger,
+                        "{what}: reserved {peak}, planned {ledger}"
                     );
+                    check_stages(&plan, &accountant, s.graph().held, &what);
                 }
             }
         }
@@ -1002,7 +1090,15 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus() {
     let mut checked = 0;
     for entry in entries(Corpus::Ci) {
         let p = Projection::new(&entry.graph);
-        checked += check(&entry.graph.name, &Stored::of(&p));
+        let s = Stored::of(&p);
+        checked += check(&entry.graph.name, &s);
+        if s.directed {
+            // The same file without its in-adjacency: what a call needs is built.
+            let mut bare = Stored::of(&p);
+            bare.inn = None;
+            let name = format!("{}, no in-lists", entry.graph.name);
+            checked += check_against(&name, &bare, &s);
+        }
     }
     assert!(checked > 1000, "{checked}");
 }
@@ -1536,6 +1632,16 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
             // The holders of each stage add up to it, and the largest stage is the peak
             // (§ 3.6).
             let mut stages: BTreeMap<&str, (u64, Option<u64>)> = BTreeMap::new();
+            // Holders come stage by stage, and a stage's name is its own.
+            let mut order: Vec<&str> = doc["holders"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| h["stage"].as_str().unwrap())
+                .collect();
+            order.dedup();
+            let ran: Vec<&str> = plan.stages().iter().map(|s| s.name).collect();
+            assert_eq!(order, ran, "{doc}");
             for h in doc["holders"].as_array().unwrap() {
                 let (least, most) = stages
                     .entry(h["stage"].as_str().unwrap())
@@ -2364,6 +2470,75 @@ fn the_peak_is_the_largest_stage() {
             "memory outside the ledger"
         ]
     );
+    // The in-lists built first stay through the kernel's phase.
+    let holders = |p: &Plan| -> Vec<(&str, Vec<&str>)> {
+        p.stages()
+            .iter()
+            .map(|s| (s.name, s.holders.iter().map(|h| h.name).collect()))
+            .collect()
+    };
+    let p = at(&g, &pagerank("full"), PLENTY);
+    assert_eq!(
+        holders(&p),
+        [
+            (
+                "transposing",
+                vec![
+                    "graph indexes",
+                    "edges turned around",
+                    "memory outside the ledger"
+                ]
+            ),
+            (
+                "pagerank",
+                vec![
+                    "graph indexes",
+                    "strengths",
+                    "ranks",
+                    "partial values",
+                    "read buffers",
+                    "edges turned around",
+                    "memory outside the ledger"
+                ]
+            ),
+        ]
+    );
+    // A run on the raw copy builds only the copy: a forced raw tier, which cannot read
+    // the in-lists, plans no other build.
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        ..Force::default()
+    };
+    for op in [pagerank("full"), kcore()] {
+        let r = planner::plan(&op, &g, &machine(), &request(PLENTY, raw)).unwrap();
+        assert_eq!(r.refusal().map(|r| r.error), Some("Unsupported"));
+        assert_eq!(names(&r), ["decoding", op.name()]);
+    }
+    // What the session keeps is checked against the largest stage: the build of the
+    // in-lists holds more than pagerank's phase, so a copy that fits beside the phase
+    // only is dropped, and the plan fits at its smallest budget.
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let p = planner::plan(&pagerank("full"), &g, &machine(), &request(PLENTY, one)).unwrap();
+    let ledger = |s: &Stage| -> u64 {
+        let (_, ledger) = s.holders.split_last().unwrap();
+        ledger.iter().map(planner::Holder::planned).sum()
+    };
+    let [transposing, phase] = p.stages() else {
+        unreachable!()
+    };
+    let (t, k) = (ledger(transposing), ledger(phase));
+    assert!(t > k, "{t} {k}");
+    let mut kept = request(p.peak_bytes(), one);
+    kept.held = vec![planner::Held {
+        rep: Rep::Raw,
+        bytes: (t - k) / 2,
+        usable: true,
+    }];
+    let p = planner::plan(&pagerank("full"), &g, &machine(), &kept).unwrap();
+    assert!(p.fits() && p.drops(Rep::Raw), "{p}");
 }
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
@@ -2668,10 +2843,12 @@ fn leiden_within_its_plan(s: &Stored) {
         )
         .unwrap()
         .peak_bytes();
-        let (plan, got, budget) = planned_budget(s, &communities, peak, force, &mut Session::new());
+        let (plan, got, accountant) =
+            planned_budget(s, &communities, peak, force, &mut Session::new());
         assert!(plan.fits(), "{plan}");
         got.unwrap_or_else(|e| panic!("{t} threads, budget {peak}: {e}"));
-        let quotient = budget
+        let quotient = accountant
+            .budget
             .report()
             .purposes
             .iter()
@@ -2925,8 +3102,11 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
         pages: forced(),
         ..machine()
     };
+    let mut lacking = directed(300, 900, 7);
+    lacking.inn = None;
     let mut graphs: Vec<(String, Stored)> = vec![
         ("directed".into(), directed(300, 900, 7)),
+        ("directed, no in-lists".into(), lacking),
         (
             "counted".into(),
             Stored::with_counts(&multigraph(200, 700, 5, true), true),
@@ -2955,13 +3135,16 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
             // As Python does: the ledger gets the budget less the reserve and the open
             // graph.
             let ledger = plan.ledger() - g.held;
-            let budget = Arc::new(Budget::new(ledger).with_pages(pages));
-            let memory = Memory::from(Arc::clone(&budget));
+            let accountant = Arc::new(Apart::new(Budget::new(ledger).with_pages(pages), &[]));
+            let memory = Memory::from(Arc::clone(&accountant));
             let lists = s.lists(plan.regime() == Regime::Mapped);
-            let got = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {});
+            let begin = |p: &planner::Phase| accountant.begin(p.name);
+            let got = execute(&plan, &lists, &memory, &mut Session::new(), &begin);
             got.unwrap_or_else(|e| panic!("{name} {}: {e}\n{plan}", op.name()));
             let counted = plan.peak_bytes() - plan.reserve() - g.held;
-            assert!(budget.peak() <= counted, "{name} {}", op.name());
+            let what = format!("{name} {}", op.name());
+            assert!(accountant.budget.peak() <= counted, "{what}");
+            check_stages(&plan, &accountant, g.held, &what);
             checked += 1;
         }
     }

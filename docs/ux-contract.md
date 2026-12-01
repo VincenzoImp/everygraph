@@ -1018,16 +1018,28 @@ root; the job's own directory inside it is named in § 5.3. `holders` are what t
 operation holds, stage by stage, the memory outside the ledger (P-21) among them. A
 stage is a moment of the run whose holders are held together: the opening of the graph
 file (`opening`), the build of a representation, the operation's own phase; `stage`
-names it, as its phase is named where it is one. A holder needs `least_bytes` at the
-least and can reach `most_bytes`, which is null when no bound is known before the run
-(only an experimental operation has such a holder); an exact holder has the two equal.
-`elastic` is true for a holder that can work in less than its `most_bytes`: it spills to
-scratch or shrinks. The largest sum of `least_bytes` over the stages is
-`estimate.peak_memory_bytes.low`. Its `value` is what the plan counts, and the smallest
-budget it runs in: in its largest stage, each holder's `most_bytes`, or its `least_bytes`
-when it is elastic or has no bound. Its `high` is the largest sum of `most_bytes`, but
-at most the budget when that is more than `value`, and the budget when a holder has no
-bound: the ledger refuses a reservation past the budget (P-7).
+names it, as its phase is named where it is one. Stage names are distinct within a plan,
+and the holders are listed stage by stage, in the order the run goes through them. A
+holder needs `least_bytes` at the least and can reach `most_bytes`, which is null when
+no bound is known before the run (only an experimental operation has such a holder); an
+exact holder has the two equal. `elastic` is true for a holder that can work in less
+than its `most_bytes`: it spills to scratch or shrinks. The memory outside the ledger is
+the last holder of each stage; it grows with what the ledger holds, so its
+`least_bytes` is the one for the other holders' `least_bytes` together, and its
+`most_bytes` the one for their `most_bytes` (null when one of theirs is null).
+`estimate.peak_memory_bytes` follows from the holders:
+- `low` is the largest sum of `least_bytes` over the stages. An upper bound that does not
+  say its least has `least_bytes` 0, so `low` is a weak lower bound where such holders
+  are (`f2-29-tight-registry-bounds` gives each its least);
+- `value` is what the plan counts, and the smallest budget it runs in: the largest stage
+  as the plan counts it, where each holder other than the memory outside the ledger
+  counts its `most_bytes`, or its `least_bytes` when it is elastic or has no bound, and
+  the memory outside the ledger counts what it holds for that sum, which lies between its
+  `least_bytes` and its `most_bytes`;
+- `high` is the largest sum of `most_bytes`, but at most the budget when that is more
+  than `value`, and the budget when a holder has no bound: the ledger refuses a
+  reservation past the budget (P-7).
+
 `reclaimable` is true for an elastic holder and for a representation the session keeps
 beside the call, which a later call that needs the room drops. `regime.read_mode` is null for a build that writes only, and
 `regime.read_mode_reason` for every build: it says why an operation on a graph reads

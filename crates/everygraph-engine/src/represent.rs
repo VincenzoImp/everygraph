@@ -165,7 +165,7 @@ pub fn projection_graph(g: &Graph, inn: InLists) -> Graph {
 
 /// The entry and byte offsets (16 per node), the data, the index while it is built, and
 /// a task's three lists on each thread; then the data, the index, and its parse beside
-/// it (`run::project`).
+/// it (`run::project`), which holds more than the merge where the index is most of it.
 fn projection_work(g: &Graph, threads: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let both = projection_graph(g, inn);
@@ -174,7 +174,7 @@ fn projection_work(g: &Graph, threads: usize, inn: InLists) -> Built {
     let held = both.data_bytes.saturating_add(index.saturating_mul(3));
     Built {
         held,
-        peak: merging,
+        peak: merging.max(held),
         exact: false,
         // It decodes both lists twice: it counts, then it fills.
         bytes_read: 2 * (g.data_bytes + inn.data_bytes),

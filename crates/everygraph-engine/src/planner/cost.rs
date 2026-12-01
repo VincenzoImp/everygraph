@@ -74,7 +74,7 @@ pub(super) struct Cost {
     /// The kernel's passes over the lists.
     pub passes: Times,
     /// The first holder without a bound, and the purposes its reservations are made
-    /// under; `None` when [`peak`](Self::peak) bounds what the run reserves.
+    /// under; `None` when every holder of the kernel has a bound.
     pub unknown: Option<(&'static str, &'static [&'static str])>,
     /// The most the elastic holders write to scratch.
     pub scratch: u64,
@@ -139,7 +139,10 @@ impl Cost {
             });
         }
         let file_inn = graph.inn.filter(|_| supplies.inn == Some(Supply::File));
-        let mut cost = if let Some(supply) = supplies.projection {
+        // A run on the raw copy reads the out-lists alone: it holds no in-lists and no
+        // projection (such a plan is refused).
+        let projection = supplies.projection.filter(|_| tier == Tier::Compressed);
+        let mut cost = if let Some(supply) = projection {
             let both = represent::projection_graph(graph, in_counts);
             let kernel = Self::lists(call, needs, &both, threads, Tier::Compressed, None, pages);
             let merge = built(Rep::Projection);
