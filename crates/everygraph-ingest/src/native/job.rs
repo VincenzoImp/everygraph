@@ -630,6 +630,9 @@ struct State<F: Store> {
     plain: Option<(F::File, KeptFile)>,
     /// When this run's current phase began.
     since: Instant,
+    /// The directory could not be removed: a file in it was still open or mapped
+    /// (Windows removes neither). Tried again when the job is dropped.
+    leftover: bool,
 }
 
 impl<F: Store> fmt::Debug for Job<F> {
@@ -756,6 +759,7 @@ impl<F: Store> Job<F> {
                 lock: Some(lock),
                 plain: None,
                 since: Instant::now(),
+                leftover: false,
             }),
         };
         job.sweep(&job.state())?;
@@ -1053,6 +1057,8 @@ impl<F: Store> Job<F> {
     /// [`WriteError::Io`] when the graph cannot be read back or the manifest written.
     pub fn keep_graph(&self, partial: &Path, report: &Report) -> Result<(), WriteError> {
         let (bytes, hash) = graph_hash(&self.store, partial).map_err(io_error(partial))?;
+        // A run of the same job from another directory finds it too.
+        let partial = &super::canonical(partial);
         let mut state = self.state();
         state.manifest.partial = Some(partial.to_path_buf());
         let file = KeptFile {
@@ -1187,7 +1193,7 @@ fn close<F: Store>(store: &F, dir: &Path, state: &mut State<F>) {
     // Windows removes no file that is open.
     drop(lock);
     let _ = store.remove_file(&dir.join(LOCK));
-    let _ = store.remove_dir(dir);
+    state.leftover = store.remove_dir(dir).is_err();
 }
 
 impl<F: Store> Drop for Job<F> {
@@ -1196,6 +1202,12 @@ impl<F: Store> Drop for Job<F> {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         close(&self.store, &self.dir, state);
+        if state.leftover {
+            for name in self.store.list(&self.dir).unwrap_or_default() {
+                let _ = self.store.remove_file(&self.dir.join(name));
+            }
+            let _ = self.store.remove_dir(&self.dir);
+        }
     }
 }
 
