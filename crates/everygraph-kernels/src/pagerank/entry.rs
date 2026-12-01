@@ -7,185 +7,129 @@ use everygraph_core::{Memory, SegVec};
 use super::{Graph, PageRank, pagerank, strength};
 use crate::edge_map::{Error, Source, one_segment};
 use crate::operation::{
-    Access, Args, Bound, Class, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, InLists,
-    Kernel, Key, Lanes, Needs, Output, Param, REGIMES, Schema, Shape, Sheet, Stability, Type,
-    Value, Work,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel, Lanes, Literal,
+    Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work, kind,
 };
-
-const PRECISIONS: &[&str] = &["full", "low"];
-const WEIGHTS: &[&str] = &["pairs", "edges"];
 
 static PARAMS: [Param; 6] = [
-    Param {
-        name: "damping",
-        ty: Type::Real,
-        default: Some(Value::Real(0.85)),
-        doc: "the probability of following an edge",
-        key: Key::Always,
-        lighter: None,
-    },
-    Param {
-        name: "max_iter",
-        ty: Type::Count,
-        default: Some(Value::Count(100)),
-        doc: "iterations at most",
-        key: Key::Always,
-        lighter: None,
-    },
-    Param {
-        name: "personalize",
-        ty: Type::Nodes,
-        default: Some(Value::Unset),
-        doc: "restart at these nodes only; such a result is not kept in the file",
-        key: Key::Always,
-        lighter: None,
-    },
-    Param {
-        name: "precision",
-        ty: Type::Choice(PRECISIONS),
-        default: Some(Value::Choice("full")),
-        doc: "64-bit or 32-bit state",
-        key: Key::Always,
-        lighter: Some((
-            Value::Choice("low"),
-            "32-bit state: about half the memory, slightly less exact",
-        )),
-    },
-    Param {
-        name: "tol",
-        ty: Type::Real,
-        default: Some(Value::Real(1e-6)),
-        doc: "stop when the sum of changes is below it",
-        key: Key::Always,
-        lighter: None,
-    },
-    Param {
-        name: "weight",
-        ty: Type::Choice(WEIGHTS),
-        default: Some(Value::Choice("pairs")),
-        doc: "what a connected pair counts: 1, or its number of edges",
-        key: Key::Unless(Value::Choice("pairs")),
-        lighter: None,
-    },
+    Param::real("damping", 0.85, "the probability of following an edge")
+        .range(Range::Real(0.0, 1.0)),
+    Param::count("max_iter", 100, "iterations at most"),
+    Param::nodes(
+        "personalize",
+        "restart at these nodes only; such a result is not kept in the file",
+    ),
+    Param::choice(
+        "precision",
+        &["full", "low"],
+        "full",
+        "64-bit or 32-bit state",
+    )
+    .lighter(
+        Literal::Choice("low"),
+        "32-bit state: about half the memory, slightly less exact",
+    ),
+    Param::real("tol", 1e-6, "stop when the sum of changes is below it")
+        .range(Range::Real(0.0, f64::INFINITY)),
+    Param::choice(
+        "weight",
+        &["pairs", "edges"],
+        "pairs",
+        "what a connected pair counts: 1, or its number of edges",
+    )
+    .key_unless(Literal::Choice("pairs")),
 ];
 
+const DAMPING: Arg<kind::Real> = Arg::new(&PARAMS, "damping");
+const MAX_ITER: Arg<kind::Count> = Arg::new(&PARAMS, "max_iter");
+const PERSONALIZE: Arg<kind::Nodes> = Arg::new(&PARAMS, "personalize");
+const PRECISION: Arg<kind::Choice> = Arg::new(&PARAMS, "precision");
+const TOL: Arg<kind::Real> = Arg::new(&PARAMS, "tol");
+const WEIGHT: Arg<kind::Choice> = Arg::new(&PARAMS, "weight");
+
 /// `PageRank`.
-pub(crate) static ENTRY: Entry = Entry {
-    name: "pagerank",
-    version: 1,
-    doc: "the PageRank of each node",
-    params: &PARAMS,
-    sheet: Sheet {
-        class: Class::OrderSensitive,
-        exact: true,
-        deterministic: true,
-        order_free: true,
-        regimes: REGIMES,
-        stability: Stability::Stable,
-        exempt: false,
-    },
-    result,
-    needs,
+pub(crate) static ENTRY: Entry = Entry::new(
+    "pagerank",
+    Category::Centrality,
+    "the PageRank of each node",
+    Returns::Of(result),
     work,
-    kernel: &Ranks,
-};
+    &Ranks,
+)
+.params(&PARAMS)
+.sheet(Sheet::STABLE)
+// A directed graph's ranks pull along its in-lists.
+.needs(|args, _| {
+    let needs = Needs::OUT.with(Rep::InLists, Use::Needs);
+    Ok(if edges(args) {
+        needs.with(Rep::Events, Use::Needs)
+    } else {
+        needs
+    })
+});
+
+fn result(args: &Args, _: Shape) -> Schema {
+    const FULL: [ColumnSpec; 1] = [ColumnSpec::f64("pagerank")];
+    const LOW: [ColumnSpec; 1] = [ColumnSpec::f32("pagerank")];
+    Schema {
+        columns: if low(args) { &LOW } else { &FULL },
+        stored: args.get(PERSONALIZE).is_none(),
+    }
+}
 
 fn low(args: &Args) -> bool {
-    args.choice("precision") == "low"
+    args.get(PRECISION) == "low"
 }
 
 fn edges(args: &Args) -> bool {
-    args.choice("weight") == "edges"
-}
-
-fn result(args: &Args, _: Shape) -> Schema {
-    let ty = if low(args) {
-        ColumnType::F32
-    } else {
-        ColumnType::F64
-    };
-    Schema {
-        columns: vec![ColumnSpec {
-            name: "pagerank",
-            ty,
-        }],
-        stored: args.nodes("personalize").is_none(),
-    }
-}
-
-/// A directed graph's ranks pull along its in-lists.
-fn needs(args: &Args, _: bool) -> Result<Needs, &'static str> {
-    Ok(Needs {
-        in_lists: InLists::Needs,
-        weights: edges(args),
-        ..Needs::OUT
-    })
+    args.get(WEIGHT) == "edges"
 }
 
 /// Strengths (f64), the set of nodes with a kept loop of an undirected graph and a
-/// personalized run's seeds, and three rank arrays (`pagerank::pagerank`); the result is one of them. Counted edges are
-/// one f64 per entry of each list it reads, when some pair repeats.
+/// personalized run's seeds, and three rank arrays (`pagerank::pagerank`); the result is
+/// one of them. Counted edges are one f64 per entry of each list it reads, when some pair
+/// repeats.
 fn work(args: &Args, c: &Counts) -> Work {
     let f = if low(args) { 4 } else { 8 };
-    let max_iter = args.count("max_iter");
-    let personal = args.nodes("personalize").is_some();
+    let personal = args.get(PERSONALIZE).is_some();
+    let sets = u64::from(!c.directed) + u64::from(personal);
     let mut holders = vec![
-        Holder {
-            name: "strengths",
-            per_node: 8,
-            per_entry: 0,
-            fixed: 0,
-            bound: Bound::Exact,
-            purposes: &["strengths"],
-        },
-        Holder {
-            name: "ranks",
-            per_node: 3 * f,
-            per_entry: 0,
-            fixed: 0,
-            bound: Bound::Exact,
-            purposes: &["pagerank", "pagerank next", "pagerank contributions"],
-        },
-        Holder {
-            name: "node sets",
-            per_node: 0,
-            per_entry: 0,
-            fixed: (u64::from(!c.directed) + u64::from(personal)) * c.node_set(),
-            bound: Bound::Exact,
-            purposes: &["node set"],
-        },
+        Holder::exact("strengths", Bytes::nodes(8), &["strengths"]),
+        Holder::exact(
+            "ranks",
+            Bytes::nodes(3 * f),
+            &["pagerank", "pagerank next", "pagerank contributions"],
+        ),
+        Holder::exact(
+            "node sets",
+            Bytes::fixed(sets * c.node_set()),
+            &["node set"],
+        ),
     ];
     if edges(args) && c.repeats {
-        holders.push(Holder {
-            name: "pair weights",
-            per_node: 0,
-            per_entry: 8 * (1 + u64::from(c.in_lists)),
-            fixed: 0,
-            bound: Bound::Exact,
-            purposes: &["pair weights"],
-        });
+        let sides = 1 + u64::from(c.in_lists);
+        holders.push(Holder::exact(
+            "pair weights",
+            Bytes::ZERO.and_entries(8 * sides),
+            &["pair weights"],
+        ));
     }
-    // An iteration reads the lists once; one may be enough when it may stop early. The
-    // strengths read them unless the graph is directed and counts pairs (its degrees come
-    // from the index), and an undirected graph that counts edges reads them once more
-    // for its loops (`pagerank::pagerank`).
-    let undirected = u64::from(!c.directed);
-    let counted = u64::from(edges(args));
-    let tol = args.real("tol");
-    let first = if tol > 0.0 { 1 } else { u64::from(max_iter) };
-    let all = u64::from(max_iter) + (counted | undirected) + counted * undirected;
-    let rounds = if tol > 0.0 {
-        format!("{max_iter} iterations at most")
-    } else {
-        format!("{max_iter} iterations")
-    };
+    // The strengths read the lists unless the graph is directed and counts pairs (its
+    // degrees come from the index), and an undirected graph that counts edges reads them
+    // once more for its loops. An iteration reads the lists once; one may be enough
+    // when it may stop early (`pagerank::pagerank`).
+    let (undirected, counted) = (u64::from(!c.directed), u64::from(edges(args)));
+    let max_iter = u64::from(args.get(MAX_ITER));
+    let first = if args.get(TOL) > 0.0 { 1 } else { max_iter };
     Work {
+        step: "compute ranks",
         holders,
-        access: Access::Scan,
         readers: 1,
-        output: f * u64::from(c.nodes),
-        passes: Some((first + undirected, all)),
-        step: ("compute ranks", rounds),
+        passes: vec![
+            Pass::scan("strengths", Times::exactly(counted | undirected)),
+            Pass::scan("loops", Times::exactly(counted * undirected)),
+            Pass::scan("iterations", Times::Between(first, max_iter)),
+        ],
     }
 }
 
@@ -199,10 +143,10 @@ impl Kernel for Ranks {
         memory: &Memory,
     ) -> Result<Output, Error> {
         let params = PageRank {
-            damping: args.real("damping"),
-            tol: args.real("tol"),
-            max_iter: args.count("max_iter"),
-            personalize: args.nodes("personalize"),
+            damping: args.get(DAMPING),
+            tol: args.get(TOL),
+            max_iter: args.get(MAX_ITER),
+            personalize: args.get(PERSONALIZE),
         };
         let (pull, pull_weights) = match lanes.inn {
             Some(inn) => (inn, lanes.weights[1]),

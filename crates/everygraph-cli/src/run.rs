@@ -596,15 +596,20 @@ struct Done<'a> {
 impl Done<'_> {
     /// The parameters as the user gave them, with their types (§ 5.3).
     fn parameters(&self) -> Value {
-        let args = self.op.args();
+        let arg = |name| match self.op.args().value(name) {
+            Some(Arg::Real(x)) => json!(x),
+            Some(Arg::Count(x)) => json!(x),
+            Some(Arg::Choice(c)) => json!(c),
+            _ => Value::Null,
+        };
         match self.op.name() {
             "pagerank" => json!({
-                "damping": args.real("damping"),
-                "tol": args.real("tol"),
-                "max_iter": args.count("max_iter"),
-                "precision": args.choice("precision"),
+                "damping": arg("damping"),
+                "tol": arg("tol"),
+                "max_iter": arg("max_iter"),
+                "precision": arg("precision"),
             }),
-            "bfs" => json!({"source": self.node, "max_hops": args.maybe_count("max_hops")}),
+            "bfs" => json!({"source": self.node, "max_hops": arg("max_hops")}),
             _ => json!({}),
         }
     }

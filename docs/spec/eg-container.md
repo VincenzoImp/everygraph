@@ -456,7 +456,10 @@ operation), `numerics` (the version of the engine's rules for bit-identical floa
 point), `libm` (the version of the pinned maths library, rule R14), `weight_scale` (the
 exponent of a fixed-point weight). Counts and seeds are
 written in decimal; floating-point values as the shortest decimal that reads back to
-the same bits (Rust's `{}`), never with a fixed number of digits.
+the same bits (Rust's `{}`), never with a fixed number of digits. A set of nodes in a
+result's key (`personalize` of PageRank) is written as its count, the word `nodes`, and
+the first 16 bytes of the BLAKE3 hash of its node numbers in order, each 4 bytes
+little-endian, in lowercase hexadecimal (32 digits). Two sets of one count have two keys.
 
 ## 7. Reading
 

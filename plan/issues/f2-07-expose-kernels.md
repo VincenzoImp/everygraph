@@ -17,6 +17,7 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 - [ ] Registry entries: SSSP (distances; parents come with 0.2's shortest paths), eigenvector centrality, multi-source BFS, k-hop, strong components (with SCC's bound from {{#m3-32-kernel-memory-bounds}}).
 - [ ] Point queries as operations: `degrees`, `neighbors`, `has_edge`, `common_neighbors`, `edges_between`, `khop`, and their batch forms, with `limit` and `timeout`.
 - [ ] Views from the command line and Python, with counts on first access; every kernel and point query accepts a view; event offsets and columns read from a graph file.
+- [ ] Edge properties read from a graph file: the engine fills the lanes' weights of a call that reads `Rep::Property` with the edge column its parameter names (SSSP's weights); until then the planner refuses such a call ({{#f1-18-registry-shape}}).
 - [ ] Point queries on a view tested (no test runs them on one today).
 
 **Acceptance criteria**

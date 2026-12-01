@@ -117,8 +117,18 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
             .iter()
             .any(|(name, _)| *name == "weight")
     );
+    // Strong components are an entry of their own, which their flag reaches.
     let strong = call("components", [("strong", Value::Bool(true))]).unwrap();
+    let weak = call("components", [("strong", Value::Bool(false))]).unwrap();
+    assert_eq!(key(weak), key(call("components", []).unwrap()));
     assert_ne!(key(strong), key(call("components", []).unwrap()));
+    // Two seed sets of one length have two keys; one set has one.
+    let personal = |seeds: Vec<u32>| {
+        let c = call("pagerank", [("personalize", Value::Nodes(seeds))]).unwrap();
+        key(c)
+    };
+    assert_ne!(personal(vec![0, 1]), personal(vec![0, 2]));
+    assert_eq!(personal(vec![0, 2]), personal(vec![0, 2]));
     // One table per seed set, and three columns of a directed graph: never kept.
     let seeds = call("pagerank", [("personalize", Value::Nodes(vec![1]))]).unwrap();
     let kept = |c: &everygraph_engine::run::Call, directed| {
@@ -130,4 +140,25 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     };
     assert!(!kept(&seeds, false) && kept(&damped(0.85, "pairs"), true));
     assert!(kept(&degrees, false) && !kept(&degrees, true));
+}
+
+/// A value outside its parameter's range is refused when the call is made, before any
+/// plan or run, with a message that names the range.
+#[test]
+fn a_value_outside_its_range_is_refused_with_the_range() {
+    let refused = |name, given: Vec<(&str, Value)>| call(name, given).unwrap_err().to_string();
+    assert_eq!(
+        refused("pagerank", vec![("damping", Value::Real(1.5))]),
+        "damping must be between 0 and 1, not 1.5"
+    );
+    assert_eq!(
+        refused("pagerank", vec![("tol", Value::Real(f64::NAN))]),
+        "tol must be at least 0, not NaN"
+    );
+    assert_eq!(
+        refused("communities", vec![("iterations", Value::Count(0))]),
+        "iterations must be at least 1, not 0"
+    );
+    assert!(call("pagerank", [("damping", Value::Real(1.0))]).is_ok());
+    assert!(call("components", [("strong", Value::Count(1))]).is_err());
 }
