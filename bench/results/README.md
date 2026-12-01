@@ -22,28 +22,36 @@ Everygraph's: 32 checks, 0 invalid
 ([`references/20261127T022357Z-2510b9c16c0a.jsonl`](references/20261127T022357Z-2510b9c16c0a.jsonl)).
 
 com-Orkut: 3,072,441 nodes, 117,185,083 undirected edges, as uncompressed arrays in
-memory (GBBS maps its own binary file). 16 threads on the 16 physical cores. Seconds of
+memory (GBBS maps its own binary file). 1 and 16 threads, on the 16 physical cores. Seconds of
 kernel time: the median of 6 processes, each of which reports the median of 5 runs (BFS
 and SSSP: the mean over the same 64 sources). NetworKit is called from Python. The method
 is in [`bench/specs/references.toml`](../specs/references.toml).
 
-| Kernel | Everygraph | GAP | GBBS | Other | NetworKit |
-|---|---|---|---|---|---|
-| PageRank, f64, 20 iterations | 0.505 | 0.456 | 0.502 | — | 2.74 |
-| Connected components | 0.0181 | 0.0127 | 0.0344 | ConnectIt 0.0190 | 0.251 |
-| Core numbers | 0.572 | — | 0.860 | Parallel-KCore 0.455 | 0.584 |
-| BFS with parents | 0.0836 | 0.0156 | 0.0192 | PASGAL 0.0247 (distances) | — |
-| SSSP, f64 costs | 0.232 | 0.185 | — | — | — |
-| SSSP, integer costs | — | 0.128 | — | PASGAL 0.227 | — |
+One row per 0.1 kernel and thread count: Everygraph against the fastest other tool that
+passed its validation, at the same precision, with each side's algorithm, precision,
+storage and measurement level in the row, and the cause and issue of each gap
+(`python3 -I lab/m3-12-reference-runs/tables.py lab/m3-12-reference-runs/results
+<rows> --best`). Seconds are medians over the processes. These rows were written before
+the harness recorded levels: every tool timed its kernel inside the process, as the
+spec says (the median of 5 runs, or the mean over the 64 sources). PageRank changed
+after this run (PR #339); the next table is after it. The other graph families (web in
+crawl order, road, R-MAT, many components) get their rows from the next official window
+(`bench/specs/references.toml`, f2-99-close).
 
-Where Everygraph is slower (ratios of the medians above): GAP is faster on every kernel
-it runs, by 1.1× on PageRank, 1.4× on components, 1.25× on SSSP with f64 costs and 5.4×
-on BFS; Parallel-KCore is faster by 1.26× on core numbers. Our BFS gives each node the
-smallest parent one hop closer, so that the result is the same at any thread count; that
-costs a second pass over each reached list. The gaps and their causes are worked
-on in [f2-04-bfs-parents](../../plan/issues/f2-04-bfs-parents.md) and
-[f2-05-kernel-gaps](../../plan/issues/f2-05-kernel-gaps.md). PageRank changed
-after this run (PR #339); the next table is after it.
+| kernel | graph | threads | Everygraph: algorithm; precision; storage; level | s | best known: tool; algorithm; precision; storage; level | s | ratio | gap: cause and issue |
+|---|---|---|---|---|---|---|---|---|
+| bfs | orkut | 1 | everygraph_kernels::traversal::bfs, direction-optimizing, parents and distances; exact; heap; kernel in process, level not recorded | 0.4966 | gap: bfs.cc direction-optimizing, parents, 64 sources of SourcePicker, mean per source; exact; heap; kernel in process, level not recorded | 0.08709 | 5.70 | the parents: a second pass over each reached list, for the same result at any thread count (f2-04-bfs-parents) |
+| bfs | orkut | 16 | everygraph_kernels::traversal::bfs, direction-optimizing, parents and distances; exact; heap; kernel in process, level not recorded | 0.08358 | gap: bfs.cc direction-optimizing, parents, 64 sources of SourcePicker, mean per source; exact; heap; kernel in process, level not recorded | 0.01562 | 5.35 | the parents: a second pass over each reached list, for the same result at any thread count (f2-04-bfs-parents) |
+| cc | orkut | 1 | everygraph_kernels::components::wcc, hybrid sampling (edge_map_bench --kernel cc); exact; heap; kernel in process, level not recorded | 0.1261 | igraph: igraph.Graph.connected_components; exact; heap; kernel in process, level not recorded | 0.07016 | 1.80 | cause not isolated; Afforest's sampled skip against our hybrid sampling (f2-05-kernel-gaps, components arms) |
+| cc | orkut | 16 | everygraph_kernels::components::wcc, hybrid sampling (edge_map_bench --kernel cc); exact; heap; kernel in process, level not recorded | 0.01813 | gap: cc.cc Afforest (neighbour rounds 2, sampled skip); exact; heap; kernel in process, level not recorded | 0.01266 | 1.43 | cause not isolated; Afforest's sampled skip against our hybrid sampling (f2-05-kernel-gaps, components arms) |
+| kcore | orkut | 1 | everygraph_kernels::kcore (Liu et al. SIGMOD 2025); exact; heap; kernel in process, level not recorded | 1.477 | networkit: networkit.centrality.CoreDecomposition; exact; heap; kernel in process, level not recorded | 2.477 | 0.60 | none: Everygraph is the fastest here |
+| kcore | orkut | 16 | everygraph_kernels::kcore (Liu et al. SIGMOD 2025); exact; heap; kernel in process, level not recorded | 0.5718 | pkc: Parallel-KCore (Liu et al., SIGMOD'25) KCore::kcore(); exact; heap; kernel in process, level not recorded | 0.4554 | 1.26 | sampled hub degrees read again: 1.47x the graph on twitter-sym (f2-05-kernel-gaps, k-core arm) |
+| pr64 | orkut | 1 | everygraph_kernels::pagerank (pull, Jacobi), f64, strength included; f64; heap; kernel in process, level not recorded | 4.693 | gap: pr_spmv.cc Jacobi pull, ScoreT=double (kDamp and 1.0f / n stay float), 20 iterations, tol 0; f64 (ScoreT = double; kDamp and 1/n stay f32); heap; kernel in process, level not recorded | 3.635 | 1.29 | cause not isolated; candidates: the strength pass, f64 strengths read per iteration, the inner loop (f2-05-kernel-gaps, PageRank arm) |
+| pr64 | orkut | 16 | everygraph_kernels::pagerank (pull, Jacobi), f64, strength included; f64; heap; kernel in process, level not recorded | 0.505 | gap: pr_spmv.cc Jacobi pull, ScoreT=double (kDamp and 1.0f / n stay float), 20 iterations, tol 0; f64 (ScoreT = double; kDamp and 1/n stay f32); heap; kernel in process, level not recorded | 0.4563 | 1.11 | cause not isolated; candidates: the strength pass, f64 strengths read per iteration, the inner loop (f2-05-kernel-gaps, PageRank arm) |
+| sssp | orkut | 16 | everygraph_kernels::sssp, delta-stepping, width of the data rule; f64 costs and distances; heap; kernel in process, level not recorded | 0.2319 | gap-f64: sssp.cc delta-stepping -d 2, WeightT=double, pair costs 1..255, 64 sources of SourcePicker, mean per source; f64 costs and distances; heap; kernel in process, level not recorded | 0.1852 | 1.25 | cause not isolated; candidates: the bucket width, the f64 representation (f2-05-kernel-gaps, SSSP arm) |
+| triangles | — | — | no Everygraph kernel yet (m3-08-triangles); GAP, GBBS and NetworKit run | | | | | |
+| label propagation | — | — | no Everygraph kernel yet (m4-09-label-propagation) | | | | | |
+| Leiden | — | — | the lab Leiden, not the product (f3-01-leiden-registry); settings differ, so time stands next to modularity, no ratio | | | | | |
 
 ## PageRank on the default storage, orkut
 
