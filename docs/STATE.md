@@ -121,4 +121,9 @@ once the planner tests read `export/` (`f1-07`).
   block with the whole graph's events, refusing at 700 MB what `main` runs). Its fix goes
   to Fable at high effort; the design question is pages for every large buffer versus a
   process-wide `mallopt` pin, which the CLI alone can apply.
+- Decision of 2026-12-01 (ADR 0031 amended, PR #580, from the planner's design review by
+  Fable, `docs/research/planner-review-2026-12/review.md`): admission in three bands with a
+  checkpoint refusal; the ledger at allocation is the guarantee against OOM; holders by
+  stage with `{least, most, elastic}`; one counted allocator in the CLI and Python
+  (`f1-22`) instead of a `mallopt` pin; tight bounds (`f2-29`) moved into F1.
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
