@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use everygraph_community::{Communities, Options, Refinement, hierarchy};
+use everygraph_community::{Arms, Communities, Options, Refinement, hierarchy};
 use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_determinism::{Lists, communities, communities_hash, on, planted};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex};
@@ -64,11 +64,23 @@ fn variants() -> [(&'static str, Options); 4] {
         (
             "randomized",
             Options {
-                refinement: Refinement::Randomized { theta: 0.01 },
+                arms: Arms {
+                    refinement: Refinement::Randomized { theta: 0.01 },
+                    ..Arms::default()
+                },
                 ..o
             },
         ),
-        ("prolonged", Options { prolong: true, ..o }),
+        (
+            "prolonged",
+            Options {
+                arms: Arms {
+                    prolong: true,
+                    ..Arms::default()
+                },
+                ..o
+            },
+        ),
     ]
 }
 

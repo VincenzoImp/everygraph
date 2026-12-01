@@ -28,13 +28,14 @@
     clippy::float_cmp
 )]
 
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use everygraph_community::hierarchy::{self, HierarchyError};
+#[cfg(feature = "arms")]
+use everygraph_community::{Arms, Refinement, SplitAt};
 use everygraph_community::{
-    Communities, EdgeWeights, Iterations, Objective, Options, Refinement, SplitAt, leiden,
-    leiden_weighted, weighted_table,
+    Communities, EdgeWeights, Objective, Options, leiden, leiden_weighted, weighted_table,
 };
 use everygraph_core::{Budget, ExactSum, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
@@ -323,27 +324,42 @@ fn outcome(c: &Communities) -> (Vec<Vec<u32>>, Vec<u32>, u32, u64, u64) {
     )
 }
 
+/// `o` with randomized refinement, under the `arms` feature; `o` itself otherwise.
+#[cfg(feature = "arms")]
+fn randomized(o: Options) -> Options {
+    Options {
+        arms: Arms {
+            refinement: Refinement::Randomized { theta: 0.01 },
+            ..o.arms
+        },
+        ..o
+    }
+}
+
+/// See the other `randomized`.
+#[cfg(not(feature = "arms"))]
+fn randomized(o: Options) -> Options {
+    o
+}
+
+/// Whether `o` refines at random.
+#[cfg(feature = "arms")]
+fn is_randomized(o: &Options) -> bool {
+    matches!(o.arms.refinement, Refinement::Randomized { .. })
+}
+
+/// See the other `is_randomized`.
+#[cfg(not(feature = "arms"))]
+fn is_randomized(_: &Options) -> bool {
+    false
+}
+
+/// The options of the interfaces, and with the `arms` feature the arms.
 fn variants() -> Vec<(&'static str, Options)> {
-    vec![
+    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
+    let mut out = vec![
         ("default", Options::default()),
         ("quality", Options::quality()),
-        (
-            "randomized",
-            Options {
-                refinement: Refinement::Randomized { theta: 0.01 },
-                seed: 3,
-                ..Options::default()
-            },
-        ),
-        (
-            "prolong, split every level, γ = 0.7",
-            Options {
-                prolong: true,
-                split: SplitAt::EveryLevel,
-                resolution: 0.7,
-                ..Options::default()
-            },
-        ),
         (
             "CPM",
             Options {
@@ -352,7 +368,30 @@ fn variants() -> Vec<(&'static str, Options)> {
                 ..Options::quality()
             },
         ),
-    ]
+    ];
+    #[cfg(feature = "arms")]
+    out.extend([
+        (
+            "randomized",
+            randomized(Options {
+                seed: 3,
+                ..Options::default()
+            }),
+        ),
+        (
+            "prolong, split every level, γ = 0.7",
+            Options {
+                arms: Arms {
+                    prolong: true,
+                    split: SplitAt::EveryLevel,
+                    ..Arms::default()
+                },
+                resolution: 0.7,
+                ..Options::default()
+            },
+        ),
+    ]);
+    out
 }
 
 /// Weights of 1.0 give the unweighted bits, and so do the weights of a graph all
@@ -402,8 +441,7 @@ fn scaled_weights_give_the_same_bits() {
             );
             // CPM's resolution and randomized refinement's theta are in the units of
             // the weights: only modularity with greedy refinement has no unit.
-            let randomized = matches!(o.refinement, Refinement::Randomized { .. });
-            if o.objective == Objective::Modularity && !randomized {
+            if o.objective == Objective::Modularity && !is_randomized(&o) {
                 let w = leiden_weighted(&csr, EdgeWeights::Pairs(&real.out), &memory, s, &o);
                 let x = leiden_weighted(&csr, EdgeWeights::Pairs(&times), &memory, s, &o);
                 let (w, x) = (w.unwrap(), x.unwrap());
@@ -463,12 +501,11 @@ fn weighted_results_do_not_depend_on_threads_chunks_sources_or_budgets() {
         (
             "wide, CPM",
             Lists::new(&(n, edges.clone(), wide.clone()), false),
-            Options {
+            randomized(Options {
                 objective: Objective::Cpm,
                 resolution: 100.0,
-                refinement: Refinement::Randomized { theta: 0.01 },
                 ..Options::default()
-            },
+            }),
         ),
         (
             "wide, directed",
@@ -814,6 +851,7 @@ fn flow(
 
 /// The largest gain in Leicht–Newman modularity of moving one node of `membership` to
 /// a community of one of its neighbours.
+#[cfg(feature = "arms")]
 fn best_single_move(l: &Lists, membership: &[u32]) -> f64 {
     let csr = Raw::new(&l.offsets, &l.targets).unwrap();
     let memory = Memory::unlimited();
@@ -849,6 +887,7 @@ fn best_single_move(l: &Lists, membership: &[u32]) -> f64 {
 /// the skew term leaves gains, and so does the run that ignores direction). And it
 /// scores higher than the run that ignores direction, on every seed (a skew left out
 /// scores the same).
+#[cfg(feature = "arms")]
 #[test]
 fn leiden_optimizes_the_directed_modularity() {
     let memory = Memory::unlimited();
@@ -856,8 +895,10 @@ fn leiden_optimizes_the_directed_modularity() {
         let l = Lists::new(&flow(4, 50, 200, 100, 8.0, 0.1, seed), true);
         let csr = Raw::new(&l.offsets, &l.targets).unwrap();
         let converge = |use_direction| Options {
-            iterations: Iterations::Converge {
-                max: NonZeroU32::new(50).unwrap(),
+            iterations: std::num::NonZeroU32::new(50).unwrap(),
+            arms: Arms {
+                converge: true,
+                ..Arms::default()
             },
             use_direction,
             seed,

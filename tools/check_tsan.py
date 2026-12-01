@@ -56,7 +56,7 @@ TESTS = [
     ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-kernels", "--lib",
      "--test", "framework", *COMMON],
     # Leiden's shared state (#57).
-    ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-community", "--test",
+    ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-community", "--features", "arms", "--test",
      "leiden", *COMMON, "--", "parallel_sub_rounds", "stars_refine", "modularity_is_within"],
 ]
 CANARY = [
