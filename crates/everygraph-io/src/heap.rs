@@ -30,15 +30,26 @@ use crate::pages::{self, REMAP, mapped, sys};
 /// thresholds each time such a block is freed (mallopt(3)), and each thread's heap then
 /// keeps what it frees below them, outside every ledger: a directed ingest on 16 threads
 /// held 64 MiB in its thread heaps and was OOM-killed at a budget it fits (exploratory,
-/// PR #576). This allocator gives glibc no large block, so no threshold moves. It sets
-/// nothing for the process (no `mallopt`), so an extension module can use it.
+/// PR #576). This allocator gives glibc no large block of the Rust code it serves. In
+/// the command line, which has no other code, no threshold then moves. In a Python
+/// process the host's own code (the interpreter and its libraries) still frees large
+/// glibc blocks and raises the thresholds for the whole process; glibc may then keep the
+/// small blocks of this allocator too, outside every count, and the reserve covers that
+/// (`docs/ux-contract.md` P-21). It sets nothing for the process (no `mallopt`), so an
+/// extension module can use it.
 ///
 /// **What it counts.** The bytes of the blocks in use, mapped or not, less what the
 /// ledger holds, is a fact of each run (`everygraph_core::untracked`). Mapped blocks are
 /// counted exactly. Smaller blocks are counted by each thread and added to the total
 /// when the thread's count has moved by more than [`LARGE_BLOCK`] bytes, as Polars and
-/// `ClickHouse` count theirs: the total is within `LARGE_BLOCK` bytes a thread of the
-/// truth, and an allocation costs one add to a thread-local count.
+/// `ClickHouse` count theirs: the total is within `LARGE_BLOCK` bytes a live thread of
+/// the truth, and an allocation costs one add to a thread-local count. A thread adds
+/// what is left when its thread-locals are destroyed. What it frees after that stays in
+/// its count, so each ended thread can leave up to `LARGE_BLOCK` bytes uncounted.
+///
+/// **Resizes.** On Linux a mapped block grows or shrinks with `mremap`, which keeps its
+/// pages. Elsewhere (macOS) each resize of a mapped block maps a new block and copies
+/// the bytes; that cost is not measured.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Heap;
 
@@ -112,7 +123,10 @@ fn add_drift() {
 
 fn add(bytes: i64) {
     SMALL.fetch_add(bytes, Ordering::Relaxed);
-    SERVES.store(true, Ordering::Relaxed);
+    // A load first: a store on every addition would write a line all threads read.
+    if !SERVES.load(Ordering::Relaxed) {
+        SERVES.store(true, Ordering::Relaxed);
+    }
     pages::allocated();
 }
 
@@ -223,7 +237,9 @@ mod tests {
     /// A block resized through every kind of change (small to small, small to mapped,
     /// mapped to mapped, mapped to small) keeps its bytes, and a zeroed block starts
     /// zeroed on both sides of the threshold. Called directly, not as the global
-    /// allocator, so that Miri runs it.
+    /// allocator, so that Miri runs it. It still counts, so in this test binary the
+    /// counts say that `Heap` serves the process: a test of the counts goes in a binary
+    /// whose global allocator is `Heap` (`tests/heap.rs`).
     #[test]
     fn blocks_keep_their_bytes_across_the_threshold() {
         let layout = |size| Layout::from_size_align(size, 8).unwrap();

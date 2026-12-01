@@ -9,6 +9,12 @@
 //! reservations are. The most the first exceeded the second, during a run, is a fact of
 //! the run ([`Measure`]), and the no-OOM suite checks it against the reserve.
 //!
+//! The figure is net: bytes reserved and not allocated, anywhere in the process, offset
+//! heap allocated beyond its reservation elsewhere. It is what the process holds beyond
+//! what its ledger allows, the quantity the guarantee needs, not all the heap outside
+//! the ledger. Where reservations stay larger than what they hold (graphs and results
+//! kept between Python calls, upper bounds), it is often 0.
+//!
 //! Without a counting allocator (wasm32, a Rust program with an allocator of its own)
 //! nothing calls [`allocated`] and a [`Measure`] gives no figure.
 
@@ -40,7 +46,9 @@ pub(super) fn given_back(bytes: u64) {
 /// Called by the process's counting allocator with the bytes it holds now: the blocks
 /// in use, and the freed blocks it keeps. Allocates nothing.
 pub fn allocated(bytes: u64) {
-    COUNTED.store(true, Ordering::Relaxed);
+    if !COUNTED.load(Ordering::Relaxed) {
+        COUNTED.store(true, Ordering::Relaxed);
+    }
     let signed = |b: u64| i64::try_from(b).unwrap_or(i64::MAX);
     let beyond = signed(bytes).saturating_sub(signed(LEDGER.load(Ordering::Relaxed)));
     PEAK.fetch_max(beyond, Ordering::Relaxed);

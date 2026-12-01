@@ -147,8 +147,10 @@ documents, nothing run):
   the system allocator. The allocator counts the bytes it holds: mapped blocks exactly,
   smaller ones per thread, added to the total when a thread's count moves by 128 KiB
   (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
-  fact of each run (`untracked_peak_bytes`), and the no-OOM suite checks it against the
-  reserve.
+  fact of each run (`untracked_peak_bytes`), net of bytes reserved and not allocated,
+  and the no-OOM suite checks it against the reserve. In the command line no large block
+  reaches the system allocator, so glibc's thresholds never move; in Python the host's
+  own frees can still move them, and the reserve covers what glibc then keeps.
 - **The guarantee, per platform.**
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).
@@ -281,7 +283,8 @@ removes that loss.
   at 4 threads were 207–261 MiB against 179–220 MiB. Polars ships jemalloc (Unix) or
   mimalloc (Windows) under a counting layer with a 4 MiB drift per thread; ClickHouse
   counts per thread the same way. The engine's own large blocks were already mapped,
-  so the system allocator serves only small blocks and its thresholds never move.
+  so the system allocator serves only small blocks, and in the command line its
+  thresholds never move.
 
 Labels: all exploratory, on the cases each file names. No official run. The behaviour of
 macOS and Windows memory limits is from their documentation, not measured here.
@@ -332,7 +335,9 @@ macOS and Windows memory limits is from their documentation, not measured here.
   measured rates enters, keyed by machine and drive, and invalidated on change.
 - The allocator's count beyond the ledger passes the reserve in a cell of the matrix,
   or a kernel spends a measured share of its time in the system allocator's small
-  blocks: the small-block allocator or the reserve changes, by an amendment.
+  blocks, or the copies of resized mapped blocks on macOS (no `mremap`) cost a measured
+  share of a run: the small-block allocator, the resize or the reserve changes, by an
+  amendment.
 - On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
   more than the reserve: the default share or the reserve on that platform changes, by
   an amendment, and promise 2 says what that platform guarantees.

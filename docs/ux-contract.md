@@ -443,19 +443,29 @@ Rules for the lines:
 
   The heap beyond the ledger is a count. The command line and the Python module have
   one allocator (`everygraph_io::Heap`, ADR 0031): it maps every block of 128 KiB or
-  more, so no large block reaches the system allocator and glibc's thresholds stay at
-  128 KiB, and it counts the bytes it holds (mapped blocks exactly, smaller ones within
-  128 KiB a thread). The most bytes it held beyond the ledger during a run is the run
-  fact `untracked_peak_bytes` (`meta.run`; `untracked_peak_bytes` of a Python read),
+  more, so no large block of the engine reaches the system allocator, and it counts the
+  bytes it holds (mapped blocks exactly, smaller ones within 128 KiB a live thread). The most bytes it held beyond the ledger during a run is the
+  run fact `untracked_peak_bytes` (`meta.run`; `untracked_peak_bytes` of a Python read),
   absent where no allocator counts (wasm32, a Rust program with an allocator of its
   own). The ledger is every reservation of the process, a call's claim left out. The
-  no-OOM suite fails a run whose count, less the input it keeps beside the operation,
-  passes `16 MiB + t × 2 MiB` (`crates/everygraph-memtest/tests/cgroup.rs`). Measured
-  (exploratory, #582): at most 2.2 MB in the suite's pull-request set, 0.4–0.7 MB for
-  `run pagerank`, `components` and `kcore` on com-orkut at 16 threads, 0 for a Python
-  read of the ptwiki clickstream ×4 and its three kernels at 1 and 16 threads. What the
-  system allocator keeps of freed small blocks is not in the count: the reserve covers
-  it, and the matrix's anonymous peaks check it.
+  figure is net: bytes reserved and not allocated anywhere in the process offset heap
+  allocated beyond a reservation elsewhere. It is what the process holds beyond what
+  its ledger allows, which is what the budget needs; it is not all the heap outside the
+  ledger. The no-OOM suite fails a run whose count, less the input it keeps beside the
+  operation, passes `16 MiB + t × 2 MiB` (`crates/everygraph-memtest/tests/cgroup.rs`):
+  the whole reserve outside page tables, looser than the heap's own share of it.
+  Measured (exploratory, #582): at most 2.2 MB in the suite's pull-request set;
+  0.4–0.7 MB for `run pagerank`, `components` and `kcore` on com-orkut at 16 threads
+  and 0.1–0.2 MB on com-livejournal, mostly the threads' uncounted part. In Python it
+  read 0 for the ptwiki clickstream ×4 and its three kernels at 1 and 16 threads, and
+  for pagerank on soc-Epinions1 where the command line reads 86 kB: the graph and the
+  results a Python process keeps hold reservations larger than what they use.
+  In the command line, no large block reaches the system allocator, so glibc's
+  thresholds stay at 128 KiB. In Python the host's own code frees large glibc blocks
+  and raises them for the whole process, and glibc may then keep the engine's small
+  blocks after they are freed. Neither that nor what the system allocator keeps of
+  freed small blocks is in the count: the reserve covers them, and the matrix's
+  anonymous peaks check them.
   - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
     graph file and of the ledger's memory; fewer with larger pages.
 

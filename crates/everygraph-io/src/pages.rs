@@ -403,12 +403,12 @@ pub(crate) mod sys {
         // Head and tail are whole pages, because `base`, `HUGE_PAGE` and `rounded` are.
         if head > 0 {
             // SAFETY: `base .. start` is the start of the map made above, outside the
-            // block that is returned.
-            unsafe { unmap(base, head) };
+            // block that is returned. A refusal leaves pages outside the count.
+            let _ = unsafe { unmap(base, head) };
         }
         if tail > 0 {
             // SAFETY: the `tail` bytes after the block are the end of the same map.
-            unsafe { unmap(start.wrapping_add(rounded), tail) };
+            let _ = unsafe { unmap(start.wrapping_add(rounded), tail) };
         }
         super::remapped(rounded, 0);
         NonNull::new(start)
@@ -422,8 +422,9 @@ pub(crate) mod sys {
     pub(crate) unsafe fn unmap_block(start: NonNull<u8>, len: usize) {
         let rounded = len.next_multiple_of(page());
         // SAFETY: the caller's guarantee: `map(len)` mapped `rounded` bytes at `start`.
-        unsafe { unmap(start.as_ptr(), rounded) };
-        super::remapped(0, rounded);
+        if unsafe { unmap(start.as_ptr(), rounded) } {
+            super::remapped(0, rounded);
+        }
     }
 
     /// Unmaps the pages of a block of `len` bytes after its first `keep` bytes.
@@ -434,8 +435,9 @@ pub(crate) mod sys {
     /// pages, and nothing refers to the pages after `keep`.
     pub(super) unsafe fn unmap_tail(start: NonNull<u8>, len: usize, keep: usize) {
         // SAFETY: the caller's guarantee.
-        unsafe { unmap(start.as_ptr().wrapping_add(keep), len - keep) };
-        super::remapped(0, len - keep);
+        if unsafe { unmap(start.as_ptr().wrapping_add(keep), len - keep) } {
+            super::remapped(0, len - keep);
+        }
     }
 
     fn raw_map(len: usize) -> Option<NonNull<u8>> {
@@ -496,11 +498,13 @@ pub(crate) mod sys {
     ///
     /// This module mapped the region, `start` is page-aligned, and nothing refers to
     /// the region any more.
-    unsafe fn unmap(start: *mut u8, len: usize) {
+    ///
+    /// `false` when the kernel refused: `ENOMEM` when the unmap would split a mapping
+    /// and the process is at `vm.max_map_count`. The pages then stay mapped, and are
+    /// lost to the process. No panic: this runs inside the global allocator.
+    unsafe fn unmap(start: *mut u8, len: usize) -> bool {
         // SAFETY: the caller's guarantee.
-        let status = unsafe { libc::munmap(start.cast(), len) };
-        // Only an invalid argument makes munmap fail, which would be a bug here.
-        debug_assert_eq!(status, 0, "munmap of {len} bytes failed");
+        unsafe { libc::munmap(start.cast(), len) == 0 }
     }
 }
 

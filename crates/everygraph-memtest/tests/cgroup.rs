@@ -96,7 +96,8 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 let gap = r.gap() > allowed;
                 // What the allocator counted beyond the ledger, less the input the test
                 // keeps beside the operation, is within the reserve's part outside page
-                // tables (`docs/ux-contract.md` P-21).
+                // tables (`docs/ux-contract.md` P-21). That part also holds the stacks
+                // and what glibc keeps: the check is looser than the heap's own share.
                 let untracked = r.untracked.saturating_sub(input.heap_bytes())
                     > everygraph_core::reserve(op.threads().get(), 0, 0);
                 if !r.measured() {
