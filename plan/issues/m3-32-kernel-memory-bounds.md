@@ -21,6 +21,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 - [ ] A counting-allocator check that each run's heap stays within its plan's peak plus a fixed slack, on the corpus.
 
 **Acceptance criteria**
+- [ ] k-core's entry counts its bucket memory with the `Buckets` bound (at most one copy per bucket, 33 buckets: 132 B per node; PR #548), not one copy per node; SSSP's entry (when f2-07 adds it) declares the same bound, so a tight budget refuses before the work.
 - [ ] Every run of the corpus holds at most its plan's peak plus the fixed slack (counting allocator).
 - [ ] Reserved ÷ planned is recorded per kernel on lj, orkut and one graph of another family; each loose bound has its cause written in the registry entry.
 - [ ] Strong components refuse with a smallest budget, and that budget runs.

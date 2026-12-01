@@ -17,6 +17,7 @@
 //! depends on the order of a list.
 
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
@@ -203,8 +204,7 @@ impl Rows<'_> {
 }
 
 /// The sums of `A` from the community of `row.node` to every community, in the lent
-/// table; `None` if a list could not be read or the table did not fit (recorded in
-/// `tables`).
+/// table; a break with the error if a list could not be read or the table did not fit.
 fn combine<'t, 'g, S: Source>(
     plan: &Plan<'_, 'g, S>,
     row: &Row<'_, 'g>,
@@ -212,8 +212,7 @@ fn combine<'t, 'g, S: Source>(
     w: Weights<'_>,
     d: Parts<'_>,
     members: &Members,
-    tables: &Tables,
-) -> Option<&'t mut Table> {
+) -> ControlFlow<Error, &'t mut Table> {
     let map = d.map;
     let mine = members.of(map[row.node.index()]);
     let keys: usize = mine
@@ -229,13 +228,10 @@ fn combine<'t, 'g, S: Source>(
         }
         match lists.get(node(plan, x)) {
             Ok(other) => w.each(&other, |v, y| table.add(map[v.index()], y)),
-            Err(e) => {
-                tables.fail(e);
-                return None;
-            }
+            Err(e) => return ControlFlow::Break(e),
         }
     }
-    Some(table)
+    ControlFlow::Continue(table)
 }
 
 /// Writes the row of each community at its smallest node `v`, into `rows` at
@@ -260,21 +256,20 @@ fn write<S: Source>(
         || tables.lend(),
         |alone: &mut u32, rows, i, row, worker| {
             let c = d.map[row.node.index()];
-            if let Some(table) = combine(plan, &row, worker, w, d, members, tables) {
-                let (t, x) = rows.row(i);
-                let (mut s, mut p) = (0, 0);
-                for ((t, x), (key, sum)) in t.iter_mut().zip(x).zip(table.entries()) {
-                    (*t, *x) = (key, sum);
-                    s += sum;
-                    p += u32::from(sum > 0);
-                }
-                strength[c as usize].store(s, Relaxed);
-                positive[c as usize].store(p, Relaxed);
-                *alone += u32::from(table.entries().all(|(key, sum)| key == c || sum == 0));
+            let table = combine(plan, &row, worker, w, d, members)?;
+            let (t, x) = rows.row(i);
+            let (mut s, mut p) = (0, 0);
+            for ((t, x), (key, sum)) in t.iter_mut().zip(x).zip(table.entries()) {
+                (*t, *x) = (key, sum);
+                s += sum;
+                p += u32::from(sum > 0);
             }
+            strength[c as usize].store(s, Relaxed);
+            positive[c as usize].store(p, Relaxed);
+            *alone += u32::from(table.entries().all(|(key, sum)| key == c || sum == 0));
+            ControlFlow::Continue(())
         },
     )?;
-    tables.check()?;
     Ok(alone)
 }
 
@@ -300,12 +295,11 @@ pub(crate) fn quotient<S: Source>(
         first,
         || tables.lend(),
         |(): &mut (), out, i, row, worker| {
-            if let Some(table) = combine(plan, &row, worker, w, d, members, tables) {
-                out[i] = u32::try_from(table.len()).expect("below the node count");
-            }
+            let table = combine(plan, &row, worker, w, d, members)?;
+            out[i] = u32::try_from(table.len()).expect("below the node count");
+            ControlFlow::Continue(())
         },
     )?;
-    tables.check()?;
     let rows_at = offsets(memory, "quotient rows", n, |v| u64::from(degree[v]))?;
     let entries = ix(rows_at[n]);
     let mut targets = array(memory, "quotient targets", entries, |_| 0_u32)?;

@@ -9,7 +9,8 @@ that exercise the reading rules of § 7, and for each requires the Python reader
 Rust reader (`container_sample list`) to report the same commit, the same fallback and
 the same sections (name, kind, codec, offset, length, hash, provenance), the same
 graph identity and column digests as the graph's provenance record gives them (§ 6), and
-the same counts of the adjacency's `.stats` section (`eg-adjacency.md` § 3.3):
+the same counts of the adjacency's `.stats` section (`eg-adjacency.md` § 3.3), and the
+same results with their form, descriptor and facts (§ 6):
 
 - the sample itself, whose hashes the Python reader must also verify;
 - the newest table damaged (its hash fails): both fall back to commit 1;
@@ -66,7 +67,7 @@ def compare(path, expect_generation, expect_recovered, what):
     """The two readers agree on `path`, and on what is expected."""
     rust = json.loads(run([*SAMPLE, "list", path]).stdout)
     python = json.loads(python_reader("list", path, "--json").stdout)
-    keys = ("generation", "recovered", "identity", "columns", "stats", "sections")
+    keys = ("generation", "recovered", "identity", "columns", "stats", "results", "sections")
     same = all(rust.get(k) == python.get(k) for k in keys)
     expected = rust.get("generation") == expect_generation and rust.get("recovered") == expect_recovered
     if not (same and expected):

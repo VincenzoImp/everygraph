@@ -133,8 +133,7 @@ once per call, not per entry).
 
 ## Closed by
 
-#54 (the determinism grid driven by the registry); #419 (`f1-02-result-model`: scalar,
-wide, edge-shaped and table results declared by the entry); the CLI and Python derived
-from the registry: `f1-08-cli-planner`, `f1-14-python-from-registry`.
+#54 (the determinism grid driven by the registry); the CLI and Python derived from the
+registry: #425 (`f1-08-cli-planner`), #431 (`f1-14-python-from-registry`).
 Reading an edge property from a graph file is `f2-07-expose-kernels`'s, with the
 first operation that needs one.

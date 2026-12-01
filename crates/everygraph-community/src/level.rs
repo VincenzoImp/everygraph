@@ -78,6 +78,7 @@
 //! sweep can stop while such a node still has a move.
 
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 
@@ -85,7 +86,7 @@ use everygraph_core::rng::{Purpose, draw, unit_f64};
 use everygraph_core::{Memory, MemoryKind, NodeArray, Reservation, math, par};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{
-    Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all, ids,
+    Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all,
 };
 
 use crate::array::{GRAIN, Whole, array, settled};
@@ -113,10 +114,6 @@ const BLOCKS_PER_ROUND: u64 = 32;
 /// Nodes per task when a sub-round's nodes are taken or its moves committed: a
 /// sub-round of 1,024 nodes or more is spread over every thread.
 const ROUND_GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 10).expect("non-zero");
-/// Nodes per block of [`Options::read_ahead`].
-const AHEAD_BLOCK: usize = 256;
-/// Nodes per window of a frontier driven with read-ahead.
-const AHEAD_WINDOW: usize = 64 * AHEAD_BLOCK;
 
 /// The weights of a level's entries, in the units of `A`.
 #[derive(Clone, Copy, Debug)]
@@ -797,47 +794,13 @@ fn drive<'g, 't, S: Source, A: Reduce>(
     plan: &Plan<'_, 'g, S>,
     frontier: &[Node<'g>],
     tables: &'t Tables,
-    body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, Lent<'t>>) + Sync,
+    body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, Lent<'t>>) -> ControlFlow<Error> + Sync,
 ) -> Result<A, Error> {
-    let sum = if frontier.len() < SERIAL {
-        plan.frontier_serial_with(frontier, || tables.lend(), &body)?
+    if frontier.len() < SERIAL {
+        plan.frontier_serial_with(frontier, || tables.lend(), &body)
     } else {
-        plan.frontier_with(frontier, || tables.lend(), &body)?
-    };
-    tables.check()?;
-    Ok(sum)
-}
-
-/// [`drive`], with the source told ahead which lists will be read: before each window
-/// of [`AHEAD_WINDOW`] nodes, the nodes not yet announced up to the end of the next
-/// window and `ahead - 1` blocks of [`AHEAD_BLOCK`] nodes past it ([`Options::read_ahead`]).
-/// So the next window is always read while this one runs. The windows change no result:
-/// the bodies read only state that their sub-round does not change.
-fn drive_ahead<'g, 't, S: Source, A: Reduce>(
-    plan: &Plan<'_, 'g, S>,
-    frontier: &[Node<'g>],
-    tables: &'t Tables,
-    ctx: &Ctx<'_>,
-    body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, Lent<'t>>) + Sync,
-) -> Result<A, Error> {
-    let ahead = ctx.options.read_ahead as usize;
-    if ahead == 0 {
-        return drive(plan, frontier, tables, body);
+        plan.frontier_with(frontier, || tables.lend(), &body)
     }
-    let list = ids(frontier);
-    let (mut sum, mut told) = (A::ZERO, 0);
-    for start in (0..frontier.len()).step_by(AHEAD_WINDOW) {
-        let end = (start + AHEAD_WINDOW).min(frontier.len());
-        let reach = end
-            .saturating_add(AHEAD_WINDOW + (ahead - 1) * AHEAD_BLOCK)
-            .min(frontier.len());
-        if reach > told {
-            plan.source().prefetch(&list[told..reach]);
-            told = reach;
-        }
-        sum = sum.add(drive(plan, &frontier[start..end], tables, &body)?);
-    }
-    Ok(sum)
 }
 
 /// Calls `f` on each node of `frontier`, in parallel unless it is small.
@@ -1090,14 +1053,13 @@ pub(crate) fn local_move<'g, S: Source>(
         |acc: &mut (Gain, u64), row: Row<'_, 'g>, worker: &mut Worker<'_, 'g, S, Lent<'_>>| {
             let u = row.node;
             active[u.index()].store(false, Relaxed);
-            let Some(table) = worker.scratch.begin(row.list.len()) else {
-                return;
-            };
+            let table = worker.scratch.begin(row.list.len())?;
             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
                 relocate(g, st, u, d, false);
                 wake(active, row.list);
                 *acc = acc.add((Gain::of(gain), 1));
             }
+            ControlFlow::Continue(())
         };
     let mut done = Moved {
         heavy: u32::try_from(heavy.len()).expect("at most 1,000"),
@@ -1131,16 +1093,10 @@ pub(crate) fn local_move<'g, S: Source>(
                         MemoryKind::Anonymous,
                         (frontier.len() as u64).saturating_mul(4 * size_of::<Move>() as u64),
                     )?;
-                    let Moves(mut moves) = drive_ahead(
-                        plan,
-                        &frontier,
-                        tables,
-                        ctx,
-                        |acc: &mut Moves, row, worker| {
+                    let Moves(mut moves) =
+                        drive(plan, &frontier, tables, |acc: &mut Moves, row, worker| {
                             let u = row.node;
-                            let Some(table) = worker.scratch.begin(row.list.len()) else {
-                                return;
-                            };
+                            let table = worker.scratch.begin(row.list.len())?;
                             if let Some((d, gain)) = decide(g, &row, st, table, ctx) {
                                 wake(active, row.list);
                                 let c = st.comm.load(u, Relaxed).get();
@@ -1150,8 +1106,8 @@ pub(crate) fn local_move<'g, S: Source>(
                                     gain: Gain::of(gain),
                                 });
                             }
-                        },
-                    )?;
+                            ControlFlow::Continue(())
+                        })?;
                     moves.sort_unstable_by_key(|m| (m.pair, m.node));
                     let (sum, m) = commit(g, st, &moves);
                     gain = gain.add(sum);
@@ -1163,7 +1119,7 @@ pub(crate) fn local_move<'g, S: Source>(
                     light(v) && active[v.index()].load(Relaxed)
                 })?;
                 processed = frontier.len();
-                let (sum, m) = drive_ahead(plan, &frontier, tables, ctx, visit)?;
+                let (sum, m) = drive(plan, &frontier, tables, visit)?;
                 gain = gain.add(sum);
                 done.moves += m;
             }
@@ -1289,17 +1245,16 @@ pub(crate) fn refine<'g, S: Source>(
                 if frontier.is_empty() {
                     continue;
                 }
-                let (): () = drive_ahead(plan, &frontier, tables, ctx, |(), row, worker| {
+                let (): () = drive(plan, &frontier, tables, |(), row, worker| {
                     let u = row.node;
-                    let Some(table) = worker.scratch.begin(row.list.len()) else {
-                        return;
-                    };
+                    let table = worker.scratch.begin(row.list.len())?;
                     if let Some((d, change)) = pick(g, &row, st, &r, table, ctx, theta) {
                         proposal[u.index()].store(stamp << 32 | u64::from(d.get()), Relaxed);
                         if theta.is_some() {
                             cut_change[u.index()].store(change, Relaxed);
                         }
                     }
+                    ControlFlow::Continue(())
                 })?;
                 each(&frontier, |u| {
                     let p = proposal[u.index()].load(Relaxed);
@@ -1320,13 +1275,11 @@ pub(crate) fn refine<'g, S: Source>(
         }
         Schedule::Order { ids } => {
             let (frontier, _held) = take(plan, tables, ids.whole(), alive)?;
-            let (): () = drive_ahead(plan, &frontier, tables, ctx, |(), row, worker| {
+            let (): () = drive(plan, &frontier, tables, |(), row, worker| {
                 let u = row.node;
-                let Some(table) = worker.scratch.begin(row.list.len()) else {
-                    return;
-                };
+                let table = worker.scratch.begin(row.list.len())?;
                 let Some((d, change)) = pick(g, &row, st, &r, table, ctx, theta) else {
-                    return;
+                    return ControlFlow::Continue(());
                 };
                 // `rsigma[x] == 0` exactly while `x` is claimed (nodes of strength 0
                 // never refine, and the others have a mass above 0): a claimed node
@@ -1335,7 +1288,7 @@ pub(crate) fn refine<'g, S: Source>(
                 let mu = mass[u.index()];
                 let claimed = rsigma[u.index()].compare_exchange(mu, 0, Relaxed, Relaxed);
                 if claimed.is_err() {
-                    return;
+                    return ControlFlow::Continue(());
                 }
                 let joined =
                     rsigma[d.index()].try_update(Relaxed, Relaxed, |s| (s != 0).then(|| s + mu));
@@ -1348,6 +1301,7 @@ pub(crate) fn refine<'g, S: Source>(
                 } else {
                     rsigma[u.index()].store(mu, Relaxed);
                 }
+                ControlFlow::Continue(())
             })?;
         }
     }
@@ -1456,29 +1410,6 @@ fn pick<'g, S: Source>(
     None
 }
 
-/// Joins the sets of `x` and `y` in a union-find whose parents only go down, so each
-/// root is the smallest node of its set (Rem's algorithm with splicing, as
-/// `everygraph_kernels` components).
-fn unite<'g>(parent: &NodeCells<'g>, mut x: Node<'g>, mut y: Node<'g>) {
-    loop {
-        let (mut px, mut py) = (parent.load(x, Relaxed), parent.load(y, Relaxed));
-        if px == py {
-            return;
-        }
-        if px < py {
-            (x, y, px, py) = (y, x, py, px);
-        }
-        if x == px {
-            if parent.compare_exchange(x, x, py, Relaxed).is_ok() {
-                return;
-            }
-        } else {
-            let _ = parent.compare_exchange(x, px, py, Relaxed);
-            x = px;
-        }
-    }
-}
-
 /// The connected components inside the communities of `label`, through the entries of
 /// positive weight: each node's label becomes the smallest node of its component,
 /// whatever order the joins land in.
@@ -1493,7 +1424,7 @@ pub(crate) fn split<'g, S: Source>(
         let (u, c) = (row.node, label.load(row.node, Relaxed));
         w.each(&row, |v, x| {
             if x > 0 && v < u && label.load(v, Relaxed) == c {
-                unite(&parent, u, v);
+                parent.unite(u, v);
             }
         });
     })?;

@@ -23,8 +23,9 @@
 //! anything plans or runs it ([`Entry::call`]). A kernel reads a value by an [`Arg`],
 //! which is checked against the parameters when the crate compiles.
 //!
-//! The types of a call ([`Call`], [`Lanes`], [`Output`]) are here too, so that every crate
-//! of algorithms declares its operations without depending on the engine.
+//! The types of a call ([`Call`], [`Lanes`]) are here too, and those of its result
+//! ([`crate::result`]), so that every crate of algorithms declares its operations
+//! without depending on the engine.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -812,105 +813,9 @@ impl Needs {
 
 // ---- Its result -----------------------------------------------------------------------
 
-/// The type of a result column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColumnType {
-    /// [`Column::U32`].
-    U32,
-    /// [`Column::F64`].
-    F64,
-    /// [`Column::F32`].
-    F32,
-}
-
-impl ColumnType {
-    /// Bytes of a value.
-    #[must_use]
-    pub const fn bytes(self) -> u64 {
-        match self {
-            Self::U32 | Self::F32 => 4,
-            Self::F64 => 8,
-        }
-    }
-}
-
-/// A column of a result, before the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ColumnSpec {
-    /// The name (`docs/api-sketch.md` § 3.2).
-    pub name: &'static str,
-    /// Its type.
-    pub ty: ColumnType,
-}
-
-impl ColumnSpec {
-    /// A column of 32-bit integers.
-    #[must_use]
-    pub const fn u32(name: &'static str) -> Self {
-        Self {
-            name,
-            ty: ColumnType::U32,
-        }
-    }
-
-    /// A column of 64-bit reals.
-    #[must_use]
-    pub const fn f64(name: &'static str) -> Self {
-        Self {
-            name,
-            ty: ColumnType::F64,
-        }
-    }
-
-    /// A column of 32-bit reals.
-    #[must_use]
-    pub const fn f32(name: &'static str) -> Self {
-        Self {
-            name,
-            ty: ColumnType::F32,
-        }
-    }
-}
-
-/// The result of a call before it runs: its columns after `node`, and whether it is kept
-/// in the graph file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Schema {
-    /// The columns, in order.
-    pub columns: &'static [ColumnSpec],
-    /// Whether a result on the whole graph is kept in the graph file, which holds one
-    /// column per result (`docs/api-sketch.md` § 2.8).
-    pub stored: bool,
-}
-
-impl Schema {
-    /// `columns`, kept in the graph file.
-    #[must_use]
-    pub const fn stored(columns: &'static [ColumnSpec]) -> Self {
-        Self {
-            columns,
-            stored: true,
-        }
-    }
-
-    /// `columns`, not kept.
-    #[must_use]
-    pub const fn unstored(columns: &'static [ColumnSpec]) -> Self {
-        Self {
-            columns,
-            stored: false,
-        }
-    }
-
-    /// Bytes of its columns on `nodes` nodes.
-    #[must_use]
-    pub fn bytes(&self, nodes: u32) -> u64 {
-        self.columns
-            .iter()
-            .map(|c| c.ty.bytes() * u64::from(nodes))
-            .sum()
-    }
-}
+pub use crate::result::{
+    Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, Schema,
+};
 
 /// The graph a call's result and needs depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1277,66 +1182,6 @@ impl Work {
 }
 
 // ---- Its run ------------------------------------------------------------------------------
-
-/// One column of a result, one value per node in node order.
-#[derive(Debug)]
-pub enum Column {
-    /// Integers; `null` is the value that stands for none (`bfs` where a node is not
-    /// reached).
-    U32 {
-        /// The values.
-        values: NodeArray<u32>,
-        /// The value that means null, if any.
-        null: Option<u32>,
-        /// Whether the values are nodes, by their number (`bfs`'s `parent`).
-        nodes: bool,
-    },
-    /// f64 values.
-    F64(NodeArray<f64>),
-    /// f32 values.
-    F32(NodeArray<f32>),
-}
-
-impl Column {
-    /// Integers that are not nodes, with no null.
-    #[must_use]
-    pub fn labels(values: NodeArray<u32>) -> Self {
-        Self::U32 {
-            values,
-            null: None,
-            nodes: false,
-        }
-    }
-}
-
-/// What an operation computed.
-#[derive(Debug)]
-pub struct Output {
-    /// The columns after `node`, by name (`docs/api-sketch.md` § 3.2).
-    pub columns: Vec<(&'static str, Column)>,
-    /// Iterations run, for an iteration.
-    pub iterations: Option<u32>,
-    /// Whether it stopped below its tolerance, for an iteration.
-    pub converged: Option<bool>,
-}
-
-impl Output {
-    /// One column, and no facts.
-    #[must_use]
-    pub fn column(name: &'static str, column: Column) -> Self {
-        Self::columns(vec![(name, column)])
-    }
-
-    /// `columns`, and no facts.
-    #[must_use]
-    pub fn columns(columns: Vec<(&'static str, Column)>) -> Self {
-        Self {
-            columns,
-            iterations: None,
-            converged: None,
-        }
-    }
-}
 
 /// The lists a kernel reads, by plans of one brand: the out-lists, and the in-lists of a
 /// directed graph when the call reads them; with one weight per entry of each, when the

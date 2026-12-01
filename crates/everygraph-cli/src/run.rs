@@ -13,17 +13,18 @@ use std::time::{Duration, Instant};
 
 use everygraph_core::{ByteSource, Memory, MemoryError, par};
 use everygraph_engine::CallError;
-use everygraph_engine::run::{self, Call, Column, Output, RunError};
+use everygraph_engine::run::{self, Call, RunError, RunFacts, Table};
 use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
 use everygraph_ingest::graph::Graph;
 use everygraph_ingest::ids::Key;
 use everygraph_io::{FileSink, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings};
-use everygraph_kernels::operation::{ArgError, Shape, Value as Arg};
+use everygraph_kernels::operation::{ArgError, Regime, Shape, Value as Arg};
 use everygraph_kernels::pagerank::PageRank;
 use serde_json::{Value, json};
 
 use crate::args::{self, Common};
+use crate::facts::{fact_json, facts_text, run_json, summary_json};
 use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
@@ -246,7 +247,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
             return Err(failure::output_exists(out, is_graph(out)));
         }
     }
-    let memory = machine::memory(budget);
+    let (accountant, memory) = machine::budgeted(budget);
     let graph = graph::open(&on.graph, &memory, budget)?;
     // `--weight` defaults to the declared column (`docs/api-sketch.md` § 2.4), which no
     // operation reads yet: the number of edges in its place would be another answer.
@@ -281,14 +282,22 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
     let output = match cached {
         Some(output) => {
             lines.seconds(name);
-            lines.kept(name, &Summary::of(&op, &output).facts(Style::stderr()));
+            lines.kept(name, &facts_text(&output, false, Style::stderr()));
             output
         }
         None => {
-            let output = par::with_threads(threads, || compute(&graph, &op, &memory))
+            let ran = Instant::now();
+            let mut output = par::with_threads(threads, || compute(&graph, &op, &memory))
                 .map_err(|e| failure::internal(&format!("Cannot start the threads: {e}.")))?
                 .map_err(fail)?;
-            lines.done_if_long(name, &Summary::of(&op, &output).facts(Style::stderr()));
+            output.run = RunFacts {
+                regime: Some(Regime::Mapped),
+                threads: u32::try_from(threads.get()).ok(),
+                wall_ns: u64::try_from(ran.elapsed().as_nanos()).ok(),
+                ..RunFacts::default()
+            };
+            output.run.measured(&accountant.report());
+            lines.done_if_long(name, &facts_text(&output, false, Style::stderr()));
             output
         }
     };
@@ -308,7 +317,8 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
             finished: now_ns(),
             ..Provenance::default()
         };
-        match store(&on.graph, &op, identity, &about, &output) {
+        let graph = identity.map(|i| (i, directed));
+        match store(&on.graph, &op, graph, &about, &output, &memory) {
             Ok(()) => stored_in = Some(on.graph.display().to_string()),
             Err(why) => failure::warning(
                 &format!("The result could not be kept in {}.", on.graph.display()),
@@ -320,7 +330,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
     }
     let shown = shown(&op, &output, graph.nodes(), on, &memory)?;
     if let Some(out) = &common.out {
-        let bytes = table::write_result(out, &nodes, &memory, &output.columns, &corrupt)?;
+        let bytes = table::write_result(out, &nodes, &memory, &output, &corrupt)?;
         stored_in = Some(out.display().to_string());
         if !common.json {
             let rows = counted(u64::from(graph.nodes()), "row", "rows");
@@ -341,8 +351,8 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
         println!("{}", done.document(on, &nodes, &memory, &corrupt)?);
     } else if common.out.is_none() {
         if stdout.terminal {
-            let facts = Summary::of(&op, &output).facts(stdout);
-            let mut text = if facts.is_empty() || op.name() == "pagerank" {
+            let facts = facts_text(&output, true, stdout);
+            let mut text = if facts.is_empty() {
                 String::new()
             } else {
                 format!("{facts}\n\n")
@@ -387,27 +397,33 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
 }
 
 /// Runs `op` on the graph's out-lists.
-fn compute(graph: &Graph<MmapSource>, op: &Call, memory: &Memory) -> Result<Output, RunError> {
+fn compute(graph: &Graph<MmapSource>, op: &Call, memory: &Memory) -> Result<Table, RunError> {
     let data = graph
         .data()
         .map_err(|_| RunError::Kernel(Error::Invalid("the graph has no adjacency data")))?;
     let source = Compressed::mapped(graph.index(), &data)?;
-    Plan::with(&source, memory, Settings::default(), |plan| {
+    let output = Plan::with(&source, memory, Settings::default(), |plan| {
         run::run(op, &run::Lanes::out(&plan, graph.directed()), memory)
-    })
+    })?;
+    let shape = Shape {
+        directed: graph.directed(),
+        in_lists: false,
+    };
+    Ok(Table::new(op.result(shape), output, graph.nodes())?)
 }
 
-/// Commits `output` to the graph file as the result of `op` on the graph `identity`;
-/// the reason it could not. Another process that holds the file is waited for, a
-/// few seconds at most.
+/// Commits `output` to the graph file as the result of `op` on the graph `graph` (its
+/// identity, and whether it is directed); the reason it could not. Another process that
+/// holds the file is waited for, a few seconds at most.
 fn store(
     path: &Path,
     op: &Call,
-    identity: Option<GraphIdentity>,
+    graph: Option<(GraphIdentity, bool)>,
     about: &Provenance,
-    output: &Output,
+    output: &Table,
+    memory: &Memory,
 ) -> Result<(), String> {
-    let identity = identity.ok_or_else(|| ContainerError::NoIdentity.to_string())?;
+    let (identity, directed) = graph.ok_or_else(|| ContainerError::NoIdentity.to_string())?;
     let mut wait = FIRST_WAIT;
     let mut attempt = 1;
     let sink = loop {
@@ -427,7 +443,8 @@ fn store(
             path.display()
         ));
     }
-    run::store(&mut writer, op, identity, about, output).map_err(|e| e.to_string())?;
+    run::store(&mut writer, op, (identity, directed), about, output, memory)
+        .map_err(|e| e.to_string())?;
     writer.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -474,7 +491,7 @@ fn kernel_failure(
 /// the `N` largest values of a measure.
 fn shown<'o>(
     op: &Call,
-    output: &'o Output,
+    output: &'o Table,
     nodes: u32,
     on: &On,
     memory: &Memory,
@@ -483,90 +500,19 @@ fn shown<'o>(
     let piped = !Style::stdout().terminal && !on.common.json;
     let n = on.top.unwrap_or(if piped { rows } else { SHOWN });
     let ranked = matches!(op.name(), "pagerank" | "kcore" | "degrees");
-    let rows = match (on.top, output.columns.first()) {
-        (Some(_), Some((_, column))) if ranked => table::top(column, rows, n, memory)
-            .map_err(|e| failure::memory("--top", memory.available(), None, &e))?,
+    let rows = match on.top {
+        Some(_) if ranked && output.columns().len() > 0 => Rows::Chosen(
+            output
+                .top(0, n, memory)
+                .map_err(|e| failure::memory("--top", memory.available(), None, &e))?,
+        ),
         _ => Rows::First(n.min(rows)),
     };
     Ok(Shown {
-        columns: &output.columns,
-        ranked: matches!(rows, Rows::Chosen { .. }),
+        table: output,
+        ranked: matches!(rows, Rows::Chosen(_)),
         rows,
     })
-}
-
-/// The facts above the table (`summary` of the result document).
-enum Summary {
-    None,
-    Iterations(u32),
-    Components { count: u64, largest: u64 },
-    Core { max: u32 },
-    Reached { nodes: u64, farthest: u32 },
-}
-
-impl Summary {
-    fn of(op: &Call, output: &Output) -> Self {
-        let values = match output.columns.first() {
-            Some((_, Column::U32 { values, null, .. })) => values
-                .as_slice()
-                .map(|v| v.iter().copied().filter(|x| Some(*x) != *null)),
-            _ => None,
-        };
-        match (op.name(), values) {
-            ("pagerank", _) => output.iterations.map_or(Self::None, Self::Iterations),
-            ("components", Some(v)) => {
-                let (mut count, mut largest) = (0, 0);
-                for c in v {
-                    count = count.max(u64::from(c) + 1);
-                    largest += u64::from(c == 0);
-                }
-                Self::Components { count, largest }
-            }
-            ("kcore", Some(v)) => Self::Core {
-                max: v.max().unwrap_or(0),
-            },
-            ("bfs", Some(v)) => {
-                let (mut nodes, mut farthest) = (0, 0);
-                for d in v {
-                    nodes += 1;
-                    farthest = farthest.max(d);
-                }
-                Self::Reached { nodes, farthest }
-            }
-            _ => Self::None,
-        }
-    }
-
-    fn json(&self) -> Value {
-        match self {
-            Self::None | Self::Iterations(_) => Value::Null,
-            Self::Components { count, largest } => json!({"components": count, "largest": largest}),
-            Self::Core { max } => json!({"max_core": max}),
-            Self::Reached { nodes, farthest } => {
-                json!({"reached": nodes, "max_distance": farthest})
-            }
-        }
-    }
-
-    /// For a person: the summary line, and the detail of the phase line (§ 4.1).
-    fn facts(&self, style: Style) -> String {
-        let dot = style.dot();
-        match self {
-            Self::None => String::new(),
-            Self::Iterations(i) => counted(u64::from(*i), "iteration", "iterations"),
-            Self::Components { count, largest } => format!(
-                "{}{dot}the largest has {}",
-                counted(*count, "component", "components"),
-                counted(*largest, "node", "nodes")
-            ),
-            Self::Core { max } => format!("largest core number {}", count(u64::from(*max))),
-            Self::Reached { nodes, farthest } => format!(
-                "{} reached{dot}the farthest {} away",
-                counted(*nodes, "node", "nodes"),
-                counted(u64::from(*farthest), "hop", "hops")
-            ),
-        }
-    }
 }
 
 /// The dim lines under a table on a terminal, on standard error (M-10, § 6.3).
@@ -597,7 +543,7 @@ struct Done<'a> {
     op: &'a Call,
     /// The identifier `bfs` was given, as typed.
     node: Option<&'a str>,
-    output: &'a Output,
+    output: &'a Table,
     shown: &'a Shown<'a>,
     stored_in: Option<String>,
     cached: bool,
@@ -644,18 +590,16 @@ impl Done<'_> {
             "direction": if self.directed { "out" } else { "ignored" },
             "cached": self.cached,
         });
-        if let Some(iterations) = self.output.iterations {
-            meta["iterations"] = iterations.into();
+        for (fact, value) in self.output.facts() {
+            meta[fact.name] = fact_json(value);
         }
-        if let Some(converged) = self.output.converged {
-            meta["converged"] = converged.into();
-        }
+        meta["run"] = run_json(&self.output.run);
         Ok(json!({
             "schema": 1,
             "result": self.op.name(),
             "graph": on.graph.display().to_string(),
             "view": null,
-            "summary": Summary::of(self.op, self.output).json(),
+            "summary": summary_json(self.output),
             "columns": self.shown.names(),
             "rows": rows,
             "rows_returned": returned,

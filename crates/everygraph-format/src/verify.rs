@@ -174,9 +174,25 @@ pub fn verify<S: ByteSource + Sync>(
         check_adjacencies(&file, memory, &mut report)?;
         let adjacencies = std::mem::take(&mut report.adjacencies);
         crate::columns::verify_columns(&file, &adjacencies, memory, &mut report)?;
+        crate::container::verify_results(&file, &adjacencies, &mut report)?;
+        check_records(&file, &mut report)?;
         report.adjacencies = adjacencies;
     }
     Ok(report)
+}
+
+/// Every provenance record decodes (spec § 6): a record whose hash holds but whose bytes
+/// break the layout is a problem, whatever refers to it.
+fn check_records<S: ByteSource>(file: &Container<S>, report: &mut Report) -> Result<(), ReadError> {
+    for e in file.entries().iter().filter(|e| e.kind == Kind::PROVENANCE) {
+        match file.read_provenance(&e.name) {
+            Ok(_) => {}
+            Err(ContainerError::Read(r @ ReadError::Backend(_))) => return Err(r),
+            Err(ContainerError::Damaged { .. }) => {}
+            Err(why) => report.problem(Some(&e.name), why.to_string()),
+        }
+    }
+    Ok(())
 }
 
 /// The header blocks, the fallback state, the file's length and the table's padding.

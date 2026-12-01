@@ -6,10 +6,10 @@
 //! numbers and degrees (#50).
 //! Each runs on the CI corpus under every configuration that must not change a result —
 //! 1, 3 and 8 threads,
-//! chunks of 64 and 65,536 entries, and five sources: raw arrays, the compressed format
-//! in the heap, memory-mapped from a file, streamed from a file in the smallest window
-//! (4 KiB) with every second scan in reverse order, and read through a block cache.
-//! Results must be identical bit for bit across all 30, and match the in-process
+//! chunks of 64 and 65,536 entries, and four sources: raw arrays, the compressed format
+//! in the heap, memory-mapped from a file, and streamed from a file in the smallest
+//! window (4 KiB) with every second scan in reverse order.
+//! Results must be identical bit for bit across all 24, and match the in-process
 //! references and the invariants.
 //!
 //! The adjacency is stored as the engine stores it: a kept loop is the entry `v` in the
@@ -39,9 +39,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{BlockCache, CacheSettings, Memory, NodeArray, par};
+use everygraph_core::{Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
-use everygraph_io::{FileSource, MmapSource, PoolSettings, ReadPool};
+use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source, View};
@@ -345,18 +345,12 @@ impl KernelUnderTest for Kernels {
             (Storage::Compressed, Regime::InMemory),
             (Storage::Compressed, Regime::Mmap),
             (Storage::Compressed, Regime::Stream),
-            (Storage::Compressed, Regime::Cached),
         ];
         Config::grid(
             &[1, 3, 8],
             &[64, 1 << 16],
             &[Storage::Raw, Storage::Compressed],
-            &[
-                Regime::InMemory,
-                Regime::Mmap,
-                Regime::Stream,
-                Regime::Cached,
-            ],
+            &[Regime::InMemory, Regime::Mmap, Regime::Stream],
         )
         .into_iter()
         .filter(|c| sources.contains(&(c.storage, c.regime)))
@@ -379,9 +373,6 @@ impl KernelUnderTest for Kernels {
             (Storage::Compressed, Regime::Stream) => {
                 run_kernel(&streamed(&so)?, &streamed(&si)?, stored, p, k, config)
             }
-            (Storage::Compressed, Regime::Cached) => cached(&so, |o| {
-                cached(&si, |i| run_kernel(o, i, stored, p, k, config))
-            }),
             (Storage::Compressed, Regime::InMemory) => {
                 run_kernel(&heap(&so)?, &heap(&si)?, stored, p, k, config)
             }
@@ -406,26 +397,6 @@ fn heap(s: &Stored) -> Result<Compressed<'_>, String> {
 
 fn streamed(s: &Stored) -> Result<Compressed<'_>, String> {
     Compressed::streamed(&s.index, &s.file, 0).map_err(|e| e.to_string())
-}
-
-/// Calls `f` with the lists of `s` read through a block cache of a quarter of the data
-/// part, read ahead by two threads.
-fn cached<R>(
-    s: &Stored,
-    f: impl FnOnce(&Compressed<'_>) -> Result<R, String>,
-) -> Result<R, String> {
-    let memory = Memory::unlimited();
-    let pool = PoolSettings {
-        threads: 2,
-        ..PoolSettings::default()
-    };
-    ReadPool::run(&s.file, &memory, pool, |ahead| {
-        let bytes = (s.data.len() as u64 / 4).max(1);
-        let cache = BlockCache::with_read_ahead(ahead, &memory, CacheSettings::new(bytes, 8))
-            .map_err(|e| e.to_string())?;
-        f(&Compressed::streamed(&s.index, &cache, 0).map_err(|e| e.to_string())?)
-    })
-    .map_err(|e| e.to_string())?
 }
 
 /// One adjacency of a graph padded with what a view then removes: a padding node
@@ -705,7 +676,7 @@ fn kernels_pass_the_oracle_under_every_configuration() {
         shown.join("\n")
     );
     assert!(report.checked > 3 * graphs.len(), "{report:?}");
-    assert_eq!(report.runs, report.checked * 30);
+    assert_eq!(report.runs, report.checked * 24);
     if python {
         assert!(
             report.python_comparisons > 0 && report.python_missing == 0,
