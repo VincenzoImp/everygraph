@@ -724,16 +724,19 @@ def depths_from_parents(csr, parents, source, unreached):
     distances."""
     p = np.asarray(parents).astype(np.int64)
     reached = p != unreached if unreached is not None else p >= 0
-    depth = np.full(csr.n, -1, dtype=np.int64)
+    # Pointer doubling: log2(depth) steps over the nodes, not one per level (a road graph
+    # has tens of thousands of levels). `jump` is an ancestor, `depth` the hops to it.
+    jump = np.where(reached, p, np.arange(csr.n, dtype=np.int64))
+    jump[source] = source
+    depth = reached.astype(np.int64)
     depth[source] = 0
-    todo = reached.copy()
-    todo[source] = False
-    while todo.any():
-        ready = todo & (depth[np.where(todo, p, source)] >= 0)
-        if not ready.any():
-            return None, "the parents do not form a tree"
-        depth[ready] = depth[p[ready]] + 1
-        todo &= ~ready
+    for _ in range(csr.n.bit_length() + 1):
+        if (jump[reached] == source).all():
+            break
+        depth = depth + depth[jump]
+        jump = jump[jump]
+    else:
+        return None, "the parents do not form a tree"
     # Every (v, parent) must be an entry of v's sorted list: keys (row << 32 | target),
     # sorted because the lists are, searched per block of nodes to bound the memory.
     child = reached.copy()
@@ -750,7 +753,7 @@ def depths_from_parents(csr, parents, source, unreached):
         if len(bad):
             v = a + int(vs[bad[0]])
             return None, f"parent {p[v]} of {v} is not a neighbour"
-    return np.where(depth >= 0, depth.astype(np.float64), np.inf), None
+    return np.where(reached, depth.astype(np.float64), np.inf), None
 
 
 def as_distances(a, unreached_at=None):
