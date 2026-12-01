@@ -115,6 +115,7 @@ jobs:
       - name: everygraph-bench run gate
         run: |
           chmod +x bench/work/gate/*/everygraph*
+          mkdir -p data
           echo "base $(cat bench/work/gate/base/revision), head $(cat bench/work/gate/head/revision)" >> "$GITHUB_STEP_SUMMARY"
           set +e
           bench/work/gate/head/everygraph-bench run gate --interleave --seed "$GITHUB_RUN_ID" \

@@ -67,22 +67,26 @@ echo "$rev" > {gate}/base/revision
 [[prepare]]
 name = "graphs"
 memory_limit = "4G"
-# The ingest options are bench/matrix.toml's.
+# The graphs of the data root, linked into the work directory; a missing one is fetched
+# and ingested there first, with bench/matrix.toml's ingest options.
 shell = """
 set -e
+mkdir -p {gate}/graphs
 for g in com-youtube web-google roadnet-ca synth-rmat-12; do
-  [ -s {data}/$g/$g.eg ] && continue
-  {gate}/head/everygraph-bench --data {data} fetch $g
-  f=$({gate}/head/everygraph-bench --data {data} path $g | head -n 1)
-  case $g in web-google) o=--directed ;; roadnet-ca|synth-rmat-12) o="--duplicates collapse" ;; *) o= ;; esac
-  {gate}/head/everygraph ingest "$f" --out {data}/$g/$g.eg --progress plain $o
+  if [ ! -s {data}/$g/$g.eg ]; then
+    {gate}/head/everygraph-bench --data {data} fetch $g
+    f=$({gate}/head/everygraph-bench --data {data} path $g | head -n 1)
+    case $g in web-google) o=--directed ;; roadnet-ca|synth-rmat-12) o="--duplicates collapse" ;; *) o= ;; esac
+    {gate}/head/everygraph ingest "$f" --out {data}/$g/$g.eg --progress plain $o
+  fi
+  ln -sf {data}/$g/$g.eg {gate}/graphs/$g.eg
 done
 """
 
 [[benchmark]]
 name = "kernel"
 group = "gate"
-dataset_path = "{graph}/{graph}.eg"
+dataset_path = "{work}/gate/graphs/{graph}.eg"
 matrix = { build = ["base", "head"], graph = ["com-youtube", "web-google", "roadnet-ca", "synth-rmat-12"], op = ["pagerank", "wcc", "kcore"] }
 command = ["{gate}/{build}/everygraph-bench", "matrix", "cell", "{dataset}", "--op", "{op}", "--threads", "{threads}", "--repetitions", "3"]
 conditions = { graph = "{graph}", operation = "{op}", storage = "the planner's choice at its default budget" }
