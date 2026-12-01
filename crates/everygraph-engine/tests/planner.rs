@@ -13,7 +13,10 @@
 //!   searches, counts it in every later plan, drops it when it does not fit or belongs
 //!   to another graph, and serves a kept result by the lookup the plan was made with;
 //! - plan and error documents are valid against the closed schemas of
-//!   `docs/ux-contract.md`, and neither form of a plan predicts a time (P-19).
+//!   `docs/ux-contract.md`, and neither form of a plan predicts a time (P-19);
+//! - on synthetic counts up to 2^32 − 1 nodes and 2^40 entries, with no graph, a plan is
+//!   monotone in the budget, names a smallest budget S that fits while S − 1 does not,
+//!   adds up its stages from their holders, and saturates no figure.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -37,7 +40,7 @@ use everygraph_core::{
     MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
-    self, Force, Graph, Machine, Origin, Plan, Regime, Request, Tier, advice,
+    self, Force, Graph, Machine, Origin, Plan, Refusal, Regime, Request, Stage, Tier, advice,
 };
 use everygraph_engine::run::{
     self, Call, Column, Lists, Output, RunError, Session, Table, execute,
@@ -53,6 +56,7 @@ use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
 use everygraph_kernels::operation::{Fact, Rep, Shape, Use, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
+use proptest::prelude::*;
 use serde_json::Value;
 
 #[path = "../../everygraph-kernels/tests/support/mod.rs"]
@@ -1529,10 +1533,24 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
             let doc = json(&plan.to_json());
             check_schema("plan:1", &doc);
             assert_eq!(doc["fits"], Value::Bool(plan.fits()));
-            // The holders add up to the peak's high end (§ 3.6).
-            let holders = doc["holders"].as_array().unwrap();
-            let total: u64 = holders.iter().map(|h| h["bytes"].as_u64().unwrap()).sum();
-            assert_eq!(total, doc["estimate"]["peak_memory_bytes"]["high"], "{doc}");
+            // The holders of each stage add up to it, and the largest stage is the peak
+            // (§ 3.6).
+            let mut stages: BTreeMap<&str, (u64, Option<u64>)> = BTreeMap::new();
+            for h in doc["holders"].as_array().unwrap() {
+                let (least, most) = stages
+                    .entry(h["stage"].as_str().unwrap())
+                    .or_insert((0, Some(0)));
+                *least += h["least_bytes"].as_u64().unwrap();
+                *most = most.zip(h["most_bytes"].as_u64()).map(|(a, b)| a + b);
+            }
+            let peak = &doc["estimate"]["peak_memory_bytes"];
+            let low = stages.values().map(|s| s.0).max();
+            assert_eq!(low, peak["low"].as_u64(), "{doc}");
+            let high = stages.values().try_fold(0, |high, s| Some(high.max(s.1?)));
+            assert_eq!(high, plan.high_bytes(), "{doc}");
+            let value = plan.peak_bytes();
+            let capped = high.unwrap_or(u64::MAX).min(budget).max(value);
+            assert_eq!(peak["high"], capped, "{doc}");
             if let Some(r) = plan.refusal() {
                 check_schema("error:1", &json(&r.to_json()));
                 assert_eq!(doc["refusal"], json(&r.to_json()));
@@ -1633,14 +1651,20 @@ Plan for components() on test.eg
                 "read_mode_reason":"in place, through the graph file's memory map",
                 "resident_share":0},
             "holders":[
-                {"name":"graph indexes","bytes":80,"kind":"exact","reclaimable":false},
-                {"name":"strengths","bytes":56,"kind":"exact","reclaimable":false},
-                {"name":"ranks","bytes":168,"kind":"exact","reclaimable":false},
-                {"name":"node sets","bytes":16,"kind":"exact","reclaimable":false},
-                {"name":"partial values","bytes":8,"kind":"upper","reclaimable":false},
-                {"name":"read buffers","bytes":12424,"kind":"upper","reclaimable":false},
-                {"name":"memory outside the ledger","bytes":18874393,"kind":"upper",
-                    "reclaimable":false}],
+                {"name":"graph indexes","stage":"pagerank","least_bytes":80,"most_bytes":80,
+                    "elastic":false,"reclaimable":false},
+                {"name":"strengths","stage":"pagerank","least_bytes":56,"most_bytes":56,
+                    "elastic":false,"reclaimable":false},
+                {"name":"ranks","stage":"pagerank","least_bytes":168,"most_bytes":168,
+                    "elastic":false,"reclaimable":false},
+                {"name":"node sets","stage":"pagerank","least_bytes":16,"most_bytes":16,
+                    "elastic":false,"reclaimable":false},
+                {"name":"partial values","stage":"pagerank","least_bytes":0,"most_bytes":8,
+                    "elastic":false,"reclaimable":false},
+                {"name":"read buffers","stage":"pagerank","least_bytes":0,"most_bytes":12424,
+                    "elastic":false,"reclaimable":false},
+                {"name":"memory outside the ledger","stage":"pagerank","least_bytes":18874369,
+                    "most_bytes":18874393,"elastic":false,"reclaimable":false}],
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
@@ -1649,7 +1673,7 @@ Plan for components() on test.eg
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887145,"low":18887145,"high":18887145,"basis":"model"},
+                "peak_memory_bytes":{"value":18887145,"low":18874689,"high":18887145,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,
@@ -2015,19 +2039,19 @@ mod toy {
     )
     .sheet(Sheet::STABLE);
 
-    /// The toy with a spillable holder: 4 bytes a node at least, 40 in memory at most,
+    /// The toy with an elastic holder: 4 bytes a node at least, 40 in memory at most,
     /// 400 on scratch at most.
     pub(super) static SPILLING: Entry = Entry::new(
         "spilling",
         Category::Structure,
-        "the toy, with a spillable holder",
+        "the toy, with an elastic holder",
         Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
             "toy",
             ColumnType::F64,
             "a toy",
         )])),
         |_, _| Work {
-            holders: vec![Holder::spillable(
+            holders: vec![Holder::elastic(
                 "runs",
                 Bytes::nodes(4),
                 Bytes::nodes(40),
@@ -2158,10 +2182,11 @@ fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
 }
 
 /// A stable entry whose state has no bound is refused; an experimental one plans
-/// without a bound. A spillable holder plans with its least bytes, up to its most when
-/// the budget has room, and its scratch.
+/// without a bound. Each holder is listed in its stage with its least and its most; an
+/// elastic holder plans with its least, reaches its most when the budget has room, and
+/// writes the rest to scratch.
 #[test]
-fn bounds_plan_as_their_kind_says() {
+fn holders_plan_as_their_range_says() {
     let s = small();
     let g = s.graph();
     let n = u64::from(g.nodes);
@@ -2181,33 +2206,51 @@ fn bounds_plan_as_their_kind_says() {
     let toy_state = ledger(&toy) - toy::PER_WORKER * toy.threads().get() as u64;
     assert_eq!(ledger(&spilling) + 4 * n, toy_state);
     assert_eq!(spilling.scratch_bytes(), 400 * n);
+    let holder = |p: &Plan, name| {
+        let stage = p.stages().last().unwrap();
+        *stage.holders.iter().find(|h| h.name == name).unwrap()
+    };
+    let runs = holder(&spilling, "runs");
+    assert_eq!((runs.least, runs.most), (4 * n, Some(40 * n)));
+    assert!(runs.elastic && runs.reclaimable);
+    let column = holder(&toy, "column");
+    assert_eq!((column.least, column.most), (8 * n, Some(8 * n)));
+    let sums = holder(&toy, "sums");
+    let workers = toy::PER_WORKER * toy.threads().get() as u64;
+    assert_eq!((sums.least, sums.most), (0, Some(workers)));
+    assert!(!column.elastic && !sums.elastic && !sums.reclaimable);
+    assert_eq!(
+        toy.stages()
+            .last()
+            .unwrap()
+            .holders
+            .last()
+            .map(|h| (h.name, h.most)),
+        Some(("memory outside the ledger", Some(toy.reserve())))
+    );
+    // At the high end the elastic holder takes its most, with the reserve for it.
     let doc = json(&spilling.to_json());
     assert_eq!(doc["estimate"]["scratch_bytes"]["high"], 400 * n);
     let peak = &doc["estimate"]["peak_memory_bytes"];
     assert_eq!(peak["value"], spilling.peak_bytes());
-    assert_eq!(peak["high"], spilling.peak_bytes() + 36 * n);
-    // Each holder is listed with the kind of its bound: the entry's, then the planner's.
-    use planner::Kind;
-    let kinds =
-        |p: &Plan| -> Vec<(&str, Kind)> { p.holders().iter().map(|h| (h.name, h.kind)).collect() };
-    let toy_kinds = kinds(&toy);
-    assert!(
-        toy_kinds.contains(&("column", Kind::Exact)),
-        "{toy_kinds:?}"
-    );
-    assert!(toy_kinds.contains(&("sums", Kind::Upper)), "{toy_kinds:?}");
-    assert!(kinds(&spilling).contains(&("runs", Kind::Spillable(40 * n))));
+    let high = spilling.high_bytes().unwrap();
+    assert!(high >= spilling.peak_bytes() + 36 * n, "{high}");
+    assert_eq!(peak["high"], high);
+    let runs = doc["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["name"] == "runs")
+        .unwrap();
     assert_eq!(
-        toy.holders().last().map(|h| (h.name, h.bytes)),
-        Some(("memory outside the ledger", toy.reserve()))
+        runs,
+        &json(&format!(
+            r#"{{"name":"runs","stage":"spilling","least_bytes":{},"most_bytes":{},
+                "elastic":true,"reclaimable":true}}"#,
+            4 * n,
+            40 * n
+        ))
     );
-    let runs = &doc["holders"].as_array().unwrap()[1];
-    assert_eq!(runs["name"], "runs");
-    assert_eq!(
-        (&runs["kind"], &runs["reclaimable"]),
-        (&json("\"spillable\""), &json("true"))
-    );
-    assert_eq!(runs["bytes"], 40 * n);
     // In a budget of its least, it fits, and takes no more than the budget.
     let tight = plan(&toy::SPILLING, spilling.peak_bytes());
     let doc = json(&tight.to_json());
@@ -2216,7 +2259,7 @@ fn bounds_plan_as_their_kind_says() {
         doc["estimate"]["peak_memory_bytes"]["high"],
         tight.peak_bytes()
     );
-    // Without a bound, a holder takes the rest of the budget at the high end.
+    // Without a bound, a holder has no most, and the run may take the whole budget.
     let d = directed(40, 160, 3).graph();
     let p = planner::plan(
         &strong(),
@@ -2226,47 +2269,58 @@ fn bounds_plan_as_their_kind_says() {
     )
     .unwrap();
     assert!(!p.bounded() && p.fits());
+    assert_eq!(p.high_bytes(), None);
     let doc = json(&p.to_json());
     let pairs: Vec<&Value> = doc["holders"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|h| h["kind"] == "unbounded")
+        .filter(|h| h["name"] == "pairs found")
         .collect();
     assert_eq!(pairs.len(), 1, "{doc}");
+    assert_eq!(pairs[0]["most_bytes"], Value::Null);
     assert_eq!(doc["estimate"]["peak_memory_bytes"]["high"], 1_u64 << 30);
 }
 
-/// When another moment of the run holds more than the kernel's phase (here the opening of
-/// the file; the builds go the same way), the holders that may still grow past it stay in
-/// the plan: the high end of the peak is the larger of the two moments' high ends, and
-/// the whole budget for a holder without a bound. A kept result runs no kernel, so its
-/// plan has a bound, and its refusal names its smallest budget.
+/// A run is a sequence of stages, and its peak is the largest: the opening of the graph
+/// file, the builds of the representations a file lacks, and the kernel's phase. The open
+/// file's indexes are held in every stage after the opening. A kept result runs no
+/// kernel, so its plan has a bound, and its refusal names its smallest budget.
 #[test]
-fn a_moment_that_holds_more_keeps_the_holders_that_may_grow() {
+fn the_peak_is_the_largest_stage() {
     let s = small();
     let n = u64::from(s.graph().nodes);
     let at = |g: &Graph, op: &Call, budget| {
         planner::plan(op, g, &machine(), &request(budget, Force::default())).unwrap()
     };
-    let high = |p: &Plan| json(&p.to_json())["estimate"]["peak_memory_bytes"]["high"].clone();
+    let names = |p: &Plan| p.stages().iter().map(|s| s.name).collect::<Vec<_>>();
     let spilling = toy::SPILLING.call([]).unwrap();
     let plain = at(&s.graph(), &spilling, PLENTY);
+    assert_eq!(names(&plain), ["spilling"]);
     let least = plain.peak_bytes() - plain.reserve();
     // The kernel's phase holds 4 bytes a node of runs at least, 40 at most.
-    for (opened, more) in [(least + 10 * n, 26 * n), (least + 100 * n, 0)] {
+    for (opened, opening_wins) in [(least + 10 * n, false), (least + 100 * n, true)] {
         let g = Graph {
             opened,
             ..s.graph()
         };
         let p = at(&g, &spilling, PLENTY);
-        assert_eq!(p.peak_bytes() - p.reserve(), opened);
-        let runs = p.holders().iter().find(|h| h.name == "runs");
+        assert_eq!(names(&p), ["opening", "spilling"]);
+        let [opening, phase] = p.stages() else {
+            unreachable!()
+        };
+        assert_eq!(opening.holders[0].name, "opening the graph file");
         assert_eq!(
-            runs.map(|h| (h.bytes, h.kind)),
-            Some((0, planner::Kind::Spillable(more)))
+            (p.peak_bytes(), opening.bytes - p.reserve()),
+            (opening.bytes, opened)
         );
-        assert_eq!(high(&p), p.peak_bytes() + more);
+        assert_eq!(phase.holders[0].name, "graph indexes");
+        assert_eq!(phase.bytes, plain.peak_bytes());
+        // The high end is the larger stage at its most: the elastic runs at 40 bytes a
+        // node pass the opening only in the first case.
+        let high = opening.most().max(phase.most());
+        assert_eq!(p.high_bytes(), high);
+        assert_eq!(high == opening.most(), opening_wins);
     }
     let d = directed(40, 160, 3);
     let g = Graph {
@@ -2274,9 +2328,8 @@ fn a_moment_that_holds_more_keeps_the_holders_that_may_grow() {
         ..d.graph()
     };
     let p = at(&g, &strong(), 1 << 30);
-    assert_eq!(p.holders()[0].name, "opening the graph file");
+    assert_eq!(p.stages()[0].name, "opening");
     assert!(!p.bounded() && p.fits());
-    assert_eq!(high(&p), 1_u64 << 30);
     let kept = Graph {
         kept: true,
         ..d.graph()
@@ -2291,6 +2344,26 @@ fn a_moment_that_holds_more_keeps_the_holders_that_may_grow() {
         .smallest_budget_bytes;
     assert_eq!(smallest, Some(refused.peak_bytes()));
     assert!(at(&kept, &strong(), refused.peak_bytes()).fits());
+    // A file without its in-lists builds them, and the projection from them, each in a
+    // stage of its own.
+    let mut lacking = directed(300, 900, 6);
+    lacking.inn = None;
+    let g = lacking.graph();
+    let p = at(&g, &pagerank("full"), PLENTY);
+    assert_eq!(names(&p), ["transposing", "pagerank"]);
+    let p = at(&g, &kcore(), PLENTY);
+    assert_eq!(names(&p), ["transposing", "merging", "kcore"]);
+    let merging = &p.stages()[1];
+    let held: Vec<&str> = merging.holders.iter().map(|h| h.name).collect();
+    assert_eq!(
+        held,
+        [
+            "graph indexes",
+            "edges turned around",
+            "edges of both directions merged",
+            "memory outside the ledger"
+        ]
+    );
 }
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
@@ -2300,7 +2373,7 @@ fn a_moment_that_holds_more_keeps_the_holders_that_may_grow() {
 #[test]
 fn every_entry_declares_what_the_engine_reads() {
     use everygraph_engine::represent::builder;
-    use everygraph_kernels::operation::{Bound, Counts, Stability, Type};
+    use everygraph_kernels::operation::{Counts, Stability, Type};
     // A new representation fails to compile here until it is placed.
     let place = |rep: Rep| match rep {
         Rep::Raw => (0, true),
@@ -2384,13 +2457,13 @@ fn every_entry_declares_what_the_engine_reads() {
                 for h in &work.holders {
                     // An exact holder names the reservations it is checked against.
                     assert!(
-                        h.bound != Bound::Exact || !h.purposes.is_empty(),
+                        h.most != Some(h.least) || !h.purposes.is_empty(),
                         "{} {}",
                         e.name,
                         h.name
                     );
                     assert!(
-                        h.bound != Bound::Unknown || e.sheet.stability == Stability::Experimental,
+                        h.most.is_some() || e.sheet.stability == Stability::Experimental,
                         "{} is stable, and {} has no bound",
                         e.name,
                         h.name
@@ -2406,7 +2479,7 @@ fn every_entry_declares_what_the_engine_reads() {
 /// bounds the run's (`check` does that for every choice).
 #[test]
 fn exact_holders_equal_what_runs_reserve() {
-    use everygraph_kernels::operation::{Bound, Counts};
+    use everygraph_kernels::operation::Counts;
     let mut graphs: Vec<(String, Stored)> = vec![
         ("directed".into(), directed(300, 900, 7)),
         (
@@ -2454,7 +2527,7 @@ fn exact_holders_equal_what_runs_reserve() {
                 .work(&counts)
                 .holders
                 .iter()
-                .filter(|h| h.bound == Bound::Exact)
+                .filter(|h| h.most == Some(h.least))
             {
                 let reserved: u64 = report
                     .purposes
@@ -2464,7 +2537,7 @@ fn exact_holders_equal_what_runs_reserve() {
                     .sum();
                 assert_eq!(
                     reserved,
-                    h.bytes(&counts),
+                    h.least(&counts),
                     "{name} {} {:?}: {}",
                     op.name(),
                     op.parameters(),
@@ -2653,7 +2726,7 @@ fn a_view_never_needs_more_than_its_parent() {
                 let work = call.work(c);
                 work.holders
                     .iter()
-                    .map(|h| h.most(c).unwrap_or_else(|| h.bytes(c)))
+                    .map(|h| h.most(c).unwrap_or_else(|| h.least(c)))
                     .sum()
             };
             for v in &views {
@@ -3224,4 +3297,150 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
     assert_eq!(plan(warm, bytes), ReadMode::Buffered);
     drop((container, file));
     std::fs::remove_file(&path).unwrap();
+}
+
+// ---- Properties on synthetic counts ---------------------------------------------------
+
+/// A graph of these counts, as a file's index gives them; nothing is read. Its data part
+/// takes 2 bytes an entry and 1 a node, its index 1 byte a node.
+fn counted_graph(
+    nodes: u32,
+    entries: u64,
+    max_degree: u32,
+    directed: bool,
+    in_lists: bool,
+) -> Graph {
+    let n = u64::from(nodes);
+    let data_bytes = entries.saturating_mul(2).saturating_add(n);
+    let in_lists = (directed && in_lists).then_some(planner::InLists {
+        data_bytes,
+        max_degree,
+    });
+    Graph {
+        path: Some("graphs/counts.eg".into()),
+        bytes: data_bytes.saturating_mul(2).saturating_add(n),
+        nodes,
+        edges: entries,
+        entries,
+        data_bytes,
+        max_degree,
+        directed,
+        repeats: false,
+        kept: false,
+        held: n * (1 + u64::from(in_lists.is_some())),
+        opened: 0,
+        inn: in_lists,
+        hints: everygraph_engine::hints::Hints::default(),
+        stored: None,
+    }
+}
+
+/// Graphs of up to 2^32 − 1 nodes and 2^40 entries, with a longest list between the
+/// average and every node, and a file that holds its in-lists or not.
+fn counts() -> impl Strategy<Value = Graph> {
+    let nodes = prop_oneof![1..200_u32, 1..=u32::MAX];
+    (
+        nodes,
+        0..=1_u64 << 40,
+        0..=1024_u64,
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(|(nodes, entries, longest, directed, in_lists, repeats)| {
+            let n = u64::from(nodes);
+            let entries = entries % (n.saturating_mul(n).min(1 << 40) + 1);
+            let average = entries.div_ceil(n);
+            let most = entries.min(n);
+            let max_degree = average + (most - average) * longest / 1024;
+            Graph {
+                repeats,
+                ..counted_graph(nodes, entries, max_degree as u32, directed, in_lists)
+            }
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// The plan is monotone at every budget: once it fits, it fits at every budget above,
+    /// and every refusal below names the same smallest budget S, at which it fits and at
+    /// S − 1 not. The holders of each stage add up to the stage, and the largest stage is
+    /// the plan's peak at the least, as planned and at the most.
+    #[test]
+    fn plans_on_synthetic_counts_are_monotone_and_add_up(
+        g in counts(),
+        pick in any::<prop::sample::Index>(),
+        steps in prop::collection::vec(0..4096_u64, 1..12),
+    ) {
+        let ops = operations(g.nodes);
+        let op = &ops[pick.index(ops.len())];
+        let plan = |b| planner::plan(op, &g, &machine(), &request(b, Force::default())).unwrap();
+        let named = match plan(1).refusal() {
+            Some(Refusal { shortfall: Some(s), .. }) => s.smallest_budget_bytes,
+            Some(_) => return Ok(()),
+            None => Some(1),
+        };
+        if let Some(s) = named {
+            prop_assert!(plan(s).fits(), "{} at its smallest budget {s}", op.name());
+            if s > 1 {
+                let below = plan(s - 1);
+                let r = below.refusal().and_then(|r| r.shortfall);
+                prop_assert_eq!(r.map(|r| r.smallest_budget_bytes), Some(Some(s)));
+            }
+        }
+        let scale = named.unwrap_or_else(|| plan(1).peak_bytes()).max(1);
+        let mut budgets: Vec<u64> = steps.iter().map(|x| scale / 1024 * x + 1).collect();
+        budgets.sort_unstable();
+        let mut fitted = false;
+        for b in budgets {
+            let p = plan(b);
+            prop_assert!(!fitted || p.fits(), "{} fits, then not at {b}", op.name());
+            fitted = p.fits();
+            prop_assert!(!fitted || p.peak_bytes() <= b);
+            if let Some(r) = p.refusal().and_then(|r| r.shortfall) {
+                prop_assert_eq!(r.smallest_budget_bytes, named);
+            }
+            for stage in p.stages() {
+                let least: u64 = stage.holders.iter().map(|h| h.least).sum();
+                let most: Option<u64> = stage.holders.iter().map(|h| h.most).sum();
+                prop_assert_eq!((least, most), (stage.least(), stage.most()));
+                prop_assert!(least <= stage.bytes && most.is_none_or(|m| stage.bytes <= m));
+            }
+            let stages = p.stages().iter();
+            prop_assert_eq!(Some(p.least_bytes()), stages.clone().map(Stage::least).max());
+            prop_assert_eq!(Some(p.peak_bytes()), stages.clone().map(|s| s.bytes).max());
+            let high = stages.map(Stage::most).collect::<Option<Vec<u64>>>();
+            prop_assert_eq!(p.high_bytes(), high.and_then(|h| h.into_iter().max()));
+        }
+    }
+}
+
+/// No figure saturates at 2^32 − 1 nodes and 2^40 entries: each plan's least, peak and
+/// high are far below 2^64, and above those of a graph of half the counts.
+#[test]
+fn plans_do_not_saturate_at_the_largest_counts() {
+    for directed in [false, true] {
+        let large = counted_graph(u32::MAX, 1 << 40, u32::MAX, directed, true);
+        let half = counted_graph(u32::MAX / 2, 1 << 39, u32::MAX / 2, directed, true);
+        for op in operations(u32::MAX) {
+            let plan = |g: &Graph| {
+                planner::plan(&op, g, &machine(), &request(1, Force::default())).unwrap()
+            };
+            let (p, q) = (plan(&large), plan(&half));
+            if p.refusal().is_some_and(|r| r.error == "Unsupported") {
+                continue;
+            }
+            let what = format!("{} {:?} directed {directed}", op.name(), op.parameters());
+            assert_eq!(p.bounded(), q.bounded(), "{what}");
+            let highs = p.high_bytes().zip(q.high_bytes());
+            let pairs = [
+                (p.least_bytes(), q.least_bytes()),
+                (p.peak_bytes(), q.peak_bytes()),
+            ];
+            for (a, b) in pairs.into_iter().chain(highs) {
+                assert!(a < 1 << 60 && a > b, "{what}: {a} against {b}");
+            }
+        }
+    }
 }

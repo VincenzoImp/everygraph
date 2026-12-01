@@ -3,7 +3,7 @@
 //! Derived representations (ADR 0032): what the engine builds from a graph file for a
 //! call that needs it, as `LAGraph` builds the cached properties of a matrix. Each
 //! representation the engine keeps ([`Rep`], declared beside the operations) has a
-//! [`Builder`] entry, with its counted work and the kind of its bound, beside the code
+//! [`Builder`] entry, with its counted work and whether it is exact, beside the code
 //! that builds it. The planner adds a builder to a plan when the call's needs ask for its
 //! representation and the file and the session do not have it; a session keeps what was
 //! built for later calls while it fits (`run::Session`).
@@ -27,7 +27,7 @@ use everygraph_format::adjacency::{
     union_degrees,
 };
 use everygraph_kernels::edge_map::{Error, Raw, one_segment, one_segment_mut};
-use everygraph_kernels::operation::{Bound, Rep};
+use everygraph_kernels::operation::Rep;
 
 use crate::planner::{Graph, InLists};
 
@@ -38,8 +38,8 @@ pub struct Built {
     pub held: u64,
     /// The most the build holds, the representation included.
     pub peak: u64,
-    /// The kind of the bound of both.
-    pub bound: Bound,
+    /// Whether both are exact; else they are upper bounds.
+    pub exact: bool,
     /// Bytes of compressed lists it reads.
     pub bytes_read: u64,
 }
@@ -104,7 +104,7 @@ fn raw_work(g: &Graph, _: usize, _: InLists) -> Built {
     Built {
         held: bytes,
         peak: bytes,
-        bound: Bound::Exact,
+        exact: true,
         bytes_read: g.data_bytes,
     }
 }
@@ -134,7 +134,7 @@ fn in_lists_work(g: &Graph, _: usize, inn: InLists) -> Built {
     Built {
         held,
         peak: encoding.max(held),
-        bound: Bound::Upper,
+        exact: false,
         // It decodes the out-lists twice: it counts, then it fills.
         bytes_read: 2 * g.data_bytes,
     }
@@ -175,7 +175,7 @@ fn projection_work(g: &Graph, threads: usize, inn: InLists) -> Built {
     Built {
         held,
         peak: merging,
-        bound: Bound::Upper,
+        exact: false,
         // It decodes both lists twice: it counts, then it fills.
         bytes_read: 2 * (g.data_bytes + inn.data_bytes),
     }

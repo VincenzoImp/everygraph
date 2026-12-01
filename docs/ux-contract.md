@@ -266,7 +266,7 @@ In a terminal the space between a number and its unit is an ordinary space.
 | `machine` | Physical cores and hardware threads; memory installed and free, and a container limit if there is one; free disk. | `machine` |
 | `budget` | The memory budget and where it came from (the argument, the environment, the default); threads. | `budget` |
 | `regime` | How the operation will run, as one of four names, and the reason with its arithmetic; the read mode and the resident share. | `plan`; `reads` in `explain` |
-| `holders` | Each holder of memory (per-node state, buffers, indexes, a resident share of the edges), its bytes and whether it can shrink. They add up to the peak. | the step table |
+| `holders` | Each holder of memory (per-node state, buffers, indexes, a resident share of the edges), the stage of the run it belongs to, the bytes it needs at the least and the bytes it can reach, and whether it can work in less. The holders of a stage add up to it; the largest stage is the peak. | the step table |
 | `steps` | For `explain`: each step, where its data is, the memory it holds, the work it does (passes, or a bound on them). | the step table |
 | `phases` | The phases in order, each with its counted work and whether it will be reused from an earlier run. | `phases` (dry run); the progress lines |
 | `estimate` | Peak memory, scratch disk, output size. Each is a value with a range and a basis (§ 3.3). No time. | `needs` |
@@ -944,11 +944,15 @@ result document of `docs/api-sketch.md` § 5.3:
     "holder": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "bytes", "kind", "reclaimable"],
+      "required": [
+        "name", "stage", "least_bytes", "most_bytes", "elastic", "reclaimable"
+      ],
       "properties": {
         "name": {"type": "string"},
-        "bytes": {"$ref": "#/$defs/count"},
-        "kind": {"enum": ["exact", "upper", "spillable", "unbounded"]},
+        "stage": {"type": "string"},
+        "least_bytes": {"$ref": "#/$defs/count"},
+        "most_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "elastic": {"type": "boolean"},
         "reclaimable": {"type": "boolean"}
       }
     },
@@ -1011,12 +1015,20 @@ result document of `docs/api-sketch.md` § 5.3:
 `regime.ratio` is `working_bytes / budget.memory_bytes` (P-6), unrounded; the text
 rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the scratch
 root; the job's own directory inside it is named in § 5.3. `holders` are what the
-operation holds at its peak, the memory outside the ledger (P-21) among them, and add up
-to `estimate.peak_memory_bytes.high`: a spillable holder counts what it may take beyond
-its least, and a holder without a bound the rest of the budget. A holder's `kind` is the
-kind of its bound: `exact`, `upper`, `spillable` (it needs its least and takes more when
-the budget has room) or `unbounded` (no bound; only an experimental operation has one).
-`reclaimable` is true for a spillable holder and for a representation the session keeps
+operation holds, stage by stage, the memory outside the ledger (P-21) among them. A
+stage is a moment of the run whose holders are held together: the opening of the graph
+file (`opening`), the build of a representation, the operation's own phase; `stage`
+names it, as its phase is named where it is one. A holder needs `least_bytes` at the
+least and can reach `most_bytes`, which is null when no bound is known before the run
+(only an experimental operation has such a holder); an exact holder has the two equal.
+`elastic` is true for a holder that can work in less than its `most_bytes`: it spills to
+scratch or shrinks. The largest sum of `least_bytes` over the stages is
+`estimate.peak_memory_bytes.low`. Its `value` is what the plan counts, and the smallest
+budget it runs in: in its largest stage, each holder's `most_bytes`, or its `least_bytes`
+when it is elastic or has no bound. Its `high` is the largest sum of `most_bytes`, but
+at most the budget when that is more than `value`, and the budget when a holder has no
+bound: the ledger refuses a reservation past the budget (P-7).
+`reclaimable` is true for an elastic holder and for a representation the session keeps
 beside the call, which a later call that needs the room drops. `regime.read_mode` is null for a build that writes only, and
 `regime.read_mode_reason` for every build: it says why an operation on a graph reads
 its edges as it does (§ 3.2). `measured` is null before a run (P-20). A key whose value the platform does not
@@ -1077,10 +1089,10 @@ and three of the four phases are left out here, not in the real output):
     "resident_share": 0
   },
   "holders": [
-    {"name": "sort buffers", "bytes": 5100000000, "kind": "upper",
-     "reclaimable": false},
-    {"name": "identifier table", "bytes": 800000000, "kind": "upper",
-     "reclaimable": false}
+    {"name": "sort buffers", "stage": "identifiers", "least_bytes": 4500000000,
+     "most_bytes": 5100000000, "elastic": true, "reclaimable": true},
+    {"name": "identifier table", "stage": "identifiers", "least_bytes": 800000000,
+     "most_bytes": 1400000000, "elastic": false, "reclaimable": false}
   ],
   "measured": null,
   "phases": [
