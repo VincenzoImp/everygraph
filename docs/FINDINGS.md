@@ -30,6 +30,14 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § M1-05 | A hierarchy the map can use (#19) | official rows idle, others exploratory |
 | § M1-18 | Our layout against published large-graph layouts (#175) | shared; deterministic metrics |
 | § M1-03 | The async Louvain collapse on Friendster (#17) | shared; exploratory |
+| § M1-04 | The sub-round rule of deterministic Leiden (#18) | shared; exploratory |
+| § M1-06 | Connections on the map with nothing selected (#20) | shared; counts load-independent |
+| § M1-07 | Layout area and the gap between top regions (#21) | shared; deterministic metrics |
+| § M1-09 | Node orders against our codec and kernels (#23) | shared; sizes load-independent |
+| § M1-12 | The lab viewer without a discrete GPU (#26) | shared; exploratory |
+| § M1-14 | Seeded relabelling at ingest (#146) | shared; sizes and Q load-independent |
+| § M1-15 | mmap hints and a budgeted block cache (#172) | shared; bytes load-independent |
+| § Official product runs against their targets | The streamed regime (#46) and parity with GAP, missed | idle |
 | § Review 2026-12 | Which numbers above the review refuted, corrected or narrowed, and its own experiments | exploratory; one official file cited |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
@@ -1561,6 +1569,278 @@ cannot exclude a rare collapse.
 (θ = 0.001), in Louvain and Leiden local moving. The iteration cap stays as a bound on work,
 not as a guard. Not done: 32 threads, unlimited memory, an idle full-graph run, the rule in
 the deterministic branch, θ other than 0.01 and 0.001, non-social graphs.
+
+---
+
+## M1-04 — the sub-round rule of deterministic Leiden (#18; 2026-11-26, shared machine)
+
+**Every time and every det/async ratio here is exploratory** (load average 15–37; other
+processes kept 3–23 cores busy). Modularity, hashes, sub-round counts, iterations and work
+do not depend on load. Write-up and rows: `lab/m1-04-det-leiden-scaling/README.md` and
+`results/` (PR #208). Code: `lab/b2-leiden` (f64 weights) and `lab/m1-02-ooc-leiden` for
+Friendster; the drivers are `79446ebc88b2:lab/m1-04-det-leiden-scaling/ab.py`,
+`counts.py` and `seeds.sh`. In-process kernel time, no `fsync`, 8 GiB limit (24 GiB for
+Friendster), at most 16 threads. Ratios are medians of in-block ratios over 5 rounds.
+
+**The rule.** Sub-rounds per level = clamp(next_pow2(n_level / 65536), 4, 1024) (`L64k`),
+a function of the current level's vertex count only. It is the rule of
+`everygraph-community`.
+
+| Measure (lj, orkut; 1 and 3 iterations) | Today's rule (`auto`, 256–1,024) | `L64k` | Source |
+|---|---|---|---|
+| det/async time, 16 threads (exploratory) | lj 3.39, 3.15; orkut 2.55, 2.09 | lj 2.04, 1.86; orkut 1.53, 1.43 | `results/summary-lj-orkut.json` |
+| time ÷ `auto`'s, 16 threads (exploratory) | 1.00 | 0.59–0.73 | same |
+| time ÷ `auto`'s, 4 threads (exploratory) | 1.00 | 0.74–1.03 | same |
+| sub-rounds, all threads / one thread (lj, 1 iteration) | 3,087 / 15,809 | 905 / 239 | `results/counts-lj-orkut.jsonl` |
+| mean modularity over 7 schedule seeds (lj 1 it., orkut 1 it.) | 0.7506, 0.6702 | 0.7506, 0.6721 | `results/seeds-lj-orkut.jsonl` |
+| levels ended at the 20-iteration cap (lj 1 it., orkut 1 it.) | 1, 0 | 6, 2 | `results/counts-lj-orkut.jsonl` |
+
+- **A small constant (4–64 sub-rounds) does not work.** It raises total work 1.4–2.3×
+  (lj, 1 iteration: 10.4–16.6 level-0 passes against 7.5), and 1–9 levels end at the cap.
+- **Determinism holds for every rule:** one hash per (graph, iterations, rule) over 1, 4
+  and 16 threads, 36 of 36 combinations; 0 disconnected communities.
+- **Missed: the ≤ 1.5× target at 16 threads.** Target 1.5×; measured lj 2.04 and 1.86,
+  orkut 1.53 and 1.43 (exploratory, loaded machine). The rest of the cost is level-0 local
+  moving (1.5–2.1× async) and refinement (1.8–3×), which no sub-round rule changes, and
+  non-convergence on coarse levels.
+- **Found, not asked:** deterministic modularity on orkut is about 1 point below async at
+  1 iteration (0.6702–0.6725 over 7 seeds against 0.6816 over 11 runs); on lj it is
+  slightly higher (0.7498–0.7511 against 0.7494).
+- **Friendster** (out of core, 24 GiB, 16 threads, one run each, exploratory): det/async
+  `auto` 1.44, `L64k` 1.31; Q 0.6055–0.6057; hashes identical at 8 and 16 threads.
+- **1 thread:** det/async 0.95 (lj) and 1.24 (orkut), one round, loaded.
+
+**Not done.** No idle-machine run: the official table (`79446ebc88b2:bench/specs/det-leiden.toml`)
+was never run and is owned by #259 (m4-12-performance-pass). No per-phase profile
+(barrier wait, decide, commit); the afterburner and colouring candidates were not tried.
+
+---
+
+## M1-06 — connections on the map with nothing selected (#20; 2026-11-26, shared machine)
+
+**Counts and checks are load-independent; frame-time ratios are exploratory** (load 1–55,
+states interleaved in one page). Sources: `lab/m1-06-edge-rendering/results/` and PR #275,
+which holds the commands. Graphs: lj and orkut, the lab map (cap-64 hierarchy, lab tiles).
+The design choice is in `design/DECISIONS.md` (2026-11-26, "Connections with nothing
+selected").
+
+- **The exact matrix of each parent's children.** Oracle on every tree node: 0
+  mismatches on 1,579,902 (lj) and 857,967 (orkut) nodes; all 34,681,189 and 117,185,083
+  edges assigned. The pair weights of the 26 lj top regions that are level-6 communities
+  equal lab b2's quotient graph on 325 pairs (`results/overview_{lj,orkut}.json`).
+- **The strongest links alone miss the coupled pairs.** On lj the 12 heaviest links show
+  25% of the weight between the 71 top regions; 11 of 12 touch the largest region; 0 of the
+  10 most tightly coupled pairs are among them. On orkut (14 top regions) 12 links show 79%.
+  The matrix shows 100% (same files).
+- **Bytes** (load-independent): the matrices of every parent are 11.2 MB gzip on lj (1.25%
+  of the 895 MB map) and 8.5 MB on orkut (1.10%); largest parent block 11.9 KB and 6.2 KB.
+  The top-partner glyph adds about 2.2% (lj) and 1.5% (orkut) of raw tile bytes: arithmetic
+  from bubble counts (`results/tiles_*.json`), not a rebuilt tile.
+- **Frame cost** (exploratory, Canvas 2D preview, 1080×807; Chromium on the GPU,
+  SwiftShader, Firefox): glyph 1.01–1.10× a plain frame, 12 ribbons 1.14–1.20×, 50 ribbons
+  1.25–1.50×, a 20-link selection 1.45–1.86× (`results/preview_*.json`).
+- **Zoom consistency** (load-independent): 36,293 lj nodes (0.91%) and 20,544 orkut nodes
+  (0.67%) appear at one zoom, vanish at the next and come back; no region vanishes
+  (`results/popping_{lj,orkut}.json`).
+- **Contrast:** the light theme's region outlines d3 and d5 measure 2.67–2.68:1 against
+  their tint, below WCAG 1.4.11's 3:1 (`results/contrast.json`); for #77.
+
+**Not done.** The task study with 3–5 people (no participants; moved to #73). Distance-
+adaptive aggregation, per-tile bundling and ego edges from a per-node section were not
+prototyped; ego-edge bytes were not measured.
+
+---
+
+## M1-07 — layout area and the gap between top regions (#21; 2026-11-26, shared machine)
+
+**Quality metrics and areas are deterministic; times are exploratory** (load 6–147).
+Write-up and every row: `lab/m1-07-layout-area/results/README.md` (PR #258). Code:
+`lab/e-map/gmap`; lj and orkut, the m1-18 hierarchy, 8 threads, f32 positions.
+
+| Measure (lj, orkut) | `hcls` (disc packing + stress) | `cells` (power-diagram cells) | `cellsd` (cells inside bubbles) |
+|---|---|---|---|
+| map area covered by node discs | 1.7%, 1.7% | 64.0%, 65.8% | 8.9%, 7.7% |
+| NP₁ | 0.335, 0.115 | 0.197, 0.093 | 0.286, 0.109 |
+| ground-truth 10-NN | 0.792, 0.533 | 0.755, 0.493 | 0.783, 0.524 |
+| top-region edges ÷ random pair (median) | 1.037, 0.876 | 1.024, 0.924 | 1.030, 0.908 |
+| time at 1 thread ÷ `hcls` (exploratory) | 1.00 | 2.92, 2.36 | 5.41, 3.27 |
+
+- **Cells give 39–40× more area to nodes but lose every local and community measure** and
+  do not fit the approved bubble style. The layout to build (#67) is `hcls`.
+- **The gap between top regions is not member placement.** A pull of each child towards
+  its outside neighbours (`hclsb`) moves the regions' centroids with it; the facing measured
+  from the centroid stays 0.02 (lj) and 0.00 (orkut), and 3×–100× stronger pulls change
+  nothing (`gap_extra_<g>.json`). On lj an edge between top regions goes to the region
+  ranked 46th of 70 by centroid distance (median); only 2.6% go to one of the 3 nearest.
+- **Determinism:** positions, tree and order byte-identical at 1 and 8 threads, 36 of 36
+  files (`determinism.txt`).
+
+**Not done.** Disc packing with compaction or a larger φ; a placement of linked top
+regions next to each other; any idle-machine time.
+
+---
+
+## M1-09 — node orders against our codec and kernels (#23; 2026-11-26, shared machine)
+
+**Sizes, log-gap costs and modularity are load-independent; kernel ratios are
+exploratory** interleaved A/B in one process (load 25–75; A/A rows within ±7% on CPU
+time, up to 0.64 on wall time). Write-up and rows: `lab/m1-09-hierarchy-order/results/README.md`
+(PR #241). Codec: `everygraph-format` codec 0, index included. Kernels: the edge-map proof
+kernels, 16 threads.
+
+Codec 0 bits per entry, change against the input ids (`results/summary.txt`):
+
+| order | lj | orkut | twitter-sym | Friendster |
+|---|---|---|---|---|
+| random | +25.8% | +16.0% | +31.3% | +5.3% |
+| Leiden hierarchy DFS | −14.2% | −12.2% | +7.6% | −15.2% |
+| hierarchy DFS, cap 64 | −16.7% | −13.6% | +11.5% | not run |
+| BP (lab) | −12.5% | −16.4% | −8.3% | not run |
+
+- **No order is better on every graph.** twitter-sym's input ids are already a good order:
+  the hierarchy DFS makes it 7.6–11.5% larger. A default order must not make a graph worse.
+- **The log-gap cost predicts our bits:** Pearson 0.998–1.000 within each graph across its
+  orders, so an order can be ranked from one pass without encoding.
+- **BV gains more than our codec from the same order:** best order −24% (lj) and −29%
+  (orkut) BV bits against −16.7% and −16.4% for codec 0 (`results/bv.jsonl`).
+- **Random ids slow every kernel on every graph** (exploratory): PageRank 1.05–2.08×, BFS
+  1.07–1.61×, WCC 1.09–2.08×, wall and CPU time both above 1 in every row.
+- **BP is slow:** 74 s (lj), 282 s (orkut), 9,714 s (twitter-sym) at 16 threads on the
+  loaded machine (exploratory). Our BP is weaker than the paper's on LiveJournal (11.91 BV
+  bits against their 10.73; different graph files, not like for like).
+
+**Not done.** uk-2005 (not in the data directory); LLP and BP on Friendster; LLP on
+twitter-sym; the layout half of the issue; production kernels; any idle-machine time.
+
+---
+
+## M1-12 — the lab viewer without a discrete GPU (#26; 2026-11-26, shared machine)
+
+**Every time is exploratory** (load 1–55, `lab/m1-12-viewer-no-gpu/results/load.txt`):
+ratios within one run, or frames drawn per second. Bytes are load-independent. Sources:
+`lab/m1-12-viewer-no-gpu/results/` and PR #275, which holds the commands. Headless
+Chromium 159 on the RTX 4090 and on SwiftShader; lj and orkut lab maps.
+
+- **On the GPU** a frame (draw + `readPixels`) stays at or below the 0.2 ms timer
+  resolution in every view, and the session draws 60 frames per second
+  (`results/viewer_{lj,orkut}_chromium-gpu.json`).
+- **On SwiftShader, caps on entities help only down to about 600;** below that, pixels set
+  the cost. At node level a 600 cap gives 0.37–0.54 of the uncapped frame; half resolution
+  plus 600 gives 0.16–0.21 (`results/viewer_*_chromium-swiftshader*.json`).
+- **The software defaults:** half resolution while moving, 600 edges and nodes, draw only
+  on change: 25–40 frames per second while moving in the scripted dive, also with 4 CPUs,
+  against 5–11 fixed. The adaptive caps gave 15–33 and oscillated; they stay off by default.
+- **First view:** lj 161,383 B in 18 requests, orkut 134,820 B in 17, in every configuration.
+- **Firefox:** headless Firefox 159 cannot create WebGL on this host
+  (`results/firefox_webgl.jsonl`); the viewer then shows its message. Range requests,
+  workers, `DecompressionStream` and `OffscreenCanvas` work in both browsers
+  (`results/probe.json`).
+
+**Not done.** No integrated Intel or AMD GPU, no Apple-silicon laptop, no Safari, no Firefox
+with a display: this host has none. Moved to #77.
+
+---
+
+## M1-14 — seeded relabelling at ingest (#146; 2026-11-26, shared machine)
+
+**Answered in part** by the m1-09 runs (PR #241; `lab/m1-09-hierarchy-order/results/README.md`,
+section "#146 (m1-14)"). Sizes and modularity are load-independent; kernel ratios are
+exploratory, as in § M1-09.
+
+- **A random relabelling costs storage:** codec 0 +25.8% (lj), +16.0% (orkut), +31.3%
+  (twitter-sym), +5.3% (Friendster); BV +61% and +31% on lj and orkut.
+- **It slows every kernel on every graph** (§ M1-09).
+- **Leiden quality in RAM** (lab b2, 16 threads, 3 async runs each; `results/leiden_orders.jsonl`):
+
+| graph | stored order, visit | Q |
+|---|---|---|
+| lj | input ids, block order (ADR 0015) | 0.7491–0.7505 |
+| lj | BP, storage order | 0.7548–0.7566 |
+| lj | random, storage order | 0.7476–0.7549 |
+| orkut | input ids, block order | 0.6756–0.6829 |
+| orkut | BP, storage order | 0.6631–0.6731 |
+| orkut | random, storage order | 0.6663–0.6838 |
+
+  On lj BP in storage order matches block order; on orkut both locality orders stay 0.5–1
+  point of Q below block order. Deterministic mode gives one Q per order, the same for both
+  visits.
+- **Decision:** no relabelling at ingest; ADR 0015's order stays.
+
+**Not done.** The out-of-core arm at 16, 8 and 4 GiB, the issue's motivating case, was never
+run; it moved to #60 (m4-04-ooc-leiden). "Leiden's quality does not need relabelling"
+rests on lj only. The web and road families and three seeds were not run.
+
+---
+
+## M1-15 — mmap hints and a budgeted block cache (#172; 2026-11-26, shared machine)
+
+**Bytes read are load-independent; times are exploratory** (load 14–34). Write-up and rows:
+`lab/m1-15-mmap-hints-block-cache/results/README.md` (PR #221); decision in ADR 0029.
+Friendster, 16 threads; bytes are the process's `read_bytes`, page-fault reads included.
+Code: `lab/e-map/gmap`, `lab/m1-02-ooc-leiden` (`src/bcache.rs`), and
+`79446ebc88b2:lab/m1-15-mmap-hints-block-cache/cgprobe.py`.
+
+| Case | Default advice | `MADV_RANDOM` | Lab block cache, 4 KiB frames | Source |
+|---|---|---|---|---|
+| layout, uncompressed CSR 15.5 GB, 16 GiB | 578–652 GB | 0.163× the bytes | — | `layout_16g.jsonl` |
+| Leiden level-0 local moving + refinement, 8 GiB | 375 GB | 0.152–0.154× (per phase) | 62.5 GB | `leiden_ooc.jsonl`, `leiden_cache*.jsonl` |
+| same, 4 GiB | 799–933 GB | 0.073–0.088× (per phase) | 87.3 GB | same |
+| cold `neighbors` query | 256 KiB | 8.2 KiB | — | `pq_cold.jsonl` |
+
+- **`MADV_RANDOM` hurts when the working set fits:** the layout under 32 GiB read 133.6 GB
+  against 15.3 GB and took 2.9× the time, because global reclaim took the unprotected
+  pages (one run, exploratory).
+- **Whole-run `MADV_RANDOM` is wrong for Leiden:** its sequential aggregation becomes
+  1.44–1.58× slower (exploratory). Per-phase advice is ADR 0029's decision.
+- **Missed: the ≤ 1.5× time target of the block cache.** Target: level-0 local moving at
+  8 GiB within 1.5× of in RAM. Measured: 1.9–2.2× (80.9–91.3 s against 42.0 s in RAM, same
+  session, exploratory). Its reads are synchronous.
+- The product block cache built later read more bytes than `MADV_RANDOM` at equal memory
+  (§ Review 2026-12, N6) and is deleted (#411, f0-06-block-cache).
+
+**Not done.** No official run: the `mmap-hints` run
+(`79446ebc88b2:bench/specs/mmap-hints.toml`) is dropped, because the cache it compared is
+deleted. One graph, one layout hierarchy, async Leiden only; `MADV_SEQUENTIAL` not tested.
+
+---
+
+## Official product runs against their targets (2026-11-27, idle machine)
+
+Two official runs of the product missed the targets that their issues set. Each row is
+target, measured, source. Like-for-like conditions are in the row.
+
+**Streamed regime (#46; D-08).** `bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl`:
+Friendster, PageRank f32, 10 iterations, 16 threads, in-process kernel time, compressed
+storage streamed in 4 MiB windows with buffered reads, against the same kernel with the
+compressed graph in the heap (20 GiB limit). Medians of 3 repetitions.
+
+| Target | Measured |
+|---|---|
+| streamed ÷ in memory ≤ 1.35× at 2 GiB (#46; ADR 0011) | **1.47×** (51.0 s against 34.7 s) |
+| anonymous peak ≤ 1.6 GB | **1.70 GB** at 2, 4 and 8 GiB |
+| twitter-sym repeated scans, raw stream ÷ compressed stream 4× (PageRank f32, 8 GiB) | **1.87×** (26.8 s against 14.4 s; best of 3 in one process, median of 3 processes) |
+
+In the same file, components (sampled) streamed under 8 GiB take 2.1× the time in memory
+(1.01 s against 0.48 s). The cause is the buffered read mode (ADR 0011, "The product's
+streamed regime (#46) and the review of 2026-12"; exploratory).
+
+**Parity with GAP (the M3 exit bar).** `bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`:
+orkut, uncompressed arrays in memory, 16 threads, in-process kernel time, medians of 6
+processes (`bench/results/README.md`). Target: GAP's time. Everygraph ÷ GAP:
+
+| Kernel | Measured |
+|---|---|
+| BFS with parents | 5.4× (0.0836 s against 0.0156 s) |
+| connected components | 1.43× (0.0181 s against 0.0127 s) |
+| SSSP, f64 costs | 1.25× (0.232 s against 0.185 s) |
+| PageRank, f64, 20 iterations | 1.11× (0.505 s against 0.456 s) |
+
+Causes and work: REPORT § 4.2 (`docs/research/review-2026-12/REPORT.md`), #437
+(f2-04-bfs-parents) and #438 (f2-05-kernel-gaps). One graph, one host.
+
+**Promised official runs that were not run** (D-23): the `det-leiden` table (§ M1-04) is
+owned by #259 (m4-12-performance-pass); the product build on Friendster of m2-08 by #439
+(f2-06-ingest-product); `mmap-hints` (§ M1-15) is dropped.
 
 ---
 
