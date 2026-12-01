@@ -66,6 +66,11 @@ runners = "{repo}/bench/runners"
 py = "{runners}/.venv/bin/python"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "orkut", "roadnet-ca", "friendster"]
+
+[[prepare]]
 name = "build-bench"
 cwd = "{repo}"
 command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-kernels", "--example", "edge_map_bench"]
@@ -77,7 +82,7 @@ shell = """
 set -e
 for g in orkut roadnet-ca; do
   if [ ! -d {stores}/$g ]; then
-    {bench} encode --graph {data}/csr/$g --out {stores}/$g.part > /dev/null
+    {bench} encode --graph {data}/export/$g --out {stores}/$g.part > /dev/null
     mv {stores}/$g.part {stores}/$g
   fi
 done
@@ -99,7 +104,7 @@ memory_limit = "16G"
 shell = """
 set -e
 if [ ! -d {stores}/friendster ]; then
-  {bench} encode --graph {data}/csr/friendster --out {stores}/friendster.part > /dev/null
+  {bench} encode --graph {data}/export/friendster --out {stores}/friendster.part > /dev/null
   mv {stores}/friendster.part {stores}/friendster
 fi
 """
@@ -119,7 +124,7 @@ if [ ! -x {gap}/gapbs/sssp ]; then
   make -C {gap}/gapbs bfs sssp > /dev/null
 fi
 for kind in sg wsg; do
-  [ -s {gap}/orkut.$kind ] || {py} {runners}/run.py convert $kind --graph {data}/csr/orkut --out {gap}/orkut.$kind
+  [ -s {gap}/orkut.$kind ] || {py} {runners}/run.py convert $kind --graph {data}/export/orkut --out {gap}/orkut.$kind
 done
 """
 needed_by = ["gap"]
@@ -128,7 +133,7 @@ needed_by = ["gap"]
 name = "gap"
 group = "gap"
 description = "GAP Benchmark Suite BFS and SSSP (Δ = 2) on orkut from the same source, 5 trials"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 threads = [1, 16]
 matrix = { kernel = ["bfs", "sssp"] }
 command = ["sh", "-c", "OMP_NUM_THREADS={threads} exec {py} {runners}/run.py gap {kernel} --graph {dataset} --work {gap} --threads {threads}"]
@@ -143,7 +148,7 @@ primary = "seconds"
 name = "pagerank"
 group = "pagerank"
 description = "PageRank f64 and f32, 20 iterations, orkut, raw and compressed, 1, 4 and 16 threads"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 threads = [1, 4, 16]
 matrix = { kernel = ["pr64", "pr32"], source = ["raw", "compressed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/orkut", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
@@ -160,7 +165,7 @@ primary = "seconds"
 name = "traversal"
 group = "traversal"
 description = "Direction-optimizing BFS without and with parents, and BFS from 64 sources, on orkut and roadnet-ca"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 threads = [1, 16]
 matrix = { graph = ["orkut", "roadnet-ca"], kernel = ["bfs", "bfs-parents", "msbfs"], source = ["raw", "compressed"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--store", "{stores}/{graph}", "--source", "{source}", "--kernel", "{kernel}", "--threads", "{threads}", "--reps", "5"]
@@ -176,7 +181,7 @@ primary = "seconds"
 name = "sssp"
 group = "sssp"
 description = "SSSP by Δ*-stepping with bucket fusion: a sweep of the bucket width around the data rule"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["orkut", "roadnet-ca"], costs = ["uniform", "skewed"], scale = ["0.0625", "0.25", "1", "4", "16"] }
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "sssp", "--costs", "{costs}", "--delta-scale", "{scale}", "--threads", "{threads}", "--reps", "5"]
 conditions = { graph = "{graph}", code = "everygraph-kernels sssp", costs = "{costs}", delta = "data rule × {scale}", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations", build = "release, fat LTO, no target-cpu=native" }
@@ -206,7 +211,7 @@ primary = "seconds"
 name = "eigenvector"
 group = "pagerank"
 description = "Eigenvector centrality, 20 iterations, orkut"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 command = ["{bench}", "run", "--graph", "{dataset}", "--source", "raw", "--kernel", "eig", "--threads", "{threads}", "--reps", "5"]
 conditions = { graph = "orkut", code = "everygraph-kernels eigenvector", storage = "raw, in the heap", level = "in-process kernel time, 5 iterations" }
 record_json = { hash = "/hash" }
@@ -227,7 +232,7 @@ warmup = 0
 # read from storage. Every row records read_bytes, pgmajfault and refaults.
 cache = "cold"
 dataset_path = "{work}/stores/friendster"
-command = ["{bench}", "run", "--graph", "{data}/csr/friendster", "--store", "{dataset}", "--source", "mmap", "--kernel", "bfs", "--threads", "{threads}", "--reps", "1"]
+command = ["{bench}", "run", "--graph", "{data}/export/friendster", "--store", "{dataset}", "--source", "mmap", "--kernel", "bfs", "--threads", "{threads}", "--reps", "1"]
 conditions = { graph = "friendster", code = "everygraph-kernels traversal", storage = "compressed data part memory-mapped, 2 GiB limit, evicted before the run", level = "in-process kernel time" }
 record_json = { hash = "/hash" }
 metric = [

@@ -24,7 +24,6 @@ cites are deleted; git keeps them.
 | Directory | Question | Record | Outcome | Why |
 |---|---|---|---|---|
 | `a-baselines` | What do NetworKit, igraph, GVE and DuckDB do on this machine? | FINDINGS § B1, § B2, § Idle-machine re-runs | kept | reference tools, not ours; `baselines.toml` |
-| `b1-core` | Ingest, kernels, larger-than-RAM execution | FINDINGS § B1 | kept: only `glab ingest`, `glab verify` and `glab evict` | they write the `glab-csr-v0` directories (below) that most specs and `bench/runners` read; the kernels, the semi-external runs, the oracle adapter and the scripts are deleted (product: #47–#50, #46) |
 | `b2-leiden` | Parallel and deterministic Louvain/Leiden, hierarchy | FINDINGS § B2 | kept | reference arm of `leiden.toml` and `references.toml`: production Leiden is slower than it (#259) |
 | `c-compression` | Adjacency codecs, ordering, cold scans | FINDINGS § C | code deleted | codec #30 is in `everygraph-format` |
 | `e-map` | Layout, tile pyramid, PMTiles container, WebGL2 viewer | `REPORT.md`, FINDINGS § E | kept | layout, tiles and viewer are not in the product yet (#67, #69, #71); #280 runs `gmap layout` |
@@ -58,8 +57,7 @@ cites are deleted; git keeps them.
 Benchmark specs that measured a lab prototype as the product are retired
 (`bench/README.md`, "Retired specs").
 
-**The `glab-csr-v0` format.** `lab/b1-core` (`glab ingest`) writes one directory per
-graph under `$EVERYGRAPH_DATA/csr/`: `meta.json` (n, edges, flags), `offsets.u64`
-(n + 1 little-endian values), `targets.u32` (symmetric, sorted per node, no duplicates,
-no self-loops) and `ids.u64` (the input id of each dense id). `glab verify` checks one.
-Datasets and build outputs are not in the repository.
+**Inputs.** Lab code that still runs reads the raw CSR directories that
+`everygraph-bench export` writes from the product's graph files (`bench/README.md`,
+"Inputs"). The first lab's ingest and its results are in git only; documents cite them
+as `79446ebc88b2:lab/b1-core/…`. Datasets and build outputs are not in the repository.

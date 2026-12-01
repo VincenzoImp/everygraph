@@ -82,8 +82,8 @@ struct Output {
 }
 
 impl Output {
-    fn u32s(cells: &[AtomicU32]) -> Self {
-        let words = cells.iter().map(|c| u64::from(c.load(Relaxed))).collect();
+    fn u32s<'a>(cells: impl Iterator<Item = &'a AtomicU32>) -> Self {
+        let words = cells.map(|c| u64::from(c.load(Relaxed))).collect();
         Self { words, width: 4 }
     }
 
@@ -138,9 +138,9 @@ fn whole<S: Source>(plan: &Plan<'_, '_, S>, kernel: &str, memory: &Memory) -> Ou
                 sample: true,
                 ..WccOptions::default()
             };
-            Output::u32s(&wcc(plan, memory, options).expect("wcc").0)
+            Output::u32s(wcc(plan, memory, options).expect("wcc").iter())
         }
-        "kcore" => Output::u32s(&kcore(plan, memory).expect("kcore").0),
+        "kcore" => Output::u32s(kcore(plan, memory).expect("kcore").iter()),
         other => panic!("unknown --kernel {other}"),
     }
 }
@@ -214,7 +214,7 @@ fn main() {
                     };
                     let hops = bfs(&plan, Some(&plan), s, &p, &memory).expect("bfs");
                     secs.push(t.elapsed().as_secs_f64());
-                    Output::u32s(&hops.distance)
+                    Output::u32s(hops.distance.iter())
                 } else {
                     let d = sssp(&plan, &costs, s, &Sssp { delta: width }, &memory).expect("sssp");
                     secs.push(t.elapsed().as_secs_f64());

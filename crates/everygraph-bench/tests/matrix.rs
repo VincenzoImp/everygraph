@@ -10,19 +10,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
 use everygraph_bench::matrix::report::{guarantees, regrets, steps};
 use everygraph_bench::matrix::throttle::Throttle;
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
-use everygraph_format::container::Provenance;
-use everygraph_ingest::build::{self, BuildOptions, Duplicates, GraphOptions, SelfLoops, Silent};
-use everygraph_ingest::ids::MemoryScratch;
-use everygraph_ingest::text::{TextOptions, TextReader};
+use everygraph_core::{ByteSource, MemorySource};
+use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
 use serde_json::{Value, json};
+
+mod support;
 
 fn scratch(tag: &str) -> PathBuf {
     let p =
@@ -81,36 +79,18 @@ fn the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given() {
     assert!(fast.as_slice().is_none(), "a slice would bypass the drive");
 }
 
-/// A graph file of `edges`, built as `everygraph ingest` builds one.
+/// A graph file of `edges` without self-loops and repeated pairs.
 fn graph_file(dir: &Path, name: &str, edges: &[(u32, u32)], directed: bool) -> PathBuf {
-    let text: String = edges.iter().map(|(u, v)| format!("{u}\t{v}\n")).collect();
-    let memory = Memory::from(Arc::new(Budget::new(1 << 30)));
-    let reader = TextReader::open(
-        MemorySource::new(text.into_bytes()),
-        &TextOptions::default(),
-    )
-    .expect("text");
-    let options = BuildOptions::new(
+    support::graph_file(
+        dir,
+        name,
+        edges,
         GraphOptions {
             directed,
             self_loops: SelfLoops::Drop,
             duplicates: Duplicates::Collapse,
         },
-        NonZeroUsize::new(2).expect("2"),
-    );
-    let built = build::build(
-        &reader,
-        &options,
-        &memory,
-        &MemoryScratch,
-        MemorySource::new(Vec::new()),
-        &Silent,
     )
-    .expect("build");
-    let (sink, _) = built.commit(Provenance::default()).expect("commit");
-    let path = dir.join(format!("{name}.eg"));
-    std::fs::write(&path, sink.into_inner()).expect("write");
-    path
 }
 
 /// Graphs of several families, a few thousand edges each.

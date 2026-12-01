@@ -38,20 +38,26 @@ m203 = "{repo}/lab/m2-03-codec/target/release/m203"
 stores = "{work}/stores"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+memory_limit = "16G"
+command = ["{everygraph_bench}", "--data", "{data}", "export", "lj", "orkut", "twitter-sym", "friendster"]
+
+[[prepare]]
 name = "build"
 cwd = "{repo}/lab/m2-03-codec"
 command = ["cargo", "build", "--release", "--offline", "--locked"]
 
 [[prepare]]
 name = "store-orkut"
-shell = "{m203} encode --graph {data}/csr/orkut --out {stores}/m203-orkut.part --verify > /dev/null && mv {stores}/m203-orkut.part {stores}/m203-orkut"
+shell = "{m203} encode --graph {data}/export/orkut --out {stores}/m203-orkut.part --verify > /dev/null && mv {stores}/m203-orkut.part {stores}/m203-orkut"
 creates = "{stores}/m203-orkut"
 needed_by = ["scan-orkut", "random"]
 
 [[prepare]]
 name = "store-twitter-sym"
 memory_limit = "24G"
-shell = "{m203} encode --graph {data}/csr/twitter-sym --out {stores}/m203-twitter-sym.part --verify > /dev/null && mv {stores}/m203-twitter-sym.part {stores}/m203-twitter-sym"
+shell = "{m203} encode --graph {data}/export/twitter-sym --out {stores}/m203-twitter-sym.part --verify > /dev/null && mv {stores}/m203-twitter-sym.part {stores}/m203-twitter-sym"
 creates = "{stores}/m203-twitter-sym"
 needed_by = ["scan-twitter-sym"]
 
@@ -59,7 +65,7 @@ needed_by = ["scan-twitter-sym"]
 name = "size"
 group = "size"
 description = "encode a CSR: bits per entry with both indexes, and encode time"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut", "twitter-sym", "friendster"] }
 # Input mmapped (file-backed, reclaimable) plus the output in the heap: Friendster's
 # records are about 10.5 GB.
@@ -89,7 +95,7 @@ reference = [
 name = "scan-twitter-sym"
 group = "scan"
 description = "warm sequential decode of every list of twitter-sym, batches of 8,192 entries"
-dataset_path = "csr/twitter-sym"
+dataset_path = "export/twitter-sym"
 warm_ok = "reads the compressed store into the heap, not the CSR"
 threads = [1, 16]
 command = ["{m203}", "scan", "--store", "{stores}/m203-twitter-sym", "--threads", "{threads}", "--batch", "8192", "--reps", "7"]
@@ -106,7 +112,7 @@ primary = "g_entries_per_s_median"
 name = "scan-orkut"
 group = "scan"
 description = "warm sequential decode of every list of orkut, batches of 8,192 entries"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 threads = [1, 16]
 command = ["{m203}", "scan", "--store", "{stores}/m203-orkut", "--threads", "{threads}", "--batch", "8192", "--reps", "7"]
 conditions = { graph = "orkut", storage = "compressed (default), store in the heap", level = "in-process decode loop, 7 passes" }
@@ -122,7 +128,7 @@ primary = "g_entries_per_s_median"
 name = "random"
 group = "random"
 description = "warm decode of 10^6 uniformly random lists"
-dataset_path = "csr/orkut"
+dataset_path = "export/orkut"
 command = ["{m203}", "random", "--store", "{stores}/m203-orkut", "--queries", "1000000", "--reps", "5"]
 conditions = { graph = "orkut", storage = "compressed (default), store in the heap", level = "in-process, mean over the batch, 5 batches" }
 record_json = { decoder = "/decoder" }

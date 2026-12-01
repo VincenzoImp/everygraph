@@ -42,6 +42,11 @@ timeout = "20m"
 segbench = "{repo}/lab/m2-04-segvec/target/release/segbench"
 
 [[prepare]]
+name = "exports"
+# The raw CSR inputs, written from the graph files (bench/README.md, "Inputs").
+command = ["{everygraph_bench}", "--data", "{data}", "export", "lj", "orkut", "friendster"]
+
+[[prepare]]
 name = "build-segbench"
 cwd = "{repo}/lab/m2-04-segvec"
 command = ["cargo", "build", "--release", "--offline", "--locked"]
@@ -51,10 +56,10 @@ needed_by = ["ab", "ab-friendster", "no-oom"]
 name = "ab"
 group = "segvec-vs-vec"
 description = "PageRank with its arrays in Vec, SegVec and SegVec with small segments, interleaved in one process"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 matrix = { graph = ["lj", "orkut"] }
 command = ["{segbench}", "ab", "--graph", "{dataset}", "--layouts", "vec,seg,seg-small", "--rounds", "7", "--iterations", "10", "--threads", "{threads}"]
-conditions = { graph = "{graph}", kernel = "PageRank, pull, f32, 10 iterations per round, 7 rounds interleaved in one process", storage = "raw CSR (glab-csr-v0) in anonymous memory", comparison = "same binary, same process, same thread count" }
+conditions = { graph = "{graph}", kernel = "PageRank, pull, f32, 10 iterations per round, 7 rounds interleaved in one process", storage = "raw CSR (the bench export) in anonymous memory", comparison = "same binary, same process, same thread count" }
 metric = [
   { name = "seg_over_vec", json = "/seg_over_vec" },
   { name = "seg_small_over_vec", json = "/seg_small_over_vec" },
@@ -72,10 +77,10 @@ reference = [
 name = "ab-friendster"
 group = "segvec-vs-vec"
 description = "as ab, on an edge array of 14 segments; vec and seg only"
-dataset_path = "csr/friendster"
+dataset_path = "export/friendster"
 memory_limit = "40G"
 command = ["{segbench}", "ab", "--graph", "{dataset}", "--layouts", "vec,seg", "--rounds", "3", "--iterations", "5", "--threads", "{threads}"]
-conditions = { graph = "friendster", kernel = "PageRank, pull, f32, 5 iterations per round, 3 rounds interleaved in one process", storage = "raw CSR (glab-csr-v0) in anonymous memory", comparison = "same binary, same process, same thread count" }
+conditions = { graph = "friendster", kernel = "PageRank, pull, f32, 5 iterations per round, 3 rounds interleaved in one process", storage = "raw CSR (the bench export) in anonymous memory", comparison = "same binary, same process, same thread count" }
 metric = [
   { name = "seg_over_vec", json = "/seg_over_vec" },
   { name = "vec_s_per_iter", json = "/vec_s_per_iter", unit = "s" },
@@ -91,7 +96,7 @@ reference = [
 name = "no-oom"
 group = "no-oom"
 description = "every array through the accountant, budget = cgroup limit - 64 MiB: refused before allocating, or run without an OOM kill"
-dataset_path = "csr/{graph}"
+dataset_path = "export/{graph}"
 warm_ok = "below the dataset's size the program refuses before it reads the graph"
 matrix = { graph = ["lj", "orkut"], limit = ["256M", "512M", "1G", "2G"] }
 memory_limit = "{limit}"
