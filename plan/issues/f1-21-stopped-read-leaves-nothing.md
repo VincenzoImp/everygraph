@@ -7,6 +7,8 @@ labels: type:feature, area:python, P1, risk:low, size:S
 
 **Context.** `crates/everygraph-py/tests/test_read.py::test_an_exception_of_the_progress_function_stops_the_call` failed once on `main` (9328d7ae) inside a full run of `tools/ci_local.sh`: a `.everygraph-f046…` directory was left beside `e.csv` and `e.eg`. It passed six times out of six when run alone, so it depends on timing: the call likely returns before the job's clean-up has finished, or a worker writes into the job directory after the exception. A file left behind by an interrupted call breaks `docs/ux-contract.md`'s promise that a stopped call changes nothing.
 
+Two more tests of a stopped call failed once under load (load average 55–64, PR #597's local CI) and passed 6 of 6 alone: `test_read.py::test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file` and `test_two_ctrl_c_end_the_process_at_once`. They depend on timing; the fix makes them deterministic.
+
 **Acceptance criteria**
 - [ ] The call returns only after the job's clean-up; a test stops the read at every progress event, many times under load (all cores busy), and finds only the input and the old output.
 - [ ] The same for the CLI on SIGINT.

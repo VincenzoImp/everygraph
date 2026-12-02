@@ -10,7 +10,8 @@
 //! the process keeps of freed blocks is a choice this module makes and a ledger can see.
 //! Smaller blocks go to the global allocator; glibc maps none of them, so the blocks that
 //! come through here never raise its threshold. Blocks that other code takes from the
-//! global allocator directly still can.
+//! global allocator directly still can, unless that allocator is [`Heap`](crate::Heap),
+//! which maps them as this module does.
 //!
 //! **Freed blocks are kept for reuse** (`Kept`), at most [`KEPT_BLOCKS`] of them. A
 //! kernel called again, or one that makes and drops its arrays at every level, then gets
@@ -153,6 +154,8 @@ impl Shelf {
             // SAFETY: `len` and `block.len` are whole pages, so the tail is the end of
             // the block's map, page-aligned, and nothing refers to it.
             unsafe { sys::unmap_tail(block.start, block.len, len) };
+        } else {
+            allocated();
         }
         Some(block.start)
     }
@@ -198,13 +201,13 @@ impl Kept for Shelf {
 }
 
 /// Whether a block of `layout` is mapped on its own.
-fn mapped(layout: Layout) -> bool {
+pub(crate) fn mapped(layout: Layout) -> bool {
     cfg!(unix) && layout.size() >= LARGE_BLOCK && layout.align() <= sys::page()
 }
 
 /// Whether a mapped block is resized in place by the kernel (`mremap`, Linux only; not
 /// under Miri, which does not have it).
-const REMAP: bool = cfg!(any(target_os = "linux", target_os = "android")) && !cfg!(miri);
+pub(crate) const REMAP: bool = cfg!(any(target_os = "linux", target_os = "android")) && !cfg!(miri);
 
 // SAFETY: a block is mapped exactly when `mapped(layout)`, a function of the layout
 // alone, and `deallocate` gets the layout the block was allocated with (or one of the
@@ -296,6 +299,28 @@ unsafe impl Allocator for Maps {
     }
 }
 
+/// Bytes of every map this module made, live or kept.
+static MAPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Records that the maps of this module grew by `grown` bytes and shrank by `shrunk`.
+#[cfg(unix)]
+fn remapped(grown: usize, shrunk: usize) {
+    MAPPED.fetch_add(everygraph_core::widen(grown), Ordering::Relaxed);
+    MAPPED.fetch_sub(everygraph_core::widen(shrunk), Ordering::Relaxed);
+    allocated();
+}
+
+/// Tells the ledgers of the process what it has allocated (`everygraph_core::untracked`),
+/// when [`Heap`](crate::Heap) is its global allocator: the blocks the heap counts and the
+/// maps in use, but not the kept blocks, which a root ledger counts as held itself.
+pub(crate) fn allocated() {
+    if let Some(small) = crate::heap::small() {
+        let maps = MAPPED.load(Ordering::Relaxed);
+        let kept = SHELF.bytes.load(Ordering::Relaxed);
+        everygraph_core::untracked::allocated(small.saturating_add(maps.saturating_sub(kept)));
+    }
+}
+
 /// A block of `size` bytes, rounded up to whole pages: a kept one if one is large enough
 /// (`true`), else a fresh map.
 fn map_or_reuse(size: usize) -> Option<(NonNull<u8>, bool)> {
@@ -336,7 +361,7 @@ unsafe fn default_resize(
 }
 
 #[cfg(unix)]
-mod sys {
+pub(crate) mod sys {
     use std::ptr::{self, NonNull};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -364,11 +389,11 @@ mod sys {
     /// Maps `len` bytes of fresh pages, read-write; at a multiple of [`HUGE_PAGE`]
     /// when `len` is at least that. The region is `len` rounded up to whole pages,
     /// which [`unmap_block`] frees.
-    pub(super) fn map(len: usize) -> Option<NonNull<u8>> {
+    pub(crate) fn map(len: usize) -> Option<NonNull<u8>> {
         let rounded = len.checked_next_multiple_of(page())?;
         // Miri unmaps only whole regions, so under Miri maps are page-aligned only.
         if rounded < HUGE_PAGE || cfg!(miri) {
-            return raw_map(rounded);
+            return raw_map(rounded).inspect(|_| super::remapped(rounded, 0));
         }
         let padded = rounded.checked_add(HUGE_PAGE)?;
         let base = raw_map(padded)?.as_ptr();
@@ -378,13 +403,14 @@ mod sys {
         // Head and tail are whole pages, because `base`, `HUGE_PAGE` and `rounded` are.
         if head > 0 {
             // SAFETY: `base .. start` is the start of the map made above, outside the
-            // block that is returned.
-            unsafe { unmap(base, head) };
+            // block that is returned. A refusal leaves pages outside the count.
+            let _ = unsafe { unmap(base, head) };
         }
         if tail > 0 {
             // SAFETY: the `tail` bytes after the block are the end of the same map.
-            unsafe { unmap(start.wrapping_add(rounded), tail) };
+            let _ = unsafe { unmap(start.wrapping_add(rounded), tail) };
         }
+        super::remapped(rounded, 0);
         NonNull::new(start)
     }
 
@@ -393,10 +419,12 @@ mod sys {
     /// # Safety
     ///
     /// `start` came from `map(len)`, and nothing uses the block any more.
-    pub(super) unsafe fn unmap_block(start: NonNull<u8>, len: usize) {
+    pub(crate) unsafe fn unmap_block(start: NonNull<u8>, len: usize) {
         let rounded = len.next_multiple_of(page());
         // SAFETY: the caller's guarantee: `map(len)` mapped `rounded` bytes at `start`.
-        unsafe { unmap(start.as_ptr(), rounded) };
+        if unsafe { unmap(start.as_ptr(), rounded) } {
+            super::remapped(0, rounded);
+        }
     }
 
     /// Unmaps the pages of a block of `len` bytes after its first `keep` bytes.
@@ -407,7 +435,9 @@ mod sys {
     /// pages, and nothing refers to the pages after `keep`.
     pub(super) unsafe fn unmap_tail(start: NonNull<u8>, len: usize, keep: usize) {
         // SAFETY: the caller's guarantee.
-        unsafe { unmap(start.as_ptr().wrapping_add(keep), len - keep) };
+        if unsafe { unmap(start.as_ptr().wrapping_add(keep), len - keep) } {
+            super::remapped(0, len - keep);
+        }
     }
 
     fn raw_map(len: usize) -> Option<NonNull<u8>> {
@@ -436,7 +466,7 @@ mod sys {
     /// # Safety
     ///
     /// `start` came from `map(old_len)`; on success the caller uses only the new block.
-    pub(super) unsafe fn remap(
+    pub(crate) unsafe fn remap(
         start: NonNull<u8>,
         old_len: usize,
         new_len: usize,
@@ -452,6 +482,7 @@ mod sys {
             if moved == libc::MAP_FAILED {
                 return None;
             }
+            super::remapped(new, old);
             NonNull::new(moved.cast())
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -467,16 +498,18 @@ mod sys {
     ///
     /// This module mapped the region, `start` is page-aligned, and nothing refers to
     /// the region any more.
-    unsafe fn unmap(start: *mut u8, len: usize) {
+    ///
+    /// `false` when the kernel refused: `ENOMEM` when the unmap would split a mapping
+    /// and the process is at `vm.max_map_count`. The pages then stay mapped, and are
+    /// lost to the process. No panic: this runs inside the global allocator.
+    unsafe fn unmap(start: *mut u8, len: usize) -> bool {
         // SAFETY: the caller's guarantee.
-        let status = unsafe { libc::munmap(start.cast(), len) };
-        // Only an invalid argument makes munmap fail, which would be a bug here.
-        debug_assert_eq!(status, 0, "munmap of {len} bytes failed");
+        unsafe { libc::munmap(start.cast(), len) == 0 }
     }
 }
 
 #[cfg(not(unix))]
-mod sys {
+pub(crate) mod sys {
     use std::ptr::NonNull;
 
     pub(super) const HUGE_PAGE: usize = 2 << 20;
@@ -485,11 +518,11 @@ mod sys {
         unreachable!("only Unix maps blocks")
     }
 
-    pub(super) fn map(_: usize) -> Option<NonNull<u8>> {
+    pub(crate) fn map(_: usize) -> Option<NonNull<u8>> {
         unreachable!("only Unix maps blocks")
     }
 
-    pub(super) unsafe fn unmap_block(_: NonNull<u8>, _: usize) {
+    pub(crate) unsafe fn unmap_block(_: NonNull<u8>, _: usize) {
         unreachable!("only Unix maps blocks")
     }
 
@@ -497,7 +530,7 @@ mod sys {
         unreachable!("only Unix maps blocks")
     }
 
-    pub(super) unsafe fn remap(_: NonNull<u8>, _: usize, _: usize) -> Option<NonNull<u8>> {
+    pub(crate) unsafe fn remap(_: NonNull<u8>, _: usize, _: usize) -> Option<NonNull<u8>> {
         unreachable!("only Unix maps blocks")
     }
 }

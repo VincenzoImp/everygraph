@@ -26,6 +26,11 @@ use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
 use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, WIDE_INGEST, known};
 
+/// The allocator of the command line and of the Python module, which counts what the
+/// process holds beyond its ledger.
+#[global_allocator]
+static HEAP: everygraph_io::Heap = everygraph_io::Heap;
+
 /// Most anonymous bytes above the ledger's peak (the "untracked" gap): what the counting
 /// allocator allows (512 KiB in `no_oom.rs`), what the allocator keeps after frees,
 /// thread stacks and page rounding. A known finding adds its own bound
@@ -48,7 +53,7 @@ fn child() {
 fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
     let line = format!(
         "{} {} n={} budget={} outcome={} ledger_peak={} anon_peak={} gap={} memory_peak={} \
-         pagetables={} kernel={} shmem={} oom_kill={}",
+         pagetables={} kernel={} shmem={} oom_kill={} untracked={}",
         op.name(),
         recipe.name.replace(' ', "-"),
         recipe.n,
@@ -61,7 +66,8 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
         r.pagetables,
         r.kernel,
         r.shmem,
-        r.oom_kill
+        r.oom_kill,
+        r.untracked
     );
     eprintln!("{line}");
     if let Some(path) = std::env::var_os("EVERYGRAPH_MEMTEST_RECORDS") {
@@ -88,9 +94,15 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 let allowed =
                     GAP + known(op).map_or(0, |k| i64::try_from(k.bound).unwrap_or(i64::MAX));
                 let gap = r.gap() > allowed;
+                // What the allocator counted beyond the ledger, less the input the test
+                // keeps beside the operation, is within the reserve's part outside page
+                // tables (`docs/ux-contract.md` P-21). That part also holds the stacks
+                // and what glibc keeps: the check is looser than the heap's own share.
+                let untracked = r.untracked.saturating_sub(input.heap_bytes())
+                    > everygraph_core::reserve(op.threads().get(), 0, 0);
                 if !r.measured() {
                     failures.push(format!("{} at {budget:?}: not measured: {r:?}", op.name()));
-                } else if !clean || r.oom_kill > 0 || gap {
+                } else if !clean || r.oom_kill > 0 || gap || untracked {
                     failures.push(format!("{} at {budget:?}: {r:?}", op.name()));
                 }
                 Some(r)

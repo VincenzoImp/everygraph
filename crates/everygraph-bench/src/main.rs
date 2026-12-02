@@ -39,6 +39,11 @@ use everygraph_bench::harness::{cache, lock, report, row, selftest, units};
 use everygraph_bench::matrix::cell;
 use everygraph_bench::matrix::report as matrix_report;
 
+/// The allocator of the command line and of the Python module, so that what is measured
+/// here is what they run.
+#[global_allocator]
+static HEAP: everygraph_io::Heap = everygraph_io::Heap;
+
 /// `println!` that ignores a closed standard output (`everygraph-bench list | head`)
 /// instead of panicking.
 macro_rules! out {
