@@ -13,6 +13,9 @@
 
 pub mod build;
 pub mod graph;
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod hooks;
 pub mod ids;
 #[cfg(feature = "native")]
 pub mod native;

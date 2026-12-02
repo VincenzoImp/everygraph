@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::io::Write;
+//! The text reader: each input read plain, gzipped and in zstd frames, whole or block
+//! by block, at sizes that put every boundary inside lines and fields, gives the same
+//! layout, rows and problems.
 
-use everygraph_core::{MemorySource, Pages};
+mod support;
+
+use everygraph_core::{MemorySource, Pages, widen};
+use everygraph_ingest::hooks::{TEXT_TUNING, TextTuning, block_buffer_bytes, open_tuned};
+use everygraph_ingest::text::*;
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
-
-use super::*;
+use support::gzip;
 
 /// One row, every column as comparable values.
 type Row = (
@@ -53,9 +58,9 @@ fn skip_all(mut options: TextOptions) -> TextOptions {
 type Read = Result<(Layout, Vec<Row>, Summary), String>;
 
 /// The error is kept as its message, so that results can be compared.
-fn read_with(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
-    let reader = TextReader::open_tuned(MemorySource::new(bytes), options, tuning)
-        .map_err(|e| e.to_string())?;
+fn read_with(bytes: &[u8], options: &TextOptions, tuning: TextTuning) -> Read {
+    let reader =
+        open_tuned(MemorySource::new(bytes), options, tuning).map_err(|e| e.to_string())?;
     let out = reader.read(|b| b).map_err(|e| e.to_string())?;
     let layout = Layout {
         compression: Compression::None,
@@ -66,12 +71,12 @@ fn read_with(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
 
 /// As [`read_with`] for plain text, block by block in one set of buffers, piece by
 /// piece: the buffers hold [`TextReader::block_memory`] bytes, and never grow.
-fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
-    let reader = TextReader::open_tuned(MemorySource::new(bytes), options, tuning)
-        .map_err(|e| e.to_string())?;
+fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: TextTuning) -> Read {
+    let reader =
+        open_tuned(MemorySource::new(bytes), options, tuning).map_err(|e| e.to_string())?;
     let blocks = reader.blocks().unwrap().expect("plain text");
     let mut buffers = reader.block_buffers(Pages::HEAP);
-    let held = |b: &BlockBuffers| widen(b.text.capacity()) + parse::heap_bytes(&b.part.batch);
+    let held = block_buffer_bytes;
     assert_eq!(held(&buffers), reader.block_memory());
     let mut rows = Vec::new();
     let mut tallies = Vec::new();
@@ -89,7 +94,7 @@ fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: Tuning) -> Read {
 }
 
 fn read(bytes: &[u8], options: &TextOptions) -> (Layout, Vec<Row>, Summary) {
-    read_with(bytes, &skip_all(options.clone()), TUNING).unwrap()
+    read_with(bytes, &skip_all(options.clone()), TEXT_TUNING).unwrap()
 }
 
 fn int(a: u64, b: u64) -> Row {
@@ -101,12 +106,6 @@ fn int(a: u64, b: u64) -> Row {
         None,
         Vec::new(),
     )
-}
-
-fn gzip(bytes: &[u8]) -> Vec<u8> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder.write_all(bytes).unwrap();
-    encoder.finish().unwrap()
 }
 
 /// A zstd frame of raw blocks that declares its content size (`declared`), as libzstd
@@ -153,7 +152,7 @@ fn zstd_frames(bytes: &[u8], every: usize) -> Vec<u8> {
 }
 
 /// Tunings small enough that every boundary falls inside lines, fields and line ends.
-fn tunings() -> Vec<Tuning> {
+fn tunings() -> Vec<TextTuning> {
     let mut all = Vec::new();
     for (chunk, step) in [
         (1, 1),
@@ -165,7 +164,7 @@ fn tunings() -> Vec<Tuning> {
         (64, 64),
         (4096, 4096),
     ] {
-        all.push(Tuning {
+        all.push(TextTuning {
             chunk,
             step,
             window: chunk * 3,
@@ -183,7 +182,7 @@ fn tunings() -> Vec<Tuning> {
 fn assert_same_everywhere(text: &[u8], options: &TextOptions) {
     let options = skip_all(options.clone());
     let whole = text.len() + 1;
-    let one_chunk = Tuning {
+    let one_chunk = TextTuning {
         chunk: whole,
         window: whole,
         piece: whole,
@@ -444,12 +443,11 @@ fn problems_are_capped_but_all_counted() {
         max_problems: 3,
         ..TextOptions::default()
     };
-    let tuning = Tuning {
+    let tuning = TextTuning {
         chunk: 7,
         ..tunings()[3]
     };
-    let reader =
-        TextReader::open_tuned(MemorySource::new(text.as_slice()), &options, tuning).unwrap();
+    let reader = open_tuned(MemorySource::new(text.as_slice()), &options, tuning).unwrap();
     let summary = reader.read(|_| ()).unwrap().summary;
     assert_eq!(summary.invalid_rows, 50);
     assert_eq!(
@@ -586,7 +584,7 @@ fn arbitrary_bytes_do_not_panic() {
             })
             .collect();
         for tuning in tunings() {
-            if let Ok(reader) = TextReader::open_tuned(
+            if let Ok(reader) = open_tuned(
                 MemorySource::new(bytes.as_slice()),
                 &skip_all(TextOptions::default()),
                 tuning,
@@ -642,12 +640,12 @@ fn a_zstd_frame_that_expands_past_its_cap_is_streamed() {
 #[test]
 fn a_second_pass_gives_the_same_batches() {
     let text = b"1 2\n3 4\n5 6\n".repeat(1000);
-    let reader = TextReader::open_tuned(
+    let reader = open_tuned(
         MemorySource::new(text.as_slice()),
         &TextOptions::default(),
-        Tuning {
+        TextTuning {
             chunk: 4096,
-            ..TUNING
+            ..TEXT_TUNING
         },
     )
     .unwrap();

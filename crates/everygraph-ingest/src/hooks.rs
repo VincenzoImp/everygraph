@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! What the crate's own tests (`tests/`) shrink or look at: the sizes of the text
+//! reader and of the build, so that small inputs cross every block, piece, bucket,
+//! spill and segment boundary. Built only with the feature `test-hooks`, which only the
+//! crate's dev-dependency on itself enables: no shipped build has it.
+
+use std::num::NonZeroUsize;
+
+use everygraph_core::{ByteSink, ByteSource, Memory};
+use everygraph_format::adjacency::AdjacencyIndex;
+
+use crate::build::{self, BuildError, BuildOptions, Progress, Unfinished};
+use crate::ids::Scratch;
+use crate::text::{BlockBuffers, TextError, TextOptions, TextReader};
+
+pub use crate::build::tuning::Tuning as BuildTuning;
+pub use crate::text::tuning::Tuning as TextTuning;
+
+/// The sizes of a product build.
+pub const BUILD_TUNING: BuildTuning = build::tuning::TUNING;
+
+/// The sizes of the product's text reader.
+pub const TEXT_TUNING: TextTuning = crate::text::tuning::TUNING;
+
+/// [`TextReader::open`] with other sizes.
+///
+/// # Errors
+///
+/// As [`TextReader::open`].
+pub fn open_tuned<S: ByteSource + Sync>(
+    source: S,
+    options: &TextOptions,
+    tuning: TextTuning,
+) -> Result<TextReader<S>, TextError> {
+    TextReader::open_tuned(source, options, tuning)
+}
+
+/// [`TextReader::open`] with blocks of `chunk` bytes, lines of at most `chunk` bytes
+/// (256 at least) and pieces of three rows.
+///
+/// # Errors
+///
+/// As [`TextReader::open`].
+pub fn open_with_chunk<S: ByteSource + Sync>(
+    source: S,
+    options: &TextOptions,
+    chunk: usize,
+) -> Result<TextReader<S>, TextError> {
+    TextReader::open_with_chunk(source, options, chunk)
+}
+
+/// Bytes `buffers` hold, with the room reserved.
+#[must_use]
+pub fn block_buffer_bytes(buffers: &BlockBuffers) -> u64 {
+    buffers.held()
+}
+
+/// [`build::build`] with other sizes.
+///
+/// # Errors
+///
+/// As [`build::build`].
+pub fn build_tuned<S, Sc, K>(
+    reader: &TextReader<S>,
+    options: &BuildOptions,
+    memory: &Memory,
+    scratch: &Sc,
+    sink: K,
+    progress: &dyn Progress,
+    tuning: &BuildTuning,
+) -> Result<Unfinished<K>, BuildError>
+where
+    S: ByteSource + Sync,
+    Sc: Scratch,
+    K: ByteSink + Sync,
+{
+    build::build_tuned(reader, options, memory, scratch, sink, progress, tuning)
+}
+
+/// [`build::add_in_adjacency`] with other sizes.
+///
+/// # Errors
+///
+/// As [`build::add_in_adjacency`].
+pub fn add_tuned<K, Sc>(
+    sink: K,
+    memory: &Memory,
+    scratch: &Sc,
+    threads: NonZeroUsize,
+    progress: &dyn Progress,
+    tuning: &BuildTuning,
+) -> Result<(K, bool), BuildError>
+where
+    K: ByteSink + Sync,
+    Sc: Scratch,
+{
+    build::transpose::add_tuned(sink, memory, scratch, threads, progress, tuning)
+}
+
+/// The blocks of out-lists the transposition reads at once, at least `block_entries`
+/// entries each: the first block of each run, and the end.
+#[must_use]
+pub fn transpose_block_runs(index: &AdjacencyIndex, block_entries: u64) -> Vec<usize> {
+    build::transpose::block_runs(index, block_entries)
+}

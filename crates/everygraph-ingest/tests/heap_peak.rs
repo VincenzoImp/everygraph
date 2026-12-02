@@ -21,8 +21,9 @@ mod support;
 use std::sync::Mutex;
 
 use everygraph_core::Budget;
+use everygraph_core::widen;
 use everygraph_ingest::ids::{BuildOptions, ColumnType, IdOrder, Layout, build_dictionary};
-use support::{Files, Synthetic, binary20, hex, short, sparse_int, url};
+use support::dictionary::{Files, Synthetic, binary20, hex, short, sparse_int, splitmix, url};
 
 mod counting {
     //! A global allocator that passes everything to `System` and counts the bytes in
@@ -421,15 +422,4 @@ fn the_heap_of_a_build_stays_within_its_budget() {
             "heap {heap} above the budget {budget}"
         );
     }
-}
-
-fn splitmix(i: u64) -> u64 {
-    let mut z = i.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-fn widen(x: usize) -> u64 {
-    u64::try_from(x).unwrap()
 }

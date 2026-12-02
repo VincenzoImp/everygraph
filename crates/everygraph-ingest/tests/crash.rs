@@ -15,17 +15,23 @@
 //! a manifest is whole; and the next run completes with the graph of an uninterrupted
 //! run, and leaves only `out.eg` (R-8, C-9).
 
+#![cfg(all(feature = "native", not(miri)))]
+
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{MemorySource, ReadError, WriteError as SinkError};
-use everygraph_format::container::Provenance;
+use everygraph_core::{
+    ByteSink, ByteSource, Memory, MemorySource, ReadError, WriteError as SinkError, widen,
+};
+use everygraph_format::container::{Input, Provenance};
 
-use super::*;
-use crate::build::{BuildOptions, GraphOptions, Silent};
-use crate::ids::MemoryScratch;
-use crate::native::{Output, write};
+use everygraph_ingest::build::{BuildOptions, GraphOptions, Silent};
+use everygraph_ingest::ids::MemoryScratch;
+use everygraph_ingest::native::*;
+use everygraph_ingest::text::{TextOptions, TextReader};
 
 /// An operation that reaches the file system. A name lives in its parent directory.
 #[derive(Clone, Debug)]
@@ -427,7 +433,7 @@ fn every_crash_state_of_a_job_continues_to_the_same_graph() {
     );
     let manifests = log
         .iter()
-        .filter(|o| matches!(o, Op::Rename(_, b) if b.ends_with(MANIFEST)))
+        .filter(|o| matches!(o, Op::Rename(_, b) if b.ends_with("manifest.json")))
         .count();
     assert_eq!(
         manifests, 3,
@@ -440,9 +446,16 @@ fn every_crash_state_of_a_job_continues_to_the_same_graph() {
             if let Some(out) = image.read(&root().join("out.eg")) {
                 assert_eq!(out, &reference, "k = {k}: a damaged graph took its name");
             }
-            for (name, _) in image.names.iter().filter(|(n, _)| n.ends_with(MANIFEST)) {
+            for (name, _) in image
+                .names
+                .iter()
+                .filter(|(n, _)| n.ends_with("manifest.json"))
+            {
                 let bytes = image.read(name).unwrap();
-                assert!(Manifest::parse(bytes).is_some(), "k = {k}: a torn manifest");
+                assert!(
+                    serde_json::from_slice::<serde_json::Value>(bytes).is_ok(),
+                    "k = {k}: a torn manifest"
+                );
             }
             let again = Model::from_image(image);
             if again
@@ -509,7 +522,7 @@ fn a_damaged_kept_file_is_made_again() {
         .find(|d| d.to_string_lossy().contains(".everygraph-"))
         .unwrap()
         .clone();
-    let blocks = *image.names.get(&dir.join(BLOCKS)).unwrap();
+    let blocks = *image.names.get(&dir.join("blocks")).unwrap();
     image.inodes.get_mut(&blocks).unwrap()[0] ^= 1;
     let again = Model::from_image(image);
     run(&again).unwrap();
