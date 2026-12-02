@@ -187,7 +187,12 @@ fn the_ledger_within_a_budget_is_the_largest_that_fits() {
     assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
     assert_eq!(reserve(0, 512, 0), PROCESS_RESERVE + 1);
     assert_eq!(reserve(0, 512, 1), PROCESS_RESERVE + 2);
-    assert_eq!(reserve(usize::MAX, u64::MAX, u64::MAX), u64::MAX);
+    // The largest inputs do not overflow; on 64-bit targets the thread term alone saturates.
+    let largest = reserve(usize::MAX, u64::MAX, u64::MAX);
+    assert!(largest >= u64::MAX / 512, "{largest}");
+    if usize::BITS == 64 {
+        assert_eq!(largest, u64::MAX);
+    }
     for threads in [0, 1, 7] {
         for mapped in [0, 1, 4_095, 1 << 30] {
             let base = reserve(threads, mapped, 0);
