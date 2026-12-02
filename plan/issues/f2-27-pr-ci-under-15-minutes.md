@@ -15,6 +15,7 @@ labels: type:infra, area:foundations, P1, risk:low, size:M
 - uv 0.11 → 0.13, checked first on the oracle job; cargo-deny also sees the dev-dependencies of the CLI and the engine (their licences are unchecked today).
 
 **Acceptance criteria**
+- [ ] A pull request that changes only test inputs written as Markdown (the CLI's `tests/golden/*.md`) runs the CI workflow: PR #599 changed only those and got no `ci-ok` at all.
 - [ ] The paired-round gate has no case that flags unrelated pull requests: `web-google/wcc/t4` was flagged 1.030× slower on PRs #590 and #592, whose changes do not touch it, while a 30-pair local A/B shows no change; find why (runner noise for that case, too few rounds) and fix it.
 - [ ] A failed nightly fuzz or matrix run opens (or updates) a GitHub issue with its failing input, so no nightly failure goes unseen (the sweep of PR #591 found a real fuzz failure that nobody had read).
 - [ ] Median PR CI under 15 minutes over 20 runs after the change, worst case stated; the table of PR #571 re-measured.
