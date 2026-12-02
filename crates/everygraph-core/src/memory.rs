@@ -68,6 +68,7 @@ use std::sync::Arc;
 
 mod budget;
 mod reserve;
+pub mod untracked;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
 pub use reserve::{PROCESS_RESERVE, ledger_within, reserve};

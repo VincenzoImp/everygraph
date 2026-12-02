@@ -916,6 +916,7 @@ pub fn run_json(run: &RunFacts) -> Value {
     );
     put("estimate_bytes", run.estimate.map(Value::from));
     put("peak_memory_bytes", run.peak.map(Value::from));
+    put("untracked_peak_bytes", run.untracked.map(Value::from));
     if let (Some(estimate), Some(peak)) = (run.estimate, run.peak) {
         let absolute = i64::try_from(i128::from(estimate) - i128::from(peak)).ok();
         put(

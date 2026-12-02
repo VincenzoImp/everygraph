@@ -12,9 +12,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use everygraph_core::{
-    Budget, ByteSink, ByteSource, Memory, MemoryError, MemorySource, ReadError, widen,
-};
+use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemoryError, MemorySource, ReadError};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_format::container::{
     Container, GraphIdentity, Provenance, ResultKey, Writer, compact,
@@ -22,8 +20,7 @@ use everygraph_format::container::{
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::*;
 use everygraph_ingest::hooks::{
-    BUILD_TUNING, BuildTuning, add_tuned, block_text_bytes, build_tuned, open_with_chunk,
-    transpose_block_runs,
+    BUILD_TUNING, BuildTuning, add_tuned, build_tuned, open_with_chunk, transpose_block_runs,
 };
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
 use everygraph_ingest::text::{Delimiter, Header, IdType, TextError, TextOptions, TextReader};
@@ -541,77 +538,6 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
         if ids == IdType::String {
             assert!(spilled > 0, "{ids:?}: nothing spilled");
         }
-    }
-}
-
-/// Records what the budget holds of the blocks read when the lists are built.
-struct AtTheLists {
-    budget: Arc<Budget>,
-    held: std::sync::Mutex<Option<(u64, u64)>>,
-}
-
-impl Progress for AtTheLists {
-    fn end(&self, phase: Phase, _: u64) {
-        if phase == Phase::Building {
-            let report = self.budget.report();
-            let now = |purpose: &str| {
-                let found = report.purposes.iter().find(|p| p.purpose == purpose);
-                found.map_or(0, |p| p.current)
-            };
-            let held = (
-                now("text blocks in flight"),
-                now("text blocks the heap keeps"),
-            );
-            *self.held.lock().unwrap() = Some(held);
-        }
-    }
-}
-
-/// What the blocks in flight took from the heap stays counted after the reads, through
-/// the in-adjacency, until the commit: no later step plans with memory that the heap
-/// may still hold. It is the columns of a piece's rows, for each block read at once.
-#[test]
-fn the_heap_part_of_the_blocks_read_is_held_until_the_commit() {
-    let text = mixed_text(20_000, 0);
-    for (directed, threads) in [(false, 3), (true, 3), (true, 16)] {
-        let options = TextOptions {
-            delimiter: Delimiter::Byte(b'\t'),
-            header: Header::Absent,
-            ids: IdType::String,
-            ..TextOptions::default()
-        };
-        let reader = open_with_chunk(MemorySource::new(&text[..]), &options, 4096).unwrap();
-        let blocks = reader.blocks().unwrap().unwrap();
-        assert!(blocks > 16);
-        let budget = Arc::new(Budget::new(1 << 30));
-        let memory = Memory::from(Arc::clone(&budget));
-        let graph = GraphOptions {
-            directed,
-            ..GraphOptions::default()
-        };
-        let mut build = BuildOptions::new(graph, NonZeroUsize::new(threads).unwrap());
-        build.ids = build.ids.with_kind(KeyKind::Bytes);
-        let progress = AtTheLists {
-            budget: Arc::clone(&budget),
-            held: std::sync::Mutex::new(None),
-        };
-        let sink = MemorySource::new(Vec::new());
-        let unfinished = build_tuned(
-            &reader,
-            &build,
-            &memory,
-            &MemoryScratch,
-            sink,
-            &progress,
-            &BUILD_TUNING,
-        )
-        .unwrap();
-        let heap = reader.block_memory() - widen(block_text_bytes(&reader));
-        let held = progress.held.lock().unwrap().unwrap();
-        assert_eq!(held, (0, widen(threads) * heap), "{threads} threads");
-        assert!(heap > 0);
-        unfinished.commit(Provenance::default()).unwrap();
-        assert_eq!(budget.used(), 0);
     }
 }
 

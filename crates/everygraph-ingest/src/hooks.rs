@@ -50,13 +50,6 @@ pub fn open_with_chunk<S: ByteSource + Sync>(
     TextReader::open_with_chunk(source, options, chunk)
 }
 
-/// The most bytes of text `reader` reads for one block: the part of
-/// [`TextReader::block_memory`] that is not rows.
-#[must_use]
-pub const fn block_text_bytes<S: ByteSource + Sync>(reader: &TextReader<S>) -> usize {
-    reader.text_bytes()
-}
-
 /// Bytes `buffers` hold, with the room reserved.
 #[must_use]
 pub fn block_buffer_bytes(buffers: &BlockBuffers) -> u64 {

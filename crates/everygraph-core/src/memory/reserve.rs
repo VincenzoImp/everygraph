@@ -10,10 +10,11 @@
 pub const PROCESS_RESERVE: u64 = 16 << 20;
 
 /// Each thread of a call: the touched pages of its stack, its kernel stack (16 KiB on
-/// Linux) and the blocks below the page backend's size that the allocator keeps for it.
-/// The validation matrix checks it, with no kill and no anonymous peak above the budget,
-/// at 1 to 16 threads on one host and 1 to 4 threads on the GitHub runners, every graph
-/// read through the page cache (PR #546): above 4 threads it rests on one host.
+/// Linux) and the heap it holds beyond the ledger. The heap part is a count
+/// ([`untracked`](crate::untracked)), which the no-OOM suite checks against
+/// `reserve(threads, 0, 0)`. The validation matrix checks the whole, with no kill and no
+/// anonymous peak above the budget, at 1 to 16 threads on one host and 1 to 4 threads on
+/// the GitHub runners, every graph read through the page cache (PR #546).
 const PER_THREAD: u64 = 2 << 20;
 
 /// Bytes of memory per byte of page table: an 8-byte entry for each 4 KiB page, of a

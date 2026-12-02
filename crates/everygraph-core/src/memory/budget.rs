@@ -438,6 +438,9 @@ impl MemoryAccountant for Budget {
             } else {
                 self.give_back_kept();
             }
+            if purpose != INSIDE {
+                super::untracked::held(bytes);
+            }
             self.peak.fetch_max(previous + bytes, Ordering::Relaxed);
         }
         self.slot(purpose, kind).add(bytes);
@@ -460,6 +463,9 @@ impl MemoryAccountant for Budget {
             );
             if let Some(link) = &self.root {
                 link.give(bytes);
+            }
+            if purpose != INSIDE {
+                super::untracked::given_back(bytes);
             }
         }
         self.slot(purpose, kind).sub(bytes);

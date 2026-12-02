@@ -6,7 +6,9 @@
 - **Amended:** 2026-12-01, by the design review of the planner
   (`docs/research/planner-review-2026-12/review.md` § 1): admission in three bands with a
   checkpoint, holders per stage with a range, enforcement at allocation as the guarantee,
-  no memory arbiter, and one formula for M.
+  no memory arbiter, and one formula for M. The same day, by
+  `f1-22-one-counted-allocator` (review § 1.6): one counted allocator in the command
+  line and the Python module, and the reserve checked as a count.
 
 ## Context
 
@@ -138,9 +140,17 @@ documents, nothing run):
   figures; reading them is a query of the operating system, not a probe of the hardware.
   The user may set a budget; nothing else is required.
 - **Allocators.** Large blocks come from the page backend on every platform. The command
-  line owns its process and chooses its allocator at start-up. The Python module sets no
-  process-wide allocator option (`mallopt`); its allocator is chosen inside the
-  extension.
+  line and the Python module have one global allocator, `everygraph_io::Heap`, declared
+  in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
+  changes nothing in its host. A block of 128 KiB or more is mapped on its own, as the
+  page backend's blocks are, and unmapped when it is freed; a smaller block comes from
+  the system allocator. The allocator counts the bytes it holds: mapped blocks exactly,
+  smaller ones per thread, added to the total when a thread's count moves by 128 KiB
+  (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
+  fact of each run (`untracked_peak_bytes`), net of bytes reserved and not allocated,
+  and the no-OOM suite checks it against the reserve. In the command line no large block
+  reaches the system allocator, so glibc's thresholds never move; in Python the host's
+  own frees can still move them, and the reserve covers what glibc then keeps.
 - **The guarantee, per platform.**
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).
@@ -266,6 +276,16 @@ removes that loss.
   ledger in dictionary builds, removed for large blocks by the page backend (#167's
   evidence; `design/DECISIONS.md`, "Large buffers get pages of their own").
 
+- The allocator comparison of `f1-22-one-counted-allocator` (#582; the pull request
+  holds the commands and every run): as global allocators, mimalloc and jemalloc were
+  OOM-killed in 8 and 6 of 9 directed builds of the ptwiki clickstream ×4 at 16 threads
+  and 250–298 MB, where glibc and the mapping allocator finished; their anonymous peaks
+  at 4 threads were 207–261 MiB against 179–220 MiB. Polars ships jemalloc (Unix) or
+  mimalloc (Windows) under a counting layer with a 4 MiB drift per thread; ClickHouse
+  counts per thread the same way. The engine's own large blocks were already mapped,
+  so the system allocator serves only small blocks, and in the command line its
+  thresholds never move.
+
 Labels: all exploratory, on the cases each file names. No official run. The behaviour of
 macOS and Windows memory limits is from their documentation, not measured here.
 
@@ -313,6 +333,11 @@ macOS and Windows memory limits is from their documentation, not measured here.
   deleted and the resident share always fills the leftover budget.
 - Short runs lose too much because the first pass is spent measuring: a cached profile of
   measured rates enters, keyed by machine and drive, and invalidated on change.
+- The allocator's count beyond the ledger passes the reserve in a cell of the matrix,
+  or a kernel spends a measured share of its time in the system allocator's small
+  blocks, or the copies of resized mapped blocks on macOS (no `mremap`) cost a measured
+  share of a run: the small-block allocator, the resize or the reserve changes, by an
+  amendment.
 - On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
   more than the reserve: the default share or the reserve on that platform changes, by
   an amendment, and promise 2 says what that platform guarantees.

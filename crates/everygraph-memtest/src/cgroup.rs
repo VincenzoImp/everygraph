@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
-use everygraph_core::{Budget, Memory};
+use everygraph_core::{Budget, Memory, untracked};
 
 use crate::ledger::Ledger;
 use crate::ops::{Failure, Input, Op};
@@ -59,6 +59,9 @@ pub struct Record {
     pub shmem: u64,
     /// `oom_kill` of `memory.events`.
     pub oom_kill: u64,
+    /// The most bytes the process's allocator held beyond the process's ledger
+    /// (`everygraph_core::untracked`), as the allocator of the test binary counted them.
+    pub untracked: u64,
 }
 
 impl Record {
@@ -80,7 +83,7 @@ impl Record {
     fn line(&self) -> String {
         format!(
             "{MARK} outcome={} ledger_peak={} anon_before={} anon_peak={} memory_peak={} \
-             pagetables={} kernel={} shmem={} oom_kill={}",
+             pagetables={} kernel={} shmem={} oom_kill={} untracked={}",
             self.outcome,
             self.ledger_peak,
             self.anon_before,
@@ -89,7 +92,8 @@ impl Record {
             self.pagetables,
             self.kernel,
             self.shmem,
-            self.oom_kill
+            self.oom_kill,
+            self.untracked
         )
     }
 
@@ -110,6 +114,7 @@ impl Record {
             kernel: n("kernel")?,
             shmem: n("shmem")?,
             oom_kill: n("oom_kill")?,
+            untracked: n("untracked")?,
         })
     }
 }
@@ -259,6 +264,7 @@ pub fn child() -> bool {
     let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);
     let done = AtomicBool::new(false);
+    let untracked = untracked::Measure::start();
     let result = std::thread::scope(|s| {
         s.spawn(|| {
             while !done.load(Relaxed) {
@@ -288,6 +294,9 @@ pub fn child() -> bool {
         kernel: get("kernel"),
         shmem: get("shmem"),
         oom_kill: events.get("oom_kill").copied().unwrap_or(0),
+        untracked: untracked
+            .peak()
+            .expect("the test binary's allocator is `everygraph_io::Heap`"),
     };
     #[expect(clippy::print_stdout, reason = "the parent reads the record here")]
     {
@@ -359,6 +368,7 @@ mod tests {
             kernel: 6,
             shmem: 7,
             oom_kill: 0,
+            untracked: 8,
         };
         assert_eq!(Record::parse(&r.line()), Some(r.clone()));
         assert_eq!(r.gap(), 27);

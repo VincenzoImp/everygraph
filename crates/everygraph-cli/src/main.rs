@@ -36,6 +36,12 @@ use std::process::ExitCode;
 
 use args::Command;
 
+/// The allocator of the command line and of the Python module: large blocks go back to
+/// the system when they are freed, and what it holds beyond the ledger is a fact of each
+/// run (`design/DECISIONS.md`, "One counted allocator").
+#[global_allocator]
+static HEAP: everygraph_io::Heap = everygraph_io::Heap;
+
 /// The help of `everygraph`: `docs/api-sketch.md` § 5.3, with the commands of this
 /// version.
 const HELP: &str = concat!(

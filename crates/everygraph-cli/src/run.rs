@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use everygraph_core::{ByteSource, Memory, MemoryError, par};
+use everygraph_core::{ByteSource, Memory, MemoryError, par, untracked};
 use everygraph_engine::CallError;
 use everygraph_engine::run::{self, Call, RunError, RunFacts, Table};
 use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
@@ -292,6 +292,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
         }
         None => {
             let ran = Instant::now();
+            let untracked = untracked::Measure::start();
             let mut output = par::with_threads(threads, || compute(&graph, &op, &memory))
                 .map_err(|e| failure::internal(&format!("Cannot start the threads: {e}.")))?
                 .map_err(fail)?;
@@ -301,7 +302,7 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
                 wall_ns: u64::try_from(ran.elapsed().as_nanos()).ok(),
                 ..RunFacts::default()
             };
-            output.run.measured(&accountant.report());
+            output.run.measured(&accountant.report(), &untracked);
             lines.done_if_long(name, &phase_detail(&output));
             output
         }
