@@ -100,7 +100,7 @@ pub use ids::{EdgeOffset, NodeId, NodeIdOverflow, OffsetOverflow};
 pub use memory::{
     Budget, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryError, MemoryKind,
     MemoryProbe, MemoryReport, PROCESS_RESERVE, Pages, PurposeUsage, Reservation, Rounding,
-    SystemMemory, ledger_within, reserve,
+    SystemMemory, ledger_within, reserve, untracked,
 };
 pub use node_array::{MAX_SEGMENT_BYTES, NodeArray, Placement};
 pub use read_mode::{NoDirect, ReadMode, ReadModes};

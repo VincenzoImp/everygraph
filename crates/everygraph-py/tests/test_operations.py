@@ -65,6 +65,10 @@ def test_every_operation_runs_with_its_columns_facts_and_run(tmp_path):
         path = write_edges(tmp_path / f"g{directed}.csv", list(nx.barbell_graph(5, 2).edges()) + [(20, 21)],
                            header="from,to" if directed else "a,b")
         g = eg.read(path, progress=False)
+        # The module's allocator counts, so the read and every run say how much heap the
+        # process held beyond its ledger (docs/ux-contract.md P-21).
+        untracked = g._info["untracked_peak_bytes"]
+        assert isinstance(untracked, int) and untracked >= 0
         for op in listing():
             t = getattr(g, op["name"])(**required(g, op), progress=False)
             columns = op["directed_columns"] if directed else op["columns"]
@@ -72,6 +76,8 @@ def test_every_operation_runs_with_its_columns_facts_and_run(tmp_path):
             assert t.num_rows == g.num_nodes
             assert t.meta["operation"] == op["name"]
             assert t.meta["run"]["threads"] >= 1, op["name"]
+            untracked = t.meta["run"]["untracked_peak_bytes"]
+            assert isinstance(untracked, int) and untracked >= 0, op["name"]
             facts = [f for f, _ in op["facts"]]
             assert not facts or facts[0] in t.meta, op["name"]
             plan = g.explain(op["name"], **required(g, op))

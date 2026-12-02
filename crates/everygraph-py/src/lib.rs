@@ -26,6 +26,12 @@ mod table;
 
 use pyo3::prelude::*;
 
+/// The allocator of this module's Rust code, not of the Python process: large blocks go
+/// back to the system when they are freed, and what it holds beyond the ledger is a fact
+/// of each run (`design/DECISIONS.md`, "One counted allocator").
+#[global_allocator]
+static HEAP: everygraph_io::Heap = everygraph_io::Heap;
+
 /// The module `everygraph._native`.
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -284,6 +284,7 @@ pub(crate) fn read<'py>(
         temp_dir,
         overwrite,
     };
+    let untracked = everygraph_core::untracked::Measure::start();
     let made = run(py, threads, &budget, &on_event, |events| {
         make(&ask, &run_on, events)
     })?;
@@ -303,6 +304,7 @@ pub(crate) fn read<'py>(
         }
     }
     info.set_item("peak_memory_bytes", budget.peak())?;
+    info.set_item("untracked_peak_bytes", untracked.peak())?;
     Ok((Graph(Arc::new(graph)), info))
 }
 

@@ -46,17 +46,21 @@
 //! `everygraph_core::MemoryProbe`: physical memory and the limits of the process's
 //! control group. [`PAGES`], the page backend of `everygraph_core::Budget`: buffers of
 //! [`LARGE_BLOCK`] bytes or more are mapped on their own and unmapped when freed, so
-//! the process gives them back to the system. [`memory_backed`]: whether a directory is
-//! on a file system held in memory, where scratch counts as memory.
+//! the process gives them back to the system. [`Heap`], the global allocator of the
+//! command line and of the Python module: it maps large blocks as `PAGES` does, and
+//! counts what the process holds beyond its ledger (`everygraph_core::untracked`).
+//! [`memory_backed`]: whether a directory is on a file system held in memory, where
+//! scratch counts as memory.
 //!
 //! **The rest of the machine:** [`physical_cores`], and [`storage`]: whether a directory
 //! is memory-backed and the bytes free there, as the planner reads them.
 //!
-//! The `unsafe` blocks of the crate are in two private modules. `sys`: the memory map
+//! The `unsafe` blocks of the crate are in three private modules. `sys`: the memory map
 //! of a file and calls into the C library; the map is safe to offer under the
 //! invariant stated on [`MmapSource`], which the sinks enforce within the process, and
 //! a graph file is mapped by range, which commits by any process leave alone. `pages`:
-//! the allocator behind [`PAGES`], anonymous maps and their unmaps.
+//! the allocator behind [`PAGES`], anonymous maps and their unmaps. `heap`: the global
+//! allocator [`Heap`].
 
 #[cfg(feature = "faults")]
 pub mod faults;
@@ -67,6 +71,7 @@ pub mod table;
 mod claim;
 mod file;
 mod file_range;
+mod heap;
 mod machine;
 mod memory_probe;
 mod mmap;
@@ -80,6 +85,7 @@ pub use everygraph_core::{AccessHint, ByteSource, MemorySource};
 
 pub use file::FileSource;
 pub use file_range::FileRange;
+pub use heap::Heap;
 pub use machine::{physical_cores, storage};
 pub use memory_probe::{ProcMemoryProbe, memory_backed};
 pub use mmap::MmapSource;
