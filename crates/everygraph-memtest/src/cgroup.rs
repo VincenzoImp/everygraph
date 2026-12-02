@@ -62,6 +62,12 @@ pub struct Record {
     /// The most bytes the process's allocator held beyond the process's ledger
     /// (`everygraph_core::untracked`), as the allocator of the test binary counted them.
     pub untracked: u64,
+    /// The largest `file_dirty` + `file_writeback` of `memory.stat` sampled while it ran:
+    /// the bytes written and not yet on the drive, which the kernel cannot drop.
+    pub unsynced_peak: u64,
+    /// The largest sum, sampled at the same moments, of those bytes and of what the
+    /// ledger held: what the room beside the ledger must hold them within.
+    pub held_peak: u64,
 }
 
 impl Record {
@@ -83,7 +89,8 @@ impl Record {
     fn line(&self) -> String {
         format!(
             "{MARK} outcome={} ledger_peak={} anon_before={} anon_peak={} memory_peak={} \
-             pagetables={} kernel={} shmem={} oom_kill={} untracked={}",
+             pagetables={} kernel={} shmem={} oom_kill={} untracked={} unsynced_peak={} \
+             held_peak={}",
             self.outcome,
             self.ledger_peak,
             self.anon_before,
@@ -93,7 +100,9 @@ impl Record {
             self.kernel,
             self.shmem,
             self.oom_kill,
-            self.untracked
+            self.untracked,
+            self.unsynced_peak,
+            self.held_peak
         )
     }
 
@@ -115,6 +124,8 @@ impl Record {
             shmem: n("shmem")?,
             oom_kill: n("oom_kill")?,
             untracked: n("untracked")?,
+            unsynced_peak: n("unsynced_peak")?,
+            held_peak: n("held_peak")?,
         })
     }
 }
@@ -263,12 +274,19 @@ pub fn child() -> bool {
     // child is alone in its scope.
     let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);
+    let (unsynced_peak, held_peak) = (AtomicU64::new(0), AtomicU64::new(0));
+    let sample_unsynced = || {
+        let unsynced = unsynced(&group);
+        unsynced_peak.fetch_max(unsynced, Relaxed);
+        held_peak.fetch_max(unsynced + ledger.budget().used(), Relaxed);
+    };
     let done = AtomicBool::new(false);
     let untracked = untracked::Measure::start();
     let result = std::thread::scope(|s| {
         s.spawn(|| {
             while !done.load(Relaxed) {
                 peak.fetch_max(rss_anon(), Relaxed);
+                sample_unsynced();
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
@@ -281,6 +299,7 @@ pub fn child() -> bool {
         Err(Failure::Budget(_)) => "refused",
         Err(Failure::Other(_)) => "failed",
     };
+    sample_unsynced();
     let stat = stat(&group);
     let get = |k: &str| stat.get(k).copied().unwrap_or(0);
     let events = flat(&group.join("memory.events"));
@@ -297,6 +316,8 @@ pub fn child() -> bool {
         untracked: untracked
             .peak()
             .expect("the test binary's allocator is `everygraph_io::Heap`"),
+        unsynced_peak: unsynced_peak.into_inner(),
+        held_peak: held_peak.into_inner(),
     };
     #[expect(clippy::print_stdout, reason = "the parent reads the record here")]
     {
@@ -306,6 +327,13 @@ pub fn child() -> bool {
         }
     }
     true
+}
+
+/// `file_dirty` + `file_writeback` of the group's `memory.stat`.
+fn unsynced(group: &Path) -> u64 {
+    let stat = stat(group);
+    let get = |k: &str| stat.get(k).copied().unwrap_or(0);
+    get("file_dirty") + get("file_writeback")
 }
 
 /// The control group of this process, from `/proc/self/cgroup` (cgroup v2).
@@ -369,6 +397,8 @@ mod tests {
             shmem: 7,
             oom_kill: 0,
             untracked: 8,
+            unsynced_peak: 9,
+            held_peak: 10,
         };
         assert_eq!(Record::parse(&r.line()), Some(r.clone()));
         assert_eq!(r.gap(), 27);

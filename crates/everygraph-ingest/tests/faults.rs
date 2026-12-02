@@ -32,7 +32,7 @@ use everygraph_ingest::native::{
 };
 use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_io::faults::{Faults, Faulty, FaultyWriter, Op, Plan};
-use everygraph_io::{FileSource, MmapSource};
+use everygraph_io::{FileSource, MmapSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
 
 #[path = "support/stores.rs"]
@@ -47,7 +47,7 @@ struct FaultyScratch<'a> {
 
 impl Scratch for FaultyScratch<'_> {
     type Source = Faulty<MmapSource>;
-    type Writer = FaultyWriter<File>;
+    type Writer = FaultyWriter<ScratchFile>;
 
     fn create(&self, purpose: &'static str) -> io::Result<Self::Writer> {
         let file = self.inner.create(purpose)?;

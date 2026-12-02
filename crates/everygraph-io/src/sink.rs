@@ -25,6 +25,7 @@ use std::sync::Mutex;
 use everygraph_core::{AlignedBuf, ByteSink, ByteSource, ReadError, SEGMENT_ALIGN, WriteError};
 
 use crate::claim::{Claim, Use};
+use crate::written::{WRITE_PIECE, Written};
 use crate::{FileSource, backend_error, check_bounds, sys};
 
 /// The two header blocks of a container (`docs/spec/eg-container.md` § 2).
@@ -44,9 +45,58 @@ const BOUNCE: usize = 1 << 20;
 #[derive(Debug)]
 pub struct AppendSink {
     // Declared before the claim: the file is flushed and closed first.
-    out: BufWriter<File>,
+    out: BufWriter<ScratchFile>,
     position: u64,
     claim: Claim,
+}
+
+/// A file written front to back by one writer, through the caller's buffer: a spill
+/// file. Its bytes not yet on the drive count as memory the process holds, and are
+/// written back when the room beside the ledger asks for it (the module `written` of
+/// this crate). Every sink of this crate counts its file the same way.
+#[derive(Debug)]
+pub struct ScratchFile {
+    // Declared before the file: its count is settled while the file is open.
+    written: Written,
+    file: File,
+}
+
+impl ScratchFile {
+    /// Writes through `file`.
+    ///
+    /// # Errors
+    ///
+    /// The handle cannot be copied for the count.
+    pub fn new(file: File) -> io::Result<Self> {
+        Ok(Self {
+            written: Written::of(&file)?,
+            file,
+        })
+    }
+
+    /// The file, once what was written is on the drive when a memory limit needs it:
+    /// to read back or map. A spill file without a name that is dropped instead takes
+    /// its pages with it.
+    ///
+    /// # Errors
+    ///
+    /// The writeback failed.
+    pub fn into_file(self) -> io::Result<File> {
+        self.written.settle()?;
+        Ok(self.file)
+    }
+}
+
+impl Write for ScratchFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.file.write(&buf[..buf.len().min(WRITE_PIECE)])?;
+        self.written.wrote(n)?;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
 
 impl AppendSink {
@@ -60,7 +110,7 @@ impl AppendSink {
         let (file, claim) =
             open_claimed(OpenOptions::new().write(true), path.as_ref(), Use::Write)?;
         file.set_len(0)?;
-        Ok(Self::with_claim(file, claim))
+        Self::with_claim(file, claim)
     }
 
     /// Appends to `file` from its current position; [`position`](Self::position) counts
@@ -72,15 +122,15 @@ impl AppendSink {
     /// it ([`io::ErrorKind::ResourceBusy`]).
     pub fn from_file(file: File) -> io::Result<Self> {
         let claim = Claim::take(&file, Use::Write)?;
-        Ok(Self::with_claim(file, claim))
+        Self::with_claim(file, claim)
     }
 
-    fn with_claim(file: File, claim: Claim) -> Self {
-        Self {
-            out: BufWriter::with_capacity(APPEND_BUFFER, file),
+    fn with_claim(file: File, claim: Claim) -> io::Result<Self> {
+        Ok(Self {
+            out: BufWriter::with_capacity(APPEND_BUFFER, ScratchFile::new(file)?),
             position: 0,
             claim,
-        }
+        })
     }
 
     /// Bytes written so far.
@@ -98,7 +148,10 @@ impl AppendSink {
     /// The final write failed.
     pub fn finish(self) -> io::Result<File> {
         let Self { out, claim, .. } = self;
-        let file = out.into_inner().map_err(io::IntoInnerError::into_error);
+        let file = out
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .and_then(ScratchFile::into_file);
         drop(claim);
         file
     }
@@ -130,6 +183,8 @@ impl Write for AppendSink {
 /// of this process maps, and holds the file against mapping until it is finished.
 #[derive(Debug)]
 pub struct BlockWriter {
+    // Declared before the file: its count is settled while the file is open.
+    written: Written,
     // Declared before the claim: the file is closed first.
     file: File,
     len: u64,
@@ -163,6 +218,7 @@ impl BlockWriter {
         file.set_len(0)?;
         sys::preallocate(&file, len)?;
         Ok(Self {
+            written: Written::of(&file)?,
             file,
             len,
             direct,
@@ -214,7 +270,17 @@ impl BlockWriter {
             ));
         }
         let aligned_in_memory = data.as_ptr().align_offset(SEGMENT_ALIGN) == 0;
-        if !self.direct || (aligned_in_memory && data.len().is_multiple_of(SEGMENT_ALIGN)) {
+        if !self.direct {
+            // Pieces of whole blocks: `WRITE_PIECE` is a multiple of the block size.
+            let mut at = offset;
+            for piece in data.chunks(WRITE_PIECE) {
+                sys::write_all_at(&self.file, piece, at)?;
+                self.written.wrote(piece.len())?;
+                at += piece.len() as u64;
+            }
+            return Ok(());
+        }
+        if aligned_in_memory && data.len().is_multiple_of(SEGMENT_ALIGN) {
             return sys::write_all_at(&self.file, data, offset);
         }
         // TODO(#416): up to 1 MiB allocated per call, outside the memory
@@ -241,12 +307,17 @@ impl BlockWriter {
     ///
     /// # Errors
     ///
-    /// The length cannot be set.
+    /// The length cannot be set, or the writeback failed.
     pub fn finish(self) -> io::Result<File> {
         let Self {
-            file, len, claim, ..
+            written,
+            file,
+            len,
+            claim,
+            ..
         } = self;
         file.set_len(len)?;
+        written.settle()?;
         drop(claim);
         Ok(file)
     }
@@ -294,6 +365,8 @@ impl BlockWriter {
 /// shorter length, and [`create`](Self::create), fail with the system's error.
 #[derive(Debug)]
 pub struct FileSink {
+    // Declared before the file: its count is settled while the file is open.
+    written: Written,
     // Declared before the claim: the lock is released, and the file closed, first.
     file: Locked,
     len: u64,
@@ -321,7 +394,12 @@ impl FileSink {
             path.as_ref(),
         )?;
         let len = file.0.metadata()?.len();
-        let mut sink = Self { file, len, claim };
+        let mut sink = Self {
+            written: Written::of(&file.0)?,
+            file,
+            len,
+            claim,
+        };
         sink.resize(0, false)?;
         Ok(sink)
     }
@@ -336,7 +414,12 @@ impl FileSink {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let (file, claim) = open_alone(OpenOptions::new().read(true).write(true), path.as_ref())?;
         let len = file.0.metadata()?.len();
-        Ok(Self { file, len, claim })
+        Ok(Self {
+            written: Written::of(&file.0)?,
+            file,
+            len,
+            claim,
+        })
     }
 
     /// Sets the length, unless that would cut off or extend into a mapped range.
@@ -434,9 +517,17 @@ impl ByteSink for FileSink {
             // A write of nothing past the end still extends the sink (the contract).
             return self.resize(end, false).map_err(write_error);
         }
-        let file = &self.file.0;
+        let (file, written) = (&self.file.0, &self.written);
         self.claim
-            .guard(offset..end, || sys::write_all_at(file, data, offset))
+            .guard(offset..end, || {
+                let mut at = offset;
+                for piece in data.chunks(WRITE_PIECE) {
+                    sys::write_all_at(file, piece, at)?;
+                    written.wrote(piece.len())?;
+                    at += piece.len() as u64;
+                }
+                Ok(())
+            })
             .map_err(write_error)?;
         self.len = self.len.max(end);
         Ok(())
@@ -451,7 +542,9 @@ impl ByteSink for FileSink {
     }
 
     fn sync(&mut self) -> Result<(), WriteError> {
-        self.file.0.sync_all().map_err(write_error)
+        self.file.0.sync_all().map_err(write_error)?;
+        self.written.forget();
+        Ok(())
     }
 }
 

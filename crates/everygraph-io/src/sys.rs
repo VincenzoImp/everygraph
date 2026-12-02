@@ -385,6 +385,34 @@ pub(crate) fn preallocate(file: &File, len: u64) -> io::Result<()> {
     file.set_len(len)
 }
 
+/// Starts writing the dirty pages of `file` to the drive, and with `wait` also waits
+/// until every page dirty before the call is written (`sync_file_range` on Linux: data
+/// only, so the pages become clean without a journal commit; not durable). Elsewhere it
+/// does nothing.
+pub(crate) fn write_back(file: &File, wait: bool) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let flags = if wait {
+            libc::SYNC_FILE_RANGE_WAIT_BEFORE
+                | libc::SYNC_FILE_RANGE_WRITE
+                | libc::SYNC_FILE_RANGE_WAIT_AFTER
+        } else {
+            libc::SYNC_FILE_RANGE_WRITE
+        };
+        // SAFETY: `sync_file_range` takes the descriptor of `file`, open for the whole
+        // call, and integers; it touches no memory of ours.
+        if unsafe { libc::sync_file_range(file.as_raw_fd(), 0, 0, flags) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (file, wait);
+    }
+    Ok(())
+}
+
 /// Passes an access hint for `range` of `file` on to the kernel's page cache. Advice
 /// only: failures are ignored.
 pub(crate) fn fadvise(file: &File, range: Range<u64>, hint: AccessHint) {

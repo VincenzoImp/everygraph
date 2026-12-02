@@ -38,6 +38,17 @@ static HEAP: everygraph_io::Heap = everygraph_io::Heap;
 /// matrix saw at most 9 MB outside ingest (exploratory, the records in PR #251).
 const GAP: i64 = 32 << 20;
 
+/// What the written pages not yet on the drive and the ledger may hold together, as the
+/// kernel counts them ([`Record::held_peak`]), for an operation on `threads` threads
+/// whose ledger has `ledger` bytes: the ledger, one write per thread
+/// (`everygraph_io::WRITE_PIECE`), and what the kernel's counters may lag behind, 64 pages
+/// per processor (`MEMCG_CHARGE_BATCH`). Without the bound, builds held 61 MB of such
+/// pages beside a full ledger and were killed (PR of `f2-33-written-pages-bounded`).
+fn held_allowed(ledger: u64, threads: usize) -> u64 {
+    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    ledger + (threads * everygraph_io::WRITE_PIECE) as u64 + (cpus as u64) * (64 << 12)
+}
+
 /// The scope of an unlimited run.
 const UNLIMITED_SCOPE: u64 = 4 << 30;
 
@@ -53,7 +64,8 @@ fn child() {
 fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
     let line = format!(
         "{} {} n={} budget={} outcome={} ledger_peak={} anon_peak={} gap={} memory_peak={} \
-         pagetables={} kernel={} shmem={} oom_kill={} untracked={}",
+         pagetables={} kernel={} shmem={} oom_kill={} untracked={} unsynced_peak={} \
+         held_peak={}",
         op.name(),
         recipe.name.replace(' ', "-"),
         recipe.n,
@@ -67,7 +79,9 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
         r.kernel,
         r.shmem,
         r.oom_kill,
-        r.untracked
+        r.untracked,
+        r.unsynced_peak,
+        r.held_peak
     );
     eprintln!("{line}");
     if let Some(path) = std::env::var_os("EVERYGRAPH_MEMTEST_RECORDS") {
@@ -100,9 +114,15 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 // and what glibc keeps: the check is looser than the heap's own share.
                 let untracked = r.untracked.saturating_sub(input.heap_bytes())
                     > everygraph_core::reserve(op.threads().get(), 0, 0);
+                // Within a limit, the written pages not yet on the drive stay in the room
+                // beside the ledger.
+                let threads = op.threads();
+                let held = budget.is_some_and(|b| {
+                    r.held_peak > held_allowed(input.ledger_within(b, threads), threads.get())
+                });
                 if !r.measured() {
                     failures.push(format!("{} at {budget:?}: not measured: {r:?}", op.name()));
-                } else if !clean || r.oom_kill > 0 || gap || untracked {
+                } else if !clean || r.oom_kill > 0 || gap || untracked || held {
                     failures.push(format!("{} at {budget:?}: {r:?}", op.name()));
                 }
                 Some(r)

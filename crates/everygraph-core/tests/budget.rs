@@ -104,7 +104,8 @@ fn file_backed_memory_is_recorded_in_the_root() {
     assert_eq!(root.report().file_backed, 0);
 }
 
-struct Shelf(AtomicU64);
+/// Kept bytes, and the last room the root told them.
+struct Shelf(AtomicU64, AtomicU64);
 
 impl Kept for Shelf {
     fn bytes(&self) -> u64 {
@@ -115,38 +116,62 @@ impl Kept for Shelf {
         let kept = self.0.load(Ordering::Relaxed);
         self.0.store(kept.saturating_sub(bytes), Ordering::Relaxed);
     }
+
+    fn room(&self, bytes: u64) {
+        self.1.store(bytes, Ordering::Relaxed);
+    }
 }
 
-static SHELF: Shelf = Shelf(AtomicU64::new(0));
+static SHELF: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(u64::MAX));
 
-/// A root counts what its allocator keeps: a reservation that would take the ledger and
-/// the kept blocks above the limit has them given back first, and the reservation is
-/// never refused for them.
+/// A root counts what its pages keep: a reservation that would take the ledger and what
+/// is kept above the limit has some given back first, and the reservation is never
+/// refused for it. After each change of the ledger the root tells the pages the room
+/// left beside what it holds; the part of a claim not used yet is room, until the call
+/// uses it.
 #[test]
 fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
+    let room = || SHELF.1.load(Ordering::Relaxed);
     let pages = Pages::new("kept", &Global).keeping(&SHELF);
     let root = Arc::new(Budget::new(1_000).with_pages(pages));
     let memory = Memory::from(Arc::clone(&root));
     SHELF.0.store(600, Ordering::Relaxed);
     let a = memory.reserve("a", ANON, 300).unwrap();
     assert_eq!(SHELF.bytes(), 600, "within the limit, the blocks stay");
+    assert_eq!(room(), 700);
     let b = memory.reserve("b", ANON, 500).unwrap();
     assert_eq!(SHELF.bytes(), 200, "800 held leave room for 200 kept");
+    assert_eq!(room(), 200);
     // A budget inside the root leaves the kept blocks to the root.
     let call = Arc::new(Budget::within(&root, 1_000, 0).unwrap());
     let c = Memory::from(Arc::clone(&call))
         .reserve("c", ANON, 150)
         .unwrap();
     assert_eq!(SHELF.bytes(), 50);
-    drop((a, b, c, call));
-    // A claim pays for what is reserved inside it, so the root makes room beside it too.
+    assert_eq!(room(), 50);
+    drop(b);
+    assert_eq!(room(), 550, "a release makes room");
+    drop((a, c, call));
+    assert_eq!(room(), 1_000);
+    // A claim not used yet leaves its room to what is kept; what is reserved inside it
+    // takes the room back.
     let call = Arc::new(Budget::within(&root, 1_000, 500).unwrap());
     SHELF.0.store(600, Ordering::Relaxed);
-    let d = Memory::from(Arc::clone(&call))
-        .reserve("d", ANON, 100)
-        .unwrap();
-    assert_eq!(SHELF.bytes(), 500, "500 claimed leave room for 500 kept");
-    drop((d, call));
+    let inside = Memory::from(Arc::clone(&call));
+    let d = inside.reserve("d", ANON, 100).unwrap();
+    assert_eq!(SHELF.bytes(), 600, "100 held leave room for 600 kept");
+    assert_eq!(room(), 900);
+    let e = inside.reserve("e", ANON, 350).unwrap();
+    assert_eq!(SHELF.bytes(), 550, "450 held leave room for 550 kept");
+    let f = inside.reserve("f", ANON, 150).unwrap();
+    assert_eq!(SHELF.bytes(), 400, "beyond the claim: 600 held");
+    assert_eq!(room(), 400);
+    drop(f);
+    assert_eq!(room(), 550, "what goes back to the claim is room again");
+    call.settle();
+    assert_eq!(room(), 550);
+    drop((d, e, call));
+    assert_eq!(room(), 1_000);
     assert_eq!(root.used(), 0);
 }
 
