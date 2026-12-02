@@ -362,3 +362,84 @@ fn a_column_digest_must_be_that_of_its_values() {
         none
     );
 }
+
+/// A file with the adjacency of [`file`] and the pair column `w` of type `ty` holding
+/// the three values `values`, each `width` bytes, little-endian; then the first value
+/// replaced by `first`.
+fn decimals(ty: ColumnType, values: &[i128], width: usize, first: i128) -> Vec<String> {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    let e = encode(&[0, 2, 3, 3], &[1, 2, 2]).unwrap();
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+        .unwrap();
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+        .unwrap();
+    let encoded = |x: i128| {
+        let mut b = x.to_le_bytes().to_vec();
+        b.resize(width, if x < 0 { 0xFF } else { 0 });
+        b
+    };
+    let bytes: Vec<u8> = values.iter().flat_map(|&x| encoded(x)).collect();
+    let spec = ColumnSpec::new("w", ty, 3);
+    if width == 16 {
+        write_column(&mut w, "adjacency.out.pair", &spec, values, None).unwrap();
+    } else {
+        let v = everygraph_format::columns::Values::Bytes(&bytes);
+        write_column(&mut w, "adjacency.out.pair", &spec, v, None).unwrap();
+    }
+    w.commit().unwrap();
+    let file = Container::open(w.into_sink()).unwrap();
+    let mut sections: Sections = file
+        .entries()
+        .iter()
+        .map(|e| {
+            let section = file.section(&e.name).unwrap();
+            let mut bytes = vec![0; usize::try_from(section.len()).unwrap()];
+            section.read_at(0, &mut bytes).unwrap();
+            (e.name.to_string(), e.kind, bytes)
+        })
+        .collect();
+    let column = sections.iter().position(|s| s.0 == names().column).unwrap();
+    let column = &mut sections[column].2;
+    let at = (0..column.len())
+        .step_by(4096)
+        .find(|&p| column[p..].starts_with(&bytes))
+        .unwrap();
+    column[at..at + width].copy_from_slice(&encoded(first));
+    problems(&sections)
+}
+
+/// A decimal of more digits than its precision is a problem; one of exactly that many
+/// is not, for decimal128 and decimal256, of either sign.
+#[test]
+fn a_decimal_beyond_its_precision_is_found() {
+    for (ty, width) in [
+        (
+            ColumnType::Decimal128 {
+                precision: 3,
+                scale: 0,
+            },
+            16,
+        ),
+        (
+            ColumnType::Decimal256 {
+                precision: 3,
+                scale: 0,
+            },
+            32,
+        ),
+    ] {
+        for sign in [1, -1] {
+            let found = decimals(ty, &[1, 2, 3], width, sign * 999);
+            // The statistics no longer match the values: only that.
+            assert!(
+                found.iter().all(|p| !p.contains("precision")),
+                "{ty:?}: {found:?}"
+            );
+            let found = decimals(ty, &[1, 2, 3], width, sign * 1000);
+            assert!(
+                found.iter().any(|p| p.contains("precision")),
+                "{ty:?}: {found:?}"
+            );
+        }
+    }
+}
