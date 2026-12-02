@@ -1505,3 +1505,67 @@ fn a_read_or_write_failure_is_the_source_of_the_error() {
     assert!(ContainerError::NotAContainer.source().is_none());
     assert!(ColumnError::Invalid("a column").source().is_none());
 }
+
+/// A source that records the ranges it is advised of.
+struct Advised<'a> {
+    bytes: &'a [u8],
+    advised: std::sync::Mutex<Vec<std::ops::Range<u64>>>,
+}
+
+impl ByteSource for Advised<'_> {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        MemorySource::new(self.bytes).read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        Some(self.bytes)
+    }
+
+    fn advise(&self, range: std::ops::Range<u64>, _: everygraph_core::AccessHint) {
+        self.advised.lock().unwrap().push(range);
+    }
+}
+
+/// A section is a byte source of its own bytes: every range of it slices and reads as
+/// the section's bytes, a range past its end is refused, and advice is clamped to it
+/// and moved to where it is in the file.
+#[test]
+fn a_section_is_a_byte_source_of_its_bytes() {
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    w.add_section("a", Kind::PRIVATE, &bytes(1, 100), None)
+        .unwrap();
+    let content = bytes(2, 37);
+    w.add_section("b", Kind::PRIVATE, &content, None).unwrap();
+    w.commit().unwrap();
+    let file = w.into_sink().into_inner();
+    let source = Advised {
+        bytes: &file,
+        advised: std::sync::Mutex::new(Vec::new()),
+    };
+    let c = Container::open(&source).unwrap();
+    let entry = c.get("b").unwrap().clone();
+    let s = c.section("b").unwrap();
+    assert_eq!((s.offset(), s.len()), (entry.offset, 37));
+    let n = content.len();
+    let at = |x: usize| x as u64;
+    for start in 0..=n + 1 {
+        for end in 0..=n + 1 {
+            let want = (start <= end && end <= n).then(|| &content[start..end]);
+            assert_eq!(s.slice(at(start)..at(end)), want, "{start}..{end}");
+            if start <= end {
+                let mut buf = vec![0; end - start];
+                let read = s.read_at(at(start), &mut buf).ok().map(|()| &buf[..]);
+                assert_eq!(read, want, "read {start}..{end}");
+            }
+        }
+    }
+    source.advised.lock().unwrap().clear();
+    s.advise(5..1000, everygraph_core::AccessHint::Sequential);
+    let advised = source.advised.lock().unwrap();
+    assert_eq!(advised.len(), 1);
+    assert_eq!(advised[0], entry.offset + 5..entry.offset + at(n));
+}
