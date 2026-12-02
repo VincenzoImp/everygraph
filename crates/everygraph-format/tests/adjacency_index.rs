@@ -209,6 +209,11 @@ fn hostile_offsets_are_refused() {
     let mut padding = b.clone();
     padding[high + 7] |= 1 << 7;
     invalid(padding);
+    // Padding of the low part: the byte offsets' low word (after the 8 bytes of block
+    // starts and the 8 of codecs) holds four 1-bit values; bit 63 is padding.
+    let mut low_padding = b.clone();
+    low_padding[HEADER_BYTES + 16 + 7] |= 1 << 7;
+    invalid(low_padding);
     // Values: not starting at 0, not ending at the total, decreasing (a low bit:
     // 5 then 4 keeps every high bit, so the ones count is right).
     invalid(g.with(|r| r.entry_offsets = vec![1, 4, 4, 8]));
