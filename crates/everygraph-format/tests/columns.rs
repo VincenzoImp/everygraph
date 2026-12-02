@@ -984,6 +984,51 @@ fn decimal_sums() {
     };
     assert_eq!(sum(&[extreme(false)]), 1e58);
     assert_eq!(sum(&[extreme(false), extreme(true), extreme(true)]), -1e58);
+    // Low halves whose sum carries into the high ones.
+    assert_eq!(
+        decimal256_sum(&[i128::MAX, i128::MAX, 2], 0),
+        f64::from_bits(1151 << 52)
+    );
+    // −2^128: a negative value whose low half is zero.
+    let low_zero = [0_u128.to_le_bytes(), (-1_i128).to_le_bytes()].concat();
+    let want: f64 = "-340282366920938463463374607431768211456e-18"
+        .parse()
+        .unwrap();
+    assert_eq!(sum(&[low_zero]), want);
+}
+
+/// Sums that round at a tie, just beside one, or up to the next power of two, where
+/// random sums almost never land: the same correctly rounded parse as the property.
+#[test]
+fn decimal_sums_round_ties_to_even() {
+    let p = |k: u32| 1_i128 << k;
+    let totals = [
+        p(53) + 1,
+        p(53) + 3,
+        p(54) - 1,
+        p(64) - 1,
+        p(64) + p(11),
+        p(64) + p(11) + 1,
+        p(100) + p(47),
+        p(100) + 3 * p(47),
+        p(100) + p(47) + 1,
+        p(120) - 1,
+    ];
+    for total in totals {
+        for scale in [0, 1, 2, -1, 20] {
+            for xs in [
+                vec![total],
+                vec![-total],
+                vec![total - 7, 7],
+                vec![-1, total + 1],
+            ] {
+                let total: i128 = xs.iter().sum();
+                let want: f64 = format!("{total}e{}", -i32::from(scale)).parse().unwrap();
+                assert_eq!(decimal_sum(&xs, scale), want, "{xs:?} at scale {scale}");
+                assert_eq!(decimal256_sum(&xs, scale), want, "{xs:?} at scale {scale}");
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------

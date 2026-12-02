@@ -246,6 +246,23 @@ mod tests {
             parse(b"2024-03-02T11:04", TimeUnit::Seconds),
             Ok(1_709_377_440 * S)
         );
+        assert_eq!(
+            parse(b"2024-03-02T16:34:35+05:30", TimeUnit::Seconds),
+            Ok(1_709_377_475 * S)
+        );
+        assert_eq!(
+            parse(b"2024-03-02T05:34:35-0530", TimeUnit::Seconds),
+            Ok(1_709_377_475 * S)
+        );
+        assert_eq!(
+            parse(b"2016-12-31T23:59:60Z", TimeUnit::Seconds),
+            Ok(1_483_228_800 * S),
+            "a leap second"
+        );
+        assert_eq!(
+            parse(b"2024-04-30", TimeUnit::Seconds),
+            Ok(1_714_435_200 * S)
+        );
         assert_eq!(parse(b"2000-02-29", TimeUnit::Seconds), Ok(951_782_400 * S));
         assert_eq!(parse(b"1969-12-31T23:59:59Z", TimeUnit::Seconds), Ok(-S));
         assert_eq!(
@@ -259,6 +276,11 @@ mod tests {
         for bad in [
             &b"2024-13-01"[..],
             b"2024-02-30",
+            b"2024-04-31",
+            b"2024-03x02",
+            b"2024-03-02T11:04:61",
+            b"2024-03-02T11:04:35+01:60",
+            b"2024-03-02T11:04:35+01:00:",
             b"1900-02-29",
             b"2024-3-02",
             b"2024/03/02",
