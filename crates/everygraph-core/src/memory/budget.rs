@@ -281,7 +281,7 @@ impl Budget {
     pub fn raise_to(&self, bytes: u64) {
         self.limit.fetch_max(bytes, Ordering::Relaxed);
         if self.root.is_none() {
-            self.give_back_kept();
+            self.tell_room();
         }
     }
 
@@ -400,7 +400,7 @@ impl Link {
         } else {
             claim.left += to_claim;
             self.root.unclaimed.fetch_add(to_claim, Ordering::Relaxed);
-            self.root.give_back_kept();
+            self.root.tell_room();
         }
         if to_root > 0 {
             self.root.release(INSIDE, MemoryKind::Anonymous, to_root);
@@ -478,7 +478,7 @@ impl MemoryAccountant for Budget {
             if let Some(link) = &self.root {
                 link.give(bytes);
             } else {
-                self.give_back_kept();
+                self.tell_room();
             }
             if purpose != INSIDE {
                 super::untracked::given_back(bytes);
@@ -504,14 +504,21 @@ impl Budget {
     /// Then tells the pages the room left beside the ledger, so that what they keep stays
     /// within it between reservations too.
     fn give_back_kept(&self) {
-        let held = self.held();
-        let over = held
+        let over = self
+            .held()
             .saturating_add(self.pages.kept())
             .saturating_sub(self.limit());
         if over > 0 {
             self.pages.give_back(over);
         }
-        self.pages.room(self.limit().saturating_sub(held));
+        self.tell_room();
+    }
+
+    /// Tells the pages the room the limit leaves beside the ledger. A release only makes
+    /// room, so it gives nothing back: a release must not wait, since the memory it
+    /// released may not be freed yet.
+    fn tell_room(&self) {
+        self.pages.room(self.limit().saturating_sub(self.held()));
     }
 
     /// What a root's ledger holds: its reservations, less the claims not used yet.
