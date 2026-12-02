@@ -214,7 +214,15 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
                 let got = window
                     .neighbors(NodeId::new(v), &mut buf, &mut held)
                     .unwrap();
-                assert_eq!(got, list(offsets, targets, ix(v)), "{name} window {r:?}");
+                let want = list(offsets, targets, ix(v));
+                assert_eq!(got, want, "{name} window {r:?}");
+                // A part that ends the list, decoded from the window's records alone.
+                if want.len() > 4 {
+                    window
+                        .decode_part(NodeId::new(v), (4, want[3]), want.len(), &mut batch)
+                        .unwrap();
+                    assert_eq!(batch.list(0), &want[4..], "{name} window part {v}");
+                }
             }
             let short = &records[..records.len().saturating_sub(1)];
             assert!(records.is_empty() || Adjacency::window(&index, r.clone(), short).is_err());
