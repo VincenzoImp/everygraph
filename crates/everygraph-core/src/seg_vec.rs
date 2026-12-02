@@ -874,6 +874,3 @@ impl<T: Copy> fmt::Debug for SegVec<T> {
             .finish_non_exhaustive()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -90,8 +90,6 @@ mod scratch;
 mod seg_vec;
 mod segment;
 mod storage;
-#[cfg(test)]
-mod test_support;
 
 pub use byte_sink::{ByteSink, WriteError};
 pub use byte_source::{AccessHint, ByteSource, MemorySource, ReadError};

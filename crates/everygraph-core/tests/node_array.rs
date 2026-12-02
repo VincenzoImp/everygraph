@@ -11,16 +11,12 @@
     clippy::disallowed_macros
 )]
 
-use std::sync::Arc;
+mod support;
+
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::{Budget, Memory, MemoryError, NodeArray, Placement, par};
-
-fn budget(limit: u64) -> (Arc<Budget>, Memory) {
-    let budget = Arc::new(Budget::new(limit));
-    let memory = Memory::from(Arc::clone(&budget));
-    (budget, memory)
-}
+use support::budget;
 
 /// A value that tells elements and their order apart.
 fn value(i: usize) -> u64 {

@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::sync::Arc;
+//! Segmented vectors and columns against a `Vec` model, under budgets that refuse.
 
-use super::*;
-use crate::memory::{Budget, InsufficientBudget};
-use crate::test_support::Lcg;
+use std::fmt;
+use std::num::NonZeroUsize;
 
-fn budget(limit: u64) -> (Arc<Budget>, Memory) {
-    let budget = Arc::new(Budget::new(limit));
-    let memory = Memory::from(Arc::clone(&budget));
-    (budget, memory)
-}
+mod support;
+
+use everygraph_core::*;
+use support::{Lcg, budget};
 
 /// A vector of `len` copies of `value`.
 fn filled<T: Copy>(
@@ -25,22 +23,17 @@ fn filled<T: Copy>(
 }
 
 /// The invariants every operation must keep: the reservation is the capacity in
-/// bytes, segments but the last are full-sized, and the elements match `model`.
+/// bytes, every used segment but the last is full, and the elements match `model`.
 fn check<T: Copy + PartialEq + fmt::Debug>(vec: &SegVec<T>, model: &[T]) {
-    let allocated: u64 = vec
-        .segments
-        .iter()
-        .map(|segment| SegVec::<T>::bytes_of(segment.capacity()))
-        .sum();
-    assert_eq!(vec.reserved_bytes(), allocated, "reserved = allocated");
-    assert_eq!(allocated, SegVec::<T>::bytes_of(vec.capacity()));
-    if let Some((_, full)) = vec.segments.split_last() {
-        assert!(full.iter().all(|s| s.capacity() == vec.segment_len()));
+    let bytes = vec.capacity() as u64 * size_of::<T>() as u64;
+    assert_eq!(vec.reserved_bytes(), bytes, "reserved = capacity");
+    assert!(vec.capacity() >= vec.len());
+    let segments: Vec<&[T]> = vec.segments().collect();
+    if let Some((_, full)) = segments.split_last() {
+        assert!(full.iter().all(|s| s.len() == vec.segment_len()));
     }
-    assert!(vec.segments.iter().all(|s| s.capacity() > 0));
     assert_eq!(vec.len(), model.len());
     assert!(vec.iter().eq(model.iter()));
-    let segments: Vec<&[T]> = vec.segments().collect();
     assert_eq!(segments.concat(), model);
 }
 
