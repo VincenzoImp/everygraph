@@ -21,7 +21,7 @@ use proptest::prelude::*;
 
 mod support;
 
-use support::seal;
+use support::{csr, seal};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -40,12 +40,7 @@ fn built_with(params: &[(&str, &str)]) -> Provenance {
 
 /// Adds adjacency `name` holding `lists`, made as `provenance` says.
 fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &[Vec<u32>], provenance: Option<&str>) {
-    let mut offsets = vec![0u64];
-    let mut targets = Vec::new();
-    for list in lists {
-        targets.extend_from_slice(list);
-        offsets.push(targets.len() as u64);
-    }
+    let (offsets, targets) = csr(lists);
     let e = encode(&offsets, &targets).unwrap();
     let index = format!("{name}.index");
     w.add_section(&index, Kind::ADJACENCY_INDEX, &e.index, provenance)
@@ -111,6 +106,15 @@ fn a_sound_file_is_intact_at_both_depths() {
         assert_eq!(report.generation, Some(1));
         assert_eq!((report.sections, report.sections_hashed), (3, 3));
         assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        // The second header block of a file of one commit is all zero: no note.
+        assert!(report.notes.is_empty(), "{depth:?}: {:?}", report.notes);
+        let bytes: u64 = Container::open(MemorySource::new(&file[..]))
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|e| e.len)
+            .sum();
+        assert_eq!(report.bytes_hashed, bytes);
     }
     let deep = check(&file, Depth::Deep);
     assert_eq!(deep.adjacencies.len(), 1);
@@ -888,12 +892,7 @@ fn with_result_adjacency(lists: &[Vec<u32>]) -> Vec<u8> {
     .unwrap();
     w.add_result(&key, &Provenance::default(), &[0_u64])
         .unwrap();
-    let mut offsets = vec![0u64];
-    let mut targets = Vec::new();
-    for list in lists {
-        targets.extend_from_slice(list);
-        offsets.push(targets.len() as u64);
-    }
+    let (offsets, targets) = csr(lists);
     let e = encode(&offsets, &targets).unwrap();
     for (part, kind, bytes) in [
         ("q.index", Kind::RESULT_ADJACENCY_INDEX, &e.index),
@@ -1033,4 +1032,59 @@ fn a_stats_record_of_other_lists_is_found() {
                 && p.what == "it was counted from other index or data sections"),
         "{found:?}"
     );
+}
+
+/// An adjacency with no entry has a largest multiplicity of 0; one with entries and no
+/// events, 1.
+#[test]
+fn the_largest_multiplicity_of_an_adjacency_without_events() {
+    for (lists, max) in [(vec![vec![]; 3], 0), (triangle(), 1)] {
+        let deep = check(&graph(&lists, UNDIRECTED), Depth::Deep);
+        assert!(deep.is_intact(), "{:?}", deep.problems);
+        assert_eq!(deep.adjacencies[0].multiplicity_max, max);
+    }
+}
+
+/// Each part of the adjacency of a result needs its partner, as a graph's does.
+#[test]
+fn a_part_of_a_result_adjacency_without_its_partner_is_a_problem() {
+    for (name, kind) in [
+        ("q.index", Kind::RESULT_ADJACENCY_INDEX),
+        ("q.data", Kind::RESULT_ADJACENCY_DATA),
+        ("q.events", Kind::RESULT_ADJACENCY_EVENTS),
+    ] {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        add_adjacency(&mut w, "adjacency.out", &triangle(), None);
+        w.add_section(name, kind, b"alone", None).unwrap();
+        seal(&mut w, "provenance/ingest", built_with(UNDIRECTED));
+        w.commit().unwrap();
+        let report = check(&w.into_sink().into_inner(), Depth::Fast);
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.section.as_deref() == Some(name)),
+            "{name}: {:?}",
+            report.problems
+        );
+    }
+}
+
+/// A header block that names an older commit than the one the file reads, with its
+/// table of contents whole, is not a lost commit: only a newer one is.
+#[test]
+fn a_damaged_block_of_an_older_commit_loses_no_generation() {
+    let mut file = graph(&triangle(), UNDIRECTED);
+    for name in ["results/a", "results/b"] {
+        let mut w = Writer::update(Mem::new(file)).unwrap();
+        w.add_section(name, Kind::PRIVATE, b"a result", None)
+            .unwrap();
+        w.commit().unwrap();
+        file = w.into_sink().into_inner();
+    }
+    // Generation 3 is in block 0; block 1 holds generation 2. Its own hash is damaged.
+    file[4096 + 100] ^= 1;
+    let report = check(&file, Depth::Fast);
+    assert_eq!((report.generation, report.lost_generation), (Some(3), None));
+    assert_eq!(report.notes.len(), 1, "{:?}", report.notes);
 }

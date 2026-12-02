@@ -131,6 +131,9 @@ fn families() -> Vec<(&'static str, Lists)> {
         ("star", star(3 * GROUP + 7)),
         ("multigraph", random(1, 3000, 4, 5)),
         ("sparse", random(2, 2 * GROUP + 100, 3, 1)),
+        // Fewer nodes than a group and several groups of entries: the groups end at
+        // runs of entries, not at multiples of the group.
+        ("dense", random(4, 3000, 100, 3)),
     ]
 }
 

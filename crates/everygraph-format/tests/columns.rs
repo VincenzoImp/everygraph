@@ -267,6 +267,9 @@ const TYPES: &[ColumnType] = &[
     ColumnType::Float32,
     ColumnType::Float64,
     ColumnType::Bool,
+    ColumnType::Timestamp(TimeUnit::Second),
+    ColumnType::Timestamp(TimeUnit::Millisecond),
+    ColumnType::Timestamp(TimeUnit::Microsecond),
     ColumnType::Timestamp(TimeUnit::Nanosecond),
     ColumnType::FixedSizeBinary(5),
     ColumnType::Decimal128 {
@@ -639,6 +642,7 @@ proptest! {
             .map(|(&v, s)| v.then(|| s.clone()))
             .collect();
         prop_assert_eq!(&read.rows, &want);
+        prop_assert_eq!(read.layout.ty(), ty);
         prop_assert_eq!(read.layout.rows(), rows as u64);
         prop_assert_eq!(read.layout.batches().len(), rows.div_ceil(1 << r));
         for b in read.layout.batches() {
@@ -738,17 +742,19 @@ proptest! {
         prop_assert_eq!(float_sum(&xs).to_bits(), want.to_bits());
     }
 
-    /// Integers and decimals: the sum is Rust's correctly rounded parse of the exact
-    /// `i128` sum with the scale as exponent.
+    /// Decimals: the sum is Rust's correctly rounded parse of the exact `i128` sum with
+    /// the scale as exponent, over every scale the specification allows, as decimal128
+    /// and as decimal256.
     #[test]
     fn decimal_sums_round_once(
-        xs in prop::collection::vec(any::<i64>(), 0..50),
-        scale in -20i8..=40,
+        xs in prop::collection::vec(-(10i128.pow(36))..10i128.pow(36), 0..50),
+        scale in -76i8..=76,
     ) {
-        let values: Vec<i128> = xs.iter().map(|&x| i128::from(x) * 1_000_003).collect();
-        let total: i128 = values.iter().sum();
+        let total: i128 = xs.iter().sum();
         let want: f64 = format!("{total}e{}", -i32::from(scale)).parse().unwrap();
-        prop_assert_eq!(decimal_sum(&values, scale).to_bits(), (want + 0.0).to_bits());
+        let want = (want + 0.0).to_bits();
+        prop_assert_eq!(decimal_sum(&xs, scale).to_bits(), want);
+        prop_assert_eq!(decimal256_sum(&xs, scale).to_bits(), want);
     }
 }
 
@@ -771,6 +777,24 @@ fn decimal_sum(xs: &[i128], scale: i8) -> f64 {
     };
     let spec = ColumnSpec::new("s", ty, xs.len() as u64);
     write_column(&mut w, "t", &spec, xs, None)
+        .unwrap()
+        .unwrap()
+        .sum
+}
+
+/// The statistics sum of a `decimal256(76, scale)` column of `xs`, sign-extended.
+fn decimal256_sum(xs: &[i128], scale: i8) -> f64 {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let ty = ColumnType::Decimal256 {
+        precision: 76,
+        scale,
+    };
+    let bytes: Vec<u8> = xs
+        .iter()
+        .flat_map(|x| [x.to_le_bytes(), [if *x < 0 { 0xFF } else { 0 }; 16]].concat())
+        .collect();
+    let spec = ColumnSpec::new("s", ty, xs.len() as u64);
+    write_column(&mut w, "t", &spec, Values::Bytes(&bytes), None)
         .unwrap()
         .unwrap()
         .sum
@@ -1328,4 +1352,50 @@ fn values_read_back_from_any_row() {
     let mut past = [false; 2];
     assert!(flag.read_bools((ROWS - 1) as u64, &mut past).is_err());
     assert!(number.read(0, &mut [0_u64; 1]).is_err(), "another type");
+}
+
+/// The most strings each code width names (spec § 2): 2^8, 2^16, and 2^31 − 1, an Arrow
+/// array's limit.
+#[test]
+fn code_widths_name_the_specified_number_of_strings() {
+    let widths = [CodeWidth::U8, CodeWidth::U16, CodeWidth::U32];
+    assert_eq!(
+        widths.map(CodeWidth::most_values),
+        [256, 65_536, (1 << 31) - 1]
+    );
+}
+
+/// A type parameter out of range is refused before anything is written, each bound on
+/// its own; the bounds themselves are accepted.
+#[test]
+fn type_parameters_out_of_range_are_refused() {
+    let write = |ty: ColumnType, values: Values<'_>| {
+        let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+        write_column(&mut w, "t", &ColumnSpec::new("c", ty, 0), values, None).map(|_| ())
+    };
+    let refused = |r: Result<(), ColumnError>| matches!(r, Err(ColumnError::Input(_)));
+    for (precision, scale, ok) in [
+        (1, -76, true),
+        (76, 76, true),
+        (0, 0, false),
+        (77, 0, false),
+        (1, 77, false),
+        (1, -77, false),
+    ] {
+        let ty = ColumnType::Decimal256 { precision, scale };
+        assert_eq!(!refused(write(ty, Values::Bytes(&[]))), ok, "{ty:?}");
+    }
+    for (precision, scale, ok) in [(38, 0, true), (39, 0, false), (1, 77, false)] {
+        let ty = ColumnType::Decimal128 { precision, scale };
+        assert_eq!(!refused(write(ty, Values::I128(&[]))), ok, "{ty:?}");
+    }
+    for (width, ok) in [
+        (1, true),
+        (1 << 20, true),
+        (0, false),
+        ((1 << 20) + 1, false),
+    ] {
+        let ty = ColumnType::FixedSizeBinary(width);
+        assert_eq!(!refused(write(ty, Values::Bytes(&[]))), ok, "{ty:?}");
+    }
 }

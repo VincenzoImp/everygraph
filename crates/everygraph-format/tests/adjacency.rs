@@ -22,7 +22,7 @@ use everygraph_oracle::invariants;
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::{Kernel, Output, ix, to_usize};
 use proptest::prelude::*;
-use support::{MIRI, config};
+use support::{MIRI, config, csr};
 
 fn id(v: usize) -> NodeId {
     NodeId::try_from(v).expect("test graphs have fewer than 2^32 nodes")
@@ -214,7 +214,15 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
                 let got = window
                     .neighbors(NodeId::new(v), &mut buf, &mut held)
                     .unwrap();
-                assert_eq!(got, list(offsets, targets, ix(v)), "{name} window {r:?}");
+                let want = list(offsets, targets, ix(v));
+                assert_eq!(got, want, "{name} window {r:?}");
+                // A part that ends the list, decoded from the window's records alone.
+                if want.len() > 4 {
+                    window
+                        .decode_part(NodeId::new(v), (4, want[3]), want.len(), &mut batch)
+                        .unwrap();
+                    assert_eq!(batch.list(0), &want[4..], "{name} window part {v}");
+                }
             }
             let short = &records[..records.len().saturating_sub(1)];
             assert!(records.is_empty() || Adjacency::window(&index, r.clone(), short).is_err());
@@ -267,6 +275,10 @@ fn with_kept_loops(
     (offsets, targets)
 }
 
+/// Every graph of the CI corpus, both adjacencies: on every decoding path, or decoded
+/// whole above 2^16 nodes (the sparse-id graph has two million, nearly all isolated;
+/// its codes are those of `ids_and_gaps_on_every_code_boundary`). The decoded
+/// out-adjacency passes the oracle's adjacency invariants.
 #[test]
 fn the_oracle_corpus_round_trips_on_every_path() {
     let all = specs(Tier::Ci);
@@ -281,20 +293,39 @@ fn the_oracle_corpus_round_trips_on_every_path() {
         let p = Projection::new(&g);
         let ((out_offsets, out_targets), (in_offsets, in_targets)) =
             (with_kept_loops(&p, &p.out), with_kept_loops(&p, &p.inn));
-        round_trip(&in_offsets, &in_targets);
-        let encoded = round_trip(&out_offsets, &out_targets);
-        // The decoded out-adjacency passes the oracle's adjacency invariants.
+        let check = if g.n > 1 << 16 {
+            encode_whole
+        } else {
+            round_trip
+        };
+        check(&in_offsets, &in_targets);
+        let encoded = check(&out_offsets, &out_targets);
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
         let view = Adjacency::new(&index, &encoded.data).unwrap();
         let mut offsets = vec![0; out_offsets.len()];
         let mut targets = vec![0; out_targets.len()];
         view.decode_all(&mut offsets, &mut targets).unwrap();
+        assert_eq!(
+            (&offsets[..], &targets[..]),
+            (&out_offsets[..], &out_targets[..])
+        );
         let out = Output::Csr { offsets, targets };
         let v = invariants::check(&Kernel::Adjacency, &p, None, &out);
         assert!(v.is_empty(), "{}: {v:?}", spec.name);
         checked += 1;
     }
     assert!(checked >= if MIRI { 3 } else { 280 }, "{checked} graphs");
+}
+
+/// Encodes a CSR, and checks that it decodes whole to the same lists.
+fn encode_whole(offsets: &[u64], targets: &[u32]) -> Encoded {
+    let encoded = encode(offsets, targets).expect("valid CSR");
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let view = Adjacency::new(&index, &encoded.data).unwrap();
+    let (mut o, mut t) = (vec![0; offsets.len()], vec![0; targets.len()]);
+    view.decode_all(&mut o, &mut t).unwrap();
+    assert_eq!((&o[..], &t[..]), (offsets, targets));
+    encoded
 }
 
 /// Lists whose first neighbour and gaps sit on every boundary of the codes: one, two,
@@ -314,12 +345,7 @@ fn ids_and_gaps_on_every_code_boundary() {
     lists.push(vec![u32::MAX]);
     lists.push((0..32).map(|i| i << 27).collect());
     lists.push(vec![]);
-    let mut offsets = vec![0u64];
-    let mut targets = Vec::new();
-    for l in &lists {
-        targets.extend_from_slice(l);
-        offsets.push(targets.len() as u64);
-    }
+    let (offsets, targets) = csr(&lists);
     round_trip(&offsets, &targets);
 }
 

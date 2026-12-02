@@ -590,7 +590,7 @@ jobs:
       # The crate's other tests reach no `unsafe` code.
       - name: Miri, adjacency codec (scalar)
         if: matrix.part == 'io'
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-format --locked --lib --test adjacency -E 'binary(adjacency) | test(/^adjacency::/)'
+        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'
       - name: Miri, adjacency codec (SSSE3)
         if: matrix.part == 'io'
         env:
