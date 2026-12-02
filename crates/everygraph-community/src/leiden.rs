@@ -80,34 +80,20 @@ pub enum Mode {
     Fast,
 }
 
-/// How many iterations run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Iterations {
-    /// This many. One is the default; three is the quality mode (DESIGN D15).
-    Fixed(NonZeroU32),
-    /// Until an iteration returns the partition it started from, or `max` iterations.
-    Converge {
-        /// The most iterations.
-        max: NonZeroU32,
-    },
-}
-
 /// How refinement chooses the refined community a node joins.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(not(feature = "arms"), allow(dead_code))]
 pub enum Refinement {
     /// The best positive gain (the lab's choice, `lab/b2-leiden`).
+    #[default]
     Greedy,
     /// A draw among the gains of at least zero, with probability proportional to
     /// `exp(gain / theta)`, the gain in units of edge weight (Traag et al. 2019; igraph
-    /// takes `theta = 0.01`).
+    /// takes `theta = 0.01`). The draws come from the seed.
     Randomized {
         /// The randomness, above 0.
         theta: f64,
     },
-    /// None: Louvain (Blondel et al. 2008), aggregating the communities of local moving,
-    /// with no split. An internal baseline, never a default: its communities can be
-    /// disconnected (17-94 per run in the lab, FINDINGS § B2).
-    Louvain,
 }
 
 /// What Leiden maximizes (`docs/spec/graph-semantics.md` § 5.5).
@@ -126,6 +112,7 @@ pub enum Objective {
 
 /// When disconnected communities are split into their components.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(feature = "arms"), allow(dead_code))]
 pub enum SplitAt {
     /// After the last level of each iteration.
     #[default]
@@ -134,22 +121,15 @@ pub enum SplitAt {
     EveryLevel,
 }
 
-/// What [`leiden`] does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Options {
-    /// Deterministic (the default) or fast.
-    pub mode: Mode,
-    /// One iteration by default.
-    pub iterations: Iterations,
-    /// Modularity by default.
-    pub objective: Objective,
-    /// The resolution `γ` of the objective; 1 by default.
-    pub resolution: f64,
-    /// Directed modularity on [`EdgeWeights::Directed`]; off by default, when direction
-    /// is ignored and each pair weighs the sum of its two arcs.
-    pub use_direction: bool,
-    /// Seeds the visiting order, the sub-rounds, the ties and randomized refinement.
-    pub seed: u64,
+/// The variants of a run that open issues compare against the default
+/// (`f3-03-quality-mode`, `m4-12-performance-pass`) and that no interface exposes. Only
+/// the `arms` feature, for tests and benchmarks, lets a caller set them; elsewhere every
+/// run takes the defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Arms {
+    /// Stop when an iteration returns the partition it started from, after at most
+    /// [`Options::iterations`].
+    pub converge: bool,
     /// Greedy by default.
     pub refinement: Refinement,
     /// After the last level, go back down: on each finer level, local moving starts from
@@ -158,25 +138,40 @@ pub struct Options {
     pub prolong: bool,
     /// After the last level by default.
     pub split: SplitAt,
-    /// Levels per iteration, at most, below the rule's own (10 levels for [`leiden`]);
-    /// `None`, the default, adds no cap. One level is local moving and refinement on the
-    /// graph alone, with no quotient graph.
-    pub max_levels: Option<NonZeroU32>,
+}
+
+/// What [`leiden`] does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options {
+    /// Deterministic (the default) or fast.
+    pub mode: Mode,
+    /// Iterations: one by default; three is the quality mode (DESIGN D15).
+    pub iterations: NonZeroU32,
+    /// Modularity by default.
+    pub objective: Objective,
+    /// The resolution `γ` of the objective; 1 by default.
+    pub resolution: f64,
+    /// Directed modularity on [`EdgeWeights::Directed`]; off by default, when direction
+    /// is ignored and each pair weighs the sum of its two arcs.
+    pub use_direction: bool,
+    /// Seeds the visiting order, the sub-rounds and the ties.
+    pub seed: u64,
+    /// The variants that open issues compare; the defaults otherwise.
+    #[cfg(feature = "arms")]
+    pub arms: Arms,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
             mode: Mode::Deterministic,
-            iterations: Iterations::Fixed(NonZeroU32::MIN),
+            iterations: NonZeroU32::MIN,
             objective: Objective::Modularity,
             resolution: 1.0,
             use_direction: false,
             seed: 0,
-            refinement: Refinement::Greedy,
-            prolong: false,
-            split: SplitAt::Last,
-            max_levels: None,
+            #[cfg(feature = "arms")]
+            arms: Arms::default(),
         }
     }
 }
@@ -186,9 +181,21 @@ impl Options {
     #[must_use]
     pub fn quality() -> Self {
         Self {
-            iterations: Iterations::Fixed(QUALITY_ITERATIONS),
+            iterations: QUALITY_ITERATIONS,
             ..Self::default()
         }
+    }
+
+    /// The arms of the run.
+    #[cfg(feature = "arms")]
+    pub(crate) fn arms(&self) -> Arms {
+        self.arms
+    }
+
+    /// The arms of the run: the defaults without the `arms` feature.
+    #[cfg(not(feature = "arms"))]
+    pub(crate) fn arms(&self) -> Arms {
+        Arms::default()
     }
 }
 
@@ -255,9 +262,9 @@ struct Level {
     /// Its nodes' places one level up; `None` if the level merged nothing and so ends
     /// the iteration where the level below ended.
     map: Option<NodeArray<u32>>,
-    /// The next level, its strengths and its nodes' starting communities (alone for
-    /// Louvain), unless this was the last.
-    next: Option<(Quotient, Strengths, Option<NodeArray<u32>>)>,
+    /// The next level, its strengths and its nodes' starting communities, unless this
+    /// was the last.
+    next: Option<(Quotient, Strengths, NodeArray<u32>)>,
     /// The modularity and the quality of the communities of the last level.
     score: (f64, f64),
     stats: LevelStats,
@@ -313,43 +320,31 @@ fn level<S: Source>(
     (stats.sweeps, stats.moves) = (moved.sweeps, moved.moves);
     (stats.parallel_rounds, stats.serial_rounds) = (moved.parallel_rounds, moved.serial_rounds);
     stats.heavy = moved.heavy;
-    if ctx.options.split == SplitAt::EveryLevel {
+    if ctx.options.arms().split == SplitAt::EveryLevel {
         let parts = split(plan, memory, w, &st.comm)?;
         st.relabel(plan, k, parts)?;
     }
-    let louvain = ctx.options.refinement == Refinement::Louvain;
-    let refined = if louvain {
-        None
-    } else {
-        let schedule = match schedule {
-            Schedule::Rounds { .. } => {
-                drop(schedule);
-                Schedule::refining(&ranks, memory, ctx)?
-            }
-            order @ Schedule::Order { .. } => order,
-        };
-        Some(refine(g, memory, &ranks, &st, &schedule, &tables, ctx)?)
+    let schedule = match schedule {
+        Schedule::Rounds { .. } => {
+            drop(schedule);
+            Schedule::refining(&ranks, memory, ctx)?
+        }
+        order @ Schedule::Order { .. } => order,
     };
-    let d = match &refined {
-        Some(r) => dense(plan, memory, |v| r.rcomm.load(v, Relaxed).get())?,
-        None => dense(plan, memory, |v| st.comm.load(v, Relaxed).get())?,
-    };
+    let refined = refine(g, memory, &ranks, &st, &schedule, &tables, ctx)?;
+    let d = dense(plan, memory, |v| refined.rcomm.load(v, Relaxed).get())?;
     stats.communities = d.count;
     let alone = k.alone;
     let first_of_later = ctx.iteration > 0 && ctx.level == 0;
     let (levels, (kept, of)) = (ctx.coarsening.levels, ctx.coarsening.keep);
     let last = (stats.moves == 0 && !first_of_later)
-        || ctx.level + 1 >= levels.min(ctx.options.max_levels.map_or(u32::MAX, NonZeroU32::get))
+        || ctx.level + 1 >= levels
         || u64::from(stats.communities - alone) * of > u64::from(n - alone) * kept;
     if last {
-        let d = if louvain {
-            d
-        } else {
-            drop((d, refined));
-            let parts = split(plan, memory, w, &st.comm)?;
-            drop(st);
-            dense(plan, memory, |v| parts.load(v, Relaxed).get())?
-        };
+        drop((d, refined));
+        let parts = split(plan, memory, w, &st.comm)?;
+        drop(st);
+        let d = dense(plan, memory, |v| parts.load(v, Relaxed).get())?;
         stats.communities = d.count;
         let table = tally(
             plan,
@@ -372,11 +367,7 @@ fn level<S: Source>(
     let members = Members::new(memory, d.parts())?;
     let (q, kq) = quotient(plan, memory, w, d.parts(), &members, &tables)?;
     let kq = k.above(plan, memory, d.map.whole(), d.count, kq)?;
-    let bound = if louvain {
-        None
-    } else {
-        Some(next_bound(plan, memory, &st, &d, &members)?)
-    };
+    let bound = next_bound(plan, memory, &st, &d, &members)?;
     Ok(Level {
         map: Some(d.map),
         next: Some((q, kq, bound)),
@@ -477,7 +468,7 @@ fn check(options: &Options, w: Weights<'_>) -> Result<(), Error> {
             "use_direction: the graph has no direction to use",
         ));
     }
-    if let Refinement::Randomized { theta } = options.refinement {
+    if let Refinement::Randomized { theta } = options.arms().refinement {
         if !(theta.is_finite() && theta > 0.0) {
             return Err(Error::Invalid("theta: not a finite number above 0"));
         }
@@ -581,15 +572,12 @@ pub(crate) fn leiden_with<S: Source>(
         Objective::Modularity => 1.0 / total as f64,
         Objective::Cpm => unit,
     };
-    let (max, converge) = match options.iterations {
-        Iterations::Fixed(k) => (k.get(), false),
-        Iterations::Converge { max } => (max.get(), true),
-    };
+    let arms = options.arms();
     let mut stats = Vec::new();
     let mut previous: Option<(NodeArray<u32>, u32, (f64, f64))> = None;
     let mut levels = Vec::new();
     let mut iterations = 0;
-    for iteration in 0..max {
+    for iteration in 0..options.iterations.get() {
         iterations += 1;
         levels.clear();
         let mut graphs: Vec<(Quotient, Strengths)> = Vec::new();
@@ -617,23 +605,16 @@ pub(crate) fn leiden_with<S: Source>(
             let csr = q.csr()?;
             let w = Weights::Entries(q.weights.whole());
             out = Plan::with(&csr, memory, settings, |plan| {
-                level(
-                    &plan,
-                    memory,
-                    w,
-                    &kq,
-                    bound.as_ref().map(Whole::whole),
-                    &ctx,
-                )
+                level(&plan, memory, w, &kq, Some(bound.whole()), &ctx)
             })?;
-            if options.prolong {
+            if arms.prolong {
                 graphs.push((q, kq));
             }
         }
         let mut membership = compose(memory, &levels)?;
         let mut result = out.score;
         let mut communities = out.stats.communities;
-        if options.prolong {
+        if arms.prolong {
             ctx.stage = 1;
             let top = graphs.len();
             let mut above = match (levels.get(top), graphs.last()) {
@@ -674,7 +655,7 @@ pub(crate) fn leiden_with<S: Source>(
             })?;
             (membership, communities, result) = (m, c, r);
         }
-        let stable = converge
+        let stable = arms.converge
             && previous
                 .as_ref()
                 .is_some_and(|p| p.0.whole() == membership.whole());

@@ -8,8 +8,8 @@
 //! **Memory** is an upper bound of what the run reserves against its budget, and of what
 //! the open graph file holds beside it ([`Graph::held`](super::Graph::held)), when every
 //! holder of the entry has a bound (an elastic one counted at its least, which takes more
-//! only when the budget has room). A frontier is bounded by the nodes it can hold, with
-//! the moment its buffer moves (`SegVec`'s growth keeps the old buffer and the new one).
+//! only when the budget has room). A frontier has room for every node from the start
+//! (`Plan::node_list`), so it never grows.
 //! The readers' buffers are the edge-map framework's decode batches, one per worker. The
 //! bound is checked against `Budget::peak` on the oracle corpus for every entry
 //! (`tests/planner.rs`).

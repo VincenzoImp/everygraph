@@ -31,17 +31,16 @@ session, replace what is no longer true.
 
 ## In flight
 
-Few agents, on the critical path to F1's exit (CLAUDE.md § 6, "Right the first time"):
+The owner's order of 2026-12-02: finish what is in flight, close F0, then reach a stable
+point before new work. No new streams until then.
 
-- #424 `f1-07-planner-v2`: slice 1 (holders, the smallest budget always named) in PR
-  #578, on CI then Tier 2 review; slices 2–7 listed in the PR and the issue file;
-- #574 `f1-20-ingest-many-threads-in-budget`, PR #576: escalated to Fable high (see the
-  lessons).
-
-Next on the critical path: the rest of planner v2, the CLI from the registry (`f1-08`),
-F1's close (`f1-12`, with an exploratory refresh of the kernel comparison on every
-family), then the architecture review against the owner's handoff (`f2-26`) before the
-formats freeze.
+- #583 `f2-29-tight-registry-bounds`: PR #596 (holds #592 and #595), reviewed, on CI;
+- #413 `f0-08-leiden-variants`: PR #597, on CI;
+- the nightly no-OOM regression on GitHub runners: the page cache of the build's own
+  writes (dirty and writeback pages counted by the cgroup); fix on branch
+  `f2-33-written-pages-bounded` (one bound on unsynced written bytes in the io layer);
+- #415 `f0-10-tests`: the test audit, format and ingest first, then core and io;
+- then #416 `f0-11-close` (with the Fable retrospective) closes F0.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -127,4 +126,5 @@ once the planner tests read `export/` (`f1-07`).
   stage with `{least, most, elastic}`; one counted allocator in the CLI and Python
   (`f1-22`) instead of a `mallopt` pin; tight bounds (`f2-29`) moved into F1.
 - ADR 0032 amended by PR #587 (planner slice 1b): a registry holder is `{least, most, elastic}`; `Bound` and the spillable kind are gone.
+- Two PRs that both change what the CLI prints or what a run stores (golden transcripts, result sizes) can break `main` together though their texts merge cleanly (#594 + #596 changed a stored result by 0.1 kB). Re-run the CLI tests after merging `main` into the second one before merging it.
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

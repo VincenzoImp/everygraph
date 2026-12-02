@@ -102,16 +102,17 @@ impl Sampler {
 
 /// Core numbers of the undirected graph whose lists `plan` reads: `core[v]` is the
 /// largest `k` such that `v` is in the largest induced subgraph whose nodes all have at
-/// least `k` neighbours in it. Returned as the atomics they were computed in.
+/// least `k` neighbours in it.
+///
+/// The state has a size that the node count sets, made before the peel: degrees and core
+/// numbers (4 bytes a node each), a frontier with room for every node (4) and 36 node
+/// sets, among them the [`Buckets`]. A graph with hubs to sample adds 8 bytes a node and
+/// four lists with room for the hubs.
 ///
 /// # Errors
 ///
-/// From the plan's source, or the state does not fit in the budget (about 16 bytes per
-/// node, 8 without hubs, plus the buckets).
-pub fn kcore<S: Source>(
-    plan: &Plan<'_, '_, S>,
-    memory: &Memory,
-) -> Result<NodeArray<AtomicU32>, Error> {
+/// From the plan's source, or the state does not fit in the budget.
+pub fn kcore<S: Source>(plan: &Plan<'_, '_, S>, memory: &Memory) -> Result<NodeArray<u32>, Error> {
     decompose(plan, memory, Some(Sampler::for_nodes(plan.nodes())))
 }
 
@@ -120,7 +121,7 @@ fn decompose<S: Source>(
     plan: &Plan<'_, '_, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
-) -> Result<NodeArray<AtomicU32>, Error> {
+) -> Result<NodeArray<u32>, Error> {
     match peel(plan, memory, sampler)? {
         Some(core) => Ok(core),
         None => {
@@ -313,7 +314,7 @@ fn peel<'g, S: Source>(
     plan: &Plan<'_, 'g, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
-) -> Result<Option<NodeArray<AtomicU32>>, Error> {
+) -> Result<Option<NodeArray<u32>>, Error> {
     let n = ix(plan.nodes().into());
     let atomics = |purpose, value: u32| -> Result<NodeArray<AtomicU32>, Error> {
         Ok(NodeArray::try_from_fn(memory, purpose, n, |_| {
@@ -345,7 +346,7 @@ fn peel<'g, S: Source>(
         )),
         None => None,
     };
-    let core = atomics("core numbers", UNSET)?;
+    let mut core = NodeArray::try_from_fn(memory, "core numbers", n, |_| UNSET)?;
     let samples = match (sampler, &sampling) {
         (Some(sampler), Some((rate, taken))) => Some(Samples {
             sampler,
@@ -357,30 +358,33 @@ fn peel<'g, S: Source>(
     let mut p = Peel {
         plan,
         degree: plan.per_node(degrees)?,
-        core: plan.per_node(one_segment(&core)?)?,
+        core: plan.per_node(AtomicU32::from_mut_slice(one_segment_mut(&mut core)?))?,
         samples,
         recount: plan.node_set(memory)?,
         missed: AtomicBool::new(false),
     };
 
     let mut buckets = Buckets::new(plan, memory)?;
-    plan.vertices((), |(): &mut (), (), _, v, _| {
+    let hubs = plan.vertices((), |hubs: &mut u64, (), _, v, _| {
         if let Some(s) = p.samples {
             let d = p.degree[v].load(Relaxed);
             if let Some(rate) = s.sampler.rate(d, 0) {
                 s.rate[v].store(rate, Relaxed);
                 p.degree[v].store(SAMPLED | d, Relaxed);
                 p.recount.insert(v);
+                *hubs += 1;
                 return;
             }
         }
         buckets.insert(v);
     })?;
-    let mut sampled = NodeList::new(memory);
+    // Only these nodes are ever in sample mode, so each list of them has room for all.
+    let room = u32::try_from(hubs).expect("at most the nodes");
+    let list = || NodeList::with_room(memory, "k-core nodes in sample mode", room);
+    let [mut sampled, mut counted, mut late, mut safe] = [list()?, list()?, list()?, list()?];
     p.recount.drain_into(&mut sampled)?;
 
     let mut frontier = Frontier::new(plan, memory)?;
-    let [mut counted, mut late, mut safe] = [(); 3].map(|()| NodeList::new(memory));
     // The smallest round not finished: every node not peeled has at least `floor`
     // neighbours not peeled before round `floor`.
     let mut floor = 0_u32;
@@ -434,6 +438,7 @@ fn peel<'g, S: Source>(
         }
         floor = k + 1;
     }
+    drop(p);
     Ok(Some(core))
 }
 

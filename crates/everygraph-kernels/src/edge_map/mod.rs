@@ -986,6 +986,16 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         NodeCells::identity(memory, self.nodes())
     }
 
+    /// An empty list with room for every node of the plan, so that it holds any set of
+    /// them without growing: a frontier.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Memory`] if the list does not fit in the budget.
+    pub fn node_list(&self, memory: &Memory) -> Result<NodeList<'g>, Error> {
+        NodeList::with_room(memory, "node list", self.nodes())
+    }
+
     /// The empty set of the plan's nodes.
     ///
     /// # Errors

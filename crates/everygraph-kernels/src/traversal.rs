@@ -12,7 +12,7 @@
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{Memory, NodeArray, SegVec, par, usize_of};
+use everygraph_core::{Memory, NodeArray, par, usize_of};
 
 use crate::edge_map::{Error, Plan, Reduce, Source, Traversal, one_segment, one_segment_mut};
 
@@ -38,19 +38,20 @@ pub struct Bfs {
 #[derive(Debug)]
 pub struct Hops {
     /// Hops from the source; [`UNREACHED`] where it is not reached.
-    pub distance: NodeArray<AtomicU32>,
+    pub distance: NodeArray<u32>,
     /// With [`Bfs::parents`]: the smallest node one hop closer to the source with an
     /// edge to the node; [`UNREACHED`] at the source and where it is not reached.
-    pub parent: Option<NodeArray<AtomicU32>>,
-    /// The number of nodes at each distance, from 0, reserved in the budget: a path has
-    /// as many levels as nodes.
-    pub levels: SegVec<u64>,
+    pub parent: Option<NodeArray<u32>>,
 }
 
 /// Hop distances from `source` by direction-optimizing BFS (Beamer, SC'12), along the
 /// lists of `out`: a [`Traversal`], which pulls along `inn` (the in-lists of a directed
 /// graph, or `out` itself on an undirected one) when its frontier is large. Without
 /// `inn` every step pushes. The two plans share their brand ([`Plan::with_pair`]).
+///
+/// The state has a size that the node count alone sets, made before the search: the
+/// distances and the parents (4 bytes a node each), a frontier with room for every node
+/// (4) and its node sets. The result is the distances and the parents themselves.
 ///
 /// # Errors
 ///
@@ -73,19 +74,18 @@ pub fn bfs<'g, S: Source>(
             "bfs: in-lists with another number of entries",
         ));
     }
-    let depth = unreached(n, memory)?;
-    // Made before the search, so that a budget too small for it refuses before the work.
-    let parent = if p.parents {
+    // Made before the search, so that a budget too small for them refuses before the
+    // work: the distances, the parents, and the frontier.
+    let mut depth = unreached(n, memory)?;
+    let mut parent = if p.parents {
         Some(unreached(n, memory)?)
     } else {
         None
     };
     let mut walk = Traversal::new(out, inn, memory)?;
-    let at = out.per_node(one_segment(&depth)?)?;
+    let at = out.per_node(AtomicU32::from_mut_slice(one_segment_mut(&mut depth)?))?;
     at[source].store(0, Relaxed);
     let max_hops = p.max_hops.unwrap_or(u32::MAX - 1);
-    let mut levels = SegVec::new(memory, "bfs levels");
-    levels.try_push(1)?;
     walk.start(&[source])?;
     let mut level = 0;
     while !walk.is_empty() && level < max_hops {
@@ -98,12 +98,9 @@ pub fn bfs<'g, S: Source>(
                     .is_ok()
             },
         )?;
-        if !walk.is_empty() {
-            levels.try_push(walk.len())?;
-        }
     }
-    if let Some(parent) = &parent {
-        let up = out.per_node(one_segment(parent)?)?;
+    if let Some(parent) = &mut parent {
+        let up = out.per_node(AtomicU32::from_mut_slice(one_segment_mut(parent)?))?;
         out.scan(
             (),
             |u| at[u].load(Relaxed) < max_hops,
@@ -120,17 +117,16 @@ pub fn bfs<'g, S: Source>(
     Ok(Hops {
         distance: depth,
         parent,
-        levels,
     })
 }
 
 /// `n` cells holding [`UNREACHED`], reserved against `memory`.
-fn unreached(n: u32, memory: &Memory) -> Result<NodeArray<AtomicU32>, Error> {
+fn unreached(n: u32, memory: &Memory) -> Result<NodeArray<u32>, Error> {
     Ok(NodeArray::try_from_fn(
         memory,
         "bfs state",
         usize_of(n),
-        |_| AtomicU32::new(UNREACHED),
+        |_| UNREACHED,
     )?)
 }
 
