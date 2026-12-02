@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::{Budget, Memory, MemorySource, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
@@ -177,13 +177,12 @@ struct All {
     eigen: Vec<u64>,
     depth: Vec<u32>,
     parent: Vec<u32>,
-    levels: Vec<u64>,
     sssp: Vec<u64>,
     multi: (Vec<Vec<u64>>, Vec<u64>, Vec<u32>),
 }
 
-fn load(cells: NodeArray<AtomicU32>) -> Vec<u32> {
-    cells.iter().map(|a| a.load(Relaxed)).collect()
+fn values(cells: NodeArray<u32>) -> Vec<u32> {
+    cells.iter().copied().collect()
 }
 
 fn run_all<S: Source>(
@@ -229,9 +228,8 @@ fn run_all<S: Source>(
                 pr64: pr64.values.iter().map(|x| x.to_bits()).collect(),
                 pr32: pr32.values.iter().map(|x| x.to_bits()).collect(),
                 eigen: eigen.values.iter().map(|x| x.to_bits()).collect(),
-                depth: load(hops.distance),
-                parent: load(hops.parent.unwrap()),
-                levels: hops.levels.iter().copied().collect(),
+                depth: values(hops.distance),
+                parent: values(hops.parent.unwrap()),
                 sssp: d.bits.iter().map(|a| a.load(Relaxed)).collect(),
                 multi: (
                     multi.levels,
@@ -280,7 +278,7 @@ fn results_do_not_depend_on_threads_chunks_sources_or_budget() {
             1,
         );
         assert!(
-            expected.levels.len() > 2
+            expected.depth.iter().any(|&d| d > 1 && d != UNREACHED)
                 && expected
                     .sssp
                     .iter()
@@ -474,7 +472,7 @@ fn traversals(g: &G, source: u32) -> Traversals {
             let hops = bfs(&po, Some(&pi), source, &Bfs::default(), &memory).unwrap();
             let d = sssp(&po, &g.out.weight, source, &Sssp::default(), &memory).unwrap();
             Traversals {
-                depth: load(hops.distance),
+                depth: values(hops.distance),
                 sssp: (0..g.n)
                     .map(|v| d.get(v).unwrap_or(f64::INFINITY))
                     .collect(),
@@ -555,15 +553,16 @@ fn multi_source_bfs_equals_one_bfs_per_source() {
                 let mut reached = vec![0_u32; g.n as usize];
                 for (k, &s) in sources.iter().enumerate() {
                     let hops = bfs(&po, Some(&pi), s, &Bfs::default(), &memory).unwrap();
-                    for (d, &count) in hops.levels.iter().enumerate() {
-                        assert_eq!(multi.levels[d][k], count, "source {k}, level {d}");
-                    }
-                    assert!(multi.levels[hops.levels.len()..].iter().all(|l| l[k] == 0));
-                    for (v, d) in load(hops.distance).into_iter().enumerate() {
+                    let mut levels = vec![0; multi.levels.len()];
+                    for (v, d) in values(hops.distance).into_iter().enumerate() {
                         if d != UNREACHED {
+                            levels[d as usize] += 1;
                             sum[v] += u64::from(d);
                             reached[v] += 1;
                         }
+                    }
+                    for (d, count) in levels.into_iter().enumerate() {
+                        assert_eq!(multi.levels[d][k], count, "source {k}, level {d}");
                     }
                 }
                 assert_eq!(multi.distance_sum.iter().copied().collect::<Vec<_>>(), sum);
@@ -577,7 +576,7 @@ fn multi_source_bfs_equals_one_bfs_per_source() {
 }
 
 /// BFS without in-lists (top-down only) equals direction-optimizing BFS; `max_hops`
-/// cuts the distances and the levels; parents follow the rule of `docs/api-sketch.md`
+/// cuts the distances; parents follow the rule of `docs/api-sketch.md`
 /// § 2.12.
 #[test]
 fn bfs_variants_agree() {
@@ -596,14 +595,9 @@ fn bfs_variants_agree() {
                 };
                 let full = bfs(&po, Some(&pi), 0, &p, &memory).unwrap();
                 let push = bfs(&po, None, 0, &p, &memory).unwrap();
-                let (depth, parent) = (load(full.distance), load(full.parent.unwrap()));
-                assert_eq!(load(push.distance), depth);
-                assert_eq!(load(push.parent.unwrap()), parent);
-                assert!(push.levels.iter().eq(full.levels.iter()));
-                assert_eq!(
-                    full.levels.iter().sum::<u64>(),
-                    depth.iter().filter(|&&d| d != UNREACHED).count() as u64
-                );
+                let (depth, parent) = (values(full.distance), values(full.parent.unwrap()));
+                assert_eq!(values(push.distance), depth);
+                assert_eq!(values(push.parent.unwrap()), parent);
                 for v in 0..g.n as usize {
                     let r = g.inn.offsets[v] as usize..g.inn.offsets[v + 1] as usize;
                     let want = match depth[v] {
@@ -626,8 +620,7 @@ fn bfs_variants_agree() {
                     .iter()
                     .map(|&d| if d <= 2 { d } else { UNREACHED })
                     .collect();
-                assert_eq!(load(near.distance), want);
-                assert!(near.levels.iter().eq(full.levels.iter().take(3)));
+                assert_eq!(values(near.distance), want);
             },
         )
         .unwrap();

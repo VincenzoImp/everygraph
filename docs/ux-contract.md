@@ -1056,7 +1056,7 @@ the last holder of each stage; it grows with what the ledger holds, so its
 `estimate.peak_memory_bytes` follows from the holders:
 - `low` is the largest sum of `least_bytes` over the stages. An upper bound that does not
   say its least has `least_bytes` 0, so `low` is a weak lower bound where such holders
-  are (`f2-29-tight-registry-bounds` gives each its least);
+  are (the plan's partial values and read buffers, Leiden's holders);
 - `value` is what the plan counts, and the smallest budget it runs in: the largest stage
   as the plan counts it, where each holder other than the memory outside the ledger
   counts its `most_bytes`, or its `least_bytes` when it is elastic or has no bound, and

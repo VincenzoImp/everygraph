@@ -20,32 +20,23 @@
 //! of date. A key below `base` is refused: the buckets above would no longer hold the
 //! ranges they were filled for.
 //!
-//! **Memory.** A node gets a new copy only when its key leaves the range of its bucket,
-//! and keys only go down, so a node has at most one copy in each bucket: at most 33
-//! copies, 132 bytes, and for keys below `2^b` at most `b + 1`. The buckets' vectors
-//! double as they grow, and are reserved against the budget, so a budget too small
-//! for them refuses with [`Error::Memory`].
+//! **Memory.** Each bucket is a [`NodeSet`], a bit per node, made with the buckets: 34
+//! node sets with the set of marks, about 4.3 bytes a node, whatever the keys and the
+//! copies. Reading a bucket visits only the words that hold its nodes.
 //!
 //! **Determinism.** [`pop`](Buckets::pop) returns the nodes of the smallest key in
 //! increasing order, each once, whatever the order of the marks and the thread count.
-//! The order of the nodes inside a bucket follows the data only.
 
 #![forbid(unsafe_code)]
 
-use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use everygraph_core::{Memory, MemoryKind, par};
+use everygraph_core::Memory;
 
-use super::{Error, Frontier, Node, NodeList, NodeSet, Plan, Source};
+use super::{Error, Frontier, Node, NodeSet, Plan, Source};
 
 /// Buckets 0 to 32: one per bit position of a `u32` key, and one for `base` itself.
 const BUCKETS: usize = 33;
-
-/// Nodes per task when buckets are filled in parallel; fewer are placed on the calling
-/// thread. Under Miri 64, so that a test graph small enough to interpret takes both paths.
-const GRAIN: NonZeroUsize =
-    NonZeroUsize::new(if cfg!(miri) { 1 << 6 } else { 1 << 14 }).expect("non-zero");
 
 const BELOW: Error = Error::Invalid("buckets: a key below the smallest key");
 
@@ -54,12 +45,25 @@ fn bucket(key: u32, base: u32) -> usize {
     32 - (key ^ base).leading_zeros() as usize
 }
 
+/// Sets `flag` unless it is set; a load first, so that many workers that find it set
+/// write nothing.
+fn raise(flag: &AtomicBool) {
+    if !flag.load(Relaxed) {
+        flag.store(true, Relaxed);
+    }
+}
+
 /// Nodes of the plan of brand `'g` by key (module documentation). Made by
 /// [`Buckets::new`], empty.
 #[derive(Debug)]
 pub struct Buckets<'g> {
     base: u32,
-    open: Vec<NodeList<'g>>,
+    /// The nodes of each bucket, and old copies; in the struct, not on the heap, which
+    /// the budget does not count.
+    open: [NodeSet<'g>; BUCKETS],
+    /// Whether each bucket may hold a node: set when one is added, cleared when the
+    /// bucket is found empty.
+    filled: [AtomicBool; BUCKETS],
     /// Nodes whose bucket changed since the last `peek`.
     moved: NodeSet<'g>,
     /// Some node was marked since the last `peek`.
@@ -67,10 +71,6 @@ pub struct Buckets<'g> {
     /// The last `peek` left bucket 0 holding nodes of key `base` only, and nothing was
     /// marked since.
     ready: bool,
-    /// Scratch: the nodes of a bucket, once each.
-    found: NodeSet<'g>,
-    list: NodeList<'g>,
-    memory: Memory,
 }
 
 impl<'g> Buckets<'g> {
@@ -78,19 +78,25 @@ impl<'g> Buckets<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Memory`] if two node sets do not fit in the budget.
+    /// [`Error::Memory`] if the node sets do not fit in the budget.
     pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
+        let open: Vec<NodeSet<'g>> = (0..BUCKETS)
+            .map(|_| plan.node_set(memory))
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             base: 0,
-            open: (0..BUCKETS).map(|_| NodeList::new(memory)).collect(),
+            open: open
+                .try_into()
+                .map_err(|_| Error::Invalid("buckets: a set per bucket"))?,
+            filled: [const { AtomicBool::new(false) }; BUCKETS],
             moved: plan.node_set(memory)?,
             marked: AtomicBool::new(false),
             ready: false,
-            found: plan.node_set(memory)?,
-            list: NodeList::new(memory),
-            memory: memory.clone(),
         })
     }
+
+    /// The node sets the buckets hold: 33 buckets and the marks.
+    pub const NODE_SETS: u64 = BUCKETS as u64 + 1;
 
     /// The smallest key the buckets may hold: the last key [`peek`](Self::peek)
     /// returned, or 0.
@@ -104,9 +110,7 @@ impl<'g> Buckets<'g> {
     /// [`base`](Self::base). May be called from many workers.
     pub fn insert(&self, v: Node<'g>) {
         self.moved.insert(v);
-        if !self.marked.load(Relaxed) {
-            self.marked.store(true, Relaxed);
-        }
+        raise(&self.marked);
     }
 
     /// Tells that the key of `v`, which the buckets hold, went from `old` down to `new`,
@@ -127,8 +131,7 @@ impl<'g> Buckets<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] if a key is below [`base`](Self::base); [`Error::Memory`] if
-    /// the buckets do not fit in the budget.
+    /// [`Error::Invalid`] if a key is below [`base`](Self::base).
     pub fn peek(
         &mut self,
         key: impl Fn(Node<'g>) -> Option<u32> + Sync,
@@ -138,40 +141,59 @@ impl<'g> Buckets<'g> {
         }
         self.ready = false;
         if self.marked.swap(false, Relaxed) {
-            let mut list = std::mem::replace(&mut self.list, NodeList::new(&self.memory));
-            self.moved.drain_into(&mut list)?;
-            self.distribute(list.as_slice()?, &key, None)?;
-            self.list = list;
+            let (open, filled, base) = (&self.open, &self.filled, self.base);
+            let below = AtomicBool::new(false);
+            self.moved.retain(|v| {
+                match key(v) {
+                    Some(k) if k < base => raise(&below),
+                    Some(k) => {
+                        let b = bucket(k, base);
+                        open[b].insert(v);
+                        raise(&filled[b]);
+                    }
+                    None => {}
+                }
+                false
+            });
+            if below.load(Relaxed) {
+                return Err(BELOW);
+            }
         }
         loop {
-            let Some(j) = self.open.iter().position(|b| !b.is_empty()) else {
+            let Some(j) = self.filled.iter().position(|f| f.load(Relaxed)) else {
                 return Ok(None);
             };
-            let held = std::mem::replace(&mut self.open[j], NodeList::new(&self.memory));
-            let nodes = held.as_slice()?;
             let base = self.base;
             if j == 0 {
-                let kept = self.distribute(nodes, &|v| key(v).filter(|&k| k == base), Some(0))?;
+                let kept = self.open[0].retain(|v| key(v) == Some(base));
                 if kept > 0 {
                     self.ready = true;
                     return Ok(Some(base));
                 }
+                self.filled[0].store(false, Relaxed);
                 continue;
             }
             let held_here = |v| key(v).filter(|&k| k < base || bucket(k, base) == j);
-            let least = par::map_ranges(nodes.len(), GRAIN, |r| {
-                nodes[r].iter().filter_map(|&v| held_here(v)).min()
-            })
-            .into_iter()
-            .flatten()
-            .min();
-            if let Some(least) = least {
-                if least < base {
-                    return Err(BELOW);
+            let (lower, rest) = self.open.split_at_mut(j);
+            match rest[0].least(held_here) {
+                Some(least) if least < base => return Err(BELOW),
+                Some(least) => {
+                    // The keys of bucket `j` agree with `least` from bit `j − 1` up, so
+                    // each node moves to a bucket below `j`.
+                    self.base = least;
+                    let filled = &self.filled;
+                    rest[0].retain(|v| {
+                        if let Some(k) = held_here(v) {
+                            let b = bucket(k, least);
+                            lower[b].insert(v);
+                            raise(&filled[b]);
+                        }
+                        false
+                    });
                 }
-                self.base = least;
-                self.distribute(nodes, &held_here, None)?;
+                None => rest[0].clear(),
             }
+            self.filled[j].store(false, Relaxed);
         }
     }
 
@@ -182,79 +204,21 @@ impl<'g> Buckets<'g> {
     ///
     /// # Errors
     ///
-    /// As [`peek`](Self::peek), and [`Error::Memory`] if the nodes do not fit.
+    /// As [`peek`](Self::peek), and [`Error::Invalid`] if the nodes are in more than one
+    /// segment (on wasm32, more than 2^28 nodes).
     pub fn pop(
         &mut self,
         key: impl Fn(Node<'g>) -> Option<u32> + Sync,
         into: &mut Frontier<'g>,
     ) -> Result<Option<u32>, Error> {
-        let out = &mut into.now;
         let Some(k) = self.peek(key)? else {
-            out.clear();
+            into.now.clear();
             return Ok(None);
         };
-        let nodes = self.open[0].as_slice()?;
-        let found = &self.found;
-        par::for_each_range(nodes.len(), GRAIN, |r| {
-            for &v in &nodes[r] {
-                found.insert(v);
-            }
-        });
-        self.found.drain_into(out)?;
-        self.open[0].clear();
+        self.open[0].drain_into(&mut into.now)?;
+        self.filled[0].store(false, Relaxed);
         self.ready = false;
         Ok(Some(k))
-    }
-
-    /// Appends each node of `nodes` with a key to the bucket of its key, or to bucket
-    /// `to` if given; returns how many were appended, in the order of `nodes`.
-    fn distribute(
-        &mut self,
-        nodes: &[Node<'g>],
-        key: &(impl Fn(Node<'g>) -> Option<u32> + Sync),
-        to: Option<usize>,
-    ) -> Result<usize, Error> {
-        let base = self.base;
-        if nodes.len() <= GRAIN.get() {
-            let mut added = 0;
-            for &v in nodes {
-                if let Some(k) = key(v) {
-                    if k < base {
-                        return Err(BELOW);
-                    }
-                    self.open[to.unwrap_or_else(|| bucket(k, base))].push(v)?;
-                    added += 1;
-                }
-            }
-            return Ok(added);
-        }
-        let _transient = self.memory.reserve(
-            "buckets: nodes being moved",
-            MemoryKind::Anonymous,
-            // Twice the ids: the per-chunk vectors grow by doubling.
-            nodes.len() as u64 * 8,
-        )?;
-        let chunks = par::map_ranges(nodes.len(), GRAIN, |r| {
-            let mut parts: Vec<Vec<Node<'g>>> = (0..BUCKETS).map(|_| Vec::new()).collect();
-            for &v in &nodes[r] {
-                if let Some(k) = key(v) {
-                    if k < base {
-                        return None;
-                    }
-                    parts[to.unwrap_or_else(|| bucket(k, base))].push(v);
-                }
-            }
-            Some(parts)
-        });
-        let mut added = 0;
-        for parts in &chunks {
-            let parts = parts.as_ref().ok_or(BELOW)?;
-            for (open, part) in self.open.iter_mut().zip(parts) {
-                open.extend_from_slice(part)?;
-                added += part.len();
-            }
-        }
-        Ok(added)
     }
 }
 
@@ -279,11 +243,14 @@ mod tests {
     }
 
     /// A key below the smallest key is refused, on the calling thread and in parallel
-    /// tasks alike.
+    /// tasks alike: the marks of 2,048 words are read in parallel (`NodeSet`).
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "safe code; Miri checks the unsafe code, which the node tests reach"
+    )]
     fn a_key_below_the_base_is_refused() {
-        let large = u32::try_from(GRAIN.get() * 5 / 2).unwrap();
-        for n in [4_u32, large] {
+        for n in [4_u32, 64 * 2048] {
             let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
             let csr = Raw::new(&offsets, &[]).unwrap();
             let memory = Memory::unlimited();
@@ -301,18 +268,18 @@ mod tests {
         }
     }
 
-    /// Random decreases of random keys, popped against an ordered set of (key, node).
+    /// Random decreases of random keys, popped against an ordered set of (key, node); on
+    /// 70,000 nodes, the buckets are read in parallel too (more than 1,024 words).
     #[test]
     #[cfg_attr(
         miri,
         ignore = "safe code; Miri checks the unsafe code, which the framework tests reach"
     )]
     fn pops_match_an_ordered_set() {
-        let n = 3000_u32;
-        let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
-        let csr = Raw::new(&offsets, &[]).unwrap();
-        let memory = Memory::unlimited();
-        for seed in 0..4 {
+        for (n, seed) in [(3000_u32, 0), (3000, 1), (3000, 2), (70_000, 3)] {
+            let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
+            let csr = Raw::new(&offsets, &[]).unwrap();
+            let memory = Memory::unlimited();
             Plan::with(&csr, &memory, Settings::default(), |plan| {
                 let r = |i: u32, j: u32, m: u64| below(draw(seed, Purpose::TEST, [i, j, 0, 0]), m);
                 let keys: Vec<AtomicU32> = (0..n)

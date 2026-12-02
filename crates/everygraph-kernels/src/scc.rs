@@ -35,7 +35,7 @@ use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par, usize_of};
 
 use crate::edge_map::{
-    Error, FRONTIER_GRAIN, Frontier, Node, NodeCells, NodeList, NodeSet, Plan, Reduce, Source, ix,
+    Error, FRONTIER_GRAIN, Frontier, Node, NodeCells, NodeSet, Plan, Reduce, Source, ix,
     one_segment, one_segment_mut,
 };
 use crate::traversal::{self, Bfs, UNREACHED};
@@ -318,8 +318,8 @@ pub fn scc<'g, S: Source>(
             out.per_node(one_segment(&back.distance)?)?,
         );
         out.vertices((), |(): &mut (), (), _, v, _| {
-            let f = ahead[v].load(Relaxed) != UNREACHED;
-            let b = back[v].load(Relaxed) != UNREACHED;
+            let f = ahead[v] != UNREACHED;
+            let b = back[v] != UNREACHED;
             if f {
                 state.found(v, first, true);
             }
@@ -333,7 +333,7 @@ pub fn scc<'g, S: Source>(
     }
     let batch_of = out.per_node(one_segment(&batch_of)?)?;
     let mut batch = out.node_set(memory)?;
-    let mut sources = NodeList::new(memory);
+    let mut sources = out.node_list(memory)?;
     for b in 0..=64 {
         let (taken, left) = out.vertices((), |count: &mut (u64, u64), (), _, v, _| {
             if !state.done.contains(v) {

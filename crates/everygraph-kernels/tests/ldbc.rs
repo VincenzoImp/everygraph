@@ -73,7 +73,7 @@ fn run_on<S: Source>(
                 Ok(Values::Ints(
                     hops.distance
                         .iter()
-                        .map(|d| match d.load(Relaxed) {
+                        .map(|&d| match d {
                             UNREACHED => UNREACHABLE,
                             d => d.into(),
                         })

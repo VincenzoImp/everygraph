@@ -145,7 +145,7 @@ fn results(g: &Lists, threads: usize) -> Results {
                 one_pass: plain(single),
                 component: numbered.component.iter().copied().collect(),
                 sizes: sizes(numbered.component.as_slice().unwrap()),
-                core: plain(core),
+                core: core.iter().copied().collect(),
                 degree: degree.iter().copied().collect(),
             }
         })

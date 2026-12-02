@@ -218,7 +218,7 @@ fn time_plan<S: Source>(
                 };
                 let hops = bfs(plan, Some(plan), hub, &p, memory).expect("bfs");
                 secs.push(t.elapsed().as_secs_f64());
-                let depth: Vec<u32> = hops.distance.iter().map(|d| d.load(Relaxed)).collect();
+                let depth: Vec<u32> = hops.distance.iter().copied().collect();
                 let reached = depth.iter().filter(|&&d| d != UNREACHED).count();
                 let sum: u64 = depth
                     .iter()
@@ -227,11 +227,15 @@ fn time_plan<S: Source>(
                     .sum();
                 let parents = hops
                     .parent
-                    .map_or(0, |p| fnv(p.iter().map(|x| u64::from(x.load(Relaxed)))));
+                    .map_or(0, |p| fnv(p.iter().map(|&x| u64::from(x))));
+                let levels = depth
+                    .iter()
+                    .filter(|&&d| d != UNREACHED)
+                    .max()
+                    .map_or(0, |&d| d + 1);
                 let summary = format!(
                     "{{\"source\": {hub}, \"reached\": {reached}, \"depth_sum\": {sum}, \
-                     \"levels\": {}, \"parents_hash\": \"{parents:016x}\"}}",
-                    hops.levels.len()
+                     \"levels\": {levels}, \"parents_hash\": \"{parents:016x}\"}}"
                 );
                 (fnv(depth.iter().map(|&d| u64::from(d))), summary)
             }
@@ -271,7 +275,7 @@ fn time_plan<S: Source>(
             "kcore" => {
                 let core = kcore(plan, memory).expect("kcore");
                 secs.push(t.elapsed().as_secs_f64());
-                let core: Vec<u32> = core.iter().map(|c| c.load(Relaxed)).collect();
+                let core: Vec<u32> = core.iter().copied().collect();
                 let max = core.iter().copied().max().unwrap_or(0);
                 let sum: u64 = core.iter().map(|&c| u64::from(c)).sum();
                 (
