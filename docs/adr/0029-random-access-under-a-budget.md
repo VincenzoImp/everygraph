@@ -209,7 +209,8 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
   frontier reads the records it needs and no more.
 
 **Measured** (exploratory). Friendster, production Leiden with one level (`max_levels`
-1: level-0 local moving and refinement, no quotient graph), one iteration, 16 threads;
+1, an option of commit `fb787fbd` since removed: level-0 local moving and refinement, no
+quotient graph), one iteration, 16 threads;
 the 10.3 GB data part read with `O_DIRECT`, so cold; bytes from `/proc/self/io` and the
 cache's counts. The machine was shared (load 16–58), so times are weak ratios. Rows and
 commands: `bench/results/block-cache/exploratory/20261126-friendster-review.jsonl` (the

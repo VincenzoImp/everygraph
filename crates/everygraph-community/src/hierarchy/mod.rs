@@ -32,7 +32,7 @@ pub use check::check;
 pub use read::{Hierarchy, StoredQuotient};
 pub use write::{store, store_levels};
 
-use crate::leiden::{Iterations, Mode, Objective, Options, Refinement, SplitAt};
+use crate::leiden::{Mode, Objective, Options, Refinement, SplitAt};
 
 /// The operation of the result (`results/communities/<key>`).
 pub const OPERATION: &str = "communities";
@@ -67,20 +67,21 @@ pub(crate) fn leiden_key(
     version: u32,
     options: &Options,
 ) -> Result<ResultKey, ContainerError> {
-    let iterations = match options.iterations {
-        Iterations::Fixed(k) => k.to_string(),
-        Iterations::Converge { max } => format!("converge {max}"),
+    let arms = options.arms();
+    let iterations = if arms.converge {
+        format!("converge {}", options.iterations)
+    } else {
+        options.iterations.to_string()
     };
-    let refinement = match options.refinement {
+    let refinement = match arms.refinement {
         Refinement::Greedy => "greedy".to_owned(),
         Refinement::Randomized { theta } => format!("randomized {theta}"),
-        Refinement::Louvain => "louvain".to_owned(),
     };
     let objective = match options.objective {
         Objective::Modularity => "modularity",
         Objective::Cpm => "cpm",
     };
-    let split = match options.split {
+    let split = match arms.split {
         SplitAt::Last => "last",
         SplitAt::EveryLevel => "every level",
     };
@@ -97,7 +98,7 @@ pub(crate) fn leiden_key(
     .with("resolution", &options.resolution.to_string())?
     .with("seed", &options.seed.to_string())?
     .with("refinement", &refinement)?
-    .with("prolong", &options.prolong.to_string())?
+    .with("prolong", &arms.prolong.to_string())?
     .with("split", split)
 }
 

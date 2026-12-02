@@ -9,8 +9,8 @@
 //! leiden_bench run --graph DIR [--store STORE]
 //!     [--source raw|compressed|mmap|streamed|eg]
 //!     [--threads T] [--reps R] [--mode det|fast] [--iterations K|converge]
-//!     [--seed S] [--refine greedy|random|louvain] [--theta X] [--prolong 1]
-//!     [--split last|every] [--levels L] [--gamma X] [--objective modularity|cpm]
+//!     [--seed S] [--refine greedy|random] [--theta X] [--prolong 1]
+//!     [--split last|every] [--gamma X] [--objective modularity|cpm]
 //!     [--weights ones|wide|f32]
 //!     [--chunk ENTRIES] [--budget-gib G | --budget-mib M] [--pages heap|io]
 //!     [--check 1] [--hier FILE]
@@ -59,8 +59,8 @@ use std::time::Instant;
 
 use everygraph_community::hierarchy::Hierarchy;
 use everygraph_community::{
-    Communities, EdgeWeights, Iterations, Mode, Objective, Options, Refinement, SplitAt,
-    leiden_weighted, weighted_table,
+    Communities, EdgeWeights, Mode, Objective, Options, Refinement, SplitAt, leiden_weighted,
+    weighted_table,
 };
 use everygraph_core::{AccessHint, Budget, ByteSource, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
@@ -103,32 +103,24 @@ fn options(a: &Args) -> Options {
     match a.get("iterations").map(String::as_str) {
         None => {}
         Some("converge") => {
-            o.iterations = Iterations::Converge {
-                max: NonZeroU32::new(50).expect("non-zero"),
-            };
+            o.iterations = NonZeroU32::new(50).expect("non-zero");
+            o.arms.converge = true;
         }
-        Some(k) => o.iterations = Iterations::Fixed(k.parse().expect("--iterations")),
+        Some(k) => o.iterations = k.parse().expect("--iterations"),
     }
     if let Some(s) = a.get("seed") {
         o.seed = s.parse().expect("--seed");
     }
-    match a.get("refine").map(String::as_str) {
-        Some("random") => {
-            let theta = a.get("theta").map_or(0.01, |t| t.parse().expect("--theta"));
-            o.refinement = Refinement::Randomized { theta };
-        }
-        Some("louvain") => o.refinement = Refinement::Louvain,
-        _ => {}
+    if a.get("refine").is_some_and(|r| r == "random") {
+        let theta = a.get("theta").map_or(0.01, |t| t.parse().expect("--theta"));
+        o.arms.refinement = Refinement::Randomized { theta };
     }
-    o.prolong = a.get("prolong").is_some_and(|p| p == "1");
+    o.arms.prolong = a.get("prolong").is_some_and(|p| p == "1");
     if a.get("split").is_some_and(|s| s == "every") {
-        o.split = SplitAt::EveryLevel;
+        o.arms.split = SplitAt::EveryLevel;
     }
     if let Some(g) = a.get("gamma") {
         o.resolution = g.parse().expect("--gamma");
-    }
-    if let Some(l) = a.get("levels") {
-        o.max_levels = Some(l.parse().expect("--levels"));
     }
     if a.get("objective").is_some_and(|x| x == "cpm") {
         o.objective = Objective::Cpm;
@@ -365,7 +357,7 @@ fn time<S: Source>(source: &S, a: &Args, settings: Settings) -> String {
     });
     let all: Vec<String> = secs.iter().map(f64::to_string).collect();
     format!(
-        "\"mode\": \"{:?}\", \"iterations\": \"{:?}\", \"iterations_run\": {}, \"seed\": {}, \
+        "\"mode\": \"{:?}\", \"iterations\": \"{}{}\", \"iterations_run\": {}, \"seed\": {}, \
          \"refinement\": \"{:?}\", \"prolong\": {}, \"split\": \"{:?}\", \
          \"seconds_all\": [{}], \"modularity\": {}, \"quality\": {}, \"weight_scale\": {}, \
          \"communities\": {}, \"level_sizes\": [{}], \
@@ -373,12 +365,13 @@ fn time<S: Source>(source: &S, a: &Args, settings: Settings) -> String {
          \"{flat:016x}\", \"read_bytes\": {read}, \"peak_reserved\": {}, \"rss_peak\": {}, \
          \"stats\": [{}]{check}{hier}",
         c.mode,
+        if o.arms.converge { "converge " } else { "" },
         o.iterations,
         c.iterations,
         o.seed,
-        o.refinement,
-        o.prolong,
-        o.split,
+        o.arms.refinement,
+        o.arms.prolong,
+        o.arms.split,
         all.join(", "),
         c.modularity,
         c.quality,

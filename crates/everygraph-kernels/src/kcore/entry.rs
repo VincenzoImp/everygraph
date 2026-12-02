@@ -5,11 +5,10 @@
 use everygraph_core::Memory;
 
 use super::{Sampler, kcore};
-use crate::edge_map::{Error, Source};
+use crate::edge_map::{Buckets, Error, Source};
 use crate::operation::{
     Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
     Holder, Kernel, Lanes, Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
-    settled,
 };
 
 /// Core numbers. A directed graph's core numbers are those of its undirected projection.
@@ -37,25 +36,31 @@ pub(crate) static ENTRY: Entry = Entry::new(
 .sheet(Sheet::STABLE)
 .needs(|_, _| Ok(Needs::OUT.with(Rep::Projection, Use::Needs)));
 
-/// Degrees and core numbers, the sample counters when a list is long enough to sample,
-/// and four node sets (`kcore::peel`, `Buckets`). The buckets hold each node once, in
-/// vectors that double (2 n ids), while one more list moves (n), with the list of moved
-/// nodes (n) and its distribution's scratch (2 n); the frontier, its next list, and
-/// their move (3 n). 9 n ids, and for a small graph the least of each of the 33 buckets
-/// and 7 lists.
+/// Degrees and core numbers (8), a frontier with room for every node (4), and the node
+/// sets of the buckets, of the frontier and of the hubs to count again: all made before
+/// the peel, whatever the graph's shape. The core numbers are the result. A list long
+/// enough to sample adds the sample counters (8) and four lists of the hubs, each of at
+/// least `min_degree` entries; a long list of a wave is copied to be cut in parts.
 fn work(_: &Args, c: &Counts) -> Work {
-    let sampled = if c.max_degree >= Sampler::for_nodes(c.nodes).min_degree {
-        8
-    } else {
-        0
-    };
+    let mut holders = vec![
+        Holder::exact(
+            "degrees, cores, frontier and buckets",
+            Bytes::nodes(12).and((Buckets::NODE_SETS + 2) * c.node_set()),
+            &["k-core degrees", "core numbers", "node list", "node set"],
+        ),
+        Holder::upper("long lists", Bytes::fixed(c.long_lists())),
+    ];
+    let min_degree = Sampler::for_nodes(c.nodes).min_degree;
+    if c.max_degree >= min_degree {
+        let hubs = (c.entries / u64::from(min_degree)).min(c.nodes.into());
+        holders.push(Holder::upper(
+            "hubs to sample",
+            Bytes::nodes(8).and(16 * hubs),
+        ));
+    }
     Work {
         step: "peel cores",
-        holders: vec![Holder::upper(
-            "degrees, cores and buckets",
-            Bytes::nodes(8 + sampled + 36)
-                .and(4 * c.node_set() + 40 * Counts::SMALLEST_LIST + c.long_lists()),
-        )],
+        holders,
         readers: 2,
         // The degrees, then every list once as its node is peeled.
         passes: vec![
@@ -74,7 +79,7 @@ impl Kernel for Cores {
         lanes: &Lanes<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
-        let core = settled(&kcore(lanes.out, memory)?, memory)?;
+        let core = kcore(lanes.out, memory)?;
         let largest = core.segments().flatten().copied().max().unwrap_or(0);
         Ok(Output::column("core", Column::U32(core))
             .with_facts(vec![("largest_core", Fact::Count(u64::from(largest)))]))

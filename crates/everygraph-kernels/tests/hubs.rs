@@ -14,7 +14,6 @@
 
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
-use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::{Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
@@ -97,7 +96,7 @@ fn run<S: Source + Sync>(
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
         Plan::with(source, &memory, Settings::default(), |plan| {
             let core = kcore(&plan, &memory).unwrap();
-            let core = core.iter().map(|c| u64::from(c.load(Relaxed))).collect();
+            let core = core.iter().map(|&c| u64::from(c)).collect();
             let d = sssp(&plan, costs, from, &Sssp::default(), &memory).unwrap();
             let dist = (0..plan.nodes()).map(|v| d.get(v)).collect();
             (core, dist)
