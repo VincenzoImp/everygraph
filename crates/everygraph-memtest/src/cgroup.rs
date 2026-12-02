@@ -65,9 +65,10 @@ pub struct Record {
     /// The largest `file_dirty` + `file_writeback` of `memory.stat` sampled while it ran:
     /// the bytes written and not yet on the drive, which the kernel cannot drop.
     pub unsynced_peak: u64,
-    /// The largest sum, sampled at the same moments, of those bytes and of what the
-    /// ledger held: what the room beside the ledger must hold them within.
-    pub held_peak: u64,
+    /// The most, sampled at the same moments, by which those bytes passed the process's
+    /// own count of them (`everygraph_io::unsynced`), which the root budget holds within
+    /// the room beside its ledger.
+    pub uncounted_peak: u64,
 }
 
 impl Record {
@@ -90,7 +91,7 @@ impl Record {
         format!(
             "{MARK} outcome={} ledger_peak={} anon_before={} anon_peak={} memory_peak={} \
              pagetables={} kernel={} shmem={} oom_kill={} untracked={} unsynced_peak={} \
-             held_peak={}",
+             uncounted_peak={}",
             self.outcome,
             self.ledger_peak,
             self.anon_before,
@@ -102,7 +103,7 @@ impl Record {
             self.oom_kill,
             self.untracked,
             self.unsynced_peak,
-            self.held_peak
+            self.uncounted_peak
         )
     }
 
@@ -125,7 +126,7 @@ impl Record {
             oom_kill: n("oom_kill")?,
             untracked: n("untracked")?,
             unsynced_peak: n("unsynced_peak")?,
-            held_peak: n("held_peak")?,
+            uncounted_peak: n("uncounted_peak")?,
         })
     }
 }
@@ -274,11 +275,13 @@ pub fn child() -> bool {
     // child is alone in its scope.
     let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);
-    let (unsynced_peak, held_peak) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (unsynced_peak, uncounted_peak) = (AtomicU64::new(0), AtomicU64::new(0));
     let sample_unsynced = || {
+        // The count first: it grows just after a write, and falls just after a writeback.
+        let counted = everygraph_io::unsynced();
         let unsynced = unsynced(&group);
         unsynced_peak.fetch_max(unsynced, Relaxed);
-        held_peak.fetch_max(unsynced + ledger.budget().used(), Relaxed);
+        uncounted_peak.fetch_max(unsynced.saturating_sub(counted), Relaxed);
     };
     let done = AtomicBool::new(false);
     let untracked = untracked::Measure::start();
@@ -317,7 +320,7 @@ pub fn child() -> bool {
             .peak()
             .expect("the test binary's allocator is `everygraph_io::Heap`"),
         unsynced_peak: unsynced_peak.into_inner(),
-        held_peak: held_peak.into_inner(),
+        uncounted_peak: uncounted_peak.into_inner(),
     };
     #[expect(clippy::print_stdout, reason = "the parent reads the record here")]
     {
@@ -398,7 +401,7 @@ mod tests {
             oom_kill: 0,
             untracked: 8,
             unsynced_peak: 9,
-            held_peak: 10,
+            uncounted_peak: 10,
         };
         assert_eq!(Record::parse(&r.line()), Some(r.clone()));
         assert_eq!(r.gap(), 27);
