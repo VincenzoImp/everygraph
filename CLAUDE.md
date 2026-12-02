@@ -145,9 +145,13 @@ Proportional to risk:
   round; a second round only when the first found a must-fix on correctness. Findings are
   fixed or answered in the pull request before merge.
 
-Product code merges only on a green CI, checked with `gh pr checks` immediately before
-`gh pr merge`: a broken `main` costs every agent more than the wait. After each merge,
-check the CI run of `main`. Tier 0 changes merge at once (§ 2).
+Product code merges when the required check (`ci-ok`) is green, checked with `gh pr
+checks` immediately before `gh pr merge`. This is a development phase: be pragmatic. A
+red advisory check (the paired-round gate, the matrix, mutants, the fuzz campaign) does
+not block a merge when its cause is known and tracked in an issue; say so on the pull
+request. If `main` turns red, fix forward at once rather than hold other work. Do not
+spend hours on small details: a nit goes to a follow-up. After each merge, check the CI
+run of `main`. Tier 0 changes merge at once (§ 2).
 
 ## 5. Changing a decision
 
@@ -244,7 +248,8 @@ scripts, the oracle's plumbing) may be rough; they are tidied when they get in t
   - a mutation audit with no surviving mutant left unexplained;
   - an interleaved A/B against the best known implementation, not only against our own
     previous code.
-- **Few strong tests.** Prefer property, oracle and metamorphic tests to many
+- **Few strong tests that cover everything.** Mutation testing makes tests stronger, not
+  more numerous. Prefer property, oracle and metamorphic tests to many
   hand-written cases; a test that no mutation can make fail is rewritten or removed. A
   writer's tests open its own output with the strictest reader (`verify --deep`). Tests
   of public behaviour go in the crate's `tests/` directory; a source file holds only a

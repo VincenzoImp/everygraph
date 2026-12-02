@@ -1177,8 +1177,8 @@ pub(crate) fn refine<'g, S: Source>(
     let (plan, w, k, mass) = (g.plan, g.w, g.k, g.mass);
     let n = plan.nodes() as usize;
     let det = ctx.det();
-    let theta = match ctx.options.refinement {
-        Refinement::Greedy | Refinement::Louvain => None,
+    let theta = match ctx.options.arms().refinement {
+        Refinement::Greedy => None,
         Refinement::Randomized { theta } => Some(theta),
     };
     let per = |on: bool| if on { n } else { 0 };

@@ -31,14 +31,14 @@
 )]
 
 use std::collections::HashMap;
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use everygraph_community::{
-    Communities, Iterations, Mode, Options, Refinement, SplitAt, leiden, modularity, table,
-};
+#[cfg(feature = "arms")]
+use everygraph_community::{Arms, Refinement, SplitAt};
+use everygraph_community::{Communities, Mode, Options, leiden, modularity, table};
 use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::{FileSource, MmapSource};
@@ -261,9 +261,7 @@ fn check(name: &str, lists: &Lists, p: Option<&Projection>, c: &Communities, o: 
         next = next.max(x + 1);
     }
     assert_eq!(next, c.count, "{name}: community count");
-    if o.refinement != Refinement::Louvain {
-        assert_eq!(disconnected(lists, m), 0, "{name}: disconnected");
-    }
+    assert_eq!(disconnected(lists, m), 0, "{name}: disconnected");
     let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     let memory = Memory::unlimited();
     let q = modularity(&csr, &memory, Settings::default(), m, gamma).unwrap();
@@ -286,15 +284,17 @@ fn check(name: &str, lists: &Lists, p: Option<&Projection>, c: &Communities, o: 
         for x in &mut prefix {
             *x = level[*x as usize];
         }
-        if o.refinement != Refinement::Louvain {
-            assert_eq!(
-                disconnected(lists, &prefix),
-                0,
-                "{name}: level {k} disconnected"
-            );
-        }
+        assert_eq!(
+            disconnected(lists, &prefix),
+            0,
+            "{name}: level {k} disconnected"
+        );
     }
-    if !c.levels.is_empty() && !o.prolong {
+    #[cfg(feature = "arms")]
+    let composed = !o.arms.prolong;
+    #[cfg(not(feature = "arms"))]
+    let composed = true;
+    if !c.levels.is_empty() && composed {
         assert_eq!(prefix, m, "{name}: the levels compose to the membership");
     }
 }
@@ -314,30 +314,53 @@ fn quality() -> Options {
     Options::quality()
 }
 
+/// The options of the interfaces, and with the `arms` feature each arm.
 fn variants() -> Vec<(&'static str, Options)> {
-    let mut randomized = Options::default();
-    randomized.refinement = Refinement::Randomized { theta: 0.01 };
-    let mut prolong = Options::default();
-    prolong.prolong = true;
-    let mut every = Options::default();
-    every.split = SplitAt::EveryLevel;
-    let mut converge = Options::default();
-    converge.iterations = Iterations::Converge {
-        max: NonZeroU32::new(20).unwrap(),
-    };
     let mut gamma = Options::default();
     gamma.resolution = 2.5;
-    let mut louvain = Options::default();
-    louvain.refinement = Refinement::Louvain;
-    vec![
-        ("quality", quality()),
-        ("randomized", randomized),
-        ("prolong", prolong),
-        ("split every level", every),
-        ("converge", converge),
-        ("resolution 2.5", gamma),
-        ("louvain", louvain),
-    ]
+    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
+    let mut out = vec![("quality", quality()), ("resolution 2.5", gamma)];
+    #[cfg(feature = "arms")]
+    {
+        let arm = |arms| Options {
+            arms,
+            ..Options::default()
+        };
+        out.extend([
+            (
+                "randomized",
+                arm(Arms {
+                    refinement: Refinement::Randomized { theta: 0.01 },
+                    ..Arms::default()
+                }),
+            ),
+            (
+                "prolong",
+                arm(Arms {
+                    prolong: true,
+                    ..Arms::default()
+                }),
+            ),
+            (
+                "split every level",
+                arm(Arms {
+                    split: SplitAt::EveryLevel,
+                    ..Arms::default()
+                }),
+            ),
+            (
+                "converge",
+                Options {
+                    iterations: std::num::NonZeroU32::new(20).unwrap(),
+                    ..arm(Arms {
+                        converge: true,
+                        ..Arms::default()
+                    })
+                },
+            ),
+        ]);
+    }
+    out
 }
 
 /// Every graph at two configurations against one thread, and every tenth graph at all
@@ -645,44 +668,25 @@ fn isolated_nodes_change_nothing_else() {
 fn parallel_sub_rounds_do_not_depend_on_threads() {
     let (n, pairs) = sparse_planted(40, 250, 8, 2, 5);
     let s = store(&Lists::from_pairs(n, &pairs));
-    for refinement in [Refinement::Greedy, Refinement::Randomized { theta: 0.01 }] {
-        let o = Options {
-            refinement,
-            ..Options::default()
-        };
+    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
+    let mut variants = vec![Options::default()];
+    #[cfg(feature = "arms")]
+    variants.push(Options {
+        arms: Arms {
+            refinement: Refinement::Randomized { theta: 0.01 },
+            ..Arms::default()
+        },
+        ..Options::default()
+    });
+    for o in variants {
         let one = run(&s, Kind::Raw, 1, 1 << 16, &o);
         check("sparse planted", &s.lists, None, &one, &o);
         assert!(one.stats[0].parallel_rounds > 0, "no parallel sub-round");
         for t in [3, 8, 16] {
             let c = run(&s, Kind::Heap, t, 64, &o);
-            assert_eq!(
-                Outcome::from(&c),
-                Outcome::from(&one),
-                "{refinement:?}, {t} threads"
-            );
+            assert_eq!(Outcome::from(&c), Outcome::from(&one), "{o:?}, {t} threads");
         }
     }
-}
-
-/// One level is local moving and refinement on the graph alone: one map, one entry of
-/// statistics, and valid communities, which a second level only merges further.
-#[test]
-fn one_level_stops_after_level_zero() {
-    let (n, pairs) = sparse_planted(40, 250, 8, 2, 5);
-    let s = store(&Lists::from_pairs(n, &pairs));
-    let one = Options {
-        max_levels: Some(NonZeroU32::MIN),
-        ..Options::default()
-    };
-    let c = run(&s, Kind::Heap, 4, 1 << 16, &one);
-    check("one level", &s.lists, None, &c, &one);
-    assert_eq!((c.levels.len(), c.stats.len()), (1, 1));
-    let all = run(&s, Kind::Heap, 4, 1 << 16, &Options::default());
-    assert!(
-        all.stats.len() > 1 && all.count <= c.count,
-        "{} levels",
-        all.stats.len()
-    );
 }
 
 /// Stars whose hubs form a ring: many leaves try to join their hub's refined community
@@ -779,7 +783,8 @@ fn bad_options_are_refused() {
     let lists = Lists::from_pairs(3, &[(0, 1), (1, 2)]);
     let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
     let memory = Memory::unlimited();
-    for o in [
+    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
+    let mut bad = vec![
         Options {
             resolution: f64::NAN,
             ..Options::default()
@@ -788,11 +793,16 @@ fn bad_options_are_refused() {
             resolution: -1.0,
             ..Options::default()
         },
-        Options {
+    ];
+    #[cfg(feature = "arms")]
+    bad.push(Options {
+        arms: Arms {
             refinement: Refinement::Randomized { theta: 0.0 },
-            ..Options::default()
+            ..Arms::default()
         },
-    ] {
+        ..Options::default()
+    });
+    for o in bad {
         let e = leiden(&csr, &memory, Settings::default(), &o).unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e}");
     }

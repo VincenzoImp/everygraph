@@ -167,6 +167,10 @@ pub struct Numbered {
 /// Numbers the components of `labels`, where `labels[v]` is the smallest node of the
 /// component of `v` (as [`wcc`] gives them).
 ///
+/// It holds the sizes by node and the numbers, 4 bytes a node each: the roots in order,
+/// then the count of components of each size, are written in the numbers' array before
+/// the numbers replace them.
+///
 /// # Errors
 ///
 /// [`Error::Invalid`] if a label is not the smallest node of a component that holds
@@ -208,9 +212,11 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
             size[run.0].fetch_add(run.1, Relaxed);
         }
     });
-    // The roots in order, found in parallel; the numbering then reads only them.
+    let mut component = NodeArray::try_from_fn(memory, "component numbers", n, |_| 0_u32)?;
+    let numbers = one_segment_mut(&mut component)?;
+    // The roots in order, found in parallel: the roots of each range of `GRAIN` nodes are
+    // counted, then written in place.
     let is_root = |v: usize| label(v) == v;
-    // The roots of each range of `GRAIN` nodes are counted, then written in place.
     let ranges = n.div_ceil(GRAIN.get());
     let _by_range = memory.reserve(
         "component roots by range",
@@ -227,44 +233,46 @@ pub fn number(labels: &NodeArray<AtomicU32>, memory: &Memory) -> Result<Numbered
         })
         .collect();
     let count = offsets[ranges];
-    let mut roots = NodeArray::try_from_fn(memory, "component roots", count, |_| 0_usize)?;
-    par::for_each_range_mut(
-        one_segment_mut(&mut roots)?,
-        &offsets,
-        NonZeroUsize::MIN,
-        |i, out| {
-            let first = i * GRAIN.get();
-            let nodes = (first..n.min(first + GRAIN.get())).filter(|&v| is_root(v));
-            for (slot, v) in out.iter_mut().zip(nodes) {
-                *slot = v;
-            }
-        },
-    );
-    let roots = one_segment(&roots)?;
+    let (roots, by_size) = numbers.split_at_mut(count);
+    par::for_each_range_mut(&mut *roots, &offsets, NonZeroUsize::MIN, |i, out| {
+        let first = i * GRAIN.get();
+        let nodes = (first..n.min(first + GRAIN.get())).filter(|&v| is_root(v));
+        for (slot, v) in out.iter_mut().zip(nodes) {
+            *slot = u32::try_from(v).expect("a node id");
+        }
+    });
     // Rank by decreasing size, then by root: the components of size `s` start after all
-    // larger ones, and take their numbers in root order.
-    let size_of = |v: usize| ix(size[v].load(Relaxed).into());
+    // larger ones, and take their numbers in root order. The count of size `s ≥ 2` is at
+    // `by_size[s − 2]`, which has room: a graph of `c` components has none above
+    // `n + 1 − c` nodes. The components of one node come last.
+    let size_of = |v: u32| size[ix(v.into())].load(Relaxed);
     let largest = roots.iter().map(|&v| size_of(v)).max().unwrap_or(0);
-    let mut start = NodeArray::try_from_fn(memory, "components by size", largest + 2, |_| 0_u32)?;
-    let start = one_segment_mut(&mut start)?;
-    for &v in roots {
-        start[size_of(v)] += 1;
+    let by_size = &mut by_size[..ix(largest.saturating_sub(1).into())];
+    for &v in &*roots {
+        if let Some(s) = size_of(v).checked_sub(2) {
+            by_size[ix(s.into())] += 1;
+        }
     }
     let mut above = 0;
-    for here in start[..=largest].iter_mut().rev() {
+    for here in by_size.iter_mut().rev() {
         (*here, above) = (above, above + *here);
     }
-    for &v in roots {
-        let next = &mut start[size_of(v)];
-        size[v].store(*next, Relaxed);
+    for &v in &*roots {
+        let next = match size_of(v).checked_sub(2) {
+            Some(s) => &mut by_size[ix(s.into())],
+            None => &mut above,
+        };
+        size[ix(v.into())].store(*next, Relaxed);
         *next += 1;
     }
-    let component = NodeArray::try_from_fn(memory, "component numbers", n, |v| {
-        size[label(v)].load(Relaxed)
-    })?;
+    par::for_each_chunk_mut(numbers, GRAIN, |first, chunk| {
+        for (i, x) in chunk.iter_mut().enumerate() {
+            *x = size[label(first + i)].load(Relaxed);
+        }
+    });
     Ok(Numbered {
         component,
         components: count as u64,
-        largest: largest as u64,
+        largest: largest.into(),
     })
 }

@@ -64,7 +64,7 @@ command = ["{everygraph_bench}", "--data", "{data}", "export", "lj", "orkut", "f
 [[prepare]]
 name = "build-bench"
 cwd = "{repo}"
-command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-community", "--example", "leiden_bench"]
+command = ["cargo", "build", "--release", "--offline", "--locked", "-p", "everygraph-community", "--features", "arms", "--example", "leiden_bench"]
 needed_by = ["prod", "sources", "quality", "friendster"]
 
 [[prepare]]

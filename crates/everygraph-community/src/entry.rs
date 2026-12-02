@@ -13,9 +13,7 @@ use everygraph_kernels::operation::{
     Returns, Schema, Times, Unsupported, Use, Work, kind,
 };
 
-use crate::leiden::{
-    Coarsening, Iterations, MAX_RESOLUTION, Mode, Objective, Options, leiden_weighted,
-};
+use crate::leiden::{Coarsening, MAX_RESOLUTION, Mode, Objective, Options, leiden_weighted};
 use crate::level::MAX_SWEEPS;
 use crate::table;
 use crate::weights::{EdgeWeights, power_of_two};
@@ -260,9 +258,7 @@ impl Kernel for Communities {
                 Mode::Fast
             },
             // The range of `iterations` starts at 1.
-            iterations: Iterations::Fixed(
-                NonZeroU32::new(args.get(ITERATIONS)).unwrap_or(NonZeroU32::MIN),
-            ),
+            iterations: NonZeroU32::new(args.get(ITERATIONS)).unwrap_or(NonZeroU32::MIN),
             objective: if cpm(args) {
                 Objective::Cpm
             } else {
