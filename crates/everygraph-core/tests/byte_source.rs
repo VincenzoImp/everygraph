@@ -2,6 +2,13 @@
 
 //! Byte sources: reads agree with slicing for every range, and out-of-bounds reads are errors.
 
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
 use std::error::Error as _;
 use std::ops::Range;
 use std::sync::Arc;

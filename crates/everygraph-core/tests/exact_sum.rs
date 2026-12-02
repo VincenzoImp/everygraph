@@ -2,6 +2,13 @@
 
 //! `ExactSum` against xsum, an independent exact summation, in any order and chunking.
 
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
 use std::num::NonZeroUsize;
 
 use everygraph_core::*;

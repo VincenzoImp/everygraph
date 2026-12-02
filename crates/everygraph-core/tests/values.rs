@@ -3,6 +3,13 @@
 //! The small value types: names that read back, the rounding of page blocks, and the
 //! value an overflow reports.
 
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
 use std::alloc::Global;
 
 use std::error::Error as _;

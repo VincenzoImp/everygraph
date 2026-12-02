@@ -2,6 +2,13 @@
 
 //! Segmented vectors and columns against a `Vec` model, under budgets that refuse.
 
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
 use std::fmt;
 use std::num::NonZeroUsize;
 

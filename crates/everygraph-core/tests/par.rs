@@ -3,6 +3,13 @@
 //! The parallel facade: chunk boundaries, results in input order, reservations given
 //! back on every path, and the same results with and without threads.
 
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
