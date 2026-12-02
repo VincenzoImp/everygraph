@@ -39,24 +39,15 @@ impl WideSum {
         }
     }
 
-    /// Adds ±`v` × 2^`bit`.
-    fn add(&mut self, negative: bool, v: u128, bit: u32) {
+    /// Adds ±`v` × 2^(64 × `limb`).
+    fn add(&mut self, negative: bool, v: u128, limb: usize) {
         let acc = if negative {
             &mut self.negative
         } else {
             &mut self.positive
         };
-        let (limb, off) = ((bit / 64) as usize, bit % 64);
         #[allow(clippy::cast_possible_truncation)]
-        let parts = if off == 0 {
-            [v as u64, (v >> 64) as u64, 0]
-        } else {
-            [
-                (v as u64) << off,
-                (v >> (64 - off)) as u64,
-                (v >> (128 - off)) as u64,
-            ]
-        };
+        let parts = [v as u64, (v >> 64) as u64];
         let mut carry = 0;
         for (i, slot) in acc[limb..].iter_mut().enumerate() {
             if i >= parts.len() && carry == 0 {
@@ -476,7 +467,7 @@ impl Accumulator {
         self.count += 1;
         let (negative, (hi, lo)) = signed_magnitude(x);
         self.ints.add(negative, lo, 0);
-        self.ints.add(negative, hi, 128);
+        self.ints.add(negative, hi, 2);
         extend(&mut self.range, x, |a, b| cmp_i256(a, b) == Ordering::Less);
     }
 

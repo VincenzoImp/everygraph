@@ -742,17 +742,19 @@ proptest! {
         prop_assert_eq!(float_sum(&xs).to_bits(), want.to_bits());
     }
 
-    /// Integers and decimals: the sum is Rust's correctly rounded parse of the exact
-    /// `i128` sum with the scale as exponent.
+    /// Decimals: the sum is Rust's correctly rounded parse of the exact `i128` sum with
+    /// the scale as exponent, over every scale the specification allows, as decimal128
+    /// and as decimal256.
     #[test]
     fn decimal_sums_round_once(
-        xs in prop::collection::vec(any::<i64>(), 0..50),
-        scale in -20i8..=40,
+        xs in prop::collection::vec(-(10i128.pow(36))..10i128.pow(36), 0..50),
+        scale in -76i8..=76,
     ) {
-        let values: Vec<i128> = xs.iter().map(|&x| i128::from(x) * 1_000_003).collect();
-        let total: i128 = values.iter().sum();
+        let total: i128 = xs.iter().sum();
         let want: f64 = format!("{total}e{}", -i32::from(scale)).parse().unwrap();
-        prop_assert_eq!(decimal_sum(&values, scale).to_bits(), (want + 0.0).to_bits());
+        let want = (want + 0.0).to_bits();
+        prop_assert_eq!(decimal_sum(&xs, scale).to_bits(), want);
+        prop_assert_eq!(decimal256_sum(&xs, scale).to_bits(), want);
     }
 }
 
@@ -775,6 +777,24 @@ fn decimal_sum(xs: &[i128], scale: i8) -> f64 {
     };
     let spec = ColumnSpec::new("s", ty, xs.len() as u64);
     write_column(&mut w, "t", &spec, xs, None)
+        .unwrap()
+        .unwrap()
+        .sum
+}
+
+/// The statistics sum of a `decimal256(76, scale)` column of `xs`, sign-extended.
+fn decimal256_sum(xs: &[i128], scale: i8) -> f64 {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let ty = ColumnType::Decimal256 {
+        precision: 76,
+        scale,
+    };
+    let bytes: Vec<u8> = xs
+        .iter()
+        .flat_map(|x| [x.to_le_bytes(), [if *x < 0 { 0xFF } else { 0 }; 16]].concat())
+        .collect();
+    let spec = ColumnSpec::new("s", ty, xs.len() as u64);
+    write_column(&mut w, "t", &spec, Values::Bytes(&bytes), None)
         .unwrap()
         .unwrap()
         .sum
