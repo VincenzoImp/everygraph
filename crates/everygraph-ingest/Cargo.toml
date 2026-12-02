@@ -48,9 +48,8 @@ everygraph-ingest = { path = ".", features = ["native", "test-hooks"] }
 # tests check that its results do not depend on how many).
 everygraph-core = { path = "../everygraph-core", features = ["parallel"] }
 everygraph-oracle = { path = "../everygraph-oracle" }
-# The page backend of native builds (the dictionary benchmark and the retention test),
-# files for the build benchmark's graphs (examples/build_ab.rs), and the failing scratch
-# of the error-path sweep (tests/faults.rs).
+# The page backend of native builds (the dictionary benchmark and the retention test)
+# and the failing scratch of the error-path sweep (tests/faults.rs).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 # The hash of the graph identity, which the tests compute again from the oracle's lists.

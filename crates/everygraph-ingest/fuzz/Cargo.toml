@@ -16,6 +16,11 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
+# Used by the expansion of `everygraph_fuzz_harness::fuzz_main!`, which cargo-machete
+# does not see.
+[package.metadata.cargo-machete]
+ignored = ["libfuzzer-sys"]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 everygraph-fuzz-harness = { path = "../../../tools/fuzz-harness" }

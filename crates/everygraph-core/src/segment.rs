@@ -34,9 +34,8 @@ const ALIGN: u64 = SEGMENT_ALIGN as u64;
 /// It is built from a `Vec<u8>` a little longer than asked, without `unsafe`, using
 /// `align_offset`, which is allowed to report that alignment is impossible (no real
 /// allocator does). The buffer is then unaligned. For a buffer a caller reads into,
-/// that costs speed only: a direct-I/O backend copies through its own bounce buffer.
-/// The bounce buffers themselves are `AlignedBuf`s, though, and an unaligned one would
-/// make every direct read fail with an error.
+/// that costs speed only: a direct-I/O backend copies through its own bounce buffer,
+/// which is aligned by its type.
 #[derive(Debug)]
 pub struct AlignedBuf {
     raw: Vec<u8, &'static (dyn Allocator + Sync)>,
@@ -188,6 +187,11 @@ impl Iterator for Segments {
 /// For a source with [`as_slice`](ByteSource::as_slice) the bytes are returned in
 /// place and nothing is allocated. Otherwise the buffer is allocated on first use and
 /// grows to the longest range read; one reader per worker keeps that to one buffer each.
+///
+/// The buffer is not reserved in a [`Budget`](crate::Budget): the reader serves the scan
+/// benchmark (`bench/specs/io.toml`) and tests, which run without one, and no product
+/// path reads through it. A product stream reserves its buffer, as the edge-map stream's
+/// window does (`everygraph-kernels`, `edge_map/compressed.rs`).
 #[derive(Debug, Default)]
 pub struct SegmentReader {
     buf: AlignedBuf,
@@ -227,8 +231,6 @@ impl SegmentReader {
         }
         let len = usize::try_from(range.end - range.start)
             .map_err(|_| ReadError::Backend("segment is larger than the address space".into()))?;
-        // TODO(#416): this buffer (8 MiB per worker with the default segment
-        // size) is allocated outside the memory accountant.
         if self.buf.len() < len {
             let rounded = len.checked_next_multiple_of(SEGMENT_ALIGN).unwrap_or(len);
             // Drop the old buffer first, so that growing never holds both.

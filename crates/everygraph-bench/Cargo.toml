@@ -10,6 +10,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# The package `md-5` is imported as `md5`, a name cargo-machete does not map back.
+[package.metadata.cargo-machete]
+ignored = ["md-5"]
+
 [lib]
 name = "everygraph_bench"
 path = "src/lib.rs"
