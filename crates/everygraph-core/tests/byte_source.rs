@@ -3,6 +3,7 @@
 //! Byte sources: reads agree with slicing for every range, and out-of-bounds reads are errors.
 
 use std::error::Error as _;
+use std::ops::Range;
 use std::sync::Arc;
 
 use everygraph_core::*;
@@ -118,22 +119,65 @@ fn any_byte_container_can_back_a_source() {
 }
 
 /// Generic code can take a source by value and be handed a reference.
+/// The advice a source received.
+type Advice = std::sync::Mutex<Vec<(Range<u64>, AccessHint)>>;
+
+/// A source of the bytes 9, 8, 7 that records what it is advised.
+struct Recording(Arc<Advice>);
+
+impl ByteSource for Recording {
+    fn len(&self) -> u64 {
+        3
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        MemorySource::new(&[9_u8, 8, 7][..]).read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        Some(&[9, 8, 7])
+    }
+
+    fn advise(&self, range: Range<u64>, hint: AccessHint) {
+        self.0.lock().unwrap().push((range, hint));
+    }
+}
+
+/// Every method of `source` answers as the [`Recording`] below it, and advice reaches it.
+fn forwards(source: &impl ByteSource, advised: &Advice) {
+    assert_eq!(source.len(), 3);
+    assert_eq!(source.as_slice(), Some(&[9_u8, 8, 7][..]));
+    assert_eq!(source.slice(1..3), Some(&[8_u8, 7][..]));
+    let mut buf = [0; 2];
+    source.read_at(1, &mut buf).unwrap();
+    assert_eq!(buf, [8, 7]);
+    assert!(source.read_at(2, &mut buf).is_err());
+    advised.lock().unwrap().clear();
+    source.advise(1..2, AccessHint::WillNeed);
+    assert_eq!(
+        advised.lock().unwrap().as_slice(),
+        [(1..2, AccessHint::WillNeed)]
+    );
+}
+
+/// A reference to a source, shared or not, is the same source; a reference to a sink
+/// is the same sink.
 #[test]
 fn a_reference_to_a_source_is_a_source() {
-    fn first_byte(source: impl ByteSource) -> u8 {
-        let mut buf = [0_u8; 1];
-        source.read_at(0, &mut buf).unwrap();
-        buf[0]
-    }
-    let source = MemorySource::new(vec![9_u8, 8, 7]);
+    let advised = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut source = Recording(Arc::clone(&advised));
+    forwards(&&source, &advised);
     let dynamic: &dyn ByteSource = &source;
-    assert_eq!(first_byte(&source), 9);
-    assert_eq!(first_byte(dynamic), 9);
-    assert_eq!(dynamic.len(), 3);
-    assert!(!dynamic.is_empty());
-    assert_eq!(dynamic.as_slice(), Some(&[9_u8, 8, 7][..]));
-    dynamic.advise(0..u64::MAX, AccessHint::WillNeed);
-    assert_eq!(first_byte(dynamic), 9);
+    forwards(&dynamic, &advised);
+    forwards(&&mut source, &advised);
+
+    let mut sink = MemorySource::new(Vec::new());
+    let by_ref = &mut sink;
+    let mut by_ref = &mut *by_ref;
+    ByteSink::write_at(&mut by_ref, 2, &[5, 6]).unwrap();
+    ByteSink::set_len(&mut by_ref, 3).unwrap();
+    ByteSink::sync(&mut by_ref).unwrap();
+    assert_eq!(sink.into_inner(), [0, 0, 5]);
 }
 
 /// A backend that implements only the two required methods gets the defaults: no

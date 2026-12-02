@@ -61,8 +61,14 @@ fn elements_segments_and_ledger_follow_the_layout() {
             .unwrap();
             assert_eq!(array.purpose(), "test");
             check(&array, len, bits, &budget);
+            assert_eq!(array.as_mut_slice().is_some(), array.as_slice().is_some());
+            if let Some(all) = array.as_mut_slice() {
+                assert_eq!(all.len(), len);
+            }
+            assert!(array.get_mut(len).is_none());
             for i in (0..len).step_by(3) {
-                array[i] = !array[i];
+                let x = array.get_mut(i).unwrap();
+                *x = !*x;
             }
             assert!((0..len).all(|i| array[i] == if i % 3 == 0 { !value(i) } else { value(i) }));
             array.fill(5);
