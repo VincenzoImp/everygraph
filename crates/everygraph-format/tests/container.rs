@@ -1569,3 +1569,37 @@ fn a_section_is_a_byte_source_of_its_bytes() {
     assert_eq!(advised.len(), 1);
     assert_eq!(advised[0], entry.offset + 5..entry.offset + at(n));
 }
+
+/// A container moves to another source only if that source holds the committed part
+/// of the file: one byte short is refused, the same length or longer is not. A new file
+/// sets no optional feature, and its padding after the table of contents is zero.
+#[test]
+fn a_container_moves_to_a_source_that_holds_its_committed_part() {
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    w.add_section("a", Kind::PRIVATE, &bytes(3, 5000), None)
+        .unwrap();
+    w.commit().unwrap();
+    let mut file = w.into_sink().into_inner();
+    let c = Container::open(MemorySource::new(&file[..])).unwrap();
+    assert_eq!(c.optional_features(), 0);
+    let committed = usize::try_from(c.committed_len()).unwrap();
+    let mut longer = file.clone();
+    longer.extend_from_slice(&[0; 100]);
+    for (len, ok) in [(committed - 1, false), (committed, true)] {
+        let moved = Container::open(MemorySource::new(&file[..]))
+            .unwrap()
+            .with_source(MemorySource::new(&file[..len]));
+        assert_eq!(moved.is_ok(), ok, "{len} of {committed} bytes");
+    }
+    let moved = c.with_source(MemorySource::new(&longer[..]));
+    assert!(moved.is_ok());
+    // A byte in the padding after the table of contents.
+    let last = committed - 1;
+    assert_eq!(file[last], 0, "the table is followed by padding");
+    file[last] = 1;
+    let damaged = Container::open(MemorySource::new(&file[..])).unwrap();
+    assert!(matches!(
+        damaged.verify_all(),
+        Err(ContainerError::Corrupt(_))
+    ));
+}

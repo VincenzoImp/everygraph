@@ -106,6 +106,10 @@ fn written(lists: &[Vec<u32>]) -> AdjacencyStats {
         builder.push(d, record.len() as u64).unwrap();
         counts.add_list(v as u32, list.iter().copied());
     }
+    assert_eq!(
+        builder.entries(),
+        lists.iter().map(Vec::len).sum::<usize>() as u64
+    );
     AdjacencyStats::new(builder.profile(), counts)
 }
 
