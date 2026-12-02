@@ -591,6 +591,7 @@ dependencies = [
  "arrow-schema",
  "everygraph-core",
  "everygraph-format",
+ "everygraph-io",
  "everygraph-oracle",
  "libc",
  "memmap2",

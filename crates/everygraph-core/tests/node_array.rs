@@ -11,16 +11,12 @@
     clippy::disallowed_macros
 )]
 
-use std::sync::Arc;
+mod support;
+
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::{Budget, Memory, MemoryError, NodeArray, Placement, par};
-
-fn budget(limit: u64) -> (Arc<Budget>, Memory) {
-    let budget = Arc::new(Budget::new(limit));
-    let memory = Memory::from(Arc::clone(&budget));
-    (budget, memory)
-}
+use support::budget;
 
 /// A value that tells elements and their order apart.
 fn value(i: usize) -> u64 {
@@ -65,8 +61,14 @@ fn elements_segments_and_ledger_follow_the_layout() {
             .unwrap();
             assert_eq!(array.purpose(), "test");
             check(&array, len, bits, &budget);
+            assert_eq!(array.as_mut_slice().is_some(), array.as_slice().is_some());
+            if let Some(all) = array.as_mut_slice() {
+                assert_eq!(all.len(), len);
+            }
+            assert!(array.get_mut(len).is_none());
             for i in (0..len).step_by(3) {
-                array[i] = !array[i];
+                let x = array.get_mut(i).unwrap();
+                *x = !*x;
             }
             assert!((0..len).all(|i| array[i] == if i % 3 == 0 { !value(i) } else { value(i) }));
             array.fill(5);

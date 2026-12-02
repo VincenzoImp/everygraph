@@ -712,6 +712,3 @@ fn chunk_range(chunk: usize, len: usize, grain: NonZeroUsize) -> Range<usize> {
     let start = chunk * grain.get();
     start..start + grain.get().min(len - start)
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+//! The parallel facade: chunk boundaries, results in input order, reservations given
+//! back on every path, and the same results with and without threads.
+
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::*;
-use crate::test_support::Lcg;
-use crate::{Budget, InsufficientBudget, SegColumns, SegVec};
+mod support;
+
+use everygraph_core::par::*;
+use everygraph_core::{Budget, InsufficientBudget, Memory, MemoryError, SegColumns, SegVec, widen};
+use support::Lcg;
 
 fn grain(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
