@@ -11,7 +11,7 @@ labels: type:feature, area:foundations, P0, risk:high, size:M
 
 **Acceptance criteria**
 - [ ] On the GitHub runners, the nightly's failing cells complete or refuse, and none is killed.
-- [ ] The no-OOM suite records the peak of `file_dirty + file_writeback` and fails a run whose peak, with the ledger's use, passes the ledger's limit by more than one piece per thread. The check fails before the fix.
+- [ ] The no-OOM suite records the peak of `file_dirty + file_writeback` and fails a run in which the kernel sees more such bytes than the process counts, beyond one piece per thread and the kernel's counter lag. The check fails before the fix.
 - [ ] A test of `everygraph-io` holds the count within the room on every write path and on every way a file ends, and fails when the writeback or the room is taken out.
 - [ ] An interleaved A/B of ingest against `main`, on lj and orkut, with intervals.
 - [ ] ADR 0031 and `docs/ux-contract.md` P-21 state the rule.
