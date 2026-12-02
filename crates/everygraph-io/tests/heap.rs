@@ -19,10 +19,10 @@ static HEAP: Heap = Heap;
 const MIB: usize = 1 << 20;
 
 /// The most the count may be off: [`LARGE_BLOCK`] for each thread that may hold an
-/// uncounted part (the workers, this one and the harness's), and a few blocks of the
-/// harness.
+/// uncounted part (the workers, the thread that starts them, this one and the
+/// harness's), and a few blocks of the harness.
 fn slack(threads: usize) -> u64 {
-    u64::try_from((threads + 2) * LARGE_BLOCK + 64 * 1024).unwrap()
+    u64::try_from((threads + 3) * LARGE_BLOCK + 64 * 1024).unwrap()
 }
 
 /// A block of `MIB` bytes, mapped: the count is exact for it, and it makes the
@@ -32,7 +32,10 @@ fn probe() -> Vec<u8> {
 }
 
 /// What a fresh measure sees while one mapped block of `MIB` bytes is held: the bytes
-/// allocated now beyond the ledger, plus `MIB`.
+/// allocated now beyond the ledger, plus `MIB`. Only while no other measure lives:
+/// measures that overlap share one window, and this would read its peak. Without
+/// `mremap` (macOS) a resized block and its copy are both held for a moment, so that
+/// peak passes the bytes held at the end.
 fn now() -> u64 {
     let measure = untracked::Measure::start();
     let block = probe();
@@ -99,10 +102,13 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
         let held = Arc::new(Barrier::new(threads + 1));
         let freed = Arc::new(Barrier::new(threads + 1));
         let (h, f) = (Arc::clone(&held), Arc::clone(&freed));
-        let measure = untracked::Measure::start();
         let worker = std::thread::spawn(move || churn(seed, threads, &h, &f));
         held.wait();
         let seen = now();
+        // A measure that spans the frees keeps its largest figure: one allocation while
+        // the blocks are held, then only frees.
+        let measure = untracked::Measure::start();
+        drop(probe());
         freed.wait();
         let bytes = worker.join().unwrap();
         let peak = measure.peak().unwrap();
