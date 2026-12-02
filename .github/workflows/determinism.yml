@@ -70,7 +70,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           cargo nextest run --release --locked --profile determinism -p everygraph-determinism
-          cargo nextest run --release --locked --profile determinism -p everygraph-kernels -p everygraph-community -p everygraph-ingest -E 'test(/depend|repeatable|identical|same_bits|same_bytes|threads_do_not/)'
+          cargo nextest run --release --locked --profile determinism -p everygraph-kernels -p everygraph-community -p everygraph-ingest --features everygraph-community/arms -E 'test(/depend|repeatable|identical|same_bits|same_bytes|threads_do_not/)'
 
   schedules:
     name: Miri over schedules ${{ matrix.seeds }} (parallel facade)

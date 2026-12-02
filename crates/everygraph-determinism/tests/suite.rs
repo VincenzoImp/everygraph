@@ -18,7 +18,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use everygraph_community::{Objective, Options, Refinement};
+use everygraph_community::{Arms, Objective, Options, Refinement};
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, par};
 use everygraph_determinism::{
     Config, Lists, SplitMix, Stored, THREADS, communities, communities_hash, corpus, full, grid,
@@ -75,7 +75,10 @@ fn kernels_give_the_same_bits_everywhere() {
 #[test]
 fn leiden_gives_the_same_bits_everywhere() {
     let randomized = Options {
-        refinement: Refinement::Randomized { theta: 0.01 },
+        arms: Arms {
+            refinement: Refinement::Randomized { theta: 0.01 },
+            ..Arms::default()
+        },
         seed: 7,
         ..Options::default()
     };

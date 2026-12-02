@@ -10,6 +10,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The variants of Leiden that open issues compare against the default (`leiden::Arms`):
+# for tests and benchmarks, never for a product build.
+arms = []
+
 [dependencies]
 # A library does not decide whether threads exist (CONTRIBUTING.md, "Crates").
 everygraph-core = { path = "../everygraph-core", default-features = false }
@@ -23,6 +28,11 @@ everygraph-core = { path = "../everygraph-core" }
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
 everygraph-oracle = { path = "../everygraph-oracle" }
 serde_json = "1"
+
+# Its options include Leiden's arms.
+[[example]]
+name = "leiden_bench"
+required-features = ["arms"]
 
 [lints]
 workspace = true
