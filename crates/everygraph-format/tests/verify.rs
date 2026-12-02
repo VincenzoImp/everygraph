@@ -106,6 +106,8 @@ fn a_sound_file_is_intact_at_both_depths() {
         assert_eq!(report.generation, Some(1));
         assert_eq!((report.sections, report.sections_hashed), (3, 3));
         assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        // The second header block of a file of one commit is all zero: no note.
+        assert!(report.notes.is_empty(), "{depth:?}: {:?}", report.notes);
     }
     let deep = check(&file, Depth::Deep);
     assert_eq!(deep.adjacencies.len(), 1);
