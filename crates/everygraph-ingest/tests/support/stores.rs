@@ -2,10 +2,8 @@
 
 //! Stores of a job for the tests that run it hundreds of times: files whose syncs
 //! reach no disk. What a sync makes durable is the business of the crash model
-//! (`native::job`'s `crash_tests`) and of `everygraph_io::faults`; here a real sync
+//! (`tests/crash.rs`) and of `everygraph_io::faults`; here a real sync
 //! would only add minutes.
-
-#![allow(dead_code, reason = "each test crate uses a part of it")]
 
 use std::fs::File;
 use std::io;

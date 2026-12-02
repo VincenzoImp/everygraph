@@ -572,6 +572,7 @@ dependencies = [
  "blake3",
  "everygraph-core",
  "everygraph-format",
+ "everygraph-ingest",
  "everygraph-io",
  "everygraph-oracle",
  "flate2",

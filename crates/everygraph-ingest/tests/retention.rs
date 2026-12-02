@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use everygraph_core::{Budget, Pages};
 use everygraph_ingest::ids::{BuildOptions, ColumnType, build_dictionary};
-use support::{Files, Synthetic, url};
+use support::dictionary::{Files, Synthetic, url};
 
 /// The budget of every build.
 const BUDGET: u64 = 32 << 20;
