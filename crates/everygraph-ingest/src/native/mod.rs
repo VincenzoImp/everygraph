@@ -497,13 +497,12 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A job without an output directory gets a directory of its user only: never a
     /// link, never one open to others.
-    #[cfg(unix)]
     #[test]
     fn the_user_root_is_private_or_refused() {
         use std::os::unix::fs::PermissionsExt as _;

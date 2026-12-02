@@ -8,6 +8,8 @@ use std::io::Write as _;
 use std::path::Path;
 
 pub mod build;
+// Positioned reads through `FileExt`; its tests (heap_peak, retention) are Unix-only.
+#[cfg(unix)]
 pub mod dictionary;
 pub mod stores;
 
