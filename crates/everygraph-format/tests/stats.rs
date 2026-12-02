@@ -310,3 +310,11 @@ fn records_a_reader_cannot_use_read_as_absent() {
     assert_eq!(parse(&longer, &BOUND), Ok(None));
     assert_eq!(parse(&good, &[8; 32]), Ok(None));
 }
+
+/// The longest `.stats` section is that of a graph with the most ranges: 2^32 − 1
+/// nodes.
+#[test]
+fn the_longest_section_is_that_of_the_most_ranges() {
+    assert_eq!(AdjacencyStats::section_bytes(u32::MAX), MAX_SECTION_BYTES);
+    assert!((0..20).all(|k| AdjacencyStats::section_bytes(1 << k) <= MAX_SECTION_BYTES));
+}
