@@ -1485,7 +1485,10 @@ fn a_read_or_write_failure_is_the_source_of_the_error() {
     let write = || WriteError::Backend("the disk".into());
     let carried: [(Box<dyn std::error::Error>, String); 4] = [
         (Box::new(ContainerError::Read(read())), read().to_string()),
-        (Box::new(ContainerError::Write(write())), write().to_string()),
+        (
+            Box::new(ContainerError::Write(write())),
+            write().to_string(),
+        ),
         (Box::new(ColumnError::Read(read())), read().to_string()),
         (
             Box::new(ColumnError::Container(ContainerError::Read(read()))),
@@ -1493,7 +1496,11 @@ fn a_read_or_write_failure_is_the_source_of_the_error() {
         ),
     ];
     for (error, cause) in carried {
-        assert_eq!(error.source().map(ToString::to_string), Some(cause), "{error}");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause),
+            "{error}"
+        );
     }
     assert!(ContainerError::NotAContainer.source().is_none());
     assert!(ColumnError::Invalid("a column").source().is_none());

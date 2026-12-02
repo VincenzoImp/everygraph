@@ -267,6 +267,9 @@ const TYPES: &[ColumnType] = &[
     ColumnType::Float32,
     ColumnType::Float64,
     ColumnType::Bool,
+    ColumnType::Timestamp(TimeUnit::Second),
+    ColumnType::Timestamp(TimeUnit::Millisecond),
+    ColumnType::Timestamp(TimeUnit::Microsecond),
     ColumnType::Timestamp(TimeUnit::Nanosecond),
     ColumnType::FixedSizeBinary(5),
     ColumnType::Decimal128 {
@@ -639,6 +642,7 @@ proptest! {
             .map(|(&v, s)| v.then(|| s.clone()))
             .collect();
         prop_assert_eq!(&read.rows, &want);
+        prop_assert_eq!(read.layout.ty(), ty);
         prop_assert_eq!(read.layout.rows(), rows as u64);
         prop_assert_eq!(read.layout.batches().len(), rows.div_ceil(1 << r));
         for b in read.layout.batches() {
@@ -1328,4 +1332,50 @@ fn values_read_back_from_any_row() {
     let mut past = [false; 2];
     assert!(flag.read_bools((ROWS - 1) as u64, &mut past).is_err());
     assert!(number.read(0, &mut [0_u64; 1]).is_err(), "another type");
+}
+
+/// The most strings each code width names (spec § 2): 2^8, 2^16, and 2^31 − 1, an Arrow
+/// array's limit.
+#[test]
+fn code_widths_name_the_specified_number_of_strings() {
+    let widths = [CodeWidth::U8, CodeWidth::U16, CodeWidth::U32];
+    assert_eq!(
+        widths.map(CodeWidth::most_values),
+        [256, 65_536, (1 << 31) - 1]
+    );
+}
+
+/// A type parameter out of range is refused before anything is written, each bound on
+/// its own; the bounds themselves are accepted.
+#[test]
+fn type_parameters_out_of_range_are_refused() {
+    let write = |ty: ColumnType, values: Values<'_>| {
+        let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+        write_column(&mut w, "t", &ColumnSpec::new("c", ty, 0), values, None).map(|_| ())
+    };
+    let refused = |r: Result<(), ColumnError>| matches!(r, Err(ColumnError::Input(_)));
+    for (precision, scale, ok) in [
+        (1, -76, true),
+        (76, 76, true),
+        (0, 0, false),
+        (77, 0, false),
+        (1, 77, false),
+        (1, -77, false),
+    ] {
+        let ty = ColumnType::Decimal256 { precision, scale };
+        assert_eq!(!refused(write(ty, Values::Bytes(&[]))), ok, "{ty:?}");
+    }
+    for (precision, scale, ok) in [(38, 0, true), (39, 0, false), (1, 77, false)] {
+        let ty = ColumnType::Decimal128 { precision, scale };
+        assert_eq!(!refused(write(ty, Values::I128(&[]))), ok, "{ty:?}");
+    }
+    for (width, ok) in [
+        (1, true),
+        (1 << 20, true),
+        (0, false),
+        ((1 << 20) + 1, false),
+    ] {
+        let ty = ColumnType::FixedSizeBinary(width);
+        assert_eq!(!refused(write(ty, Values::Bytes(&[]))), ok, "{ty:?}");
+    }
 }
