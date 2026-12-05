@@ -76,41 +76,42 @@ impl Drop for Dir {
 }
 
 /// The slope test of `ops` on `recipes` at `sizes`, each run at a tight budget; returns
-/// the failures. A known finding's phases are left out of the fit, and must still grow on
-/// the first family, so that the entry goes with the fix.
+/// the failures. A known finding's phases are left out, and on the first family must
+/// still hold what the test fails on (heap that grows, or more than [`UNTRACKED_LIMIT`]),
+/// so that the entry goes with the fix.
 fn slopes(ops: &[Op], recipes: &[Recipe], sizes: &[u32], dir: &Path) -> Vec<String> {
     let mut failures = Vec::new();
     for recipe in recipes {
         for (&op, g) in ops.iter().zip(growth(ops, recipe, sizes, dir)) {
-            let s = top_slope(&g.points);
-            let largest = g.points.iter().map(|p| p.1).fold(0.0, f64::max);
             eprintln!(
-                "{:>18} {:>20}: {s:7.3} B/node, untracked {:?} B at budgets {:?}; at the largest size by phase {:?}",
+                "{:>18} {:>20}: {:7.3} B/node, untracked {:?} B at budgets {:?}; at the largest size by phase {:?}",
                 recipe.name,
                 op.name(),
-                g.points.iter().map(|p| p.1 as u64).collect::<Vec<_>>(),
+                top_slope(&g.points),
+                bytes(&g.points),
                 g.budgets,
                 g.phases
             );
-            if s > SLOPE_LIMIT || largest > UNTRACKED_LIMIT as f64 {
-                failures.push(format!(
-                    "{} on {}: {s:.3} B/node, {largest} B at most",
-                    op.name(),
-                    recipe.name
-                ));
+            if let Some(excess) = excess(&g.points) {
+                failures.push(format!("{} on {}: {excess}", op.name(), recipe.name));
             }
-            let exempt = top_slope(&g.exempt);
             if let Some(k) = known(op).filter(|_| recipe.name == FAMILIES[0].name) {
+                let exempt = format!(
+                    "{:.3} B/node, {:?} B",
+                    top_slope(&g.exempt),
+                    bytes(&g.exempt)
+                );
                 eprintln!(
-                    "{:>18} {:>20}: known, {exempt:.3} B/node in {:?}",
+                    "{:>18} {:>20}: known, {exempt} in {:?}",
                     recipe.name,
                     op.name(),
                     k.phases
                 );
-                if exempt <= SLOPE_LIMIT {
+                if excess(&g.exempt).is_none() {
                     failures.push(format!(
-                        "{} no longer holds untracked heap that grows in {:?} ({exempt:.3} B/node): \
-                         remove it from `ops::KNOWN` ({})",
+                        "{} no longer holds untracked heap in {:?} that grows or passes \
+                         {UNTRACKED_LIMIT} B ({exempt}): remove them from its entry in \
+                         `ops::KNOWN` ({})",
                         op.name(),
                         k.phases,
                         k.why
@@ -120,6 +121,19 @@ fn slopes(ops: &[Op], recipes: &[Recipe], sizes: &[u32], dir: &Path) -> Vec<Stri
         }
     }
     failures
+}
+
+/// What fails the slope test in `points` (nodes, untracked bytes): a slope above
+/// [`SLOPE_LIMIT`] or bytes above [`UNTRACKED_LIMIT`].
+fn excess(points: &[(f64, f64)]) -> Option<String> {
+    let s = top_slope(points);
+    let largest = points.iter().map(|p| p.1).fold(0.0, f64::max);
+    (s > SLOPE_LIMIT || largest > UNTRACKED_LIMIT as f64)
+        .then(|| format!("{s:.3} B/node, {largest} B at most"))
+}
+
+fn bytes(points: &[(f64, f64)]) -> Vec<u64> {
+    points.iter().map(|p| p.1 as u64).collect()
 }
 
 #[test]
