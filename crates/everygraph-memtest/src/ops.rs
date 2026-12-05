@@ -15,7 +15,7 @@ use everygraph_engine::run::Call;
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
-    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Sample, Silent, estimate,
+    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Sample, Silent,
 };
 use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
@@ -520,8 +520,8 @@ impl Op {
     }
 
     /// The smallest budget the engine declares for the operation on `input` before it
-    /// runs, below which it refuses before any work: the build's own estimate
-    /// (`everygraph_ingest::build::estimate`) for an ingest, and the planner's
+    /// runs, below which it refuses before any work, in the ledger: the least of the
+    /// build's plan (`everygraph_engine::planner::build`) for an ingest, and the planner's
     /// (`everygraph_engine::planner`) for a kernel that `run` has, on the mapped graph
     /// file of an undirected graph. `None` where nothing is declared yet.
     ///
@@ -538,8 +538,27 @@ impl Op {
                     directed,
                     ..GraphOptions::default()
                 };
-                let options = BuildOptions::new(graph, threads);
-                Some(estimate(&sample, &options, u64::MAX).smallest_budget)
+                let input = planner::BuildInput {
+                    sample,
+                    options: BuildOptions::new(graph, threads),
+                    python: String::new(),
+                };
+                let request = planner::Request {
+                    threads: Some((threads, planner::Origin::Argument)),
+                    ..planner::Request::default()
+                };
+                let unknown = planner::Machine {
+                    cores: threads,
+                    hardware_threads: threads,
+                    memory: None,
+                    storage: None,
+                    pages: everygraph_io::PAGES.rounding(),
+                };
+                // The least of the plan, in the ledger: its budget less the reserve.
+                let least = planner::build(&input, &unknown, &request)
+                    .ok()?
+                    .peak_bytes();
+                Some(everygraph_core::ledger_within(least, threads.get(), 0))
             }
             Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),
             _ => None,

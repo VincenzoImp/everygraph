@@ -10,7 +10,8 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use everygraph_core::{Budget, ByteSource, InsufficientBudget, Memory, MemoryKind};
+use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
+use everygraph_engine::planner::{self, BuildInput, Origin, Request};
 use everygraph_format::container::{Input, Provenance};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
@@ -425,7 +426,6 @@ fn make(
         ask,
         run,
         options: &options,
-        memory: &memory,
         job: &job,
         events,
         identity: &opened.identity,
@@ -490,7 +490,6 @@ struct Build<'a> {
     ask: &'a Ask,
     run: &'a Run,
     options: &'a BuildOptions,
-    memory: &'a Memory,
     job: &'a native::Job,
     events: &'a Events,
     identity: &'a Input,
@@ -498,8 +497,8 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
-    /// Refuses, before any work, a budget below the smallest the build can work in;
-    /// else builds the graph of the plain text `reader`, sampled as `sample`, into
+    /// Refuses, before any work, a budget below the least the build needs (its plan,
+    /// `planner::build`), else admits it and builds the graph of the plain text `reader`, sampled as `sample`, into
     /// `target`. A file takes its name only if the call was not stopped.
     fn build<S: ByteSource + Sync>(
         &self,
@@ -508,21 +507,31 @@ impl Build<'_> {
         target: Output<'_>,
     ) -> Result<(Written, Report), Fail> {
         let run = self.run;
-        let (limit, ledger) = (run.memory, run.budget.limit());
-        let mut options = *self.options;
-        options.threads = run.threads;
-        let estimate = build::estimate(sample, &options, ledger);
-        if ledger < estimate.smallest_budget {
-            let ledger = estimate.smallest_budget;
-            let smallest = ledger + everygraph_core::reserve(run.threads.get(), 0, ledger);
-            let refused = InsufficientBudget::new("the blocks read at once", smallest, limit);
-            let threads = u64::try_from(run.threads.get()).unwrap_or(u64::MAX);
-            return Err(error::budget(&refused, limit)
-                .count("threads", threads)
-                .into());
-        }
-        // The build fits its budget: a budget above the process's raises it (P-17).
-        graph::root().raise_to(limit);
+        let input = BuildInput {
+            sample: *sample,
+            options: *self.options,
+            python: format!("{}, ", self.ask.call.python.trim_end_matches(')')),
+        };
+        let request = Request {
+            memory: Some((run.memory, Origin::Argument)),
+            threads: Some((run.threads, Origin::Argument)),
+            ..Request::default()
+        };
+        let plan = planner::build(&input, &everygraph_host::machine(None), &request)
+            .map_err(|r| crate::kernels::refused(&r, 0))?;
+        // The build takes its budget from the process's ledger in one reservation (ADR
+        // 0031, "Promise 2"), and gives back the rest of it when it ends.
+        let elsewhere = graph::root()
+            .used()
+            .saturating_sub(everygraph_core::PROCESS_RESERVE);
+        let (plan, budget) = plan.admit(graph::root()).map_err(|p| {
+            crate::kernels::refused(
+                p.refusal().expect("a plan that was not admitted"),
+                elsewhere,
+            )
+        })?;
+        let memory = Memory::from(budget);
+        let options = plan.options();
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: everygraph_host::now_ns(),
@@ -532,8 +541,8 @@ impl Build<'_> {
         let keep = || !self.events.stopped();
         let built = native::write(
             reader,
-            self.options,
-            self.memory,
+            options,
+            &memory,
             self.job.scratch(),
             self.job,
             target,

@@ -43,11 +43,11 @@
 //! files.
 
 mod columns;
-mod estimate;
 mod fill;
 mod finish;
 mod layout;
 mod lists;
+mod needs;
 mod rows;
 pub(crate) mod transpose;
 pub(crate) mod tuning;
@@ -74,8 +74,8 @@ use crate::ids::{
 use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
 use columns::{FromRow, Out, Tagged};
-pub use estimate::{Estimate, Sample, estimate};
 use lists::{Context, Names, Written, fill_lists, write_lists};
+pub use needs::{ITEMS, Need, Needs, PER_NODE, Sample, Stage, needs, resident_bytes};
 use rows::{InFlight, Rows, TextKeys};
 pub use transpose::add_in_adjacency;
 pub(crate) use tuning::{TUNING, Tuning};

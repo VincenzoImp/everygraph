@@ -14,7 +14,8 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use everygraph_core::{ByteSource, par};
+use everygraph_core::{ByteSource, Memory, par};
+use everygraph_engine::planner;
 use everygraph_format::container::{Container, Provenance};
 use everygraph_ingest::build::{
     self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
@@ -31,7 +32,6 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
-use crate::machine;
 use crate::plan::Plan;
 use crate::progress::Lines;
 use crate::render::{Style, age, counted, duration, size, wrap};
@@ -161,6 +161,17 @@ fn run(args: &Args) -> Result<u8, Failure> {
         );
         return Err(plan.refusal());
     }
+    // The build takes its budget from the process's ledger in one reservation (ADR 0031,
+    // "Promise 2").
+    let ledger =
+        planner::process_ledger(plan.budget(), everygraph_io::PAGES).map_err(|refused| {
+            failure::memory("Everygraph", plan.budget(), plan.machine_memory(), &refused)
+        })?;
+    let (admitted, budget) = plan
+        .build
+        .admit(&ledger)
+        .map_err(|p| failure::refused(p.refusal().expect("a plan that was not admitted")))?;
+    let threads = admitted.threads();
     let graph = GraphOptions {
         directed: directed.0,
         self_loops: args.self_loops,
@@ -172,8 +183,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
         output: native::canonical(&output).display().to_string(),
         parameters: build::parameters(&graph, reader.layout()),
         call: call(args),
-        budget_bytes: plan.budget,
-        threads: plan.threads.get(),
+        budget_bytes: plan.budget(),
+        threads: threads.get(),
     };
     stop::handle().map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
     let lines = Lines::new(err.progress(args.common.plain()));
@@ -231,6 +242,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
     let run = Run {
         args,
         plan: &plan,
+        memory: Memory::from(budget),
+        threads,
         output: &output,
         started,
         started_at,
@@ -244,10 +257,10 @@ fn run(args: &Args) -> Result<u8, Failure> {
     }
     let blocks = reader.blocks().map_err(|e| failure::text(&args.input, e))?;
     let written = if blocks.is_some() {
-        in_pool(plan.threads, || run.write(&reader))
+        in_pool(threads, || run.write(&reader))
     } else {
         // A compressed input is read once into a plain copy in the scratch directory.
-        in_pool(plan.threads, || {
+        in_pool(threads, || {
             if !job.kept(Phase::Reading) {
                 run.lines.begin(Phase::Reading, None);
             }
@@ -263,7 +276,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
 
 /// The call that makes this job, on each surface: what the stop block and the
 /// `old-scratch` warning quote (§ 5.4).
-fn call(args: &Args) -> Call {
+pub(crate) fn call(args: &Args) -> Call {
     let quote = |s: &str| {
         if !s.is_empty()
             && s.chars()
@@ -476,6 +489,9 @@ fn in_pool(
 struct Run<'a> {
     args: &'a Args,
     plan: &'a Plan,
+    /// The admitted budget of the build, and its threads.
+    memory: Memory,
+    threads: NonZeroUsize,
     output: &'a Path,
     started: Instant,
     started_at: Option<i64>,
@@ -507,7 +523,7 @@ impl Run<'_> {
             }
             WriteError::Build(e) => failure::build(
                 &self.args.input,
-                self.plan.budget,
+                self.plan.budget(),
                 self.plan.machine_memory(),
                 e,
             ),
@@ -529,9 +545,8 @@ impl Run<'_> {
 
     /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.
     fn write<S: ByteSource + Sync>(&self, reader: &TextReader<S>) -> Result<(), WriteError> {
-        let (args, plan, output, job) = (self.args, self.plan, self.output, self.job);
-        let memory = machine::memory(plan.budget, plan.threads, 0);
-        let mut options = BuildOptions::new(self.graph, plan.threads);
+        let (args, output, job) = (self.args, self.output, self.job);
+        let mut options = BuildOptions::new(self.graph, self.threads);
         if args.ids == IdType::String {
             options.ids = options.ids.with_kind(KeyKind::Bytes);
         }
@@ -545,7 +560,7 @@ impl Run<'_> {
         let (written, report, _) = native::write(
             reader,
             &options,
-            &memory,
+            &self.memory,
             job.scratch(),
             job,
             native::Output::File(output),

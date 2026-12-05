@@ -41,8 +41,8 @@ use everygraph_core::{
     reserve,
 };
 use everygraph_engine::planner::{
-    self, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request, Stage, Tier,
-    advice,
+    self, BuildInput, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request,
+    Stage, Tier, advice,
 };
 use everygraph_engine::run::{
     self, Call, Column, Lists, Output, RunError, Session, Table, execute,
@@ -5524,4 +5524,158 @@ proptest! {
         let budget = asked.unwrap_or_else(|| alone.budget());
         prop_assert_eq!(p.budget(), budget.min(room));
     }
+}
+
+// ---- Builds -------------------------------------------------------------------------
+
+/// The input of a build of `rows` random rows of `nodes` identifiers, read in blocks of
+/// `block` bytes, and its text.
+fn build_input(rows: u64, nodes: u64, block: usize, directed: bool) -> (Vec<u8>, BuildInput) {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::text::TextOptions;
+    let mut state = rows ^ nodes;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % nodes
+    };
+    let text: Vec<u8> = (0..rows)
+        .flat_map(|_| format!("{} {}\n", next(), next()).into_bytes())
+        .collect();
+    let reader =
+        open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block).unwrap();
+    let sample = Sample::of(&reader).unwrap().unwrap();
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let input = BuildInput {
+        sample,
+        options: BuildOptions::new(graph, threads(1)),
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    (text, input)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// A build is planned through the holders its own rules declare, stage by stage, each
+    /// with the reserve of the build's threads, on the threads asked; it is refused exactly
+    /// when its least does not fit, before any work, naming that least, at which its plan
+    /// fits. Neither holder of no bound gives the plan a bound, so the refusal names no
+    /// smallest budget.
+    #[test]
+    fn a_build_is_planned_through_its_own_holders(
+        rows in 1_u64..20_000,
+        nodes in 1_u64..50_000,
+        block in 4_096_usize..65_536,
+        directed: bool,
+        cores in 1_usize..17,
+        budget in 0_u64..(256 << 20),
+    ) {
+        use everygraph_ingest::build::needs;
+        let (_, input) = build_input(rows, nodes, block, directed);
+        let m = Machine { cores: threads(cores), ..machine() };
+        let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+        prop_assert_eq!(plan.threads().get(), cores);
+        let declared = needs(&input.sample, plan.options());
+        let names: Vec<&str> = plan.stages().iter().map(|s| s.name).collect();
+        prop_assert_eq!(names, vec!["identifiers", "building"]);
+        for (stage, need) in plan.stages().iter().zip(&declared.stages) {
+            let (outside, ledger) = stage.holders.split_last().unwrap();
+            prop_assert_eq!(outside.name, "memory outside the ledger");
+            let kept: Vec<_> = need.needs.iter().filter(|n| n.most != Some(0)).collect();
+            prop_assert_eq!(ledger.len(), kept.len());
+            for (h, n) in ledger.iter().zip(kept) {
+                prop_assert_eq!((h.name, h.least, h.most, h.elastic), (n.name, n.least, n.most, n.elastic));
+            }
+            let planned: u64 = ledger.iter().map(|h| h.planned()).sum();
+            prop_assert_eq!(stage.bytes, planned + reserve(cores, 0, planned));
+        }
+        prop_assert!(!plan.bounded());
+        let least = plan.peak_bytes();
+        prop_assert_eq!(plan.fits(), least <= budget);
+        if !plan.fits() {
+            let refusal = plan.refusal().unwrap();
+            let doc = json(&refusal.to_json());
+            check_schema("error:1", &doc);
+            prop_assert_eq!(&doc["smallest_budget_bytes"], &Value::Null);
+            prop_assert_eq!(&doc["needs_bytes"], &Value::from(least));
+            let way = &refusal.ways_forward[0];
+            prop_assert_eq!(way.needs_bytes, Some(least));
+            prop_assert!(way.python.starts_with("eg.read(\"e.txt\", memory="), "{}", way.python);
+            let again = planner::build(&input, &m, &request(least, Force::default())).unwrap();
+            prop_assert!(again.fits());
+        }
+    }
+}
+
+/// A budget above the machine is a usage error (P-16); where the system reports no
+/// memory figure the default is the least the build needs.
+#[test]
+fn a_build_takes_the_budget_the_machine_allows() {
+    let (_, input) = build_input(1_000, 100, 4_096, false);
+    let mut m = machine();
+    let default = planner::build(&input, &m, &Request::default()).unwrap();
+    assert!(default.fits());
+    assert_eq!(default.budget(), default.peak_bytes());
+    m.memory = Some(SystemMemory::new(1 << 30, 1 << 29, None, None));
+    let refused = planner::build(&input, &m, &request(2 << 30, Force::default())).unwrap_err();
+    assert_eq!(refused.error, "UsageError");
+    check_schema("error:1", &json(&refused.to_json()));
+    let default = planner::build(&input, &m, &Request::default()).unwrap();
+    assert_eq!(default.budget(), m.memory.unwrap().default_budget(16));
+}
+
+/// A build is admitted by one reservation of its budget, less the process's part of the
+/// reserve, from the process's ledger; another build that the ledger cannot hold is
+/// planned again in what is left, and runs on that plan or is refused before any work.
+/// A build that ran gives the ledger back all it held, and makes the graph it makes
+/// with no limit.
+#[test]
+fn a_build_is_admitted_in_one_reservation_and_gives_it_back() {
+    use everygraph_ingest::build::{Silent, build};
+    use everygraph_ingest::ids::MemoryScratch;
+    use everygraph_ingest::text::{TextOptions, TextReader};
+    let (text, input) = build_input(20_000, 5_000, 16_384, true);
+    let m = machine();
+    let root = planner::process_ledger(512 << 20, Pages::HEAP).unwrap();
+    let plan = planner::build(&input, &m, &request(384 << 20, Force::default())).unwrap();
+    let (admitted, budget) = plan.admit(&root).unwrap();
+    assert_eq!(root.used(), 384 << 20);
+    // Another build: what is left is less than its budget.
+    let (second, small) = plan.admit(&root).unwrap();
+    assert!(second.budget() < plan.budget() && second.fits());
+    assert_eq!(root.used(), (384 << 20) + second.budget() - PROCESS_RESERVE);
+    drop(small);
+    let tight = planner::process_ledger(48 << 20, Pages::HEAP).unwrap();
+    let busy = Budget::within(&tight, 1 << 30, (47 << 20) - PROCESS_RESERVE).unwrap();
+    let within = planner::build(&input, &m, &request(48 << 20, Force::default())).unwrap();
+    assert!(within.admit(&tight).unwrap_err().refusal().is_some());
+    drop(busy);
+    let made = |memory: &Memory| {
+        let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default());
+        let sink = MemorySource::new(Vec::new());
+        let unfinished = build(
+            &reader.unwrap(),
+            admitted.options(),
+            memory,
+            &MemoryScratch,
+            sink,
+            &Silent,
+        )
+        .unwrap();
+        unfinished
+            .commit(Provenance::default())
+            .unwrap()
+            .0
+            .into_inner()
+    };
+    let within = made(&Memory::from(Arc::clone(&budget)));
+    drop(budget);
+    assert_eq!(root.used(), PROCESS_RESERVE);
+    assert_eq!(within, made(&Memory::unlimited()));
 }
