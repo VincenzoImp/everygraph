@@ -41,7 +41,7 @@ The owner asked for a fast branch and a verified branch: `dev`, the fast default
    - red: a batch is tested again as halves; a single PR goes to a fixer with the log.
    This is "merge on local evidence" as a mechanism. It tests the merge result, so two PRs that are green alone cannot break `dev` together (#161, #542, #549, #599).
 2. **Hosted CI runs on pushes to `dev` only,** every job, no job or package selection (PR runs that tested a subset caused 12 of 26 red `dev` runs); a documents-only push starts no run, as now. One PR, alone, tested with `gh workflow run ci.yml --ref <branch>` because it gets no PR run:
-   - `ci.yml` and `matrix.yml` lose the `pull_request` trigger; `dco.yml` and `docs.yml` keep it (under a minute);
+   - `ci.yml` and `matrix.yml` lose the `pull_request` trigger; `docs.yml` keeps it (under a minute);
    - concurrency per branch with `cancel-in-progress: false`: one run in progress, one waiting, a newer push replaces the waiting one. That is the batch;
    - the `issue` job also fires on a red `push` run and lists `main..<sha>`.
 3. **`main` moves only by `tools/promote.sh`,** which `merge.sh` calls first: it pushes the newest `dev` commit whose `ci.yml` push run is `success` (`gh run list --workflow ci.yml --branch dev --event push --status success -L 1 --json headSha`) to `main`, fast-forward only, never forced. Create `main` at the last green commit. Tags and releases are cut from `main`. (A job of the run cannot do this: the Actions token cannot push commits that change `.github/workflows/`, n.v.)

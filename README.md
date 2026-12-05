@@ -158,8 +158,7 @@ uv run python -c 'import everygraph as eg; print(eg.read("facebook_combined.txt.
 ## Contributing
 
 Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has what the
-project asks of a change, the checks and the coding rules. Every commit needs a `Signed-off-by` line (Developer Certificate of
-Origin); there is no contributor licence agreement. The project is developed by AI agents
+project asks of a change, the checks and the coding rules. There is no contributor licence agreement. The project is developed by AI agents
 for one maintainer: [GOVERNANCE.md](GOVERNANCE.md) says who decides and who answers for
 the work. Conduct follows the [code of conduct](CODE_OF_CONDUCT.md). Report a
 vulnerability privately, as [SECURITY.md](SECURITY.md) says.

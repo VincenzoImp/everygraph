@@ -211,9 +211,6 @@ that were underspecified. The coordinator itself runs on the session's model.
 - Every agent works in its own git worktree, also when it only reads or writes
   documents, and opens a pull request. No agent commits in the main checkout or pushes to
   `dev`.
-- Every commit carries `Signed-off-by`: `git commit -s`, and `git merge --signoff` when
-  merging `origin/dev` into a branch. The owner authorized sign-offs with his identity;
-  the DCO check is on.
 - Subagents cannot write `.md` report files. They return their report as text and the
   coordinator records it. Do not ask them to work around that.
 - A subagent's claim is a claim. Re-run its key numbers and read its diff.
