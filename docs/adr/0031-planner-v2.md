@@ -44,9 +44,12 @@ documentation):
 
 - **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
   it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
-  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), and
-  the rounding of transparent huge pages. Written pages not yet on the drive are counted
-  with the ledger (Decision, "Written pages").
+  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), the
+  rounding of transparent huge pages, and the dirty pages of a direct (`O_DIRECT`) write
+  that the file system silently routes through the page cache (ext4 with `data=journal`
+  or inline data, some f2fs cases, ZFS before 2.3): such a write is not counted. Other
+  written pages not yet on the drive are counted with the ledger (Decision, "Written
+  pages").
 - **macOS.** No limit can be set on a process, so the cgroup monitor (`f2-21-cgroup-monitor`) has nothing
   to read. The runner probe compared the engine's own peak with its estimate; that peak
   does not see memory outside the ledger.
