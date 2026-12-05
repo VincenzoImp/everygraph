@@ -1323,3 +1323,50 @@ fn each_part_of_an_adjacency_is_named_for_its_kind_and_has_its_partner() {
         assert_eq!(like, expected, "{name}");
     }
 }
+
+/// Only the graph's own adjacency is hashed into the graph identity: another adjacency
+/// of the graph needs the memory of its structure only, as the same lists do as the
+/// adjacency of a result. The smallest budget that leaves nothing unchecked is the same.
+#[test]
+fn only_the_graph_adjacency_holds_the_buffers_of_the_identity() {
+    // A cycle of 3,000 nodes, both ways: symmetric, and many groups.
+    let n = 3_000_u32;
+    let lists: Vec<Vec<u32>> = (0..n)
+        .map(|v| {
+            let mut l = vec![(v + 1) % n, (v + n - 1) % n];
+            l.sort_unstable();
+            l
+        })
+        .collect();
+    let other = {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        add_adjacency(&mut w, "adjacency.out", &triangle(), None);
+        add_adjacency(&mut w, "other.out", &lists, None);
+        seal(&mut w, "provenance/ingest", built_with(UNDIRECTED));
+        w.commit().unwrap();
+        w.into_sink().into_inner()
+    };
+    let result = with_result_adjacency(&lists);
+    let smallest = |file: &[u8]| {
+        let left = |budget: u64| {
+            let memory = Memory::from(std::sync::Arc::new(everygraph_core::Budget::new(budget)));
+            verify(&MemorySource::new(file), Depth::Deep, &memory)
+                .unwrap()
+                .unchecked
+                .iter()
+                .any(|u| u.contains("not enough memory"))
+        };
+        let (mut lo, mut hi) = (0_u64, 1 << 30);
+        while lo < hi {
+            let mid = u64::midpoint(lo, hi);
+            if left(mid) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    assert!(check(&other, Depth::Deep).is_intact());
+    assert_eq!(smallest(&other), smallest(&result));
+}
