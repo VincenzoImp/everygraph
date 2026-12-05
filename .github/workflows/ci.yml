@@ -157,14 +157,21 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked
 
-  # rust-cache restores the dependencies; sccache serves the workspace crates that the
-  # change did not reach, which rust-cache never keeps. Both are written by main only.
+  # Two archives built on two runners: the test binaries, two thirds of the build's time
+  # (PR run 47532008021), split by crate. Half a is the crates up to the command line;
+  # half b is the rest of the workspace, so that a new crate lands in it. rust-cache
+  # restores the dependencies; sccache serves the workspace crates that the change did
+  # not reach, which rust-cache never keeps. Both are written by main only.
   build:
-    name: build
+    name: build ${{ matrix.half }}
     needs: lint
     if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [a, b]
     env: &sccache
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -185,6 +192,7 @@ jobs:
           version: v0.21.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.half }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
@@ -198,11 +206,21 @@ jobs:
       # compiles them, and the readers job runs the ones it needs.
       - name: nextest archive
         env:
-          EXCLUDE: ${{ needs.lint.outputs.oracle != 'true' && needs.lint.outputs.msrv != 'true' && '--exclude everygraph-oracle' || '' }}
-        run: cargo nextest archive --workspace $EXCLUDE --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
+          HALF: ${{ matrix.half }}
+          HALF_A: everygraph-core everygraph-io everygraph-format everygraph-ingest everygraph-map everygraph-cli everygraph-py everygraph-wasm
+          ORACLE: ${{ needs.lint.outputs.oracle == 'true' || needs.lint.outputs.msrv == 'true' }}
+        run: |
+          if [ "$HALF" = a ]; then
+            for c in $HALF_A; do set -- "$@" -p "$c"; done
+          else
+            set -- --workspace
+            for c in $HALF_A; do set -- "$@" --exclude "$c"; done
+            if [ "$ORACLE" != true ]; then set -- "$@" --exclude everygraph-oracle; fi
+          fi
+          cargo nextest archive "$@" --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tests
+          name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}/tests.tar.zst
           retention-days: 1
           compression-level: 0
@@ -233,19 +251,24 @@ jobs:
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
 
-  # The archive is unpacked where the build job built it, so that the paths compiled into
-  # the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold. The tests of a minute or
-  # more (test group `long`, .config/nextest.toml) run in a job of their own, so that no
-  # hash partition gathers several of them.
+  # Each archive is unpacked where its build job built it, so that the paths compiled
+  # into the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold. The tests of a minute
+  # or more (test group `long`, .config/nextest.toml) run in a job of their own, so that
+  # no hash partition gathers several of them.
   test:
-    name: test ${{ matrix.part }}
+    name: test ${{ matrix.half }} ${{ matrix.part }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/4", "2/4", "3/4", "4/4", long]
+        include:
+          - { half: a, part: 1/2 }
+          - { half: a, part: 2/2 }
+          - { half: b, part: 1/2 }
+          - { half: b, part: 2/2 }
+          - { half: b, part: long }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,14 +284,14 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         with:
-          name: tests
+          name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}
       - name: Download the test archive (retried once)
         if: steps.archive.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 4
         with:
-          name: tests
+          name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}
       # A small disk for the real ENOSPC test (crates/everygraph-io/tests/enospc.rs):
       # these runners refuse the unprivileged user namespace the test mounts one in.
@@ -277,11 +300,15 @@ jobs:
           sudo mkdir -p /mnt/eg-small-disk
           sudo mount -t tmpfs -o "size=256k,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/eg-small-disk
           echo "EVERYGRAPH_TEST_SMALL_DISK=/mnt/eg-small-disk" >> "$GITHUB_ENV"
+      # The long tests are all in half b; in half a, a partition runs any test.
       - name: nextest
         env:
+          HALF: ${{ matrix.half }}
           PART: ${{ matrix.part }}
         run: |
-          if [ "$PART" = long ]; then set -- -E 'group(long)'; else set -- -E 'not group(long)' --partition "hash:$PART"; fi
+          if [ "$PART" = long ]; then set -- -E 'group(long)'
+          elif [ "$HALF" = b ]; then set -- -E 'not group(long)' --partition "hash:$PART"
+          else set -- --partition "hash:$PART"; fi
           cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" \
             --workspace-remap . --extract-to . --extract-overwrite "$@"
 
