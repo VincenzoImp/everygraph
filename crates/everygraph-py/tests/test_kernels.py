@@ -378,6 +378,34 @@ def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate
     assert g.bfs(source, progress=False).meta["cached"] is False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the writer's lock is flock(2), which Windows has not")
+def test_a_result_is_returned_at_once_when_another_writer_holds_the_file(tmp_path):
+    """A second writer on a graph file is refused, and nothing waits (`design/DECISIONS.md`,
+    2026-11-26): the result is returned with a warning, and kept by a later call."""
+    import fcntl
+    import time
+    import warnings
+
+    path = write_edges(tmp_path / "e.csv", [(0, 1), (1, 2), (2, 0), (2, 3)])
+    g = eg.read(path, out=tmp_path / "g.eg", progress=False)
+    events = []
+    with open(tmp_path / "g.eg", "rb") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            began = time.monotonic()
+            result = g.kcore(progress=events.append)
+            took = time.monotonic() - began
+    [warned] = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert re.match(r"The result could not be kept in .*g\.eg: .*; run again once it has finished\.", str(warned.message))
+    assert [e["code"] for e in events if e["event"] == "warning"] == ["read-only"]
+    assert result.num_rows == 4 and result.meta["cached"] is False
+    # The writer was refused, not waited for: a wait would have taken 1.55 s.
+    assert took < 1.5, took
+    assert g.kcore(progress=False).meta["cached"] is False
+    assert g.kcore(progress=False).meta["cached"] is True
+
+
 def test_the_default_budget_follows_the_memory_the_system_states(tmp_path, monkeypatch):
     """P-11: the default budget is at most the share of the memory the process may use and
     what it can take now, and a call's default is within the process's. Where the system

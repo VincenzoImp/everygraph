@@ -38,8 +38,11 @@
 
 use std::fmt;
 
-use everygraph_kernels::operation::{ArgError, Call, ColumnSpec, Entry, Range, Shape, Type, Value};
+use everygraph_kernels::operation::{
+    ArgError, Call, ColumnSpec, Entry, Literal, Range, Shape, Type, Value,
+};
 use everygraph_kernels::result::{Domain, FactSpec};
+use serde_json::{Value as Json, json};
 
 pub mod hints;
 pub mod planner;
@@ -157,6 +160,74 @@ pub struct Listed {
     pub domain: Domain,
     /// The facts its run measures.
     pub facts: &'static [FactSpec],
+}
+
+impl Listed {
+    /// As the interfaces read it, one JSON object: `name`, `doc`, `domain`; `params`,
+    /// each with `name`, `type` (`bool`, `count`, `int`, `real`, `node`, `nodes`,
+    /// `choice`, `property`), `choices`, `required`, `default`, `doc`, `range` (its two
+    /// ends, `null` for an end at infinity, or `null`) and `range_text`; `flags`, each
+    /// `[flag, the entry it selects, listed the same way]`; `columns` and
+    /// `directed_columns`, each `[name, doc]`; and `facts`, each `[name, doc]`.
+    #[must_use]
+    pub fn to_json(&self) -> Json {
+        let entry = self.entry;
+        let params: Vec<Json> = entry
+            .params
+            .iter()
+            .map(|p| {
+                let (ty, choices): (&str, &[&str]) = match p.ty {
+                    Type::Bool => ("bool", &[]),
+                    Type::Count => ("count", &[]),
+                    Type::Int => ("int", &[]),
+                    Type::Real => ("real", &[]),
+                    Type::Node => ("node", &[]),
+                    Type::Nodes => ("nodes", &[]),
+                    Type::Choice(choices) => ("choice", choices),
+                    Type::Property => ("property", &[]),
+                };
+                let end = |x: f64| serde_json::Number::from_f64(x).map_or(Json::Null, Json::Number);
+                json!({
+                    "name": p.name,
+                    "type": ty,
+                    "choices": choices,
+                    "required": p.default.is_none(),
+                    "default": p.default.map_or(Json::Null, |d| match d {
+                        Literal::Unset => Json::Null,
+                        Literal::Bool(b) => json!(b),
+                        Literal::Count(x) => json!(x),
+                        Literal::Int(x) => json!(x),
+                        Literal::Real(x) => end(x),
+                        Literal::Choice(c) => json!(c),
+                    }),
+                    "doc": p.doc,
+                    "range": match p.range {
+                        Some(Range::Whole(a, b)) => json!([a, b]),
+                        Some(Range::Real(a, b)) => json!([end(a), end(b)]),
+                        None => Json::Null,
+                    },
+                    "range_text": p.range.map(|r| r.to_string()),
+                })
+            })
+            .collect();
+        let pairs = |items: &mut dyn Iterator<Item = (&str, &str)>| -> Vec<Json> {
+            items.map(|(name, doc)| json!([name, doc])).collect()
+        };
+        json!({
+            "name": entry.name,
+            "doc": entry.doc,
+            "domain": self.domain.name(),
+            "params": params,
+            "flags": self
+                .flags
+                .iter()
+                .map(|(flag, listed)| json!([flag, listed.to_json()]))
+                .collect::<Vec<_>>(),
+            "columns": pairs(&mut self.undirected.iter().map(|c| (c.name, c.doc))),
+            "directed_columns": pairs(&mut self.directed.iter().map(|c| (c.name, c.doc))),
+            "facts": pairs(&mut self.facts.iter().map(|f| (f.name, f.doc))),
+        })
+    }
 }
 
 /// Every operation, by category, as the command line and Python derive their forms from

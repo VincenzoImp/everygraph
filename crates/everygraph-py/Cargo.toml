@@ -23,6 +23,7 @@ doctest = false
 everygraph-core = { path = "../everygraph-core" }
 everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
+everygraph-host = { path = "../everygraph-host" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }
@@ -38,6 +39,7 @@ arrow-select = { version = "58", default-features = false }
 # A numeric column is lent to Arrow without a copy: its segment, owned by a shared
 # result, as `bytes::Bytes::from_owner`.
 bytes = "1.9"
+serde_json = "1"
 
 [lints]
 workspace = true

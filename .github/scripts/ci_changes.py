@@ -91,6 +91,7 @@ PLATFORM = [
     "crates/everygraph-io/",
     "crates/everygraph-format/",
     "crates/everygraph-ingest/",
+    "crates/everygraph-host/",
     "crates/everygraph-cli/",
     # Its unit tests link without libpython, which only these platforms show.
     "crates/everygraph-py/",

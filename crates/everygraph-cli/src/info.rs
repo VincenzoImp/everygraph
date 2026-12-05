@@ -8,7 +8,6 @@
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::ByteSource;
 use everygraph_format::container::{FACTS, Form, Kind, ListedResult, Provenance};
@@ -72,10 +71,7 @@ fn run(path: &Path, json: bool) -> Result<u8, Failure> {
         record: &record,
         ids,
         results: &results,
-        now: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_nanos()).ok()),
+        now: everygraph_host::now_ns(),
     };
     if json {
         println!("{}", info.document());

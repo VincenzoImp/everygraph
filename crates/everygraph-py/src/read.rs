@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::{Budget, ByteSource, InsufficientBudget, Memory, MemoryKind};
 use everygraph_format::container::{Input, Provenance};
@@ -526,10 +525,7 @@ impl Build<'_> {
         graph::root().raise_to(limit);
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
-            started: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()
-                .and_then(|d| i64::try_from(d.as_nanos()).ok()),
+            started: everygraph_host::now_ns(),
             inputs: vec![self.identity.clone()],
             ..Provenance::default()
         };

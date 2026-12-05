@@ -231,10 +231,20 @@ impl Shown<'_> {
         &self,
         nodes: &Nodes<'_, S>,
         memory: &Memory,
+        f: impl FnMut(&Batch) -> Result<(), Failure>,
+        corrupt: &dyn Fn(DictionaryError) -> Failure,
+    ) -> Result<(), Failure> {
+        let _held = reserve(memory, self.rows.len())?;
+        self.each_batch(nodes, f, corrupt)
+    }
+
+    /// Calls `f` on the rows, a batch at a time, under a reservation the caller holds.
+    fn each_batch<S: ByteSource>(
+        &self,
+        nodes: &Nodes<'_, S>,
         mut f: impl FnMut(&Batch) -> Result<(), Failure>,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory)?;
         let mut start = 0;
         while start < self.rows.len() {
             let end = (start + BATCH).min(self.rows.len());
@@ -302,17 +312,35 @@ impl Shown<'_> {
         row
     }
 
-    /// The rows, as the result document holds them.
+    /// `head`, then the rows as the result document holds them, a JSON array written to
+    /// `out` a row at a time: no more than a batch is held while they are written, and
+    /// nothing is written before its budget is reserved. A reader that closes the pipe
+    /// ends the rows quietly, as [`piped`](Self::piped) does.
     pub(crate) fn json_rows<S: ByteSource>(
         &self,
         nodes: &Nodes<'_, S>,
         memory: &Memory,
+        (head, out): (&str, &mut impl Write),
         corrupt: &dyn Fn(DictionaryError) -> Failure,
-    ) -> Result<Vec<Value>, Failure> {
-        let mut rows = Vec::new();
-        self.batches(
+    ) -> Result<(), Failure> {
+        let _held = reserve(memory, self.rows.len())?;
+        let mut closed = false;
+        let mut send = |out: &mut dyn Write, write: &dyn Fn(&mut dyn Write) -> io::Result<()>| {
+            if closed {
+                return Ok(());
+            }
+            match write(out) {
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                    closed = true;
+                    Ok(())
+                }
+                other => other.map_err(|e| failure::io("write", Path::new("standard output"), &e)),
+            }
+        };
+        send(out, &|out| write!(out, "{head}["))?;
+        let mut first = true;
+        self.each_batch(
             nodes,
-            memory,
             |batch| {
                 for j in 0..batch.ids.len() {
                     let id = batch.ids[j] as usize;
@@ -332,13 +360,19 @@ impl Shown<'_> {
                     if self.ranked {
                         row.push((batch.first + j as u64).into());
                     }
-                    rows.push(Value::Array(row));
+                    let comma = !std::mem::take(&mut first);
+                    send(out, &|out| {
+                        if comma {
+                            out.write_all(b",")?;
+                        }
+                        serde_json::to_writer(&mut *out, &row).map_err(io::Error::from)
+                    })?;
                 }
                 Ok(())
             },
             corrupt,
         )?;
-        Ok(rows)
+        send(out, &|out| out.write_all(b"]"))
     }
 
     /// The tab-separated form, written to `out` a batch at a time: a header, then every
@@ -452,16 +486,24 @@ impl Shown<'_> {
 }
 
 /// The budget of one batch of rows.
-fn reserve(memory: &Memory) -> Result<Reservation, Failure> {
+fn reserve(memory: &Memory, rows: usize) -> Result<Reservation, Failure> {
     memory
-        .reserve(
-            "a batch of rows",
-            MemoryKind::Anonymous,
-            BATCH as u64 * ROW_BYTES,
-        )
+        .reserve("a batch of rows", MemoryKind::Anonymous, batch_bytes(rows))
         .map_err(|e| {
             failure::memory("Printing the rows", memory.available(), None, &e).on_existing_file()
         })
+}
+
+/// Bytes a batch of `rows` rows at most holds.
+fn batch_bytes(rows: usize) -> u64 {
+    rows.min(BATCH) as u64 * ROW_BYTES
+}
+
+/// Bytes the rows of a result of `rows` rows hold while they are printed or written:
+/// a batch, and with `ranked` the order of every row that `Table::top` sorts.
+pub(crate) fn printing_bytes(rows: usize, ranked: bool) -> u64 {
+    let order = if ranked { rows as u64 * 8 } else { 0 };
+    batch_bytes(rows) + order
 }
 
 /// The decimals of a floating-point column among `ids`: three significant digits of
