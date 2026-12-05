@@ -514,15 +514,15 @@ Leiden's holders once `f2-29-tight-registry-bounds` gives them one.
 > +      counts per list position   1 × 481 kB               up to 481 kB
 > ```
 
-## Questions for the owner
+## The owner's choices (2026-12-05)
 
-1. **Stages:** every stage with its holders, always (E3 B ★) — or the holders of the
-   peak stage only, the other stages on one line (E3 A)?
-2. **Budget origin:** `(default)` at the end of the `fits` line (E1 A ★) — or a separate
-   `budget` line, as in the plan block of a run (E1 B)?
-3. **Ranges:** `1.3 GB … 8.1 GB` and `≤ 481 kB` (E4 A ★) — or `up to 8.1 GB` / `at least
-   1.3 GB` in words (E4 B)?
-4. **A plan decided after counting:** two lines that say what is counted (E5 B ★) — or
-   one line, as `main` prints it now (E5 A)?
-5. **Experimental:** a `note` line that says the figures are upper bounds (E7 B ★) — or
-   one word, `experimental`, on the `fits` line (E7 A)?
+The owner approved the recommended alternative of each choice:
+
+1. **Stages:** every stage with its holders, always (E3 B).
+2. **Budget origin:** `(default)`, `(memory=)` or `(--memory)` at the end of the `fits`
+   line (E1 A).
+3. **Ranges:** `1.3 GB … 8.1 GB` and `≤ 481 kB` (E4 A).
+4. **A plan decided after counting:** two lines that say what is counted (E5 B).
+5. **Experimental:** a `note` line that says the figures are upper bounds (E7 B).
+
+The other alternatives stay on this page only as the record of what was compared.
