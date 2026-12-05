@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The determinism suite (issue #54, DESIGN D14): a deterministic operation gives the
-//! same bits at any thread count, chunking, source and repetition.
+//! same bits at any thread count, chunking, source and repetition. A development crate
+//! (`publish = false`): nothing shipped depends on it.
 //!
 //! - [`grid`]: the configurations a result must not depend on: 1, 2, 3, 8 and 32
 //!   threads (32 oversubscribes a CI runner's 4 cores), tasks of 64 and 65,536 entries,

@@ -12,6 +12,12 @@
 //! elements the two are within noise. So the elements are written in parallel into the
 //! vector's spare capacity, and one `set_len` takes them. This is the core's only
 //! `unsafe` code (CONTRIBUTING.md, "`unsafe`").
+//!
+//! # Miri test
+//!
+//! `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri test -p
+//! everygraph-core --test node_array` (on rayon), and the core's Miri runs of `ci.yml`'s
+//! `miri-core` job, without default features, on x86-64 and i686.
 
 #![allow(unsafe_code)]
 

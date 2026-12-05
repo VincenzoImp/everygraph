@@ -585,7 +585,8 @@ jobs:
           cargo +1.100 test --workspace --doc --locked
 
   # Miri and ThreadSanitizer, on the pinned nightly, over the tests that reach `unsafe`
-  # code (CONTRIBUTING.md, the `unsafe` table). Each part runs its tests through
+  # code (`docs/tools/check_drift.py --unsafe` lists the modules, each with its Miri
+  # test in its module comment). Each part runs its tests through
   # nextest: one Miri process per test, as many at once as the runner has cores.
   sanitizers:
     name: Miri and TSan (${{ matrix.title }})
