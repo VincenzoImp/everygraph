@@ -192,7 +192,7 @@ pub(crate) fn plan(
         .saturating_sub(root.used())
         .saturating_add(g.held() + session.held_bytes() + everygraph_core::PROCESS_RESERVE);
     // Without a figure of the platform's or a budget of the user's, the plan takes the
-    // smallest budget it fits.
+    // smallest budget at which it is in memory.
     let unbounded = asked.memory.is_none() && root.limit() == graph::UNBOUNDED;
     let request = Request {
         memory: (!unbounded).then_some((budget.min(room), from)),

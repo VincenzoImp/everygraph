@@ -399,7 +399,7 @@ pub(super) fn raw_fits(graph: &Graph) -> bool {
 }
 
 /// Half of the memory free now (P-11); `None` where the platform reports no memory
-/// figure, for which a plan takes the smallest budget it fits.
+/// figure, for which a plan takes the smallest budget at which it is in memory.
 pub fn default_budget(memory: Option<SystemMemory>) -> Option<u64> {
     memory.map(|m| m.available() / 2)
 }

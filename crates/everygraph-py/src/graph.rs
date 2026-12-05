@@ -59,7 +59,8 @@ pub(crate) fn root() -> &'static Arc<Budget> {
 }
 
 /// The process budget where the platform reports no memory figure and the user gave
-/// none: no limit, and each call runs in the smallest budget its plan fits (P-11).
+/// none: no limit, and each call runs in the smallest budget at which its plan is in
+/// memory (P-11).
 pub(crate) const UNBOUNDED: u64 = u64::MAX;
 
 /// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which

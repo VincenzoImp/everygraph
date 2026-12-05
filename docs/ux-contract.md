@@ -280,19 +280,22 @@ contract fixes the names and the words.
 
 | `regime.name` | Printed as | Chosen when |
 |---|---|---|
-| `in_memory` | `in memory` (ingest: `build in memory`) | Every holder fits the budget, and the graph's edges are in memory: a graph that was never written, edges the page cache holds, or edges it can keep beside the run (below). |
+| `in_memory` | `in memory` (ingest: `build in memory`) | Every holder fits the budget, and the graph's edges are in memory: a graph that was never written, or edges the page cache can keep beside the run (below). |
 | `mapped` | `edges on disk, read as needed` | Every holder fits, the edges are not in memory, and the operation reads lists at random (point queries, frontier kernels), reads a directed graph's in-lists, or scans with readers that do not fit as a stream's. |
 | `streamed` | `edges on disk, read in passes` | Every holder fits, the edges are not in memory, and the operation scans the edges. |
+| `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
 
 The edges are in memory when their bytes S are no more than M, the memory the operating
 system could give the page cache beside the run: M = min(machine available, limit
-available + cached) − what the process's ledger holds for other calls − the plan's peak.
-The machine's available memory (Linux `MemAvailable`) already counts the page cache; what
-a control group's limit leaves does not, since its usage holds it, so the bytes of the
-data part the page cache holds (`cached`) are added to it. Under a limit equal to the
-budget, M is what the budget leaves beside the plan. Where the platform reports no memory
-figure, the budget stands for that memory. The regime never changes the thread count.
-| `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
+available) − what the process's ledger holds for other calls − the plan's peak. Each
+figure counts the page cache the system can reclaim, the bytes of the data part it holds
+(`cached`) among them, once: the machine's available memory (Linux `MemAvailable`) counts
+it, and what a control group's limit leaves is the limit less the group's usage without
+its file pages. So edges the page cache holds are in memory only when S ≤ M: beside a
+larger peak the run would evict them. Under a limit equal to the budget, M is what the
+budget leaves beside the plan. Where the platform reports no memory figure, the budget
+stands for that memory, and the default budget is the smallest at which the plan is in
+memory. The regime never changes the thread count.
 
 `regime.read_mode` is how the operation reads the edges, chosen per run. `mapped`: in
 place, through the graph file's memory map or from memory; every regime but `streamed`
