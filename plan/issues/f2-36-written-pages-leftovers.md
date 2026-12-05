@@ -1,0 +1,23 @@
+---
+title: Every written byte of the product is counted, and the written-pages bound has no gaps
+milestone: F2 · Engine on every machine
+labels: type:feature, area:foundations, P2, risk:medium, size:S
+---
+**Goal.** No path of the product writes through the page cache without counting its bytes, and the edge cases of the written-pages bound that PR #606 left are closed.
+
+**Context.** PR #606 counts the unsynced written bytes of every `everygraph-io` writer in the process budget and writes them back when a write passes the room. Its Tier 2 review and the author's fixes left these (review comment 7438754651, answer 7439370460):
+- The CLI table export (`everygraph-cli/src/table.rs`, `write`, `File::create`) writes without the counted writer.
+- `Budget::within` reserves the claim before `unclaimed += claim`, so the first give-back counts the whole claim as held (an overcount).
+- The room of the written pages is global and is not reset when a root is dropped.
+- A write to a pipe or FIFO fails with `ESPIPE`/`EINVAL` from the writeback. The pipe probe in `crates/everygraph-io/tests/written.rs` relies on that error: a fix needs another probe.
+- NFS unstable pages are not named in the list of memory outside the ledger.
+- Two threads that write one file can pass the room by two pieces, not one.
+- No audit yet of callers that hold their own lock across a root's `try_reserve` (it now gives kept memory back after the claim lock).
+- The cap of sealed files that keep a handle (a quarter of the soft `RLIMIT_NOFILE`) has no test.
+
+**Design.** Route the table export through the counted file writer. Fix the order in `within`. Make the room per root. Treat a non-seekable file as written through (no writeback, count released at once) and change the probe. Name NFS in ADR 0031's list. State the two-piece overshoot in the bound, or fix it if the fix is one lock. Audit the callers of a root's `try_reserve`. Test the cap with a lowered `RLIMIT_NOFILE` in a child process.
+
+**Acceptance criteria**
+- [ ] The table export's bytes count in the budget: a test writes a table under a small budget and the written-pages count rises and falls
+- [ ] Each item of the Context is fixed with a test, or stated in ADR 0031 with its reason
+- [ ] The audit of `try_reserve` callers is in the pull request: each caller, the locks it holds, and the result
