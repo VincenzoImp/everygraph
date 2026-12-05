@@ -133,7 +133,8 @@ pub trait Kept: Sync {
     fn give_back(&self, bytes: u64);
 
     /// The root's limit leaves `bytes` beside what its ledger holds: what is kept must
-    /// not grow above it. Called after each change of the root's ledger.
+    /// not grow above it. `u64::MAX` when the root has no limit. Called after each change
+    /// of the root's ledger.
     fn room(&self, bytes: u64) {
         let _ = bytes;
     }

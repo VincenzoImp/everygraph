@@ -206,7 +206,11 @@ impl Kept for Shelf {
     }
 
     fn room(&self, bytes: u64) {
-        written::set_room(bytes.saturating_sub(self.bytes.load(Ordering::Relaxed)));
+        written::set_room(if bytes == u64::MAX {
+            bytes
+        } else {
+            bytes.saturating_sub(self.bytes.load(Ordering::Relaxed))
+        });
     }
 }
 

@@ -3,17 +3,22 @@
 //! Bytes written and not yet on the drive stay within the room that a root budget of
 //! `PAGES` leaves beside its ledger, beside one `WRITE_PIECE` per thread that writes: on
 //! spill files written by several threads at once, on large writes in place, when a
-//! reservation takes the room, and on every way a file ends (into its handle, a sync,
-//! a drop). One test in its own binary, so that no other test writes meanwhile.
+//! reservation takes the room, and on every way a file ends (into its handle, a seal, a
+//! sync, a drop). A sealed spill file keeps its count with its map instead of waiting
+//! for the drive, and with no limit nothing is written back. One test in its own binary,
+//! so that no other test writes meanwhile.
 
 #![cfg(target_os = "linux")]
+#![forbid(unsafe_code)]
 
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSink, Memory, MemoryKind, widen};
-use everygraph_io::{FileSink, PAGES, ScratchFile, WRITE_PIECE, unsynced};
+use everygraph_core::{Budget, ByteSink, ByteSource as _, Memory, MemoryKind, NodeArray, widen};
+use everygraph_io::{FileSink, LARGE_BLOCK, PAGES, ScratchFile, WRITE_PIECE, unsynced};
 
 const THREADS: usize = 4;
 const MIB: u64 = 1 << 20;
@@ -27,11 +32,50 @@ fn within(room: u64) {
     );
 }
 
+/// A spill file under `dir`, unlinked as `JobScratch` makes them.
+fn unlinked(dir: &Path, name: &str) -> ScratchFile {
+    let path = dir.join(name);
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("a file");
+    std::fs::remove_file(path).expect("unlinked");
+    ScratchFile::new(file)
+}
+
 #[test]
 fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("eg-written-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
+
+    // With no limit, whatever the ledger holds, nothing is written back. A pipe cannot
+    // be written back (`sync_file_range` fails with `ESPIPE`), so a writeback would fail
+    // the end of this file.
+    // A block that the pages keep once it is freed does not bound the room either.
+    let open = Arc::new(Budget::unlimited().with_pages(PAGES));
+    let unlimited = Memory::from(Arc::clone(&open));
+    drop(
+        NodeArray::try_from_fn(&unlimited, "block", LARGE_BLOCK / 4, |_| 0_u32).expect("no limit"),
+    );
+    let held = unlimited
+        .reserve("held", MemoryKind::Anonymous, MIB)
+        .expect("no limit");
+    let (mut reader, writer) = std::io::pipe().expect("a pipe");
+    let mut pipe = ScratchFile::new(File::from(OwnedFd::from(writer)));
+    pipe.write_all(&[b'p'; 4096]).expect("a write");
+    drop(pipe.into_file().expect("no writeback"));
+    let mut read = Vec::new();
+    reader.read_to_end(&mut read).expect("the bytes");
+    assert_eq!(read.len(), 4096);
+    let mut spill = unlinked(&dir, "open");
+    spill.write_all(&[b'o'; 4096]).expect("a write");
+    let sealed = spill.seal().expect("a map");
+    assert_eq!(unsynced(), 0, "with no limit, nothing is counted");
+    drop((sealed, held, unlimited, open));
+
     let root = Arc::new(Budget::new(64 * MIB).with_pages(PAGES));
     let memory = Memory::from(Arc::clone(&root));
     let held = memory
@@ -46,14 +90,14 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         for t in 0..THREADS {
             let path = dir.join(format!("spill-{t}"));
             s.spawn(move || {
-                let file = std::fs::File::options()
+                let file = File::options()
                     .read(true)
                     .write(true)
                     .create(true)
                     .truncate(true)
                     .open(&path)
                     .expect("a file");
-                let mut file = ScratchFile::new(file).expect("a scratch file");
+                let mut file = ScratchFile::new(file);
                 let mut len = 0;
                 for i in 0..sizes.len() * 2 {
                     let size = sizes[(i + t) % sizes.len()];
@@ -69,6 +113,61 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         }
     });
     within(room);
+    assert_eq!(
+        unsynced(),
+        0,
+        "every file ended was written back or lost its pages"
+    );
+
+    // A sealed spill file keeps its count with its map: nothing waits at the seal while
+    // the room holds it. A reservation that takes the room has it written back; a file
+    // that keeps its name is written back when its map goes; one without a name loses
+    // its pages.
+    let mut spill = unlinked(&dir, "sealed");
+    spill.write_all(&vec![b's'; 6 << 20]).expect("a write");
+    let sealed = spill.seal().expect("a map");
+    assert_eq!(unsynced(), 6 * MIB, "a seal does not wait for the drive");
+    let more = memory
+        .reserve("more", MemoryKind::Anonymous, 6 * MIB)
+        .expect("room");
+    within(2 * MIB);
+    drop(more);
+    assert!(
+        sealed
+            .as_slice()
+            .expect("a whole map")
+            .iter()
+            .all(|&b| b == b's')
+    );
+    let mut spill = unlinked(&dir, "lost");
+    spill.write_all(&vec![b'l'; 1 << 20]).expect("a write");
+    let lost = spill.seal().expect("a map");
+    let named = dir.join("named");
+    let mut spill = ScratchFile::new(
+        File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&named)
+            .expect("a file"),
+    );
+    spill.write_all(&vec![b'n'; 1 << 20]).expect("a write");
+    let kept = spill.seal().expect("a map");
+    assert_eq!(unsynced(), 2 * MIB);
+    drop(lost);
+    assert_eq!(
+        unsynced(),
+        MIB,
+        "a file without a name loses its pages with its map"
+    );
+    drop(kept);
+    assert_eq!(
+        unsynced(),
+        0,
+        "a file with a name is written back with its map"
+    );
+    drop(sealed);
+    assert_eq!(std::fs::read(&named).expect("the file").len(), 1 << 20);
 
     // One large write in place, then a reservation that leaves less room: what is not
     // on the drive is written back before the reservation returns.

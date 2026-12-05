@@ -164,7 +164,9 @@ documents, nothing run):
   `RocksDB`'s `strict_bytes_per_sync` does. The part of a claim not used yet is room
   until the call uses it. A write is cut into pieces of 256 KiB, so the count passes the
   room by at most one piece per thread that writes; the reserve's term for a thread holds
-  it. With no limit, nothing waits.
+  it. A spill file sealed for reading keeps its count with its map, so the seal does not
+  wait for the drive; a file that leaves `everygraph-io`, or is dropped under its name,
+  is written back first. With no limit, nothing is written back and nothing waits.
 - **The guarantee, per platform.**
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).

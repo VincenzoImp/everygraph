@@ -9,7 +9,7 @@
 //! killed with 18 MB dirty and 43 MB under writeback beside 194 MB of anonymous memory,
 //! and no other page to reclaim (exploratory, PR of `f2-33-written-pages-bounded`).
 //!
-//! So every file that the sinks of this crate and [`ScratchFile`] write counts its bytes
+//! So every file that the sinks of this crate and [`ScratchFile`](crate::ScratchFile) write counts its bytes
 //! not yet written back, in one count for the process. [`PAGES`](crate::PAGES) counts
 //! them with its kept blocks (`everygraph_core::Kept`), so a root budget holds them
 //! within its limit, beside its ledger:
@@ -28,14 +28,27 @@
 //! [`WRITE_PIECE`], so the count passes the room by at most one piece per thread that
 //! writes, which the reserve's term for a thread holds (`docs/ux-contract.md` P-21).
 //!
-//! Without a root of `PAGES`, or with no limit, the room is unbounded and nothing waits.
-//! Only Linux charges the page cache to a limit that the process runs under, so
-//! elsewhere nothing is counted.
+//! A file keeps its count until its pages are clean or gone with the file. A spill file
+//! that is sealed keeps it with its map
+//! ([`ScratchFile::seal`](crate::ScratchFile::seal)): nothing waits at the seal, and
+//! its pages are written back when the room asks for it, or go with the map when the
+//! file has no name. A file that leaves this crate (`into_file`, a `finish`), or is
+//! dropped under its name, is written back first, because nothing counts its pages
+//! after.
+//! A sealed file keeps its one handle open while it counts. Those handles take at most
+//! a quarter of the process's limit of open files: past that, a seal writes its file
+//! back and closes the handle.
+//!
+//! With no limit (an unlimited root, or no root of `PAGES`), the room is unbounded,
+//! nothing is written back and nothing waits. Only Linux charges the page cache to a
+//! limit that the process runs under, so elsewhere nothing is counted. A direct write of
+//! a [`BlockWriter`](crate::BlockWriter) is not counted: the file system is trusted to
+//! bypass the page cache (ADR 0031, "Linux").
 
 use std::fs::File;
 use std::io;
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use everygraph_core::widen;
@@ -49,13 +62,18 @@ pub const WRITE_PIECE: usize = 256 << 10;
 /// counts.
 static UNSYNCED: AtomicU64 = AtomicU64::new(0);
 
-/// The room that the root's limit leaves beside its ledger and the kept blocks.
+/// The room that the root's limit leaves beside its ledger and the kept blocks;
+/// `u64::MAX` when nothing limits it.
 static ROOM: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// The sealed files that keep their handle open for their count.
+static SEALED: AtomicUsize = AtomicUsize::new(0);
 
 /// The files that count, for the writer that waits for the largest.
 static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
 
-/// A handle of a file being written, and its bytes written since its last writeback.
+/// The one handle of a file being written, and its bytes written since its last
+/// writeback.
 #[derive(Debug)]
 struct Pending {
     file: File,
@@ -73,32 +91,62 @@ impl Pending {
         UNSYNCED.fetch_sub(bytes, AcqRel);
         done.map(|()| bytes)
     }
+
+    /// Takes the file's bytes off the count without a writeback.
+    fn forget(&self) {
+        UNSYNCED.fetch_sub(self.bytes.swap(0, AcqRel), AcqRel);
+    }
+
+    /// Writes the file back and waits for it when the room is bounded; otherwise takes
+    /// its bytes off the count.
+    fn settle(&self) -> io::Result<()> {
+        if ROOM.load(Acquire) == u64::MAX {
+            self.forget();
+            return Ok(());
+        }
+        self.write_back().map(drop)
+    }
 }
 
-/// The count of one file being written (module documentation). Dropping it waits for
-/// what the file still holds, unless the file has no name left (its pages go with it) or
-/// the room is unbounded.
+/// A file being written, with the count of its bytes not yet written back (module
+/// documentation). It owns the file's one handle. Dropping it waits for what the file
+/// still holds, unless the file has no name left (its pages go with it) or the room is
+/// unbounded.
 #[derive(Debug)]
-pub(crate) struct Written(Option<Arc<Pending>>);
+pub(crate) struct Written {
+    /// `None` only once [`into_file`](Self::into_file) took the file out.
+    pending: Option<Arc<Pending>>,
+    /// Kept with a map, and counted in `SEALED`.
+    sealed: bool,
+}
 
 impl Written {
-    /// The count of the file that `file` is a handle of.
-    ///
-    /// # Errors
-    ///
-    /// The handle cannot be copied.
-    pub(crate) fn of(file: &File) -> io::Result<Self> {
-        if !cfg!(target_os = "linux") {
-            return Ok(Self(None));
-        }
+    /// The count of `file`, which it now owns.
+    pub(crate) fn new(file: File) -> Self {
         let pending = Arc::new(Pending {
-            file: file.try_clone()?,
+            file,
             bytes: AtomicU64::new(0),
         });
-        let mut files = lock();
-        files.retain(|f| f.strong_count() > 0);
-        files.push(Arc::downgrade(&pending));
-        Ok(Self(Some(pending)))
+        if cfg!(target_os = "linux") {
+            let mut files = lock();
+            files.retain(|f| f.strong_count() > 0);
+            files.push(Arc::downgrade(&pending));
+        }
+        Self {
+            pending: Some(pending),
+            sealed: false,
+        }
+    }
+
+    fn pending(&self) -> &Pending {
+        self.pending
+            .as_deref()
+            .expect("the file is taken out only with the count")
+    }
+
+    /// The file, to write it or to read it.
+    pub(crate) fn file(&self) -> &File {
+        &self.pending().file
     }
 
     /// Counts `bytes` just written to the file, and writes files back as the room says
@@ -108,9 +156,10 @@ impl Written {
     ///
     /// A writeback failed.
     pub(crate) fn wrote(&self, bytes: usize) -> io::Result<()> {
-        let Some(pending) = &self.0 else {
+        if !cfg!(target_os = "linux") {
             return Ok(());
-        };
+        }
+        let pending = self.pending();
         let bytes = widen(bytes);
         // The total first: a writeback takes a file's bytes off it only after they are in
         // it.
@@ -127,40 +176,75 @@ impl Written {
     }
 
     /// Writes the file back and waits for it when the room is bounded; otherwise takes
-    /// its bytes off the count. For a file that stays: mapped, or under its name.
+    /// its bytes off the count. For a file that stays under its name.
     ///
     /// # Errors
     ///
     /// The writeback failed.
     pub(crate) fn settle(&self) -> io::Result<()> {
-        match &self.0 {
-            Some(_) if ROOM.load(Acquire) == u64::MAX => {
-                self.forget();
-                Ok(())
-            }
-            Some(p) => p.write_back().map(drop),
-            None => Ok(()),
-        }
+        self.pending().settle()
     }
 
     /// Takes the file's bytes off the count without a writeback: it was synced, or it was
     /// emptied.
     pub(crate) fn forget(&self) {
-        if let Some(p) = &self.0 {
-            UNSYNCED.fetch_sub(p.bytes.swap(0, AcqRel), AcqRel);
+        self.pending().forget();
+    }
+
+    /// The file, once [settled](Self::settle): it leaves the count.
+    ///
+    /// # Errors
+    ///
+    /// The writeback failed.
+    pub(crate) fn into_file(mut self) -> io::Result<File> {
+        self.settle()?;
+        let pending = self
+            .pending
+            .take()
+            .expect("the file is taken out only with the count");
+        // A writer that writes the largest files back may hold this one for a moment:
+        // the file is then shared, not taken.
+        Arc::try_unwrap(pending).map_or_else(|shared| shared.file.try_clone(), |p| Ok(p.file))
+    }
+
+    /// Ends the writes of a file that stays mapped. What it holds stays counted, with the
+    /// handle, and is written back when the room asks for it (`Some`). With nothing to
+    /// count (an unbounded room, or nothing written since the last writeback), or with a
+    /// quarter of the process's limit of open files held by sealed files already, the
+    /// file is settled now and its handle can close (`None`).
+    ///
+    /// # Errors
+    ///
+    /// The writeback failed.
+    pub(crate) fn seal(mut self) -> io::Result<Option<Self>> {
+        if ROOM.load(Acquire) != u64::MAX && self.pending().bytes.load(Acquire) > 0 {
+            if SEALED.fetch_add(1, AcqRel) < sys::open_file_limit() / 4 {
+                self.sealed = true;
+                return Ok(Some(self));
+            }
+            SEALED.fetch_sub(1, AcqRel);
         }
+        self.settle()?;
+        Ok(None)
     }
 }
 
 impl Drop for Written {
     fn drop(&mut self) {
-        match &self.0 {
-            // A file without a name and without a map loses its pages with its last
-            // handle.
-            Some(p) if unlinked(&p.file) => self.forget(),
-            _ => {
-                let _ = self.settle();
-            }
+        let Some(pending) = &self.pending else {
+            return;
+        };
+        if self.sealed {
+            SEALED.fetch_sub(1, AcqRel);
+        }
+        if pending.bytes.load(Acquire) == 0 {
+            return;
+        }
+        // A file without a name and without a map loses its pages with its last handle.
+        if unlinked(&pending.file) {
+            pending.forget();
+        } else {
+            let _ = pending.settle();
         }
     }
 }
@@ -186,7 +270,8 @@ pub fn unsynced() -> u64 {
     UNSYNCED.load(Acquire)
 }
 
-/// The room that the root's limit leaves beside the ledger and the kept blocks.
+/// The room that the root's limit leaves beside the ledger and the kept blocks;
+/// `u64::MAX` when nothing limits it.
 pub(crate) fn set_room(bytes: u64) {
     ROOM.store(bytes, Release);
 }

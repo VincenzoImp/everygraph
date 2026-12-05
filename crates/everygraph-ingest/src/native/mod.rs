@@ -106,13 +106,13 @@ impl Scratch for JobScratch {
             // Elsewhere an open file cannot be unlinked; the directory's removal takes it.
             #[cfg(unix)]
             std::fs::remove_file(&path)?;
-            return ScratchFile::new(file);
+            return Ok(ScratchFile::new(file));
         }
     }
 
     /// Maps the file: it is never written again (the map's invariant, `MmapSource`).
     fn seal(&self, file: ScratchFile) -> io::Result<MmapSource> {
-        MmapSource::from_file(&file.into_file()?)
+        file.seal()
     }
 }
 

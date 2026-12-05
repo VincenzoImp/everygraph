@@ -514,11 +514,16 @@ impl Budget {
         self.tell_room();
     }
 
-    /// Tells the pages the room the limit leaves beside the ledger. A release only makes
-    /// room, so it gives nothing back: a release must not wait, since the memory it
-    /// released may not be freed yet.
+    /// Tells the pages the room the limit leaves beside the ledger: `u64::MAX` with no
+    /// limit, whatever the ledger holds. A release only makes room, so it gives nothing
+    /// back: a release must not wait, since the memory it released may not be freed yet.
     fn tell_room(&self) {
-        self.pages.room(self.limit().saturating_sub(self.held()));
+        let limit = self.limit();
+        self.pages.room(if limit == u64::MAX {
+            u64::MAX
+        } else {
+            limit.saturating_sub(self.held())
+        });
     }
 
     /// What a root's ledger holds: its reservations, less the claims not used yet.

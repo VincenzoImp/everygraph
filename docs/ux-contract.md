@@ -489,7 +489,9 @@ Rules for the lines:
   charged to the limit and cannot be dropped until the drive has them. They stay in the
   room the limit leaves beside the ledger: a write past that room waits until the
   files with the most such bytes are written back. A part of a claim not used yet is
-  room until the call uses it. With no limit, nothing waits. Each write is cut into
+  room until the call uses it. A spill file sealed for reading keeps its count with its
+  map, so the seal does not wait for the drive. With no limit, nothing is written back
+  and nothing waits. Each write is cut into
   pieces of 256 KiB, so the count passes the room by at most one piece per thread that
   writes, which the thread's 2 MiB holds. In Python
   the budget is the engine's: what the host program allocates itself is not counted.
