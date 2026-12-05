@@ -18,13 +18,19 @@ use everygraph_ingest::text::{TextOptions, TextReader};
 
 /// The bytes of the graph of the edge list `text`.
 fn built(text: &str, directed: bool) -> Vec<u8> {
+    built_with(text, directed, true)
+}
+
+/// The same, with the in-adjacency of a directed graph or without.
+fn built_with(text: &str, directed: bool, in_adjacency: bool) -> Vec<u8> {
     let reader = TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default())
         .expect("a text edge list");
     let graph = GraphOptions {
         directed,
         ..GraphOptions::default()
     };
-    let options = BuildOptions::new(graph, NonZeroUsize::MIN);
+    let mut options = BuildOptions::new(graph, NonZeroUsize::MIN);
+    options.in_adjacency = in_adjacency;
     let memory = Memory::unlimited();
     let sink = MemorySource::new(Vec::new());
     let unfinished =
@@ -122,10 +128,10 @@ fn a_file_without_statistics_reads_the_same_degree_counts() {
     let counts = read.lists.expect("a .stats section");
     assert_eq!(counts.loops, 0, "loops dropped by default");
     assert!(read_in.lists.is_some());
-    assert_eq!(read.degrees.max_degree(), 299);
-    assert_eq!(read.degrees, DegreeProfile::of(with.index()));
+    assert_eq!(read.profile.max_degree(), 299);
+    assert_eq!(read.profile, DegreeProfile::of(with.index()));
     // What the budget holds is the entries per range the profile keeps.
-    assert_eq!(read.held.bytes(), read.degrees.heap_bytes() as u64);
+    assert_eq!(read.held.bytes(), read.profile.heap_bytes() as u64);
 
     let file = Container::open(MemorySource::new(&bytes[..])).expect("a container");
     let stats: u64 = [OUT_STATS, IN_STATS]
@@ -171,8 +177,8 @@ fn a_file_without_statistics_reads_the_same_degree_counts() {
         .in_stats(&memory)
         .expect("sound")
         .expect("an in-adjacency");
-    assert_eq!(counted.degrees, read.degrees);
-    assert_eq!(counted_in.degrees, read_in.degrees);
+    assert_eq!(counted.profile, read.profile);
+    assert_eq!(counted_in.profile, read_in.profile);
     assert!(counted.lists.is_none() && counted_in.lists.is_none());
     assert_eq!(counted.held.bytes(), read.held.bytes());
 }
@@ -203,7 +209,7 @@ fn a_stats_record_it_cannot_use_is_ignored_at_open() {
     };
     let record = section(&path, OUT_STATS);
     let mut later = record.clone();
-    later[8] = 2;
+    later[8] = 3;
     later.resize(9000, 1);
     let files = [
         replace(&|w| {
@@ -225,12 +231,12 @@ fn a_stats_record_it_cannot_use_is_ignored_at_open() {
     for bytes in &files {
         let g = Graph::open(MemorySource::new(&bytes[..]), &memory).expect("a graph");
         let read = g.stats(&memory).expect("counted from the index");
-        assert_eq!(read.degrees, DegreeProfile::of(g.index()));
+        assert_eq!(read.profile, DegreeProfile::of(g.index()));
         assert!(read.lists.is_none());
     }
     // The star's longest list, not the path's.
     let g = Graph::open(MemorySource::new(&files[1][..]), &memory).expect("a graph");
-    assert_eq!(g.stats(&memory).expect("counted").degrees.max_degree(), 3);
+    assert_eq!(g.stats(&memory).expect("counted").profile.max_degree(), 3);
     // A section named as statistics but of another kind is never read as them: the
     // quick check refuses the file, as for a misnamed `.events` section.
     let misnamed = replace(&|w| {
@@ -244,6 +250,87 @@ fn a_stats_record_it_cannot_use_is_ignored_at_open() {
         matches!(&refused, Err(OpenError::Corrupt { section: Some(s), .. }) if s == OUT_STATS),
         "{refused:?}"
     );
+}
+
+/// Each `.stats` record holds the size of its in-lists: the in-adjacency's for the
+/// out-adjacency, whether the build wrote the in-adjacency or only counted it, the
+/// out-adjacency's for the in-adjacency, its own on an undirected graph. A version-1
+/// record, as older files hold, reads as not known.
+#[test]
+fn the_statistics_hold_the_size_of_the_in_lists() {
+    use everygraph_format::adjacency::{AdjacencyStats, InLists};
+    use everygraph_format::container::Writer;
+
+    let memory = Memory::unlimited();
+    let size = |index: &everygraph_format::adjacency::AdjacencyIndex| InLists {
+        data_bytes: index.data_bytes(),
+        max_degree: DegreeProfile::of(index).max_degree(),
+    };
+    // A hub of in-lists far from the hub of out-lists, and a ring.
+    let mut text: String = (1..300)
+        .map(|i| {
+            format!(
+                "{i} 600
+"
+            )
+        })
+        .collect();
+    text.extend((1..400).map(|i| {
+        format!(
+            "{i} {}
+",
+            (i * 7) % 401 + 1
+        )
+    }));
+    let with = built(&text, true);
+    let g = Graph::open(MemorySource::new(&with[..]), &memory).expect("a graph");
+    let inn = g.in_index().expect("an in-adjacency");
+    let out_stats = g.stats(&memory).expect("its statistics");
+    let in_stats = g.in_stats(&memory).expect("sound").expect("in-adjacency");
+    assert_eq!(out_stats.in_lists, Some(size(inn)));
+    assert_eq!(in_stats.in_lists, Some(size(g.index())));
+    assert!(size(inn).max_degree >= 299);
+
+    let without = built_with(&text, true, false);
+    let g = Graph::open(MemorySource::new(&without[..]), &memory).expect("a graph");
+    assert!(g.in_index().is_none());
+    assert_eq!(g.stats(&memory).expect("sound").in_lists, Some(size(inn)));
+    let file = Container::open(MemorySource::new(&with[..])).expect("a container");
+    let counted = Container::open(MemorySource::new(&without[..])).expect("a container");
+    assert_eq!(
+        file.get(OUT_STATS).map(|e| e.hash),
+        counted.get(OUT_STATS).map(|e| e.hash),
+        "counted or transposed, the same record"
+    );
+
+    let undirected = built(&text, false);
+    let g = Graph::open(MemorySource::new(&undirected[..]), &memory).expect("a graph");
+    assert_eq!(
+        g.stats(&memory).expect("sound").in_lists,
+        Some(size(g.index()))
+    );
+
+    // The record rewritten as version 1: the same counts, the in-lists not known.
+    let stats = g.stats(&memory).expect("sound");
+    let lists = stats.lists.expect("a record");
+    let older = AdjacencyStats::new(stats.profile.clone(), lists);
+    let mut w = Writer::update(MemorySource::new(undirected.clone())).expect("a writer");
+    let hash = |name| w.get(name).expect("a section").hash;
+    let binding = AdjacencyStats::binding(&hash(OUT_INDEX), &hash(OUT_DATA));
+    w.remove(OUT_STATS).expect("removed");
+    w.add_section(
+        OUT_STATS,
+        Kind::ADJACENCY_STATS,
+        &older.to_bytes(&binding),
+        None,
+    )
+    .expect("added");
+    w.commit().expect("a commit");
+    let bytes = w.into_sink().into_inner();
+    let g = Graph::open(MemorySource::new(&bytes[..]), &memory).expect("a graph");
+    let read = g.stats(&memory).expect("sound");
+    assert_eq!((read.lists, read.in_lists), (Some(lists), None));
+    assert_eq!(read.profile, stats.profile);
 }
 
 #[test]

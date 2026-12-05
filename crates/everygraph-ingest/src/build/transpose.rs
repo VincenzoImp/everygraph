@@ -27,7 +27,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 
 use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, NodeId, Reservation, Rounding};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyEvents, AdjacencyIndex, Batch, FormatError,
+    Adjacency, AdjacencyEvents, AdjacencyIndex, Batch, FormatError, InLists, InListsCounter,
 };
 use everygraph_format::columns::{ColumnLayout, SectionNames};
 use everygraph_format::container::{Container, ContainerError, Entry, Writer};
@@ -485,20 +485,68 @@ impl<R: ByteSource + Sync, const N: usize> Items<Copied<N>> for Reversed<'_, R> 
     }
 }
 
+/// The index of the out-adjacency that `writer` holds, held in `held`, and its data
+/// section.
+fn out_adjacency<K: ByteSink>(
+    writer: &Writer<K>,
+    held: &mut Reservation,
+) -> Result<(AdjacencyIndex, Entry), BuildError> {
+    let bytes = read_section(writer.sink(), writer.get(OUT_INDEX), OUT_INDEX, held)?;
+    let index = AdjacencyIndex::parse(&bytes)?;
+    drop(bytes);
+    held.try_resize(widen(index.heap_bytes()))?;
+    let data = writer
+        .get(OUT_DATA)
+        .ok_or_else(|| ContainerError::NoSuchSection(OUT_DATA.into()))?
+        .clone();
+    if data.len != index.data_bytes() {
+        return Err(FormatError::Length {
+            expected: index.data_bytes(),
+            actual: data.len,
+        }
+        .into());
+    }
+    Ok((index, data))
+}
+
+/// The size of the in-lists of the out-adjacency that `writer` holds, for a directed
+/// graph built without them: its lists read in node order, on one thread
+/// ([`InListsCounter`]).
+pub(super) fn count_in_lists<K: ByteSink + Sync, Sc: Scratch>(
+    writer: &Writer<K>,
+    cx: &Context<'_, Sc>,
+) -> Result<InLists, BuildError> {
+    let memory = cx.memory;
+    let mut held = Reservation::empty(memory, "out-adjacency", MemoryKind::Anonymous);
+    let (index, data) = out_adjacency(writer, &mut held)?;
+    let mut counter = InListsCounter::new(memory, index.nodes())?;
+    let lists = Reversed::new(
+        &index,
+        None,
+        writer.sink(),
+        &data,
+        Vec::new(),
+        memory,
+        (1, 0),
+        cx.tuning.transpose_block,
+    )?;
+    for block in 0..Items::<u32>::blocks(&lists) {
+        lists.items(block, |target, source| counter.add(source, target))?;
+    }
+    Ok(counter.finish())
+}
+
 /// Writes the in-adjacency of the directed graph whose out-adjacency `writer` holds
 /// into `writer`, with the columns `columns` the out-adjacency stores, without
-/// committing.
+/// committing. Returns what the transposition wrote, and the size of the in-lists.
 pub(super) fn transpose_into<K: ByteSink + Sync, Sc: Scratch>(
     writer: &mut Writer<K>,
     columns: &[Out],
     cx: &Context<'_, Sc>,
-) -> Result<Transposed, BuildError> {
+) -> Result<(Transposed, InLists), BuildError> {
     let memory = cx.memory;
     let mut held = Reservation::empty(memory, "out-adjacency", MemoryKind::Anonymous);
-    let bytes = read_section(writer.sink(), writer.get(OUT_INDEX), OUT_INDEX, &mut held)?;
-    let index = AdjacencyIndex::parse(&bytes)?;
-    drop(bytes);
-    held.try_resize(widen(index.heap_bytes()))?;
+    let (index, data) = out_adjacency(writer, &mut held)?;
     let events_bytes = if index.has_events() {
         Some(read_section(
             writer.sink(),
@@ -517,17 +565,6 @@ pub(super) fn transpose_into<K: ByteSink + Sync, Sc: Scratch>(
         }
         None => None,
     };
-    let data = writer
-        .get(OUT_DATA)
-        .ok_or_else(|| ContainerError::NoSuchSection(OUT_DATA.into()))?
-        .clone();
-    if data.len != index.data_bytes() {
-        return Err(FormatError::Length {
-            expected: index.data_bytes(),
-            actual: data.len,
-        }
-        .into());
-    }
     let cx = Context {
         graph: GraphOptions {
             directed: true,
@@ -574,7 +611,14 @@ pub(super) fn transpose_into<K: ByteSink + Sync, Sc: Scratch>(
         )
         .into());
     }
-    Ok(transposed)
+    // The in-lists of the in-adjacency are the out-lists.
+    let out_size = InLists {
+        data_bytes: index.data_bytes(),
+        max_degree: index.degrees(0..index.nodes()).max().unwrap_or(0),
+    };
+    let in_size = written.stats.size;
+    written.stats.write(writer, out_size)?;
+    Ok((transposed, in_size))
 }
 
 /// What the transposition reads of the out-adjacency.
@@ -698,7 +742,7 @@ where
         progress,
     };
     progress.begin(Phase::Building, None);
-    let transposed = transpose_into(&mut writer, &columns, &cx)?;
+    let (transposed, _) = transpose_into(&mut writer, &columns, &cx)?;
     progress.end(Phase::Building, widen(transposed.buckets));
     let added: Vec<String> = writer
         .entries()

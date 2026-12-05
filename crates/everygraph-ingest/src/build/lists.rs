@@ -7,9 +7,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use everygraph_core::{ByteSink, MAX_ALLOCATION_BYTES, Memory, MemoryKind};
+use everygraph_core::{ByteSink, MAX_ALLOCATION_BYTES, Memory, MemoryKind, Reservation};
 use everygraph_format::adjacency::{
-    AdjacencyStats, IndexBuilder, ListCounts, STATS_HEAP_BYTES, encode_events, events_section_bytes,
+    AdjacencyStats, InLists, IndexBuilder, ListCounts, STATS_HEAP_BYTES, encode_events,
+    events_section_bytes,
 };
 use everygraph_format::container::{Kind, Writer};
 
@@ -67,6 +68,33 @@ pub(super) struct Written {
     pub(super) pairs: PairCounts,
     /// Bytes of the `.events` section; 0 when there is none.
     pub(super) events_bytes: u64,
+    /// The statistics, written once the size of the in-lists is known.
+    pub(super) stats: Counted,
+}
+
+/// The `.stats` record of an adjacency whose lists are written, but for the size of its
+/// in-lists, which the transposition or a count gives (`docs/spec/eg-adjacency.md`
+/// § 3.3).
+pub(super) struct Counted {
+    name: &'static str,
+    stats: AdjacencyStats,
+    binding: [u8; 32],
+    /// The size of these lists: the in-lists of their transpose.
+    pub(super) size: InLists,
+    _held: Reservation,
+}
+
+impl Counted {
+    /// Writes the record, with the size of the in-lists `in_lists`.
+    pub(super) fn write<K: ByteSink>(
+        self,
+        writer: &mut Writer<K>,
+        in_lists: InLists,
+    ) -> Result<(), BuildError> {
+        let bytes = self.stats.with_in_lists(in_lists).to_bytes(&self.binding);
+        writer.add_section(self.name, Kind::ADJACENCY_STATS, &bytes, None)?;
+        Ok(())
+    }
 }
 
 /// Buffers of the spill files, the multiplicities, the column files and the
@@ -160,9 +188,9 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
 }
 
 /// Pass 4: the buckets finished in node order, their records written to the data
-/// section, then the index, the statistics (bound to the index and the data), when
-/// some pair repeats the `.events` section, and the columns of `columns` under the
-/// scopes of `names`.
+/// section, then the index, when some pair repeats the `.events` section, and the
+/// columns of `columns` under the scopes of `names`. The statistics (bound to the index
+/// and the data) are counted on the way; the caller writes them.
 pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     filled: Filled<T, Sc::Source>,
     writer: &mut Writer<K>,
@@ -179,9 +207,9 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     } = filled;
     let (memory, scratch) = (cx.memory, cx.scratch);
     let tuning = &tuned::<T>(cx.tuning);
-    // The statistics are counted on the way and written at the end: their memory is
-    // held from the start, so that a budget without room fails before any work.
-    let stats_held = memory.reserve(
+    // The statistics are counted on the way: their memory is held from the start, so
+    // that a budget without room fails before any work.
+    let mut stats_held = memory.reserve(
         "adjacency statistics",
         MemoryKind::Anonymous,
         widen(STATS_HEAP_BYTES),
@@ -236,14 +264,27 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     data.finish()?;
     let stored = stored.finish(scratch)?;
     let stats = AdjacencyStats::new(index.profile(), lists);
+    let size = InLists {
+        data_bytes: index.data_bytes(),
+        max_degree: stats.degrees().max_degree(),
+    };
     let (index, held) = index.finish(stored.is_some())?;
     writer.add_section(names.index, Kind::ADJACENCY_INDEX, &index, None)?;
     drop((index, held));
     let hash = |name| writer.get(name).map_or([0; 32], |e| e.hash);
     let binding = AdjacencyStats::binding(&hash(names.index), &hash(names.data));
-    let bytes = stats.to_bytes(&binding);
-    writer.add_section(names.stats, Kind::ADJACENCY_STATS, &bytes, None)?;
-    drop((bytes, stats, stats_held));
+    // What the record keeps until it is written: its profile, then its bytes.
+    let nodes = stats.degrees().nodes();
+    stats_held.try_resize(widen(
+        stats.degrees().heap_bytes() + AdjacencyStats::section_bytes(nodes),
+    ))?;
+    let stats = Counted {
+        name: names.stats,
+        stats,
+        binding,
+        size,
+        _held: stats_held,
+    };
     let mut events_bytes = 0;
     if let Some((ones, file)) = &stored {
         let section_bytes = events_section_bytes(pairs.entries, pairs.events)
@@ -270,5 +311,6 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     Ok(Written {
         pairs,
         events_bytes,
+        stats,
     })
 }

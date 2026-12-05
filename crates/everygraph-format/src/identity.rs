@@ -26,13 +26,13 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::{
-    ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryKind, NodeId,
-    ReadError, Reservation, Rounding, par,
+    ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind,
+    NodeId, ReadError, Reservation, Rounding, par,
 };
 
 use crate::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, ListCounts, events_section_bytes,
-    index_bytes_bound, record_bound,
+    AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, InLists, InListsCounter, ListCounts,
+    events_section_bytes, index_bytes_bound, record_bound,
 };
 use crate::columns::{Column, ColumnError, ColumnLayout, MAX_LAYOUT_BYTES};
 use crate::container::layout::small;
@@ -820,6 +820,57 @@ pub(crate) fn scan<S: ByteSource + Sync>(
         all.add(task?);
     }
     Ok((all, held))
+}
+
+/// The size of the in-lists of an adjacency ([`InListsCounter`]): its lists decoded
+/// in node order, on one thread, since each in-list grows in that order.
+pub(crate) fn in_lists<S: ByteSource>(
+    index: &AdjacencyIndex,
+    data: &Bytes<'_, S>,
+    memory: &Memory,
+) -> Result<InLists, Stop> {
+    let mut counter = InListsCounter::new(memory, index.nodes()).map_err(|e| match e {
+        MemoryError::Budget(b) => Stop::Budget(b),
+        _ => Stop::TooLarge(8 * u64::from(index.nodes())),
+    })?;
+    let pages = memory.pages().allocator();
+    let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
+    let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let decoder = Decoder::best();
+    let starts = group_starts(index);
+    for group in starts.windows(2) {
+        let range = index.data_range(group[0]..group[1]);
+        let bytes = data.get(range.start, range.end, &mut piece, &mut piece_held)?;
+        for v in group[0]..group[1] {
+            let d = small(u64::from(index.degree(NodeId::new(v))));
+            if d == 0 {
+                continue;
+            }
+            if list.len() < d + 3 {
+                lengthen(&mut list, d + 3, &mut list_held)?;
+            }
+            let record = index.record_range(NodeId::new(v));
+            decoder
+                .list(
+                    &bytes[small(record.start - range.start)..],
+                    v,
+                    d,
+                    d,
+                    &mut list,
+                )
+                .map_err(|_| Stop::Bad(v, "its record does not decode"))?;
+            for &t in &list[..d] {
+                // The data part is read again: a source that changed since the scan must
+                // not reach the counter with a target outside it.
+                if t >= index.nodes() {
+                    return Err(Stop::Bad(v, "a neighbour is not below the number of nodes"));
+                }
+                counter.add(v, t);
+            }
+        }
+    }
+    Ok(counter.finish())
 }
 
 #[cfg(test)]

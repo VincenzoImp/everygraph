@@ -17,7 +17,7 @@ Tracking issue for milestone F0.
 4. {{#f0-04-engine-crate}}: dispatch and the planner move to a crate above kernels and community
 5. {{#f0-05-frontier-primitive}}: the frontier loop is written once
 6. {{#f0-06-block-cache}}: the unwired block cache is deleted
-7. {{#f0-07-ingest-ids}}: the id mapping is compared with a sort-based mapping; the simpler one stays. Moved to F2 (P0, the next ingest work): not a gate of the F0 close; it also holds the dictionary above 2^26 keys
+7. {{#f0-07-ingest-ids}}: the id mapping was compared with a sort-based mapping; the dictionary stays (ADR 0008, 2026-12-05). Moved to F1 (P0): not a gate of the F0 close; it also lifts the dictionary above 2^26 keys
 8. {{#f0-08-leiden-variants}}: Leiden options that no use needs are removed
 9. {{#f0-09-lab}}: `lab/` code with a production counterpart is frozen or deleted
 10. {{#f0-10-tests}}: tests that check nothing are rewritten or removed, in core, io, format and ingest (the crates F1 does not rewrite)

@@ -3,7 +3,7 @@
 Read this first. It says where the project is now; it is not a journal. At the end of a
 session, replace what is no longer true.
 
-## Where we are (2026-12-01)
+## Where we are (2026-12-05)
 
 - **The repository** is public (`VincenzoImp/everygraph`). The board is
   `users/VincenzoImp/projects/7`. Every commit is signed off; the DCO check runs on every
@@ -31,14 +31,24 @@ session, replace what is no longer true.
 
 ## In flight
 
-F0's work is done (#413, #415, #416 closed; `docs/reports/F0.md`); its epic closes after the
-Fable retrospective. F1 resumes on the critical path.
+F0 is complete (`docs/reports/F0.md`); its Fable retrospective is acted on (#615: issues
+f1-26 to f1-29 and f2-35, f0-07 to P0 in F1, f2-27 to F1, two new rules; #614 deleted the
+`frontier-counters` feature). Epic #405 closes when #606 merges. F1 is under way.
 
-- PR #606 `f2-33-written-pages-bounded`: the nightly no-OOM fix (written pages counted in
-  the budget); being merged with `main`, then Tier 2 review;
-- #424 `f1-07-planner-v2`: slice 4 (graph statistics, `.stats` in-list counts, planner
-  tests off `csr/`) in development;
-- the F0 retrospective by Fable.
+- PR #606 `f2-33-written-pages-bounded`: the nightly no-OOM fix. Tier 2 review had no
+  must-fix; its should-fixes (an unlimited root waited on every write, writeback under
+  the claim mutex, a second descriptor per file, an ADR sentence) are being fixed, then
+  the nightly sizes job runs on the branch (CLAUDE.md § 4) before merge;
+- PR #616 `f1-07-planner-v2`, slice 4 of #424 (graph statistics, `.stats` v2): Tier 2
+  found two must-fixes (the transpose reserved more than the plan; the Python container
+  reader did not read v2), being fixed;
+- #572 `f2-27-pr-ci-under-15-minutes`: in development (first F1 work);
+- #412 `f0-07-ingest-ids`: the time-boxed comparison of the dictionary with a sort-based
+  mapping, in development.
+
+Next, in order and by file overlap: f1-26 (after f2-27: same CI files), f1-29 (after
+#616: verify.rs), f1-28 and f1-21 (after #606), then planner slices 2, 3, 5, 6, 7 and
+f1-08.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
@@ -70,6 +80,17 @@ once the planner tests read `export/` (`f1-07`).
   first); branch protection; RAPL access; a second release-rights holder (D-20).
 
 ## Lessons that still change behaviour
+
+- A red scheduled run is a defect, never the normal state: the nightly no-OOM job was red
+  four nights and its fix sat on a local branch for three days while other pull requests
+  merged (F0 retrospective, finding 1). Work that fixes a red `main` or nightly opens a
+  draft pull request the same day; f1-26 makes failures open issues.
+- `tools/ci_local.sh` does not run every required check: the fuzz readers check
+  (`check_fuzz_readers.py`) was red on #616 while the local run was green. A format change
+  runs that check by hand until the script includes it.
+- A planner bound that drops must be checked against the run's reservation, stage by
+  stage, on a graph larger than the block slack: #616's smaller plan was refused by the
+  run it planned.
 
 - Windows-only failures reached `main` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
 - Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.

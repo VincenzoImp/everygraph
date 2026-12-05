@@ -20,6 +20,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - [ ] A run the kernel or the runner kills still writes a record (the parent writes it from the child's exit status and the cgroup's `memory.events`), and the nightly summary counts it as a failure (moved from {{#f2-21-cgroup-monitor}}).
 - [ ] A failed nightly fuzz or matrix run opens (or updates) a GitHub issue with its failing input (moved from {{#f2-27-pr-ci-under-15-minutes}}).
 - [ ] The nightly fuzz `corpus` job keeps only entries that add coverage over the committed corpus (`cmin` over the committed and the new entries, then it commits the difference), updates one standing branch and pull request instead of one branch per night, and deletes its branch when nothing is new.
+- [ ] A job that is red for a known, tracked cause is red only for a new break: the matrix report keeps a list of known broken cells, each with its issue, and fails only on a cell outside it (moved from {{#f2-28-macos-small-budgets}}: on PR #616 the runner matrix was red on 19 macOS cells of PageRank and WCC at small budgets, the same cause on every run since 2026-12-01).
 - [ ] CONTRIBUTING.md "CI" says which jobs report and where.
 
 **Depends on** nothing.
