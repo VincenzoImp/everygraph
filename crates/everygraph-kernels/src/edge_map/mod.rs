@@ -120,7 +120,27 @@
 //!
 //! This is the crate's `unsafe` module (CONTRIBUTING.md, "`unsafe`"). The brand and the
 //! unchecked indexing are in `node.rs`. The drivers here turn the lists that a [`Source`]
-//! guarantees into nodes. The sources state the guarantee in their `unsafe impl`.
+//! guarantees into nodes. The sources state the guarantee in their `unsafe impl`: `Raw`
+//! hands out slices of the arrays it checked once, borrowed or owned; `Compressed` the
+//! lists of its decode batch, checked after each decode; a `View` each filtered list
+//! from its reader's buffer, checked after it is written, or its `Raw` copy.
+//!
+//! Why safe code is not enough: kernels index per-node state with the targets of lists
+//! many times per entry, and the compiler cannot see that they are in range. Each
+//! source checks its lists once, in the memory it hands them out from, and a `Node<'g>`
+//! carries the proof (a generative lifetime brand, as in `GhostCell`). The bounds checks
+//! cost up to a third of the time of WCC on orkut at one thread (interleaved A/B against
+//! `79446ebc88b2:lab/b1-core`, PR #202). `Raw` over a memory map relies also on the
+//! invariant of `everygraph-io`'s `src/sys.rs`: no writer changes a mapped file.
+//!
+//! Miri test: `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri
+//! test -p everygraph-kernels --lib edge_map::`, and `everygraph-memtest`'s `--test
+//! readers` (the readers' heap against their reservations, on threads). The unit tests
+//! drive `scan`, `scan_until`, `frontier`, `push_with`, `vertices` and random access
+//! over `Raw` (borrowed, and owned in parts), `Compressed` (in memory, and streamed in
+//! windows) and `View` (as a mask, and materialized) built in memory, with a corrupt
+//! list. The brand's `compile_fail` doc tests run on nightly (`cargo +nightly test -p
+//! everygraph-kernels --doc`), which checks their error code.
 
 #![allow(unsafe_code)]
 

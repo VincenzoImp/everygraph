@@ -16,8 +16,12 @@ use everygraph_core::{Budget, Memory, MemoryError, NodeArray, ScratchPool, SegVe
 
 mod refusing {
     //! A global allocator that passes everything to `System`, except that the test
-    //! thread can make it refuse large requests. Safe code cannot replace the global
-    //! allocator, hence the module's `unsafe` (CONTRIBUTING.md, "`unsafe`").
+    //! thread can make it refuse large requests, to reach every
+    //! `MemoryError::AllocationFailed` path of `SegVec`, `NodeArray` and `ScratchPool`.
+    //!
+    //! Why safe code is not enough: safe code cannot replace the global allocator.
+    //!
+    //! Miri test: `cargo +nightly miri test -p everygraph-io --test allocation_failure`.
     #![allow(unsafe_code)]
 
     use std::alloc::{GlobalAlloc, Layout, System};
