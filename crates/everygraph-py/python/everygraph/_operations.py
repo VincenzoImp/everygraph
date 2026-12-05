@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """The operations of the registry as `Graph` methods (`docs/api-sketch.md` § 3.2). At
-import, each operation that `_native.operations()` lists becomes a method of
+import, each operation that `_native.operations()` lists (a JSON array) becomes a method of
 `Operations`, which `Graph` inherits, with the operation's name, parameters, defaults and
 doc lines. No method is written per operation: each calls `Graph._operation`, which
 checks the values by their types and runs the operation through the engine.
@@ -138,7 +138,7 @@ def attach(cls: type, listing: list[Op]) -> None:
         setattr(cls, op["name"], method(op))
 
 
-LISTING: dict[str, Op] = {op["name"]: op for op in _native.operations()}
+LISTING: dict[str, Op] = {op["name"]: op for op in json.loads(_native.operations())}
 
 
 class Operations:

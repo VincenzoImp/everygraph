@@ -234,7 +234,7 @@ impl Shown<'_> {
         mut f: impl FnMut(&Batch) -> Result<(), Failure>,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory)?;
+        let _held = reserve(memory, self.rows.len())?;
         let mut start = 0;
         while start < self.rows.len() {
             let end = (start + BATCH).min(self.rows.len());
@@ -452,16 +452,24 @@ impl Shown<'_> {
 }
 
 /// The budget of one batch of rows.
-fn reserve(memory: &Memory) -> Result<Reservation, Failure> {
+fn reserve(memory: &Memory, rows: usize) -> Result<Reservation, Failure> {
     memory
-        .reserve(
-            "a batch of rows",
-            MemoryKind::Anonymous,
-            BATCH as u64 * ROW_BYTES,
-        )
+        .reserve("a batch of rows", MemoryKind::Anonymous, batch_bytes(rows))
         .map_err(|e| {
             failure::memory("Printing the rows", memory.available(), None, &e).on_existing_file()
         })
+}
+
+/// Bytes a batch of `rows` rows at most holds.
+fn batch_bytes(rows: usize) -> u64 {
+    rows.min(BATCH) as u64 * ROW_BYTES
+}
+
+/// Bytes the rows of a result of `rows` rows hold while they are printed or written:
+/// a batch, and with `ranked` the order of every row that `Table::top` sorts.
+pub(crate) fn printing_bytes(rows: usize, ranked: bool) -> u64 {
+    let order = if ranked { rows as u64 * 8 } else { 0 };
+    batch_bytes(rows) + order
 }
 
 /// The decimals of a floating-point column among `ids`: three significant digits of

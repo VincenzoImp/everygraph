@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 import pathlib
 import re
 
@@ -24,7 +25,7 @@ RUN = [name for name, _, _ in _operations.RUN]
 
 
 def listing():
-    return _native.operations()
+    return json.loads(_native.operations())
 
 
 def required(g, op):

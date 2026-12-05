@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Everygraph on a host operating system: what the command line and Python share around
+//! the four calls of `everygraph_engine::run` (`kept`, `planner::plan`, `Plan::admit`,
+//! `execute`), in one copy. The engine reads no file and probes no machine; this crate
+//! does both for it.
+//!
+//! - [`map`]: the committed part of a file, mapped by its stable range
+//!   (`docs/spec/eg-container.md` § 11), so that a commit by another writer never
+//!   changes a mapped byte.
+//! - [`GraphFile`]: an open graph, its statistics held in its budget, what the planner
+//!   reads of it, and the file held open for the streams of a plan.
+//! - [`Parts`]: the data parts a call reads and the events it counts, its lists as
+//!   `run::execute` reads them, and its plan within the process's ledger.
+//! - [`machine`]: what the machine has (P-2), probed when a call is planned.
+//! - [`keep`]: a result committed to its file, under the identity of the graph it was
+//!   computed on.
+
+#![forbid(unsafe_code)]
+
+use std::fs::File;
+use std::io;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, ReadModes, Reservation};
+use everygraph_format::adjacency::AdjacencyEvents;
+use everygraph_format::container::{Container, ContainerError, Provenance, Section, Writer};
+use everygraph_ingest::graph::{Graph, OpenError, Stats};
+use everygraph_io::{FileRange, FileSink, FileSource, MmapSource};
+use everygraph_kernels::operation::Rep;
+
+use everygraph_engine::hints::Hints;
+use everygraph_engine::planner::{self, Machine, Plan, Refusal, Request};
+use everygraph_engine::run::{self, Call, Lists, RunError, Session, Table};
+
+/// The limit of a ledger that has none: the process's, where the system reports no
+/// memory figure and the user gave no budget. No sum of budgets can then be checked
+/// against the machine, so each call takes the smallest budget that fits its plan
+/// (`docs/ux-contract.md` P-11).
+pub const NO_LIMIT: u64 = u64::MAX;
+
+/// Attempts to take the writer of a graph file that another process holds, with waits
+/// doubling from the first.
+const KEEP_ATTEMPTS: u32 = 6;
+const FIRST_WAIT: Duration = Duration::from_millis(50);
+
+/// Why the file at a path could not be mapped.
+#[derive(Debug)]
+pub enum MapError {
+    /// It cannot be opened or mapped.
+    Io(io::Error),
+    /// It is not a committed container.
+    Container(ContainerError),
+}
+
+/// The file at `path`, held open, and its committed part, mapped: the range a probe of
+/// its header and table of contents gives.
+///
+/// # Errors
+///
+/// [`MapError::Io`] for a file that cannot be read (a directory included);
+/// [`MapError::Container`] for one that is not a committed container.
+pub fn map(path: &Path) -> Result<(File, MmapSource), MapError> {
+    if path.is_dir() {
+        let e = io::Error::new(io::ErrorKind::IsADirectory, "it is a directory");
+        return Err(MapError::Io(e));
+    }
+    let file = File::open(path).map_err(MapError::Io)?;
+    let probe = file
+        .try_clone()
+        .and_then(FileSource::from_file)
+        .map_err(MapError::Io)?;
+    let range = Container::open(probe)
+        .map_err(MapError::Container)?
+        .stable_range();
+    let map = MmapSource::from_file_range(&file, range).map_err(MapError::Io)?;
+    Ok((file, map))
+}
+
+/// What the machine has (P-2): the cores and the memory this process may use, and the
+/// storage of `dir`.
+#[must_use]
+pub fn machine(dir: Option<&Path>) -> Machine {
+    Machine {
+        cores: everygraph_io::physical_cores(),
+        hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
+        memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
+        storage: dir.and_then(everygraph_io::storage),
+        pages: everygraph_io::PAGES.rounding(),
+    }
+}
+
+/// Nanoseconds since 1970-01-01 UTC, for provenance.
+#[must_use]
+pub fn now_ns() -> Option<i64> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(since.as_nanos()).ok()
+}
+
+/// A graph opened for calls: the graph of a `.eg` file, or of bytes in memory.
+#[expect(
+    missing_debug_implementations,
+    reason = "the graph and its statistics have no `Debug`"
+)]
+pub struct GraphFile<S: ByteSource> {
+    graph: Graph<S>,
+    /// The statistics of its adjacencies, which the planner reads, held in its budget.
+    _stats: (Stats, Option<Stats>),
+    /// What the planner reads of it, but whether it keeps a result and what the page
+    /// cache holds.
+    facts: planner::Graph,
+    path: Option<PathBuf>,
+    /// The file, held open, and its data part for the streams of a plan; `None` for a
+    /// graph in memory.
+    disk: Option<(File, FileRange)>,
+}
+
+/// Why a graph could not be opened for calls.
+#[derive(Debug)]
+pub enum FileError {
+    /// The graph cannot be read, or its indexes do not fit.
+    Open(OpenError),
+    /// Its data part cannot be read from the file.
+    Io(io::Error),
+}
+
+impl From<OpenError> for FileError {
+    fn from(e: OpenError) -> Self {
+        Self::Open(e)
+    }
+}
+
+impl<S: ByteSource + Sync> GraphFile<S> {
+    /// Opens the graph of `source` under `memory`: the file at `path`, open as `file`,
+    /// or a graph in memory.
+    ///
+    /// # Errors
+    ///
+    /// [`FileError::Open`] as [`Graph::open`] and [`Graph::stats`];
+    /// [`FileError::Io`] when the data part cannot be read from the file.
+    pub fn open(
+        source: S,
+        disk: Option<(PathBuf, File)>,
+        memory: &Memory,
+    ) -> Result<Self, FileError> {
+        let graph = Graph::open(source, memory)?;
+        let stats = graph.stats(memory)?;
+        let in_stats = graph.in_stats(memory)?;
+        let shown = disk.as_ref().map(|(p, _)| p.display().to_string());
+        let bytes = graph.container().source().len();
+        let mut facts = planner::Graph {
+            directed: graph.directed(),
+            in_size: stats.in_lists,
+            ..planner::Graph::of(graph.index(), &stats.profile, shown, bytes, graph.edges())
+        };
+        if let (Some(inn), Some(in_stats)) = (graph.in_index(), &in_stats) {
+            facts = facts.with_in(inn, &in_stats.profile);
+        }
+        let (path, disk) = match disk {
+            Some((path, file)) => {
+                let data = graph.data().map_err(OpenError::from)?;
+                let start = data.offset();
+                let range =
+                    FileRange::new(&file, start..start + data.len()).map_err(FileError::Io)?;
+                (Some(path), Some((file, range)))
+            }
+            None => (None, None),
+        };
+        Ok(Self {
+            graph,
+            _stats: (stats, in_stats),
+            facts,
+            path,
+            disk,
+        })
+    }
+
+    /// The graph.
+    pub fn graph(&self) -> &Graph<S> {
+        &self.graph
+    }
+
+    /// The `.eg` file, or `None` for a graph in memory.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// What the planner reads of the graph.
+    pub fn facts(&self) -> &planner::Graph {
+        &self.facts
+    }
+
+    /// The data part in the file, which a streamed plan reads in its read mode.
+    pub fn stream(&self) -> Option<&FileRange> {
+        self.disk.as_ref().map(|(_, range)| range)
+    }
+
+    /// The file read again by positional reads, for the results committed after it was
+    /// mapped: the same file, even if its path names another now.
+    pub fn reread(&self) -> Option<FileSource> {
+        let (file, _) = self.disk.as_ref()?;
+        FileSource::from_file(file.try_clone().ok()?).ok()
+    }
+}
+
+/// The events of an adjacency, opened, with the reservation that holds them.
+type Opened<'a> = (AdjacencyEvents<'a>, Reservation);
+
+/// Why the parts of a graph that a call reads could not be opened.
+#[derive(Debug)]
+pub enum PartsError {
+    /// A data part, by its section's name, is damaged.
+    Section(&'static str, ContainerError),
+    /// The events of an adjacency are damaged or do not fit.
+    Events(OpenError),
+}
+
+/// The data parts of a graph's adjacencies, the file's results as they are now, and the
+/// events of the entries that a call counts, opened in the graph's budget.
+#[expect(
+    missing_debug_implementations,
+    reason = "a set of borrows; the data parts have no `Debug`"
+)]
+pub struct Parts<'a, S: ByteSource> {
+    file: &'a GraphFile<S>,
+    /// The budget of a graph opened for this one call, and the bytes the caller takes
+    /// after the run.
+    call: Option<(&'a Budget, u64)>,
+    results: Option<Container<S>>,
+    out: Section<'a, S>,
+    inn: Option<Section<'a, S>>,
+    events: [Option<Opened<'a>>; 2],
+}
+
+impl<'a, S: ByteSource + Sync> Parts<'a, S> {
+    /// The parts of `file` that `op` reads, with its events held under `memory`, the
+    /// graph's budget. `results` is the file read again for the results committed since
+    /// it was opened; a file replaced by another graph keeps none of this one.
+    ///
+    /// # Errors
+    ///
+    /// [`PartsError`] for a damaged data part, and events that are damaged or do not
+    /// fit.
+    pub fn of(
+        file: &'a GraphFile<S>,
+        results: Option<Container<S>>,
+        op: &Call,
+        memory: &Memory,
+    ) -> Result<Self, PartsError> {
+        let graph = &file.graph;
+        let counted = op
+            .needs(graph.directed())
+            .is_ok_and(|n| n.reads(Rep::Events));
+        let results = results.filter(|c| {
+            matches!(
+                (c.graph_identity(), graph.container().graph_identity()),
+                (Ok(a), Ok(b)) if a == b
+            )
+        });
+        let events = if counted {
+            [
+                graph.events(memory).map_err(PartsError::Events)?,
+                graph.in_events(memory).map_err(PartsError::Events)?,
+            ]
+        } else {
+            [None, None]
+        };
+        Ok(Self {
+            file,
+            call: None,
+            results,
+            out: graph
+                .data()
+                .map_err(|e| PartsError::Section("adjacency.out", e))?,
+            inn: match graph.in_index() {
+                Some(_) => Some(
+                    graph
+                        .in_data()
+                        .map_err(|e| PartsError::Section("adjacency.in", e))?,
+                ),
+                None => None,
+            },
+            events,
+        })
+    }
+
+    /// The same parts, of a graph opened for this one call in `budget`: its plan counts
+    /// the most `budget` held so far, the opening of the graph included
+    /// ([`planner::Graph::opened`]), and as held for the whole call
+    /// ([`planner::Graph::held`]) all it holds now, the graph's and what the caller holds
+    /// beside it, and `after` bytes more that the caller takes in the same ledger once
+    /// the run is done (the rows it prints): admission leaves them free.
+    #[must_use]
+    pub fn one_call(self, budget: &'a Budget, after: u64) -> Self {
+        Self {
+            call: Some((budget, after)),
+            ..self
+        }
+    }
+
+    /// Bytes the graph's budget holds for the events.
+    #[must_use]
+    pub fn held(&self) -> u64 {
+        self.events.iter().flatten().map(|(_, r)| r.bytes()).sum()
+    }
+
+    /// The lists as `run::execute` reads them.
+    pub fn lists(&self) -> Lists<'_, S> {
+        let graph = &self.file.graph;
+        Lists {
+            file: self.results.as_ref().unwrap_or(graph.container()),
+            index: graph.index(),
+            data: &self.out,
+            stream: self.file.stream().map(|s| s as &dyn ReadModes),
+            inn: graph
+                .in_index()
+                .zip(self.inn.as_ref())
+                .map(|(i, d)| (i, d as &(dyn ByteSource + Sync))),
+            events: [0, 1].map(|i| self.events[i].as_ref().map(|(e, _)| e)),
+            directed: graph.directed(),
+        }
+    }
+
+    /// The plan of `op` as `request` asks, for `session`, the graph's session, inside
+    /// `root`, the process's ledger, which holds `own` bytes for the graph and the
+    /// session already, on `machine`; with what the run that made the result it serves
+    /// measured.
+    ///
+    /// # Errors
+    ///
+    /// [`PlanError::Run`] for a damaged table of results; [`PlanError::Refused`] for a
+    /// budget above the machine (P-16).
+    pub fn plan(
+        &self,
+        op: &Call,
+        session: &Session,
+        request: Request,
+        (root, own): (&Budget, u64),
+        machine: &Machine,
+    ) -> Result<Plan, PlanError> {
+        let graph = &self.file.graph;
+        let lists = self.lists();
+        let mut facts = self.file.facts.clone();
+        facts.stored = self.file.stream().map(|s| planner::Stored::of(s));
+        facts.hints = Hints::of(lists.file, graph.directed(), graph.nodes())
+            .map_err(|e| PlanError::Run(RunError::Stored(e)))?;
+        match self.call {
+            Some((budget, after)) => {
+                facts.opened = budget.peak();
+                facts.held = budget.used() + after;
+            }
+            None => facts.held += self.held(),
+        }
+        let kept =
+            run::kept(lists.file, op, graph.directed(), graph.nodes()).map_err(PlanError::Run)?;
+        facts.kept = kept.is_some();
+        // A call plans against what the process's ledger has left, beside what this graph
+        // and its session hold already, which the plan counts (ADR 0031, "Promise 2").
+        let request = session.request(&lists, request).within(root, own);
+        planner::plan(op, &facts, machine, &request)
+            .map(|p| p.with_measured(kept))
+            .map_err(PlanError::Refused)
+    }
+}
+
+/// Why a call could not be planned.
+#[derive(Debug)]
+pub enum PlanError {
+    /// The file's table of results cannot be read.
+    Run(RunError),
+    /// The budget asked for is more than the machine has (P-16).
+    Refused(Box<Refusal>),
+}
+
+/// Commits `output`, the result of `op` on the graph of `file`, computed from `started`
+/// on, to the file at its path, unless it holds another graph now; another process that
+/// writes it is waited for, a few seconds at most. The provenance names this engine.
+///
+/// # Errors
+///
+/// Why the result could not be kept, in words.
+pub fn keep<S: ByteSource + Sync>(
+    file: &GraphFile<S>,
+    op: &Call,
+    output: &Table,
+    started: Option<i64>,
+    memory: &Memory,
+) -> Result<(), String> {
+    let path = file.path().ok_or("the graph is not in a file")?;
+    let graph = file
+        .graph
+        .container()
+        .graph_identity()
+        .map_err(|e| e.to_string())?;
+    let mut wait = FIRST_WAIT;
+    let mut attempt = 1;
+    let sink = loop {
+        match FileSink::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::ResourceBusy && attempt < KEEP_ATTEMPTS => {
+                std::thread::sleep(wait);
+                wait *= 2;
+                attempt += 1;
+            }
+            other => break other.map_err(|e| e.to_string())?,
+        }
+    };
+    let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
+    if writer.graph_identity().ok() != Some(graph) {
+        return Err(format!(
+            "{} was replaced by another graph while the result was computed",
+            path.display()
+        ));
+    }
+    let about = Provenance {
+        engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
+        started,
+        finished: now_ns(),
+        ..Provenance::default()
+    };
+    let directed = file.graph.directed();
+    run::store(&mut writer, op, (graph, directed), &about, output, memory)
+        .map_err(|e| e.to_string())?;
+    writer.commit().map(drop).map_err(|e| e.to_string())
+}

@@ -7,6 +7,7 @@
 //! of every other error (`docs/ux-contract.md` § 6.1), exit status 2.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::failure::{Failure, usage};
 use crate::render::{Style, parse_size};
-use crate::{compact, export, info, ingest, run, verify};
+use crate::{compact, export, info, ingest, operations, run, verify};
 
 /// The command line.
 #[derive(Debug, Parser)]
@@ -24,21 +25,26 @@ use crate::{compact, export, info, ingest, run, verify};
     version,
     disable_version_flag = true,
     disable_help_subcommand = true,
+    arg_required_else_help = true,
     override_help = crate::HELP
 )]
 struct Everygraph {
     /// Prints the version.
     #[arg(long, action = clap::ArgAction::Version)]
     version: Option<bool>,
+    /// Prints the JSON usage.
+    #[arg(long)]
+    json_usage: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 /// A command.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     Ingest(ingest::Args),
-    Run(run::Args),
+    Run(run::RunArgs),
+    Explain(run::ExplainArgs),
     Info(info::Args),
     Export(export::Args),
     Verify(verify::Args),
@@ -91,6 +97,12 @@ fn threads(text: &str) -> Result<NonZeroUsize, String> {
         .map_err(|_| "a positive whole number".to_owned())
 }
 
+/// A whole number of either sign: an option of type `int` (`--seed`). Its range is the
+/// registry's.
+pub(crate) fn int(text: &str) -> Result<i64, String> {
+    text.parse().map_err(|_| "a whole number".to_owned())
+}
+
 /// A count: `--top`, `--max-iter`, `--max-hops`.
 pub(crate) fn count(text: &str) -> Result<u32, String> {
     text.parse()
@@ -108,8 +120,8 @@ pub(crate) fn real(text: &str) -> Result<f64, String> {
     text.parse().map_err(|_| "a number".to_owned())
 }
 
-/// The command asked for, or `None` when the help or the version was printed; the
-/// exit status of that.
+/// The command asked for, or the exit status when the help, the version or the JSON
+/// usage was printed.
 ///
 /// # Errors
 ///
@@ -117,7 +129,15 @@ pub(crate) fn real(text: &str) -> Result<f64, String> {
 pub(crate) fn parse(args: &[OsString]) -> Result<Result<Command, u8>, Failure> {
     let all = std::iter::once(OsString::from("everygraph")).chain(args.iter().cloned());
     match Everygraph::try_parse_from(all) {
-        Ok(cli) => Ok(Ok(cli.command)),
+        Ok(cli) if cli.json_usage => {
+            let usage = operations::usage(&everygraph_engine::listing());
+            let _ = writeln!(std::io::stdout(), "{usage}");
+            Ok(Err(0))
+        }
+        Ok(cli) => cli
+            .command
+            .map(Ok)
+            .ok_or_else(|| usage("everygraph needs a COMMAND.".into(), "")),
         Err(e) => match e.kind() {
             ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
                 print!("{}", Style::stdout().symbols(&e.to_string()));
@@ -138,11 +158,19 @@ fn from_clap(e: &clap::Error, args: &[OsString]) -> Failure {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    let names: Vec<&str> = everygraph_engine::listing()
+        .iter()
+        .map(|l| l.entry.name)
+        .collect();
+    let verb = words
+        .first()
+        .map(String::as_str)
+        .filter(|w| matches!(*w, "run" | "explain"));
     let command = match words.first().map(String::as_str) {
-        Some("run") => words
+        Some(verb @ ("run" | "explain")) => words
             .get(1)
-            .filter(|w| run::NAMES.contains(&w.as_str()))
-            .map_or_else(|| "run".to_owned(), |name| format!("run {name}")),
+            .filter(|w| names.contains(&w.as_str()))
+            .map_or_else(|| verb.to_owned(), |name| format!("{verb} {name}")),
         Some(c @ ("ingest" | "info" | "export" | "verify" | "compact")) => c.to_owned(),
         _ => String::new(),
     };
@@ -160,9 +188,7 @@ fn from_clap(e: &clap::Error, args: &[OsString]) -> Failure {
         ErrorKind::UnknownArgument => {
             format!("{name} takes no {arg}; it is one argument too many.")
         }
-        ErrorKind::InvalidSubcommand
-            if command.starts_with("run") || words.first().is_some_and(|w| w == "run") =>
-        {
+        ErrorKind::InvalidSubcommand if verb.is_some() => {
             format!(
                 "Unknown algorithm {}.",
                 context(ContextKind::InvalidSubcommand)
@@ -193,7 +219,7 @@ fn from_clap(e: &clap::Error, args: &[OsString]) -> Failure {
             format!("{name} needs a {missing}.")
         }
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            format!("{name} needs a NAME: {}.", run::NAMES.join(", "))
+            format!("{name} needs a NAME: {}.", names.join(", "))
         }
         ErrorKind::TooManyValues | ErrorKind::NoEquals => format!("{option} takes no value."),
         ErrorKind::ArgumentConflict => {
@@ -215,8 +241,8 @@ fn from_clap(e: &clap::Error, args: &[OsString]) -> Failure {
         }
     };
     let failure = usage(what, &command);
-    if e.kind() == ErrorKind::InvalidSubcommand && words.first().is_some_and(|w| w == "run") {
-        return failure.why(vec![format!("run takes {}.", run::NAMES.join(", "))]);
+    if let (ErrorKind::InvalidSubcommand, Some(verb)) = (e.kind(), verb) {
+        return failure.why(vec![format!("{verb} takes {}.", names.join(", "))]);
     }
     failure
 }

@@ -37,7 +37,7 @@ fn graph(group: &str, name: &str) -> std::path::PathBuf {
 fn rows(dir: &Path, args: &[&str]) -> BTreeMap<String, Vec<Value>> {
     let mut all = vec!["run"];
     all.extend_from_slice(args);
-    all.extend_from_slice(&["--json", "--top", "1000"]);
+    all.push("--json");
     let out = run(dir, &all);
     assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
     let doc = document(&out);
@@ -166,6 +166,46 @@ fn whole_graph_results_equal_an_independent_computation() {
     assert!((sum - 1.0).abs() < 1e-12);
 }
 
+/// D-16: on a directed file, which holds its in-lists, the operations that read them
+/// run: `bfs` follows the edges the other way and both ways, `kcore` and the degrees
+/// ignore direction, and `pagerank` pulls along the in-lists, its scores summing to 1.
+#[test]
+fn a_directed_file_runs_what_reads_its_in_lists() {
+    let dir = graph("commands", "directed");
+    std::fs::write(dir.join("d.txt"), EDGES).unwrap();
+    let out = run(&dir, &["ingest", "d.txt", "--directed"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // The edges reversed: a ← b ← c ← a, i ← c, d ← e ← f.
+    let into = first(rows(&dir, &["bfs", "d.eg", "a", "--direction", "in"]));
+    for (v, d) in [("a", 0), ("c", 1), ("b", 2)] {
+        assert_eq!(into[v], d, "{v}");
+    }
+    for v in ["i", "d", "e", "f", "h"] {
+        assert!(into[v].is_null(), "{v}");
+    }
+    let both = first(rows(&dir, &["bfs", "d.eg", "i", "--direction", "both"]));
+    let undirected = first(rows(&dir, &["bfs", "g.eg", "i"]));
+    assert_eq!(both, undirected);
+    assert_eq!(
+        first(rows(&dir, &["kcore", "d.eg"])),
+        first(rows(&dir, &["kcore", "g.eg"]))
+    );
+    let degrees = rows(&dir, &["degrees", "d.eg"]);
+    let undirected = first(rows(&dir, &["degrees", "g.eg"]));
+    for (v, row) in &degrees {
+        let (inn, out, degree) = (&row[0], &row[1], &row[2]);
+        assert_eq!(degree, &undirected[v], "{v}");
+        assert_eq!(
+            inn.as_u64().unwrap() + out.as_u64().unwrap(),
+            undirected[v].as_u64().unwrap(),
+            "{v}"
+        );
+    }
+    let ranks = first(rows(&dir, &["pagerank", "d.eg"]));
+    let sum: f64 = ranks.values().map(|x| x.as_f64().unwrap()).sum();
+    assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+}
+
 #[test]
 fn results_do_not_depend_on_the_order_or_the_names_of_the_input() {
     let dir = graph("commands", "relabel");
@@ -203,7 +243,7 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     // The facts of the run that made it: its kernel's and the executor's.
     assert!(computed["meta"]["iterations"].as_u64().unwrap() > 0);
     let measured = &computed["meta"]["run"];
-    assert_eq!(measured["regime"], "mapped");
+    assert!(measured["regime"].is_string(), "{measured}");
     assert!(measured["peak_memory_bytes"].as_u64().unwrap() > 0);
     assert!(measured["wall_ns"].as_u64().is_some());
     let out = run(&dir, &["run", "pagerank", "g.eg", "--json"]);
@@ -488,14 +528,16 @@ fn every_failure_has_its_exit_status_and_one_document() {
     std::fs::write(dir.join("taken.csv"), "mine").unwrap();
     let cases: &[(&[&str], u8, &str)] = &[
         (&["run", "bfs", "g.eg", "zz"], 6, "UnknownNode"),
-        (&["run", "pagerank", "d.eg"], 2, "Unsupported"),
-        (&["run", "kcore", "d.eg"], 2, "Unsupported"),
-        (&["run", "triangles", "g.eg"], 2, "UsageError"),
-        (&["run", "components", "g.eg", "--strong"], 2, "UsageError"),
+        (&["run", "components", "g.eg", "--strong"], 2, "Unsupported"),
         (
-            &["run", "bfs", "g.eg", "a", "--direction", "in"],
+            &["run", "triangles", "g.eg", "--use-direction"],
             2,
             "Unsupported",
+        ),
+        (
+            &["run", "components", "d.eg", "--strong", "--weight", "w"],
+            2,
+            "UsageError",
         ),
         (
             &["run", "pagerank", "g.eg", "--max-hops", "2"],
@@ -632,25 +674,67 @@ fn numbers_out_of_range_are_said_in_sentences() {
     }
 }
 
+/// Every call of the registry, as the JSON usage lists it, on an undirected and a
+/// directed graph: below the smallest budget its plan names it is refused before any
+/// work, and at that budget it runs (#425). A call the graph cannot take is
+/// `Unsupported`; a plan without a bound names no smallest budget.
 #[test]
-fn a_refusal_for_memory_claims_no_exact_smallest_budget() {
-    let dir = graph("commands", "budget");
-    // The reserve of one thread and the graph file, and 1 kB for the run itself.
-    let mapped = std::fs::metadata(dir.join("g.eg")).unwrap().len();
-    let budget = format!("{}", everygraph_core::reserve(1, mapped, 1000) + 1000);
-    let args = [
-        "run", "pagerank", "g.eg", "-m", &budget, "-t", "1", "--json",
-    ];
-    let out = run(&dir, &args);
-    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
-    let doc = document(&out);
-    schema::check("error", &doc).unwrap();
-    assert!(doc["smallest_budget_bytes"].is_null(), "{doc}");
+fn every_call_runs_at_the_smallest_budget_its_plan_names() {
+    let dir = graph("commands", "smallest");
+    std::fs::write(dir.join("d.txt"), EDGES).unwrap();
+    let out = run(&dir, &["ingest", "d.txt", "--directed"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let usage = document(&run(&dir, &["--json-usage"]));
+    // Enough for the process and the opening of a tiny graph, not for a run.
+    let start = format!("{}", everygraph_core::PROCESS_RESERVE + 100_000);
+    let (mut ran, mut unsupported, mut unbounded) = (0, 0, 0);
+    for op in usage["operations"].as_array().unwrap() {
+        let name = op["name"].as_str().unwrap();
+        let flags = op["flags"].as_array().unwrap().iter();
+        let variants = std::iter::once(None).chain(flags.map(|f| f[1]["option"].as_str()));
+        for flag in variants {
+            for graph in ["g.eg", "d.eg"] {
+                let mut args = vec!["run", name, graph];
+                for p in op["params"].as_array().unwrap() {
+                    if p.get("argument").is_some() {
+                        args.push("a");
+                    }
+                }
+                args.extend(flag);
+                let at = |budget: &str, json: bool| {
+                    let mut all = args.clone();
+                    all.extend(["--memory", budget]);
+                    if json {
+                        all.push("--json");
+                    }
+                    run(&dir, &all)
+                };
+                let out = at(&start, true);
+                let doc = document(&out);
+                if out.status.code() == Some(2) {
+                    assert_eq!(doc["error"], "Unsupported", "{args:?}: {doc}");
+                    unsupported += 1;
+                    continue;
+                }
+                assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+                // A plan without a bound names the least it needs, and no budget.
+                let Some(smallest) = doc["smallest_budget_bytes"].as_u64() else {
+                    assert!(doc["needs_bytes"].as_u64().is_some(), "{args:?}: {doc}");
+                    unbounded += 1;
+                    continue;
+                };
+                let out = at(&format!("{}", smallest - 1), false);
+                assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+                let out = at(&format!("{smallest}"), false);
+                assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+                ran += 1;
+            }
+        }
+    }
     assert!(
-        doc["why"].as_str().unwrap().starts_with("pagerank needs "),
-        "{doc}"
+        ran >= 2 * 7 && unsupported >= 2,
+        "{ran} ran, {unsupported} unsupported, {unbounded} without a bound"
     );
-    assert!(stderr(&out).contains("at least this"), "{}", stderr(&out));
 }
 
 #[test]

@@ -439,6 +439,7 @@ target, and no criterion is written as "within N×" or "under N seconds".
 | `everygraph-community` | Leiden, the community table and modularity; the map hierarchy | yes, built and linted in CI |
 | `everygraph-map` | layout, the `.egmap` file format, tile builder | yes, built and linted in CI |
 | `everygraph-query` | point queries, shortest paths, views | yes, built and linted in CI |
+| `everygraph-host` | what the command line and Python share around the engine's calls: a graph file opened for calls, its parts and plan in the process's ledger, the machine probed, a result kept in its file | no |
 | `everygraph-cli` | the `everygraph` command | no |
 | `everygraph-py` | Python bindings | no |
 | `everygraph-wasm` | browser bindings | yes, built in CI |
@@ -466,8 +467,9 @@ one line in its crate's `operations()`. `everygraph-engine` collects the lists; 
 dispatches, plans and keeps results through the entries, and the determinism grid and the
 planner's bound checks pick the entry up. A new entry lands `experimental`. Python makes
 a `Graph` method of it at import (`everygraph/_operations.py`); run
-`tools/python_stubs.py` to write its stub, which CI checks. The command line still names
-each operation in its own code until `f1-08-cli-planner` derives it from the registry.
+`tools/python_stubs.py` to write its stub, which CI checks. The command line makes a
+subcommand of `run` and `explain` of it, with its options, help and JSON usage
+(`everygraph-cli/src/operations.rs`).
 
 "Must build for wasm32": CI builds the core, `everygraph-ingest` and the empty
 `everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
