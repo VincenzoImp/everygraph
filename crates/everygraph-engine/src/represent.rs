@@ -109,16 +109,17 @@ fn raw_work(g: &Graph, _: usize, _: InLists) -> Built {
     }
 }
 
-/// The in-lists a file does not hold, before they are built: no list longer than the
+/// The in-lists a file does not hold, before they are built: their size as the graph's
+/// statistics count it ([`Graph::in_size`]); where they do not, no list longer than the
 /// graph's nodes or entries, and records of at most [`record_bound`] bytes, `⌈d/4⌉ + 4d`
 /// for a list of `d` entries.
 #[must_use]
 pub fn in_lists_bound(g: &Graph) -> InLists {
     let n = u64::from(g.nodes);
-    InLists {
+    g.in_size.unwrap_or(InLists {
         data_bytes: 4 * g.entries + g.entries.div_ceil(4) + n,
         max_degree: u32::try_from(g.entries.min(n)).unwrap_or(u32::MAX),
-    }
+    })
 }
 
 /// The offsets (8 per node) and targets (4 per entry) of the transposed lists, the out-
@@ -159,6 +160,7 @@ pub fn projection_graph(g: &Graph, inn: InLists) -> Graph {
         held: 0,
         opened: 0,
         inn: None,
+        in_size: None,
         ..g.clone()
     }
 }

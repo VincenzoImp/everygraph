@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::{
-    AdjacencyIndex, AdjacencyStats, DegreeProfile, IndexBuilder, ListCounts, append_record, encode,
-    encode_events,
+    AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, IndexBuilder, ListCounts,
+    append_record, encode, encode_events,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
@@ -923,15 +923,20 @@ fn the_adjacency_of_a_result_is_checked_but_is_not_the_graph() {
     );
 }
 
-/// The triangle with a pendant node and a loop, and its `.stats` section as `damage`
-/// leaves the section's bytes; the section's hash is that of the damaged bytes.
-fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+/// The triangle with a pendant node and a loop, and its `.stats` section, of version 2
+/// or `older`, as `damage` leaves the section's bytes; the section's hash is that of
+/// the damaged bytes.
+fn stats_of_version(older: bool, damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut lists = triangle();
     lists[3].push(3);
     let (mut offsets, mut targets) = (vec![0u64], Vec::new());
     let mut counts = ListCounts::default();
+    let mut in_lists = InListsCounter::new(&Memory::unlimited(), 4).unwrap();
     for (v, list) in (0..).zip(&lists) {
         counts.add_list(v, list.iter().copied());
+        for &t in list {
+            in_lists.add(v, t);
+        }
         targets.extend_from_slice(list);
         offsets.push(targets.len() as u64);
     }
@@ -942,7 +947,11 @@ fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let hash = |name| w.get(name).unwrap().hash;
     let binding =
         AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
-    let mut stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes(&binding);
+    let mut stats = AdjacencyStats::new(DegreeProfile::of(&index), counts);
+    if !older {
+        stats = stats.with_in_lists(in_lists.finish());
+    }
+    let mut stats = stats.to_bytes(&binding);
     damage(&mut stats);
     w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)
         .unwrap();
@@ -955,15 +964,28 @@ fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     w.into_sink().into_inner()
 }
 
-/// `verify --deep` counts every field of a `.stats` section again: a section written
-/// with its counts is intact, and one with any count or its binding changed, behind a
-/// valid hash, is a problem of that section, whether the change breaks a rule of the
-/// record or only disagrees with the lists. A record of a later version, or longer than
-/// version 1, is noted as unchecked, as readers ignore it.
+/// [`stats_of_version`] 2.
+fn with_stats(damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    stats_of_version(false, damage)
+}
+
+/// `verify --deep` counts every field of a `.stats` section again, the in-lists' size
+/// included: a section written with its counts is intact, and one with any count or its
+/// binding changed, behind a valid hash, is a problem of that section, whether the
+/// change breaks a rule of the record or only disagrees with the lists. A version-1
+/// record, without the in-lists, is intact too. A record of a later version, or longer
+/// than its version gives, is noted as unchecked, as readers ignore it.
 #[test]
 fn every_count_of_a_stats_section_is_counted_again() {
     let sound = with_stats(|_| {});
     assert!(check(&sound, Depth::Deep).is_intact());
+    let older = check(&stats_of_version(true, |_| {}), Depth::Deep);
+    assert!(older.is_intact() && older.unchecked.is_empty(), "{older:?}");
+    let file = stats_of_version(true, |b| b[16] ^= 1);
+    assert_eq!(
+        problems(&file)[0].what,
+        "it was counted from other index or data sections"
+    );
     let len = AdjacencyStats::section_bytes(4);
     for at in (16..len).step_by(8).filter(|&at| at != 104) {
         for change in [1u64, u64::MAX] {
@@ -983,6 +1005,14 @@ fn every_count_of_a_stats_section_is_counted_again() {
     // Only the counts the lists alone give: the problem names them.
     let file = with_stats(|b| b[72] += 1);
     assert_eq!(problems(&file)[0].what, "its loops differ from the lists");
+    let file = with_stats(|b| {
+        let at = b.len() - 8;
+        b[at] += 1;
+    });
+    assert_eq!(
+        problems(&file)[0].what,
+        "its in-lists' data bytes differ from the lists"
+    );
     let file = with_stats(|b| b[16] ^= 1);
     assert_eq!(
         problems(&file)[0].what,
@@ -996,7 +1026,7 @@ fn every_count_of_a_stats_section_is_counted_again() {
     );
     for later in [
         with_stats(|b| b.push(0)),
-        with_stats(|b| b[8] = 2),
+        with_stats(|b| b[8] = 3),
         with_stats(|b| b.resize(9000, 1)),
     ] {
         let report = check(&later, Depth::Deep);

@@ -21,7 +21,7 @@ use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, NodeArray, ReadMo
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
 use everygraph_format::container::Container;
-use everygraph_ingest::graph::Graph;
+use everygraph_ingest::graph::{Graph, Stats};
 use everygraph_io::{FileRange, FileSource, MmapSource, ProcMemoryProbe};
 use everygraph_kernels::operation::Value as Arg;
 use everygraph_kernels::result::regime_name;
@@ -137,6 +137,8 @@ pub struct Cell {
 /// data part as a file range for the streams.
 struct Opened {
     file: Graph<MmapSource>,
+    /// The statistics of its adjacencies, which the planner reads, held in the budget.
+    _stats: (Stats, Option<Stats>),
     part: FileRange,
     facts: planner::Graph,
     machine: Machine,
@@ -163,12 +165,19 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
     let file = open_graph(path, memory)?;
     let shown = Some(path.display().to_string());
     let bytes = file.container().source().len();
+    let stats = file
+        .stats(memory)
+        .map_err(|e| fail("cannot read", path)(&e))?;
+    let in_stats = file
+        .in_stats(memory)
+        .map_err(|e| fail("cannot read", path)(&e))?;
     let mut facts = planner::Graph {
         directed: file.directed(),
-        ..planner::Graph::of(file.index(), shown, bytes, file.edges())
+        in_size: stats.in_lists,
+        ..planner::Graph::of(file.index(), &stats.profile, shown, bytes, file.edges())
     };
-    if let Some(inn) = file.in_index() {
-        facts = facts.with_in(inn);
+    if let (Some(inn), Some(in_stats)) = (file.in_index(), &in_stats) {
+        facts = facts.with_in(inn, &in_stats.profile);
     }
     let data = file.data().map_err(|e| fail("cannot read", path)(&e))?;
     let start = data.offset();
@@ -185,6 +194,7 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
     };
     Ok(Opened {
         file,
+        _stats: (stats, in_stats),
         part,
         facts,
         machine,

@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::{
-    AdjacencyIndex, AdjacencyStats, DegreeProfile, ListCounts, encode,
+    AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, ListCounts, encode,
 };
 use everygraph_format::columns::{Bits, ColumnError, ColumnSpec, ColumnType, Values, write_column};
 use everygraph_format::container::{
@@ -308,8 +308,12 @@ fn graph(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
     }
     let e = encode(&offsets, &lists.concat()).unwrap();
     let mut counts = ListCounts::default();
+    let mut in_lists = InListsCounter::new(&Memory::unlimited(), n).unwrap();
     for (v, list) in (0..).zip(&lists) {
         counts.add_list(v, list.iter().copied());
+        for &t in list {
+            in_lists.add(v, t);
+        }
     }
     let index = AdjacencyIndex::parse(&e.index).unwrap();
     w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)?;
@@ -317,7 +321,9 @@ fn graph(w: &mut Writer<Mem>, op: &[u8]) -> Result<(), ContainerError> {
     let hash = |name| w.get(name).map_or([0; 32], |e| e.hash);
     let binding =
         AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
-    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts).to_bytes(&binding);
+    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts)
+        .with_in_lists(in_lists.finish())
+        .to_bytes(&binding);
     w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)?;
     let values: Vec<u32> = (0..n).map(|v| v * u32::from(op[3])).collect();
     let spec = ColumnSpec::new("c", ColumnType::UInt32, u64::from(n));

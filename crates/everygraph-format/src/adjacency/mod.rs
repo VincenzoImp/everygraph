@@ -20,8 +20,9 @@
 //!
 //! The **statistics** of an adjacency ([`AdjacencyStats`], its `.stats` section) are
 //! counts of its lists that a planner reads without a pass over them: a degree
-//! histogram, hubs, entries per node range, loops and log-gap bits. A file without the
-//! section gets its degree counts from the index ([`DegreeProfile::of`]).
+//! histogram, hubs, entries per node range, loops and log-gap bits, and the size of the
+//! in-lists ([`InLists`], counted by [`InListsCounter`]). A file without the section
+//! gets its degree counts from the index ([`DegreeProfile::of`]).
 //!
 //! [`encode`] encodes a CSR held in memory. A build that does not hold the graph writes
 //! the same bytes list by list: [`append_record`] for the data, [`IndexBuilder`] for the
@@ -75,8 +76,8 @@ pub use index::AdjacencyIndex;
 pub use merge::{merge, union_degrees};
 pub use simd::Decoder;
 pub use stats::{
-    AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, LINE_SHIFT, ListCounts, MAX_RANGES,
-    MAX_SECTION_BYTES, STATS_HEAP_BYTES,
+    AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, InLists, InListsCounter, LINE_SHIFT, ListCounts,
+    MAX_RANGES, MAX_SECTION_BYTES, STATS_HEAP_BYTES,
 };
 pub use stream::{
     IndexBuilder, append_record, encode_events, events_section_bytes, index_bytes_bound,

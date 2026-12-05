@@ -16,8 +16,8 @@ use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryKind, ReadError, Reservation, widen,
 };
 use everygraph_format::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError, ListCounts,
-    MAX_SECTION_BYTES, STATS_HEAP_BYTES,
+    AdjacencyEvents, AdjacencyIndex, AdjacencyStats, DegreeProfile, FormatError, InLists,
+    ListCounts, MAX_SECTION_BYTES, STATS_HEAP_BYTES,
 };
 use everygraph_format::container::{Container, ContainerError, Kind, Section};
 use everygraph_format::verify::{Depth, verify};
@@ -152,22 +152,23 @@ impl Lists {
             }
             _ => None,
         };
-        let (degrees, lists) = match read {
+        let (profile, lists, in_lists) = match read {
             Some(read) => {
-                let (degrees, lists) = read.into_parts();
-                (degrees, Some(lists))
+                let (degrees, lists, in_lists) = read.into_parts();
+                (degrees, Some(lists), in_lists)
             }
             None => {
                 held.try_grow(widen(STATS_HEAP_BYTES))
                     .map_err(OpenError::Budget)?;
-                (DegreeProfile::of(index), None)
+                (DegreeProfile::of(index), None, None)
             }
         };
-        held.try_resize(widen(degrees.heap_bytes()))
+        held.try_resize(widen(profile.heap_bytes()))
             .map_err(OpenError::Budget)?;
         Ok(Stats {
-            degrees,
+            profile,
             lists,
+            in_lists,
             held,
         })
     }
@@ -179,9 +180,12 @@ impl Lists {
 pub struct Stats {
     /// The degree counts: from the `.stats` section, or, for a file without one that
     /// this reader can use, counted from the index. The same either way.
-    pub degrees: DegreeProfile,
+    pub profile: DegreeProfile,
     /// The loops and log-gap bits, from the `.stats` section; `None` without one.
     pub lists: Option<ListCounts>,
+    /// The size of the in-lists, from a `.stats` section of version 2; `None` (not
+    /// known) without one.
+    pub in_lists: Option<InLists>,
     /// What the budget holds for them.
     pub held: Reservation,
 }

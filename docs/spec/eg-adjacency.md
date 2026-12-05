@@ -1,7 +1,8 @@
 # Compressed adjacency: byte layout, version 1
 
 Status: specification for 0.1, written by #30 (`plan/issues/m2-03-adjacency-codec.md`);
-the `.stats` section (§ 3.3) by #422 (`plan/issues/f1-05-graph-stats.md`).
+the `.stats` section (§ 3.3) by #422 (`plan/issues/f1-05-graph-stats.md`), its version 2
+(the size of the in-lists) by #424 (`plan/issues/f1-07-planner-v2.md`).
 **Revision 2, 2026-11-25 (ADR 0028):** an adjacency stores pairs, and the events of a pair
 are found through a third byte string, the `.events` section (§ 3.1), announced by index
 flag bit 1 (§ 3); flag bit 0 is reserved (§ 3); the block rule no longer fixes the order of
@@ -193,9 +194,9 @@ planner, `explain` and the graph profile read without a pass over the lists. The
 writes one for each adjacency it writes (out, and in on a directed graph), counted in
 the pass that writes the index; it is a function of the index and the data alone. The
 section is optional: a reader that finds none takes the counts that the index gives from
-one pass over the index (every field but `loops` and `gap_bits`), and goes without the
-other two. It does not enter the graph identity (`eg-container.md` § 6), and `compact`
-copies it as any section.
+one pass over the index (every field but `loops`, `gap_bits` and the in-lists), and goes
+without the others: they are not known, never 0. It does not enter the graph identity
+(`eg-container.md` § 6), and `compact` copies it as any section.
 
 ```
 offset  size     field
@@ -215,6 +216,9 @@ offset  size     field
 112     33 × 8   lists          lists per degree bucket k, k = 0 … 32
 376     33 × 8   bucket_entries entries of those lists, per bucket
 640     r × 8    range_entries  entries of the lists of each range, in node order
+                 (version 2 only:)
+640+8r  8        in_max_degree  the longest in-list (below)
+648+8r  8        in_data_bytes  the bytes of the in-lists' data part (below)
 ```
 
 - **Binding.** `sections` is BLAKE3 of the 32-byte hashes, in the table of contents, of
@@ -231,13 +235,22 @@ offset  size     field
 - **Log-gap bits.** For each entry, its gap `g`: `|x_0 − v|` for the first neighbour of
   `v`, `x_j − x_{j−1}` for each later one; then `⌊log2 g⌋ + 1` bits, and 0 bits for
   `g = 0`. `gap_bits` is their sum over all entries.
+- **In-lists.** The in-lists of an adjacency are its transpose: the list of `t` holds
+  each `v` whose list holds `t`. `in_max_degree` is the longest of them and
+  `in_data_bytes` the length of their data part as § 1 encodes it, `Σ_t (⌈d_t/4⌉ + the
+  bytes of its words)`. For the out-adjacency of a directed graph they are the
+  in-adjacency's (§ 3.2), whether the file holds it or not; for an in-adjacency they are
+  the out-adjacency's; for an undirected graph they are its own lists. A writer that has
+  not counted them writes version 1.
 - **Lines.** Line `i` holds the nodes `16·i … 16·i + 15`. Sixteen nodes is a fixed
   resolution of id locality, not the size of a cache line: a reader that needs the count
   at another width (8-byte values, 128-byte lines) counts it from the index. At this
   resolution, the packing factor of Balaji and Lucia (IISWC 2018, Algorithm 2) is
   `hub_lines / ⌈hubs / 16⌉`.
 
-A version-1 record is `640 + 8r` bytes, at most 8,832.
+A version-1 record is `640 + 8r` bytes, at most 8,832; a version-2 record is `656 + 8r`
+bytes, at most 8,848. A reader of version 2 reads both: a version-1 record has every
+field but the in-lists, which are then not known.
 
 **A reader uses a record only when it can trust all of it, and otherwise reads the
 section as absent** (the section is optional, and its degree counts come again from the
@@ -245,8 +258,8 @@ index): a record of a version or flags it does not know, a record longer than it
 version gives, and a record whose `sections` is not the binding of the file's index and
 data are ignored, never an error. Later counts may be appended to the record within this
 kind, under a new version; a reader ignores the fields beyond what it knows by ignoring
-the record. A version-1 record shorter than its length, or whose counts break a rule of
-§ 5, is an error.
+the record. A record of version 1 or 2 shorter than its length, or whose counts break a
+rule of § 5, is an error.
 
 Each field names its reader (a field without one is not written):
 
@@ -258,6 +271,7 @@ Each field names its reader (a field without one is not written):
 | `loops` | the graph profile; `verify` against the provenance `self_loops` |
 | `gap_bits`, `hubs`, `hub_lines` | the choice to offer a reorder, and its line in `explain` (`m2-24-bp-ordering`) |
 | `range_entries` | partition-centric layouts (`m1-08-memory-bandwidth`) |
+| `in_max_degree`, `in_data_bytes` | the planner's bound of the in-lists a directed file does not hold, which a call builds: their readers and the bytes they hold (`f1-07-planner-v2`) |
 
 Not stored, because the file already holds them: the bytes of each section (the table of
 contents), the bytes of each block (the byte offsets at the block starts, § 3), the
@@ -363,10 +377,15 @@ bucket 0); `max_degree` lies in the last bucket that holds a list, `t` (bucket 0
 there is no entry), and with `L = lists[t]`, `max_degree + (L − 1)·2^(t−1) ≤
 bucket_entries[t] ≤ L·max_degree`; `loops ≤ entries`, `gap_bits ≤ 32·entries` and
 `gap_bits + loops ≥ entries` (only the first entry of a list can have a gap of 0, and
-only a loop); `hubs ≤ nodes` and `⌈hubs / 16⌉ ≤ hub_lines ≤ min(hubs, ⌈nodes / 16⌉)`.
+only a loop); `hubs ≤ nodes` and `⌈hubs / 16⌉ ≤ hub_lines ≤ min(hubs, ⌈nodes / 16⌉)`;
+in version 2, `in_max_degree` is 0 exactly when `entries` is, `in_max_degree ≤ min(nodes,
+entries)` and `in_max_degree · nodes ≥ entries`, and with `c = ⌈entries / 4⌉` and
+`C = ⌊(entries + 3·min(nodes, entries)) / 4⌋`, `entries + c ≤ in_data_bytes ≤
+4·entries + C` (the control bytes and 1 to 4 bytes a word).
 These make one stored form for the counts' shape; whether the counts are those of the
 lists only a pass over the lists tells: `everygraph verify --deep` counts every field
-again and compares, and reports a record bound to other sections. The counts are
+again and compares (the in-lists in one pass in node order, 8 bytes a node), and reports
+a record bound to other sections. The counts are
 estimates to a reader that has not checked them so: none sizes a buffer that a decoder
 writes into.
 
@@ -403,6 +422,7 @@ guesses. Node ids wider than 32 bits (DESIGN D3, a later build) are a new versio
 words are 32-bit here. The `.events` section has its own version field, under the same
 rule. The `.stats` section has one too, but since the section is optional a reader
 ignores a record of a version it does not know instead of refusing the file (§ 3.3).
+Version 2 appends the size of the in-lists; a reader of version 2 reads version 1 too.
 
 **Revision 2 keeps version 1** for the index and the data. Revision 1's own text already
 required every list to be strictly increasing (§ 1: `x_0 < x_1 < …`,

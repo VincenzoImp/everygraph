@@ -40,14 +40,15 @@ use everygraph_core::{
     MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
 };
 use everygraph_engine::planner::{
-    self, Force, Graph, Machine, Origin, Plan, Refusal, Regime, Request, Stage, Tier, advice,
+    self, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request, Stage, Tier,
+    advice,
 };
 use everygraph_engine::run::{
     self, Call, Column, Lists, Output, RunError, Session, Table, execute,
 };
 use everygraph_format::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, Encoded, IndexBuilder, append_record, encode, encode_events,
-    merge,
+    AdjacencyEvents, AdjacencyIndex, DegreeProfile, Encoded, IndexBuilder, append_record, encode,
+    encode_events, merge,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
@@ -242,21 +243,33 @@ impl Events {
 }
 
 /// A test graph as a graph file holds it: its out-adjacency and, for a directed graph,
-/// its in-adjacency; with the events of each when some pair repeats.
+/// its in-adjacency and the size of its in-lists, which the statistics keep when the
+/// in-adjacency is left out; with the events of each when some pair repeats.
 struct Stored {
     out: Side,
     inn: Option<Side>,
+    in_size: Option<InLists>,
     events: [Option<Events>; 2],
     file: File,
     directed: bool,
 }
 
+/// The size of the lists of `side`: the in-lists of their transpose.
+fn size(side: &Side) -> InLists {
+    InLists {
+        data_bytes: side.index.data_bytes(),
+        max_degree: DegreeProfile::of(&side.index).max_degree(),
+    }
+}
+
 impl Stored {
     fn new(offsets: Vec<u64>, targets: Vec<u32>, directed: bool) -> Self {
         let out = Side::new(offsets, targets);
+        let inn = directed.then(|| Side::inn(&out));
         Self {
             file: graph_file(&out, None),
-            inn: directed.then(|| Side::inn(&out)),
+            in_size: inn.as_ref().map(size),
+            inn,
             events: [None, None],
             out,
             directed,
@@ -302,6 +315,7 @@ impl Stored {
         };
         Self {
             file: graph_file(&out, None),
+            in_size: inn.as_ref().map(size),
             inn,
             events: [Some(out_events), in_events],
             out,
@@ -340,15 +354,17 @@ impl Stored {
         let bytes = self.out.index.data_bytes();
         let graph = Graph {
             directed: self.directed,
+            in_size: self.in_size,
             ..Graph::of(
                 &self.out.index,
+                &DegreeProfile::of(&self.out.index),
                 Some("graphs/test.eg".into()),
                 bytes,
                 self.out.index.entries(),
             )
         };
         let mut graph = match &self.inn {
-            Some(inn) => graph.with_in(&inn.index),
+            Some(inn) => graph.with_in(&inn.index, &DegreeProfile::of(&inn.index)),
             None => graph,
         };
         graph.stored = Some(planner::Stored::of(&self.out.part));
@@ -917,6 +933,169 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_directed_graphs() {
         let mut bare = directed(n.max(2), m, seed);
         bare.inn = None;
         assert!(check_against(&format!("directed {n}, no in-lists"), &bare, &s) > 0);
+    }
+}
+
+/// The in-lists a directed file lacks are planned from its statistics: their size is
+/// that of the in-adjacency the file would hold, below the bound that nodes and entries
+/// give, so the plan that builds them needs less; and at the smallest budget it names,
+/// the run fits within its peak.
+#[test]
+fn the_in_lists_a_file_lacks_are_planned_from_its_statistics() {
+    for (n, m, seed) in [(40, 120, 1), (300, 900, 2), (3000, 40_000, 4)] {
+        let mut s = directed(n, m, seed);
+        let inn = s.inn.take().unwrap();
+        assert_eq!(s.in_size, Some(size(&inn)));
+        let counted = s.graph();
+        let unknown = Graph {
+            in_size: None,
+            ..s.graph()
+        };
+        let (got, bound) = (
+            everygraph_engine::represent::in_lists_bound(&counted),
+            everygraph_engine::represent::in_lists_bound(&unknown),
+        );
+        assert_eq!(got, size(&inn));
+        assert!(got.data_bytes < bound.data_bytes && got.max_degree <= bound.max_degree);
+        for op in [pagerank("full"), kcore()] {
+            let smallest = |g: &Graph| {
+                planner::plan(&op, g, &machine(), &request(1, Force::default()))
+                    .unwrap()
+                    .refusal()
+                    .unwrap()
+                    .shortfall
+                    .as_ref()
+                    .unwrap()
+                    .smallest_budget_bytes
+                    .unwrap()
+            };
+            let budget = smallest(&counted);
+            assert!(budget < smallest(&unknown), "{n} {}", op.name());
+            let (plan, out, peak) = planned(&s, &op, budget, Force::default(), &mut Session::new());
+            assert!(plan.fits() && out.is_ok(), "{n} {}: {plan}", op.name());
+            assert!(peak + s.graph().held <= budget, "{n} {}", op.name());
+        }
+    }
+}
+
+/// The edge list `text` built into a graph file by the ingest, with its in-adjacency or
+/// not; and the same file without its `.stats` sections.
+fn built(text: &str, directed: bool, in_adjacency: bool) -> [Vec<u8>; 2] {
+    use everygraph_ingest::build::{self, BuildOptions, GraphOptions, IN_STATS, OUT_STATS};
+    let reader = everygraph_ingest::text::TextReader::open(
+        MemorySource::new(text.as_bytes()),
+        &everygraph_ingest::text::TextOptions::default(),
+    )
+    .unwrap();
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let mut options = BuildOptions::new(graph, threads(1));
+    options.in_adjacency = in_adjacency;
+    let memory = Memory::unlimited();
+    let sink = MemorySource::new(Vec::new());
+    let scratch = everygraph_ingest::ids::MemoryScratch;
+    let with = build::build(&reader, &options, &memory, &scratch, sink, &build::Silent)
+        .unwrap()
+        .commit(Provenance::default())
+        .unwrap()
+        .0
+        .into_inner();
+    let mut w = Writer::update(MemorySource::new(with.clone())).unwrap();
+    for name in [OUT_STATS, IN_STATS] {
+        if w.get(name).is_some() {
+            w.remove(name).unwrap();
+        }
+    }
+    w.commit().unwrap();
+    [with, w.into_sink().into_inner()]
+}
+
+/// The planner's view of the open graph file `file` of `bytes` bytes, as Python opens
+/// it: its indexes and the statistics of its adjacencies.
+fn view<S: ByteSource + Sync>(file: &everygraph_ingest::graph::Graph<S>, bytes: u64) -> Graph {
+    let memory = Memory::unlimited();
+    let stats = file.stats(&memory).unwrap();
+    let mut graph = Graph {
+        directed: file.directed(),
+        in_size: stats.in_lists,
+        ..Graph::of(
+            file.index(),
+            &stats.profile,
+            Some("graphs/built.eg".into()),
+            bytes,
+            file.edges(),
+        )
+    };
+    if let (Some(index), Some(inn)) = (file.in_index(), file.in_stats(&memory).unwrap()) {
+        graph = graph.with_in(index, &inn.profile);
+    }
+    graph
+}
+
+/// The planner reads a graph file's statistics: the view of a file with its `.stats`
+/// sections and of the same file without them has the same counts (the nodes and
+/// entries, so the entries per node, and the longest lists), and every operation plans
+/// the same on both, at every budget tried. Without its in-adjacency, a directed file's
+/// statistics give the size of the in-lists to build; without them, the planner bounds
+/// it from above.
+#[test]
+fn a_file_without_statistics_plans_the_same() {
+    // A hub of out-lists, a hub of in-lists elsewhere, and a ring.
+    let mut text: String = (1..200).map(|i| format!("0 {i}\n")).collect();
+    text.extend((1..300).map(|i| format!("{i} 500\n")));
+    text.extend((1..400).map(|i| format!("{i} {}\n", (i * 7) % 401 + 1)));
+    for (directed, in_adjacency) in [(false, true), (true, true), (true, false)] {
+        let [with, without] = built(&text, directed, in_adjacency);
+        let memory = Memory::unlimited();
+        let open = |bytes: &[u8]| {
+            everygraph_ingest::graph::Graph::open(MemorySource::new(bytes.to_vec()), &memory)
+                .unwrap()
+        };
+        let file = open(&with);
+        // The file's length enters the plan; the sections removed shorten it.
+        let (a, b) = (
+            view(&file, with.len() as u64),
+            view(&open(&without), with.len() as u64),
+        );
+        let stats = file.stats(&memory).unwrap();
+        assert!(stats.lists.is_some(), "a .stats section");
+        let d = &stats.profile;
+        assert_eq!(
+            (a.nodes, a.entries, a.max_degree),
+            (d.nodes(), d.entries(), d.max_degree())
+        );
+        assert_eq!(a.max_degree, if directed { 199 } else { 299 });
+        assert_eq!(
+            (a.nodes, a.entries, a.max_degree),
+            (b.nodes, b.entries, b.max_degree)
+        );
+        assert_eq!((a.inn, a.held), (b.inn, b.held));
+        if directed {
+            assert_eq!(a.inn.map(|i| i.max_degree), in_adjacency.then_some(299));
+        }
+        assert_eq!(b.in_size, None);
+        let in_size = a.in_size.expect("version 2");
+        let in_built = directed && !in_adjacency;
+        let mut building = 0;
+        for op in operations(a.nodes) {
+            let plan = |g: &Graph, budget| {
+                planner::plan(&op, g, &machine(), &request(budget, Force::default())).unwrap()
+            };
+            for budget in [1, 1 << 16, 1 << 20, PLENTY] {
+                let (pa, pb) = (plan(&a, budget), plan(&b, budget));
+                if in_built && pb.in_lists().is_some() {
+                    assert_eq!(in_size.max_degree, 299);
+                    assert!(pa.peak_bytes() <= pb.peak_bytes(), "{}", op.name());
+                    building += 1;
+                } else {
+                    assert_eq!(pa.to_json(), pb.to_json(), "{} at {budget}", op.name());
+                    assert_eq!(pa.to_string(), pb.to_string());
+                }
+            }
+        }
+        assert_eq!(building > 0, in_built);
     }
 }
 
@@ -1757,7 +1936,7 @@ Plan for components() on test.eg
                 "read_mode_reason":"in place, through the graph file's memory map",
                 "resident_share":0},
             "holders":[
-                {"name":"graph indexes","stage":"pagerank","least_bytes":80,"most_bytes":80,
+                {"name":"graph indexes","stage":"pagerank","least_bytes":136,"most_bytes":136,
                     "elastic":false,"reclaimable":false},
                 {"name":"strengths","stage":"pagerank","least_bytes":56,"most_bytes":56,
                     "elastic":false,"reclaimable":false},
@@ -1770,7 +1949,7 @@ Plan for components() on test.eg
                 {"name":"read buffers","stage":"pagerank","least_bytes":0,"most_bytes":12424,
                     "elastic":false,"reclaimable":false},
                 {"name":"memory outside the ledger","stage":"pagerank","least_bytes":18874369,
-                    "most_bytes":18874393,"elastic":false,"reclaimable":false}],
+                    "most_bytes":18874394,"elastic":false,"reclaimable":false}],
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":256,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
@@ -1779,7 +1958,7 @@ Plan for components() on test.eg
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887153,"low":18874697,"high":18887153,"basis":"model"},
+                "peak_memory_bytes":{"value":18887210,"low":18874753,"high":18887210,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,
@@ -1820,7 +1999,7 @@ fn probed(dir: &std::path::Path) -> Machine {
 /// against what its plan names, and the iterations `PageRank` runs. Both are counts that
 /// do not depend on the machine's load.
 #[test]
-#[ignore = "reads csr/lj and csr/orkut under $EVERYGRAPH_DATA; run under a memory limit"]
+#[ignore = "reads export/lj and export/orkut under $EVERYGRAPH_DATA; run under a memory limit"]
 fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
     let data = std::path::PathBuf::from(std::env::var("EVERYGRAPH_DATA").unwrap());
     let words = |path: std::path::PathBuf, width: usize| -> Vec<u64> {
@@ -1831,7 +2010,7 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
             .collect()
     };
     for name in ["lj", "orkut"] {
-        let dir = data.join("csr").join(name);
+        let dir = data.join("export").join(name);
         let offsets = words(dir.join("offsets.u64"), 8);
         let targets = words(dir.join("targets.u32"), 4)
             .into_iter()
@@ -1918,43 +2097,28 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
     }
 }
 
-/// Exploratory, on twitter-sym's offsets (2.4 B entries): a forced raw copy fits the
-/// budget, and its parts each fit one allocation of at most `MAX_ALLOCATION_BYTES`.
+/// Exploratory, on the twitter-2010 graph file (1.47 B entries): a forced raw copy of
+/// its out-lists fits the budget, and its parts each hold at most one segment of
+/// targets (`Raw::PART_ENTRIES`, ADR 0002). The plan reads the file's statistics.
 #[test]
-#[ignore = "reads csr/twitter-sym/offsets.u64 under $EVERYGRAPH_DATA (333 MB); run under a memory limit"]
-fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
+#[ignore = "opens twitter-2010/twitter-2010.eg under $EVERYGRAPH_DATA (6 GB, mapped); run under a memory limit"]
+fn twitter_plans_a_raw_copy_in_parts_of_one_segment() {
     let data = std::path::PathBuf::from(std::env::var("EVERYGRAPH_DATA").unwrap());
-    let bytes = std::fs::read(data.join("csr/twitter-sym/offsets.u64")).unwrap();
-    let offsets: Vec<u64> = bytes
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+    let path = data.join("twitter-2010/twitter-2010.eg");
+    let memory = Memory::unlimited();
+    let file =
+        everygraph_ingest::graph::Graph::open(MmapSource::open(&path).unwrap(), &memory).unwrap();
+    let index = file.index();
+    let offsets: Vec<u64> = (0..=index.nodes())
+        .map(|v| index.entry_offset(everygraph_core::NodeId::new(v)).get())
         .collect();
-    let cap = everygraph_core::MAX_ALLOCATION_BYTES;
-    assert!(8 * offsets.len() as u64 <= cap);
     let parts = Raw::parts(&offsets).unwrap();
     for r in &parts {
         let entries = offsets[r.end as usize] - offsets[r.start as usize];
-        assert!(4 * entries <= cap, "{r:?}: {entries} entries");
+        assert!(entries <= Raw::PART_ENTRIES, "{r:?}: {entries} entries");
     }
-    let entries = *offsets.last().unwrap();
-    let graph = Graph {
-        path: Some("twitter-sym.eg".into()),
-        bytes: entries * 2,
-        nodes: (offsets.len() - 1) as u32,
-        edges: entries / 2,
-        entries,
-        // About 16 bits an entry (ADR 0004, #118): an estimate, for the regime only.
-        data_bytes: entries * 2,
-        max_degree: offsets.windows(2).map(|w| w[1] - w[0]).max().unwrap() as u32,
-        directed: false,
-        repeats: false,
-        kept: false,
-        held: 0,
-        opened: 0,
-        inn: None,
-        hints: everygraph_engine::hints::Hints::default(),
-        stored: None,
-    };
+    let graph = view(&file, std::fs::metadata(&path).unwrap().len());
+    assert_eq!(graph.entries, *offsets.last().unwrap());
     let bfs = search(0, None, "out");
     let budget = 16 << 30;
     for tier in [None, Some(Tier::Raw)] {
@@ -1968,7 +2132,7 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         };
         let plan = planner::plan(&bfs, &graph, &machine(), &r).unwrap();
         eprintln!(
-            "twitter-sym bfs, tier {tier:?}: {:?}, builds {}, peak {}",
+            "twitter bfs, tier {tier:?}: {:?}, builds {}, peak {}",
             plan.tier(),
             plan.builds_raw(),
             plan.peak_bytes()
@@ -1976,7 +2140,38 @@ fn twitter_sym_plans_a_raw_copy_in_parts_of_one_allocation() {
         assert_eq!(plan.tier(), tier.unwrap_or(Tier::Compressed));
         assert!(plan.fits() && plan.peak_bytes() <= budget);
     }
-    eprintln!("twitter-sym raw copy: {} parts", parts.len());
+    eprintln!("twitter raw copy: {} parts", parts.len());
+    // The same graph without its in-adjacency: the smallest budget of a PageRank that
+    // builds the in-lists, with their size as a version-2 record gives it and without.
+    let lacking = Graph {
+        inn: None,
+        in_size: graph.inn,
+        ..graph.clone()
+    };
+    let unknown = Graph {
+        in_size: None,
+        ..lacking.clone()
+    };
+    for (name, g) in [("counted", &lacking), ("bound", &unknown)] {
+        let plan = planner::plan(
+            &pagerank("full"),
+            g,
+            &machine(),
+            &request(1, Force::default()),
+        );
+        let smallest = plan
+            .unwrap()
+            .refusal()
+            .unwrap()
+            .shortfall
+            .as_ref()
+            .unwrap()
+            .smallest_budget_bytes;
+        eprintln!(
+            "twitter in-lists {name}: {:?}; pagerank's smallest budget {smallest:?}",
+            everygraph_engine::represent::in_lists_bound(g)
+        );
+    }
 }
 
 /// Lists of `n` nodes from `m` seeded arcs (both ways when not `directed`), each pair
@@ -3064,6 +3259,7 @@ fn edge_counted_pagerank_runs_above_2_27_entries() {
     let s = Stored {
         file: graph_file(&out, None),
         inn: None,
+        in_size: None,
         events: [Some(events), None],
         out,
         directed: false,
@@ -3460,7 +3656,13 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
         };
         let graph = Graph {
             stored: Some(stored),
-            ..Graph::of(&index, Some(path.display().to_string()), 0, index.entries())
+            ..Graph::of(
+                &index,
+                &DegreeProfile::of(&index),
+                Some(path.display().to_string()),
+                0,
+                index.entries(),
+            )
         };
         let force = Force {
             regime: Some(Regime::Streamed),
@@ -3513,6 +3715,7 @@ fn counted_graph(
         held: n * (1 + u64::from(in_lists.is_some())),
         opened: 0,
         inn: in_lists,
+        in_size: None,
         hints: everygraph_engine::hints::Hints::default(),
         stored: None,
     }
