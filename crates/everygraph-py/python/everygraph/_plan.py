@@ -15,7 +15,7 @@ from . import _text
 _REGIMES = {"in_memory": "in memory", "mapped": "edges on disk, read as needed",
             "streamed": "edges on disk, read in passes"}
 _ORIGINS = {"argument": "memory=", "graph": "set when the graph was opened",
-            "environment": "EVERYGRAPH_MEMORY", "default": "default: half of free RAM"}
+            "environment": "EVERYGRAPH_MEMORY", "default": "default"}
 
 
 class Plan:
@@ -48,6 +48,15 @@ class Plan:
         """`peak_memory_bytes`, `scratch_bytes` and `output_bytes`, each a value with its
         range and basis (`docs/ux-contract.md` P-7); never a time (P-19)."""
         return types.MappingProxyType(self._doc["estimate"])
+
+    @property
+    def measured(self) -> Mapping[str, object] | None:
+        """After a run, what the run that made the kept result measured on this machine
+        (`docs/ux-contract.md` P-20): `passes`, `bytes_read`, `read_bytes_per_second`,
+        `compute_seconds_per_gb`, `fixed_seconds`, `elapsed_seconds` and `changes`, each
+        `None` when it was not measured; `None` before a run."""
+        measured = self._doc.get("measured")
+        return None if measured is None else types.MappingProxyType(measured)
 
     @property
     def refusal(self) -> Mapping[str, object] | None:
@@ -86,6 +95,8 @@ def block(doc: Mapping[str, Any]) -> str:
              f"  budget    {_text.size(b['memory_bytes'])} memory ({_ORIGINS[b['memory_from']]})"]
     if b["above_free"]:
         lines.append(f"            more than the {_text.size(m['memory_free_bytes'])} free now: the system may swap")
+    if b["memory_from"] == "default" and "memory_bytes" not in m:
+        lines.append("            the smallest that fits: the system reports no memory figure")
     lines.append(f"  plan      {_REGIMES[r['name']]} — {r['reason']}")
     peak = e["peak_memory_bytes"]["value"]
     output = e["output_bytes"]["value"]

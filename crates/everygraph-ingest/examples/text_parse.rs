@@ -59,6 +59,7 @@ fn digest(batch: &Batch) -> (u64, u64) {
         for ids in [&batch.source, &batch.target] {
             let bytes = match ids {
                 Ids::Integer(v) => v[i].to_le_bytes().to_vec(),
+                Ids::Signed(v) => v[i].to_le_bytes().to_vec(),
                 Ids::String(s) => s.get(i).unwrap_or_default().to_vec(),
             };
             for b in bytes.into_iter().chain([0xff]) {

@@ -9,13 +9,16 @@
 //! A read of `n` bytes is due when the bytes granted before it, plus `n`, have taken
 //! their time at the rate since the first read began; it waits until then. So no span
 //! of reads that starts with the first one moves more than `rate × elapsed` bytes, and
-//! the measured rate exceeds the limit by at most one read over the whole span.
+//! the reads span at least `bytes / rate`. Time is the engine's [`Clock`] that can also
+//! [`Wait`]: the machine's [`CallClock`], or in a test one that moves only when a read
+//! waits.
 
 use std::ops::Range;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use everygraph_core::{AccessHint, ByteSource, NoDirect, ReadError, ReadMode, ReadModes};
+use everygraph_core::{AccessHint, ByteSource, Clock, NoDirect, ReadError, ReadMode, ReadModes};
+use everygraph_io::CallClock;
 
 /// What the reads through a [`Throttle`] came to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,19 +43,42 @@ impl Traffic {
     }
 }
 
+/// Times on the [`Clock`] of a [`Throttle`], in nanoseconds.
 #[derive(Debug, Default)]
 struct State {
-    first: Option<Instant>,
-    last: Option<Instant>,
+    first: Option<u64>,
+    last: Option<u64>,
     granted: u64,
     reads: u64,
 }
 
+/// A [`Clock`] that a [`Throttle`] can wait on.
+pub trait Wait: Clock {
+    /// Returns once [`Clock::now_ns`] is `due` or later.
+    fn wait_until(&self, due: u64);
+}
+
+impl Wait for CallClock {
+    fn wait_until(&self, due: u64) {
+        let wait = due.saturating_sub(self.now_ns());
+        if wait > 0 {
+            std::thread::sleep(Duration::from_nanos(wait));
+        }
+    }
+}
+
+impl<C: Wait + ?Sized> Wait for &C {
+    fn wait_until(&self, due: u64) {
+        (**self).wait_until(due);
+    }
+}
+
 /// `inner`, counted, and limited to `rate` bytes per second when one is given.
 #[derive(Debug)]
-pub struct Throttle<S> {
+pub struct Throttle<S, C = CallClock> {
     inner: S,
     rate: Option<f64>,
+    clock: C,
     state: Mutex<State>,
 }
 
@@ -60,11 +86,20 @@ impl<S> Throttle<S> {
     /// Counts the reads of `inner`, and with `rate` (bytes per second) holds them to it.
     #[must_use]
     pub fn new(inner: S, rate: Option<u64>) -> Self {
+        Self::with_clock(inner, rate, CallClock::start())
+    }
+}
+
+impl<S, C: Wait> Throttle<S, C> {
+    /// [`Throttle::new`] on `clock`.
+    #[must_use]
+    pub fn with_clock(inner: S, rate: Option<u64>, clock: C) -> Self {
         #[allow(clippy::cast_precision_loss, reason = "a rate in bytes per second")]
         let rate = rate.map(|r| r as f64);
         Self {
             inner,
             rate,
+            clock,
             state: Mutex::new(State::default()),
         }
     }
@@ -79,27 +114,33 @@ impl<S> Throttle<S> {
         Traffic {
             bytes: s.granted,
             reads: s.reads,
+            #[allow(clippy::cast_precision_loss, reason = "nanoseconds of a run")]
             seconds: match (s.first, s.last) {
-                (Some(a), Some(b)) => b.duration_since(a).as_secs_f64(),
+                (Some(a), Some(b)) => b.saturating_sub(a) as f64 / 1e9,
                 _ => 0.0,
             },
         }
     }
 
     /// Books `n` bytes; returns when the read is due.
-    fn book(&self, n: u64) -> Instant {
+    fn book(&self, n: u64) -> u64 {
         let mut s = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = Instant::now();
+        let now = self.clock.now_ns();
         let first = *s.first.get_or_insert(now);
         s.granted += n;
         s.reads += 1;
-        #[allow(clippy::cast_precision_loss, reason = "bytes over a rate")]
-        let due = self.rate.map_or(now, |r| {
-            first + Duration::from_secs_f64(s.granted as f64 / r)
-        });
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "bytes over a rate, in nanoseconds"
+        )]
+        let due = self
+            .rate
+            .map_or(now, |r| first + (s.granted as f64 / r * 1e9) as u64);
         due.max(now)
     }
 
@@ -108,22 +149,19 @@ impl<S> Throttle<S> {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = Instant::now();
+        let now = self.clock.now_ns();
         s.last = Some(s.last.map_or(now, |l| l.max(now)));
     }
 }
 
-impl<S: ByteSource> ByteSource for Throttle<S> {
+impl<S: ByteSource, C: Wait> ByteSource for Throttle<S, C> {
     fn len(&self) -> u64 {
         self.inner.len()
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
         let due = self.book(buf.len() as u64);
-        let wait = due.saturating_duration_since(Instant::now());
-        if !wait.is_zero() {
-            std::thread::sleep(wait);
-        }
+        self.clock.wait_until(due);
         let read = self.inner.read_at(offset, buf);
         self.done();
         read

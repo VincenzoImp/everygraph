@@ -93,6 +93,10 @@ class Operations:
         Parameters:
             strong: the strongly connected component of each node of a directed graph, numbered from 0 by decreasing size; of two of equal size, the one with the earlier node first
 
+        With `strong=True`:
+            Columns: `node`, `component`.
+                component: the number of the node's strong component, from 0 by decreasing size
+
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """
 
@@ -116,6 +120,28 @@ class Operations:
             degree: the neighbours of the node, in either direction
             in_degree: the edges into the node
             out_degree: the edges out of the node
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """
+
+    def triangles(self, *, use_direction: bool = False, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The triangles through each node and its clustering coefficient, direction ignored.
+
+        Columns: `node`, `triangles`, `clustering`.
+            triangles: the triangles through the node
+            clustering: the fraction of the pairs of the node's neighbours that are joined; 0 below two neighbours
+
+        `meta` has:
+            triangles_total: the triangles of the graph
+            transitivity: the fraction of the paths of two edges that a third edge closes
+
+        Parameters:
+            use_direction: the clustering coefficient of each node of a directed graph, by the arcs among its neighbours (LDBC Graphalytics)
+
+        With `use_direction=True`:
+            Columns: `node`, `clustering`.
+                clustering: the arcs among the node's neighbours in either direction, over their ordered pairs; 0 below two neighbours
+            `meta` has none of the facts above.
 
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """

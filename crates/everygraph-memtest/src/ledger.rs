@@ -4,6 +4,9 @@
 //! allocator what it holds and which phase reserves, counts its reservations, and can
 //! refuse the k-th one (DESIGN D2: every allocation is fallible, so every refusal must
 //! end in a typed error).
+//!
+//! The heap tests of other crates include this file and [`counting`] by `#[path]`: the
+//! two may use only `std`, `everygraph_core` and each other.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -81,7 +84,7 @@ impl MemoryAccountant for Ledger {
         };
         match result {
             Ok(()) if kind == MemoryKind::Anonymous => {
-                counting::ledger(self.budget.used());
+                counting::reserved(bytes);
                 counting::enter(purpose);
             }
             Ok(()) => {}
@@ -94,7 +97,9 @@ impl MemoryAccountant for Ledger {
 
     fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
         self.budget.release(purpose, kind, bytes);
-        counting::ledger(self.budget.used());
+        if kind == MemoryKind::Anonymous {
+            counting::released(purpose, bytes);
+        }
     }
 
     fn available(&self) -> u64 {

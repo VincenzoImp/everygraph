@@ -14,7 +14,7 @@ mod support;
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, Rounding};
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource, Rounding};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
@@ -25,6 +25,7 @@ use everygraph_format::container::{
 use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
+use support::Unmapped;
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -50,7 +51,7 @@ fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &Lists) {
     }
     let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
     let repeated = ms.iter().any(|&m| m > 1);
-    let (index, _held) = index.finish(repeated).unwrap();
+    let index = index.finish(repeated).unwrap();
     w.add_section(
         &format!("{name}.index"),
         Kind::ADJACENCY_INDEX,
@@ -149,20 +150,6 @@ fn the_identity_is_the_spec_digest_of_the_lists() {
         }
     }
     assert_eq!(identity(&Vec::new(), false), GraphIdentity::of_no_graph());
-}
-
-/// A source read only by copies, as a file being written is: the pass reads each
-/// group's records into a buffer.
-struct Unmapped<'a>(&'a Mem);
-
-impl ByteSource for Unmapped<'_> {
-    fn len(&self) -> u64 {
-        self.0.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.0.read_at(offset, buf)
-    }
 }
 
 /// The pass holds at most [`pass_bytes`] for the longest list, whether that is given as
@@ -509,6 +496,65 @@ fn column_oracle(
     let nulls: Vec<u8> = nulls.iter().flat_map(|r| r.to_le_bytes()).collect();
     top.extend_from_slice(blake3::hash(&nulls).as_bytes());
     *blake3::hash(&top).as_bytes()
+}
+
+/// A dictionary's digest follows the spec (per row, the string's length as `u32`, then
+/// its bytes) however its strings fall on the pieces that are read at a time (4 KiB);
+/// and a string that is not UTF-8 is refused where a character breaks and where the
+/// string ends inside one.
+#[test]
+fn long_strings_are_hashed_and_checked_across_pieces() {
+    // Characters of 2, 3 and 4 bytes that start on every byte before a piece ends, a
+    // string that fills two pieces, and an empty one.
+    let mut strings: Vec<String> = (4090..=4097)
+        .flat_map(|k| ['é', '€', '😀'].map(|c| format!("{}{c}z", "a".repeat(k))))
+        .collect();
+    strings.extend(["b".repeat(8192), String::new()]);
+    // Last: the one that the patches below break, found by its run of `q`.
+    strings.push(format!("{}😀é", "q".repeat(4095)));
+    let refs: Vec<&str> = strings.iter().map(String::as_str).collect();
+    let codes: Vec<u16> = (0..refs.len())
+        .rev()
+        .map(|c| u16::try_from(c).unwrap())
+        .collect();
+    let (offsets, bytes) = Dictionary::parts(&refs);
+    let mut w = graph(&Vec::new());
+    let rows = u64::try_from(codes.len()).unwrap();
+    let spec = ColumnSpec {
+        dictionary: Some(Dictionary {
+            offsets: &offsets,
+            bytes: &bytes,
+        }),
+        ..ColumnSpec::new("s", ColumnType::Dictionary(CodeWidth::U16), rows)
+    };
+    write_column(&mut w, "nodes", &spec, Values::U16(&codes), None).unwrap();
+    let values: Vec<u8> = codes
+        .iter()
+        .flat_map(|&c| {
+            let s = refs[usize::from(c)].as_bytes();
+            let len = u32::try_from(s.len()).unwrap().to_le_bytes();
+            len.into_iter().chain(s.iter().copied())
+        })
+        .collect();
+    assert_eq!(
+        *digests(&w, false).columns["nodes/arrow/s"].0.as_bytes(),
+        column_oracle((8, 0, 0), rows, &values, &[])
+    );
+
+    let file = w.sink().as_slice().unwrap().to_vec();
+    let q = file
+        .windows(4095)
+        .position(|b| b.iter().all(|&c| c == b'q'))
+        .unwrap();
+    // The 4-byte character is bytes 4095..4099 of the string, across the end of the
+    // first piece; `é` (C3 A9) ends it.
+    for (at, byte) in [(q + 4097, b'A'), (q + 4099, 0xE2)] {
+        let mut broken = file.clone();
+        broken[at] = byte;
+        let found = compute(&Mem::new(broken), w.entries(), false, &Memory::unlimited());
+        let error = found.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains("not UTF-8"), "byte {at}: {error:?}");
+    }
 }
 
 #[test]

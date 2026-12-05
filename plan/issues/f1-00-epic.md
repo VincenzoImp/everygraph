@@ -10,7 +10,7 @@ Tracking issue for milestone F1.
 **No numeric targets.** F1 is accepted on guarantees and on recorded comparisons, never on a fixed ratio, size or time (REPORT § 8.2, the owner's decision).
 
 **Order of work.** F1 starts where F0 has reshaped the code it builds on (each issue's Depends line). F0 and F1 overlap where files do not.
-- First, CI and test evidence: {{#f2-27-pr-ci-under-15-minutes}} (the first F1 work), {{#f1-26-scheduled-failures-seen}}, {{#f1-27-pr-runs-what-it-can-break}}, {{#f1-28-reservations-against-counting-allocator}}, {{#f1-29-verifier-and-resume-checks-tested}}, {{#f1-31-gate-graphs-cached}}
+- First, CI and test evidence: {{#f2-27-pr-ci-under-15-minutes}} (the first F1 work), {{#f1-26-scheduled-failures-seen}}, {{#f1-27-pr-runs-what-it-can-break}}, {{#f1-28-reservations-against-counting-allocator}}, {{#f1-29-verifier-and-resume-checks-tested}}, {{#f1-31-gate-graphs-cached}}, {{#f1-32-releases-after-frees}}, {{#f1-33-nightly-no-oom-green}}
 - Engine: {{#f1-01-engine-registry}}, {{#f1-18-registry-shape}}, {{#f1-02-result-model}}, {{#m2-19-allocator-policy}}, {{#f1-19-ingest-untracked-memory}}
 - Scale and sources: {{#f1-03-node-array}}, {{#f1-04-source-seal}}
 - Planner: {{#f1-05-graph-stats}} (ready now), {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f2-29-tight-registry-bounds}} (kernel state of fixed capacity, in parallel)

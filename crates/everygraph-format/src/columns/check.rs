@@ -10,6 +10,7 @@ use everygraph_core::math::{canonical, canonical_f32};
 use everygraph_core::{ByteSource, Memory, MemoryKind, ReadError, widen};
 
 use super::layout::encode_type;
+use super::read::NOT_UTF8;
 use super::stats::{Accumulator, STATS_LEN, magnitude, pow10, widen as sign_extend};
 use super::{
     Column, ColumnError, ColumnLayout, ColumnStats, ColumnType, MAX_LAYOUT_BYTES, SectionNames,
@@ -22,7 +23,21 @@ use crate::verify::{AdjacencyFacts, Report};
 /// Rows read at a time: a multiple of 8, so that a piece of a bitmap is whole bytes.
 const ROWS: u64 = 1 << 13;
 
+/// Bytes of a dictionary string read at a time, on the stack.
+const STRING_CHUNK: usize = 1 << 12;
+
 impl<S: ByteSource> Column<'_, S> {
+    /// The most heap [`check_values`](Self::check_values) holds: the values and the
+    /// validity bits of [`ROWS`] rows, or of every row when there are fewer, and 16
+    /// bytes for the smallest blocks of these two buffers (8 bytes each). The strings of
+    /// a dictionary and the digest's buffer are on the stack: the figure does not grow
+    /// with the column.
+    #[must_use]
+    pub(crate) fn check_bytes(&self) -> u64 {
+        let rows = ROWS.min(self.layout().rows());
+        rows * self.layout().ty().width().max(1) + rows.div_ceil(8) + 16
+    }
+
     /// Reads every value and checks what [`open`](Self::open) does not: floats are
     /// canonical, null rows are zero, dictionary codes name a string, decimals fit
     /// their precision. Returns the statistics the values imply, for a numeric column,
@@ -43,8 +58,7 @@ impl<S: ByteSource> Column<'_, S> {
         // The width of a dictionary's codes is a choice of the encoding, not a value.
         let p1 = if codes.is_some() { 0 } else { p1 };
         let mut digest = ColumnHasher::new(code, p1, p2, layout.rows());
-        let (mut values, mut validity, mut text) = (Vec::new(), Vec::new(), Vec::new());
-        let mut string = Vec::new();
+        let (mut values, mut validity) = (Vec::new(), Vec::new());
         let mut left = layout.rows();
         let mut row = 0;
         for batch in layout.batches() {
@@ -74,23 +88,22 @@ impl<S: ByteSource> Column<'_, S> {
                     if (0..n).any(|i| !valid(i) && bit(i) == 1) {
                         return Err(ColumnError::Invalid("a null row that holds a value"));
                     }
-                    text.clear();
-                    text.extend((0..n).map(bit));
-                    digest.values(&text);
+                    for i in 0..n {
+                        digest.values(&[bit(i)]);
+                    }
                     row += n;
                     continue;
                 }
                 values.resize(small(n * width), 0);
                 self.source()
                     .read_at(batch.values.start + first * width, &mut values)?;
-                text.clear();
                 for (i, x) in (0..).zip(values.chunks_exact(small(width))) {
                     if !valid(i) {
                         if x.iter().any(|&b| b != 0) {
                             return Err(ColumnError::Invalid("a null row that holds a value"));
                         }
                         if codes.is_some() {
-                            text.extend_from_slice(&0u32.to_le_bytes());
+                            digest.values(&0u32.to_le_bytes());
                         }
                         continue;
                     }
@@ -98,18 +111,47 @@ impl<S: ByteSource> Column<'_, S> {
                     if codes.is_some() {
                         let mut wide = [0u8; 8];
                         wide[..x.len()].copy_from_slice(x);
-                        let s = self.dictionary_entry(u64::from_le_bytes(wide), &mut string)?;
-                        let len = u32::try_from(s.len())
-                            .map_err(|_| ColumnError::Invalid("a string of 4 GiB or more"))?;
-                        text.extend_from_slice(&len.to_le_bytes());
-                        text.extend_from_slice(s.as_bytes());
+                        self.hash_string(u64::from_le_bytes(wide), &mut digest)?;
                     }
                 }
-                digest.values(if codes.is_some() { &text } else { &values });
+                if codes.is_none() {
+                    digest.values(&values);
+                }
                 row += n;
             }
         }
         Ok((stats.map(Accumulator::finish), digest.finish()))
+    }
+
+    /// Adds the string of dictionary code `code` to `digest`: its length (`u32`), then
+    /// its bytes, read [`STRING_CHUNK`] at a time and checked as UTF-8 on the way. A
+    /// character cut at the end of a piece (at most 3 bytes) is checked with the next.
+    fn hash_string(&self, code: u64, digest: &mut ColumnHasher) -> Result<(), ColumnError> {
+        let range = self.dictionary_range(code)?;
+        let len = u32::try_from(range.end - range.start)
+            .map_err(|_| ColumnError::Invalid("a string of 4 GiB or more"))?;
+        digest.values(&len.to_le_bytes());
+        let mut buf = [0u8; 3 + STRING_CHUNK];
+        let (mut at, mut cut) = (range.start, 0);
+        while at < range.end {
+            let n = small((range.end - at).min(widen(STRING_CHUNK)));
+            self.source().read_at(at, &mut buf[cut..cut + n])?;
+            digest.values(&buf[cut..cut + n]);
+            let filled = cut + n;
+            cut = match std::str::from_utf8(&buf[..filled]) {
+                Ok(_) => 0,
+                Err(e) if e.error_len().is_none() => {
+                    buf.copy_within(e.valid_up_to()..filled, 0);
+                    filled - e.valid_up_to()
+                }
+                Err(_) => return Err(NOT_UTF8),
+            };
+            at += widen(n);
+        }
+        if cut > 0 {
+            return Err(NOT_UTF8);
+        }
+        Ok(())
     }
 }
 
@@ -188,8 +230,8 @@ fn check_value(
 /// adjacency; a column of an in-adjacency against the same column of its
 /// out-adjacency (the same statistics); and what the build derives from the events,
 /// against the columns and the adjacency (§ 6: `multiplicity.max`, and `edges`, `first`
-/// and `last` under `duplicates="sum"`). The layout of one column at a time is held, reserved in
-/// `memory`.
+/// and `last` under `duplicates="sum"`). The layout of one column at a time and the
+/// buffers that read its values are held, reserved in `memory`.
 pub(crate) fn verify_columns<S: ByteSource>(
     file: &Container<S>,
     adjacencies: &[AdjacencyFacts],
@@ -231,7 +273,7 @@ pub(crate) fn verify_columns<S: ByteSource>(
             Ok(Some(found)) => found,
             Ok(None) => {
                 report.unchecked.push(format!(
-                    "{name}: its values (not enough memory for its layout)"
+                    "{name}: its values (not enough memory for its layout and buffers)"
                 ));
                 continue;
             }
@@ -394,7 +436,7 @@ fn check_derived<S: ByteSource>(
             ),
             Ok(Some(None)) => {}
             Ok(None) => report.unchecked.push(format!(
-                "{scope}: first and last (not enough memory for their layouts)"
+                "{scope}: first and last (not enough memory for their layouts and buffers)"
             )),
             Err(ColumnError::Read(e @ ReadError::Backend(_))) => return Err(e),
             Err(e) => report.problem(Some(&first.column), e.to_string()),
@@ -405,17 +447,18 @@ fn check_derived<S: ByteSource>(
 
 /// The first row at which column `first` holds a later time than column `last`, two
 /// timestamp columns of the same rows without nulls, already checked; `None` when their
-/// layouts do not fit `memory`.
+/// layouts and buffers do not fit `memory`.
 fn first_after_last<S: ByteSource>(
     file: &Container<S>,
     first: &SectionNames,
     last: &SectionNames,
     memory: &Memory,
 ) -> Result<Option<Option<u64>>, ColumnError> {
-    // The two layouts, already checked below 16 MiB, each read and parsed.
+    // The two layouts, already checked below 16 MiB, each read and parsed; then the
+    // times of `ROWS` rows of each column, or of every row when there are fewer.
     let len = |names: &SectionNames| file.get(&names.layout).map_or(0, |e| e.len);
-    let bytes = (len(first) + len(last)).saturating_mul(2);
-    let Ok(_held) = memory.reserve("verify", MemoryKind::Anonymous, bytes) else {
+    let bytes = len(first).saturating_add(len(last)).saturating_mul(2);
+    let Ok(mut held) = memory.reserve("verify", MemoryKind::Anonymous, bytes) else {
         return Ok(None);
     };
     let layout = |names: &SectionNames| -> Result<ColumnLayout, ColumnError> {
@@ -434,6 +477,9 @@ fn first_after_last<S: ByteSource>(
         return Err(ColumnError::Invalid(
             "first and last are not timestamps of the same rows without nulls",
         ));
+    }
+    if held.try_grow(2 * ROWS.min(a.rows()) * 8).is_err() {
+        return Ok(None);
     }
     let (sa, sb) = (file.section(&first.column)?, file.section(&last.column)?);
     let (mut x, mut y) = (Vec::new(), Vec::new());
@@ -463,7 +509,7 @@ fn first_after_last<S: ByteSource>(
 }
 
 /// Checks one column, its layout and its statistics; its rows and the statistics of its
-/// values, or `None` when its layout does not fit `memory`.
+/// values, or `None` when its layout and the buffers of its check do not fit `memory`.
 fn check_column<S: ByteSource>(
     file: &Container<S>,
     names: &SectionNames,
@@ -480,7 +526,8 @@ fn check_column<S: ByteSource>(
     if len > MAX_LAYOUT_BYTES {
         return Err(ColumnError::Invalid("a layout section over 16 MiB"));
     }
-    let Ok(_held) = memory.reserve("verify", MemoryKind::Anonymous, len.saturating_mul(2)) else {
+    let Ok(mut held) = memory.reserve("verify", MemoryKind::Anonymous, len.saturating_mul(2))
+    else {
         return Ok(None);
     };
     let layout = ColumnLayout::parse(&read(&names.layout)?)?;
@@ -490,6 +537,9 @@ fn check_column<S: ByteSource>(
         ));
     }
     let values = Column::open(&layout, file.section(&names.column)?)?;
+    if held.try_grow(values.check_bytes()).is_err() {
+        return Ok(None);
+    }
     let (stats, digest) = values.check_values()?;
     match (&stats, file.get(&names.stats)) {
         (None, None) => {}

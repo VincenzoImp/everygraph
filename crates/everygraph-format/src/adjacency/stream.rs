@@ -9,7 +9,7 @@
 use std::alloc::Allocator;
 use std::cell::Cell;
 
-use everygraph_core::{Memory, MemoryError, MemoryKind, Reservation, SegVec, usize_of, widen};
+use everygraph_core::{Held, Memory, MemoryError, MemoryKind, SegVec, usize_of, widen};
 
 use super::ef::EliasFano;
 use super::encode::block_starts;
@@ -169,7 +169,7 @@ impl IndexBuilder {
     ///
     /// [`EncodeError::Offsets`] if fewer lists than nodes were pushed, and
     /// [`EncodeError::Budget`] if the index does not fit the budget.
-    pub fn finish(self, events: bool) -> Result<(Vec<u8>, Reservation), EncodeError> {
+    pub fn finish(self, events: bool) -> Result<Held<Vec<u8>>, EncodeError> {
         let n = self.degrees.len();
         if n != usize_of(self.nodes) {
             return Err(EncodeError::Offsets("fewer lists than nodes"));
@@ -203,7 +203,7 @@ impl IndexBuilder {
         let out = index.write();
         drop(index);
         let _ = reservation.try_resize(widen(out.capacity()));
-        Ok((out, reservation))
+        Ok(Held::new(out, reservation))
     }
 }
 
@@ -279,7 +279,7 @@ pub fn encode_events(
     let values = std::iter::once(0)
         .chain(offsets)
         .chain(std::iter::repeat(events));
-    let sequence = EliasFano::from_values(len, events, values).ok_or(oom.clone())?;
+    let sequence = EliasFano::unsampled(len, events, values).ok_or(oom.clone())?;
     let more = multiplicities.next().is_some();
     if more || !valid.get() || count.get() != entries || sum.get() != events {
         return Err(EncodeError::Offsets(

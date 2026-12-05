@@ -10,13 +10,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
-use everygraph_bench::matrix::report::{guarantees, regrets, steps};
-use everygraph_bench::matrix::throttle::Throttle;
-use everygraph_core::{ByteSource, MemorySource};
+use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps};
+use everygraph_bench::matrix::throttle::{Throttle, Wait};
+use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
 use serde_json::{Value, json};
 
@@ -48,30 +50,88 @@ fn read_all<S: ByteSource + Sync>(source: &S, chunk: usize, threads: usize) -> V
     out
 }
 
+/// A clock that moves only when a read waits: to the time it is due.
+#[derive(Debug, Default)]
+struct Virtual {
+    ns: AtomicU64,
+}
+
+impl Clock for Virtual {
+    fn now_ns(&self) -> u64 {
+        self.ns.load(Ordering::SeqCst)
+    }
+
+    fn thread_cpu_ns(&self) -> Option<u64> {
+        None
+    }
+}
+
+impl Wait for Virtual {
+    fn wait_until(&self, due: u64) {
+        self.ns.fetch_max(due, Ordering::SeqCst);
+    }
+}
+
+/// Bytes in memory that note when, on `clock`, each read of them begins, and its length.
+struct Noted<'a> {
+    bytes: &'a [u8],
+    clock: &'a Virtual,
+    reads: Mutex<Vec<(u64, u64)>>,
+}
+
+impl ByteSource for Noted<'_> {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        let at = self.clock.now_ns();
+        self.reads.lock().unwrap().push((at, buf.len() as u64));
+        MemorySource::new(self.bytes).read_at(offset, buf)
+    }
+}
+
+/// What the limiter grants, on a clock that moves only when a read waits: every byte
+/// once, never more than the rate allows since the first read, and all of them in
+/// exactly the time the rate gives. On the machine's clock the reads take at least that
+/// time.
 #[test]
 fn the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given() {
     let bytes: Vec<u8> = (0..4_u32 << 20).map(|i| (i % 251) as u8).collect();
     let total = bytes.len() as u64;
     let chunk = 64 << 10;
     let rate = 16_u64 << 20;
-    let slow = Throttle::new(MemorySource::new(&bytes[..]), Some(rate));
-    let started = Instant::now();
+    let seconds = total as f64 / rate as f64;
+
+    let clock = Virtual::default();
+    let noted = Noted {
+        bytes: &bytes,
+        clock: &clock,
+        reads: Mutex::new(Vec::new()),
+    };
+    let slow = Throttle::with_clock(&noted, Some(rate), &clock);
     assert_eq!(read_all(&slow, chunk, 4), bytes);
-    let wall = started.elapsed().as_secs_f64();
     let t = slow.traffic();
-    assert_eq!(t.bytes, total);
-    assert_eq!(t.reads, total / chunk as u64);
-    // Every read waits for its share, so the span is at least total / rate; the last
-    // read may finish one read's time early, which bounds the error above.
-    let measured = t.rate().expect("reads");
-    let limit = rate as f64;
-    let error = chunk as f64 / total as f64;
-    assert!(
-        measured <= limit * (1.0 + error),
-        "{measured} above {limit}"
-    );
-    assert!(measured >= limit * 0.9, "{measured} far below {limit}");
-    assert!(wall >= (total - chunk as u64) as f64 / limit);
+    assert_eq!((t.bytes, t.reads), (total, total / chunk as u64));
+    assert_eq!(t.seconds, seconds);
+    assert_eq!(t.rate(), Some(rate as f64));
+    let mut reads = noted.reads.into_inner().unwrap();
+    reads.sort_unstable();
+    let mut read = 0;
+    for (at, n) in reads {
+        read += n;
+        assert!(
+            read as f64 <= rate as f64 * at as f64 / 1e9,
+            "{read} bytes at {at} ns"
+        );
+    }
+    assert_eq!(read, total);
+
+    let started = Instant::now();
+    let slow = Throttle::new(MemorySource::new(&bytes[..]), Some(rate));
+    assert_eq!(read_all(&slow, chunk, 4), bytes);
+    assert!(started.elapsed().as_secs_f64() >= seconds);
+    assert!(slow.traffic().seconds >= seconds);
 
     let fast = Throttle::new(MemorySource::new(&bytes[..]), None);
     assert_eq!(read_all(&fast, chunk, 4), bytes);
@@ -261,11 +321,11 @@ fn good_rows() -> Vec<Value> {
 
 #[test]
 fn the_report_names_each_broken_guarantee_and_only_it() {
-    assert_eq!(guarantees(&good_rows()), vec![]);
+    assert_eq!(guarantees(&good_rows(), &[]), vec![]);
     let broken = |change: &dyn Fn(&mut Vec<Value>)| {
         let mut rows = good_rows();
         change(&mut rows);
-        guarantees(&rows)
+        guarantees(&rows, &[])
             .into_iter()
             .map(|b| b.guarantee)
             .collect::<Vec<_>>()
@@ -308,10 +368,61 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[4]["process"]["exit_code"] = json!(1)),
         ["runs or refuses"]
     );
+    // A process ended by a signal has no exit code; its parent records the signal.
+    assert_eq!(
+        broken(&|r| {
+            r[4]["process"]["exit_code"] = Value::Null;
+            r[4]["process"]["signal"] = json!(11);
+        }),
+        ["runs or refuses"]
+    );
     assert_eq!(
         broken(&|r| r[5]["sweep"]["violations"] = json!([{"what": "x", "from": 1, "to": 2}])),
         ["estimates monotone in the budget"]
     );
+}
+
+#[test]
+fn a_known_entry_covers_its_cells_only() {
+    let known = Known::parse(
+        r##"
+        [[known]]
+        guarantee = "the process within its budget"
+        os = "darwin"
+        graphs = ["g"]
+        ops = ["pagerank"]
+        budgets_up_to = "200"
+        issue = "#1"
+        cause = "a test"
+        "##,
+    )
+    .expect("an entry");
+    let over = |change: &dyn Fn(&mut Value)| {
+        let mut rows = good_rows();
+        rows[3]["process"]["peak_bytes"] = json!(201);
+        rows[3]["machine"]["os"] = json!("darwin");
+        change(&mut rows[3]);
+        let broken = guarantees(&rows, &known);
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        broken[0].known.clone()
+    };
+    assert_eq!(over(&|_| {}), Some("#1".into()));
+    assert_eq!(over(&|r| r["machine"]["os"] = json!("linux")), None);
+    assert_eq!(over(&|r| r["matrix"]["op"] = json!("wcc")), None);
+    assert_eq!(over(&|r| r["matrix"]["graph"] = json!("h")), None);
+    assert_eq!(
+        over(&|r| {
+            r["cell"]["budget_bytes"] = json!(201);
+            r["process"]["peak_bytes"] = json!(202);
+        }),
+        None
+    );
+    // Another guarantee on the same cell is not covered.
+    let mut rows = good_rows();
+    rows[3]["machine"]["os"] = json!("darwin");
+    rows[3]["process"]["oom_kills"] = json!(1);
+    assert_eq!(guarantees(&rows, &known)[0].known, None);
+    assert!(Known::parse("[[known]]\nguarantee = \"x\"").is_err());
 }
 
 #[test]
@@ -331,8 +442,8 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
 #[test]
 fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validation() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/matrix.toml");
-    let matrix: toml::Value =
-        toml::from_str(&std::fs::read_to_string(path).expect("matrix.toml")).expect("TOML");
+    let text = std::fs::read_to_string(path).expect("matrix.toml");
+    let matrix: toml::Value = toml::from_str(&text).expect("TOML");
     let registry = Registry::embedded().expect("registry");
     let shapes: BTreeSet<&str> = matrix["shape"]
         .as_array()
@@ -369,6 +480,15 @@ fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validatio
         graphs.insert(name, names);
     }
     assert!(graphs["calibration"].is_disjoint(&graphs["validation"]));
+    for k in Known::parse(&text).expect("the known entries") {
+        assert!(
+            k.graphs
+                .iter()
+                .all(|g| graphs["runner"].contains(g.as_str())),
+            "{k:?}: a graph outside the runner subset"
+        );
+        assert!(k.issue.starts_with('#'), "{k:?}: name the issue");
+    }
     let families = |set: &BTreeSet<&str>| -> BTreeSet<String> {
         set.iter()
             .filter_map(|g| registry.get(g))

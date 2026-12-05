@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
-use everygraph_io::ProcMemoryProbe;
+use everygraph_io::SystemMemoryProbe;
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
@@ -17,8 +17,10 @@ use crate::render::{rough_size, size, typed};
 /// `statfs` types of file systems held in memory (Linux `magic.h`).
 #[cfg(target_os = "linux")]
 const MEMORY_FILE_SYSTEMS: [u64; 2] = [0x0102_1994, 0x8584_58f6];
-/// The budget when the machine's free memory is not known.
-const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
+/// The budget when the system reports no memory figure, until the command line plans
+/// through the engine, whose default is then the smallest budget that fits
+/// (`f1-08-cli-planner`).
+pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 
 /// The accountant of an operation under a budget of `bytes` on `threads` threads, with
 /// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
@@ -55,7 +57,7 @@ impl Machine {
         Self {
             cores: everygraph_io::physical_cores().get(),
             hardware_threads,
-            memory: ProcMemoryProbe::new().probe().ok(),
+            memory: SystemMemoryProbe::new().probe().ok(),
         }
     }
 
@@ -64,18 +66,20 @@ impl Machine {
         self.memory.map(|m| m.total())
     }
 
-    /// The budget of `common`: `--memory`, or half of what is free (P-11).
+    /// The budget of `common`: `--memory`, or the default on the command's threads
+    /// (P-11, `SystemMemory::default_budget`).
     ///
     /// # Errors
     ///
     /// A `--memory` above the machine's memory in all is a usage error (P-16).
     pub(crate) fn budget(&self, common: &Common) -> Result<u64, Failure> {
+        let threads = self.threads(common).get();
         match (&common.memory, self.memory) {
             (Some((bytes, text)), Some(memory)) if *bytes > memory.total() => {
-                Err(too_much(*bytes, text, &memory))
+                Err(too_much(*bytes, text, &memory, threads))
             }
             (Some((bytes, _)), _) => Ok(*bytes),
-            (None, memory) => Ok(memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.available() / 2)),
+            (None, memory) => Ok(memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.default_budget(threads))),
         }
     }
 
@@ -119,7 +123,7 @@ pub(crate) fn disk(dir: &Path) -> Option<Disk> {
 }
 
 /// A budget larger than the machine (P-16): a usage error before any plan.
-fn too_much(bytes: u64, text: &str, memory: &SystemMemory) -> Failure {
+fn too_much(bytes: u64, text: &str, memory: &SystemMemory, threads: usize) -> Failure {
     Failure::new(
         "UsageError",
         "The memory budget is more than this machine has.".into(),
@@ -137,10 +141,7 @@ fn too_much(bytes: u64, text: &str, memory: &SystemMemory) -> Failure {
         ),
         (
             "leave out --memory".into(),
-            format!(
-                "the default, half of free RAM: {} now",
-                size(memory.available() / 2)
-            ),
+            format!("the default: {} now", size(memory.default_budget(threads))),
         ),
     ])
 }
@@ -148,6 +149,8 @@ fn too_much(bytes: u64, text: &str, memory: &SystemMemory) -> Failure {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
+
+    use everygraph_core::SystemMemory;
 
     use super::Machine;
     use crate::args::Common;
@@ -165,6 +168,36 @@ mod tests {
             ..Common::default()
         };
         assert_eq!(machine.threads(&given).get(), 3);
+    }
+
+    /// P-11 and P-16 on stubbed figures: the default follows them on the command's
+    /// threads, `--memory` is taken as given, and one above the machine is refused with
+    /// the default among the ways forward.
+    #[test]
+    fn the_default_budget_follows_the_figures_of_the_system() {
+        let memory = SystemMemory::new(64 << 30, 20 << 30, None, None);
+        let machine = Machine {
+            cores: 4,
+            hardware_threads: 8,
+            memory: Some(memory),
+        };
+        let default = machine.budget(&Common::default()).unwrap();
+        assert_eq!(default, memory.default_budget(4));
+        assert_eq!(default, (20 << 30) - everygraph_core::reserve(4, 0, 0));
+        let one = Common {
+            threads: NonZeroUsize::new(1),
+            ..Common::default()
+        };
+        assert_eq!(machine.budget(&one).unwrap(), memory.default_budget(1));
+        let given = |bytes: u64| Common {
+            memory: Some((bytes, "x".to_owned())),
+            ..Common::default()
+        };
+        assert_eq!(machine.budget(&given(30 << 30)).unwrap(), 30 << 30);
+        let refused = machine.budget(&given(65 << 30)).unwrap_err();
+        let text = format!("{refused:?}");
+        let now = crate::render::size(default);
+        assert!(text.contains(&format!("the default: {now} now")), "{text}");
     }
 
     #[test]

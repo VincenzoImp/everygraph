@@ -54,7 +54,7 @@ pub const MAX_READ: u64 = MAX_SEGMENT_BYTES;
 
 /// Bytes gathered before a call of the hash function: 16 of its 1 KiB chunks, which it
 /// hashes side by side with SIMD.
-const HASH_BUFFER: usize = 1 << 14;
+pub(crate) const HASH_BUFFER: usize = 1 << 14;
 
 /// Groups of the lists decoded by one task, one after another: the buffers held at once
 /// are those of the tasks that run, so few tasks of several groups each keep a pass
@@ -193,7 +193,9 @@ impl From<ContainerError> for DigestError {
 /// Computes the graph identity of the graph whose sections are `entries` of `source`,
 /// directed or not, and the digest of each of its property columns but those of the
 /// in-adjacency (derived from the out-adjacency) and of results. Buffers are reserved
-/// against `memory`.
+/// against `memory`: for the lists, at most [`pass_bytes`]; then, one column at a time,
+/// twice its layout and the buffers of one read of its values: at most 8,192 rows of
+/// its type's width and their validity bits, however long the column and its strings.
 ///
 /// # Errors
 ///
@@ -225,56 +227,60 @@ fn compute_within<'a, S: ByteSource + Sync>(
     let index_entry = section(".index").ok_or_else(|| missing(".index"))?;
     let data_entry = section(".data").ok_or_else(|| missing(".data"))?;
     // The index is read a part at a time: the bytes of one part and the sequences
-    // already read, at most twice the section.
-    let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-    held.try_grow(index_entry.len.saturating_mul(2))
-        .map_err(DigestError::Budget)?;
-    let index = AdjacencyIndex::parse_parts(index_entry.len, |at, len| {
-        read_part(source, index_entry, at, len, limit)
-    })?;
-    let events_entry = match (index.has_events(), section(".events")) {
-        (false, _) => None,
-        (true, None) => return Err(missing(".events")),
-        (true, Some(entry)) => Some(entry),
-    };
-    let events_bytes = match events_entry {
-        Some(entry) => {
-            held.try_grow(entry.len.saturating_mul(3))
-                .map_err(DigestError::Budget)?;
-            Some(read_part(source, entry, 0, small(entry.len), limit)?)
+    // already read, at most twice the section. Each reservation is released after what
+    // it covers is freed: at the end of the block, in reverse order.
+    let (graph, events_entry) = {
+        let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+        held.try_grow(index_entry.len.saturating_mul(2))
+            .map_err(DigestError::Budget)?;
+        let index = AdjacencyIndex::parse_parts(index_entry.len, |at, len| {
+            read_part(source, index_entry, at, len, limit)
+        })?;
+        let events_entry = match (index.has_events(), section(".events")) {
+            (false, _) => None,
+            (true, None) => return Err(missing(".events")),
+            (true, Some(entry)) => Some(entry),
+        };
+        let events_bytes = match events_entry {
+            Some(entry) => {
+                held.try_grow(entry.len.saturating_mul(3))
+                    .map_err(DigestError::Budget)?;
+                Some(read_part(source, entry, 0, small(entry.len), limit)?)
+            }
+            None => None,
+        };
+        let events = events_bytes
+            .as_deref()
+            .map(|b| AdjacencyEvents::parse(b, &index))
+            .transpose()?;
+        if let Some(events) = &events {
+            events.check()?;
         }
-        None => None,
+        let data = Bytes::of(source, data_entry);
+        if data.len != index.data_bytes() {
+            return Err(DigestError::Adjacency(FormatError::Length {
+                expected: index.data_bytes(),
+                actual: data.len,
+            }));
+        }
+        let pass = Pass {
+            digest: true,
+            sums: false,
+        };
+        let (found, leaves_held) = scan(&index, &data, events.as_ref(), memory, pass)?;
+        let events = events
+            .as_ref()
+            .map_or(index.entries(), AdjacencyEvents::events);
+        let graph = graph_identity(
+            u64::from(index.nodes()),
+            directed,
+            index.entries(),
+            events,
+            &found.leaves,
+        );
+        drop((found, leaves_held));
+        (graph, events_entry)
     };
-    let events = events_bytes
-        .as_deref()
-        .map(|b| AdjacencyEvents::parse(b, &index))
-        .transpose()?;
-    if let Some(events) = &events {
-        events.check()?;
-    }
-    let data = Bytes::of(source, data_entry);
-    if data.len != index.data_bytes() {
-        return Err(DigestError::Adjacency(FormatError::Length {
-            expected: index.data_bytes(),
-            actual: data.len,
-        }));
-    }
-    let pass = Pass {
-        digest: true,
-        sums: false,
-    };
-    let (found, _leaves) = scan(&index, &data, events.as_ref(), memory, pass)?;
-    let events = events
-        .as_ref()
-        .map_or(index.entries(), AdjacencyEvents::events);
-    let graph = graph_identity(
-        u64::from(index.nodes()),
-        directed,
-        index.entries(),
-        events,
-        &found.leaves,
-    );
-    drop(held);
     let mut columns = BTreeMap::new();
     for (name, entry) in &entries {
         let Some(layout_name) = digested_column(entry) else {
@@ -292,6 +298,8 @@ fn compute_within<'a, S: ByteSource + Sync>(
         let bytes = read_part(source, layout_entry, 0, small(layout_entry.len), limit)?;
         let layout = ColumnLayout::parse(&bytes)?;
         let column = Column::open(&layout, Section::of(source, entry))?;
+        held.try_grow(column.check_bytes())
+            .map_err(DigestError::Budget)?;
         let (_, digest) = column.check_values()?;
         columns.insert((*name).to_owned(), (digest, entry.hash));
     }
@@ -334,7 +342,8 @@ fn read_part<'f, S: ByteSource>(
 /// group starts and leaves, and per task that runs one group's records and one list.
 /// `longest` bounds the longest lists, one per thread, in any order; a list is also at
 /// most `nodes` long. A task's two buffers hold whole pages as `rounding` says. A build
-/// checks it before any work, with its other steps.
+/// checks it before any work, with its other steps. The column digests come after the
+/// lists and are not counted here ([`compute`]).
 #[must_use]
 pub fn pass_bytes(
     nodes: u64,
@@ -486,12 +495,14 @@ impl Leaf {
     }
 }
 
-/// The digest of a column's values, fed row by row (spec § 6, "Column digests").
+/// The digest of a column's values, fed row by row (spec § 6, "Column digests"). Short
+/// values are gathered on the stack, as in [`Leaf`]: the digest allocates nothing.
 pub(crate) struct ColumnHasher {
     head: [u8; 25],
     values: blake3::Hasher,
     nulls: blake3::Hasher,
-    buf: Vec<u8>,
+    buf: [u8; HASH_BUFFER],
+    len: usize,
 }
 
 impl ColumnHasher {
@@ -508,21 +519,23 @@ impl ColumnHasher {
             head,
             values: blake3::Hasher::new(),
             nulls: blake3::Hasher::new(),
-            buf: Vec::with_capacity(HASH_BUFFER + 16),
+            buf: [0; HASH_BUFFER],
+            len: 0,
         }
     }
 
-    /// The bytes of the next values, in row order.
+    /// The bytes of the next values, in row order. The hash function sees the same
+    /// bytes in the same order however they are split.
     pub(crate) fn values(&mut self, bytes: &[u8]) {
-        if bytes.len() >= HASH_BUFFER {
+        if self.len + bytes.len() > HASH_BUFFER {
             self.flush();
+        }
+        if bytes.len() >= HASH_BUFFER {
             self.values.update(bytes);
             return;
         }
-        self.buf.extend_from_slice(bytes);
-        if self.buf.len() >= HASH_BUFFER {
-            self.flush();
-        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
     }
 
     /// Row `row` is null.
@@ -531,8 +544,8 @@ impl ColumnHasher {
     }
 
     fn flush(&mut self) {
-        self.values.update(&self.buf);
-        self.buf.clear();
+        self.values.update(&self.buf[..self.len]);
+        self.len = 0;
     }
 
     pub(crate) fn finish(mut self) -> ColumnDigest {
@@ -737,10 +750,11 @@ pub(crate) fn scan<S: ByteSource + Sync>(
     let per_task = par::map_ranges(starts.len() - 1, GROUPS_PER_TASK, |groups| {
         // From the budget's pages: a buffer as long as a hub's list goes back to the
         // system when the task ends, not to its thread's heap.
-        let pages = memory.pages().allocator();
-        let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
+        // The reservations first: each is released after the buffer it covers is freed.
         let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
         let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+        let pages = memory.pages().allocator();
+        let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
         let mut found = Scan::default();
         for g in groups {
             let group: Range<u32> = starts[g]..starts[g + 1];
@@ -833,10 +847,11 @@ pub(crate) fn in_lists<S: ByteSource>(
         MemoryError::Budget(b) => Stop::Budget(b),
         _ => Stop::TooLarge(8 * u64::from(index.nodes())),
     })?;
-    let pages = memory.pages().allocator();
-    let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
+    // The reservations first: each is released after the buffer it covers is freed.
     let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
     let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let pages = memory.pages().allocator();
+    let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
     let decoder = Decoder::best();
     let starts = group_starts(index);
     for group in starts.windows(2) {

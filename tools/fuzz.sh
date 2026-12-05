@@ -6,7 +6,9 @@
 #   tools/fuzz.sh list                    the targets, as CRATE/TARGET
 #   tools/fuzz.sh replay [TARGET...]      run each corpus once (seconds; every PR)
 #   tools/fuzz.sh run TARGET SECONDS      fuzz TARGET, adding what it finds to its corpus
-#   tools/fuzz.sh cmin TARGET             shrink TARGET's corpus to the inputs that matter
+#   tools/fuzz.sh merge TARGET            keep only the new inputs of TARGET's corpus (the
+#                                         files git does not track) that add coverage
+#                                         over the committed ones
 #   tools/fuzz.sh compare [TARGET...]     replay each corpus in a release build and in a
 #                                         build with overflow checks; the digests of
 #                                         every input must be equal (any toolchain)
@@ -16,7 +18,8 @@
 #                                         corpus; fails unless it finds the bug, and
 #                                         prints the seconds it took
 #
-# TARGET is a name from `list` (adjacency, container, columns, hierarchy, egmap, text).
+# TARGET is a name from `list` (adjacency, container, columns, hierarchy, egmap, text,
+# parquet).
 # The toolchain is the pinned nightly of tools/nightly-toolchain unless FUZZ_TOOLCHAIN
 # says otherwise; `compare` uses the default toolchain. Every libFuzzer run refuses a
 # single allocation above 64 MiB, so that a size an input declares (a zstd window) never
@@ -28,7 +31,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 toolchain="${FUZZ_TOOLCHAIN:-$(cat "$root/tools/nightly-toolchain")}"
-targets=(everygraph-format/adjacency everygraph-format/container everygraph-format/columns everygraph-format/hierarchy everygraph-format/egmap everygraph-ingest/text)
+targets=(everygraph-format/adjacency everygraph-format/container everygraph-format/columns everygraph-format/hierarchy everygraph-format/egmap everygraph-ingest/text everygraph-ingest/parquet)
 
 # The libFuzzer options of a target. A container needs its two header blocks and a
 # table of contents at 8192 or beyond, so a whole file has at least 12,288 bytes.
@@ -38,6 +41,8 @@ limits() {
     [ "$1" = hierarchy ] && len=65536
     # A map's tile data starts at byte 16384, after its first 16 KiB.
     [ "$1" = egmap ] && len=65536
+    # Files of production writers are tens of kilobytes.
+    [ "$1" = parquet ] && len=65536
     echo "-malloc_limit_mb=64 -rss_limit_mb=2048 -timeout=10 -max_len=$len"
 }
 
@@ -136,10 +141,19 @@ case "${1:-}" in
         fi
         echo "the planted bug was found in $(($(date +%s) - start)) seconds"
         ;;
-    cmin)
-        [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh cmin TARGET" >&2; exit 2; }
+    merge)
+        [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh merge TARGET" >&2; exit 2; }
+        corpus="$root/crates/$(crate_of "$2")/fuzz/corpus/$2"
+        new="$root/target/fuzz-new/$2"
+        rm -rf "$new" && mkdir -p "$new"
+        git -C "$corpus" ls-files --others -z . | (cd "$corpus" && xargs -0 -r mv -t "$new")
+        # libFuzzer's merge adds to the first directory the inputs of the others that
+        # reach coverage it does not have; without counters, coverage is the edges
+        # reached, not how often (with them, 102 of 126 inputs of a 30-second run were
+        # kept for one new edge).
         # shellcheck disable=SC2046
-        fuzz "$2" cmin "$2" "fuzz/corpus/$2" -- $(limits "$2")
+        fuzz "$2" run "$2" "fuzz/corpus/$2" "$new" -- -merge=1 -use_counters=0 $(limits "$2")
+        echo "$2: $(git -C "$corpus" ls-files --others . | wc -l) of $(find "$new" -type f | wc -l) new inputs add coverage"
         ;;
     *)
         sed -n '4,30p' "$0" | sed 's/^# \{0,1\}//'

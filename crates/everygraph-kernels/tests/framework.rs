@@ -416,9 +416,10 @@ fn node_set_lists_in_order(n: usize) {
     });
 }
 
-/// A node set keeps what `retain` keeps, as a set of ids does, on sets of every density: few touched words (read on the calling thread)
-/// and many (read in parallel), with a last word that is not full, over one word of
-/// marks of marks (2^18 nodes) or several.
+/// A node set keeps what `retain` keeps, as a set of ids does, on sets of every density:
+/// few touched words (read on the calling thread) and many (read in parallel), with a
+/// last word that is not full, over one, two or three levels of marks (up to 2^12, 2^18
+/// and 2^24 nodes).
 #[test]
 fn node_sets_retain_as_a_set_of_ids() {
     use proptest::prelude::*;
@@ -817,7 +818,9 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
                         k += 1;
                         walk.step(
                             |v| step[v.index()].load(Relaxed) == u32::MAX,
-                            |v| {
+                            |v, u| {
+                                // `u` is a node of the frontier: claimed one step before.
+                                assert_eq!(step[u.index()].load(Relaxed), k - 1);
                                 let cell = &step[v.index()];
                                 cell.compare_exchange(u32::MAX, k, Relaxed, Relaxed).is_ok()
                             },
@@ -862,7 +865,7 @@ fn search<'g, S: Source>(
         let before = (out.work().lists, inn.work().lists);
         walk.step(
             |v| step[v.index()].load(Relaxed) == u32::MAX,
-            |v| {
+            |v, _| {
                 let cell = &step[v.index()];
                 cell.compare_exchange(u32::MAX, k, Relaxed, Relaxed).is_ok()
             },

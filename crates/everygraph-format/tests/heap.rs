@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Each sizing rule of the format against the heap it sizes, as the counting allocator
+//! sees it (issue #610): a rule that says fewer bytes than its buffers hold is memory
+//! outside the ledger. The structures a caller sizes before it reserves (a decode batch,
+//! a parsed index, a degree profile, an `.events` section) hold what their rule says;
+//! the operations that reserve for themselves (an index built, a merge, the digests,
+//! `verify --deep`, a list read) hold no heap beyond their reservations.
+//!
+//! Not run under Miri: the counting allocator's `unsafe` is checked in
+//! `everygraph-memtest`, and the graphs here take minutes there.
+
+#![cfg(not(miri))]
+
+mod support;
+
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex};
+
+use everygraph_core::{
+    ByteSource, Memory, MemoryKind, MemorySource, NodeId, Pages, Reservation, par,
+};
+use everygraph_format::adjacency::{
+    Adjacency, AdjacencyIndex, AdjacencyStats, Batch, DegreeProfile, InLists, IndexBuilder,
+    ListCounts, STATS_HEAP_BYTES, append_record, encode_events, events_section_bytes,
+    index_bytes_bound, merge,
+};
+use everygraph_format::columns::{CodeWidth, ColumnSpec, ColumnType, Dictionary, write_column};
+use everygraph_format::container::{Kind, Provenance, Writer};
+use everygraph_format::identity::{compute, seal};
+use everygraph_format::verify::{Depth, verify};
+use everygraph_oracle::rng::SplitMix64;
+use support::Unmapped;
+
+// The no-OOM suite's counting allocator and ledger, shared: a global allocator needs
+// `unsafe` (CONTRIBUTING.md, "`unsafe`"), checked under Miri in `everygraph-memtest`.
+#[path = "../../everygraph-memtest/src/counting.rs"]
+#[allow(
+    dead_code,
+    reason = "the no-OOM suite uses all of it, this binary a part"
+)]
+mod counting;
+#[path = "../../everygraph-memtest/src/ledger.rs"]
+#[allow(
+    dead_code,
+    reason = "the no-OOM suite uses all of it, this binary a part"
+)]
+mod ledger;
+
+#[global_allocator]
+static HEAP: counting::Counting = counting::Counting;
+
+/// Held while a test counts: the tests of a binary share one allocator.
+static MEASURING: Mutex<()> = Mutex::new(());
+
+/// Runs `test` while it holds [`MEASURING`], on a pool of one thread that has begun: no
+/// other thread allocates while it counts, when the core is built with its `parallel`
+/// feature (the threads of a pool allocate when they start, and their queues when they
+/// grow).
+fn counted(test: impl FnOnce() + Send) {
+    let _measuring = MEASURING.lock().unwrap();
+    par::with_threads(NonZeroUsize::MIN, || {
+        par::for_each_range(1, NonZeroUsize::MIN, |_| {});
+        test();
+    })
+    .unwrap();
+}
+
+/// What an operation may allocate without a reservation: small vectors of its control
+/// flow and the metadata it returns.
+const UNRESERVED: u64 = 16 << 10;
+
+type Mem = MemorySource<Vec<u8>>;
+
+/// A graph as lists of (neighbour, events), each list strictly increasing.
+type Lists = Vec<Vec<(u32, u64)>>;
+
+/// `n` nodes of about `degree` neighbours, a hub linked to every tenth node, and every
+/// seventh node isolated; pairs with 1 to `events` events.
+fn graph(seed: u64, n: u32, degree: u64, events: u64) -> Lists {
+    let mut rng = SplitMix64::new(seed);
+    (0..n)
+        .map(|v| {
+            let mut list: Vec<u32> = match v {
+                0 => (0..n).step_by(10).collect(),
+                v if v % 7 == 3 => Vec::new(),
+                _ => (0..rng.next_u64() % (2 * degree + 1))
+                    .map(|_| u32::try_from(rng.next_u64() % u64::from(n)).unwrap())
+                    .collect(),
+            };
+            list.sort_unstable();
+            list.dedup();
+            list.into_iter()
+                .map(|t| (t, 1 + rng.next_u64() % events))
+                .collect()
+        })
+        .collect()
+}
+
+/// The phase of the bytes allocated before an operation's first reservation.
+const BEFORE: &str = "(before any reservation)";
+
+/// Runs `op` against a fresh ledger: its result, and the most heap held beyond the
+/// ledger in each phase where there was some.
+fn beyond_ledger<R>(op: impl FnOnce(&Memory) -> R) -> (R, Vec<(&'static str, u64)>) {
+    let ledger = Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+    let memory = Memory::from(Arc::clone(&ledger));
+    counting::start();
+    let result = op(&memory);
+    (result, counting::untracked_by_phase())
+}
+
+/// Checks that no phase of `what` held more than [`UNRESERVED`] bytes beyond the
+/// ledger, nor more than `before` before the first reservation.
+fn within(what: &str, phases: &[(&str, u64)], before: u64) {
+    for &(phase, bytes) in phases {
+        let limit = if phase == BEFORE { before } else { UNRESERVED };
+        assert!(
+            bytes <= limit,
+            "{what}: {bytes} B beyond the ledger in {phase:?}, above {limit}"
+        );
+    }
+}
+
+/// Bytes the heap gained at its peak while `f` ran, and its result.
+fn peak_of<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    let start = counting::start();
+    let result = f();
+    (result, (counting::peak() - start) as u64)
+}
+
+/// Bytes the heap holds after `f`, above what it held before (below zero if it holds
+/// less), and its result.
+fn kept_by<R>(f: impl FnOnce() -> R) -> (R, i64) {
+    let live = || i64::try_from(counting::live()).unwrap();
+    let start = live();
+    let result = f();
+    (result, live() - start)
+}
+
+/// What the threads of the pool may allocate or free while a test counts on its own
+/// thread: the frees a parallel step defers, done later on any thread.
+const NOISE: u64 = 1 << 10;
+
+/// Checks that `counted` bytes, seen by the allocator, are `expected` to within
+/// [`NOISE`].
+fn near(what: &str, counted: i64, expected: usize) {
+    let expected = i64::try_from(expected).unwrap();
+    assert!(
+        counted.abs_diff(expected) <= NOISE,
+        "{what}: {counted} B counted, {expected} B said"
+    );
+}
+
+/// The out-adjacency of `lists`, with its `.events` section when a pair has more than
+/// one event, the index built under a ledger: the index bytes, the records, the events.
+fn encode(lists: &Lists) -> (Vec<u8>, Vec<u8>, Option<Vec<u8>>) {
+    let n = u32::try_from(lists.len()).unwrap();
+    let mut data = Vec::new();
+    let records: Vec<(u32, u64)> = lists
+        .iter()
+        .enumerate()
+        .map(|(v, list)| {
+            let before = data.len();
+            let targets = list.iter().map(|&(t, _)| t);
+            let degree = append_record(u32::try_from(v).unwrap(), targets, &mut data).unwrap();
+            (degree, (data.len() - before) as u64)
+        })
+        .collect();
+    let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
+    let repeated = ms.iter().any(|&m| m > 1);
+    let (index, phases) = beyond_ledger(|memory| {
+        let mut builder = IndexBuilder::new(memory, n).unwrap();
+        for &(degree, bytes) in &records {
+            builder.push(degree, bytes).unwrap();
+        }
+        builder.finish(repeated).unwrap()
+    });
+    let entries = ms.len() as u64;
+    within("an index built", &phases, UNRESERVED);
+    assert!(
+        widen(index.capacity())
+            <= index_bytes_bound(u64::from(n), entries, data.len() as u64).unwrap(),
+        "the index bytes above their bound"
+    );
+    let events = repeated.then(|| {
+        let events: u64 = ms.iter().sum();
+        let (section, heap) =
+            peak_of(|| encode_events(entries, events, ms.iter().copied()).unwrap());
+        let bytes = events_section_bytes(entries, events).unwrap();
+        assert_eq!(widen(section.len()), bytes);
+        assert!(
+            heap <= 2 * bytes + NOISE,
+            ".events: {heap} B held, above twice its {bytes} B"
+        );
+        section
+    });
+    (index.to_vec(), data, events)
+}
+
+fn widen(n: usize) -> u64 {
+    u64::try_from(n).unwrap()
+}
+
+/// The decode batch holds what [`Batch::bytes_for`] says once sized, and a decode into
+/// it allocates nothing; the index holds its `heap_bytes`, and the degree profile its
+/// own, within [`DegreeProfile::heap_bytes_for`].
+fn sized_structures(index_bytes: &[u8], data: &[u8]) {
+    let (index, parsed) = kept_by(|| AdjacencyIndex::parse(index_bytes).unwrap());
+    near("the parsed index", parsed, index.heap_bytes());
+    let (profile, held) = kept_by(|| DegreeProfile::of(&index));
+    near("the degree profile", held, profile.heap_bytes());
+    assert!(profile.heap_bytes() <= DegreeProfile::heap_bytes_for(index.nodes()));
+    let adjacency = Adjacency::new(&index, data).unwrap();
+    let n = index.nodes();
+    let degree = |v: u32| u64::from(index.degree(NodeId::new(v)));
+    for (max_entries, max_lists) in [(1000, 100), (5000, 1000), (usize::MAX, 1 << 16)] {
+        let mut at = 0;
+        while at < n {
+            let end = n.min(at.saturating_add(max_lists));
+            let lists = usize::try_from(end - at).unwrap();
+            let entries = adjacency.batch_entries(at..end, max_entries);
+            let all: u64 = (at..end).map(degree).sum();
+            assert!(entries <= Batch::entries_for(usize::try_from(all).unwrap()));
+            let (mut batch, held) = kept_by(|| {
+                let mut batch = Batch::default();
+                batch.reserve(entries, lists);
+                batch
+            });
+            near("a batch sized", held, Batch::bytes_for(entries, lists));
+            assert_eq!(batch.heap_bytes(), Batch::bytes_for(entries, lists));
+            assert_eq!(batch.capacity(), (entries, lists));
+            let (next, grew) = peak_of(|| {
+                adjacency
+                    .decode_nodes(at..end, max_entries, &mut batch)
+                    .unwrap()
+            });
+            assert!(
+                grew <= NOISE,
+                "a decode into a sized batch allocated {grew} B"
+            );
+            at = next;
+        }
+    }
+}
+
+/// A graph file of `lists` with two columns of edges (a float and a dictionary of
+/// strings), sealed as a build seals it. The digests are computed first under a ledger.
+/// The dictionary's first rows name long strings: two of 16,000 bytes, which fill the
+/// digest's buffer, then strings of 100,000 and 100,001 bytes, each longer than the one
+/// before, which a buffer grown string by string would hold twice.
+fn file(lists: &Lists, directed: bool) -> Mem {
+    let (index, data, events) = encode(lists);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &index, None)
+        .unwrap();
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &data, None)
+        .unwrap();
+    if let Some(events) = &events {
+        w.add_section("adjacency.out.events", Kind::ADJACENCY_EVENTS, events, None)
+            .unwrap();
+    }
+    let rows = lists.iter().map(Vec::len).sum::<usize>();
+    let weights: Vec<f64> = (0..rows).map(|i| (i % 1000) as f64 / 8.0).collect();
+    let spec = ColumnSpec::new("weight", ColumnType::Float64, widen(rows));
+    write_column(&mut w, "edges", &spec, &weights[..], None).unwrap();
+    let long = ["c".repeat(16_000), "a".repeat(100_000), "b".repeat(100_001)];
+    let (offsets, bytes) = Dictionary::parts(&[
+        "mint",
+        "swap",
+        "burn",
+        "a longer string",
+        &long[0],
+        &long[1],
+        &long[2],
+    ]);
+    let codes: Vec<u8> = (0..rows)
+        .map(|i| match i {
+            0 | 1 => 4,
+            2 => 5,
+            3 => 6,
+            i => u8::try_from(i % 4).unwrap(),
+        })
+        .collect();
+    let spec = ColumnSpec {
+        dictionary: Some(Dictionary {
+            offsets: &offsets,
+            bytes: &bytes,
+        }),
+        ..ColumnSpec::new("kind", ColumnType::Dictionary(CodeWidth::U8), widen(rows))
+    };
+    write_column(&mut w, "edges", &spec, &codes[..], None).unwrap();
+    let (digests, phases) =
+        beyond_ledger(|memory| compute(w.sink(), w.entries(), directed, memory).unwrap());
+    within("the digests", &phases, UNRESERVED);
+    assert_eq!(digests.columns.len(), 2);
+    let record = Provenance {
+        parameters: [
+            ("directed", directed.to_string()),
+            ("self_loops", "keep".into()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect(),
+        ..Provenance::default()
+    };
+    // Not measured: here the record goes into a sink that grows without a reservation,
+    // where a build gives its sink spare capacity.
+    seal(&mut w, "build", record, directed, &Memory::unlimited()).unwrap();
+    w.commit().unwrap();
+    w.into_sink()
+}
+
+/// What reads a graph file reserves for itself covers its heap: `verify --deep` of a
+/// file held in memory and of one read into buffers, a merge of two adjacencies, and
+/// every list read through a reservation.
+fn operations(lists: &Lists, other: &Lists) {
+    let bytes = file(lists, true);
+    // From a source that lends no slice, the sections are hashed before any reservation,
+    // in a buffer of 1 MiB per thread that no reservation counts (a follow-up of #610).
+    let deep = |source: &(dyn ByteSource + Sync), before: u64| {
+        let (report, phases) =
+            beyond_ledger(|memory| verify(&source, Depth::Deep, memory).unwrap());
+        assert!(
+            report.problems.is_empty() && report.unchecked.is_empty(),
+            "{report:?}"
+        );
+        within("verify --deep", &phases, before);
+    };
+    deep(&bytes, UNRESERVED);
+    deep(&Unmapped(&bytes), UNRESERVED + (1 << 20));
+    let (a_index, a_data, _) = encode(lists);
+    let (b_index, b_data, _) = encode(other);
+    let (a_index, b_index) = (
+        AdjacencyIndex::parse(&a_index).unwrap(),
+        AdjacencyIndex::parse(&b_index).unwrap(),
+    );
+    let a = Adjacency::new(&a_index, &a_data).unwrap();
+    let b = Adjacency::new(&b_index, &b_data).unwrap();
+    let (_, phases) = beyond_ledger(|memory| merge(&a, &b, memory).unwrap());
+    within("a merge", &phases, UNRESERVED);
+    let ((), phases) = beyond_ledger(|memory| {
+        let mut held = Reservation::empty(memory, "list", MemoryKind::Anonymous);
+        let mut buf = Vec::new();
+        for v in 0..a_index.nodes() {
+            a.neighbors(NodeId::new(v), &mut buf, &mut held).unwrap();
+        }
+    });
+    within("lists read", &phases, UNRESERVED);
+}
+
+#[test]
+fn every_sizing_rule_covers_the_heap_it_sizes() {
+    counted(|| {
+        for (seed, n, degree, events) in [(1, 3000, 4, 1), (2, 20_000, 8, 3), (3, 70_000, 2, 2)] {
+            let lists = graph(seed, n, degree, events);
+            let (index, data, _) = encode(&lists);
+            sized_structures(&index, &data);
+            operations(&lists, &graph(seed + 100, n, degree / 2 + 1, 1));
+        }
+    });
+}
+
+/// The statistics of an adjacency (`docs/spec/eg-adjacency.md` § 3.3), counted as a
+/// build counts them in the pass that writes the index: the heap they add stays within
+/// what the build reserves for them, [`STATS_HEAP_BYTES`], whatever the node count.
+#[test]
+fn the_statistics_add_at_most_their_reservation() {
+    counted(|| {
+        for nodes in [1_000_u32, 70_000, 3_000_000] {
+            let mut index = IndexBuilder::new(&Memory::unlimited(), nodes).unwrap();
+            let mut lists = ListCounts::default();
+            for v in 0..nodes {
+                let d = v % 7;
+                index.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
+                lists.add_list(v, 0..d);
+            }
+            let in_lists = InLists {
+                data_bytes: index.data_bytes(),
+                max_degree: 6,
+            };
+            let (bytes, heap) = peak_of(|| {
+                AdjacencyStats::new(index.profile(), lists)
+                    .with_in_lists(in_lists)
+                    .to_bytes(&[0; 32])
+            });
+            assert_eq!(bytes.len(), AdjacencyStats::section_bytes(nodes));
+            assert!(
+                heap <= widen(STATS_HEAP_BYTES) + NOISE,
+                "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
+            );
+        }
+    });
+}

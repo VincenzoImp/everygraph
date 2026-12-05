@@ -11,7 +11,13 @@
   line and the Python module, and the reserve checked as a count. On 2026-12-05, by the
   review of PR 625 (slice 2 of #424): M counts the page cache once, a data part the page
   cache holds is in memory only when S ≤ M, and the regime keeps the thread count
-  (step 2).
+  (step 2). The same day, by slice 3 of #424: the share and the reserve of the default
+  budget, the figures it reads on each platform, and the default where the system
+  reports no memory figure (Decision, "Default budget"; step 2). The same day, by slice 5
+  of #424: the bands are decided on what a run holds until its checkpoint, a call without
+  a checkpoint has no band in between, a call takes all its plan counts from the ledger
+  in one reservation and plans again in what is left when another call took it, and the
+  default of a call is the system's when the call starts (Decision, "Promise 2"; step 1).
 
 ## Context
 
@@ -135,16 +141,61 @@ documents, nothing run):
 - **Enforcement at allocation is the guarantee.** The ledger refuses every reservation
   past the budget, and the refusal is typed. The plan is admission: it decides whether a
   run starts and with which choices, and names the smallest budget. It is not the only
-  defence against an OOM. A call is admitted by one atomic grant from the ledger; there
-  is no memory arbiter between calls. Reclaimable holders (a resident share, a raw copy)
-  are dropped on demand.
-- **Default budget:** the smaller of a share of the memory the process may use (the
-  cgroup or job-object limit if set, else physical memory) and the memory available
-  when the run starts, minus a reserve for memory outside the ledger (#167). On Windows
-  it is also at most the commit charge available. The share and the reserve are accepted
-  only through the validation matrix (ADR 0030). Linux, macOS and Windows report these
-  figures; reading them is a query of the operating system, not a probe of the hardware.
-  The user may set a budget; nothing else is required.
+  defence against an OOM. There is no memory arbiter between calls. Reclaimable holders
+  (a resident share, a raw copy) are dropped on demand.
+- **A call is admitted by one atomic grant from the ledger**, in the engine
+  (`Plan::admit`), as DuckDB's buffer manager reserves memory for an operator and
+  Spark's memory manager grants execution memory to a task. The session first drops what
+  the plan drops. Then one reservation takes all that the plan counts and the ledger
+  does not hold yet: the plan's peak, or the whole budget when the run is decided at
+  its checkpoint (step 1), where its need is not known before. So two calls admitted at
+  once never both get memory that only one can have, and an admitted call is not refused
+  later because another call took its memory. When the ledger does not have the
+  reservation, another call took it since the plan was made: the call is planned again
+  in what the ledger had left, and runs on that plan (on fewer threads) or is refused
+  before any work with the smallest budget. The grant gives back what the run did not
+  use when the call ends. Every caller admits this way; none computes a claim.
+- **Default budget:** `min(share × limit, available − reserve)`.
+  - *The limit* is the memory the process may use: the cgroup or job-object limit if
+    one is set, else the physical memory. *The share* is four fifths, DuckDB's default.
+  - *Available* is the memory the process can take when the default is taken: the
+    least of what the machine has available, what the limit leaves, and on Windows the
+    commit charge left, so that no allocation within the budget is refused by the system
+    at that time.
+  - *The reserve* is that of the process and its threads, with nothing mapped and
+    nothing held (`docs/ux-contract.md` P-21). The budget is the process's and every
+    plan's peak holds its own reserve inside it; the reserve taken off here stays free
+    beside the process, because the system's figure of what is available is an estimate.
+  - The share and the reserve taken off what is available are placeholders, accepted
+    only through the validation matrix (ADR 0030, #426): no cell runs out of memory at
+    the default, and the default leaves the other processes enough.
+  - *The figures* are queries of the operating system, not probes of the hardware.
+    Linux: `MemTotal` and `MemAvailable`, and the limits of the process's control group
+    (cgroup v2 and v1, the tightest level; at a v2 level the tighter of `memory.max` and
+    `memory.high`, above which the kernel throttles the group; what a limit leaves is
+    the limit less the usage without the file pages; a cgroup file the process may not
+    read is skipped). macOS: `hw.memsize`, and from `host_statistics64`
+    the free pages and the pages the system can drop at once (those of files and the
+    purgeable ones), which is the physical memory less what Activity Monitor shows as
+    used; macOS sets no limit on a process. Windows: `GlobalMemoryStatusEx` (physical
+    memory in all and available, the commit charge left) and the limits of the process's
+    innermost job object: a limit on each process less what the process has committed,
+    a limit on the whole job less the job's peak commit (`PeakJobMemoryUsed`; the
+    current commit of the job is not in the documented API, and its peak is never below
+    it, so a peak of a process that has ended lowers the default until the job ends). No
+    public call reads an outer job, so a limit set only there is not seen. Elsewhere
+    (iOS too) the system reports no figure.
+  - *Where the system reports no figure* (wasm32, a platform with no memory query), the
+    default is the smallest budget that fits the plan on its threads, and the plan says
+    why. A process then has no limit of its own: no sum of budgets can be checked
+    against a machine that states nothing. A build, whose smallest budget is not known
+    before its input is read, asks for a budget until ingest plans through the same
+    holders (`f1-07-planner-v2`).
+  - The Python module sets the limit of the process's ledger when the package first
+    needs it. The default of each call is the default of the figures the system states
+    when the call starts, and at most what the ledger has left: a later call is bounded
+    by what is available when it starts.
+  - The user may set a budget; nothing else is required.
 - **Allocators.** Large blocks come from the page backend on every platform. The command
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
@@ -194,12 +245,24 @@ documents, nothing run):
      shrinks). An exact holder has `least` = `most`. The peak of a plan is the largest
      sum over its stages; `least` and `high` of the plan are that maximum taken over the
      holders' `least` and over their `most`.
-   - *Admission.* When the plan's `high` is within the budget, the run starts. When its
-     `least` is above the budget, the call is refused before any work, with the smallest
-     budget that fits. In between, the run goes to its first checkpoint: a counting pass
-     whose own holders are exact. There the planner computes the same holders again from
-     the counts measured so far, and the run continues or is refused with the exact
-     smallest budget.
+   - *Admission.* When the plan's `high` is within the budget, the run starts. When
+     what the run holds until its first checkpoint is above the budget, the call is
+     refused before any work, with the smallest budget that fits. In between, the run
+     goes to its checkpoint: the end of a counting pass whose own holders are exact.
+     There the kernel says what it counted, the planner computes the same holders again
+     from it, and the run continues or is refused with the exact smallest budget.
+   - *What a run holds until its checkpoint* is every holder at what the plan counts for
+     it, except the holders the kernel counts there, which are at their `least`. The
+     planner's own holders (the readers' buffers, the partial values, the rounding of
+     blocks to pages) and the builds stay at their `most`: nothing counts them, and the
+     counting pass uses them. So a run reaches its checkpoint as surely as an admitted
+     plan runs. A registry entry declares that its kernel has a checkpoint. A call whose
+     entry declares none holds its whole peak from the start: it has no band in between
+     and is refused before any work, because a refusal by the ledger at an arbitrary
+     point of a run cannot name an exact budget.
+   - *Threads.* A plan takes fewer threads while its `high` is above the budget. Only
+     when it is still above the budget on one thread is it admitted to its checkpoint,
+     so the budget a checkpoint names is the smallest over every thread count.
    - *A refusal at a checkpoint* is typed, names the exact smallest budget, and leaves
      the graph file unchanged (`docs/ux-contract.md` § 3.5). The same planning function
      runs before the run and at every checkpoint; only the counts it reads differ.
@@ -218,9 +281,10 @@ documents, nothing run):
      old rule "data within the room the budget leaves", so one formula serves both
      cases. Where the system reports no memory figure, the budget stands for that memory
      (M = budget − the ledger's use − the peak), and the default budget is the smallest
-     at which the plan is in memory. Mapped file pages are not holders: the system can
-     drop them, and the thrash refusal (#296) catches a page cache that shrinks under the
-     run.
+     that fits the plan, which leaves the page cache none: at the default a graph that
+     was written stays on disk, since nothing says that the machine can hold it. Mapped
+     file pages are not holders: the system can drop them, and the thrash refusal (#296)
+     catches a page cache that shrinks under the run.
    - *Streamed* otherwise. The read mode: **direct only when M < S and the page cache
      does not already hold the data part** (Linux asks with `cachestat`, or `mincore`
      where the kernel lacks it); buffered otherwise; buffered on macOS, Windows and file
@@ -319,6 +383,25 @@ removes that loss.
   so the system allocator serves only small blocks, and in the command line its
   thresholds never move.
 
+- The default budget in production systems (their documentation, read 2026-12-05,
+  nothing run): DuckDB's `memory_limit` is 80% of the physical memory, or of the cgroup
+  limit when one is set. The JVM's heap is at most a quarter of the physical memory or
+  of the container's limit (`MaxRAMPercentage`, with container support for cgroup v1
+  and v2). The .NET runtime's heap is at most 75% of a container's limit, read from
+  cgroups on Linux and from the job object on Windows. Spark takes fixed sizes from its
+  configuration and keeps 300 MB beside a fraction of the heap. Polars sets no memory
+  budget. None looks at what other programs hold when the run starts; the term
+  `available − reserve` adds that.
+- The memory query on the GitHub runners (`crates/everygraph-io/tests/memory_query.rs`,
+  the `platforms` job dispatched on `-p everygraph-core -p everygraph-io`, run
+  47552707595): on macOS 15 and Linux arm64 the system states its figures and the
+  default follows the rule on them, and on macOS the figures are those of `sysctl` and
+  `vm_stat`. On Windows that run failed in `tests/commit_limit.rs` on the test's own
+  rounding of the share (fixed after the review of slice 3), and the memory query did not
+  run: the Windows result is not observed yet. The `platforms` job of the pull request
+  of slice 3 stopped before the memory tests on all three systems, on a test of another
+  crate.
+
 Labels: all exploratory, on the cases each file names. No official run. The behaviour of
 macOS and Windows memory limits is from their documentation, not measured here.
 
@@ -374,6 +457,9 @@ macOS and Windows memory limits is from their documentation, not measured here.
 - On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
   more than the reserve: the default share or the reserve on that platform changes, by
   an amendment, and promise 2 says what that platform guarantees.
+- A cell of the matrix runs out of memory or swaps at the default budget, or a default
+  run leaves other programs too little: the share falls, or the reserve taken off what
+  is available grows, by an amendment.
 
 ## Closed by
 

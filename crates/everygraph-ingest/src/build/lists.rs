@@ -268,9 +268,9 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         data_bytes: index.data_bytes(),
         max_degree: stats.degrees().max_degree(),
     };
-    let (index, held) = index.finish(stored.is_some())?;
+    let index = index.finish(stored.is_some())?;
     writer.add_section(names.index, Kind::ADJACENCY_INDEX, &index, None)?;
-    drop((index, held));
+    drop(index);
     let hash = |name| writer.get(name).map_or([0; 32], |e| e.hash);
     let binding = AdjacencyStats::binding(&hash(names.index), &hash(names.data));
     // What the record keeps until it is written: its profile, then its bytes.

@@ -66,6 +66,7 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
     fn column(&self) -> ColumnType {
         match self.reader.layout().ids {
             IdType::String => ColumnType::Utf8,
+            IdType::Signed => ColumnType::Int { bits: 64 },
             _ => ColumnType::UInt { bits: 64 },
         }
     }
@@ -237,6 +238,7 @@ impl Digest {
     fn add(&mut self, batch: &Batch) {
         let id = |ids: &Ids, row: usize| match ids {
             Ids::Integer(values) => values[row],
+            Ids::Signed(values) => u64::from_ne_bytes(values[row].to_ne_bytes()),
             Ids::String(values) => xxh3_64(values.get(row).unwrap_or_default()),
         };
         for row in 0..batch.len() {
@@ -260,6 +262,7 @@ impl Digest {
 fn key(ids: &Ids, row: usize) -> Key<'_> {
     match ids {
         Ids::Integer(values) => Key::UInt(values[row]),
+        Ids::Signed(values) => Key::Int(values[row]),
         Ids::String(values) => Key::Bytes(values.get(row).unwrap_or_default()),
     }
 }

@@ -83,7 +83,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 
 use everygraph_core::rng::{Purpose, draw, unit_f64};
-use everygraph_core::{Memory, MemoryKind, NodeArray, Reservation, math, par};
+use everygraph_core::{Held, Memory, MemoryKind, NodeArray, Reservation, math, par};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{
     Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all,
@@ -765,7 +765,7 @@ fn take<'g, S: Source>(
     tables: &Tables,
     ids: &[u32],
     keep: impl Fn(Node<'g>) -> bool + Send + Sync,
-) -> Result<(Vec<Node<'g>>, Reservation), Error> {
+) -> Result<Held<Vec<Node<'g>>>, Error> {
     // The parts grow by doubling, each with its old block beside the new one while it
     // moves (3×), then are joined into one copy (1×), which alone stays held.
     let mut held = tables.memory().reserve(
@@ -783,7 +783,7 @@ fn take<'g, S: Source>(
     let frontier = parts.concat();
     drop(parts);
     held.shrink(held.bytes() - (frontier.len() * size_of::<Node<'g>>()) as u64);
-    Ok((frontier, held))
+    Ok(Held::new(frontier, held))
 }
 
 /// Runs `body` on the rows of `frontier` and adds up its values. Fewer than [`SERIAL`]
@@ -1037,11 +1037,11 @@ pub(crate) fn local_move<'g, S: Source>(
         Schedule::Order { .. } => heavy(g, ctx.total),
     };
     let light = |v: Node<'g>| heavy.binary_search(&v).is_err();
-    let (heavy_in_order, _heavy_held) = match schedule {
+    let heavy_in_order = match schedule {
         Schedule::Order { ids } if !heavy.is_empty() => {
             take(plan, tables, ids.whole(), |v| !light(v))?
         }
-        _ => (
+        _ => Held::new(
             Vec::new(),
             Reservation::empty(tables.memory(), "frontier", MemoryKind::Anonymous),
         ),
@@ -1069,7 +1069,7 @@ pub(crate) fn local_move<'g, S: Source>(
         match schedule {
             Schedule::Rounds { ids, starts } => {
                 for r in starts.windows(2) {
-                    let (frontier, _held) = take(plan, tables, &ids.whole()[r[0]..r[1]], |v| {
+                    let frontier = take(plan, tables, &ids.whole()[r[0]..r[1]], |v| {
                         active[v.index()].swap(false, Relaxed)
                     })?;
                     if frontier.is_empty() {
@@ -1113,7 +1113,7 @@ pub(crate) fn local_move<'g, S: Source>(
                 }
             }
             Schedule::Order { ids } => {
-                let (frontier, _held) = take(plan, tables, ids.whole(), |v| {
+                let frontier = take(plan, tables, ids.whole(), |v| {
                     light(v) && active[v.index()].load(Relaxed)
                 })?;
                 processed = frontier.len();
@@ -1239,7 +1239,7 @@ pub(crate) fn refine<'g, S: Source>(
     match schedule {
         Schedule::Rounds { ids, starts } => {
             for (stamp, b) in (0_u64..).zip(starts.windows(2)) {
-                let (frontier, _held) = take(plan, tables, &ids.whole()[b[0]..b[1]], alive)?;
+                let frontier = take(plan, tables, &ids.whole()[b[0]..b[1]], alive)?;
                 if frontier.is_empty() {
                     continue;
                 }
@@ -1272,7 +1272,7 @@ pub(crate) fn refine<'g, S: Source>(
             }
         }
         Schedule::Order { ids } => {
-            let (frontier, _held) = take(plan, tables, ids.whole(), alive)?;
+            let frontier = take(plan, tables, ids.whole(), alive)?;
             let (): () = drive(plan, &frontier, tables, |(), row, worker| {
                 let u = row.node;
                 let table = worker.scratch.begin(row.list.len())?;

@@ -31,8 +31,10 @@
 //! file-backed memory without limiting it (a mapped file is reclaimable page cache,
 //! FINDINGS § B1), and keeps the current and peak bytes per purpose for reports.
 //!
-//! What the machine has (physical memory, a container's limit) is read outside this
-//! crate, through [`MemoryProbe`]: the core does not read `/proc` or cgroups.
+//! What the operating system states about memory (physical memory, a container's limit,
+//! what is available now) is read outside this crate, through [`MemoryProbe`]: the core
+//! does not read `/proc` or cgroups. The default budget is a function of those figures
+//! ([`SystemMemory::default_budget`]).
 //!
 //! # One ledger per process
 //!
@@ -63,15 +65,17 @@
 use std::alloc::{Allocator, Global};
 use std::error::Error;
 use std::fmt;
-use std::io;
+use std::ops::Deref;
 use std::sync::Arc;
 
 mod budget;
 mod reserve;
+mod system;
 pub mod untracked;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
 pub use reserve::{PROCESS_RESERVE, ledger_within, reserve};
+pub use system::{MemoryProbe, SystemMemory};
 
 /// How a page backend rounds a block: a block of [`from`](Self::from) bytes or more
 /// holds whole pages of [`page`](Self::page) bytes. A ledger counts each array so
@@ -539,72 +543,32 @@ impl Drop for Reservation {
     }
 }
 
-/// What the machine can give, as read by a [`MemoryProbe`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SystemMemory {
-    /// Physical memory of the machine, in bytes.
-    pub machine_total: u64,
-    /// Memory the operating system could give now without swapping (Linux's
-    /// `MemAvailable`), in bytes.
-    pub machine_available: u64,
-    /// The tightest limit of the container or control group the process runs in, if
-    /// any, in bytes.
-    pub limit: Option<u64>,
-    /// Bytes still free under that limit (the limit minus what the group already
-    /// uses, at the level that leaves the least). Equal to `limit` when unknown.
-    pub limit_available: Option<u64>,
+/// A value and the reservation that covers its memory. When the guard is dropped, the
+/// value is freed first and the reservation is given back after it: the ledger never
+/// shows as free memory that is still allocated.
+#[derive(Debug)]
+pub struct Held<T> {
+    // Fields drop in declaration order: the value before its reservation.
+    value: T,
+    _reservation: Reservation,
 }
 
-impl SystemMemory {
-    /// Describes what a probe found. Probes outside this crate build the value with
-    /// this function, because the struct may gain fields.
-    #[must_use]
-    pub const fn new(
-        machine_total: u64,
-        machine_available: u64,
-        limit: Option<u64>,
-        limit_available: Option<u64>,
-    ) -> Self {
+impl<T> Held<T> {
+    /// `value`, covered by `reservation`.
+    pub const fn new(value: T, reservation: Reservation) -> Self {
         Self {
-            machine_total,
-            machine_available,
-            limit,
-            limit_available,
+            value,
+            _reservation: reservation,
         }
     }
-
-    /// The most memory the process could ever have: the machine's, or the limit when
-    /// it is lower. A budget above it is a usage error (ux-contract P-16).
-    #[must_use]
-    pub fn total(&self) -> u64 {
-        self.limit
-            .map_or(self.machine_total, |limit| limit.min(self.machine_total))
-    }
-
-    /// The memory free now: the machine's, or what the limit leaves when that is
-    /// lower. A budget above it is honoured with a warning (P-17).
-    #[must_use]
-    pub fn available(&self) -> u64 {
-        self.limit_available
-            .or(self.limit)
-            .map_or(self.machine_available, |free| {
-                free.min(self.machine_available)
-            })
-    }
 }
 
-/// Reads how much memory the machine has. The core defines the interface and never
-/// implements it: probing reads operating-system files (`/proc`, cgroups) or browser
-/// APIs. The Linux probe is `everygraph_io::ProcMemoryProbe`.
-pub trait MemoryProbe {
-    /// Reads the machine's memory now.
-    ///
-    /// # Errors
-    ///
-    /// The probe could not read or understand what the system reports. A probe never
-    /// guesses a value it could not read.
-    fn probe(&self) -> io::Result<SystemMemory>;
+impl<T> Deref for Held<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
 }
 
 #[cfg(test)]
@@ -727,18 +691,5 @@ mod tests {
             .to_string(),
             "the system could not allocate 8 bytes for ranks, within the memory budget"
         );
-    }
-
-    #[test]
-    fn system_memory_takes_the_tighter_of_machine_and_limit() {
-        let gib = 1 << 30;
-        let free = SystemMemory::new(64 * gib, 40 * gib, None, None);
-        assert_eq!((free.total(), free.available()), (64 * gib, 40 * gib));
-
-        let scoped = SystemMemory::new(64 * gib, 40 * gib, Some(8 * gib), Some(6 * gib));
-        assert_eq!((scoped.total(), scoped.available()), (8 * gib, 6 * gib));
-
-        let loose = SystemMemory::new(64 * gib, 40 * gib, Some(128 * gib), None);
-        assert_eq!((loose.total(), loose.available()), (64 * gib, 40 * gib));
     }
 }

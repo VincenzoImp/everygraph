@@ -318,7 +318,11 @@ fn a_stored_result_reads_back_with_the_facts_of_its_run() {
             what: "regime mapped".into(),
             why: "resident".into(),
         }],
-        rates: vec![("decode".into(), 1.5e9)],
+        passes: Some(14),
+        bytes_read: Some(130_000),
+        read_ns: Some(68_000),
+        fixed_ns: Some(1_234),
+        cpu_ns: Some(52_000),
         ..RunFacts::default()
     };
     assert_eq!(table.run.estimate_error(), Some(-0.25));
@@ -355,6 +359,8 @@ fn a_stored_result_reads_back_with_the_facts_of_its_run() {
         .unwrap();
     assert_eq!(back.record(), table.record());
     assert_eq!(back.run, table.run);
+    let kept = everygraph_engine::run::kept(&file, &pagerank, false, 5).unwrap();
+    assert_eq!(kept, Some(table.run.clone()));
     let ranks = |t: &Table| match t.columns().next().unwrap().1 {
         Column::F64(v) => v.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
         other => panic!("{other:?}"),

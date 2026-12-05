@@ -22,7 +22,7 @@
 //!   with the smallest budget, and the plan documents of `docs/ux-contract.md` § 3. The
 //!   cost of each kernel is its entry's counted work. It reads no file and starts no
 //!   thread: the caller probes the machine (`everygraph_io::physical_cores`, `storage`,
-//!   `ProcMemoryProbe`).
+//!   `SystemMemoryProbe`).
 //!
 //! The crate builds for wasm32, under the portability lists of the core and the
 //! allocation rule (`clippy.toml`), as the kernels do.
@@ -146,8 +146,9 @@ pub struct Listed {
     /// The entry a call without a flag reaches.
     pub entry: &'static Entry,
     /// Each flag of its name, a flag parameter (`components(strong=True)`), with the
-    /// entry it selects, whose doc line is the flag's.
-    pub flags: Vec<(&'static str, &'static Entry)>,
+    /// entry it selects listed the same way, without flags. That entry's doc line is the
+    /// flag's.
+    pub flags: Vec<(&'static str, Listed)>,
     /// The columns of its result on an undirected graph.
     pub undirected: &'static [ColumnSpec],
     /// The columns of its result on a directed graph whose file holds its in-lists.
@@ -178,41 +179,45 @@ pub fn list(mut entries: Vec<&'static Entry>) -> Vec<Listed> {
         .iter()
         .filter(|e| e.flag.is_none())
         .map(|&entry| {
-            // A parameter without a default takes any value of its type: the columns do
-            // not depend on it.
-            let given = entry
-                .params
-                .iter()
-                .filter(|p| p.default.is_none())
-                .map(|p| (p.name, placeholder(p.ty, p.range)));
-            let call = entry
-                .call(given)
-                .unwrap_or_else(|e| panic!("{}: {e}", entry.name));
-            let schema = |directed| {
-                call.result(Shape {
-                    directed,
-                    in_lists: directed,
-                })
-            };
             let flags = entries
                 .iter()
                 .filter(|e| e.name == entry.name)
-                .filter_map(|e| Some((e.flag?, *e)))
+                .filter_map(|e| Some((e.flag?, listed(e, Vec::new()))))
                 .collect();
-            let undirected = schema(false);
-            Listed {
-                entry,
-                flags,
-                undirected: undirected.columns,
-                directed: schema(true).columns,
-                domain: undirected.domain,
-                facts: undirected.facts,
-            }
+            listed(entry, flags)
         })
         .collect()
 }
 
-/// A value of type `ty` in `range`.
+/// `entry` as [`list`] lists it, with `flags`.
+fn listed(entry: &'static Entry, flags: Vec<(&'static str, Listed)>) -> Listed {
+    // A parameter without a default takes any value of its type: the columns do not
+    // depend on it.
+    let given = entry
+        .params
+        .iter()
+        .filter(|p| p.default.is_none())
+        .map(|p| (p.name, placeholder(p.ty, p.range)));
+    let call = entry
+        .call(given)
+        .unwrap_or_else(|e| panic!("{}: {e}", entry.name));
+    let schema = |directed| {
+        call.result(Shape {
+            directed,
+            in_lists: directed,
+        })
+    };
+    let undirected = schema(false);
+    Listed {
+        entry,
+        flags,
+        undirected: undirected.columns,
+        directed: schema(true).columns,
+        domain: undirected.domain,
+        facts: undirected.facts,
+    }
+}
+
 fn placeholder(ty: Type, range: Option<Range>) -> Value {
     let least = match range {
         Some(Range::Whole(a, _)) => a,

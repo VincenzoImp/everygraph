@@ -1,53 +1,80 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! [`ProcMemoryProbe`]: what the machine, and the control group or job object the
-//! process runs in, can give.
+//! [`SystemMemoryProbe`]: what the operating system states about the memory of the
+//! machine and of the control group or job object the process runs in.
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::path::PathBuf;
 
 use everygraph_core::{MemoryProbe, SystemMemory};
 
 /// Cgroup v1 reports "no limit" as a number near `i64::MAX` rounded to a page; any
 /// value from here up means unlimited.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const V1_UNLIMITED: u64 = 1 << 62;
 
-/// Reads `/proc/meminfo` and the memory limits of the process's control group. On
-/// Windows it reads instead the physical memory, the commit charge left and the limits
-/// of the process's job object: Windows commits memory when it is allocated, so the
-/// memory free now is the smaller of the physical memory and the commit charge free.
+/// Asks the operating system for its memory figures (ADR 0031: a query of what the
+/// system states, not a probe of the hardware). The default budget is a function of
+/// them (`SystemMemory::default_budget`, `docs/ux-contract.md` P-11).
 ///
-/// The limit is the tightest one on the way from the process's own group to the root
-/// of the hierarchy: `systemd-run -p MemoryMax=…` sets it on the scope, a container
-/// runtime or a parent slice may set it higher up, and a group whose own
+/// - **Linux:** `/proc/meminfo` (`MemTotal`, `MemAvailable`) and the memory limits of
+///   the process's control group, below.
+/// - **macOS:** the physical memory (`sysctl hw.memsize`) and, as what is available, the
+///   free pages and the pages the system can drop at once: those of files and the
+///   purgeable ones (`host_statistics64`). That is the installed memory less what
+///   Activity Monitor shows as used. macOS sets no memory limit on a process.
+/// - **Windows:** the physical memory in all and available, the commit charge the
+///   system has left (`GlobalMemoryStatusEx`), and the memory limits of the process's
+///   innermost job object: a limit on each process less what this process has
+///   committed, a limit on the whole job less the most the job's processes have
+///   committed at once. Windows commits memory when it is allocated, so an allocation
+///   beyond the commit charge left fails at once. Only the innermost job is read (no
+///   public call reads the job that holds it): a limit set only on an outer job, with an
+///   inner job between it and the process, is not seen.
+/// - **Elsewhere** (iOS too, whose limit of a process the probe does not read): no
+///   figure; the probe is an error.
+///
+/// On Linux the limit is the tightest one on the way from the process's own group to
+/// the root of the hierarchy: `systemd-run -p MemoryMax=…` sets it on the scope, a
+/// container runtime or a parent slice may set it higher up, and a group whose own
 /// `memory.max` is `max` is still bounded by its parents. Both cgroup v2 and the
-/// memory controller of v1 are read. What is free under a limit is the limit minus the
+/// memory controller of v1 are read. At each v2 level the limit is the tighter of
+/// `memory.max` and `memory.high`: above `memory.high` the kernel throttles the group
+/// and reclaims its memory hard. What is free under a limit is the limit minus the
 /// group's usage, not counting the page cache on its file LRU lists (reclaimable, as
-/// `MemAvailable` treats it on the machine; shmem and tmpfs are not), at the level
-/// that leaves the least.
-///
-/// A level whose files are missing is skipped; a value that cannot be parsed is an
-/// error, never a guess.
+/// `MemAvailable` treats it on the machine; shmem and tmpfs are not), at the level that
+/// leaves the least. A cgroup file that is missing, or that the process may not read (a
+/// sandbox profile), is skipped: the figures are the tightest of those read. A value
+/// that cannot be parsed is an error, never a guess.
 #[derive(Clone, Debug)]
-pub struct ProcMemoryProbe {
-    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no /proc"))]
+pub struct SystemMemoryProbe {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     proc: PathBuf,
-    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no control groups"))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     cgroup: PathBuf,
 }
 
-impl ProcMemoryProbe {
-    /// The probe of this machine: `/proc` and `/sys/fs/cgroup`.
+impl SystemMemoryProbe {
+    /// The probe of this machine.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_roots("/proc", "/sys/fs/cgroup")
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            Self::with_roots("/proc", "/sys/fs/cgroup")
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            Self {}
+        }
     }
 
     /// A probe that reads `proc` instead of `/proc` and `cgroup` instead of
     /// `/sys/fs/cgroup` (for tests, and for a probe run on another root).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn with_roots(proc: impl Into<PathBuf>, cgroup: impl Into<PathBuf>) -> Self {
         Self {
             proc: proc.into(),
@@ -56,19 +83,24 @@ impl ProcMemoryProbe {
     }
 }
 
-impl Default for ProcMemoryProbe {
+impl Default for SystemMemoryProbe {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl MemoryProbe for ProcMemoryProbe {
+impl MemoryProbe for SystemMemoryProbe {
     #[cfg(windows)]
     fn probe(&self) -> io::Result<SystemMemory> {
         crate::sys::windows_memory()
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    fn probe(&self) -> io::Result<SystemMemory> {
+        crate::sys::mach_memory()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn probe(&self) -> io::Result<SystemMemory> {
         let meminfo = read(&self.proc.join("meminfo"))?;
         let total = meminfo_field(&meminfo, "MemTotal")?;
@@ -79,10 +111,23 @@ impl MemoryProbe for ProcMemoryProbe {
         };
         Ok(SystemMemory::new(total, available, limit, limit_available))
     }
+
+    #[cfg(not(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )))]
+    fn probe(&self) -> io::Result<SystemMemory> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this platform reports no memory figure",
+        ))
+    }
 }
 
-#[cfg(not(windows))]
-impl ProcMemoryProbe {
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl SystemMemoryProbe {
     /// The tightest limit and the least free memory under a limit, from the lines of
     /// `/proc/self/cgroup`.
     fn limits(&self, membership: &str) -> io::Result<(Option<u64>, Option<u64>)> {
@@ -118,9 +163,10 @@ impl ProcMemoryProbe {
 }
 
 /// The file names of one cgroup version.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 struct Files {
-    limit: &'static str,
+    /// The limits of a level; the tightest set one binds.
+    limits: &'static [&'static str],
     usage: &'static str,
     /// The `memory.stat` keys of the pages on the file LRU lists: the page cache that
     /// reclaim can drop. Not `file` (v2) or `total_cache` (v1): those include shmem
@@ -130,33 +176,40 @@ struct Files {
     reclaimable: [&'static str; 2],
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const V2: Files = Files {
-    limit: "memory.max",
+    limits: &["memory.max", "memory.high"],
     usage: "memory.current",
     reclaimable: ["active_file", "inactive_file"],
 };
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const V1: Files = Files {
-    limit: "memory.limit_in_bytes",
+    limits: &["memory.limit_in_bytes"],
     usage: "memory.usage_in_bytes",
     reclaimable: ["total_active_file", "total_inactive_file"],
 };
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl Files {
-    /// The limit set on `dir`, if any.
+    /// The tightest limit set on `dir`, if any.
     fn limit(&self, dir: &Path) -> io::Result<Option<u64>> {
-        let Some(text) = read_optional(&dir.join(self.limit))? else {
-            return Ok(None);
-        };
-        let text = text.trim();
-        if text == "max" {
-            return Ok(None);
+        let mut tightest: Option<u64> = None;
+        for name in self.limits {
+            let path = dir.join(name);
+            let Some(text) = read_optional(&path)? else {
+                continue;
+            };
+            let text = text.trim();
+            if text == "max" {
+                continue;
+            }
+            let bytes = parse(text, &path)?;
+            if bytes < V1_UNLIMITED {
+                tightest = Some(tightest.map_or(bytes, |t| t.min(bytes)));
+            }
         }
-        let bytes = parse(text, &dir.join(self.limit))?;
-        Ok((bytes < V1_UNLIMITED).then_some(bytes))
+        Ok(tightest)
     }
 
     /// What the group uses, minus the page cache reclaim can drop. A missing key counts
@@ -182,24 +235,31 @@ impl Files {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn read(path: &Path) -> io::Result<String> {
     fs::read_to_string(path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
 }
 
 /// The file's text, or `None` if it does not exist (a controller that is not enabled,
-/// a level without limits).
-#[cfg(not(windows))]
+/// a level without limits) or the process may not read it (a sandbox profile).
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn read_optional(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            Ok(None)
+        }
         Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn parse(text: &str, path: &Path) -> io::Result<u64> {
     text.parse().map_err(|_| {
         io::Error::new(
@@ -210,7 +270,7 @@ fn parse(text: &str, path: &Path) -> io::Result<u64> {
 }
 
 /// A field of `/proc/meminfo`, in bytes (the file gives kB).
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn meminfo_field(meminfo: &str, name: &str) -> io::Result<u64> {
     let invalid = || {
         io::Error::new(
@@ -277,7 +337,7 @@ pub fn memory_backed(dir: &Path) -> bool {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -312,7 +372,7 @@ mod tests {
         }
 
         fn probe(&self) -> io::Result<SystemMemory> {
-            ProcMemoryProbe::with_roots(self.0.join("proc"), self.0.join("cgroup")).probe()
+            SystemMemoryProbe::with_roots(self.0.join("proc"), self.0.join("cgroup")).probe()
         }
     }
 
@@ -412,6 +472,65 @@ mod tests {
         );
     }
 
+    /// `memory.high` binds like `memory.max` at each v2 level, the tighter of the two:
+    /// `systemd-run -p MemoryHigh=…` with no `MemoryMax`, or the memory `QoS` of
+    /// Kubernetes, sets it alone.
+    #[test]
+    fn memory_high_is_a_limit_too() {
+        let root = Root::new();
+        root.write("proc/self/cgroup", "0::/pod/app\n");
+        root.write("cgroup/pod/app/memory.max", &format!("{}\n", 8 * GIB));
+        root.write("cgroup/pod/app/memory.high", &format!("{}\n", 6 * GIB));
+        root.write("cgroup/pod/app/memory.current", &format!("{GIB}\n"));
+        root.write("cgroup/pod/memory.max", "max\n");
+        root.write("cgroup/pod/memory.high", "max\n");
+        let memory = root.probe().unwrap();
+        assert_eq!(memory.limit, Some(6 * GIB));
+        assert_eq!(memory.limit_available, Some(5 * GIB));
+
+        // `memory.high` alone, on a parent, under a leaf whose `memory.max` is looser.
+        root.write("cgroup/pod/app/memory.high", "max\n");
+        root.write("cgroup/pod/memory.high", &format!("{}\n", 4 * GIB));
+        root.write("cgroup/pod/memory.current", &format!("{}\n", 3 * GIB));
+        let memory = root.probe().unwrap();
+        assert_eq!(memory.limit, Some(4 * GIB));
+        assert_eq!(memory.limit_available, Some(GIB));
+    }
+
+    /// A container with its own cgroup namespace (Docker, Kubernetes): the process's
+    /// group is `/`, and the limit is on the root of the mount.
+    #[test]
+    fn a_limit_on_the_root_of_a_private_cgroup_namespace_is_found() {
+        let root = Root::new();
+        root.write("proc/self/cgroup", "0::/\n");
+        root.write("cgroup/memory.max", &format!("{}\n", 2 * GIB));
+        root.write("cgroup/memory.current", &format!("{}\n", GIB / 2));
+        let memory = root.probe().unwrap();
+        assert_eq!(memory.limit, Some(2 * GIB));
+        assert_eq!(memory.limit_available, Some(3 * GIB / 2));
+    }
+
+    /// A cgroup file the process may not read (an `AppArmor` or sandbox profile) is
+    /// skipped: the machine's figures and the limits that could be read are kept.
+    #[test]
+    fn a_cgroup_file_that_may_not_be_read_is_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let root = Root::new();
+        root.write("proc/self/cgroup", "0::/outer/inner\n");
+        root.write("cgroup/outer/inner/memory.max", &format!("{}\n", 2 * GIB));
+        root.write("cgroup/outer/memory.max", &format!("{}\n", 4 * GIB));
+        root.write("cgroup/outer/memory.current", &format!("{GIB}\n"));
+        let refused = root.0.join("cgroup/outer/inner/memory.max");
+        fs::set_permissions(&refused, fs::Permissions::from_mode(0o000)).unwrap();
+        let memory = root.probe().unwrap();
+        assert_eq!(memory.machine_total, 65_536_000 * 1024);
+        assert_eq!(memory.limit, Some(4 * GIB));
+        assert_eq!(memory.limit_available, Some(3 * GIB));
+    }
+
     #[test]
     fn cgroup_v1_is_read_and_its_unlimited_value_ignored() {
         let root = Root::new();
@@ -462,13 +581,5 @@ mod tests {
         let root = Root::new();
         let _ = fs::remove_file(root.0.join("proc/meminfo"));
         assert_eq!(root.probe().unwrap_err().kind(), io::ErrorKind::NotFound);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn this_machine_can_be_probed() {
-        let memory = ProcMemoryProbe::new().probe().unwrap();
-        assert!(memory.machine_total > 0);
-        assert!(memory.available() <= memory.total());
     }
 }

@@ -205,10 +205,10 @@ impl Plan {
             style.bold(&name),
             size(reader.source().len())
         );
-        let ids = if layout.ids == IdType::String {
-            "text"
-        } else {
-            "integers"
+        let ids = match (layout.ids, layout.ids_note()) {
+            (IdType::String, Some(note)) => format!("text ({note})"),
+            (IdType::String, None) => "text".to_owned(),
+            _ => "integers".to_owned(),
         };
         let _ = writeln!(out, "  {}       {ids}", style.dim("ids"));
         let direction = match self.directed {
@@ -266,7 +266,7 @@ impl Plan {
         let from = if args.common.memory.is_some() {
             "--memory"
         } else {
-            "default: half of free RAM"
+            "default"
         };
         let _ = writeln!(
             out,
@@ -279,6 +279,13 @@ impl Plan {
                 let _ = writeln!(
                     out,
                     "            more than the {} free now: the system may swap",
+                    rough_size(free)
+                );
+            } else if self.budget == 0 && args.common.memory.is_none() {
+                // P-11: the default is 0 when less than the process's reserve is free.
+                let _ = writeln!(
+                    out,
+                    "            the {} free now is less than the process's reserve",
                     rough_size(free)
                 );
             }

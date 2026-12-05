@@ -17,6 +17,8 @@
 //!   and can reach, per node, per entry and per worker, whether it works in less, and its
 //!   [`Pass`]es over the lists. These are formulas over the graph's counts ([`Counts`]), never machine
 //!   constants;
+//! - whether its kernel counts before it takes the holders that are not exact, and says
+//!   what it counted at a [`Checkpoint`];
 //! - how it runs ([`Kernel`]), on any source of the framework.
 //!
 //! The registry checks a call's values against the parameters' types and ranges before
@@ -31,7 +33,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Range as Span;
 
-use everygraph_core::{Memory, NodeArray};
+use everygraph_core::{InsufficientBudget, Memory, NodeArray};
 
 use crate::edge_map::{
     Compressed, Error, PART_ENTRIES, Plan, Raw, Settings, Source, View, WAVE, Work as Done,
@@ -876,13 +878,19 @@ pub struct Counts {
 }
 
 impl Counts {
-    /// Bytes of a `NodeSet`: a word per 64 nodes, a word of marks per 64 words, and a
-    /// word per 64 of those (`edge_map::node`).
+    /// Bytes of a `NodeSet`: a word per 64 nodes, then levels of marks, each a word per
+    /// 64 words of the level below, up to a level of one word (`edge_map::node`).
     #[must_use]
     pub fn node_set(&self) -> u64 {
-        let words = u64::from(self.nodes).div_ceil(64);
-        let marks = words.div_ceil(64);
-        (words + marks + marks.div_ceil(64)) * 8
+        let mut words = u64::from(self.nodes).div_ceil(64);
+        let mut level = words.div_ceil(64);
+        loop {
+            words += level;
+            if level <= 1 {
+                break 8 * words;
+            }
+            level = level.div_ceil(64);
+        }
     }
 
     /// What `Plan::push_with` holds for the long lists of one wave: their copy (no more
@@ -1222,8 +1230,8 @@ impl Work {
 
 /// The lists a kernel reads, by plans of one brand: the out-lists, and the in-lists of a
 /// directed graph when the call reads them; with one weight per entry of each, when the
-/// call reads [`Rep::Events`] or [`Rep::Property`]; and the settings the plans were made
-/// with.
+/// call reads [`Rep::Events`] or [`Rep::Property`]; the settings the plans were made
+/// with; and the checkpoint of the run.
 #[derive(Clone, Copy, Debug)]
 pub struct Lanes<'p, 's, 'g, S: Source> {
     /// The out-lists; the lists of an undirected graph.
@@ -1237,6 +1245,33 @@ pub struct Lanes<'p, 's, 'g, S: Source> {
     pub weights: [Option<&'p NodeArray<f64>>; 2],
     /// How the plans cut and read, for a kernel that makes plans of its own.
     pub settings: Settings,
+    /// Where a kernel whose entry declares a checkpoint says what it counted.
+    pub checkpoint: &'p dyn Checkpoint,
+}
+
+/// The checkpoint of a run (ADR 0031, step 1; `docs/ux-contract.md` P-22): the point
+/// where a kernel has counted what its holders will hold, and holds only its exact
+/// holders. A kernel whose entry declares one ([`Entry::checkpoint`]) calls
+/// [`reached`](Self::reached) there, once, before it reserves a holder that is not exact.
+pub trait Checkpoint: Sync + fmt::Debug {
+    /// Says that each holder named in `counted` holds exactly these bytes from here on.
+    /// The engine plans the run again with them.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the run does not fit its budget with these holders:
+    /// the kernel returns it, having reserved nothing more.
+    fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget>;
+}
+
+/// The checkpoint of a run that nothing plans: every count passes.
+#[derive(Clone, Copy, Debug)]
+pub struct Unplanned;
+
+impl Checkpoint for Unplanned {
+    fn reached(&self, _: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
+        Ok(())
+    }
 }
 
 impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
@@ -1250,6 +1285,7 @@ impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
             directed,
             weights: [None; 2],
             settings: Settings::default(),
+            checkpoint: &Unplanned,
         }
     }
 
@@ -1263,6 +1299,12 @@ impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
     #[must_use]
     pub fn with_settings(self, settings: Settings) -> Self {
         Self { settings, ..self }
+    }
+
+    /// The same, in a run whose checkpoint is `checkpoint`.
+    #[must_use]
+    pub fn with_checkpoint(self, checkpoint: &'p dyn Checkpoint) -> Self {
+        Self { checkpoint, ..self }
     }
 }
 
@@ -1474,6 +1516,11 @@ pub struct Entry {
     pub needs: fn(&Args, bool) -> Result<Needs, Unsupported>,
     /// Its counted work on a graph of these counts.
     pub work: fn(&Args, &Counts) -> Work,
+    /// Whether its kernel has a [`Checkpoint`]: it counts first, holding only its exact
+    /// holders, and says what the others will hold before it reserves them. A call of
+    /// such an entry is admitted when its least memory fits, and decided at the
+    /// checkpoint.
+    pub checkpoint: bool,
     /// Its kernel.
     pub kernel: &'static dyn Run,
 }
@@ -1511,6 +1558,7 @@ impl Entry {
             returns,
             needs: |_, _| Ok(Needs::OUT),
             work,
+            checkpoint: false,
             kernel,
         }
     }
@@ -1540,6 +1588,15 @@ impl Entry {
     #[must_use]
     pub const fn needs(self, needs: fn(&Args, bool) -> Result<Needs, Unsupported>) -> Self {
         Self { needs, ..self }
+    }
+
+    /// The same, whose kernel has a [`Checkpoint`].
+    #[must_use]
+    pub const fn checkpoint(self) -> Self {
+        Self {
+            checkpoint: true,
+            ..self
+        }
     }
 
     /// A call of this operation with the values `given` by name, the others at their

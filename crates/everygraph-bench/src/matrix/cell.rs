@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! One cell of the matrix: an operation on a graph file at one budget, planned by
-//! `everygraph_engine::planner::plan` and carried out by `run::execute`, as the Python
-//! package runs it (`crates/everygraph-py/src/kernels.rs`). A choice can be forced, so
+//! `everygraph_engine::planner::plan`, admitted by `Plan::admit` into the ledger of a
+//! process of that budget, and carried out by `run::execute`, as the Python package runs
+//! it (`crates/everygraph-py/src/kernels.rs`). A choice can be forced, so
 //! that the chosen plan can be timed against the others in the same run (its regret).
 //!
 //! The cell never serves or keeps a stored result: every repetition computes.
@@ -17,12 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, NodeArray, ReadMode};
+use everygraph_core::{
+    Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, MemoryProbe, NodeArray, ReadMode,
+};
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
 use everygraph_format::container::Container;
 use everygraph_ingest::graph::{Graph, Stats};
-use everygraph_io::{FileRange, FileSource, MmapSource, ProcMemoryProbe};
+use everygraph_io::{FileRange, FileSource, MmapSource, SystemMemoryProbe};
 use everygraph_kernels::operation::Value as Arg;
 use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
@@ -188,7 +191,7 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
     let machine = Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-        memory: ProcMemoryProbe::new().probe().ok(),
+        memory: SystemMemoryProbe::new().probe().ok(),
         storage: path.parent().and_then(everygraph_io::storage),
         pages: everygraph_io::PAGES.rounding(),
     };
@@ -348,15 +351,28 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         events: [None, None],
         directed: g.file.directed(),
     };
-    // What the plan counts outside the run's own budget: the open graph's indexes, and
-    // the reserve for what no ledger counts (P-21).
-    let limit = plan.ledger().saturating_sub(g.facts.held);
     let (mut seconds, mut hashes, mut ledger, mut kept) = (Vec::new(), Vec::new(), 0_u64, 0_u64);
     for _ in 0..cell.repetitions.max(1) {
-        let run_budget = Arc::new(budget(limit));
-        let memory = Memory::from(Arc::clone(&run_budget));
+        // The ledger of a process of the plan's budget, which holds the open graph's
+        // indexes as the plan counts them.
+        let root = planner::process_ledger(plan.budget(), everygraph_io::PAGES)
+            .and_then(|root| {
+                root.try_reserve("the open graph", MemoryKind::Anonymous, g.facts.held)?;
+                Ok(root)
+            })
+            .map_err(|e| e.to_string())?;
+        let mut session = Session::new();
+        let grant = match plan.admit(&root, &mut session) {
+            Ok(grant) => grant,
+            Err(r) => {
+                record["status"] = json!("refused");
+                record["refusal"] = refusal_json(&r);
+                return Ok(record);
+            }
+        };
         let started = Instant::now();
-        let output = run::execute(&plan, &lists, &memory, &mut Session::new(), &|_| {});
+        let memory = grant.memory();
+        let output = run::execute(grant.plan(), &lists, &memory, &mut session, &|_| {}, None);
         seconds.push(started.elapsed().as_secs_f64());
         let output = match output {
             Ok(o) => o,
@@ -368,7 +384,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         };
         record["read_mode"] = json!(output.run.read_mode.map(ReadMode::name));
         hashes.push(hash(&output));
-        ledger = ledger.max(run_budget.peak() + g.facts.held);
+        ledger = ledger.max(grant.peak());
         // The freed blocks the page backend keeps, inside the root's limit: most at the
         // end of a run, when its buffers are freed.
         kept = kept.max(everygraph_io::PAGES.kept());
