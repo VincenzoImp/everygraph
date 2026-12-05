@@ -31,16 +31,14 @@ session, replace what is no longer true.
 
 ## In flight
 
-The owner's order of 2026-12-02: finish what is in flight, close F0, then reach a stable
-point before new work. No new streams until then.
+F0's work is done (#413, #415, #416 closed; `docs/reports/F0.md`); its epic closes after the
+Fable retrospective. F1 resumes on the critical path.
 
-- #583 `f2-29-tight-registry-bounds`: PR #596 (holds #592 and #595), reviewed, on CI;
-- #413 `f0-08-leiden-variants`: PR #597, on CI;
-- the nightly no-OOM regression on GitHub runners: the page cache of the build's own
-  writes (dirty and writeback pages counted by the cgroup); fix on branch
-  `f2-33-written-pages-bounded` (one bound on unsynced written bytes in the io layer);
-- #415 `f0-10-tests`: the test audit, format and ingest first, then core and io;
-- then #416 `f0-11-close` (with the Fable retrospective) closes F0.
+- PR #606 `f2-33-written-pages-bounded`: the nightly no-OOM fix (written pages counted in
+  the budget); being merged with `main`, then Tier 2 review;
+- #424 `f1-07-planner-v2`: slice 4 (graph statistics, `.stats` in-list counts, planner
+  tests off `csr/`) in development;
+- the F0 retrospective by Fable.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),
