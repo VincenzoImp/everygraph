@@ -944,8 +944,12 @@ fn keeping_a_result_never_waits_for_another_writer() {
     let kept = everygraph_host::keep(&file, &op, &output, None, &grant.memory());
     other.join().unwrap();
     let why = kept.unwrap_err();
+    // On Windows the system refuses the second open itself (the file is opened without
+    // sharing), so the refusal names another program; elsewhere the sink's own lock
+    // names this process. Either way it comes at once, not after the writer lets go.
     assert!(
-        why.contains("another sink of this process is writing it"),
+        why.contains("another sink of this process is writing it")
+            || (cfg!(windows) && why.contains("another program has this file open")),
         "{why}"
     );
 }
