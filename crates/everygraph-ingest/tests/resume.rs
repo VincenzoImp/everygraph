@@ -411,6 +411,17 @@ fn each_check_of_r7_decides_what_is_kept() {
         assert!(names(&root).is_empty(), "{name}: {:?}", names(&root));
     }
 
+    // A layout that needs exactly the budget fits it.
+    let root = dir("r7-layout-fits");
+    stopped_in_building(&root);
+    edit(&root, &|m| {
+        m["phases"][1]["layout"]["memory_bytes"] = (1_u64 << 30).into();
+    });
+    let job = open(&root, &small(), 1 << 30).unwrap();
+    assert!(job.found().restarts.is_empty());
+    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    drop(job);
+
     // A damaged partial graph: `building` again, the dictionary kept.
     let root = dir("r7-partial");
     let (stopped, _) = run_on(

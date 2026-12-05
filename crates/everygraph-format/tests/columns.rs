@@ -786,6 +786,47 @@ proptest! {
         prop_assert_eq!(small_stats, stats);
         prop_assert_eq!(small_digest, digest);
     }
+
+    /// A dictionary code that names no string, the first past the strings or any later
+    /// one, in any valid row of a column of any code width, is the value check's
+    /// refusal; the column as written passes it.
+    #[test]
+    fn a_code_that_names_no_string_is_refused(
+        t in 0..3usize,
+        rows in 1usize..40,
+        r in 0u32..4,
+        nullable: bool,
+        seed: u64,
+        at: prop::sample::Index,
+        past in 0u64..1000,
+    ) {
+        let ty = TYPES[TYPES.len() - 3 + t];
+        let (case, read) = run_case(ty, rows, 1 << r, nullable, seed, false);
+        let check = |column: Vec<u8>| {
+            Column::open(&read.layout, Mem::new(column)).unwrap().check_values().map(|_| ())
+        };
+        prop_assert!(check(read.column.clone()).is_ok());
+        let valid: Vec<usize> = (0..rows).filter(|&i| case.valid[i]).collect();
+        prop_assume!(!valid.is_empty());
+        let row = valid[at.index(valid.len())];
+        let width = usize::try_from(ty.width()).unwrap();
+        let batch_rows = 1usize << r;
+        let batch = &read.layout.batches()[row / batch_rows];
+        let start = usize::try_from(batch.values.start).unwrap() + row % batch_rows * width;
+        let strings = read.layout.dictionary().unwrap().values;
+        let code = (strings + past).min((1u64 << (8 * width)) - 1);
+        prop_assume!(code >= strings);
+        let mut column = read.column.clone();
+        column[start..start + width].copy_from_slice(&code.to_le_bytes()[..width]);
+        prop_assert_eq!(
+            check(column).unwrap_err().to_string(),
+            ColumnError::Invalid(
+                "a float that is not canonical, a code that names no string, or a decimal \
+                 past its precision",
+            )
+            .to_string()
+        );
+    }
 }
 
 fn float_sum(xs: &[f64]) -> f64 {
