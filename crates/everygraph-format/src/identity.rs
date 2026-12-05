@@ -492,12 +492,14 @@ impl Leaf {
     }
 }
 
-/// The digest of a column's values, fed row by row (spec § 6, "Column digests").
+/// The digest of a column's values, fed row by row (spec § 6, "Column digests"). Short
+/// values are gathered on the stack, as in [`Leaf`]: the digest allocates nothing.
 pub(crate) struct ColumnHasher {
     head: [u8; 25],
     values: blake3::Hasher,
     nulls: blake3::Hasher,
-    buf: Vec<u8>,
+    buf: [u8; HASH_BUFFER],
+    len: usize,
 }
 
 impl ColumnHasher {
@@ -514,21 +516,23 @@ impl ColumnHasher {
             head,
             values: blake3::Hasher::new(),
             nulls: blake3::Hasher::new(),
-            buf: Vec::with_capacity(HASH_BUFFER + 16),
+            buf: [0; HASH_BUFFER],
+            len: 0,
         }
     }
 
-    /// The bytes of the next values, in row order.
+    /// The bytes of the next values, in row order. The hash function sees the same
+    /// bytes in the same order however they are split.
     pub(crate) fn values(&mut self, bytes: &[u8]) {
-        if bytes.len() >= HASH_BUFFER {
+        if self.len + bytes.len() > HASH_BUFFER {
             self.flush();
+        }
+        if bytes.len() >= HASH_BUFFER {
             self.values.update(bytes);
             return;
         }
-        self.buf.extend_from_slice(bytes);
-        if self.buf.len() >= HASH_BUFFER {
-            self.flush();
-        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
     }
 
     /// Row `row` is null.
@@ -537,8 +541,8 @@ impl ColumnHasher {
     }
 
     fn flush(&mut self) {
-        self.values.update(&self.buf);
-        self.buf.clear();
+        self.values.update(&self.buf[..self.len]);
+        self.len = 0;
     }
 
     pub(crate) fn finish(mut self) -> ColumnDigest {
