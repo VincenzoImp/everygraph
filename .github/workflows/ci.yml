@@ -978,14 +978,13 @@ jobs:
 
   # 5 minutes per target of a crate the pull request changed. Advisory, so not in ci-ok:
   # a crash it finds is a bug to fix before merging; a broken nightly toolchain is not.
-  # It waits for the test jobs, the last required jobs to start, so that it never holds
-  # a runner that one of them waits for.
+  # It starts after ci-ok, so that it never holds a runner that a required job waits for.
   fuzz-campaign:
     name: fuzz ${{ matrix.target }}, 5 min (advisory)
-    needs: [lint, fuzz-replay, test]
+    needs: [lint, ci-ok]
     if: >-
-      github.event_name == 'pull_request' && (needs.lint.outputs.fuzz_format == 'true'
-      || needs.lint.outputs.fuzz_ingest == 'true')
+      !cancelled() && github.event_name == 'pull_request'
+      && (needs.lint.outputs.fuzz_format == 'true' || needs.lint.outputs.fuzz_ingest == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -1014,18 +1013,17 @@ jobs:
           path: crates/*/fuzz/artifacts/
           if-no-files-found: ignore
 
-  # The advisory workflows of a pull request, after its test jobs (the last required jobs
-  # to start), so that they never hold a runner that a required job waits for; not in
-  # ci-ok. A pending job holds no runner.
+  # The advisory workflows of a pull request, after ci-ok, so that they never hold a runner
+  # that a required job waits for (a pending job holds none).
   gate:
     name: gate
-    needs: [lint, test]
+    needs: [lint, ci-ok]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.gate == 'true' }}
     uses: ./.github/workflows/gate.yml
 
   mutants:
     name: mutants
-    needs: [lint, test]
+    needs: [lint, ci-ok]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.mutants == 'true' }}
     uses: ./.github/workflows/mutants.yml
 

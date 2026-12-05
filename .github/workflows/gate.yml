@@ -16,7 +16,7 @@
 name: Gate
 
 on:
-  # On a pull request ci.yml calls it once its test jobs have ended (`gate` flag of
+  # On a pull request ci.yml calls it after ci-ok (`gate` flag of
   # .github/scripts/ci_changes.py), so that it never holds a runner a required job needs.
   workflow_call:
   push:
