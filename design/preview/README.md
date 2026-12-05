@@ -238,4 +238,4 @@ computed with the graph on disk; the lab has since done this (`docs/FINDINGS.md`
 § M1-02).
 
 Screenshots for these pages live on the branch `design-previews-archive` (they are
-linked from here by URL) so that `main` stays small.
+linked from here by URL) so that `dev` stays small.

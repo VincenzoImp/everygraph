@@ -3,7 +3,7 @@
 """Durations of recent CI runs: the table of the sweep (CLAUDE.md § 6).
 
 For the last N completed, not cancelled runs of ci.yml on pull requests and on pushes
-to main, it prints: the wall time of each run (first job queued to last job done), its
+to dev, it prints: the wall time of each run (first job queued to last job done), its
 median, 90th percentile and maximum, how many runs took over 15 minutes, the median
 duration of each job, the longest wait in the queue of a required job, and the runner
 minutes of the advisory jobs of the same commits (fuzz campaign, mutants, gate).
@@ -114,7 +114,7 @@ def main():
     pr = runs(a.repo, "ci.yml", "pull_request", a.runs)
     report(a.repo, "ci.yml on pull requests", pr)
     advisory_minutes(a.repo, pr)
-    report(a.repo, "ci.yml on pushes to main", runs(a.repo, "ci.yml", "push", a.runs, "main"))
+    report(a.repo, "ci.yml on pushes to dev", runs(a.repo, "ci.yml", "push", a.runs, "dev"))
 
 
 if __name__ == "__main__":

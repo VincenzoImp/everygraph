@@ -115,7 +115,7 @@ for i in issues:
 (here / "published.json").write_text(json.dumps(numbers, indent=1))
 print("published:", len(numbers), "issues")
 # published.json is what the ADR citations are checked against: a push of a version that
-# breaks them turns the docs checks red on main and on every open pull request.
+# breaks them turns the docs checks red on dev and on every open pull request.
 sys.path.insert(0, str(here.parent / "docs" / "tools"))
 import check_adrs
 errors, _ = check_adrs.check(here.parent.resolve())

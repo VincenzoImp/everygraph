@@ -21,7 +21,7 @@ last() { tail -n 1 | sed 's/ log=[^ ]*//g'; }
 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org
-git init -q --bare -b main "$tmp/origin.git"
+git init -q --bare -b dev "$tmp/origin.git"
 git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
 cd "$tmp/repo"
 git config user.name test; git config user.email test@example.org
@@ -29,15 +29,15 @@ mkdir -p tools/hooks
 cp "$src/tools/merge.sh" "$src/tools/promote.sh" tools/
 cp "$src/tools/hooks/pre-push" tools/hooks/
 printf 'one\ntwo\n' >base.txt
-git add -A; git commit -q -m base; git push -q origin main
+git add -A; git commit -q -m base; git push -q origin dev
 for b in a b bad d; do
-  git switch -q -c "$b" main; mkdir -p marker; echo "$b" >"marker/$b"
+  git switch -q -c "$b" dev; mkdir -p marker; echo "$b" >"marker/$b"
   git add -A; git commit -q -m "add $b"
 done
 for b in e f; do
-  git switch -q -c "$b" main; printf 'one\n%s\n' "$b" >base.txt; git commit -q -am "edit $b"
+  git switch -q -c "$b" dev; printf 'one\n%s\n' "$b" >base.txt; git commit -q -am "edit $b"
 done
-git switch -q main
+git switch -q dev
 
 runs=$tmp/gate-runs
 : >"$runs"
@@ -53,8 +53,8 @@ out=$(tools/merge.sh --dry-run --head a b bad d 2>/dev/null || true)
 expect "a red batch is halved down to the pull request that breaks it" \
   "merge: tested a b d red bad" "$(last <<<"$out")"
 expect "the gate runs on a b bad d, a b, a b bad d, a b bad, a b d" 5 "$(wc -l <"$runs")"
-expect "the merge worktree is left reset to origin/main" \
-  "$(git rev-parse origin/main) 0" \
+expect "the merge worktree is left reset to origin/dev" \
+  "$(git rev-parse origin/dev) 0" \
   "$(git -C "$tmp/wt" rev-parse HEAD) $(git -C "$tmp/wt" status --porcelain | wc -l)"
 
 : >"$runs"
@@ -70,7 +70,7 @@ expect "merge.sh under its own lock is refused, not deadlocked" \
 out=$(tools/merge.sh --dry-run 12 --head a 2>&1 || true)
 expect "numbers and --head do not mix" "usage:" "${out%% *}"
 
-# promote.sh, with a stub `gh` whose push run of main passed at $GREEN.
+# promote.sh, with a stub `gh` whose push run of dev passed at $GREEN.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/gh" <<'STUB'
 #!/bin/sh
@@ -79,25 +79,25 @@ STUB
 chmod +x "$tmp/bin/gh"
 export PATH=$tmp/bin:$PATH
 git config core.hooksPath tools/hooks
-first=$(git rev-parse main)
-echo 3 >>base.txt; git commit -q -am three; git push -q --no-verify origin main
-expect "no stable branch: promote says so" "promote: no stable branch" "$(GREEN=$first tools/promote.sh)"
-git push -q --no-verify origin "$first:refs/heads/stable"
-out=$(git push -q origin main:stable 2>&1 | head -n 1 || true)
-expect "the pre-push hook refuses a push to stable" "pre-push: only tools/promote.sh pushes to stable" "$out"
-expect "a dry run says where stable would move" "promote: stable would move $first -> $(git rev-parse main)" \
-  "$(GREEN=$(git rev-parse main) tools/promote.sh --dry-run)"
-expect "promote moves stable to the green commit" "promote: stable $first -> $(git rev-parse main)" \
-  "$(GREEN=$(git rev-parse main) tools/promote.sh)"
-expect "an older green commit leaves stable" "promote: stable at $(git rev-parse main)" \
+first=$(git rev-parse dev)
+echo 3 >>base.txt; git commit -q -am three; git push -q --no-verify origin dev
+expect "no main branch: promote says so" "promote: no main branch" "$(GREEN=$first tools/promote.sh)"
+git push -q --no-verify origin "$first:refs/heads/main"
+out=$(git push -q origin dev:main 2>&1 | head -n 1 || true)
+expect "the pre-push hook refuses a push to main" "pre-push: only tools/promote.sh pushes to main" "$out"
+expect "a dry run says where main would move" "promote: main would move $first -> $(git rev-parse dev)" \
+  "$(GREEN=$(git rev-parse dev) tools/promote.sh --dry-run)"
+expect "promote moves main to the green commit" "promote: main $first -> $(git rev-parse dev)" \
+  "$(GREEN=$(git rev-parse dev) tools/promote.sh)"
+expect "an older green commit leaves main" "promote: main at $(git rev-parse dev)" \
   "$(GREEN=$first tools/promote.sh)"
 git switch -q -c side "$first"; echo side >side.txt; git add side.txt; git commit -q -m side
 git push -q --no-verify origin side
-git -C "$tmp/origin.git" update-ref refs/heads/stable "$(git rev-parse side)"
-git switch -q main
-expect "stable off the line of main is refused, never forced" \
-  "promote: refused: stable $(git rev-parse side) is not an ancestor of $(git rev-parse main)" \
-  "$(GREEN=$(git rev-parse main) tools/promote.sh || true)"
+git -C "$tmp/origin.git" update-ref refs/heads/main "$(git rev-parse side)"
+git switch -q dev
+expect "main off the line of dev is refused, never forced" \
+  "promote: refused: main $(git rev-parse side) is not an ancestor of $(git rev-parse dev)" \
+  "$(GREEN=$(git rev-parse dev) tools/promote.sh || true)"
 
 echo "test_merge: $fails failed"
 [ $fails = 0 ]

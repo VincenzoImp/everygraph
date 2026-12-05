@@ -33,7 +33,7 @@ Rules:
 - Experiment code goes under `lab/`, on a branch named after the issue file in your own
   git worktree, with a pull request. Keep only what the record needs: the code that
   produced a cited number, and its README. Sign every commit: `git commit -s`, and
-  `git merge --signoff` when you merge `origin/main`.
+  `git merge --signoff` when you merge `origin/dev`.
 
 Your final message is the report as plain text (you cannot write report files): decision
 questions and answers, tables of numbers with their conditions, what failed and why, what

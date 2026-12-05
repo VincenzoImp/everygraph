@@ -32,8 +32,8 @@ session, replace what is no longer true.
 ## In flight
 
 F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on
-`tools/gate.sh full` and the review, without waiting for GitHub; fix `main` forward; CI on
-`main` checks only the newest commit (#628); at most about 6 agents compile at once on
+`tools/gate.sh full` and the review, without waiting for GitHub; fix `dev` forward; CI on
+`dev` checks only the newest commit (#628); at most about 6 agents compile at once on
 this host; a mutant run on GitHub takes at most 6 shards.
 
 Merged on 2026-12-05: #606, #614, #615, #616, #620 (#412: the dictionary stays, ADR 0008
@@ -61,18 +61,20 @@ SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
 **The owner's process review (2026-12-05) is the plan of the process work:**
 `docs/research/process-review-2026-12/directive.md`. Done (its § 4 "today"): `tools/gate.sh`,
 `tools/merge.sh`, `tools/promote.sh` and the versioned hooks (#655; `core.hooksPath` is
-`tools/hooks`); hosted CI on pushes to `main` only, nothing cancelled, the paired gate on
-the push batch, mutants nightly, the 5-minute fuzz campaigns gone (#665); the branch
-`stable` at 804ee04a, the last commit with a green full push run (2026-12-05 14:51 UTC):
-`tools/promote.sh` (called first by `merge.sh`) moves it to the newest green push run.
-Every product merge goes through `tools/merge.sh N…`; direct commits to `main` use
-`tools/merge.sh --lock -- git push origin main`. The plan is in waves (#664): `later`
+`tools/hooks`); hosted CI on pushes to `dev` only, nothing cancelled, the paired gate on
+the push batch, mutants nightly, the 5-minute fuzz campaigns gone (#665); the owner
+renamed the branches on 2026-12-05 (`main` to `dev`, the fast branch; `stable` to `main`,
+the verified branch); `main` at 804ee04a, the last commit with a green full push run
+(2026-12-05 14:51 UTC): `tools/promote.sh` (called first by `merge.sh`) moves it to the
+newest green push run of `dev`.
+Every product merge goes through `tools/merge.sh N…`; direct commits to `dev` use
+`tools/merge.sh --lock -- git push origin dev`. The plan is in waves (#664): `later`
 issues are frozen, `plan/LATER.md` takes ideas. Next, beside the feature work: C, D, F,
 G of the directive. Subagents use Opus only (no Fable: the owner, 2026-12-05).
 
 The sweep of 2026-12-05 is merged (#653).
 
-Red on `main` now, each with its owner: the planner test
+Red on `dev` now, each with its owner: the planner test
 `a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges`
 on macOS and Windows since #625 (the follow-up of slice 5 fixes it); the nightly no-OOM
 job (two tests: `f1-33-nightly-no-oom-green`). Review findings that live only in a pull
@@ -121,13 +123,13 @@ once the planner tests read `export/` (`f1-07`).
 
 - A red scheduled run is a defect, never the normal state: the nightly no-OOM job was red
   four nights and its fix sat on a local branch for three days while other pull requests
-  merged (F0 retrospective, finding 1). Work that fixes a red `main` or nightly opens a
+  merged (F0 retrospective, finding 1). Work that fixes a red `dev` or nightly opens a
   draft pull request the same day; f1-26 makes failures open issues.
 - A planner bound that drops must be checked against the run's reservation, stage by
   stage, on a graph larger than the block slack: #616's smaller plan was refused by the
   run it planned.
 
-- Windows-only failures reached `main` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
+- Windows-only failures reached `dev` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
 - Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
 - After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` and `docs/tools/check_adrs.py` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
 - A window script that runs official suites back to back is refused from the second suite
@@ -139,7 +141,7 @@ once the planner tests read `export/` (`f1-07`).
 - A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives it
   its number before the merge (parallel authors picked the same number three times).
 - Before merging a pull request that removes or renames a public item, grep the other open
-  pull requests for it (two green pull requests broke `main` together).
+  pull requests for it (two green pull requests broke `dev` together).
 - A squash merge lists every commit of the branch, so an old `Closes #N` closes the issue.
   Merge with an explicit body (`gh pr merge --squash --body …`) that names only the pull
   request's own closing keyword, and after a `Part of` merge check the issue is still open.
@@ -156,7 +158,7 @@ once the planner tests read `export/` (`f1-07`).
   mechanism per pull request, and ask authors for property tests over every offset and
   every release path before review (the common brief says so).
 - Agents edit only their own issue file; changes to other plan files come back in the
-  report and the coordinator commits them to `main` (shared plan files caused conflicts).
+  report and the coordinator commits them to `dev` (shared plan files caused conflicts).
 - Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
   of the open pull requests.
 - Effort trial of 2026-12-01: `risk:medium` work at Opus medium needed more review
@@ -164,14 +166,14 @@ once the planner tests read `export/` (`f1-07`).
   for `risk:medium` and `risk:high` implementation, as CLAUDE.md § 6 says.
 
 - From the sweep of 2026-12-01 (PR #571): a review starts only when the PR's CI is green;
-  an author merges `main` once, after the last review, not after every merge; owners of
+  an author merges `dev` once, after the last review, not after every merge; owners of
   a shared type (`Pages`, the planner tests) are sequenced. A new check starts in warn
   mode or is announced to the open PRs first (#554's rules turned two open PRs red). Plan
-  commits to `main` pass the local pre-commit hook (`.git/hooks/pre-commit`: publish
-  dry-run, `check_adrs.py`, `check_drift.py`); an unknown label reached `main` once.
+  commits to `dev` pass the local pre-commit hook (`.git/hooks/pre-commit`: publish
+  dry-run, `check_adrs.py`, `check_drift.py`); an unknown label reached `dev` once.
 - Escalation (CLAUDE.md § 6), 2026-12-01: PR #576 (`f1-20`) failed review twice on
   correctness (directed ingest killed by glibc retention; then a cut that charges one
-  block with the whole graph's events, refusing at 700 MB what `main` runs). Its fix goes
+  block with the whole graph's events, refusing at 700 MB what `dev` runs). Its fix goes
   to Fable at high effort; the design question is pages for every large buffer versus a
   process-wide `mallopt` pin, which the CLI alone can apply.
 - Decision of 2026-12-01 (ADR 0031 amended, PR #580, from the planner's design review by
@@ -180,5 +182,5 @@ once the planner tests read `export/` (`f1-07`).
   stage with `{least, most, elastic}`; one counted allocator in the CLI and Python
   (`f1-22`) instead of a `mallopt` pin; tight bounds (`f2-29`) moved into F1.
 - ADR 0032 amended by PR #587 (planner slice 1b): a registry holder is `{least, most, elastic}`; `Bound` and the spillable kind are gone.
-- Two PRs that both change what the CLI prints or what a run stores (golden transcripts, result sizes) can break `main` together though their texts merge cleanly (#594 + #596 changed a stored result by 0.1 kB). Re-run the CLI tests after merging `main` into the second one before merging it.
+- Two PRs that both change what the CLI prints or what a run stores (golden transcripts, result sizes) can break `dev` together though their texts merge cleanly (#594 + #596 changed a stored result by 0.1 kB). Re-run the CLI tests after merging `dev` into the second one before merging it.
 A lesson that becomes a rule moves to CLAUDE.md and leaves this list.

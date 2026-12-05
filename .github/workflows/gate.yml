@@ -7,11 +7,11 @@
 # is compared with a number from another run or another machine (REPORT § 8.3). The job
 # fails when a pair is slower by more than δ, or has too few rounds to judge.
 #
-# Called by ci.yml on each push to main: the base is `stable`, the last commit whose full
+# Called by ci.yml on each push to dev: the base is `main`, the last commit whose full
 # run passed, so the gate judges every commit not yet verified at once. With no branch
-# `stable` yet, the base is the parent of the push's first commit; with no base, or a
+# `main` yet, the base is the parent of the push's first commit; with no base, or a
 # base equal to the head, the gate is skipped with a notice. By hand it compares a branch
-# with main: gh workflow run gate.yml --ref <branch>
+# with dev: gh workflow run gate.yml --ref <branch>
 
 name: Gate
 
@@ -39,14 +39,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - name: stable, the push's parent, or main
+      - name: main, the push's parent, or dev
         id: base
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" != push ]; then base=origin/main
-          elif git rev-parse -q --verify origin/stable >/dev/null; then base=origin/stable
+          if [ "$EVENT_NAME" != push ]; then base=origin/dev
+          elif git rev-parse -q --verify origin/main >/dev/null; then base=origin/main
           else base=$BEFORE; fi
           sha="$(git rev-parse -q --verify "${base:-none}^{commit}" || true)"
           if [ -z "$sha" ] || [ "$sha" = "$(git rev-parse HEAD)" ]; then
@@ -83,7 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: gate
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       # As the spec's prepare steps: the same code, its functions in 4 orders (lld).
       - name: cargo build --release, 4 code layouts
         run: |

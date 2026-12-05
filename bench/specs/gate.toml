@@ -7,9 +7,9 @@
 # the median of those 3 runs. The gate's verdicts come from the paired rounds
 # (`bench/README.md`, "The regression gate"):
 #
-#   EVERYGRAPH_GATE_BASE=origin/main everygraph-bench run gate --interleave --compare-by build=base --pool layout
+#   EVERYGRAPH_GATE_BASE=origin/dev everygraph-bench run gate --interleave --compare-by build=base --pool layout
 #
-# The base is a revision (default origin/main), built from `git archive`, so the working
+# The base is a revision (default origin/dev), built from `git archive`, so the working
 # tree is not touched. With EVERYGRAPH_GATE_BASE=HEAD both builds are of the same source:
 # an A/A run. The `gate` workflow runs this spec on every pull request that changes a
 # benchmarked crate, on a free runner (4 vCPUs): the ratios are in-job, never times.
@@ -65,7 +65,7 @@ memory_limit = "8G"
 creates = "{gate}/base/layout-4/everygraph-bench"
 shell = """
 set -e
-rev=$(git rev-parse --verify "${{EVERYGRAPH_GATE_BASE:-origin/main}}^{{commit}}")
+rev=$(git rev-parse --verify "${{EVERYGRAPH_GATE_BASE:-origin/dev}}^{{commit}}")
 rm -rf {gate}/base-src
 mkdir -p {gate}/base-src {gate}/base
 git archive "$rev" | tar -x -C {gate}/base-src
