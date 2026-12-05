@@ -13,5 +13,7 @@ labels: type:infra, area:bench, P2, risk:low, size:M
 - [ ] A matrix cell plans and runs a view and checks its memory against its parent's.
 - [ ] A sweep varies each fixed constant through a bench-only override and reports whether the result is flat across the validation subset.
 - [ ] The slow-drive shape throttles mapped reads too (or evicts the file before each mapped run), and the report says which.
+- [ ] Default budget cells on Linux, macOS and Windows: runs at the planner's default with other memory held by a second process at run start; no OOM, the default leaves the other processes enough, and on macOS the process's peak against what the query called available. Until they pass, the share (four fifths) and the reserve taken off what is available are placeholders (`everygraph_core::memory::system`, P-11, {{#f1-07-planner-v2}} 3b).
+- [ ] Two thread rules of the planner, each provisional on one measurement: a scan whose stream does not fit reads the map on its threads rather than streaming on fewer (livejournal PageRank 2.09×, PR #625; {{#f1-07-planner-v2}} slice 2), and whether a run to a checkpoint keeps its threads (once a kernel has a checkpoint; {{#f1-07-planner-v2}} 5b).
 
 **Depends on** {{#f1-09-validation-matrix}}

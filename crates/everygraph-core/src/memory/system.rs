@@ -9,7 +9,7 @@ use super::reserve;
 
 /// The most of the memory a process may use that its default budget takes: four fifths,
 /// the default of `DuckDB`'s `memory_limit`. A placeholder until the validation matrix
-/// (#426, `f1-09-validation-matrix`) finds that no cell runs out of memory at the
+/// (#525, `f2-18-matrix-extensions`) finds that no cell runs out of memory at the
 /// default (ADR 0030, P-11).
 const SHARE: (u64, u64) = (4, 5);
 
@@ -105,7 +105,7 @@ impl SystemMemory {
         let share = u128::from(self.total()) * u128::from(SHARE.0) / u128::from(SHARE.1);
         let share = u64::try_from(share).unwrap_or(u64::MAX);
         // Taking the reserve off what is available is a placeholder until the validation
-        // matrix (#426) finds that the rest leaves the other processes enough.
+        // matrix (#525) finds that the rest leaves the other processes enough.
         share.min(self.available().saturating_sub(reserve(threads, 0, 0)))
     }
 }
