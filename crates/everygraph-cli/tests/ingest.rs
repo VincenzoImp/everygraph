@@ -118,6 +118,29 @@ fn ingest_writes_a_graph_and_says_so() {
         + dropped["duplicates"].as_u64().unwrap_or(0)
         + counts["merged"].as_u64().unwrap();
     assert_eq!(rows, sum);
+    // What it wrote: the graph and the dictionary, per edge, and each phase's write rate.
+    schema::check("file", &document).unwrap();
+    let written = &document["written"];
+    let bytes = written["bytes"].as_u64().unwrap();
+    let edges = counts["edges"].as_u64().unwrap();
+    let per_edge = written["bytes_per_edge"].as_f64().unwrap();
+    assert!((per_edge - bytes as f64 / edges as f64).abs() <= 1e-9 * per_edge);
+    let phases = written["phases"].as_array().unwrap();
+    let names: Vec<&str> = phases
+        .iter()
+        .map(|p| p["phase"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["identifiers", "building"]);
+    assert!(phases[1]["bytes"].as_u64().unwrap() >= document["made"]["bytes"].as_u64().unwrap());
+    let total: u64 = phases.iter().map(|p| p["bytes"].as_u64().unwrap()).sum();
+    assert_eq!(total, bytes);
+    for p in phases {
+        let (b, s) = (p["bytes"].as_u64().unwrap(), p["seconds"].as_f64().unwrap());
+        if s > 0.0 {
+            let rate = p["bytes_per_second"].as_f64().unwrap();
+            assert!((rate - b as f64 / s).abs() <= 1e-9 * rate, "{p}");
+        }
+    }
 }
 
 #[test]

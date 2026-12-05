@@ -18,7 +18,8 @@
 #                                         corpus; fails unless it finds the bug, and
 #                                         prints the seconds it took
 #
-# TARGET is a name from `list` (adjacency, container, columns, hierarchy, egmap, text).
+# TARGET is a name from `list` (adjacency, container, columns, hierarchy, egmap, text,
+# parquet).
 # The toolchain is the pinned nightly of tools/nightly-toolchain unless FUZZ_TOOLCHAIN
 # says otherwise; `compare` uses the default toolchain. Every libFuzzer run refuses a
 # single allocation above 64 MiB, so that a size an input declares (a zstd window) never
@@ -30,7 +31,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 toolchain="${FUZZ_TOOLCHAIN:-$(cat "$root/tools/nightly-toolchain")}"
-targets=(everygraph-format/adjacency everygraph-format/container everygraph-format/columns everygraph-format/hierarchy everygraph-format/egmap everygraph-ingest/text)
+targets=(everygraph-format/adjacency everygraph-format/container everygraph-format/columns everygraph-format/hierarchy everygraph-format/egmap everygraph-ingest/text everygraph-ingest/parquet)
 
 # The libFuzzer options of a target. A container needs its two header blocks and a
 # table of contents at 8192 or beyond, so a whole file has at least 12,288 bytes.
@@ -40,6 +41,8 @@ limits() {
     [ "$1" = hierarchy ] && len=65536
     # A map's tile data starts at byte 16384, after its first 16 KiB.
     [ "$1" = egmap ] && len=65536
+    # Files of production writers are tens of kilobytes.
+    [ "$1" = parquet ] && len=65536
     echo "-malloc_limit_mb=64 -rss_limit_mb=2048 -timeout=10 -max_len=$len"
 }
 

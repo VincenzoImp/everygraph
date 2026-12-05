@@ -67,8 +67,30 @@ impl Strings {
 
     /// Bytes held, with the room reserved.
     #[cfg(feature = "test-hooks")]
-    fn heap_bytes(&self) -> usize {
+    pub(crate) fn held_bytes(&self) -> usize {
         self.bytes.capacity() + self.ends.capacity() * size_of::<usize>()
+    }
+
+    /// Makes room for `strings` more strings of `bytes` bytes in all; `grow` is told
+    /// the bytes of the room added, and may refuse it, before it is taken.
+    pub(crate) fn room<E>(
+        &mut self,
+        strings: usize,
+        bytes: usize,
+        grow: impl FnOnce(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let ends = (self.ends.len() + strings).saturating_sub(self.ends.capacity());
+        let more = (self.bytes.len() + bytes).saturating_sub(self.bytes.capacity());
+        grow(ends * size_of::<usize>() + more)?;
+        self.ends.reserve_exact(strings);
+        self.bytes.reserve_exact(bytes);
+        Ok(())
+    }
+
+    /// Appends `value`.
+    pub(crate) fn push_bytes(&mut self, value: &[u8]) {
+        self.bytes.extend_from_slice(value);
+        self.ends.push(self.bytes.len());
     }
 
     /// Whether `bytes` more bytes fit without the buffer growing.
@@ -642,7 +664,7 @@ pub(super) fn heap_bytes(batch: &Batch) -> u64 {
     let ids = |ids: &Ids| match ids {
         Ids::Integer(v) => v.capacity() * 8,
         Ids::Signed(v) => v.capacity() * 8,
-        Ids::String(s) => s.heap_bytes(),
+        Ids::String(s) => s.held_bytes(),
     };
     let numbers = batch.weight.as_ref().map_or(0, Vec::capacity)
         + batch.time.as_ref().map_or(0, Vec::capacity);
@@ -650,13 +672,13 @@ pub(super) fn heap_bytes(batch: &Batch) -> u64 {
         .kind
         .iter()
         .chain(&batch.extra)
-        .map(Strings::heap_bytes)
+        .map(Strings::held_bytes)
         .sum();
     widen(ids(&batch.source) + ids(&batch.target) + numbers * 8 + strings)
 }
 
 /// Cuts every column of `batch` back to `rows` rows.
-pub(super) fn truncate(batch: &mut Batch, rows: usize) {
+pub(crate) fn truncate(batch: &mut Batch, rows: usize) {
     batch.source.truncate(rows);
     batch.target.truncate(rows);
     if let Some(column) = batch.weight.as_mut() {

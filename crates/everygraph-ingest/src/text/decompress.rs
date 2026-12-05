@@ -199,7 +199,7 @@ impl<S: ByteSource + Sync> Read for ZstdReader<'_, S> {
 }
 
 /// Where a frame ends.
-enum Frame {
+pub(crate) enum Frame {
     /// A frame that holds no data.
     Skippable(u64),
     /// A frame of data.
@@ -277,7 +277,7 @@ impl<S: ByteSource + Sync> ZstdReader<'_, S> {
 
 /// Why the frames of a zstd source cannot be decoded.
 #[derive(Debug)]
-enum FrameError {
+pub(crate) enum FrameError {
     Read(ReadError),
     Damaged(String),
 }
@@ -308,7 +308,7 @@ impl From<FrameError> for io::Error {
     }
 }
 
-fn check_checksum(decoder: &ruzstd::decoding::FrameDecoder) -> Result<(), FrameError> {
+pub(crate) fn check_checksum(decoder: &ruzstd::decoding::FrameDecoder) -> Result<(), FrameError> {
     match (
         decoder.get_checksum_from_data(),
         decoder.get_calculated_checksum(),
@@ -389,7 +389,11 @@ fn literals_size(source: &impl ByteSource, at: u64) -> Result<u64, FrameError> {
 /// Walks the headers of the frame at `at` (RFC 8878 § 3.1) to find its end, reading a
 /// few bytes per block, and refuses a block that declares more than [`MAX_BLOCK`]
 /// bytes; gives up with [`Frame::Larger`] past `budget` bytes.
-fn frame_end(source: &impl ByteSource, at: u64, budget: u64) -> Result<Frame, FrameError> {
+pub(crate) fn frame_end(
+    source: &impl ByteSource,
+    at: u64,
+    budget: u64,
+) -> Result<Frame, FrameError> {
     let magic = u32::from_le_bytes(read_bytes::<4>(source, at)?);
     if magic & SKIPPABLE_MASK == SKIPPABLE_MAGIC {
         let size = u32::from_le_bytes(read_bytes::<4>(source, at + 4)?);

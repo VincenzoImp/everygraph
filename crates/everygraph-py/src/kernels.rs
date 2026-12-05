@@ -27,6 +27,7 @@ use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::graph::OpenError;
+use everygraph_io::CallClock;
 use everygraph_kernels::edge_map::Error as KernelError;
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::{Domain, Fact, is_valid};
@@ -159,7 +160,8 @@ impl<'a> Parts<'a> {
     }
 }
 
-/// The plan of `op` on `g` as `asked`, for `session`, the graph's session.
+/// The plan of `op` on `g` as `asked`, for `session`, the graph's session, with what
+/// the run that made the result it serves measured.
 ///
 /// # Errors
 ///
@@ -179,8 +181,9 @@ pub(crate) fn plan(
         .map_err(|e| failure(op, RunError::Stored(e), 0))?;
     facts.held += parts.held();
     let results = parts.lists(g).file;
-    facts.kept =
+    let kept =
         run::kept(results, op, file.directed(), file.nodes()).map_err(|e| failure(op, e, 0))?;
+    facts.kept = kept.is_some();
     // A call plans against what the process's ledger has left, beside what this graph
     // and its session hold already, which the plan counts (ADR 0031, "Promise 2"). Its
     // default is the system's now, within that.
@@ -194,6 +197,7 @@ pub(crate) fn plan(
         .within(graph::root(), g.held() + session.held_bytes());
     let dir = g.path().and_then(Path::parent);
     planner::plan(op, &facts, &machine(dir), &request)
+        .map(|p| p.with_measured(kept))
         .map_err(|r| Failure::new("UsageError").text("document", r.to_json()))
 }
 
@@ -205,27 +209,27 @@ pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
 }
 
 /// Runs `plan` on `g` within `memory`, the accountant of `budget`, in `session`, sending
-/// a phase event to `events` as each phase begins; keeps a result computed on the whole
-/// graph of a file in it, with its time and its budget's peak among the facts of its run.
-/// Returns the result and, when it could not be kept, why.
+/// a phase event to `events` as each phase begins, and timed by `clock`, started when
+/// the call began; keeps a result computed on the whole graph of a file in it, with its
+/// budget's peak among the facts of its run. Returns the result and, when it could not
+/// be kept, why.
 pub(crate) fn execute(
     g: &Shared,
     plan: &planner::Plan,
     parts: &Parts<'_>,
     session: &mut Session,
     (budget, memory): (&Budget, &Memory),
-    events: &Events,
+    (events, clock): (&Events, &CallClock),
 ) -> Result<(Computed, Option<String>), Failure> {
     let started = now();
-    let ran = std::time::Instant::now();
     let untracked = untracked::Measure::start();
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
     let lists = parts.lists(g);
-    let mut output = run::execute(plan, &lists, memory, session, &begin).map_err(fail)?;
+    let mut output =
+        run::execute(plan, &lists, memory, session, &begin, Some(clock)).map_err(fail)?;
     if !plan.kept() {
-        output.run.wall_ns = u64::try_from(ran.elapsed().as_nanos()).ok();
         output.run.measured(&budget.report(), &untracked);
     }
     let unkept = match g.path() {

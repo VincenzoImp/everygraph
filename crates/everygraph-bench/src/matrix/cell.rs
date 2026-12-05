@@ -371,7 +371,8 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             }
         };
         let started = Instant::now();
-        let output = run::execute(grant.plan(), &lists, &grant.memory(), &mut session, &|_| {});
+        let memory = grant.memory();
+        let output = run::execute(grant.plan(), &lists, &memory, &mut session, &|_| {}, None);
         seconds.push(started.elapsed().as_secs_f64());
         let output = match output {
             Ok(o) => o,

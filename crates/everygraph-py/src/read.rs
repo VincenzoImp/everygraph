@@ -302,7 +302,8 @@ pub(crate) fn read<'py>(
     let (graph, report) = made.map_err(|e| e.into_err(py))?;
     let info = PyDict::new(py);
     info.set_item("cached", report.is_none())?;
-    if let Some(r) = report {
+    if let Some((r, written)) = report {
+        info.set_item("written", written)?;
         for (key, value) in [
             ("rows", r.rows),
             ("rejected", r.rejected),
@@ -349,14 +350,15 @@ fn output_exists(out: &Path, held: Held) -> Fail {
         .into()
 }
 
-/// The graph of `ask`, and the build's report (`None` for the cache). A stop puts in
-/// `left` what the job's directory keeps.
+/// The graph of `ask`, and the build's report with what it wrote
+/// (`everygraph_ingest::native::written`; `None` for the cache). A stop puts in `left` what
+/// the job's directory keeps.
 fn make(
     ask: &Ask,
     run: &Run,
     events: &Events,
     left: &Mutex<Option<Left>>,
-) -> Result<(Shared, Option<Report>), Fail> {
+) -> Result<(Shared, Option<(Report, String)>), Fail> {
     let input = &ask.path;
     let limit = run.memory;
     let opened = open_input(ask)?;
@@ -475,12 +477,13 @@ fn make(
             build.build(&plain, &sample, target)?
         }
     };
+    let wrote = native::written(&job.wrote(), report.edges).to_string();
     drop(job);
     let graph = match written {
         Written::File(path, _) => graph::open_path(&path, Arc::clone(&run.budget))?,
         Written::Memory(bytes) => graph::in_memory(bytes, Arc::clone(&run.budget))?,
     };
-    Ok((graph, Some(report)))
+    Ok((graph, Some((report, wrote))))
 }
 
 /// A build once its options are known.

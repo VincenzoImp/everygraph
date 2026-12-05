@@ -8,13 +8,14 @@
 //! way to read what memory macOS has free or Windows can commit. Each `unsafe` block
 //! below is one call into the C library, the Mach interface or the Windows API (or
 //! memmap2's `MmapOptions::map`, which is one `mmap`).
-//! The Unix calls pass no pointer, but for two: their arguments are a file descriptor
+//! The Unix calls pass no pointer, but for three: their arguments are a file descriptor
 //! this module borrows from a live `File`, and integers. `cachestat` also passes
-//! pointers to two local structures of the layout it is told, and `mincore` the address
-//! of a live raw map, whose bytes nothing reads, and a local array of a byte per page.
-//! The Windows calls of [`windows_memory`] and the macOS calls of [`mach_memory`] pass a
-//! pointer to a local structure of the size they are told. Miri cannot run foreign
-//! calls, so these blocks are reached by the crate's tests natively
+//! pointers to two local structures of the layout it is told, `mincore` the address
+//! of a live raw map, whose bytes nothing reads, and a local array of a byte per page,
+//! and `clock_gettime` a local `timespec`. The Windows calls of [`windows_memory`] and
+//! the macOS calls of [`mach_memory`] pass a pointer to a local structure of the size
+//! they are told, and `GetThreadTimes` pointers to four local `FILETIME`s. Miri cannot
+//! run foreign calls, so these blocks are reached by the crate's tests natively
 //! (`tests/conformance.rs`, `tests/commit_limit.rs`, `tests/memory_query.rs`), not under
 //! Miri.
 //!
@@ -625,6 +626,48 @@ pub(crate) fn create_temp(dir: &Path) -> io::Result<File> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
+    }
+}
+
+/// The processor time the calling thread has used, user and system, in nanoseconds;
+/// `None` where the platform does not say. Windows counts it in ticks of the scheduler
+/// (about 15.6 ms), so a thread that ran less than a tick may read 0.
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: a clock id and a live `timespec` to write.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut t) } != 0 {
+            return None;
+        }
+        let secs = u64::try_from(t.tv_sec).ok()?;
+        let nanos = u64::try_from(t.tv_nsec).ok()?;
+        secs.checked_mul(1_000_000_000)?.checked_add(nanos)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+
+        let mut times = [FILETIME::default(); 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: no argument; the pseudo handle of the calling thread needs no closing.
+        let thread = unsafe { GetCurrentThread() };
+        // SAFETY: a live thread handle, and four live FILETIMEs to write.
+        let got = unsafe { GetThreadTimes(thread, created, exited, kernel, user) };
+        if got == 0 {
+            return None;
+        }
+        // In units of 100 ns.
+        let ticks = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+        (ticks(kernel) + ticks(user)).checked_mul(100)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
     }
 }
 

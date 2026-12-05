@@ -463,8 +463,11 @@ impl Shared {
             memory: memory.map(|m| (m, kernels::origin(memory_from))),
             threads: threads.map(|t| (t, kernels::origin(threads_from))),
         };
-        let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
+        // The call's time starts once no other call holds the graph: the wait is not its
+        // own (P-20).
         let mut session = self.sessions.take(py);
+        let mut clock = everygraph_io::CallClock::start();
+        let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let info = PyDict::new(py);
         let note = |plan: &planner::Plan| {
@@ -474,7 +477,8 @@ impl Shared {
             PyResult::Ok(document)
         };
         let document = note(&plan)?;
-        on_event.call1(("plan", &document, None::<u64>, 0.0, 0))?;
+        // The user's progress function runs here: not the engine's fixed cost.
+        clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
         if *dry_run {
             return Ok((None, info));
         }
@@ -505,7 +509,7 @@ impl Shared {
                 &parts,
                 &mut session,
                 (budget, &grant.memory()),
-                events,
+                (events, &clock),
             );
             if out.is_ok() && !plan.kept() {
                 events.send(Event::End(last, 0));

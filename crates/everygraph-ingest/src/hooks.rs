@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! What the crate's own tests (`tests/`) shrink or look at: the sizes of the text
-//! reader and of the build, so that small inputs cross every block, piece, bucket,
+//! reader, of the Parquet reader and of the build, so that small inputs cross every block, piece, bucket,
 //! spill and segment boundary. Built only with the feature `test-hooks`, which only the
 //! crate's dev-dependency on itself enables: no shipped build has it.
 
@@ -12,6 +12,7 @@ use everygraph_format::adjacency::AdjacencyIndex;
 
 use crate::build::{self, BuildError, BuildOptions, Progress, Unfinished};
 use crate::ids::Scratch;
+use crate::parquet::ParquetReader;
 use crate::text::{BlockBuffers, TextError, TextOptions, TextReader};
 
 pub use crate::build::tuning::Tuning as BuildTuning;
@@ -103,4 +104,13 @@ where
 #[must_use]
 pub fn transpose_block_runs(index: &AdjacencyIndex, block_entries: u64) -> Vec<usize> {
     build::transpose::block_runs(index, block_entries)
+}
+
+/// `reader`, decoding `step` rows at a time instead of the product's step.
+#[must_use]
+pub fn parquet_with_step<S: ByteSource + Send + Sync + 'static>(
+    reader: ParquetReader<S>,
+    step: usize,
+) -> ParquetReader<S> {
+    reader.with_step(step)
 }
