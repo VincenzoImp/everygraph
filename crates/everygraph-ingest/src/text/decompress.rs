@@ -17,6 +17,10 @@ const ZSTD_MAGIC: u32 = 0xFD2F_B528;
 const SKIPPABLE_MASK: u32 = 0xFFFF_FFF0;
 const SKIPPABLE_MAGIC: u32 = 0x184D_2A50;
 
+/// The most bytes a zstd block may decode to (RFC 8878 § 3.1.1.2.4, `Block_Maximum_Size`
+/// for a window of 128 KiB or more).
+const MAX_BLOCK: u64 = 128 << 10;
+
 /// Bytes a [`SourceReader`] reads at a time.
 const READ_BLOCK: usize = 1 << 20;
 
@@ -358,8 +362,33 @@ fn read_bytes<const N: usize>(source: &impl ByteSource, at: u64) -> Result<[u8; 
     Ok(bytes)
 }
 
+/// The bytes the literals section at `at`, first in a compressed block, decodes to
+/// (RFC 8878 § 3.1.1.3.1.1). In a damaged block the header may run past the block: the
+/// size read is then wrong, and the decoder refuses the block anyway.
+fn literals_size(source: &impl ByteSource, at: u64) -> Result<u64, FrameError> {
+    let [first] = read_bytes::<1>(source, at)?;
+    // Header bytes that hold the size, and its width in bits after the first 4 bits.
+    let (len, bits) = match (first & 3, (first >> 2) & 3) {
+        (0 | 1, 0 | 2) => return Ok(u64::from(first >> 3)),
+        (0 | 1, 1) => (2, 12),
+        (0 | 1, _) => (3, 20),
+        (_, 0 | 1) => (2, 10),
+        (_, 2) => (3, 14),
+        _ => (3, 18),
+    };
+    let head = if len == 2 {
+        let [b0, b1] = read_bytes::<2>(source, at)?;
+        [b0, b1, 0]
+    } else {
+        read_bytes::<3>(source, at)?
+    };
+    let value = u32::from_le_bytes([head[0], head[1], head[2], 0]) >> 4;
+    Ok(u64::from(value & ((1 << bits) - 1)))
+}
+
 /// Walks the headers of the frame at `at` (RFC 8878 § 3.1) to find its end, reading a
-/// few bytes per block; gives up with [`Frame::Larger`] past `budget` bytes.
+/// few bytes per block, and refuses a block that declares more than [`MAX_BLOCK`]
+/// bytes; gives up with [`Frame::Larger`] past `budget` bytes.
 fn frame_end(source: &impl ByteSource, at: u64, budget: u64) -> Result<Frame, FrameError> {
     let magic = u32::from_le_bytes(read_bytes::<4>(source, at)?);
     if magic & SKIPPABLE_MASK == SKIPPABLE_MAGIC {
@@ -393,7 +422,13 @@ fn frame_end(source: &impl ByteSource, at: u64, budget: u64) -> Result<Frame, Fr
         let [b0, b1, b2] = read_bytes::<3>(source, pos)?;
         let block = u32::from_le_bytes([b0, b1, b2, 0]);
         let size = u64::from(block >> 3);
-        pos += 3 + match (block >> 1) & 3 {
+        let kind = (block >> 1) & 3;
+        if size > MAX_BLOCK || (kind == 2 && literals_size(source, pos + 3)? > MAX_BLOCK) {
+            return Err(FrameError::Damaged(
+                "a zstd block declares more than 128 KiB".to_owned(),
+            ));
+        }
+        pos += 3 + match kind {
             1 => 1,
             3 => {
                 return Err(FrameError::Damaged(

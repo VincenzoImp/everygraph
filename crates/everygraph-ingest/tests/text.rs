@@ -637,6 +637,117 @@ fn a_zstd_frame_that_expands_past_its_cap_is_streamed() {
     assert_eq!(summary.lines, 200_004);
 }
 
+/// Most bytes a zstd block may declare (RFC 8878 § 3.1.1.2.4).
+const MAX_BLOCK: u64 = 128 << 10;
+
+/// A zstd frame of one compressed block whose literals section (RFC 8878 § 3.1.1.3.1.1),
+/// of type `kind` in size format `format`, declares `n` bytes, and which has no
+/// sequences: raw and RLE literals are line ends, Huffman-coded ones are 4 arbitrary
+/// bytes. With `declared`, the frame declares its size and is decoded in a parallel
+/// group; without, it is streamed. Returns the frame and its block's size.
+fn literals_frame(kind: u8, format: u8, n: u64, declared: bool) -> (Vec<u8>, u64) {
+    let (len, shift) = match (kind, format) {
+        (0 | 1, 0) => (1, 3),
+        (0 | 1, 1) => (2, 4),
+        (0 | 1, _) => (3, 4),
+        (_, 0 | 1) => (3, 4),
+        (_, 2) => (4, 4),
+        _ => (5, 4),
+    };
+    let payload: Vec<u8> = match kind {
+        0 => vec![b'\n'; usize::try_from(n).unwrap()],
+        1 => vec![b'\n'],
+        _ => vec![0; 4],
+    };
+    let mut header = u64::from(kind) | u64::from(format) << 2 | n << shift;
+    if kind >= 2 {
+        // The compressed size, in a field as wide as the regenerated size.
+        let bits = 8 * len - 4;
+        header |= widen(payload.len()) << (4 + bits / 2);
+    }
+    let mut block = header.to_le_bytes()[..len].to_vec();
+    block.extend_from_slice(&payload);
+    block.push(0); // No sequences.
+    let size = widen(block.len());
+    let mut out = [0x28, 0xB5, 0x2F, 0xFD].to_vec();
+    if declared {
+        // Single segment, 4-byte content size.
+        out.push(0xA0);
+        out.extend_from_slice(&u32::try_from(n).unwrap().to_le_bytes());
+    } else {
+        out.extend_from_slice(&[0x00, 0x50]); // A window of 1 MiB.
+    }
+    let block_header = u32::try_from(size).unwrap() << 3 | 2 << 1 | 1;
+    out.extend_from_slice(&block_header.to_le_bytes()[..3]);
+    out.extend_from_slice(&block);
+    (out, size)
+}
+
+#[test]
+fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
+    let refused = |result: &Read| {
+        result
+            .as_ref()
+            .is_err_and(|e| e.contains("a zstd block declares more than 128 KiB"))
+    };
+    let options = skip_all(TextOptions::default());
+    // The input of nightly fuzz run 46724241426: RLE literals of 1,044,646 line ends.
+    let found = read_with(b"(\xb5/\xfd\x01'\0-\0\0m\n\xff\n\0", &options, TEXT_TUNING);
+    assert!(refused(&found), "{found:?}");
+    let sizes = [
+        0,
+        1,
+        31,
+        1023,
+        4095,
+        16383,
+        MAX_BLOCK - 4,
+        MAX_BLOCK,
+        MAX_BLOCK + 1,
+    ];
+    // Raw and RLE literals of size format 2 are those of format 0 with an odd size.
+    let cases = (0..4)
+        .flat_map(|kind| (0..4).map(move |format| (kind, format)))
+        .filter(|&(kind, format)| kind >= 2 || format != 2)
+        .flat_map(|(kind, format)| [(kind, format, false), (kind, format, true)]);
+    for (kind, format, declared) in cases {
+        let bits = match (kind, format) {
+            (0 | 1, 0) => 5,
+            (0 | 1, 1) => 12,
+            (0 | 1, _) => 20,
+            (_, 0 | 1) => 10,
+            (_, 2) => 14,
+            _ => 18,
+        };
+        let largest = (1 << bits) - 1;
+        for n in sizes.into_iter().chain([largest]).filter(|&n| n <= largest) {
+            let (bytes, size) = literals_frame(kind, format, n, declared);
+            let result = read_with(&bytes, &options, TEXT_TUNING);
+            let case = format!("kind {kind}, format {format}, {n} bytes, declared {declared}");
+            if n > MAX_BLOCK || size > MAX_BLOCK {
+                assert!(refused(&result), "{case}: {result:?}");
+            } else if kind <= 1 {
+                assert_eq!(result.map(|r| r.2.lines).as_ref(), Ok(&n), "{case}");
+            } else {
+                assert!(result.is_err() && !refused(&result), "{case}: {result:?}");
+            }
+        }
+    }
+    // RLE blocks, whose size is the size they decode to.
+    for n in [MAX_BLOCK, MAX_BLOCK + 1] {
+        let mut bytes = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x50].to_vec();
+        let header = u32::try_from(n).unwrap() << 3 | 1 << 1 | 1;
+        bytes.extend_from_slice(&header.to_le_bytes()[..3]);
+        bytes.push(b'\n');
+        let result = read_with(&bytes, &options, TEXT_TUNING);
+        if n > MAX_BLOCK {
+            assert!(refused(&result), "{n}: {result:?}");
+        } else {
+            assert_eq!(result.map(|r| r.2.lines), Ok(n));
+        }
+    }
+}
+
 #[test]
 fn a_second_pass_gives_the_same_batches() {
     let text = b"1 2\n3 4\n5 6\n".repeat(1000);
