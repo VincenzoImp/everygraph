@@ -797,7 +797,7 @@ proptest! {
         nullable: bool,
         seed: u64,
         at: prop::sample::Index,
-        past in 0u64..1000,
+        past in prop_oneof![0u64..2, 0u64..100_000],
     ) {
         let ty = TYPES[TYPES.len() - 3 + t];
         let (case, read) = run_case(ty, rows, 1 << r, nullable, seed, false);
