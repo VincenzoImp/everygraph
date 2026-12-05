@@ -74,7 +74,7 @@ fn run(path: &Path, options: &Args) -> u8 {
     // The structural check and the dictionary share the default budget (P-11).
     let free = SystemMemoryProbe::new()
         .probe()
-        .map_or(u64::MAX, |m| m.default_budget(1));
+        .map_or(machine::UNKNOWN_FREE_BUDGET, |m| m.default_budget(1));
     let memory = machine::memory(free, NonZeroUsize::MIN, machine::file_bytes(path));
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))

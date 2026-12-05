@@ -1,0 +1,40 @@
+{"round": 1, "load": "78.01 94.13 83.00"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 1.797241631, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 1.7171511055000002, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 1.4102948525, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 1.7261934565, "lists": 50912108, "entries": 108109487, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 1.6660054705, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 1.6913579185, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "europe-osm", "seconds": 0.52447}
+{"round": 2, "load": "77.45 86.90 81.27"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 2.7117830124999998, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 3.1584555475, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 2.852323093, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 2.9376549259999996, "lists": 50912108, "entries": 108109487, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 3.0667838769999998, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 2.515675, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "europe-osm", "seconds": 6.81171}
+{"round": 3, "load": "102.76 92.03 83.88"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 2.564018356, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 2.9408191855, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 3.6856532555, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 4.234116908500001, "lists": 50912108, "entries": 108109487, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 3.7985806495, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 3.9090868810000003, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "europe-osm", "seconds": 2.78113}
+{"round": 4, "load": "199.16 131.87 99.40"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 1.74465487, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 1.9068613330000002, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 1.6620721645, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 2.0767220415, "lists": 50912108, "entries": 108109487, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 2.0090320705, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 1.870021808, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "europe-osm", "seconds": 0.60107}
+{"round": 5, "load": "78.40 109.35 93.93"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 2.3427837475, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 2.1758359714999997, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 2.8011150525, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "found", "sources": 2, "seconds": 3.4475552555, "lists": 50912108, "entries": 108109487, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "pass", "sources": 2, "seconds": 2.6577285285, "lists": 101824126, "entries": 216218807, "parents_hash": "426850956992b64e", "build": "new"}
+{"graph": "europe-osm", "threads": 16, "round": 0, "arm": "hops", "sources": 2, "seconds": 2.7700851825, "lists": 50912108, "entries": 108109487, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "europe-osm", "seconds": 3.45559}

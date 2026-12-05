@@ -1,0 +1,12 @@
+{"graph": "roadnet-ca", "threads": 1, "round": 0, "arm": "found", "sources": 64, "seconds": 0.12669107640625002, "lists": 1967138, "entries": 5544879, "parents_hash": "b86197767b9af59e"}
+{"graph": "roadnet-ca", "threads": 1, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.14876020204687496, "lists": 3924165, "entries": 11065655, "parents_hash": "b86197767b9af59e"}
+{"graph": "orkut", "threads": 1, "round": 0, "arm": "found", "sources": 64, "seconds": 0.35449298656249995, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd"}
+{"graph": "orkut", "threads": 1, "round": 0, "arm": "pass", "sources": 64, "seconds": 2.1013855897187494, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd"}
+{"graph": "roadnet-ca", "threads": 3, "round": 0, "arm": "found", "sources": 64, "seconds": 0.2157211257968749, "lists": 1967138, "entries": 5544879, "parents_hash": "b86197767b9af59e"}
+{"graph": "roadnet-ca", "threads": 3, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.21547795103125, "lists": 3924165, "entries": 11065655, "parents_hash": "b86197767b9af59e"}
+{"graph": "orkut", "threads": 3, "round": 0, "arm": "found", "sources": 64, "seconds": 0.19868129971875, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd"}
+{"graph": "orkut", "threads": 3, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.8506999307343747, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd"}
+{"graph": "roadnet-ca", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.14344924096874995, "lists": 1967138, "entries": 5544879, "parents_hash": "b86197767b9af59e"}
+{"graph": "roadnet-ca", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.14157462200000004, "lists": 3924165, "entries": 11065655, "parents_hash": "b86197767b9af59e"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.09877323942187496, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.30051667176562497, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd"}

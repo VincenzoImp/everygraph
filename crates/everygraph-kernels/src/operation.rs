@@ -878,13 +878,19 @@ pub struct Counts {
 }
 
 impl Counts {
-    /// Bytes of a `NodeSet`: a word per 64 nodes, a word of marks per 64 words, and a
-    /// word per 64 of those (`edge_map::node`).
+    /// Bytes of a `NodeSet`: a word per 64 nodes, then levels of marks, each a word per
+    /// 64 words of the level below, up to a level of one word (`edge_map::node`).
     #[must_use]
     pub fn node_set(&self) -> u64 {
-        let words = u64::from(self.nodes).div_ceil(64);
-        let marks = words.div_ceil(64);
-        (words + marks + marks.div_ceil(64)) * 8
+        let mut words = u64::from(self.nodes).div_ceil(64);
+        let mut level = words.div_ceil(64);
+        loop {
+            words += level;
+            if level <= 1 {
+                break 8 * words;
+            }
+            level = level.div_ceil(64);
+        }
     }
 
     /// What `Plan::push_with` holds for the long lists of one wave: their copy (no more

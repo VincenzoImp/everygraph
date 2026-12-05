@@ -132,8 +132,10 @@ const BETA: u64 = 18;
 ///
 /// Both claim the same nodes, the open neighbours of the frontier, in another order and
 /// by other workers. So a traversal suits only kernels whose answer does not depend on
-/// which node claims a node or when: hop counts, reachability. A float kernel adds in
-/// another order in each direction, and does not use it.
+/// which call claims a node or when: hop counts, reachability, and the smallest frontier
+/// node with an edge to each claimed node (BFS parents: a push offers every such node, a
+/// pull the first of a list in increasing order). A float kernel adds in another order
+/// in each direction, and does not use it.
 ///
 /// `inn` holds the in-lists of `out`'s graph: those of a directed graph, or `out` itself
 /// on an undirected one. Without `inn` every step pushes. The two plans share their
@@ -210,8 +212,11 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
 
     /// One step: the nodes that the frontier's nodes reach and that `claim` takes become
     /// the frontier. `open(v)`: whether `v` may still be claimed; it may change only
-    /// when `v` is claimed. `claim(v)`: called on an open node, at once by several
-    /// workers when pushing; true for the one call that takes `v`.
+    /// when `v` is claimed, or between steps. `claim(v, u)`: called on an open node `v`
+    /// with a frontier node `u` whose list in `out` holds `v`; true for the one call
+    /// that takes `v`. A push calls it for every such `u` while `v` is open, at once on
+    /// several workers. A pull calls it once, with the first such `u` in `v`'s list in
+    /// `inn`: the smallest when the lists are in increasing order.
     ///
     /// # Errors
     ///
@@ -219,7 +224,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
     pub fn step(
         &mut self,
         open: impl Fn(Node<'g>) -> bool + Sync,
-        claim: impl Fn(Node<'g>) -> bool + Sync,
+        claim: impl Fn(Node<'g>, Node<'g>) -> bool + Sync,
     ) -> Result<(), Error> {
         match (self.inn, self.pulled.as_mut()) {
             (Some(inn), Some(pulled)) if self.pulling || self.scout > self.unexplored / ALPHA => {
@@ -235,11 +240,10 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                 let next = &self.frontier.next;
                 let front = &*pulled;
                 let found = inn.scan_until((), &open, |found: &mut u64, (), _, row| {
-                    let hit = row.list.iter().position(|&u| front.contains(u));
-                    if hit.is_none() {
+                    let Some(&u) = row.list.iter().find(|&&u| front.contains(u)) else {
                         return ControlFlow::Continue(());
-                    }
-                    if claim(row.node) {
+                    };
+                    if claim(row.node, u) {
                         next.insert(row.node);
                         *found += 1;
                     }
@@ -263,7 +267,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                 let next = &self.frontier.next;
                 self.scout = out.frontier(self.frontier.nodes()?, |scout: &mut u64, row, _| {
                     for &v in row.list {
-                        if open(v) && claim(v) {
+                        if open(v) && claim(v, row.node) {
                             next.insert(v);
                             *scout += u64::from(out.degree(v));
                         }

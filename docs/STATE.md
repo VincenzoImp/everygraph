@@ -43,13 +43,22 @@ scheduled run opens an issue; matrix known list), #636 (a stopped read keeps wha
 stop names; the two flaky tests made deterministic), #637 (reservations checked against
 the counting allocator; four under-reservations of format fixed; reviewed after merge).
 
-- PR #635 `f1-06-measured-rates`: review fixes in progress (clock after the session wait,
-  per-call CPU time, lock-free read timer);
-- #424 slice 3 merged (#639: the default budget is min(4/5 × limit, available − reserve) on Linux, macOS and Windows; ADR 0031 amended; the macOS query has only compiled: check run 47552707595); slice 5 (admission) in development, Fable high;
-- F2 beside F1: f2-04 + f2-05 (BFS parents, kernel gaps), f2-25 (buckets at 16 threads),
-  m3-08 (triangles), m2-06 (Parquet reader): in development.
+- Planner v2 (#424): slices 1–5 merged (#647 admission: one atomic grant, three bands;
+  ADR 0031 amended again: the lower band edge is what the run holds until its
+  checkpoint). Post-merge reviews: slice 3's fixes in a follow-up PR, slice 5's review
+  running. Slice 6 (explain): the preview for the owner is being prepared. Slice 7
+  (ingest through the same planner): next, Fable high;
+- #425 `f1-08-cli-planner` (the CLI from the registry, through plan and admit): in
+  development;
+- #645 `f1-32-releases-after-frees` (early releases the counting allocator found in
+  ingest, kernels, community): in development;
+- follow-ups of post-merge reviews in development: Parquet (#643's three must-fixes);
+- F2 beside F1: f2-04 + f2-05 (BFS parents, kernel gaps), f2-25 (buckets at 16 threads).
 
-Next: planner slices 5, 6, 7 (one owner at a time), f1-08 CLI from the registry, f1-25,
+Merged since: #635 (measured rates), #638 + #646 (triangles; Friendster count equals
+SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
+
+Next: f1-25,
 f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
 of the new CI layout (#622) and the first nightly with the issue reporter (#634).
 

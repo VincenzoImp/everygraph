@@ -50,6 +50,7 @@ cites are deleted; git keeps them.
 | `m2-08-build` | #35, the size of `.events` on a temporal graph | `docs/spec/eg-adjacency.md` § 7 | results only | — |
 | `m2-28-par-scatter` | #189, safe scattered writes, A/B | `plan/issues/m2-28-par-scatter.md` | code deleted | the scatter helper is in `everygraph-core` |
 | `m2-35-random-read-probe` | #263, random-read rate by size and queue depth | `README.md` (exploratory) | code deleted | measurement only |
+| `f2-04-bfs-parents` | #437, BFS parents in the traversal; the cost of a round on long chains | `README.md` (exploratory) | kept | the A/B harness of the parents and of the frontier layer's level cost, for the follow-up issue |
 | `m3-12-reference-runs` | #55 and #265, production kernels against the best-known codes | `README.md` | kept | `tables.py` reads the `references.toml` rows (#55) |
 | `m3-27-frontier-counters` | #266, frontier driver and decode counters | `README.md` | code deleted | the counters became the `frontier-counters` feature of `everygraph-kernels`, deleted later with no reader; it is in git at commit `62a86163` |
 | `m5-02-tile-format` | #68, the tile payload against MapLibre Tile and Arrow IPC | `docs/spec/egmap.md` § 10, `README.md` (exploratory) | code deleted | the `.egmap` format is in `everygraph-map` |
