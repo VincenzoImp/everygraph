@@ -205,7 +205,11 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     if args.dry_run {
         return Ok(dry_run(&plan, args));
     }
-    let grant = plan.admit(&root, &mut session).map_err(|r| refused(&r))?;
+    // The refusal is that of the refused plan, also when another call took memory since
+    // the plan was made.
+    let grant = plan
+        .admit(&root, &mut session)
+        .map_err(|p| refused(p.refusal().expect("a plan that was not admitted")))?;
     let plan = grant.plan();
     let lines = Lines::new(Style::stderr().progress(common.plain()));
     let name = op.name();

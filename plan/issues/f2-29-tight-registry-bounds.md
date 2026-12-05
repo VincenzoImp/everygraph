@@ -26,3 +26,5 @@ For the other entries, find which holder is far above its use (the counting allo
 - Witness graphs for the `upper` holders left (the planner review, § 4.2): k-core's `hubs to sample` reaches its bound only on a clique of 20,001 nodes (4 × 10^8 entries); k-core's `long lists`, SCC's per-node state and Leiden's five have none yet.
 
 **Depends on** {{#f1-01-engine-registry}}
+
+**Before the first checkpoint entry** (final check of PR #656): memtest's `Ledger` (`crates/everygraph-memtest/src/ledger.rs`) forwards `trim_claim` to the budget it wraps, as the test's `Watch` does, or a measured checkpoint run loses its trim without a sign; `docs/ux-contract.md` says a later call drops a kept representation only when it needs the room, but a call with no bound and a checkpoint now drops what its run does not read at admission (ADR 0031): the contract says so.

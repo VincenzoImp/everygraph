@@ -81,11 +81,16 @@
 //! its checkpoint: there its kernel has counted what its holders will hold, the same
 //! function plans the run again with them ([`Request::counted`]), and the run continues,
 //! or is refused with the exact smallest budget. What a run holds until its checkpoint
-//! ([`Plan::counting_bytes`]) is every holder at what the plan counts for it, but those
-//! its kernel counts there, at their least: so it reaches the checkpoint as surely as an
-//! admitted plan runs. A call whose entry declares no checkpoint has no band in between:
-//! it is refused before any work. [`Plan::admit`] takes what an admitted plan may hold
-//! from the process's ledger, in one reservation.
+//! ([`Plan::counting_bytes`]) is every holder at what the plan counts for it, but the
+//! holders of its entry that are not exact, at their least: its kernel reserves none of
+//! them before the checkpoint (`everygraph_kernels::operation::Checkpoint`). So it
+//! reaches the checkpoint as surely as an admitted plan runs. A plan with a checkpoint
+//! ahead and a holder of no bound goes to its checkpoint too, whatever its peak: what it
+//! needs is not known before. A run that goes to its checkpoint keeps nothing beside it:
+//! its session drops what the run does not read. A call whose entry declares no
+//! checkpoint has no band in between: it is refused before any work. [`Plan::admit`]
+//! takes what an admitted plan may hold from the process's ledger, in one reservation,
+//! and the checkpoint lowers it to the plan of what the run counted.
 //!
 //! Every choice can be forced ([`Force`]). None changes a result: every source gives
 //! the same bits, for any thread count (DESIGN D14, the edge-map framework's rules),
@@ -323,10 +328,9 @@ pub struct Request {
     /// the call's graph and session and the process's part of the reserve, which the
     /// plan counts: the budget is at most this. `None`: the call has the ledger alone.
     pub room: Option<u64>,
-    /// The bytes each holder named here holds, as the run counted them at its
-    /// checkpoint: the plan takes each as exact, and has no checkpoint left. `None`
-    /// before the run.
-    pub counted: Option<Vec<(&'static str, u64)>>,
+    /// What the run counted at its checkpoint ([`Plan::counted`]): the plan has no
+    /// checkpoint left. `None` before the run.
+    pub counted: Option<Counted>,
     /// Choices forced by the caller.
     pub force: Force,
 }
@@ -351,6 +355,17 @@ impl Request {
             ..self
         }
     }
+}
+
+/// What a run counted at its checkpoint, and how it reads ([`Plan::counted`]).
+#[derive(Clone, Debug)]
+pub struct Counted {
+    /// The bytes each holder named here holds: the plan takes each as exact, and as no
+    /// less than the holder's least.
+    holders: Vec<(&'static str, u64)>,
+    /// The read window of the run's stream, which its readers keep; 0 when it does not
+    /// stream.
+    window: usize,
 }
 
 /// A representation that a session holds, and so counts in every plan
@@ -416,8 +431,8 @@ pub enum When {
 pub enum Band {
     /// Its peak is within the budget: it runs.
     Run,
-    /// What it holds until its checkpoint is within the budget and its peak is not: it
-    /// runs to its checkpoint, and is decided there.
+    /// What it holds until its checkpoint is within the budget, and its peak is not or
+    /// it has a holder of no bound: it runs to its checkpoint, and is decided there.
     Checkpoint,
     /// It is refused before any work.
     Refused,
@@ -505,8 +520,9 @@ pub struct Holder {
     /// representation the session keeps beside the run, which a plan it does not fit
     /// beside drops.
     pub reclaimable: bool,
-    /// Whether the kernel counts it at the run's checkpoint: until then the run holds
-    /// its least.
+    /// Whether the run holds only its least until its checkpoint: a holder of an entry
+    /// with a checkpoint ahead that is not exact. The kernel reserves none of it before
+    /// the checkpoint, whether it says there what it counted for it or not.
     counted: bool,
 }
 
@@ -532,7 +548,7 @@ impl Holder {
     }
 
     /// The holder of an entry, on a graph of `counts`; of a run with a `checkpoint`
-    /// ahead, where its kernel counts each holder that is not exact.
+    /// ahead, before which its kernel reserves no holder that is not exact.
     fn of(h: &everygraph_kernels::operation::Holder, counts: &Counts, checkpoint: bool) -> Self {
         let (least, most) = (h.least(counts), h.most(counts));
         Self {
@@ -570,8 +586,8 @@ impl Holder {
         }
     }
 
-    /// The bytes it holds until the run's checkpoint: its least when the kernel counts it
-    /// there, else what the plan counts for it.
+    /// The bytes it holds until the run's checkpoint: its least when the kernel reserves
+    /// it only after, else what the plan counts for it.
     fn counting(&self) -> u64 {
         if self.counted {
             self.least
@@ -593,8 +609,9 @@ pub struct Stage {
     /// The bytes the plan counts for it: what it counts for each holder in the ledger
     /// ([`Holder::planned`]), and the memory outside the ledger beside those.
     pub bytes: u64,
-    /// The bytes it holds until the run's checkpoint: as `bytes`, with each holder the
-    /// kernel counts there at its least. `bytes`, in a run without a checkpoint ahead.
+    /// The bytes it holds until the run's checkpoint: as `bytes`, with each holder of
+    /// the entry that is not exact at its least. `bytes`, in a run without a checkpoint
+    /// ahead.
     pub counting: u64,
 }
 
@@ -751,7 +768,8 @@ const fn only(reason: &'static str) -> Unsupported {
 /// count never changes a result (DESIGN D14). A refusal names the smallest budget over
 /// every thread count, which is the one of a single thread. A plan that still does not
 /// fit is admitted to its checkpoint when its entry declares one and what it holds
-/// until there fits ([`Band`]); else it is refused.
+/// until there fits ([`Band`]); else it is refused. So is a plan with a checkpoint ahead
+/// and a holder of no bound.
 ///
 /// # Errors
 ///
@@ -895,14 +913,14 @@ fn choose(
     let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
     let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
     let supplies = supplies(&needs, graph, &usable);
-    let counted = request.counted.as_deref();
+    let counted = request.counted.as_ref();
     let of = |tier| {
         let on = cost::On {
             graph,
             threads,
             tier,
             pages: machine.pages,
-            counted,
+            counted: counted.map(|c| c.holders.as_slice()),
         };
         cost::Cost::of(call, &needs, &on, supplies)
     };
@@ -948,8 +966,15 @@ fn choose(
     // The stages of a run of `cost`, in the ledger, and what the session keeps that the run
     // drops first. A kept result is read into the budget instead of computed. The open
     // file holds its indexes in every stage after its opening, and so does what the
-    // session keeps beside the run, when it fits.
+    // session keeps beside the run, when it fits. A run under way drops nothing: the
+    // plan of what it counted counts all that its session keeps. So nothing is kept
+    // beside a run that has no bound until its checkpoint, where what it needs is not
+    // known. (A bounded run that goes to its checkpoint has its peak above the budget:
+    // nothing fits beside it either.)
     let stages_of = |cost: &cost::Cost| {
+        let under_way = counted.is_some();
+        let undecided =
+            !graph.kept && call.entry().checkpoint && !under_way && cost.unknown.is_some();
         let mut stages: Vec<(&'static str, Vec<Holder>)> = Vec::new();
         if graph.kept {
             stages.push((cost.phase, vec![Holder::upper("kept result", cost.output)]));
@@ -972,7 +997,8 @@ fn choose(
                 .max()
                 .unwrap_or(0)
                 .saturating_add(graph.held);
-            if h.usable && peak.saturating_add(h.bytes) <= budget {
+            let fits = under_way || (!undecided && peak.saturating_add(h.bytes) <= budget);
+            if h.usable && fits {
                 beside.push(Holder {
                     reclaimable: true,
                     ..Holder::exact(represent::built(h.rep).holds, h.bytes)
@@ -1024,7 +1050,8 @@ fn choose(
     // A stream of the edges, when the run could read one: its readers' windows are in
     // the budget.
     let stream = (tier == Tier::Compressed && scans).then(|| {
-        let (cost, window) = cost::streamed(cost.clone(), graph, budget);
+        let reads = counted.map(|c| c.window);
+        let (cost, window) = cost::streamed(cost.clone(), graph, budget, reads);
         let stages = stages_of(&cost);
         (cost, window, stages)
     });
@@ -1291,9 +1318,12 @@ impl Plan {
     /// How it is admitted.
     #[must_use]
     pub fn band(&self) -> Band {
+        // The peak of a plan without a bound counts its holder of no bound at its
+        // least: with a checkpoint ahead, what the run needs is known only there.
+        let ahead = self.call.entry().checkpoint && self.request.counted.is_none();
         if self.refusal.is_some() {
             Band::Refused
-        } else if self.peak_bytes() > self.budget {
+        } else if self.peak_bytes() > self.budget || (ahead && !self.bounded()) {
             Band::Checkpoint
         } else {
             Band::Run
@@ -1442,8 +1472,9 @@ impl Plan {
 
     /// The bytes the run holds until its checkpoint, where its kernel has counted what
     /// its holders will hold: its largest stage by [`Stage::counting`]. The smallest
-    /// budget at which it is admitted. The [peak](Self::peak_bytes), for a run without a
-    /// checkpoint ahead.
+    /// budget at which it is admitted, and no more than the peak of the plan of what
+    /// the run counts ([`Plan::counted`]). The [peak](Self::peak_bytes), for a run
+    /// without a checkpoint ahead.
     #[must_use]
     pub fn counting_bytes(&self) -> u64 {
         self.stages.iter().map(|s| s.counting).max().unwrap_or(0)

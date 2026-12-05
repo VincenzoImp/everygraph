@@ -11,11 +11,14 @@ labels: type:feature, area:foundations, P0, risk:medium, size:M
 
 A run by hand on a branch opens no issue, so nothing tracked these.
 
+**Also here** (found while fixing PR #654): in the command line `untracked_peak_bytes` is always net of the process reservation (`PROCESS_RESERVE`, 16 MiB): `process_ledger` reserves it and `Budget::book` counts it in the ledger the measure reads, so heap outside the ledger below about 16 MiB reads as 0. The figure must count the reserve as what it is (room for what the ledger does not track), not as tracked memory, or the no-OOM checks of the command line cannot see a small miss.
+
 **Design.** For each figure above the limit: find the allocation (the counting allocator names the purpose), reserve it or fix its release, or, when its fix belongs to an open issue ({{#f2-12-dictionary-untracked-heap}}), give the test a known exception that names the issue, as the cgroup matrix has. Split the stale ingest entry: remove the untracked part the test no longer needs, keep what {{#m3-28-ingest-first-pass}} still tracks.
 
 **Acceptance criteria**
 - [ ] Each figure of the long search above 1.0 B per node has its cause, and is fixed or is a known exception with its issue
 - [ ] The stale part of the ingest `KNOWN` entry is removed
+- [ ] `untracked_peak_bytes` of a command-line run sees heap outside the ledger below the process reserve: a test allocates 1 MiB outside the ledger and finds it
 - [ ] A run of the job on `main` is green, linked here
 
 **Depends on** {{#f1-32-releases-after-frees}}

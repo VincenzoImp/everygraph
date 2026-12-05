@@ -629,12 +629,15 @@ its last line says that nothing happened to the user's files.
 
 - **P-22** A refusal for memory comes **before any work** when what the plan holds
   until its checkpoint does not fit the budget (P-5), or **at a checkpoint** when it
-  does but the plan's upper bound does not (ADR 0031, step 1). A checkpoint is a point
+  does but the plan's upper bound does not, or the plan has none (ADR 0031, step 1). A checkpoint is a point
   of the run where the planner computes the plan again from counts measured so far: the
   end of a counting pass, ingest's cut (where it has counted the input's distinct
   identifiers), a boundary between passes. It is not a point of resumption (§ 5.1).
-  Until its checkpoint a run holds every holder at its upper bound, except those it
-  counts there, at their least. An operation without a checkpoint holds its upper bound
+  Until its checkpoint a run holds every holder at its upper bound, except the holders
+  of the operation that are not exact, at their least: it reserves none of them before
+  its checkpoint. From its checkpoint on it holds the plan of what it counted, and the
+  rest of its budget is free for other calls of the process. An operation without a
+  checkpoint holds its upper bound
   from the start, so every refusal of it for memory by its plan comes before any work.
   A refusal at a checkpoint:
   - is the same error document as a refusal before any work (`InsufficientBudget`,
@@ -643,7 +646,8 @@ its last line says that nothing happened to the user's files.
   - names the **exact** smallest budget, computed from the measured counts, never
     `null` for a plan that has a bound;
   - leaves the graph file unchanged and writes no output file (`changed` is `false`),
-    and gives back every reservation it made;
+    and gives back every reservation it made, also what the run built to keep for
+    later calls (in-lists, a raw copy);
   - has the text form of the refusals below, after the progress lines already printed
     for the counting pass: the same headline, the same `Ways forward:`, and the last
     line `Nothing was changed.` (`Nothing was written.` for an ingest). It adds nothing
@@ -1492,7 +1496,11 @@ The renderings above are views of one stream of events. Python receives it throu
 - **G-15** `progress=f` calls `f(event)` with a `dict`, on the thread that made the
   call, never concurrently and never re-entrantly. Events arrive in order.
 - **G-16** Every operation emits exactly one `plan` event first — also when it is short
-  and prints nothing — and exactly one of `result`, `stopped` or `error` last.
+  and prints nothing — and exactly one of `result`, `stopped` or `error` last. A run
+  takes its memory before it emits its plan, so the event is the plan the run was
+  admitted with, or the plan that is refused, also when another call of the process
+  took memory since the call was made (§ 3.6: the event and `meta["plan"]` are one
+  document).
 - **G-17** Each phase emits one `phase` event with state `running` when it begins, then
   `running` events at most 4 times a second, then exactly one with a final state:
   `done`, `kept` or `stopped`. A kept phase emits only its `kept` event.
@@ -2710,7 +2718,7 @@ on an idle machine (`CLAUDE.md` § 3).
 | P-6 – P-8, P-10 – P-12 | Golden transcripts of the plan for: ingest of a Parquet file, of a text file (sampled row count), an operation on a graph, an `explain`, a plan with a kept phase. A unit test: the printed ratio is `working_bytes / budget.memory_bytes` rounded to one decimal. | #40, #45 |
 | § 3.6, P-13 – P-15, M-5, G-15 – G-17 | **Schemas.** The plan, error, event, stop and file schemas, and the result schema of `docs/api-sketch.md` § 5.3, are kept as files beside the tests, identical to the ones in the two documents. Every plan, error, event, stop, file and result document produced in the test suite is validated against them, closed as they are; the examples in the two documents are validated by `docs/tools/check_schemas.py`. Every error class the code can raise or the command can report is in the enumeration of the error schema. A sequence check on recorded streams: `plan` first, exactly one final event, one final `phase` event per phase. A test that no refusal for `communities` offers anything but `--memory` or a phrase. | #45, #81, #98 |
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
-| P-22 | With a fake registry entry whose upper bound is far above what it holds until its checkpoint, and with every entry of the registry that declares a checkpoint, at budgets between the two: the run goes to its checkpoint and continues when the measured counts fit, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline and the graph file byte-identical (`verify --deep` passes); a run at the budget the refusal names succeeds, and one byte less is refused there (`a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_trace`, `crates/everygraph-engine/tests/planner.rs`). The same with each reservation of the run failed in turn, and with `.stats` that lie. | `f1-07-planner-v2` |
+| P-22 | With a fake registry entry whose upper bound is far above what it holds until its checkpoint, and with every entry of the registry that declares a checkpoint, at budgets between the two, also on a raw copy and on in-lists that the run builds first: the run goes to its checkpoint and continues when the measured counts fit, holding from there on the plan of what it counted, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline while the session lives, and the graph file byte-identical (`verify --deep` passes); a run at the budget the refusal names succeeds, and one byte less is refused there (`a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_trace`, `crates/everygraph-engine/tests/planner.rs`). With a fake entry that has a holder of no bound: decided at its checkpoint at every budget, on a claim of its whole budget until it has counted (`a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted`). The same with each reservation of the run failed in turn, and with `.stats` that lie. | `f1-07-planner-v2` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11 (`crates/everygraph-core/tests/system_memory.rs`; `the_default_budget_follows_the_figures_or_is_the_smallest_that_fits` and `without_a_memory_figure_the_default_budget_is_the_smallest_that_fits`, `crates/everygraph-engine/tests/planner.rs`); the Linux probe on fake cgroup trees (`memory_probe` unit tests: limits on a parent, on the root of a private namespace, `memory.high`, a file that may not be read); on the runners the system states its figures and the default follows the rule on them, on macOS against `sysctl` and `vm_stat` and on Windows against `GlobalMemoryStatusEx` (`crates/everygraph-io/tests/memory_query.rs`; macOS 15 and Linux arm64 green in run 47552707595, Windows not observed yet), and on Windows inside a job object with a limit on each process and with a limit on the whole job shared with a second process (`commit_limit.rs`, `job_memory_limit.rs`); two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
 | P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Written bytes not yet on the drive stay within the room beside the ledger on every write path (`crates/everygraph-io/tests/written.rs`), and the suite fails a run in which the kernel's `file_dirty + file_writeback` passes the process's count of them by more than a piece per thread and the counters' lag. The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator`, `f2-33-written-pages-bounded` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give (`crates/everygraph-engine/tests/measured.rs`), and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-06-measured-rates`, `f1-07-planner-v2`, `f5-01-python-core` |
