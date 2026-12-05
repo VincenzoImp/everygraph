@@ -78,6 +78,11 @@ impl EliasFano {
 
     /// As [`from_values`](Self::from_values), without the select samples, which only
     /// reads use: a sequence built to be written holds its stored words and two more.
+    ///
+    /// # Panics
+    ///
+    /// Its reads ([`get`](Self::get), [`iter_from`](Self::iter_from)) panic: it is only
+    /// written.
     pub(crate) fn unsampled(
         len: usize,
         universe: u64,
@@ -296,6 +301,7 @@ impl EliasFano {
 
     /// Bit position of the one of value `i < len`.
     fn select(&self, i: usize) -> usize {
+        debug_assert!(!self.samples.is_empty(), "a read of an unsampled sequence");
         let start = self.samples[i / SAMPLE];
         let mut rank = i % SAMPLE;
         let mut word = start / 64;

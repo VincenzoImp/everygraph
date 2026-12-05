@@ -27,7 +27,7 @@ use everygraph_format::adjacency::{
 };
 use everygraph_format::columns::{CodeWidth, ColumnSpec, ColumnType, Dictionary, write_column};
 use everygraph_format::container::{Kind, Provenance, Writer};
-use everygraph_format::identity::seal;
+use everygraph_format::identity::{compute, seal};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_oracle::rng::SplitMix64;
 use support::Unmapped;
@@ -245,7 +245,10 @@ fn sized_structures(index_bytes: &[u8], data: &[u8]) {
 }
 
 /// A graph file of `lists` with two columns of edges (a float and a dictionary of
-/// strings), sealed under `memory` as a build seals it.
+/// strings), sealed as a build seals it. The digests are computed first under a ledger.
+/// The dictionary's first rows name long strings: two of 16,000 bytes, which fill the
+/// digest's buffer, then strings of 100,000 and 100,001 bytes, each longer than the one
+/// before, which a buffer grown string by string would hold twice.
 fn file(lists: &Lists, directed: bool) -> Mem {
     let (index, data, events) = encode(lists);
     let mut w = Writer::create(Mem::default()).unwrap();
@@ -261,8 +264,24 @@ fn file(lists: &Lists, directed: bool) -> Mem {
     let weights: Vec<f64> = (0..rows).map(|i| (i % 1000) as f64 / 8.0).collect();
     let spec = ColumnSpec::new("weight", ColumnType::Float64, widen(rows));
     write_column(&mut w, "edges", &spec, &weights[..], None).unwrap();
-    let (offsets, bytes) = Dictionary::parts(&["mint", "swap", "burn", "a longer string"]);
-    let codes: Vec<u8> = (0..rows).map(|i| u8::try_from(i % 4).unwrap()).collect();
+    let long = ["c".repeat(16_000), "a".repeat(100_000), "b".repeat(100_001)];
+    let (offsets, bytes) = Dictionary::parts(&[
+        "mint",
+        "swap",
+        "burn",
+        "a longer string",
+        &long[0],
+        &long[1],
+        &long[2],
+    ]);
+    let codes: Vec<u8> = (0..rows)
+        .map(|i| match i {
+            0 | 1 => 4,
+            2 => 5,
+            3 => 6,
+            i => u8::try_from(i % 4).unwrap(),
+        })
+        .collect();
     let spec = ColumnSpec {
         dictionary: Some(Dictionary {
             offsets: &offsets,
@@ -271,20 +290,23 @@ fn file(lists: &Lists, directed: bool) -> Mem {
         ..ColumnSpec::new("kind", ColumnType::Dictionary(CodeWidth::U8), widen(rows))
     };
     write_column(&mut w, "edges", &spec, &codes[..], None).unwrap();
-    let ((), phases) = beyond_ledger(|memory| {
-        let record = Provenance {
-            parameters: [
-                ("directed", directed.to_string()),
-                ("self_loops", "keep".into()),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-            ..Provenance::default()
-        };
-        seal(&mut w, "build", record, directed, memory).unwrap();
-    });
+    let (digests, phases) =
+        beyond_ledger(|memory| compute(w.sink(), w.entries(), directed, memory).unwrap());
     within("the digests", &phases, UNRESERVED);
+    assert_eq!(digests.columns.len(), 2);
+    let record = Provenance {
+        parameters: [
+            ("directed", directed.to_string()),
+            ("self_loops", "keep".into()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect(),
+        ..Provenance::default()
+    };
+    // Not measured: here the record goes into a sink that grows without a reservation,
+    // where a build gives its sink spare capacity.
+    seal(&mut w, "build", record, directed, &Memory::unlimited()).unwrap();
     w.commit().unwrap();
     w.into_sink()
 }

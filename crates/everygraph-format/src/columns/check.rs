@@ -10,6 +10,7 @@ use everygraph_core::math::{canonical, canonical_f32};
 use everygraph_core::{ByteSource, Memory, MemoryKind, ReadError, widen};
 
 use super::layout::encode_type;
+use super::read::NOT_UTF8;
 use super::stats::{Accumulator, STATS_LEN, magnitude, pow10, widen as sign_extend};
 use super::{
     Column, ColumnError, ColumnLayout, ColumnStats, ColumnType, MAX_LAYOUT_BYTES, SectionNames,
@@ -22,17 +23,19 @@ use crate::verify::{AdjacencyFacts, Report};
 /// Rows read at a time: a multiple of 8, so that a piece of a bitmap is whole bytes.
 const ROWS: u64 = 1 << 13;
 
+/// Bytes of a dictionary string read at a time, on the stack.
+const STRING_CHUNK: usize = 1 << 12;
+
 impl<S: ByteSource> Column<'_, S> {
     /// The most heap [`check_values`](Self::check_values) holds: the values and the
-    /// validity bits of [`ROWS`] rows, or of every row when there are fewer; 16 bytes
-    /// for the smallest blocks of these two buffers (8 bytes each); and one string of
-    /// the dictionary, at most its strings' bytes.
+    /// validity bits of [`ROWS`] rows, or of every row when there are fewer, and 16
+    /// bytes for the smallest blocks of these two buffers (8 bytes each). The strings of
+    /// a dictionary and the digest's buffer are on the stack: the figure does not grow
+    /// with the column.
     #[must_use]
     pub(crate) fn check_bytes(&self) -> u64 {
-        let layout = self.layout();
-        let rows = ROWS.min(layout.rows());
-        let strings = layout.dictionary().map_or(0, |d| d.data.end - d.data.start);
-        (rows * layout.ty().width().max(1) + rows.div_ceil(8) + 16).saturating_add(strings)
+        let rows = ROWS.min(self.layout().rows());
+        rows * self.layout().ty().width().max(1) + rows.div_ceil(8) + 16
     }
 
     /// Reads every value and checks what [`open`](Self::open) does not: floats are
@@ -56,7 +59,6 @@ impl<S: ByteSource> Column<'_, S> {
         let p1 = if codes.is_some() { 0 } else { p1 };
         let mut digest = ColumnHasher::new(code, p1, p2, layout.rows());
         let (mut values, mut validity) = (Vec::new(), Vec::new());
-        let mut string = Vec::new();
         let mut left = layout.rows();
         let mut row = 0;
         for batch in layout.batches() {
@@ -109,11 +111,7 @@ impl<S: ByteSource> Column<'_, S> {
                     if codes.is_some() {
                         let mut wide = [0u8; 8];
                         wide[..x.len()].copy_from_slice(x);
-                        let s = self.dictionary_entry(u64::from_le_bytes(wide), &mut string)?;
-                        let len = u32::try_from(s.len())
-                            .map_err(|_| ColumnError::Invalid("a string of 4 GiB or more"))?;
-                        digest.values(&len.to_le_bytes());
-                        digest.values(s.as_bytes());
+                        self.hash_string(u64::from_le_bytes(wide), &mut digest)?;
                     }
                 }
                 if codes.is_none() {
@@ -123,6 +121,37 @@ impl<S: ByteSource> Column<'_, S> {
             }
         }
         Ok((stats.map(Accumulator::finish), digest.finish()))
+    }
+
+    /// Adds the string of dictionary code `code` to `digest`: its length (`u32`), then
+    /// its bytes, read [`STRING_CHUNK`] at a time and checked as UTF-8 on the way. A
+    /// character cut at the end of a piece (at most 3 bytes) is checked with the next.
+    fn hash_string(&self, code: u64, digest: &mut ColumnHasher) -> Result<(), ColumnError> {
+        let range = self.dictionary_range(code)?;
+        let len = u32::try_from(range.end - range.start)
+            .map_err(|_| ColumnError::Invalid("a string of 4 GiB or more"))?;
+        digest.values(&len.to_le_bytes());
+        let mut buf = [0u8; 3 + STRING_CHUNK];
+        let (mut at, mut cut) = (range.start, 0);
+        while at < range.end {
+            let n = small((range.end - at).min(widen(STRING_CHUNK)));
+            self.source().read_at(at, &mut buf[cut..cut + n])?;
+            digest.values(&buf[cut..cut + n]);
+            let filled = cut + n;
+            cut = match std::str::from_utf8(&buf[..filled]) {
+                Ok(_) => 0,
+                Err(e) if e.error_len().is_none() => {
+                    buf.copy_within(e.valid_up_to()..filled, 0);
+                    filled - e.valid_up_to()
+                }
+                Err(_) => return Err(NOT_UTF8),
+            };
+            at += widen(n);
+        }
+        if cut > 0 {
+            return Err(NOT_UTF8);
+        }
+        Ok(())
     }
 }
 
