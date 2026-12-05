@@ -2,8 +2,8 @@
 
 //! The counting allocator's counts, and every one of its `unsafe` blocks (CONTRIBUTING.md,
 //! "`unsafe`": `cargo +nightly miri test -p everygraph-memtest --test counting`). One
-//! test only: under `cargo test`, the threads of other tests would allocate and free
-//! while this one counts.
+//! test, on the only thread of the process ([`harness`]): any other thread would
+//! allocate and free while it counts.
 
 #![forbid(unsafe_code)]
 
@@ -11,12 +11,19 @@ use std::sync::Arc;
 
 use everygraph_core::{Memory, MemoryKind, Pages};
 use everygraph_memtest::counting::{self, Counting};
+use everygraph_memtest::harness;
 use everygraph_memtest::ledger::Ledger;
 
 #[global_allocator]
 static HEAP: Counting = Counting;
 
-#[test]
+fn main() {
+    harness::main(
+        stringify!(every_block_is_counted_and_each_phase_keeps_its_untracked_bytes),
+        every_block_is_counted_and_each_phase_keeps_its_untracked_bytes,
+    );
+}
+
 fn every_block_is_counted_and_each_phase_keeps_its_untracked_bytes() {
     assert!(counting::installed());
     // The first block counted beyond the ledger reads this thread's phase tag, whose

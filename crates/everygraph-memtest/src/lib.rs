@@ -14,6 +14,7 @@
 //! | [`ops`] | the operations, called as the command line calls them |
 //! | [`probe`] | one measured run, the slope fit, the smallest budget, the refusal sweep |
 //! | [`search`] | a hill climb over graph recipes towards more untracked heap per node |
+//! | [`harness`] | the `main` of a test binary whose one test must be the only thread of its process |
 //! | [`cgroup`] | runs in a child process under `systemd-run … -p MemoryMax=…`, read from the control group |
 //!
 //! The tests are in `tests/`: `no_oom.rs` checks every operation in process (the PR
@@ -29,6 +30,7 @@
 pub mod cgroup;
 pub mod counting;
 pub mod graphs;
+pub mod harness;
 pub mod ledger;
 pub mod ops;
 pub mod probe;

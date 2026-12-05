@@ -26,5 +26,14 @@ everygraph-kernels = { path = "../everygraph-kernels" }
 # Bytes in memory read as a file is read (`faults::Faulty` lends no slice).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
 
+# One test each, on the main thread (`harness`).
+[[test]]
+name = "counting"
+harness = false
+
+[[test]]
+name = "ledger"
+harness = false
+
 [lints]
 workspace = true
