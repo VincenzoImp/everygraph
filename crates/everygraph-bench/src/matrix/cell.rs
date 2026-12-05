@@ -24,6 +24,7 @@ use everygraph_format::container::Container;
 use everygraph_ingest::graph::Graph;
 use everygraph_io::{FileRange, FileSource, MmapSource, ProcMemoryProbe};
 use everygraph_kernels::operation::Value as Arg;
+use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -205,14 +206,6 @@ fn request(
             ..Force::default()
         },
         ..Request::default()
-    }
-}
-
-fn regime_name(r: Regime) -> &'static str {
-    match r {
-        Regime::InMemory => "in_memory",
-        Regime::Mapped => "mapped",
-        Regime::Streamed => "streamed",
     }
 }
 

@@ -54,6 +54,7 @@ step clippy-community-wasm cargo clippy -p everygraph-community --target wasm32-
 step clippy-map-wasm cargo clippy -p everygraph-map --target wasm32-unknown-unknown -- -D warnings
 step clippy-query-wasm cargo clippy -p everygraph-query --target wasm32-unknown-unknown -- -D warnings
 step deny cargo deny check
+step machete cargo machete crates tools bench/references
 step doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 step canary python3 tools/check_portability_canary.py
 step fuzz-replay tools/fuzz.sh replay

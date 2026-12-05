@@ -63,12 +63,6 @@ impl Default for WccOptions {
     }
 }
 
-/// Bytes of state that [`wcc`] reserves for a graph of `nodes` nodes: one parent each.
-#[must_use]
-pub const fn wcc_state_bytes(nodes: u32) -> u64 {
-    nodes as u64 * 4
-}
-
 /// The most frequent label among 1,024 drawn nodes; of equally frequent ones the
 /// smallest.
 fn giant<'g, S: Source>(plan: &Plan<'_, 'g, S>, parent: &NodeCells<'g>) -> Option<Node<'g>> {
@@ -91,7 +85,7 @@ fn giant<'g, S: Source>(plan: &Plan<'_, 'g, S>, parent: &NodeCells<'g>) -> Optio
 }
 
 /// Weakly connected components: `labels[v]` is the smallest node of the component of
-/// `v`. Returned as the atomics they were computed in ([`wcc_state_bytes`]).
+/// `v`. Returned as the atomics they were computed in, one parent per node.
 ///
 /// Lists may hold the node itself (a kept loop), which joins nothing.
 ///

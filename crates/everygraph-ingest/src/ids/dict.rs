@@ -708,12 +708,6 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         self.header.layout
     }
 
-    /// Whether ids were changed by [`Dictionary::renumber`] since the build.
-    #[must_use]
-    pub fn is_renumbered(&self) -> bool {
-        self.header.renumbered
-    }
-
     /// Bytes held in memory: the hash function, or the rank bitmap.
     #[must_use]
     pub fn resident_bytes(&self) -> u64 {
@@ -981,20 +975,6 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         limit: usize,
     ) -> Result<Vec<NodeId>, DictionaryError> {
         Ok(self.prefix_index()?.prefix(prefix, limit))
-    }
-
-    /// Ids of the keys in `start..end` (bytewise), in key order, at most `limit`.
-    ///
-    /// # Errors
-    ///
-    /// As [`Dictionary::prefix_search`].
-    pub fn range_search(
-        &self,
-        start: &[u8],
-        end: &[u8],
-        limit: usize,
-    ) -> Result<Vec<NodeId>, DictionaryError> {
-        Ok(self.prefix_index()?.range(start, end, limit))
     }
 
     fn prefix_index(&self) -> Result<&PrefixIndex<'a>, DictionaryError> {

@@ -7,6 +7,7 @@ use everygraph_core::le::array;
 
 use super::arrow::{Frame, Plan};
 use super::{BatchLayout, ColumnError, ColumnLayout, ColumnType};
+use crate::container::layout::small;
 
 /// Bytes compared at a time.
 const CHUNK: usize = 1 << 16;
@@ -269,8 +270,4 @@ impl<S: ByteSource> Column<'_, S> {
         }
         Ok(())
     }
-}
-
-fn small(x: u64) -> usize {
-    usize::try_from(x).unwrap_or(usize::MAX)
 }

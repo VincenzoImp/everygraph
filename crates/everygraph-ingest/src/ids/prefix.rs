@@ -193,19 +193,4 @@ impl<'a> PrefixIndex<'a> {
         });
         out
     }
-
-    pub(crate) fn range(&self, start: &[u8], end: &[u8], limit: usize) -> Vec<NodeId> {
-        let mut out = Vec::new();
-        if limit == 0 {
-            return out;
-        }
-        self.scan(start, |id, key| {
-            if key >= end {
-                return false;
-            }
-            out.push(NodeId::new(id));
-            out.len() < limit
-        });
-        out
-    }
 }
