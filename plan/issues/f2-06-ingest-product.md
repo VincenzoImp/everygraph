@@ -18,7 +18,7 @@ labels: type:feature, area:ingest, P0, risk:medium, size:L, lab-evidence
 - one parse of the text where the dictionary allows it; values kept in memory when the build fits; only the declared columns carried;
 - parallel gzip decompression as an arm, kept if the interleaved A/B shows a gain on a compressed input;
 - in-lists by a stable scatter that writes them sorted.
-The F0 rework of ingest ids (sort-based mapping against the dictionary and perfect hash, REPORT § 6.13) decides the id path; this issue measures what ships.
+{{#f0-07-ingest-ids}} kept the dictionary and its perfect hash (ADR 0008, 2026-12-05); this issue measures what ships.
 
 **Acceptance criteria**
 - [ ] A harness spec `ingest-product` builds Friendster, twitter-2010 and one graph with string ids from text, and one gzip and one Parquet input, under `MemoryMax` at two budgets; rows record time, bytes read and written, peak, and the output hash. The output is identical across budgets and 1 and 16 threads, and `verify --deep` accepts it.

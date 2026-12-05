@@ -12,6 +12,8 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M
 
 **Design.** Find what grows with threads in `building` and in the graph identity (the counting allocator of `everygraph-memtest` per phase and thread, as in PR #570), and either reserve it so the plan counts it, or bound it. The plan names the smallest budget that fits at the thread count it chooses, or chooses fewer threads (ADR 0031).
 
+**Known exception to remove.** PR #606 gave the two 16-thread ingests a known untracked bound in the nightly memtest (`crates/everygraph-memtest/src/ops.rs`: the `KNOWN` entries of `WIDE_INGEST` and `DIRECTED_INGESTS[1]`, and `WIDE_INGEST_UNTRACKED`), so the nightly is red only for a new break. When this issue closes, those entries go, and the `untracked` check of `tests/cgroup.rs` applies to them again.
+
 **Acceptance criteria**
 - [x] The case above at 1, 4 and 16 threads, at the two budgets above: it finishes (PR #576).
 - [ ] The same case at the smallest budget the plan names: it finishes, or it is refused before any work with the smallest budget.
