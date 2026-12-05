@@ -1904,7 +1904,8 @@ class Plan:
     estimate: Mapping[str, object]    # peak_memory_bytes, scratch_bytes,
                                       # output_bytes; never a time
     measured: Mapping[str, object] | None   # after a run: passes, bytes
-                                            # read, rates, changes
+                                            # read, rates, fixed cost,
+                                            # elapsed, changes
     refusal: Mapping[str, object] | None
 
     def to_dict(self) -> dict: ...    # the document of ux-contract § 3.6
