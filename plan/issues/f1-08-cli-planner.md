@@ -12,6 +12,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 - D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs`); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
 - `design/DECISIONS.md` rows of 2026-11-26 ("`everygraph run` before the planner", "`smallest_budget_bytes: null` before the planner") describe the state this issue ends; the coordinator's row of 2026-11-30 names this issue as the one that brings the CLI to the planner.
 - GDAL derives command-line parsing, help and `--json-usage` from arguments declared once (r11 § 3.2).
+- From {{#f1-07-planner-v2}}, with its two criteria at the end of the list: the command-line half of the first criterion needs `everygraph run` to plan ({{#f1-08-cli-planner}}): today it opens the graph and runs without a plan, so its refusals come during the run. Through the engine (Python), every registry call runs at the smallest budget its refusal names (slice 1's evidence).
 - The CLI part of #247 that needs the planner is here. `map`, `open` and `doctor` stay in {{#m8-12-cli-rest}}; the query commands are exposed by {{#f2-07-expose-kernels}}; the out-of-core query path comes with {{#m7-02-shortest-paths}} in 0.2; `--events` is {{#v02-01-cli-events}}'s.
 
 **Design.** The CLI is a thin front end over the engine: parse (subcommands, options, help, completions and a JSON usage description derived from the registry listing of {{#f1-01-engine-registry}}), plan ({{#f1-07-planner-v2}}), show the plan or refusal (`docs/ux-contract.md` § 3), run, print the result ({{#f1-02-result-model}}). No per-operation code in the CLI. Threads default to physical cores. Weights follow `docs/api-sketch.md` § 2.4.
@@ -30,8 +31,10 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
 - [ ] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests)
 - [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests)
-- [ ] `--dry-run` and `explain` print the plan of {{#f1-07-planner-v2}}
+- [ ] `--dry-run` and `explain` print the plan of {{#f1-34-explain}}
+- [ ] A plan admitted by the command line is never refused during its run: today `everygraph run components` on usa-road-d-ny at `--memory 4MB` is accepted and then refused mid-run (found in the review of PR #551); a test runs every registry call at the smallest budget its plan names, through the CLI.
+- [ ] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy).
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#f1-18-registry-shape}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-34-explain}}, {{#f1-18-registry-shape}}
