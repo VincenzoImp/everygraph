@@ -97,3 +97,5 @@ pub fn operations() -> Vec<&'static operation::Entry> {
         &traversal::ENTRY,
     ]
 }
+
+// CI duration measurement for #572; never merged.
