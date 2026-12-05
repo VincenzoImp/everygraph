@@ -584,21 +584,6 @@ impl<'g> NodeSet<'g> {
         .fold(zero, &add)
     }
 
-    /// The least `f(v)` over the nodes `v` of the set; `None` if `f` gives none.
-    #[must_use]
-    pub fn least(&self, f: impl Fn(Node<'g>) -> Option<u32> + Sync) -> Option<u32> {
-        let words = &self.words;
-        self.fold_words(
-            None,
-            |w| {
-                Self::nodes_of(w, words[w].load(Ordering::Relaxed))
-                    .filter_map(&f)
-                    .min()
-            },
-            |a, b| a.into_iter().chain(b).min(),
-        )
-    }
-
     /// Keeps the nodes for which `keep` is true and removes the others; returns how many
     /// it kept. `keep` sees each node once, from many workers at once, and may add nodes
     /// to other sets.
@@ -842,11 +827,9 @@ mod tests {
         set.drain_into(&mut out).unwrap();
         assert!(out.is_empty());
         assert!(set.insert(list[0]) && set.insert(list[2]) && set.insert(nodes[1]));
-        assert_eq!(set.least(|v| (v.get() > 1).then(|| 10 - v.get())), Some(6));
         assert_eq!(set.retain(|v| v.get() != 2), 2);
         assert!(set.contains(list[0]) && set.contains(nodes[1]) && !set.contains(list[2]));
         assert_eq!(set.retain(|_| false), 0);
-        assert_eq!(set.least(|v| Some(v.get())), None);
     }
 
     /// Draining and clearing leave no mark on any level, so a set refilled in every

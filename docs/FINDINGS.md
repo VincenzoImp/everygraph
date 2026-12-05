@@ -43,6 +43,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § F3-02 | The schedule of deterministic Leiden (#454) | shared; exploratory |
 | § F3-05 | Refinement out of core: options B and D (#532) | shared; exploratory |
 | § F2-22 | SSSP's relaxation waited on a row copy (#553) | shared; counts and interleaved A/B |
+| § F2-25 | `Buckets` at 16 threads: one key read per move (#564) | shared; counts and interleaved A/B |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
 section are reported in their own README (`lab/README.md` lists them).
@@ -2126,7 +2127,8 @@ changes of #563 (08e41372) against 7bbacd60, 16 threads unless stated: roadnet-c
   16 ms), against about 37 ms of near/far work in base (an estimate: base's 87 ms
   outside the rounds less head's 48 ms of setup, which both builds share). A distribution that reads each key once cuts
   web-google at 16 threads to 0.98× base, but its scratch is 24 bytes per moved node
-  against the 8 that k-core declares: not merged.
+  against the 8 that k-core declares: not merged. Since #596 the buckets are node sets,
+  and § F2-25 follows this up.
 - **Interleaved A/B** (`everygraph-bench run --interleave --compare-by build=base`, 10
   rounds, median of 3 iterations per process; ratio with its 99.58% sign-test interval,
   95% over the 12 pairs together; one hash per graph across the three builds):
@@ -2143,3 +2145,56 @@ changes of #563 (08e41372) against 7bbacd60, 16 threads unless stated: roadnet-c
   twitter-sym (compressed store, memory-mapped, 16 threads, 24 GiB scope, 10 rounds,
   head ÷ base): SSSP 0.958 [0.873, 0.991], strong components 0.997 [0.970, 1.019]; one
   hash per kernel.
+
+## F2-25 — `Buckets` at 16 threads: one key read per move (#564; 2026-12-05, shared machine)
+
+**Every time ratio here is exploratory** (load 5–480 during the runs; the load per round
+is in the pull request). Key reads and moves are counts and do not depend on load.
+`edge_map_bench run --source raw --kernel sssp` (uniform costs, f64, in-process kernel
+time, median of 3 iterations per process), 8 GiB scope. "Base" is the near/far SSSP of
+`main` before #548 (aa77f5db); "main" is 2bff9311, whose buckets are node sets (#596);
+"head" is this change.
+
+- **Since the buckets became node sets, SSSP at 16 threads is no longer slower than
+  base.** The 24 bytes of scratch per moved node of § F2-22's prototype do not arise:
+  each bucket is a node set, and a key is read in place. Main ÷ base, 16 threads, 20
+  rounds: web-google 0.947 [0.878, 1.069], orkut 1.004 [0.877, 1.270].
+- **Where the pops spent their time.** Per run on web-google at 16 threads (main, timers
+  in a probe build, load about 60): pops 36–53 ms of 110–130, as the moved nodes'
+  distribution 9–15 ms, bucket 0's filter 3–8 ms, the least key of the split bucket 8–14
+  ms, its redistribution 13–18 ms. Every pop but one split a bucket: in SSSP the next key
+  is `k + 1`, which is in a higher bucket after an odd `k`.
+- **What changed.** A split reads each key once: `base` becomes the least key of the
+  bucket's range, not the least key held, so no pass looks for the least key first. Where
+  keys are dense, as SSSP's, the two are the same. Bucket 0 is read again only if it
+  held nodes before the call. Key reads per run, main / head (one thread; 16 threads
+  within 0.01%): web-google 5.53 M / 2.92 M, orkut 29.3 M / 16.5 M, roadnet-ca 1.36 M /
+  0.73 M, europe-osm 27.1 M / 13.8 M. Moves into a bucket: equal on the road graphs,
+  +8 on web-google (2.61 M) and +19 on orkut (12.76 M), from splits that did not reach
+  bucket 0 at once.
+- **At one thread the saving is smaller than the counts.** The pass that looked for the
+  least key brought the keys into cache for the redistribution after it: on orkut at one
+  thread (probe build, load about 60) the split's two passes took 288 ms a run in main,
+  and the one pass 288 ms in head.
+- **Interleaved A/B, head ÷ main** (20 rounds; sign-test intervals, 95% over the pairs
+  of a run together; one hash per graph across base, main and head): web-google 16
+  threads 0.901 [0.769, 1.039], 1 thread 0.910 [0.756, 1.111]; orkut 16 threads 0.956
+  [0.826, 1.061], 1 thread 0.919 [0.850, 1.132]; roadnet-ca 16 threads 1.046 [0.793,
+  1.194], 1 thread 0.958 [0.768, 1.196]; europe-osm 16 threads 1.009 [0.812, 1.143].
+  Head ÷ base, 16 threads: web-google 0.860 [0.719, 0.911] (faster), orkut 1.007
+  [0.758, 1.543], roadnet-ca 0.528 [0.391, 0.708] (faster), europe-osm 0.193 [0.152,
+  0.214] (faster); one thread: web-google 0.890 [0.742, 1.277], orkut 1.079 [0.917,
+  1.276], roadnet-ca 0.627 [0.510, 0.672] (faster), europe-osm 0.119 [0.072, 0.218]
+  (faster; 10 rounds at load 25–125).
+- **K-core shares the buckets**, head ÷ main (15 rounds, `--kernel kcore`): web-google
+  16 threads 0.861 [0.638, 1.046], 1 thread 0.971 [0.879, 1.188]; orkut 0.931 [0.510,
+  1.224], 0.941 [0.730, 1.039]; roadnet-ca 0.931 [0.632, 1.348], 0.934 [0.890, 1.018]; no
+  detectable change, one hash per graph.
+- **What is left: the passes over a node set run in too few tasks on a small graph.** A
+  pass over more than 1,024 marked words takes one task per 2^18 nodes: 4 tasks on
+  web-google, 12 on orkut. With one task per 2^14 nodes, SSSP on web-google at 16
+  threads took 0.763 [0.596, 0.937] of head's time (orkut 0.949 [0.883, 1.132]), but on
+  europe-osm (50 M nodes, 3,000 tasks a pass, most of them empty) its median was 1.18 of
+  main's ([0.94, 2.38], 10 rounds at load 25–125). Tasks cut
+  by marked words rather than by node ranges would serve both; not done here (the node
+  set is shared by every frontier kernel).

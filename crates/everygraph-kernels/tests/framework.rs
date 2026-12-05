@@ -416,12 +416,12 @@ fn node_set_lists_in_order(n: usize) {
     });
 }
 
-/// A node set keeps what `retain` keeps and finds the least key over its nodes, as a set
-/// of ids does, on sets of every density: few touched words (read on the calling thread)
-/// and many (read in parallel), with a last word that is not full, over one, two or
-/// three levels of marks (up to 2^12, 2^18 and 2^24 nodes).
+/// A node set keeps what `retain` keeps, as a set of ids does, on sets of every density:
+/// few touched words (read on the calling thread) and many (read in parallel), with a
+/// last word that is not full, over one, two or three levels of marks (up to 2^12, 2^18
+/// and 2^24 nodes).
 #[test]
-fn node_sets_retain_and_find_the_least_as_a_set_of_ids() {
+fn node_sets_retain_as_a_set_of_ids() {
     use proptest::prelude::*;
     let config = ProptestConfig {
         cases: 24,
@@ -446,12 +446,6 @@ fn node_sets_retain_and_find_the_least_as_a_set_of_ids() {
                 });
             })
             .unwrap();
-            let key = |v: u32| (hash(v) % 3 != 0).then(|| (hash(v) >> 8) as u32 % 1000);
-            let least = par::with_threads(NonZeroUsize::new(4).unwrap(), || {
-                set.least(|v| key(v.get()))
-            })
-            .unwrap();
-            assert_eq!(least, members.iter().filter_map(|&v| key(v)).min());
             let keep = |v: u32| hash(v).is_multiple_of(2);
             let seen = AtomicU32::new(0);
             let kept = par::with_threads(NonZeroUsize::new(4).unwrap(), || {
