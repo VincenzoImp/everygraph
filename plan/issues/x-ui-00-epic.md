@@ -1,7 +1,7 @@
 ---
 title: 0.x epic: more ways in: browser, Pyodide, agents, query languages, NetworkX, desktop
 milestone: 0.x · Interfaces
-labels: type:epic, area:interop, P1
+labels: type:epic, area:interop, P1, later
 ---
 Tracking issue for the later thread "Interfaces".
 

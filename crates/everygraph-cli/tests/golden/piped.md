@@ -49,11 +49,11 @@ $ echo $?
 
 ```console
 $ everygraph run bfs g.eg a --top 4
-node	distance	parent
-a	0
-b	1	a
-c	1	a
-i	2	c
+node	distance	parent	rank
+i	2	c	1
+b	1	a	2
+c	1	a	3
+a	0		4
 $ echo $?
 0
 ```

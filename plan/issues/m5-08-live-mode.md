@@ -1,7 +1,7 @@
 ---
 title: Live mode: the viewer talks to a local engine
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:viewer, P1, risk:medium, size:M
+labels: type:feature, area:viewer, P1, risk:medium, size:M, later
 ---
 **Why.** A static file answers what was precomputed. Investigation needs arbitrary follow-ups: full neighbourhoods, shortest paths between two selected nodes, filters by attribute or time.
 

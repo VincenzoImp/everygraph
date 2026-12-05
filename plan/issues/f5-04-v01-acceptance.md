@@ -1,7 +1,7 @@
 ---
 title: v0.1 acceptance on the validation matrix and the owner's end-to-end cases
 milestone: F5 · Packages and v0.1 launch
-labels: type:experiment, area:bench, P0, risk:medium, size:M
+labels: type:experiment, area:bench, P0, risk:medium, size:M, later
 ---
 **Goal.** Show, with result files, that the release candidate meets the exit criteria of 0.1 (REPORT § 9.1): the guarantees hold on every machine shape we can reach, and the owner's 0.1 works end to end.
 

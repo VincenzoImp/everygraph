@@ -1,7 +1,7 @@
 ---
 title: Export a graph with its map coordinates and communities to GEXF and GraphML
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:interop, P2, risk:low, size:S
+labels: type:feature, area:interop, P2, risk:low, size:S, later
 ---
 **Goal.** A user takes a small part of a big graph (a community, a view) to Gephi or another small-graph tool, with the positions and communities Everygraph computed, so the other tool opens it as a starting layout.
 

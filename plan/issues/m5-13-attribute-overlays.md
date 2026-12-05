@@ -1,7 +1,7 @@
 ---
 title: Attribute overlays, filters and a time slider on the map
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:viewer, P1, risk:medium, size:L
+labels: type:feature, area:viewer, P1, risk:medium, size:L, later
 ---
 **Why.** "Where are the exchanges", "show only edges above 10 ETH", "how did this look in March" are the questions an investigator asks of a map.
 

@@ -1,7 +1,7 @@
 ---
 title: Subgraph extraction to small-graph tools
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:python, P1, risk:low, size:S
+labels: type:feature, area:python, P1, risk:low, size:S, later
 ---
 **Goal.** Hand a selected part of a large graph to small-graph tools in one call.
 

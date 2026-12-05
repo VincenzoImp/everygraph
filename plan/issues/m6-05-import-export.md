@@ -1,7 +1,7 @@
 ---
 title: Import and export: NetworkX, igraph, GraphML, GEXF, Parquet, Matrix Market
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:interop, P1, risk:low, size:M
+labels: type:feature, area:interop, P1, risk:low, size:M, later
 ---
 **Goal.** Moving a graph between Everygraph and the tools people already use is one call, both ways.
 

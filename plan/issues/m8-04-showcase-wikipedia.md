@@ -1,7 +1,7 @@
 ---
 title: Showcase map 1: the Wikipedia link graph
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:launch, P0, risk:medium, size:M
+labels: type:feature, area:launch, P0, risk:medium, size:M, later
 ---
 **Goal.** One public map that everyone understands at a glance, with real labels, built by the released tools under a budget, from a script anyone can run.
 

@@ -1,7 +1,7 @@
 ---
 title: Vertex colouring, maximal matching and maximal independent set
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:low, size:M
+labels: type:feature, area:algorithms, P2, risk:low, size:M, later
 ---
 **Goal.** Deterministic vertex colouring, maximal matching and maximal independent sets, the same answer at every thread count.
 

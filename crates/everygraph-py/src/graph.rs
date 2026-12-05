@@ -23,17 +23,16 @@ use everygraph_core::ByteSource;
 use everygraph_core::{Budget, Memory, MemorySource, NodeId};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
-use everygraph_format::container::Container;
-use everygraph_ingest::graph::{Graph as GraphFile, Stats};
+use everygraph_host::{FileError, GraphFile, MapError};
+use everygraph_ingest::graph::Graph as Opened;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
-use everygraph_io::{FileRange, FileSource, MmapSource};
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::Fact;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::error::{self, Fail};
-use crate::kernels::{self, Asked, Parts};
+use crate::kernels::{self, Asked};
 use crate::operations;
 use crate::run::{Event, run};
 use crate::source::Bytes;
@@ -55,12 +54,9 @@ pub(crate) fn root() -> &'static Arc<Budget> {
         .expect("the package sets the process budget first")
 }
 
-/// The limit of a ledger that has none. The process's ledger has none where the system
-/// reports no memory figure and the user gave no budget: no sum of budgets can then be
-/// checked against the machine, so each call takes the smallest budget that fits its
-/// plan, a graph that is opened holds its indexes only, and a build asks for a budget
-/// (P-11).
-pub(crate) const NO_LIMIT: u64 = u64::MAX;
+/// The limit of a ledger that has none ([`everygraph_host::NO_LIMIT`]): a graph that is
+/// opened then holds its indexes only, and a build asks for a budget (P-11).
+pub(crate) const NO_LIMIT: u64 = everygraph_host::NO_LIMIT;
 
 /// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which
 /// the package reads and passes), or the default now (P-11, `crate::machine_memory`).
@@ -92,18 +88,9 @@ pub(crate) fn budget(limit: u64) -> Arc<Budget> {
 /// What a graph and its results share.
 pub(crate) struct Shared {
     file: GraphFile<Bytes>,
-    /// The statistics of its adjacencies, which the planner reads, held in its budget.
-    _stats: (Stats, Option<Stats>),
     budget: Arc<Budget>,
     memory: Memory,
-    path: Option<PathBuf>,
-    /// The file, held open, and its data part for the streams of a plan; `None` for a
-    /// graph in memory.
-    disk: Option<(File, FileRange)>,
     ids: ColumnType,
-    /// What the planner reads of the file, but whether it keeps a result and what the
-    /// page cache holds.
-    facts: planner::Graph,
     /// The session, lent to one call at a time.
     sessions: Sessions,
 }
@@ -116,59 +103,37 @@ impl Shared {
         disk: Option<(PathBuf, File)>,
         budget: Arc<Budget>,
     ) -> Result<Self, Fail> {
-        let path = disk.as_ref().map(|(p, _)| p.clone());
         let limit = budget.limit();
         let memory = Memory::from(Arc::clone(&budget));
-        let name = path.clone().unwrap_or_else(|| PathBuf::from("(in memory)"));
-        let file = GraphFile::open(bytes, &memory).map_err(|e| error::open(&name, e, limit))?;
+        let name = disk
+            .as_ref()
+            .map_or_else(|| PathBuf::from("(in memory)"), |(p, _)| p.clone());
+        let file = GraphFile::open(bytes, disk, &memory).map_err(|e| match e {
+            FileError::Open(e) => error::open(&name, e, limit),
+            FileError::Io(e) => Fail::Os(e, name.display().to_string()),
+        })?;
         let ids = file
+            .graph()
             .dictionary(&memory)
             .map_err(|e| error::dictionary(e, limit))?
             .column();
-        let shown = path.as_ref().map(|p| p.display().to_string());
-        let bytes = file.container().source().len();
-        let stats = file
-            .stats(&memory)
-            .map_err(|e| error::open(&name, e, limit))?;
-        let in_stats = file
-            .in_stats(&memory)
-            .map_err(|e| error::open(&name, e, limit))?;
-        let mut facts = planner::Graph {
-            directed: file.directed(),
-            in_size: stats.in_lists,
-            ..planner::Graph::of(file.index(), &stats.profile, shown, bytes, file.edges())
-        };
-        if let (Some(inn), Some(in_stats)) = (file.in_index(), &in_stats) {
-            facts = facts.with_in(inn, &in_stats.profile);
-        }
-        let disk = match disk {
-            Some((path, handle)) => {
-                let data = file
-                    .data()
-                    .map_err(|e| error::open(&path, e.into(), limit))?;
-                let start = data.offset();
-                let range = FileRange::new(&handle, start..start + data.len())
-                    .map_err(|e| Fail::Os(e, path.display().to_string()))?;
-                Some((handle, range))
-            }
-            None => None,
-        };
         Ok(Self {
             file,
-            _stats: (stats, in_stats),
             budget,
             memory,
-            path,
-            disk,
             ids,
-            facts,
             sessions: Sessions::default(),
         })
     }
 
-    /// The graph file.
-    pub(crate) fn file(&self) -> &GraphFile<Bytes> {
+    /// The graph, opened for calls.
+    pub(crate) fn opened(&self) -> &GraphFile<Bytes> {
         &self.file
+    }
+
+    /// The graph file.
+    pub(crate) fn file(&self) -> &Opened<Bytes> {
+        self.file.graph()
     }
 
     /// The budget the graph was opened with: its indexes, the events a call counts, and
@@ -189,29 +154,12 @@ impl Shared {
 
     /// The `.eg` file, or `None` for a graph in memory.
     pub(crate) fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    /// What the planner reads of the file.
-    pub(crate) fn facts(&self) -> &planner::Graph {
-        &self.facts
-    }
-
-    /// The data part in the file, which a streamed plan reads in its read mode.
-    pub(crate) fn stream(&self) -> Option<&FileRange> {
-        self.disk.as_ref().map(|(_, range)| range)
-    }
-
-    /// The file read again by positional reads, for the results committed after it was
-    /// mapped: the same file, even if its path names another now.
-    pub(crate) fn reread(&self) -> Option<FileSource> {
-        let (handle, _) = self.disk.as_ref()?;
-        FileSource::from_file(handle.try_clone().ok()?).ok()
+        self.file.path()
     }
 
     /// Nodes, as a row count.
     pub(crate) fn nodes(&self) -> usize {
-        self.file.nodes() as usize
+        self.file().nodes() as usize
     }
 
     /// The Arrow type of the identifiers: the type of the input column.
@@ -235,7 +183,7 @@ impl Shared {
     /// [`id_type`](Self::id_type), each appended as it is read back.
     pub(crate) fn keys(&self, ids: impl ExactSizeIterator<Item = u32>) -> Result<ArrayRef, String> {
         let dictionary = self
-            .file
+            .file()
             .dictionary(&self.memory)
             .map_err(|e| e.to_string())?;
         let mut keys = ids.map(|id| match id {
@@ -306,7 +254,7 @@ impl Shared {
     /// The dense ids of `keys`, `None` for each unknown one.
     fn lookup(&self, keys: &[Bound<'_, PyAny>]) -> PyResult<Vec<Option<u32>>> {
         let dictionary = self
-            .file
+            .file()
             .dictionary(&self.memory)
             .map_err(|e| error::dictionary(e, self.budget.limit()).into_err(keys[0].py()))?;
         keys.iter()
@@ -353,13 +301,10 @@ pub(crate) fn open(py: Python<'_>, path: PathBuf, memory: Option<u64>) -> PyResu
 /// Opens the graph file at `path`, mapped by its stable range (`docs/spec/eg-container.md`
 /// § 11), so that a commit by another writer never changes a mapped byte.
 pub(crate) fn open_path(path: &Path, budget: Arc<Budget>) -> Result<Shared, Fail> {
-    let os = |e| Fail::Os(e, path.display().to_string());
-    let file = File::open(path).map_err(os)?;
-    let source = FileSource::from_file(file.try_clone().map_err(os)?).map_err(os)?;
-    let range = Container::open(source)
-        .map_err(|e| error::open(path, e.into(), budget.limit()))?
-        .stable_range();
-    let map = MmapSource::from_file_range(&file, range).map_err(os)?;
+    let (file, map) = everygraph_host::map(path).map_err(|e| match e {
+        MapError::Io(e) => Fail::Os(e, path.display().to_string()),
+        MapError::Container(e) => error::open(path, e.into(), budget.limit()),
+    })?;
     Shared::open(Bytes::File(map), Some((path.to_path_buf(), file)), budget)
 }
 
@@ -470,7 +415,7 @@ impl Shared {
         // own (P-20).
         let mut session = self.sessions.take(py);
         let mut clock = everygraph_io::CallClock::start();
-        let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
+        let parts = kernels::parts(self, op).map_err(|e| e.into_err(py))?;
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let info = PyDict::new(py);
         let mut note = |plan: &planner::Plan| {
@@ -540,7 +485,7 @@ impl Shared {
         info.set_item("run", out.run)?;
         info.set_item(
             "projection",
-            op.needs(self.file.directed())
+            op.needs(self.file().directed())
                 .is_ok_and(|n| n.reads(Rep::Projection)),
         )?;
         info.set_item("peak_memory_bytes", peak)?;
@@ -557,31 +502,31 @@ impl Graph {
     /// Nodes.
     #[getter]
     fn num_nodes(&self) -> u32 {
-        self.0.file.nodes()
+        self.0.file().nodes()
     }
 
     /// Stored edges: every event counts.
     #[getter]
     fn num_edges(&self) -> u64 {
-        self.0.file.edges()
+        self.0.file().edges()
     }
 
     /// Whether the graph is directed.
     #[getter]
     fn directed(&self) -> bool {
-        self.0.file.directed()
+        self.0.file().directed()
     }
 
     /// The weight column declared when the graph was read, if one was.
     #[getter]
     fn weight_column(&self) -> Option<&str> {
-        self.0.file.weight()
+        self.0.file().weight()
     }
 
     /// The `.eg` file, or `None` for a graph in memory.
     #[getter]
     fn file(&self) -> Option<PathBuf> {
-        self.0.path.clone()
+        self.0.path().map(Path::to_path_buf)
     }
 
     /// Where the budget's buffers come from, and whether that is `everygraph_io::PAGES`.
@@ -594,7 +539,7 @@ impl Graph {
     /// Bytes of the graph: the file, or what is held in memory.
     #[getter]
     fn bytes(&self) -> u64 {
-        self.0.file.container().source().len()
+        self.0.file().container().source().len()
     }
 
     /// One row per node, in graph order: `node`.
@@ -638,6 +583,6 @@ impl Graph {
     /// Whether the graph has a pair joined by more than one edge.
     #[getter]
     fn repeats(&self) -> bool {
-        self.0.file.index().has_events()
+        self.0.file().index().has_events()
     }
 }

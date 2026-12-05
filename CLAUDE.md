@@ -52,16 +52,15 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 
 **Issues**
 
-- Nothing outside the plan gets built. A new idea becomes an issue file, not code.
-- An issue file's name is a stable identifier; its front matter gives the milestone. A
-  file is not removed or renamed while anything cites it: an issue merged into another
-  keeps its file, which says where its scope went.
+- Nothing outside the plan gets built. A new idea or finding becomes a box on an open
+  issue of its area, a line in the area's hardening issue of the milestone, or a line in
+  `plan/LATER.md`; a correctness finding is always a box or an issue a release waits for.
+- An issue file's name is a stable identifier: it is not removed or renamed while
+  anything cites it (an issue merged into another keeps its file).
 - The front matter carries one `type:`, one `area:`, one priority, and (except for an
-  epic) one `risk:` and one `size:` label, in that order. The priority gives the order of
-  work inside the milestone: **P0** blocks the milestone's exit or another P0 issue,
-  **P1** is needed for the milestone but no P0 waits for it, **P2** can slip to a later
-  milestone. A title names the outcome, without a type or milestone prefix; only epics
-  and milestone closes start with the milestone.
+  epic) one `risk:` and one `size:` label, in that order, then any other (`later` last).
+  `plan/labels.json` says what each means. A title names the outcome, without a type or
+  milestone prefix; only epics and milestone closes start with the milestone.
 - When an issue starts, mark it on the board (`python3 plan/board.py doing N`).
 
 **Pull requests**

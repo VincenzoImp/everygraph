@@ -1,7 +1,7 @@
 ---
 title: The form of fully external PageRank and WCC
 milestone: Research
-labels: type:experiment, area:engine, P1, risk:high, size:M
+labels: type:experiment, area:engine, P1, risk:high, size:M, later
 ---
 **Goal.** Choose, by counts on our graphs and order, the form of the fully external regime (node state on disk): 2-D streaming over a grid artifact, vertex passing through spill buckets, or replicated sources. The choice keeps D14.
 

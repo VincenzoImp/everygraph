@@ -1,7 +1,7 @@
 ---
 title: Faster zstd input: parallel decode of single-frame files
 milestone: 0.x · Scale
-labels: type:feature, area:ingest, P2, risk:low, size:S
+labels: type:feature, area:ingest, P2, risk:low, size:S, later
 ---
 **Why.** The text reader ({{#m2-05-text-reader}}, PR #152) decodes zstd with the pure-Rust `ruzstd`. Multi-frame (pzstd) input decodes in parallel (lj 0.65 s), but a single-frame file — what the `zstd` command writes by default — decodes on one core at about 0.3 GB/s (lj 1.57 s), slower than gzip. Exploratory, loaded machine.
 

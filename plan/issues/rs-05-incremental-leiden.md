@@ -1,7 +1,7 @@
 ---
 title: Incremental Leiden, stable community ids and stable map updates
 milestone: Research
-labels: type:experiment, area:community, P2, risk:high, size:L
+labels: type:experiment, area:community, P2, risk:high, size:L, later
 ---
 **Goal.** Decide whether communities and maps can be updated after an append, deterministically, without a full recomputation, and with ids and positions that stay stable. This track may end with "not worth it".
 

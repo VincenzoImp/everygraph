@@ -1,7 +1,7 @@
 ---
 title: Browser tier: drop a file, get a map, nothing installed
 milestone: 0.x · Interfaces
-labels: type:feature, area:wasm, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:wasm, P1, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** A user drops a CSV or Parquet file on a static page and gets a map, with nothing installed and the same results as the native build.
 

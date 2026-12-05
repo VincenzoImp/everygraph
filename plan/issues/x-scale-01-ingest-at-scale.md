@@ -1,7 +1,7 @@
 ---
 title: Ingest at 10^11 edges: external sort, bounded memory and scratch, parallel decompression
 milestone: 0.x · Scale
-labels: type:feature, area:ingest, P1, risk:high, size:L
+labels: type:feature, area:ingest, P1, risk:high, size:L, later
 ---
 **Goal.** Build the `.eg` file of a graph with hundreds of billions of edges on a workstation, within a memory budget and a scratch disk of about 1–2× the output, refusing before work when the disk cannot hold it.
 

@@ -2,8 +2,8 @@
 
 //! The `everygraph` command (`docs/api-sketch.md` § 5, `docs/ux-contract.md`).
 //!
-//! What it owns: reading the command line (by hand: `design/DECISIONS.md`, "Reading the
-//! command line"), choosing the rendering of each stream (ux-contract § 2.2), and
+//! What it owns: reading the command line (with `clap`, the operations derived from the
+//! registry: `design/DECISIONS.md`, "Reading the command line, with `clap`"), choosing the rendering of each stream (ux-contract § 2.2), and
 //! printing plans, progress, results, errors and exit statuses (§ 6.4). The work is
 //! done by the library crates.
 
@@ -23,6 +23,7 @@ mod graph;
 mod info;
 mod ingest;
 mod machine;
+mod operations;
 mod plan;
 mod progress;
 mod render;
@@ -55,6 +56,7 @@ Usage
 Commands
   ingest FILE           read a file of edges and build a graph (.eg) beside it
   run NAME GRAPH        analyze the whole graph: pagerank, components, …
+  explain NAME GRAPH    how run NAME GRAPH would run, without running it
   info GRAPH            what a graph file holds and what was computed so far
   export GRAPH          write the graph's edges in another format
   verify FILE           check that a graph file is intact
@@ -68,6 +70,7 @@ Options
   --overwrite           replace a file that is in the way
   -h, --help            this text; after a command, the help for that command
   --version             print the version
+  --json-usage          every operation and its options, as JSON
 
 Short forms: -o for --out, -m for --memory, -t for --threads.
 
@@ -84,7 +87,8 @@ fn main() -> ExitCode {
         Ok(Err(status)) => status,
         Ok(Ok(command)) => match command {
             Command::Ingest(a) => ingest::main(&a),
-            Command::Run(a) => run::main(a),
+            Command::Run(a) => run::main(&a.0),
+            Command::Explain(a) => run::main(&a.0),
             Command::Info(a) => info::main(&a),
             Command::Export(a) => export::main(&a),
             Command::Verify(a) => verify::main(&a),

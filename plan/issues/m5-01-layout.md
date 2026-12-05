@@ -1,7 +1,7 @@
 ---
 title: Layout engine: hierarchy-constrained, deterministic, parallel, under a budget
 milestone: F4 · The map
-labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
+labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Production layout of the map tree: positions and discs for every region and node, stored as a derived artifact, byte-identical at any thread count and budget, built under a budget on graphs whose adjacency does not fit in RAM.
 

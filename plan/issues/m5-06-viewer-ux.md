@@ -1,7 +1,7 @@
 ---
 title: Viewer experience: inspect, search, colour, share, undo
 milestone: F4 · The map
-labels: type:feature, area:viewer, P0, risk:medium, size:L
+labels: type:feature, area:viewer, P0, risk:medium, size:L, later
 ---
 **Goal.** The viewer an analyst uses: inspect a region or node with exact numbers, search, colour by region or by a result, go back and forward, share a view, export a figure with its caption. Every number shown traces to a value in the file.
 

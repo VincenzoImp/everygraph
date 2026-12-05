@@ -1,7 +1,7 @@
 ---
 title: Resume inside the long map phases: hierarchy subtrees and tile ranges
 milestone: 0.x · Scale
-labels: type:feature, area:map, P2, risk:medium, size:M
+labels: type:feature, area:map, P2, risk:medium, size:M, later
 ---
 **Goal.** A map build of hours that is interrupted restarts from its last checkpoint inside a phase, not from the phase's start, and gives the same bytes as an uninterrupted build.
 

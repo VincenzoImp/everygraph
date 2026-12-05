@@ -1,7 +1,7 @@
 ---
 title: Feedback loop without telemetry
 milestone: 0.2 · Queries and the live map
-labels: type:infra, area:launch, P2, risk:low, size:S
+labels: type:infra, area:launch, P2, risk:low, size:S, later
 ---
 **Goal.** Learn who uses Everygraph and what breaks, without the product ever phoning home.
 

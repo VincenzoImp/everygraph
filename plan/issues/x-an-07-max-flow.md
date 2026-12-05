@@ -1,7 +1,7 @@
 ---
 title: Maximum flow and minimum cut between two nodes
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:medium, size:M
+labels: type:feature, area:algorithms, P2, risk:medium, size:M, later
 ---
 **Goal.** The maximum flow value between two nodes and a canonical minimum cut, with a certificate.
 

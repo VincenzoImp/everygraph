@@ -17,12 +17,13 @@ path = "src/main.rs"
 [dependencies]
 # The command line (`design/DECISIONS.md`, "Reading the command line"); the features the
 # benchmark harness uses already.
-clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "string"] }
 # The binary decides that threads exist: the core's `parallel` feature (its default).
 everygraph-community = { path = "../everygraph-community" }
 everygraph-core = { path = "../everygraph-core" }
 everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
+everygraph-host = { path = "../everygraph-host" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io", features = ["tables"] }
 everygraph-kernels = { path = "../everygraph-kernels" }

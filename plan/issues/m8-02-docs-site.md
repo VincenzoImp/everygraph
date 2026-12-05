@@ -1,7 +1,7 @@
 ---
 title: Documentation site and published specifications
 milestone: F5 · Packages and v0.1 launch
-labels: type:docs, area:docs, P0, risk:low, size:M
+labels: type:docs, area:docs, P0, risk:low, size:M, later
 ---
 **Goal.** A user can learn the product, look up any operation, and write an independent reader of our formats from the site alone.
 

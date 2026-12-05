@@ -1,7 +1,7 @@
 ---
 title: Python API after 0.1: paths, time windows, results kept for the session
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:python, P1, risk:low, size:M
+labels: type:feature, area:python, P1, risk:low, size:M, later
 ---
 **Goal.** The parts of the approved Python API that 0.1 does not ship: shortest paths and batches of path pairs, time windows, and results kept for the session when they cannot be kept in the file.
 

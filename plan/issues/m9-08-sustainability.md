@@ -1,7 +1,7 @@
 ---
 title: Funding, governance and maintainers
 milestone: 0.x · Project
-labels: type:decision, area:launch, P1, risk:high, size:M
+labels: type:decision, area:launch, P1, risk:high, size:M, later
 ---
 **Goal.** The project does not depend on one person: funding is applied for, governance is written, and a second maintainer holds release rights.
 

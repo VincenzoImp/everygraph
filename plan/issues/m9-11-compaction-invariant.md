@@ -1,7 +1,7 @@
 ---
 title: Segments: merging or compacting never changes a result or the file identity
 milestone: 0.x · Dynamic
-labels: type:feature, area:engine, P1, risk:medium, size:M
+labels: type:feature, area:engine, P1, risk:medium, size:M, later
 ---
 **Goal.** For a file built by appends, results depend on its batches, never on how they are stored: any merge or compaction gives the same result bits and keeps the file's identity and its stored results.
 

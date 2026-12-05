@@ -1,7 +1,7 @@
 ---
 title: The coupling matrix of a parent's children, and a linked icicle of the region tree
 milestone: 0.x · Interfaces
-labels: type:feature, area:viewer, P2, risk:medium, size:L
+labels: type:feature, area:viewer, P2, risk:medium, size:L, later
 ---
 **Goal.** Two views beside the map answer what the map cannot: how tightly the children of one region couple with each other (a matrix), and how two regions relate in the hierarchy (an icicle of the region tree). Both are linked both ways with the map, and the icicle is also the tree a keyboard or screen-reader user walks.
 

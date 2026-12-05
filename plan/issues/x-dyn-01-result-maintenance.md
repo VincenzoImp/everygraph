@@ -1,7 +1,7 @@
 ---
 title: Results after an append: carry forward by exact checks, maintain where exact, else recompute
 milestone: 0.x · Dynamic
-labels: type:feature, area:engine, P1, risk:medium, size:L
+labels: type:feature, area:engine, P1, risk:medium, size:L, later
 ---
 **Goal.** After an append, a stored result is reused when an exact check proves it unchanged, updated when an exact incremental method exists, and recomputed otherwise. The user never gets a result that differs from a recomputation on the same batches.
 

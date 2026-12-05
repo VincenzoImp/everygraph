@@ -1,7 +1,7 @@
 ---
 title: F3 epic: communities and hierarchy
 milestone: F3 · Communities and hierarchy
-labels: type:epic, area:community, P0
+labels: type:epic, area:community, P0, later
 ---
 Tracking issue for milestone F3 (`docs/research/review-2026-12/REPORT.md` § 9.1, item 3).
 

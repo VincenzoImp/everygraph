@@ -1,7 +1,7 @@
 ---
 title: Graph generators: Erdős–Rényi, R-MAT and Kronecker, Barabási–Albert, configuration model, LFR, lattices
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P1, risk:low, size:M
+labels: type:feature, area:algorithms, P1, risk:low, size:M, later
 ---
 **Goal.** Users and our own tests make graphs of a chosen family, size and seed, deterministically, at any scale, streamed into the ingest.
 

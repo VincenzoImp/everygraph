@@ -1,7 +1,7 @@
 ---
 title: Segments and appends: manifest, levelled merge, layered dictionary, multi-run source
 milestone: 0.x · Dynamic
-labels: type:feature, area:format, P1, risk:high, size:L, lab-evidence
+labels: type:feature, area:format, P1, risk:high, size:L, lab-evidence, later
 ---
 **Goal.** A graph file can grow: an append writes a new run of edges, kernels read the base and the runs as one graph, and merges keep the file small, all without changing any result or the file's identity.
 

@@ -1,7 +1,7 @@
 ---
 title: 0.x epic: graphs that grow
 milestone: 0.x · Dynamic
-labels: type:epic, area:format, P1
+labels: type:epic, area:format, P1, later
 ---
 Tracking issue for the later thread "Dynamic".
 

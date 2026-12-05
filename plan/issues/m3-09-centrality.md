@@ -1,7 +1,7 @@
 ---
 title: Sampled centralities: betweenness, closeness, harmonic
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:medium, size:L
+labels: type:feature, area:algorithms, P2, risk:medium, size:L, later
 ---
 **Goal.** Closeness, harmonic and betweenness centrality on large graphs, with a stated error, the same bits at any thread count and budget, and the approximate-results contract.
 

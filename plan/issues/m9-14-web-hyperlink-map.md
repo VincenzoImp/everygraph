@@ -1,7 +1,7 @@
 ---
 title: A navigable map of the Web Data Commons 2012 hyperlink graph on one machine
 milestone: 0.x · Scale
-labels: type:experiment, area:map, P2, risk:high, size:L
+labels: type:experiment, area:map, P2, risk:high, size:L, later
 ---
 **Goal.** A hierarchical, searchable, shareable map of the WDC 2012 page graph (about 3.56 G nodes, 128.7 G arcs) built on one machine. Graph engines have computed on it; nobody has published such a map. A scientific challenge, not a release goal (owner, 2026-11-26).
 

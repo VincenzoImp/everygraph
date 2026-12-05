@@ -10,7 +10,8 @@
 //! in the heap, memory-mapped from a file, and streamed from a file in the smallest
 //! window (4 KiB) with every second scan in reverse order.
 //! Results must be identical bit for bit across all 24, and match the in-process
-//! references and the invariants.
+//! references and the invariants. SSSP's peak reservation must stay within the state
+//! its documentation declares.
 //!
 //! The adjacency is stored as the engine stores it: a kept loop is the entry `v` in the
 //! list of `v`, with the loop's weight, and a cost of 0, which must never shorten a
@@ -39,16 +40,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{Memory, NodeArray, par};
+use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source, View};
+use everygraph_kernels::edge_map::{Buckets, Compressed, Plan, Raw, Settings, Source, View};
 use everygraph_kernels::kcore::kcore;
+use everygraph_kernels::operation::Counts;
 use everygraph_kernels::pagerank::{self, Eigenvector, Graph, PageRank};
 use everygraph_kernels::scc::scc;
-use everygraph_kernels::sssp::{Sssp, sssp};
+use everygraph_kernels::sssp::{FUSE, Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
 use everygraph_kernels::triangles::triangles;
 use everygraph_oracle::corpus::{Tier, entries};
@@ -329,7 +331,30 @@ fn run_kernel<S: Source>(
             }
             Kernel::Sssp { source } => {
                 let costs = &stored.0.lists.cost;
-                let d = sssp(&po, costs, *source, &Sssp::default(), &memory).map_err(e)?;
+                // What SSSP reserves stays within what it declares (`sssp::sssp`): 8
+                // bytes a node, a frontier list (4) and set, the buckets, and a fusion
+                // queue per worker.
+                let budget = Arc::new(Budget::unlimited());
+                let held = Memory::from(Arc::clone(&budget));
+                let d = sssp(&po, costs, *source, &Sssp::default(), &held).map_err(e)?;
+                let counts = Counts {
+                    nodes: p.n,
+                    entries: po.source().entries(),
+                    max_degree: 0,
+                    directed,
+                    in_lists: false,
+                    repeats: false,
+                    workers: config.threads as u64,
+                };
+                let queues = counts.workers * (FUSE.next_power_of_two() * 4) as u64;
+                let declared =
+                    12 * u64::from(p.n) + (Buckets::NODE_SETS + 1) * counts.node_set() + queues;
+                if budget.peak() > declared {
+                    return Err(format!(
+                        "sssp reserved {} B, declared {declared} B",
+                        budget.peak()
+                    ));
+                }
                 Ok(Output::Reals((0..p.n).map(|v| d.get(v)).collect()))
             }
             _ => Err("unsupported".into()),

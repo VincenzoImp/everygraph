@@ -1,7 +1,7 @@
 ---
 title: F3 close: dogfood, simplification pass, official window, report
 milestone: F3 · Communities and hierarchy
-labels: type:infra, area:foundations, P0, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:M, later
 ---
 **Goal.** Close F3 as every milestone closes (REPORT § 9.1; CLAUDE.md § 6 "Product quality", § 10).
 

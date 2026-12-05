@@ -1,7 +1,7 @@
 ---
 title: Index and .events sections built and checked in bounded memory, for graphs past 0.5 B nodes
 milestone: G · Graphalytics
-labels: type:feature, area:format, P1, risk:medium, size:M
+labels: type:feature, area:format, P1, risk:medium, size:M, later
 ---
 **Goal.** The build writes the index and the `.events` section of an adjacency, and checks them, without one heap allocation of the whole section. Graphs at Graphalytics scale (graph500-30, about 2^30 nodes) build and verify under a budget.
 

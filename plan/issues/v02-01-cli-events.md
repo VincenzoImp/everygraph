@@ -1,7 +1,7 @@
 ---
 title: Command line: --events as JSON Lines, and the query transcripts
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:cli, P2, risk:low, size:S
+labels: type:feature, area:cli, P2, risk:low, size:S, later
 ---
 **Goal.** A program that drives the command line can follow a long command's progress as it happens, one JSON object per line, as the Python package already can.
 

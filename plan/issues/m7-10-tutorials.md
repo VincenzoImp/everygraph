@@ -1,7 +1,7 @@
 ---
 title: Tutorials and notebooks for the ten user stories
 milestone: 0.2 · Queries and the live map
-labels: type:docs, area:docs, P1, risk:low, size:M
+labels: type:docs, area:docs, P1, risk:low, size:M, later
 ---
 **Goal.** One executable notebook per user story, all ten, each runnable on a laptop. The 0.1 quickstart and the stories 0.1 covers are part of the 0.1 documentation ({{#m8-02-docs-site}}).
 

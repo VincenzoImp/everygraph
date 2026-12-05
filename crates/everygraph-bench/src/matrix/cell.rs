@@ -19,13 +19,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, MemoryProbe, NodeArray, ReadMode,
+    Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode,
 };
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
-use everygraph_format::container::Container;
-use everygraph_ingest::graph::{Graph, Stats};
-use everygraph_io::{FileRange, FileSource, MmapSource, SystemMemoryProbe};
+use everygraph_host::{FileError, GraphFile, MapError};
+use everygraph_ingest::graph::Graph;
+use everygraph_io::MmapSource;
 use everygraph_kernels::operation::Value as Arg;
 use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
@@ -136,13 +136,10 @@ pub struct Cell {
     pub repetitions: u32,
 }
 
-/// The graph file, opened under the budget as the Python package opens it, with its
-/// data part as a file range for the streams.
+/// The graph file, opened under the budget as the Python package opens it
+/// (`everygraph_host`), with what the planner reads of it and of the machine.
 struct Opened {
-    file: Graph<MmapSource>,
-    /// The statistics of its adjacencies, which the planner reads, held in the budget.
-    _stats: (Stats, Option<Stats>),
-    part: FileRange,
+    file: GraphFile<MmapSource>,
     facts: planner::Graph,
     machine: Machine,
 }
@@ -152,55 +149,35 @@ fn fail(what: &str, path: &Path) -> impl Fn(&dyn std::fmt::Display) -> String {
     move |e| format!("{at}: {e}")
 }
 
+/// The file at `path`, held open, and its committed part, memory-mapped.
+fn map(path: &Path) -> Result<(File, MmapSource), String> {
+    everygraph_host::map(path).map_err(|e| match e {
+        MapError::Io(e) => fail("cannot open", path)(&e),
+        MapError::Container(e) => fail("cannot read", path)(&e),
+    })
+}
+
 /// The graph file at `path`, its committed part memory-mapped, opened under `memory`.
 pub(crate) fn open_graph(path: &Path, memory: &Memory) -> Result<Graph<MmapSource>, String> {
-    let os = |e: std::io::Error| fail("cannot open", path)(&e);
-    let file = File::open(path).map_err(os)?;
-    let source = FileSource::from_file(file.try_clone().map_err(os)?).map_err(os)?;
-    let range = Container::open(source)
-        .map_err(|e| fail("cannot read", path)(&e))?
-        .stable_range();
-    let map = MmapSource::from_file_range(&file, range).map_err(os)?;
+    let (_, map) = map(path)?;
     Graph::open(map, memory).map_err(|e| fail("cannot open", path)(&e))
 }
 
 fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
-    let file = open_graph(path, memory)?;
-    let shown = Some(path.display().to_string());
-    let bytes = file.container().source().len();
-    let stats = file
-        .stats(memory)
-        .map_err(|e| fail("cannot read", path)(&e))?;
-    let in_stats = file
-        .in_stats(memory)
-        .map_err(|e| fail("cannot read", path)(&e))?;
-    let mut facts = planner::Graph {
-        directed: file.directed(),
-        in_size: stats.in_lists,
-        ..planner::Graph::of(file.index(), &stats.profile, shown, bytes, file.edges())
-    };
-    if let (Some(inn), Some(in_stats)) = (file.in_index(), &in_stats) {
-        facts = facts.with_in(inn, &in_stats.profile);
-    }
-    let data = file.data().map_err(|e| fail("cannot read", path)(&e))?;
-    let start = data.offset();
-    let os = |e: std::io::Error| fail("cannot open", path)(&e);
-    let part =
-        FileRange::new(&File::open(path).map_err(os)?, start..start + data.len()).map_err(os)?;
-    facts.stored = Some(planner::Stored::of(&part));
-    let machine = Machine {
-        cores: everygraph_io::physical_cores(),
-        hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-        memory: SystemMemoryProbe::new().probe().ok(),
-        storage: path.parent().and_then(everygraph_io::storage),
-        pages: everygraph_io::PAGES.rounding(),
+    let (handle, map) = map(path)?;
+    let file =
+        GraphFile::open(map, Some((path.to_path_buf(), handle)), memory).map_err(|e| match e {
+            FileError::Open(e) => fail("cannot open", path)(&e),
+            FileError::Io(e) => fail("cannot read", path)(&e),
+        })?;
+    let facts = planner::Graph {
+        stored: file.stream().map(|s| planner::Stored::of(s)),
+        ..file.facts().clone()
     };
     Ok(Opened {
+        machine: everygraph_host::machine(path.parent()),
         file,
-        _stats: (stats, in_stats),
-        part,
         facts,
-        machine,
     })
 }
 
@@ -283,9 +260,9 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     let mut record = json!({
         "graph": cell.graph.display().to_string(),
         "op": op.name(),
-        "nodes": g.file.nodes(),
-        "edges": g.file.edges(),
-        "directed": g.file.directed(),
+        "nodes": g.file.graph().nodes(),
+        "edges": g.file.graph().edges(),
+        "directed": g.file.graph().directed(),
         "asked": {
             "memory_bytes": cell.memory,
             "threads": cell.threads,
@@ -325,31 +302,35 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         record["refusal"] = refusal_json(r);
         return Ok(record);
     }
-    let data = g
-        .file
+    let graph = g.file.graph();
+    let data = graph
         .data()
         .map_err(|e| fail("cannot read", &cell.graph)(&e))?;
-    let throttled = Throttled::new(&g.part, cell.read_rate);
-    let inn = match g.file.in_index() {
+    // A graph opened from a file always has its data part there.
+    let part = g
+        .file
+        .stream()
+        .ok_or_else(|| format!("{}: no data part in the file", cell.graph.display()))?;
+    let throttled = Throttled::new(part, cell.read_rate);
+    let inn = match graph.in_index() {
         Some(_) => Some(
-            g.file
+            graph
                 .in_data()
                 .map_err(|e| fail("cannot read", &cell.graph)(&e))?,
         ),
         None => None,
     };
     let lists = Lists {
-        file: g.file.container(),
-        index: g.file.index(),
+        file: graph.container(),
+        index: graph.index(),
         data: &data,
         stream: Some(&throttled),
-        inn: g
-            .file
+        inn: graph
             .in_index()
             .zip(inn.as_ref())
             .map(|(i, d)| (i, d as &(dyn ByteSource + Sync))),
         events: [None, None],
-        directed: g.file.directed(),
+        directed: graph.directed(),
     };
     let (mut seconds, mut hashes, mut ledger, mut kept) = (Vec::new(), Vec::new(), 0_u64, 0_u64);
     for _ in 0..cell.repetitions.max(1) {

@@ -1,7 +1,7 @@
 ---
 title: Viewer performance and accessibility: measured, tracked, honestly worded
 milestone: F4 · The map
-labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence
+labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence, later
 ---
 **Goal.** Frame time, selection latency and bundle size are measured on named configurations and tracked against regressions; accessibility is checked by named probes, and the docs claim only what the probes checked.
 

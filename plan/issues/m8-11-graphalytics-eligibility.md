@@ -1,7 +1,7 @@
 ---
 title: LDBC Graphalytics: every algorithm on every dataset of the official set
 milestone: G · Graphalytics
-labels: type:feature, area:bench, P1, risk:medium, size:L
+labels: type:feature, area:bench, P1, risk:medium, size:L, later
 ---
 **Goal.** Everygraph runs the full Graphalytics suite on one machine: all six algorithms on every official dataset up to graph500-30 (447 M nodes, 17 B edges), which does not fit in this host's 61 GB. Not to win on time against clusters: to be a valid, fully disclosed entry (owner, 2026-11-26).
 

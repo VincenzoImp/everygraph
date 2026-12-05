@@ -1,7 +1,7 @@
 ---
 title: A measure's distribution per selection, and a ranked list, both linked to the map
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:viewer, P2, risk:medium, size:M
+labels: type:feature, area:viewer, P2, risk:medium, size:M, later
 ---
 **Goal.** Beside the map, an analyst sees how a measure is spread over the current selection (a histogram or a CCDF) and the nodes ranked by it, and moves between these and the map in both directions: a brush on the histogram selects, a row of the list flies to its node, a selection on the map updates both.
 

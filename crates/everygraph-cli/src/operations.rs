@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The operations of the registry as the command line takes them (`docs/api-sketch.md`
+//! § 5.1, § 5.2): a subcommand of `run` and of `explain` per name, its options, the help
+//! and the JSON usage, all derived from `everygraph_engine::listing`. Nothing here names
+//! an operation: a new entry of the registry is a new subcommand.
+//!
+//! A parameter is spelled by its type: a node that every call gives is an argument
+//! after the graph (`NODE`); any other value is `--NAME VALUE`, its name with dashes; a
+//! flag is `--NAME`, and when it is on by default its opposite is the word of § 2.4
+//! (`--fast`) or `--no-NAME`; a flag that selects another entry of the name is
+//! `--NAME` (`--strong`). The `weight` of § 2.4 is `--weight NAME` and `--no-weight`.
+//! A set of nodes is not on the command line yet.
+
+use clap::builder::PossibleValuesParser;
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use everygraph_engine::Listed;
+use everygraph_kernels::operation::{Literal, Param, Type, Value};
+use serde_json::{Value as Json, json};
+
+use crate::args;
+use crate::render::wrap;
+
+/// The commands that take an operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verb {
+    /// `everygraph run NAME GRAPH`.
+    Run,
+    /// `everygraph explain NAME GRAPH`: the plan of the same `run`.
+    Explain,
+}
+
+impl Verb {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Explain => "explain",
+        }
+    }
+}
+
+/// The words of § 2.4 for a flag that is on by default, turned off.
+const OFF: [(&str, &str); 1] = [("deterministic", "fast")];
+
+/// How the command line spells a parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Spelling {
+    /// An argument after the graph.
+    Node,
+    /// `--NAME VALUE`, with the name of its value.
+    Value(String),
+    /// `--NAME`, and its opposite when it is on by default.
+    Flag(Option<String>),
+    /// `--weight NAME` and `--no-weight` (§ 2.4).
+    Weight,
+    /// Not on the command line yet.
+    Absent,
+}
+
+/// Whether `p` is the `weight` of § 2.4, which the registry takes as `pairs` (every
+/// connected pair counts 1) or `edges` (a pair counts its edges).
+pub(crate) fn is_weight(p: &Param) -> bool {
+    matches!(p.ty, Type::Choice(c) if p.name == "weight" && c.contains(&"pairs") && c.contains(&"edges"))
+}
+
+fn spelling(p: &Param) -> Spelling {
+    if is_weight(p) {
+        return Spelling::Weight;
+    }
+    match (p.ty, p.default) {
+        (Type::Node, None) => Spelling::Node,
+        (Type::Node | Type::Nodes, _) => Spelling::Absent,
+        (Type::Bool, Some(Literal::Bool(true))) => {
+            let off = OFF.iter().find(|(name, _)| *name == p.name).map_or_else(
+                || format!("no-{}", dashed(p.name)),
+                |(_, w)| (*w).to_owned(),
+            );
+            Spelling::Flag(Some(off))
+        }
+        (Type::Bool, _) => Spelling::Flag(None),
+        (Type::Count | Type::Int, _) => Spelling::Value("N".into()),
+        (Type::Real, _) => Spelling::Value("X".into()),
+        (Type::Choice(choices), _) => Spelling::Value(choices.join("|")),
+        (Type::Property, _) => Spelling::Value("NAME".into()),
+    }
+}
+
+fn dashed(name: &str) -> String {
+    name.replace('_', "-")
+}
+
+/// The identifier of the argument that turns flag `name` off.
+fn off_id(name: &str) -> String {
+    format!("{name}=off")
+}
+
+/// The parameters of the entries of `listed`'s name, each once, the entry's own first,
+/// and its flags.
+fn params(listed: &Listed) -> Vec<&'static Param> {
+    let mut all: Vec<&'static Param> = Vec::new();
+    let entries = std::iter::once(listed.entry).chain(listed.flags.iter().map(|(_, l)| l.entry));
+    for entry in entries {
+        for p in entry.params {
+            if !all.iter().any(|q| q.name == p.name) {
+                all.push(p);
+            }
+        }
+    }
+    all
+}
+
+/// The subcommands of `verb`: one per name of `listing`, each with its options and the
+/// options of every command that computes.
+pub(crate) fn subcommands(listing: &[Listed], verb: Verb) -> Vec<Command> {
+    let help = help(listing, verb);
+    listing
+        .iter()
+        .map(|listed| {
+            let mut cmd = Command::new(listed.entry.name)
+                .override_help(help.clone())
+                .allow_negative_numbers(true)
+                .arg(
+                    Arg::new("graph")
+                        .value_name("GRAPH")
+                        .required(true)
+                        .value_parser(clap::value_parser!(std::path::PathBuf)),
+                );
+            for p in params(listed) {
+                cmd = match spelling(p) {
+                    Spelling::Node => cmd.arg(
+                        Arg::new(p.name)
+                            .value_name("NODE")
+                            .required(true)
+                            .allow_hyphen_values(true),
+                    ),
+                    Spelling::Value(name) => cmd.arg(value(p, name)),
+                    Spelling::Flag(off) => {
+                        let on = Arg::new(p.name)
+                            .long(dashed(p.name))
+                            .action(ArgAction::SetTrue);
+                        match off {
+                            Some(off) => cmd.arg(on).arg(
+                                Arg::new(off_id(p.name))
+                                    .long(off)
+                                    .action(ArgAction::SetTrue)
+                                    .conflicts_with(p.name),
+                            ),
+                            None => cmd.arg(on),
+                        }
+                    }
+                    Spelling::Weight => cmd
+                        .arg(Arg::new("weight").long("weight").value_name("NAME"))
+                        .arg(
+                            Arg::new("no-weight")
+                                .long("no-weight")
+                                .action(ArgAction::SetTrue)
+                                .conflicts_with("weight"),
+                        ),
+                    Spelling::Absent => cmd,
+                };
+            }
+            for (flag, _) in &listed.flags {
+                cmd = cmd.arg(
+                    Arg::new(*flag)
+                        .long(dashed(flag))
+                        .action(ArgAction::SetTrue),
+                );
+            }
+            if verb == Verb::Run {
+                cmd = cmd
+                    .arg(
+                        Arg::new("top")
+                            .long("top")
+                            .value_name("N")
+                            .value_parser(args::rows),
+                    )
+                    .arg(
+                        Arg::new("dry-run")
+                            .long("dry-run")
+                            .action(ArgAction::SetTrue),
+                    );
+            }
+            match verb {
+                Verb::Run => <args::Common as clap::Args>::augment_args(cmd),
+                Verb::Explain => <args::Planned as clap::Args>::augment_args(cmd),
+            }
+        })
+        .collect()
+}
+
+/// The option of `p`, whose value is named `name`.
+fn value(p: &Param, name: String) -> Arg {
+    let arg = Arg::new(p.name).long(dashed(p.name)).value_name(name);
+    match p.ty {
+        Type::Count => arg.value_parser(args::count),
+        Type::Int => arg.value_parser(args::int),
+        Type::Real => arg.value_parser(args::real),
+        Type::Choice(choices) => arg.value_parser(PossibleValuesParser::new(choices)),
+        _ => arg,
+    }
+}
+
+/// How the weight of § 2.4 was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Weight {
+    /// Not given: the declared weight column, or the edges of each pair.
+    Default,
+    /// `--no-weight`: every connected pair counts 1.
+    Pairs,
+    /// `--weight NAME`.
+    Column(String),
+}
+
+/// What was asked of an operation.
+#[derive(Clone, Debug)]
+pub(crate) struct Asked {
+    /// Its name.
+    pub(crate) name: &'static str,
+    /// The values given, by parameter, each of its type; flags that select an entry
+    /// among them.
+    pub(crate) given: Vec<(&'static str, Value)>,
+    /// The nodes given, by parameter, as typed.
+    pub(crate) nodes: Vec<(&'static str, String)>,
+    /// The weight, when the operation takes one.
+    pub(crate) weight: Option<Weight>,
+}
+
+/// What `matches`, the matches of the subcommand `name` of `listing`, ask.
+pub(crate) fn asked(listing: &[Listed], name: &str, matches: &ArgMatches) -> Option<Asked> {
+    let listed = listing.iter().find(|l| l.entry.name == name)?;
+    let mut asked = Asked {
+        name: listed.entry.name,
+        given: Vec::new(),
+        nodes: Vec::new(),
+        weight: None,
+    };
+    for p in params(listed) {
+        match spelling(p) {
+            Spelling::Node => {
+                if let Some(text) = matches.get_one::<String>(p.name) {
+                    asked.nodes.push((p.name, text.clone()));
+                }
+            }
+            Spelling::Value(_) => {
+                let given = match p.ty {
+                    Type::Count => matches.get_one::<u32>(p.name).map(|x| Value::Count(*x)),
+                    Type::Int => matches.get_one::<i64>(p.name).map(|x| Value::Int(*x)),
+                    Type::Real => matches.get_one::<f64>(p.name).map(|x| Value::Real(*x)),
+                    Type::Choice(choices) => matches
+                        .get_one::<String>(p.name)
+                        .and_then(|c| choices.iter().find(|x| **x == c.as_str()))
+                        .map(|c| Value::Choice(c)),
+                    _ => matches
+                        .get_one::<String>(p.name)
+                        .map(|t| Value::Text(t.clone())),
+                };
+                asked.given.extend(given.map(|v| (p.name, v)));
+            }
+            Spelling::Flag(off) => {
+                if matches.get_flag(p.name) {
+                    asked.given.push((p.name, Value::Bool(true)));
+                } else if off.is_some() && matches.get_flag(&off_id(p.name)) {
+                    asked.given.push((p.name, Value::Bool(false)));
+                }
+            }
+            Spelling::Weight => {
+                asked.weight = Some(match matches.get_one::<String>("weight") {
+                    Some(column) => Weight::Column(column.clone()),
+                    None if matches.get_flag("no-weight") => Weight::Pairs,
+                    None => Weight::Default,
+                });
+            }
+            Spelling::Absent => {}
+        }
+    }
+    for (flag, _) in &listed.flags {
+        if matches.get_flag(flag) {
+            asked.given.push((flag, Value::Bool(true)));
+        }
+    }
+    Some(asked)
+}
+
+/// The help of `verb`, in the layout of the other commands' (`design/DECISIONS.md`,
+/// "Reading the command line, with `clap`").
+pub(crate) fn help(listing: &[Listed], verb: Verb) -> String {
+    let node = listing
+        .iter()
+        .any(|l| params(l).iter().any(|p| spelling(p) == Spelling::Node));
+    let mut text = match verb {
+        Verb::Run => "Run a whole-graph algorithm.\n".to_owned(),
+        Verb::Explain => {
+            "Show how a whole-graph algorithm would run, and run nothing.\n".to_owned()
+        }
+    };
+    text.push_str(&format!(
+        "\nUsage\n  everygraph {} NAME GRAPH{} [OPTIONS]\n\nNames\n",
+        verb.word(),
+        if node { " [NODE]" } else { "" }
+    ));
+    for listed in listing {
+        let mut name = listed.entry.name.to_owned();
+        for p in params(listed) {
+            if spelling(p) == Spelling::Node {
+                name.push_str(" NODE");
+            }
+        }
+        text.push_str(&line(&name, listed.entry.doc));
+    }
+    text.push_str("\nOptions\n");
+    let mut common = Vec::new();
+    if verb == Verb::Run {
+        common.extend([
+            (
+                "--top N",
+                "the N rows of the largest values in the last column that is not of \
+                 nodes, ranked (default: the first 10 rows on a terminal)",
+            ),
+            ("--dry-run", "print the plan, and run and write nothing"),
+            (
+                "--out FILE",
+                "write the whole result to FILE: .parquet, .arrow, .csv or .json",
+            ),
+            ("--overwrite", "replace FILE if it is in the way"),
+        ]);
+    }
+    common.extend([
+        ("--memory SIZE", "the memory budget, for example 8GB"),
+        ("--threads N", "the most threads to use"),
+    ]);
+    if verb == Verb::Run {
+        common.extend([
+            (
+                "--json",
+                "print the result document, with nothing around it",
+            ),
+            (
+                "--progress plain",
+                "progress as one line per finished phase, never redrawn",
+            ),
+        ]);
+    } else {
+        common.push(("--json", "print the plan document, with nothing around it"));
+    }
+    common.push(("-h, --help", "this text"));
+    for (option, doc) in common {
+        text.push_str(&line(option, doc));
+    }
+    for listed in listing {
+        let mut options = String::new();
+        for p in params(listed) {
+            match spelling(p) {
+                Spelling::Value(value) => {
+                    let default = match p.default {
+                        Some(Literal::Count(x)) => format!(" (default: {x})"),
+                        Some(Literal::Int(x)) => format!(" (default: {x})"),
+                        Some(Literal::Real(x)) => format!(" (default: {x:?})"),
+                        Some(Literal::Choice(c)) => format!(" (default: {c})"),
+                        _ => String::new(),
+                    };
+                    let option = format!("--{} {value}", dashed(p.name));
+                    options.push_str(&line(&option, &format!("{}{default}", p.doc)));
+                }
+                Spelling::Flag(off) => {
+                    options.push_str(&line(&format!("--{}", dashed(p.name)), p.doc));
+                    if let Some(off) = off {
+                        options.push_str(&line(
+                            &format!("--{off}"),
+                            &format!("turns --{} off", dashed(p.name)),
+                        ));
+                    }
+                }
+                Spelling::Weight => {
+                    options.push_str(&line(
+                        "--weight NAME",
+                        "sum this weight column over each pair (default: the column \
+                         declared at ingest, else the edges of each pair)",
+                    ));
+                    options.push_str(&line("--no-weight", "every connected pair counts 1"));
+                }
+                Spelling::Node | Spelling::Absent => {}
+            }
+        }
+        for (flag, flagged) in &listed.flags {
+            options.push_str(&line(&format!("--{}", dashed(flag)), flagged.entry.doc));
+        }
+        if !options.is_empty() {
+            text.push_str(&format!("\nOptions of {}\n{options}", listed.entry.name));
+        }
+    }
+    text.push_str("\nShort forms: -o for --out, -m for --memory, -t for --threads.\n");
+    text
+}
+
+/// One line of help: `what` in a column of 22, then `doc`, broken at 80 columns; on a
+/// line of its own when `what` is wider.
+fn line(what: &str, doc: &str) -> String {
+    let lead = format!("  {what}");
+    if lead.chars().count() > 22 {
+        format!("{lead}\n{}\n", wrap(&" ".repeat(24), 24, doc))
+    } else {
+        format!("{}\n", wrap(&format!("{lead:<24}"), 24, doc))
+    }
+}
+
+/// The JSON usage (`everygraph --json-usage`): every operation as
+/// `everygraph_engine::Listed::to_json` gives it, each parameter and flag with how the
+/// command line spells it: `option` (`--max-iter`), with `off` for the opposite of a
+/// flag on by default, or `argument` (`NODE`) for a node that every call gives, or
+/// neither when it is not on the command line yet.
+pub(crate) fn usage(listing: &[Listed]) -> Json {
+    let operations: Vec<Json> = listing
+        .iter()
+        .map(|listed| {
+            let mut doc = listed.to_json();
+            let spelled = |p: &Param, json: &mut Json| {
+                let form = &mut json.as_object_mut().expect("a parameter is an object");
+                match spelling(p) {
+                    Spelling::Node => {
+                        form.insert("argument".into(), json!("NODE"));
+                    }
+                    Spelling::Value(_) => {
+                        form.insert("option".into(), json!(format!("--{}", dashed(p.name))));
+                    }
+                    Spelling::Flag(off) => {
+                        form.insert("option".into(), json!(format!("--{}", dashed(p.name))));
+                        if let Some(off) = off {
+                            form.insert("off".into(), json!(format!("--{off}")));
+                        }
+                    }
+                    Spelling::Weight => {
+                        form.insert("option".into(), json!("--weight"));
+                        form.insert("off".into(), json!("--no-weight"));
+                    }
+                    Spelling::Absent => {}
+                }
+            };
+            spell(&mut doc, listed, &spelled);
+            doc
+        })
+        .collect();
+    json!({
+        "schema": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "commands": ["run", "explain"],
+        "operations": operations,
+    })
+}
+
+/// Adds to `doc`, the JSON of `listed`, how each of its parameters and flags is spelled.
+fn spell(doc: &mut Json, listed: &Listed, spelled: &dyn Fn(&Param, &mut Json)) {
+    if let Some(params) = doc["params"].as_array_mut() {
+        for (p, json) in listed.entry.params.iter().zip(params) {
+            spelled(p, json);
+        }
+    }
+    if let Some(flags) = doc["flags"].as_array_mut() {
+        for ((flag, flagged), json) in listed.flags.iter().zip(flags) {
+            let flagged_doc = &mut json[1];
+            flagged_doc["option"] = json!(format!("--{}", dashed(flag)));
+            spell(flagged_doc, flagged, spelled);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_kernels::operation::{Entry, Literal, Param, Value};
+
+    use super::{Verb, asked, help, subcommands, usage};
+
+    static PARAMS: [Param; 5] = [
+        Param::node("from", "the node to start at"),
+        Param::count("size", 3, "how many"),
+        Param::choice("shape", &["round", "square"], "round", "its shape"),
+        Param::flag("deterministic", true, "the same answer every time"),
+        Param::flag("loud", false, "say more"),
+    ];
+
+    /// A toy entry, with the kernel of a real one that reads no parameter: what a crate
+    /// of algorithms declares.
+    fn toy() -> &'static Entry {
+        let real = everygraph_engine::operations()
+            .into_iter()
+            .find(|e| e.name == "degrees")
+            .unwrap();
+        Box::leak(Box::new(Entry {
+            name: "toy",
+            flag: None,
+            doc: "a toy operation",
+            params: &PARAMS,
+            ..*real
+        }))
+    }
+
+    /// A toy entry of the registry appears in the help, the JSON usage and the parser of
+    /// `run` and `explain`, with no code for it here.
+    #[test]
+    fn a_new_entry_is_a_new_subcommand() {
+        let mut entries = everygraph_engine::operations();
+        entries.push(toy());
+        let listing = everygraph_engine::list(entries);
+        let text = help(&listing, Verb::Run);
+        for line in [
+            "  toy NODE              a toy operation\n",
+            "\nOptions of toy\n",
+            "  --size N              how many (default: 3)\n",
+            "  --shape round|square  its shape (default: round)\n",
+            "  --deterministic       the same answer every time\n",
+            "  --fast                turns --deterministic off\n",
+            "  --loud                say more\n",
+        ] {
+            assert!(text.contains(line), "{line:?} in\n{text}");
+        }
+        assert!(help(&listing, Verb::Explain).contains("  toy NODE"));
+        let json = usage(&listing);
+        let op = json["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "toy")
+            .unwrap();
+        let options: Vec<_> = op["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["name"].clone(),
+                    p.get("option").or(p.get("argument")).cloned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            serde_json::json!([
+                ["from", "NODE"],
+                ["size", "--size"],
+                ["shape", "--shape"],
+                ["deterministic", "--deterministic"],
+                ["loud", "--loud"]
+            ])
+        );
+        assert_eq!(op["params"][3]["off"], "--fast");
+        for verb in [Verb::Run, Verb::Explain] {
+            let cli = clap::Command::new("everygraph")
+                .subcommand(clap::Command::new("verb").subcommands(subcommands(&listing, verb)));
+            let line = ["everygraph", "verb", "toy", "g.eg", "x", "--size", "7"];
+            let matches = cli.clone().try_get_matches_from(line).unwrap();
+            let (_, verb) = matches.subcommand().unwrap();
+            let (name, sub) = verb.subcommand().unwrap();
+            let got = asked(&listing, name, sub).unwrap();
+            assert_eq!(got.nodes, [("from", "x".to_owned())]);
+            assert_eq!(got.given, [("size", Value::Count(7))]);
+            let line = ["everygraph", "verb", "toy", "g.eg", "x", "--fast", "--loud"];
+            let matches = cli.try_get_matches_from(line).unwrap();
+            let (_, verb) = matches.subcommand().unwrap();
+            let (name, sub) = verb.subcommand().unwrap();
+            let got = asked(&listing, name, sub).unwrap();
+            assert_eq!(
+                got.given,
+                [
+                    ("deterministic", Value::Bool(false)),
+                    ("loud", Value::Bool(true))
+                ]
+            );
+            let given = got.given.into_iter().chain([("from", Value::Node(0))]);
+            let call = toy().call(given).unwrap();
+            assert_eq!(
+                call.args().value("shape"),
+                Some(&Value::from(Literal::Choice("round")))
+            );
+        }
+    }
+}

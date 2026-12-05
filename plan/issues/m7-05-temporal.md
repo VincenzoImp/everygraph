@@ -1,7 +1,7 @@
 ---
 title: Temporal graphs: windows, two named clocks, interval edges and time buckets
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Questions over time on event graphs: windows as views, aggregates per time bucket, activity series, with clear words for the two kinds of time.
 

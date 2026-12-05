@@ -1,7 +1,7 @@
 ---
 title: Exact diameter and eccentricity, and the neighbourhood function by HyperBall
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:medium, size:M
+labels: type:feature, area:algorithms, P2, risk:medium, size:M, later
 ---
 **Goal.** The exact diameter of a graph and the eccentricity of chosen nodes, and the neighbourhood function (how many pairs lie within distance t), in memory and streamed.
 
