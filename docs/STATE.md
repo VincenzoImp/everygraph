@@ -58,7 +58,19 @@ the counting allocator; four under-reservations of format fixed; reviewed after 
 Merged since: #635 (measured rates), #638 + #646 (triangles; Friendster count equals
 SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
 
-**Checkpoint in progress (2026-12-05 19:40 UTC):** product merges are paused until the full run on `main` 47560539853 is read; the sweep is running (branch `sweep-2026-12-05`).
+**The owner's process review (2026-12-05) is the plan of the process work:**
+`docs/research/process-review-2026-12/directive.md`. It overrides CLAUDE.md § 2 "Merging",
+§ 4 (`ci-ok` before a merge), § 5 (the DESIGN.md row in the same pull request), § 6
+(`ci_local.sh` before every push) and the `board.py` steps; each pull request of its § 3
+replaces the lines it makes false. Applied as a side lane beside the feature work, in
+the order of its § 4: `tools/gate.sh`, `tools/merge.sh`, `tools/promote.sh` and the
+versioned hooks first; then the workflow change (hosted CI on pushes to `main` only,
+nothing cancelled); then the branch `stable` at the last commit with a green full run.
+Until `merge.sh` exists the coordinator merges a batch by hand the same way: the heads
+squashed on the tip of `main` in the kept merge worktree (`/home/tux/graphlab/merge-wt`),
+`tools/ci_local.sh` on the result, then the merges in order. A full run by hand on
+`main` is in progress: 47560539853 (the last finished full run on `main` was 804ee04a,
+14:51 UTC). The sweep runs on branch `sweep-2026-12-05`.
 
 Next: f1-25,
 f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
