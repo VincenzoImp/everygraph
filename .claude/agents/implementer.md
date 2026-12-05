@@ -30,10 +30,9 @@ Rules:
   (`verify --deep`).
 - No default or constant from one graph or one machine: a value comes from counts of the
   graph and the operation, from rates measured in the run, or from the user's budget.
-- Run `cargo fmt`, `cargo clippy` and the tests of the crates you touched before you call
-  the work done; CI runs the whole matrix. Push when the branch is ready for CI, not
-  after every commit. Run long builds and tests in the background and do other work
-  while they run.
+- Run `tools/gate.sh fast` before every push and `tools/gate.sh full` once, under a
+  16 GB limit, before opening the pull request. Run long builds and tests in the
+  background and do other work while they run.
 - Anything a user sees or types follows the issue's "Design reference" and
   `design/DECISIONS.md`. If the issue would change what the user sees and has no approved
   preview, stop that part and say so in your report.
@@ -49,6 +48,7 @@ Rules:
   the evidence (test name, command and output). Leave unticked what you could not
   demonstrate, and say why.
 
-Your final message is a report as plain text (you cannot write report files): what was
-built, the PR number, which criteria are met with what evidence, which are not, what you
-were unsure about, and anything the reviewer should look at first. Raw facts over prose.
+You stop once the pull request is open; a fixer does the rest. Your final message
+is a report as plain text (you cannot write report files): what was built, the PR number,
+which criteria are met with what evidence, which are not, what you were unsure about, and
+anything the reviewer should look at first. Raw facts over prose.

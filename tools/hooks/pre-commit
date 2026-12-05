@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The plan and document checks, on a commit that changes plan/ or docs/; a code commit
+# skips them. Enabled for every worktree by `git config core.hooksPath tools/hooks`.
+set -euo pipefail
+grep -qE '^(plan|docs)/' <<<"$(git diff --cached --name-only)" || exit 0
+python3 plan/publish.py VincenzoImp/everygraph --dry-run >/dev/null
+for check in docs/tools/check_adrs.py docs/tools/check_drift.py; do
+  out=$(python3 "$check") || { tail -n 5 <<<"$out"; exit 1; }
+done

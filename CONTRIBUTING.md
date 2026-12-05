@@ -29,118 +29,52 @@ review".
 
 ## Checks
 
-Every pull request passes these on current stable Rust. Continuous integration runs
-all of them (see "CI" below); run them yourself before pushing, because a red run costs
-a place in the shared queue and a round trip.
+Every pull request passes `tools/gate.sh` on current stable Rust. It is the one list of
+the local checks, and each step names the CI job it runs (see "CI" below):
 
 ```sh
-tools/check_fmt.sh                          # rustfmt: the workspace and the crates outside it
-cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p everygraph-core --no-default-features --all-targets -- -D warnings
-cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --all-targets -- -D warnings
-cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --all-targets -- -D warnings
-python3 tools/check_core_portability.py
-python3 tools/numerics_lint.py --check
-cargo test --workspace                      # or: cargo nextest run --workspace
-cargo test -p everygraph-core --no-default-features
-cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features
-cargo build -p everygraph-ingest --target wasm32-unknown-unknown
-cargo build -p everygraph-wasm --target wasm32-unknown-unknown
-cargo clippy -p everygraph-format --target i686-unknown-linux-gnu --all-targets -- -D warnings
-cargo clippy -p everygraph-format --target wasm32-unknown-unknown -- -D warnings
-cargo clippy -p everygraph-kernels --target wasm32-unknown-unknown -- -D warnings
-cargo clippy -p everygraph-engine --target wasm32-unknown-unknown -- -D warnings
-cargo clippy -p everygraph-community --target wasm32-unknown-unknown -- -D warnings
-cargo clippy -p everygraph-map --target wasm32-unknown-unknown -- -D warnings
-cargo clippy -p everygraph-query --target wasm32-unknown-unknown -- -D warnings
-RUSTFLAGS="-C target-feature=+simd128" CARGO_TARGET_DIR=target/wasm-simd128 \
-  cargo clippy -p everygraph-format --target wasm32-unknown-unknown -- -D warnings
-cargo deny check                            # offline: cargo deny check bans licenses sources
-cargo machete crates tools bench/references # no unused dependency (cargo install cargo-machete)
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo build --workspace --release
+tools/gate.sh fast            # fmt, the lint job, the Windows-target clippy, the nested crates
+tools/gate.sh full            # every Linux x86_64 check of ci-ok and of docs.yml
+tools/gate.sh full --miri     # and the Miri and ThreadSanitizer runs, on the pinned nightly
+tools/gate.sh full --oracle   # and the correctness oracle
+tools/gate.sh list            # each step: its tier, its CI job, its command
 ```
 
-And the checks of the checks, each one command (what they do: "CI" below):
+Run `fast` before every push (`git config core.hooksPath tools/hooks` makes the `pre-push`
+hook run it) and `full` once before the pull request opens, under a hard memory limit:
+`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/gate.sh full`.
+`tools/check_gate_coverage.py`, a step of `full`, fails when a Linux job of `ci-ok` has no
+step in the gate. GitHub alone runs macOS, Windows, Linux aarch64 and the no-OOM nightly
+sizes. Offline, `cargo deny check bans licenses sources` skips the advisories.
 
-```sh
-python3 tools/check_portability_canary.py   # the portability checks still catch each probe
-python3 tools/check_wasm_toy.py             # toy kernel and the edge-map kernels: native and wasm32 in Node agree
-python3 tools/check_wasm_codec.py            # adjacency codec: simd128 in Node agrees with scalar
-python3 tools/check_container_python.py     # .eg container: the Python reader reads what Rust wrote
-uv run --script tools/check_columns_python.py  # columns: pyarrow and Polars read what Rust wrote
-uv run --script tools/check_egmap_readers.py  # map file: the Python reader and the official PMTiles readers read what Rust wrote
-tools/check_python_package.sh               # the Python package: maturin build, pytest against NetworkX
-python3 tools/check_tsan.py                 # ThreadSanitizer; needs the pinned nightly
-tools/check_nested_crates.sh                # clippy over the crates outside the workspace
-```
+The four clippy runs of the core are not redundant: the core is linted once for each
+configuration its code can be compiled under (with and without `parallel`, 64-bit and
+32-bit). The i686 runs also do what `cargo check --target i686-unknown-linux-gnu` would.
+The native i686 tests need the 32-bit C runtime (`gcc-multilib` on Debian and Ubuntu);
+without it the gate lists them as skipped, and the Miri run on i686 (`--miri`) is the
+local substitute. The MSRV tests (`cargo +1.100`) run only while 1.100 is not the
+current stable.
 
-`tools/ci_local.sh` runs both lists (not the release build) and the checks of `docs.yml`,
-and prints which steps failed (`--miri` adds the Miri and ThreadSanitizer runs, `--oracle`
-the oracle). Run it under a hard memory limit:
-`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/ci_local.sh`.
-It covers Linux x86_64 only.
+Miri is the way to *run* tests with a 32-bit `usize` on a machine without the 32-bit C
+runtime, and the required check for any module that contains `unsafe`. It runs only the
+tests that reach `unsafe` code (the `unsafe` table below): the other tests of the codec's
+crate and of the kernels are safe code, which the native runs check. The adjacency
+codec's tests run on the scalar decoder, then on the SSSE3 one (compiled in, so that
+run-time detection finds it under Miri), on a sample (`cfg!(miri)`): the full corpus takes
+about 15 minutes there. The core's runs skip the tests named `*full_size` (the numerics
+golden vectors and the exact sum over chunks of 65,536), which take minutes under Miri;
+the native test runs on every target cover them.
 
-The four clippy runs are not redundant: the core is linted once for each configuration
-its code can be compiled under (with and without `parallel`, 64-bit and 32-bit). The
-i686 runs also do what `cargo check --target i686-unknown-linux-gnu` would.
+The runs on rayon's thread pool need `-Zmiri-tree-borrows -Zmiri-ignore-leaks` because of
+rayon's dependencies, not because of this code: `crossbeam-epoch` keeps an intrusive list
+that Miri's default aliasing model (Stacked Borrows) rejects, and rayon's global pool is
+still alive when the test process ends. The other runs check our own code under the
+default, stricter settings.
 
-On a Linux x86_64 machine with the 32-bit C runtime (`gcc-multilib` on Debian and
-Ubuntu), the core's tests also run natively with a 32-bit `usize`, with and without
-rayon. CI does this; without `gcc-multilib` the link fails (`cannot open crtn.o`), and
-the Miri run on i686 below is the local substitute:
-
-```sh
-cargo test -p everygraph-core --target i686-unknown-linux-gnu
-cargo test -p everygraph-core --target i686-unknown-linux-gnu --no-default-features
-```
-
-On the minimum supported toolchain (see "Rust version"):
-
-```sh
-cargo +1.100 test --workspace --locked
-```
-
-And these on nightly, because Miri is the way to *run* tests with a 32-bit `usize` on a
-machine without the 32-bit C runtime, and the required check for any module that
-contains `unsafe`:
-
-```sh
-cargo +nightly miri test -p everygraph-core --no-default-features -- --skip full_size
-cargo +nightly miri test -p everygraph-core --no-default-features --target i686-unknown-linux-gnu -- --skip full_size
-MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri test -p everygraph-core -- --skip full_size
-cargo +nightly miri test -p everygraph-format --test adjacency
-cargo +nightly miri test -p everygraph-format --lib adjacency::
-RUSTFLAGS="-C target-feature=+ssse3" cargo +nightly miri test -p everygraph-format --test adjacency
-cargo +nightly miri test -p everygraph-io --test allocation_failure
-cargo +nightly miri test -p everygraph-io --lib pages::
-MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks" cargo +nightly miri test -p everygraph-ingest --test heap_peak
-MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri test -p everygraph-kernels --lib edge_map::
-MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri test -p everygraph-memtest --test counting --test readers
-cargo +nightly test -p everygraph-kernels --doc   # checks the error codes of compile_fail tests
-```
-
-The three codec commands run the adjacency codec's tests on the scalar decoder, then on
-the SSSE3 one (compiled in, so that run-time detection finds it under Miri). Its tests run
-a sample under Miri (`cfg!(miri)`): the full corpus takes about 15 minutes there. Miri
-runs only the tests that reach `unsafe` code (the `unsafe` table below): the other tests
-of the codec's crate and of the kernels are safe code, which the native runs check.
-
-The core's runs skip the tests named `*full_size` (the numerics golden vectors and the
-exact sum over chunks of 65,536), which take minutes under Miri; the native test runs on
-every target cover them.
-
-The third command runs the tests on rayon's thread pool. It needs the two flags because
-of rayon's dependencies, not because of this code: `crossbeam-epoch` keeps an intrusive
-list that Miri's default aliasing model (Stacked Borrows) rejects, and rayon's global
-pool is still alive when the test process ends. The first two commands run our own code
-under the default, stricter settings.
-
-CI runs them on the nightly named in `tools/nightly-toolchain` (with the `miri` and
-`rust-src` components), not on whatever `nightly` is today, so that a Miri regression
-upstream does not turn every pull request red. To run exactly what CI runs, replace
-`+nightly` by `+$(cat tools/nightly-toolchain)`. Moving the pin is a pull request of its
-own.
+The gate and CI run Miri on the nightly named in `tools/nightly-toolchain` (with the
+`miri` and `rust-src` components), not on whatever `nightly` is today, so that a Miri
+regression upstream does not turn every pull request red. Moving the pin is a pull
+request of its own.
 
 ### Fuzzing
 
@@ -232,8 +166,7 @@ What is mutated:
 ## CI
 
 GitHub Actions, the workflows under `.github/workflows/`, on GitHub-hosted runners only.
-A pull request's CI takes under 15 minutes (CLAUDE.md § 6). The workflows follow these
-rules:
+A pull request's CI takes under 15 minutes. The workflows follow these rules:
 
 1. One cheap gate, `lint` (at most 3 minutes), that every other job needs, the other
    platforms included.
@@ -254,7 +187,7 @@ rules:
 9. Nothing but Rust build output goes under `target/`.
 10. One aggregate job, `ci-ok`.
 
-| Workflow | When | Jobs (each step is a command from "Checks") |
+| Workflow | When | Jobs (each Linux step is a step of `tools/gate.sh`) |
 |---|---|---|
 | `ci.yml` | every pull request and every push to `main`, unless only documentation or results changed (`*.md`, `docs/`, `plan/`, `design/`, `lab/`, `bench/results/`); nightly at 03:41 UTC; by hand (`gh workflow run ci.yml --ref <branch>`, optionally `-f platform=macos\|windows\|linux-arm -f packages="-p <crate>"` for the platforms job) | **lint** (always): which jobs the run needs (below), fmt, the clippy runs (the codec's on i686 included), `check_core_portability.py`, `numerics_lint.py --check`, `cargo deny check`, `cargo machete` (no unused dependency outside `lab/` and the review's experiments), docs. **build a**, **build b** (always): `cargo nextest archive` of the workspace in two halves on two runners, a the crates up to the command line and b the rest (the oracle crate's tests only when the oracle job runs or a manifest changed), with sccache over the workspace crates. **doc tests** (always): doc tests, the core without default features. **test a 1/2 … b 2/2**: each archive, `--partition hash:k/2`, without the tests of a minute or more; **test b long**: those (test group `long` in `.config/nextest.toml`). **wasm** (always): the three wasm32 builds (core, ingest, everygraph-wasm), the wasm32 clippy runs (the codec with and without `simd128`, kernels, engine, community, map, query), the wasm toy (with the edge-map kernels), the wasm codec check (`simd128` in Node against scalar). **readers** (always): the container, columns and map-file checks against the Rust writers, the Python package. **canary** (always): the portability canary. **nested crates** (always): `tools/check_nested_crates.sh`. **i686**: the core's and the codec's tests natively on i686. **release** (full runs only): the release build. **platforms**: clippy, nextest and doc tests, and the wasm32 build of the core, on macOS arm64, Windows x86_64 and Linux aarch64; of `everygraph-core`, `-io`, `-format`, `-ingest` and `-cli` on a pull request, of the workspace otherwise (without `everygraph-memtest`); and, in a job of their own beside it, **read modes** (`everygraph-determinism`'s `tests/read_modes.rs`: a stream reads direct on Linux, buffered elsewhere, and gives the hashes recorded on Linux x86-64). **fuzz-replay** (always): `tools/fuzz.sh replay`. **fuzz-release** (always), one job per fuzz package: `tools/fuzz.sh compare`, and for `everygraph-format` `tools/check_fuzz_readers.py`. **fuzz-campaign** (advisory, not in ci-ok), on a pull request that changes a fuzz target's crate (`ci_changes.py`'s `fuzz_*` flags), after ci-ok: 5 minutes per target of that crate. **gate**, **mutants** (advisory, not in ci-ok): `gate.yml` and `mutants.yml`, called on a pull request after ci-ok, so that they never hold a runner a required job waits for. **ci-ok**: passes when every other job passed or was not needed. **oracle (corpus)**, **oracle (planner)**: `oracle/run-ci.sh` in two parallel parts (`ORACLE_PART`; the correctness oracle: Python references through `uv`, toy kernel, the edge-map kernels against the Python references, seeded bugs, golden files; `oracle/README.md`). **msrv**: the tests on 1.100, skipped while 1.100 is the current stable (the test job ran them on the same compiler, the oracle crate's included). **sanitizers**, four parallel parts: the Miri commands through `cargo miri nextest run` (I/O, codec and ingest; the core's `NodeArray` fill; the edge map and memtest, with the kernels' doc tests on nightly), and `check_tsan.py`. **miri-core** (full runs only), two parallel parts: the core's three Miri commands. **no-oom** (nightly and by hand only): `cargo test --release -p everygraph-memtest -- --ignored`, the no-OOM suite at the nightly sizes, the long search and the cgroup matrix, its records kept as an artifact and its failed records in the summary (a run the kernel kills has a record too, written by its parent). **issue** (nightly and by hand only, after ci-ok): a failed run opens or updates an issue (below). All but platforms on Linux x86_64 |
 | `fuzz.yml` | nightly at 02:17 UTC; by hand | **nightly**: 1 hour per target, then `tools/fuzz.sh merge` (only the new inputs that add coverage over the committed corpus are kept); the corpus is uploaded as an artifact. **corpus** (on `main`): those inputs, with the ones of earlier nights not yet on `main`, committed by the workflow on one standing branch `fuzz-corpus`, replaced each night, with a pull request when none is open and the repository lets workflows open one (otherwise the summary names the branch); the branch is deleted when nothing is new. **canary**: `tools/fuzz.sh canary 3600`, its time to detect in the summary. **miri**: `tools/fuzz.sh miri adjacency`, scalar and SSSE3 ("Fuzzing" above). **issue**: a failed run opens or updates an issue, with the inputs that crashed |
@@ -315,11 +248,11 @@ Actions runs and writes issues; the fuzz `corpus` job pushes its branch).
 **Push when the branch is ready for CI, not after every commit.** Every push to an open
 pull request starts a run, which takes a place in the queue every agent shares, even when
 the next push cancels it. Run
-the checks of the crates you touched locally ("Checks"), commit as often as you like,
+`tools/gate.sh` locally ("Checks"), commit as often as you like,
 and push once the branch is ready to be checked — or push to a branch without a pull
 request, which starts nothing.
 
-What the scripts at the end of "Checks" are for:
+What the checks of the checks in `tools/gate.sh` are for:
 
 - **`tools/check_portability_canary.py`** breaks the portability rule on purpose. Each
   file under `tools/canary/portability/` is a probe (direct `std::fs`, file access
@@ -505,7 +438,7 @@ Rust. `deny.toml` adds two workspace-wide rules: rayon may be a direct dependenc
 **Adding a `cfg` condition to `everygraph-core` needs a lint run that compiles it.**
 `#[cfg(not(clippy))]` hides code from every lint, and `#[cfg(windows)]` hides it from a
 lint run on Linux. A new condition goes into `ALLOWED_CFG` together with a clippy
-command, in "Checks" above, that selects it.
+step of `tools/gate.sh` that selects it.
 
 Not checked at all: **blocking**. `Mutex::lock`, `Condvar::wait`, `Barrier::wait` and a
 channel's `recv` compile everywhere and can block a browser's main thread, which is not
