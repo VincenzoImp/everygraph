@@ -619,14 +619,15 @@ Plan for components() on transfers.eg
   `(memory=)` in Python, `(--memory)` on the command line. A refused plan says `no —
   needs 238 MB, the budget is 100 MB` and has no `plan` line.
 - `plan` gives the regime and its reason, in the words of the plan block (§ 3.2, P-6).
-  An experimental operation adds `note     experimental: these figures are upper
-  bounds; a run holds far less`.
+  An experimental operation whose entry declares each holder as an upper bound with no
+  known least (Leiden) adds `note     experimental: these figures are upper bounds; a
+  run holds far less`.
 - `stages` lists every stage of the run in order with its figure, and marks the largest
   `at its peak`. Under each stage but the opening of the file are its holders, by the
   names of the registry: the count behind a figure that is one count times a size
   (`212,418,907 × 4 bytes`, `16 × 16.2 MB`), `≤` before a bound with no known least,
   `least … most` for a range, and last the reserve of P-21, `outside the ledger ·
-  reserve`.
+  reserve`. Every figure ends at one column, also in ASCII (`<=`, `...`).
 - `why` gives the state as `nodes × bytes`, or where the state grows with the entries
   or the threads, `2.5 GB of state, counted per holder above`.
 
