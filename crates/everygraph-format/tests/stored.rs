@@ -824,3 +824,65 @@ fn a_section_under_a_result_that_is_not_its_column_is_found() {
         );
     }
 }
+
+/// A rows result holds no null in a column of node ids or group keys. The writer
+/// refuses one; a file whose record calls a nullable column a group key is refused by
+/// `verify --deep`, and the same file whose record calls it a value is not.
+#[test]
+fn a_null_group_key_of_a_rows_result_is_found() {
+    let cols = [
+        Col {
+            name: "node",
+            role: Role::Node,
+            nullable: false,
+            data: Data::U32(vec![Some(0), Some(1), Some(2)]),
+        },
+        Col {
+            name: "g",
+            role: Role::Value,
+            nullable: true,
+            data: Data::U32(vec![Some(4), None, Some(5)]),
+        },
+    ];
+    let mut w = graph();
+    let k = described(&w, "groups", Domain::Rows, &cols);
+    write(&mut w, &k, &cols, &[]);
+    w.commit().unwrap();
+    let file = file_of(&w);
+    let name = k.section_name().unwrap();
+    let record = format!("{name}.provenance");
+    let mut parameters = file.read_provenance(&record).unwrap();
+    let under: Vec<_> = file
+        .entries()
+        .iter()
+        .filter(|e| e.name.starts_with(&format!("{name}/")))
+        .map(|e| {
+            let section = file.section(&e.name).unwrap();
+            let mut bytes = vec![0; usize::try_from(section.len()).unwrap()];
+            section.read_at(0, &mut bytes).unwrap();
+            (e.name.to_string(), e.kind, bytes, e.provenance.is_some())
+        })
+        .collect();
+    for (role, refused) in [("value", false), ("group", true)] {
+        parameters
+            .parameters
+            .insert("schema.column.g".into(), role.into());
+        let mut w = graph();
+        w.add_provenance(&record, &parameters).unwrap();
+        for (section, kind, bytes, refers) in &under {
+            w.add_section(section, *kind, bytes, refers.then_some(record.as_str()))
+                .unwrap();
+        }
+        w.commit().unwrap();
+        let found: Vec<String> = deep(w.sink())
+            .problems
+            .into_iter()
+            .map(|p| p.what)
+            .collect();
+        let null = found
+            .iter()
+            .any(|p| p.contains("a null node id or group key"));
+        assert_eq!(null, refused, "{role}: {found:?}");
+        assert_eq!(found.is_empty(), !refused, "{role}: {found:?}");
+    }
+}
