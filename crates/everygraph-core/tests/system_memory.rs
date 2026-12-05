@@ -60,16 +60,22 @@ fn the_default_budget_is_the_smaller_of_the_share_and_what_is_available() {
 /// figure rises or the threads fall.
 #[test]
 fn the_default_budget_holds_its_bounds_on_every_figure() {
-    let sizes = [0, 1, 17 << 20, 100 << 20, GIB, 7 * GIB, 64 * GIB, u64::MAX];
+    // Under Miri the grid of about 126,000 figures takes more than the job's 20 minutes;
+    // the ends and one middle value keep every comparison of the rule.
+    let sizes: &[u64] = if cfg!(miri) {
+        &[0, 17 << 20, GIB, u64::MAX]
+    } else {
+        &[0, 1, 17 << 20, 100 << 20, GIB, 7 * GIB, 64 * GIB, u64::MAX]
+    };
     let options = |extra: &[u64]| -> Vec<Option<u64>> {
         std::iter::once(None)
             .chain(extra.iter().copied().map(Some))
             .collect()
     };
-    let optional = options(&sizes);
+    let optional = options(sizes);
     let mut checked = 0_u32;
-    for total in sizes {
-        for available in sizes {
+    for &total in sizes {
+        for &available in sizes {
             for &limit in &optional {
                 for &left in &optional {
                     if limit.is_none() && left.is_some() {
@@ -118,5 +124,5 @@ fn the_default_budget_holds_its_bounds_on_every_figure() {
             }
         }
     }
-    assert!(checked > 10_000);
+    assert!(checked > if cfg!(miri) { 5_000 } else { 100_000 });
 }
