@@ -14,7 +14,7 @@ mod support;
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, Rounding};
+use everygraph_core::{Budget, Memory, MemorySource, Rounding};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
@@ -25,6 +25,7 @@ use everygraph_format::container::{
 use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
+use support::Unmapped;
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -149,20 +150,6 @@ fn the_identity_is_the_spec_digest_of_the_lists() {
         }
     }
     assert_eq!(identity(&Vec::new(), false), GraphIdentity::of_no_graph());
-}
-
-/// A source read only by copies, as a file being written is: the pass reads each
-/// group's records into a buffer.
-struct Unmapped<'a>(&'a Mem);
-
-impl ByteSource for Unmapped<'_> {
-    fn len(&self) -> u64 {
-        self.0.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.0.read_at(offset, buf)
-    }
 }
 
 /// The pass holds at most [`pass_bytes`] for the longest list, whether that is given as

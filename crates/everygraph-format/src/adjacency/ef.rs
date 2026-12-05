@@ -71,6 +71,18 @@ impl EliasFano {
         universe: u64,
         values: impl IntoIterator<Item = u64>,
     ) -> Option<Self> {
+        let mut sequence = Self::unsampled(len, universe, values)?;
+        sequence.samples = build_samples(&sequence.high, len);
+        Some(sequence)
+    }
+
+    /// As [`from_values`](Self::from_values), without the select samples, which only
+    /// reads use: a sequence built to be written holds its stored words and two more.
+    pub(crate) fn unsampled(
+        len: usize,
+        universe: u64,
+        values: impl IntoIterator<Item = u64>,
+    ) -> Option<Self> {
         let len64 = widen(len);
         let l = low_bits(len64, universe);
         let (low_words, high_words) = stored_words(len64, universe)?;
@@ -96,13 +108,12 @@ impl EliasFano {
             let h = usize::try_from(x >> l).expect("fits: bounded by the high words") + i;
             high[h / 64] |= 1 << (h % 64);
         }
-        let samples = build_samples(&high, len);
         Some(Self {
             len,
             l,
             low,
             high,
-            samples,
+            samples: Vec::new(),
         })
     }
 
