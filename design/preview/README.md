@@ -18,6 +18,7 @@ A later row of `DECISIONS.md` wins over this page where the two differ.
 | [4. Command line](cli.md) | messages, estimates, tone |
 | [5. Notebook](#5-notebook) | rich output inside Jupyter |
 | [6. Other choices](choices.md) | defaults, vocabulary, files, project |
+| [7. The text of `explain`](explain.md) | stages, holders, the regime, the refusal's two budgets — **not approved yet** |
 
 ---
 
