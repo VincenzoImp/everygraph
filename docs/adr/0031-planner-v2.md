@@ -47,9 +47,12 @@ documentation):
 
 - **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
   it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
-  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), dirty
-  pages when a direct write falls back to buffered, and the rounding of transparent huge
-  pages.
+  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), the
+  rounding of transparent huge pages, and the dirty pages of a direct (`O_DIRECT`) write
+  that the file system silently routes through the page cache (ext4 with `data=journal`
+  or inline data, some f2fs cases, ZFS before 2.3): such a write is not counted. Other
+  written pages not yet on the drive are counted with the ledger (Decision, "Written
+  pages").
 - **macOS.** No limit can be set on a process, so the cgroup monitor (`f2-21-cgroup-monitor`) has nothing
   to read. The runner probe compared the engine's own peak with its estimate; that peak
   does not see memory outside the ledger.
@@ -154,6 +157,22 @@ documents, nothing run):
   and the no-OOM suite checks it against the reserve. In the command line no large block
   reaches the system allocator, so glibc's thresholds never move; in Python the host's
   own frees can still move them, and the reserve covers what glibc then keeps.
+- **Written pages.** Bytes written to a file and not yet on the drive are memory the
+  process holds: on Linux they are charged to its cgroup, and the kernel cannot drop
+  them until the drive has them. On a drive slower than the writes they filled 61 MB
+  beside a full ledger at a budget of 191 MB, and builds were killed (the nightly no-OOM
+  runs on the GitHub runners, `f2-33-written-pages-bounded`). Every file that
+  `everygraph-io` writes counts them, in one count for the process. The root budget
+  counts them with the blocks the page backend keeps, so they live in the room the limit
+  leaves beside the ledger: a reservation that would take the ledger and them above the
+  limit has them written back first, and between reservations a write past the room
+  waits until the files with the most bytes are written back (`sync_file_range`), as
+  `RocksDB`'s `strict_bytes_per_sync` does. The part of a claim not used yet is room
+  until the call uses it. A write is cut into pieces of 256 KiB, so the count passes the
+  room by at most one piece per thread that writes; the reserve's term for a thread holds
+  it. A spill file sealed for reading keeps its count with its map, so the seal does not
+  wait for the drive; a file that leaves `everygraph-io`, or is dropped under its name,
+  is written back first. With no limit, nothing is written back and nothing waits.
 - **The guarantee, per platform.**
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).

@@ -25,7 +25,8 @@ use std::sync::Mutex;
 use everygraph_core::{ByteSink, ByteSource, ReadError, SEGMENT_ALIGN, WriteError};
 
 use crate::claim::{Claim, Use};
-use crate::{Bounce, FileSource, backend_error, check_bounds, sys};
+use crate::written::{WRITE_PIECE, Written};
+use crate::{Bounce, FileSource, MmapSource, backend_error, check_bounds, sys};
 
 /// The two header blocks of a container (`docs/spec/eg-container.md` § 2).
 const HEADER_BLOCKS: u64 = 8192;
@@ -36,14 +37,62 @@ const APPEND_BUFFER: usize = 1 << 20;
 /// A file written front to back through a 1 MiB buffer. It counts what was written, so
 /// that a format writer can record offsets as it goes.
 ///
-/// It refuses a file that a live [`MmapSource`](crate::MmapSource) of this process maps
-/// (see there), and the file cannot be mapped until the sink is finished or dropped.
+/// It refuses a file that a live [`MmapSource`] of this process maps (see there), and
+/// the file cannot be mapped until the sink is finished or dropped.
 #[derive(Debug)]
 pub struct AppendSink {
     // Declared before the claim: the file is flushed and closed first.
-    out: BufWriter<File>,
+    out: BufWriter<ScratchFile>,
     position: u64,
     claim: Claim,
+}
+
+/// A file written front to back by one writer, through the caller's buffer: a spill
+/// file. Its bytes not yet on the drive count as memory the process holds, and are
+/// written back when the room beside the ledger asks for it (the module `written` of
+/// this crate). Every sink of this crate counts its file the same way.
+#[derive(Debug)]
+pub struct ScratchFile(Written);
+
+impl ScratchFile {
+    /// Writes through `file`.
+    #[must_use]
+    pub fn new(file: File) -> Self {
+        Self(Written::new(file))
+    }
+
+    /// The file, once what was written is on the drive when a memory limit needs it.
+    /// A spill file without a name that is dropped instead takes its pages with it.
+    ///
+    /// # Errors
+    ///
+    /// The writeback failed.
+    pub fn into_file(self) -> io::Result<File> {
+        self.0.into_file()
+    }
+
+    /// Maps the file to read it back: it is never written again (the map's invariant,
+    /// [`MmapSource`]). Nothing waits for the drive: what is not on it yet stays counted
+    /// with the map, and is written back when the room beside the ledger asks for it.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be mapped, or a writeback failed.
+    pub fn seal(self) -> io::Result<MmapSource> {
+        MmapSource::sealed(self.0)
+    }
+}
+
+impl Write for ScratchFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.0.file().write(&buf[..buf.len().min(WRITE_PIECE)])?;
+        self.0.wrote(n)?;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.file().flush()
+    }
 }
 
 impl AppendSink {
@@ -74,7 +123,7 @@ impl AppendSink {
 
     fn with_claim(file: File, claim: Claim) -> Self {
         Self {
-            out: BufWriter::with_capacity(APPEND_BUFFER, file),
+            out: BufWriter::with_capacity(APPEND_BUFFER, ScratchFile::new(file)),
             position: 0,
             claim,
         }
@@ -95,7 +144,10 @@ impl AppendSink {
     /// The final write failed.
     pub fn finish(self) -> io::Result<File> {
         let Self { out, claim, .. } = self;
-        let file = out.into_inner().map_err(io::IntoInnerError::into_error);
+        let file = out
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .and_then(ScratchFile::into_file);
         drop(claim);
         file
     }
@@ -124,12 +176,12 @@ impl Write for AppendSink {
 /// goes to the device without a copy.
 /// The rules are the same in both modes, so a caller can switch between them freely.
 ///
-/// Like [`AppendSink`], it refuses a file that a live [`MmapSource`](crate::MmapSource)
-/// of this process maps, and holds the file against mapping until it is finished.
+/// Like [`AppendSink`], it refuses a file that a live [`MmapSource`] of this process
+/// maps, and holds the file against mapping until it is finished.
 #[derive(Debug)]
 pub struct BlockWriter {
-    // Declared before the claim: the file is closed first.
-    file: File,
+    // Declared before the claim: the file is settled and closed first.
+    file: Written,
     len: u64,
     direct: bool,
     claim: Claim,
@@ -161,7 +213,7 @@ impl BlockWriter {
         file.set_len(0)?;
         sys::preallocate(&file, len)?;
         Ok(Self {
-            file,
+            file: Written::new(file),
             len,
             direct,
             claim,
@@ -212,8 +264,18 @@ impl BlockWriter {
             ));
         }
         let aligned_in_memory = data.as_ptr().align_offset(SEGMENT_ALIGN) == 0;
-        if !self.direct || (aligned_in_memory && data.len().is_multiple_of(SEGMENT_ALIGN)) {
-            return sys::write_all_at(&self.file, data, offset);
+        if !self.direct {
+            // Pieces of whole blocks: `WRITE_PIECE` is a multiple of the block size.
+            let mut at = offset;
+            for piece in data.chunks(WRITE_PIECE) {
+                sys::write_all_at(self.file.file(), piece, at)?;
+                self.file.wrote(piece.len())?;
+                at += piece.len() as u64;
+            }
+            return Ok(());
+        }
+        if aligned_in_memory && data.len().is_multiple_of(SEGMENT_ALIGN) {
+            return sys::write_all_at(self.file.file(), data, offset);
         }
         // Direct and not aligned in memory, or the last partial block: copy into an
         // aligned buffer, padding the last block with zeros (`finish` cuts it off).
@@ -224,7 +286,7 @@ impl BlockWriter {
             let padded = piece.len().next_multiple_of(SEGMENT_ALIGN);
             bounce[..piece.len()].copy_from_slice(piece);
             bounce[piece.len()..padded].fill(0);
-            sys::write_all_at(&self.file, &bounce[..padded], at)?;
+            sys::write_all_at(self.file.file(), &bounce[..padded], at)?;
             at += piece.len() as u64;
         }
         Ok(())
@@ -235,12 +297,13 @@ impl BlockWriter {
     ///
     /// # Errors
     ///
-    /// The length cannot be set.
+    /// The length cannot be set, or the writeback failed.
     pub fn finish(self) -> io::Result<File> {
         let Self {
             file, len, claim, ..
         } = self;
-        file.set_len(len)?;
+        file.file().set_len(len)?;
+        let file = file.into_file()?;
         drop(claim);
         Ok(file)
     }
@@ -272,10 +335,9 @@ impl BlockWriter {
 /// lost. So an in-place compaction holds a `FileSink` on the original until [`persist`]
 /// has returned.
 ///
-/// **Memory maps.** The sink may be open on a file that a live
-/// [`MmapSource`](crate::MmapSource) of this process maps, and the file may be mapped
-/// while it is: each write or length change that would reach a mapped range is refused
-/// ([`io::ErrorKind::ResourceBusy`]). A container's commit touches only its header
+/// **Memory maps.** The sink may be open on a file that a live [`MmapSource`] of this
+/// process maps, and the file may be mapped while it is: each write or length change
+/// that would reach a mapped range is refused ([`io::ErrorKind::ResourceBusy`]). A container's commit touches only its header
 /// blocks and the bytes from the committed end on, so it goes through beside a map of
 /// `8192 … committed end`, and on Unix fails beside a whole-file map (on Windows there
 /// is no guard). Other processes are not guarded (see `MmapSource`).
@@ -288,7 +350,8 @@ impl BlockWriter {
 /// shorter length, and [`create`](Self::create), fail with the system's error.
 #[derive(Debug)]
 pub struct FileSink {
-    // Declared before the claim: the lock is released, and the file closed, first.
+    // Declared before the claim: the lock is released, and the file settled and
+    // closed, first.
     file: Locked,
     len: u64,
     claim: Claim,
@@ -314,7 +377,7 @@ impl FileSink {
                 .truncate(false),
             path.as_ref(),
         )?;
-        let len = file.0.metadata()?.len();
+        let len = file.0.file().metadata()?.len();
         let mut sink = Self { file, len, claim };
         sink.resize(0, false)?;
         Ok(sink)
@@ -329,7 +392,7 @@ impl FileSink {
     /// ([`io::ErrorKind::ResourceBusy`]).
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let (file, claim) = open_alone(OpenOptions::new().read(true).write(true), path.as_ref())?;
-        let len = file.0.metadata()?.len();
+        let len = file.0.file().metadata()?.len();
         Ok(Self { file, len, claim })
     }
 
@@ -341,7 +404,7 @@ impl FileSink {
     /// through the sink, until a later cut succeeds. A container allows a file longer
     /// than its committed end (§ 7). Any other refused shortening is an error.
     fn resize(&mut self, len: u64, tail_cut: bool) -> io::Result<()> {
-        let file = &self.file.0;
+        let file = self.file.0.file();
         match self
             .claim
             .guard(self.len.min(len)..u64::MAX, || file.set_len(len))
@@ -385,8 +448,8 @@ fn open_alone(options: &mut OpenOptions, path: &Path) -> io::Result<(Locked, Cla
             );
             return Err(refused(who));
         }
-        let file = Locked(file);
-        if sys::same_file(&file.0, path)? {
+        let file = Locked(Written::new(file));
+        if sys::same_file(file.0.file(), path)? {
             return Ok((file, claim));
         }
     }
@@ -400,11 +463,11 @@ fn open_alone(options: &mut OpenOptions, path: &Path) -> io::Result<(Locked, Cla
 /// and a child process that another thread is starting holds a copy of every open file
 /// until its `exec`.
 #[derive(Debug)]
-struct Locked(File);
+struct Locked(Written);
 
 impl Drop for Locked {
     fn drop(&mut self) {
-        sys::unlock(&self.0);
+        sys::unlock(self.0.file());
     }
 }
 
@@ -415,7 +478,7 @@ impl ByteSource for FileSink {
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
         check_bounds(offset, buf.len(), self.len)?;
-        sys::read_exact_at(&self.file.0, buf, offset).map_err(backend_error)
+        sys::read_exact_at(self.file.0.file(), buf, offset).map_err(backend_error)
     }
 }
 
@@ -428,9 +491,17 @@ impl ByteSink for FileSink {
             // A write of nothing past the end still extends the sink (the contract).
             return self.resize(end, false).map_err(write_error);
         }
-        let file = &self.file.0;
+        let written = &self.file.0;
         self.claim
-            .guard(offset..end, || sys::write_all_at(file, data, offset))
+            .guard(offset..end, || {
+                let mut at = offset;
+                for piece in data.chunks(WRITE_PIECE) {
+                    sys::write_all_at(written.file(), piece, at)?;
+                    written.wrote(piece.len())?;
+                    at += piece.len() as u64;
+                }
+                Ok(())
+            })
             .map_err(write_error)?;
         self.len = self.len.max(end);
         Ok(())
@@ -445,7 +516,9 @@ impl ByteSink for FileSink {
     }
 
     fn sync(&mut self) -> Result<(), WriteError> {
-        self.file.0.sync_all().map_err(write_error)
+        self.file.0.file().sync_all().map_err(write_error)?;
+        self.file.0.forget();
+        Ok(())
     }
 }
 
@@ -587,7 +660,7 @@ mod tests {
     fn a_dropped_sink_leaves_no_lock_on_a_copy_of_its_file() {
         let path = std::env::temp_dir().join(format!("everygraph-lock-{}", std::process::id()));
         let sink = FileSink::create(&path).unwrap();
-        let copy = sink.file.0.try_clone().unwrap();
+        let copy = sink.file.0.file().try_clone().unwrap();
         drop(sink);
         FileSink::open(&path).unwrap();
         drop(copy);

@@ -19,7 +19,7 @@ use std::time::UNIX_EPOCH;
 
 use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::container::{Container, Input, Provenance};
-use everygraph_io::{FileSource, MmapSource};
+use everygraph_io::{FileSource, MmapSource, ScratchFile};
 
 use crate::build::{
     self, BuildError, BuildOptions, Checked, Keys, PROVENANCE, Phase, Progress, Report,
@@ -83,12 +83,12 @@ impl Drop for JobScratch {
 
 impl Scratch for JobScratch {
     type Source = MmapSource;
-    type Writer = File;
+    type Writer = ScratchFile;
 
     /// A run stopped between making a file and unlinking it leaves the file behind under
     /// a name this run would use again; such a name is skipped, and the directory's
     /// removal, or the next run of its job, takes the file.
-    fn create(&self, purpose: &'static str) -> io::Result<File> {
+    fn create(&self, purpose: &'static str) -> io::Result<ScratchFile> {
         loop {
             let i = self.next.fetch_add(1, Ordering::Relaxed);
             let path = self
@@ -106,13 +106,13 @@ impl Scratch for JobScratch {
             // Elsewhere an open file cannot be unlinked; the directory's removal takes it.
             #[cfg(unix)]
             std::fs::remove_file(&path)?;
-            return Ok(file);
+            return Ok(ScratchFile::new(file));
         }
     }
 
     /// Maps the file: it is never written again (the map's invariant, `MmapSource`).
-    fn seal(&self, file: File) -> io::Result<MmapSource> {
-        MmapSource::from_file(&file)
+    fn seal(&self, file: ScratchFile) -> io::Result<MmapSource> {
+        file.seal()
     }
 }
 

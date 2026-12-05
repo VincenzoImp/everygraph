@@ -38,6 +38,19 @@ static HEAP: everygraph_io::Heap = everygraph_io::Heap;
 /// matrix saw at most 9 MB outside ingest (exploratory, the records in PR #251).
 const GAP: i64 = 32 << 20;
 
+/// Most bytes written and not yet on the drive, as the kernel counts them, beyond the
+/// process's own count ([`Record::uncounted_peak`]), for an operation on `threads`
+/// threads: a write per thread between the write and its count
+/// (`everygraph_io::WRITE_PIECE`), and what the kernel's counters may lag behind, 64
+/// pages per processor (`MEMCG_CHARGE_BATCH`). The root budget holds the count within the
+/// room beside its ledger (`everygraph-io`, `tests/written.rs`). Before the count, builds
+/// held 61 MB of such pages beside a full ledger and were killed (PR of
+/// `f2-33-written-pages-bounded`).
+fn uncounted_allowed(threads: usize) -> u64 {
+    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    (threads * everygraph_io::WRITE_PIECE) as u64 + (cpus as u64) * (64 << 12)
+}
+
 /// The scope of an unlimited run.
 const UNLIMITED_SCOPE: u64 = 4 << 30;
 
@@ -53,7 +66,8 @@ fn child() {
 fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
     let line = format!(
         "{} {} n={} budget={} outcome={} ledger_peak={} anon_peak={} gap={} memory_peak={} \
-         pagetables={} kernel={} shmem={} oom_kill={} untracked={}",
+         pagetables={} kernel={} shmem={} oom_kill={} untracked={} unsynced_peak={} \
+         uncounted_peak={}",
         op.name(),
         recipe.name.replace(' ', "-"),
         recipe.n,
@@ -67,7 +81,9 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record) {
         r.kernel,
         r.shmem,
         r.oom_kill,
-        r.untracked
+        r.untracked,
+        r.unsynced_peak,
+        r.uncounted_peak
     );
     eprintln!("{line}");
     if let Some(path) = std::env::var_os("EVERYGRAPH_MEMTEST_RECORDS") {
@@ -97,12 +113,21 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 // What the allocator counted beyond the ledger, less the input the test
                 // keeps beside the operation, is within the reserve's part outside page
                 // tables (`docs/ux-contract.md` P-21). That part also holds the stacks
-                // and what glibc keeps: the check is looser than the heap's own share.
+                // and what glibc keeps: the check is looser than the heap's own share. A
+                // known finding adds its own bound, with its issue
+                // ([`Known::untracked`](everygraph_memtest::ops::Known::untracked)).
                 let untracked = r.untracked.saturating_sub(input.heap_bytes())
-                    > everygraph_core::reserve(op.threads().get(), 0, 0);
+                    > everygraph_core::reserve(op.threads().get(), 0, 0)
+                        + known(op).map_or(0, |k| k.untracked);
+                // The written pages not yet on the drive are counted, under a limit. With
+                // no limit the room is unbounded, and a file that ends leaves the count
+                // without a writeback: nothing is written back and nothing waits (ADR
+                // 0031, "Written pages"; `docs/ux-contract.md` P-21).
+                let uncounted =
+                    budget.is_some() && r.uncounted_peak > uncounted_allowed(op.threads().get());
                 if !r.measured() {
                     failures.push(format!("{} at {budget:?}: not measured: {r:?}", op.name()));
-                } else if !clean || r.oom_kill > 0 || gap || untracked {
+                } else if !clean || r.oom_kill > 0 || gap || untracked || uncounted {
                     failures.push(format!("{} at {budget:?}: {r:?}", op.name()));
                 }
                 Some(r)

@@ -77,6 +77,7 @@ mod memory_probe;
 mod mmap;
 mod pages;
 mod sys;
+mod written;
 
 use std::io;
 
@@ -90,7 +91,8 @@ pub use machine::{physical_cores, storage};
 pub use memory_probe::{ProcMemoryProbe, memory_backed};
 pub use mmap::MmapSource;
 pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
-pub use sink::{AppendSink, BlockWriter, FileSink, SpillLogs, persist};
+pub use sink::{AppendSink, BlockWriter, FileSink, ScratchFile, SpillLogs, persist};
+pub use written::{WRITE_PIECE, unsynced};
 
 /// The error for a read of `len` bytes at `offset` outside a source of `source_len`.
 fn check_bounds(offset: u64, len: usize, source_len: u64) -> Result<(), ReadError> {

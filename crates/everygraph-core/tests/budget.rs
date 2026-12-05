@@ -112,7 +112,8 @@ fn file_backed_memory_is_recorded_in_the_root() {
     assert_eq!(root.report().file_backed, 0);
 }
 
-struct Shelf(AtomicU64);
+/// Kept bytes, and the last room the root told them.
+struct Shelf(AtomicU64, AtomicU64);
 
 impl Kept for Shelf {
     fn bytes(&self) -> u64 {
@@ -123,39 +124,159 @@ impl Kept for Shelf {
         let kept = self.0.load(Ordering::Relaxed);
         self.0.store(kept.saturating_sub(bytes), Ordering::Relaxed);
     }
+
+    fn room(&self, bytes: u64) {
+        self.1.store(bytes, Ordering::Relaxed);
+    }
 }
 
-static SHELF: Shelf = Shelf(AtomicU64::new(0));
+static SHELF: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(u64::MAX));
 
-/// A root counts what its allocator keeps: a reservation that would take the ledger and
-/// the kept blocks above the limit has them given back first, and the reservation is
-/// never refused for them.
+/// A root counts what its pages keep: a reservation that would take the ledger and what
+/// is kept above the limit has some given back first, and the reservation is never
+/// refused for it. After each change of the ledger the root tells the pages the room
+/// left beside what it holds; the part of a claim not used yet is room, until the call
+/// uses it.
 #[test]
 fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
+    let room = || SHELF.1.load(Ordering::Relaxed);
     let pages = Pages::new("kept", &Global).keeping(&SHELF);
     let root = Arc::new(Budget::new(1_000).with_pages(pages));
     let memory = Memory::from(Arc::clone(&root));
     SHELF.0.store(600, Ordering::Relaxed);
     let a = memory.reserve("a", ANON, 300).unwrap();
     assert_eq!(SHELF.bytes(), 600, "within the limit, the blocks stay");
+    assert_eq!(room(), 700);
     let b = memory.reserve("b", ANON, 500).unwrap();
     assert_eq!(SHELF.bytes(), 200, "800 held leave room for 200 kept");
+    assert_eq!(room(), 200);
     // A budget inside the root leaves the kept blocks to the root.
     let call = Arc::new(Budget::within(&root, 1_000, 0).unwrap());
     let c = Memory::from(Arc::clone(&call))
         .reserve("c", ANON, 150)
         .unwrap();
     assert_eq!(SHELF.bytes(), 50);
-    drop((a, b, c, call));
-    // A claim pays for what is reserved inside it, so the root makes room beside it too.
+    assert_eq!(room(), 50);
+    drop(b);
+    assert_eq!(room(), 550, "a release makes room");
+    drop((a, c, call));
+    assert_eq!(room(), 1_000);
+    // A claim not used yet leaves its room to what is kept; what is reserved inside it
+    // takes the room back.
     let call = Arc::new(Budget::within(&root, 1_000, 500).unwrap());
     SHELF.0.store(600, Ordering::Relaxed);
-    let d = Memory::from(Arc::clone(&call))
-        .reserve("d", ANON, 100)
-        .unwrap();
-    assert_eq!(SHELF.bytes(), 500, "500 claimed leave room for 500 kept");
-    drop((d, call));
+    let inside = Memory::from(Arc::clone(&call));
+    let d = inside.reserve("d", ANON, 100).unwrap();
+    assert_eq!(SHELF.bytes(), 600, "100 held leave room for 600 kept");
+    assert_eq!(room(), 900);
+    let e = inside.reserve("e", ANON, 350).unwrap();
+    assert_eq!(SHELF.bytes(), 550, "450 held leave room for 550 kept");
+    let f = inside.reserve("f", ANON, 150).unwrap();
+    assert_eq!(SHELF.bytes(), 400, "beyond the claim: 600 held");
+    assert_eq!(room(), 400);
+    drop(f);
+    assert_eq!(room(), 550, "what goes back to the claim is room again");
+    call.settle();
+    assert_eq!(room(), 550);
+    drop((d, e, call));
+    assert_eq!(room(), 1_000);
     assert_eq!(root.used(), 0);
+}
+
+static OPEN: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
+
+/// A root without a limit tells its pages that their room is unbounded, whatever its
+/// ledger and the calls inside it hold, and has nothing given back.
+#[test]
+fn a_root_without_a_limit_leaves_its_pages_unbounded_room() {
+    let room = || OPEN.1.load(Ordering::Relaxed);
+    let pages = Pages::new("open", &Global).keeping(&OPEN);
+    let root = Arc::new(Budget::unlimited().with_pages(pages));
+    OPEN.0.store(1 << 40, Ordering::Relaxed);
+    let a = Memory::from(Arc::clone(&root))
+        .reserve("a", ANON, 1 << 30)
+        .unwrap();
+    assert_eq!(room(), u64::MAX);
+    let call = Arc::new(Budget::within(&root, u64::MAX, 1 << 20).unwrap());
+    let inside = Memory::from(Arc::clone(&call));
+    let b = inside.reserve("b", ANON, 1 << 10).unwrap();
+    assert_eq!(room(), u64::MAX);
+    let c = inside.reserve("c", ANON, 1 << 21).unwrap();
+    assert_eq!(room(), u64::MAX, "beyond the claim");
+    drop((b, c));
+    assert_eq!(room(), u64::MAX);
+    call.settle();
+    drop((a, call));
+    assert_eq!(room(), u64::MAX);
+    assert_eq!(OPEN.bytes(), 1 << 40, "nothing was given back");
+}
+
+/// Kept bytes given back a little later than asked, on whatever thread reserves; and the
+/// last room the root told them.
+struct Yielding(AtomicU64, AtomicU64);
+
+impl Kept for Yielding {
+    fn bytes(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn give_back(&self, bytes: u64) {
+        for _ in 0..64 {
+            std::hint::spin_loop();
+        }
+        let _ = self
+            .0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |kept| {
+                Some(kept.saturating_sub(bytes))
+            });
+    }
+
+    fn room(&self, bytes: u64) {
+        self.1.store(bytes, Ordering::Relaxed);
+    }
+}
+
+static YIELDING: Yielding = Yielding(AtomicU64::new(0), AtomicU64::new(0));
+
+/// Calls inside a root whose pages keep memory, on many threads at once, reserving,
+/// releasing and being refused at random, while the root gives back and tells the room:
+/// the root never passes its limit, and once the calls are dropped it holds nothing and
+/// tells its whole limit as room.
+#[test]
+fn calls_balance_while_their_root_gives_back_kept_memory() {
+    let pages = Pages::new("yielding", &Global).keeping(&YIELDING);
+    let root = Arc::new(Budget::new(6_000).with_pages(pages));
+    let calls: Vec<Arc<Budget>> = (0..3_u64)
+        .map(|i| Arc::new(Budget::within(&root, 3_000, 700 * i).unwrap()))
+        .collect();
+    let memories: Vec<Memory> = calls.iter().map(|c| Memory::from(Arc::clone(c))).collect();
+    let refused = AtomicU64::new(0);
+    par::for_each_range(1_500, std::num::NonZeroUsize::new(1).unwrap(), |range| {
+        for i in range {
+            if i % 50 == 0 {
+                YIELDING.0.fetch_add(400, Ordering::Relaxed);
+            }
+            let memory = &memories[i % 3];
+            let bytes = 1 + (i as u64 * 7919) % 1_400;
+            match memory.reserve("state", ANON, bytes) {
+                Ok(held) => {
+                    assert!(root.used() <= 6_000);
+                    let more = memory.reserve("more", ANON, bytes);
+                    assert!(root.used() <= 6_000);
+                    drop((more, held));
+                }
+                Err(_) => {
+                    refused.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    });
+    let claims: u64 = (0..3).map(|i| 700 * i).sum();
+    assert_eq!(root.used(), claims, "the claims are held, unused");
+    drop(memories);
+    drop(calls);
+    assert_eq!(root.used(), 0);
+    assert_eq!(YIELDING.1.load(Ordering::Relaxed), 6_000);
 }
 
 /// The root reports what the budgets inside it hold under one purpose, whatever they
