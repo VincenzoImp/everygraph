@@ -1,0 +1,23 @@
+---
+title: A preview for what the text of explain does not yet show
+milestone: F1 · Foundations
+labels: type:decision, area:engine, P1, risk:low, size:S
+---
+**Goal.** Every case the text of `explain` meets has an approved form.
+
+**Context.** {{#f1-34-explain}} (PRs #673, #674) built the approved preview and stopped where the preview has no form (the list in PR #673's body):
+- a budget from `EVERYGRAPH_MEMORY` or `eg.open(memory=)` has no label on the `fits` line;
+- a plan without a bound (strong components) prints no `stages` block;
+- the checkpoint sentence "The forward lists of N nodes hold E entries" needs counts in words, but a kernel reports only bytes at its checkpoint (with {{#f2-29-tight-registry-bounds}}'s successor in {{#f1-36-planner-v2-leftovers}});
+- `explain` does not say why a default budget is 0;
+- forced choices are not shown, and Python's `Force` is not built (the Python test of the streamed path waits for it);
+- lines past 80 columns (`docs/ux-contract.md` § 2.4): the headline lists every parameter (94 columns for PageRank), some step rows and `plan` reasons, the `threads` line with several phases, long Python ways forward.
+
+**Design.** One preview page section under `design/preview/explain.md` with the alternatives, shown to the owner (CLAUDE.md § 8), then the text.
+
+**Acceptance criteria**
+- [ ] The preview section, seen by the owner, and its row in `design/DECISIONS.md`
+- [ ] Each case above prints its approved form, with a snapshot test
+- [ ] No line of `explain` passes 80 columns in the golden transcripts, or the contract says which may
+
+**Depends on** {{#f1-34-explain}}

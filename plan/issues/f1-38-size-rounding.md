@@ -1,0 +1,16 @@
+---
+title: A byte size never rounds up into the next unit's digits
+milestone: F1 · Foundations
+labels: type:feature, area:engine, P1, risk:low, size:S
+---
+**Goal.** Sizes print as the contract says at every boundary: 999.6 MB is not `1000 MB`, and 99.96 MB is not `100.0 MB`.
+
+**Context.** Found while building {{#f1-34-explain}} (PR #673): the three copies of `size()` (engine, command line, Python) round after choosing the unit, so a value just below a unit boundary prints with one digit too many. The same plan also showed a plan decided after counting choose its regime on a peak above the budget, so its reason reads "the state leaves 0 B of it".
+
+**Design.** One `size()` (the engine's; the command line and Python call it), rounding before the unit is chosen. The regime of a plan decided after counting is chosen on what the run holds until its checkpoint, or its reason is not printed until it is counted.
+
+**Acceptance criteria**
+- [ ] One `size()`; a property test over every boundary of every unit (`x.95`, `x99.95`, `999.95`) checks the digits and the unit
+- [ ] A plan decided after counting prints no reason that says the state leaves 0 B
+
+**Depends on** {{#f1-34-explain}}
