@@ -31,3 +31,5 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M
 - [ ] Typed property columns: the type and extra columns are read as bytes, and other column types are refused; the round-trip acceptance needs them typed ({{#m2-10-property-columns}})
 - [ ] The reader's gap to DuckDB: on LiveJournal as Parquet (34.7 M rows, two `INT64` columns, written by DuckDB, zstd and Snappy), the reader took 2.5–4× DuckDB's time to decode both columns (DuckDB `SELECT count(*), sum(src), sum(dst)`), and about as long as pyarrow's `read_table` (exploratory, interleaved, 8 threads, load average 55–60; first pull request of this issue). The three gave the same sums. Likely causes, to measure: the conversion row by row through `Cell` after `parquet`'s record reader, and steps cut at every page end of every column. Profile and close it before the build reads Parquet at scale
 - [ ] LZ4 (`LZ4_RAW`) and Brotli pages are refused; add them if a production writer's default needs them (DuckDB, Spark, pyarrow and Polars default to Snappy or zstd)
+
+Review of PR #643, not fixed by its follow-up: each page header is parsed three times (part of the gap to DuckDB above).

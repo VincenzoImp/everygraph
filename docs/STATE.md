@@ -70,7 +70,15 @@ Until `merge.sh` exists the coordinator merges a batch by hand the same way: the
 squashed on the tip of `main` in the kept merge worktree (`/home/tux/graphlab/merge-wt`),
 `tools/ci_local.sh` on the result, then the merges in order. A full run by hand on
 `main` is in progress: 47560539853 (the last finished full run on `main` was 804ee04a,
-14:51 UTC). The sweep runs on branch `sweep-2026-12-05`.
+14:51 UTC). The sweep of 2026-12-05 is merged (#653).
+
+Red on `main` now, each with its owner: the planner test
+`a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges`
+on macOS and Windows since #625 (the follow-up of slice 5 fixes it); the nightly no-OOM
+job (two tests: `f1-33-nightly-no-oom-green`). Review findings that live only in a pull
+request until their follow-up merges: #647's (M1, S1–S4, N1–N6: branch
+`f1-07-planner-v2-s5-review`). Waiting to merge as one batch: #651 (Parquet review
+fixes), #652 (f1-32).
 
 Next: f1-25,
 f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
@@ -124,9 +132,6 @@ once the planner tests read `export/` (`f1-07`).
   four nights and its fix sat on a local branch for three days while other pull requests
   merged (F0 retrospective, finding 1). Work that fixes a red `main` or nightly opens a
   draft pull request the same day; f1-26 makes failures open issues.
-- `tools/ci_local.sh` does not run every required check: the fuzz readers check
-  (`check_fuzz_readers.py`) was red on #616 while the local run was green. A format change
-  runs that check by hand until the script includes it.
 - A planner bound that drops must be checked against the run's reservation, stage by
   stage, on a graph larger than the block slack: #616's smaller plan was refused by the
   run it planned.
