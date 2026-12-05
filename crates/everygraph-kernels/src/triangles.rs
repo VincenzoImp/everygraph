@@ -16,7 +16,7 @@
 //! - **Intersection.** Each triangle `v < u < w` in rank is found once, from `v`: `w`
 //!   is in the forward list of `u`, and after `u` in that of `v`. The two are
 //!   intersected by merge, or by galloping through the longer one when it is more than
-//!   [`SKEW`] times the other. Ranks, not ids, take 19% fewer instructions and 15% fewer
+//!   `SKEW` times the other. Ranks, not ids, take 19% fewer instructions and 15% fewer
 //!   cycles on orkut at 16 threads (exploratory, `perf stat` on a loaded host, PR of
 //!   #51).
 //! - **Counts per node.** The task of `v` counts its own triangles, and for each node of
@@ -196,26 +196,27 @@ fn orient<'s, 'g, S: Source>(
     let before = |a: u32, b: u32| rank[ix(a.into())] < rank[ix(b.into())];
     let mut neighbours = NodeArray::try_from_fn(memory, "triangle neighbours", n, |_| 0_u32)?;
     let mut offsets = NodeArray::try_from_fn(memory, "forward offsets", n + 1, |_| 0_u64)?;
-    // The chunks are the reduction blocks; their first nodes and the end, and later the
-    // ends of their forward lists, are 12 bytes each.
-    let chunks = ix(blocks(out.nodes()).into()) + 1;
-    let _held = memory.reserve("triangle chunks", MemoryKind::Anonymous, 12 * chunks as u64)?;
-    let mut cuts = Vec::with_capacity(chunks);
-    cuts.extend((0..out.nodes()).step_by(ix(out.block_nodes().into())));
-    cuts.push(out.nodes());
-    debug_assert_eq!(cuts.len(), chunks);
+    // The chunks are the reduction blocks: their first nodes and the end.
+    let block = ix(out.block_nodes().into());
+    let cuts = NodeArray::try_from_fn(
+        memory,
+        "triangle chunks",
+        ix(blocks(out.nodes()).into()) + 1,
+        |i| u32::try_from(i * block).map_or(out.nodes(), |v| v.min(out.nodes())),
+    )?;
+    let cuts = one_segment(&cuts)?;
     let read = Read {
         out,
         inn,
         memory,
         batch,
-        cuts: &cuts,
+        cuts,
     };
     {
         let at = one_segment_mut(&mut offsets)?;
         let k = one_segment_mut(&mut neighbours)?;
         let rows = (&mut at[1..], k);
-        read.by_nodes(rows, &cuts, |first, (at, k), v, row| {
+        read.by_nodes(rows, cuts, |first, (at, k), v, row| {
             let (mut forward, mut all) = (0_u64, 0_u32);
             for u in row {
                 all += 1;
@@ -234,8 +235,10 @@ fn orient<'s, 'g, S: Source>(
     let at = &*at;
     let entries = ix(at[n]);
     let mut targets = NodeArray::try_from_fn(memory, "forward lists", entries, |_| 0_u32)?;
-    let mut ends = Vec::with_capacity(cuts.len());
-    ends.extend(cuts.iter().map(|&v| at[ix(v.into())]));
+    let ends = NodeArray::try_from_fn(memory, "triangle chunk ends", cuts.len(), |i| {
+        at[ix(cuts[i].into())]
+    })?;
+    let ends = one_segment(&ends)?;
     let fill = |first: u32, rows: &mut dyn Rows, v: u32, row: Neighbours<'_>| {
         let base = at[ix(first.into())];
         let list = ix(at[ix(v.into())] - base)..ix(at[ix(v.into()) + 1] - base);
@@ -260,11 +263,11 @@ fn orient<'s, 'g, S: Source>(
     let arcs = if inn.is_some() {
         let mut arcs = NodeArray::try_from_fn(memory, "forward arcs", entries, |_| 0_u8)?;
         let rows = (one_segment_mut(&mut targets)?, one_segment_mut(&mut arcs)?);
-        read.by_nodes(rows, &ends, |f, r, v, row| fill(f, r, v, row))?;
+        read.by_nodes(rows, ends, |f, r, v, row| fill(f, r, v, row))?;
         Some(arcs)
     } else {
         let rows = one_segment_mut(&mut targets)?;
-        read.by_nodes(rows, &ends, |f, r, v, row| fill(f, r, v, row))?;
+        read.by_nodes(rows, ends, |f, r, v, row| fill(f, r, v, row))?;
         None
     };
     drop(ranked);
