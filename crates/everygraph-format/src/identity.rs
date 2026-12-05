@@ -861,6 +861,11 @@ pub(crate) fn in_lists<S: ByteSource>(
                 )
                 .map_err(|_| Stop::Bad(v, "its record does not decode"))?;
             for &t in &list[..d] {
+                // The data part is read again: a source that changed since the scan must
+                // not reach the counter with a target outside it.
+                if t >= index.nodes() {
+                    return Err(Stop::Bad(v, "a neighbour is not below the number of nodes"));
+                }
                 counter.add(v, t);
             }
         }

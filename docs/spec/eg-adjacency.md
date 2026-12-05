@@ -242,6 +242,11 @@ offset  size     field
   in-adjacency's (§ 3.2), whether the file holds it or not; for an in-adjacency they are
   the out-adjacency's; for an undirected graph they are its own lists. A writer that has
   not counted them writes version 1.
+- **Unchecked counts.** A planner reads `max_degree` and the in-lists as a record gives
+  them, checked only by the rules of § 5, so a record can say less than the lists hold.
+  The run sizes every buffer from the index and the lists it reads, under the memory
+  budget's ledger: a record that lies low turns a plan that fits into a typed refusal
+  during the run, never into more memory than the budget.
 - **Lines.** Line `i` holds the nodes `16·i … 16·i + 15`. Sixteen nodes is a fixed
   resolution of id locality, not the size of a cache line: a reader that needs the count
   at another width (8-byte values, 128-byte lines) counts it from the index. At this

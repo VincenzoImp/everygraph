@@ -324,6 +324,10 @@ fn bytes_that_break_a_rule_are_refused() {
     assert!(matches!(parse(&set(72, word(72) + 1, 8)), Ok(Some(_))));
     assert!(matches!(parse(&set(80, word(80) + 1, 8)), Ok(Some(_))));
     assert!(matches!(parse(&set(in_at, 40, 8)), Ok(Some(_))));
+    let most = 4 * entries + (entries + 3 * entries.min(40)) / 4;
+    assert!(matches!(parse(&set(in_at + 8, most, 8)), Ok(Some(_))));
+    let least = entries + entries.div_ceil(4);
+    assert!(matches!(parse(&set(in_at + 8, least, 8)), Ok(Some(_))));
     assert!(matches!(
         parse(&set(in_at + 8, word(in_at + 8) + 1, 8)),
         Ok(Some(_))

@@ -81,7 +81,7 @@ pub use stats::{
 };
 pub use stream::{
     IndexBuilder, append_record, encode_events, events_section_bytes, index_bytes_bound,
-    record_bound,
+    record_bound, record_bytes,
 };
 
 /// Why index bytes were refused by [`AdjacencyIndex::parse`] or data bytes by

@@ -929,10 +929,22 @@ fn the_adjacency_of_a_result_is_checked_but_is_not_the_graph() {
 fn stats_of_version(older: bool, damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut lists = triangle();
     lists[3].push(3);
+    stats_file(&lists, "false", older, damage)
+}
+
+/// The graph of `lists`, `directed` or not, and its `.stats` section as
+/// [`stats_of_version`] writes it.
+fn stats_file(
+    lists: &[Vec<u32>],
+    directed: &str,
+    older: bool,
+    damage: impl Fn(&mut Vec<u8>),
+) -> Vec<u8> {
     let (mut offsets, mut targets) = (vec![0u64], Vec::new());
     let mut counts = ListCounts::default();
-    let mut in_lists = InListsCounter::new(&Memory::unlimited(), 4).unwrap();
-    for (v, list) in (0..).zip(&lists) {
+    let nodes = u32::try_from(lists.len()).unwrap();
+    let mut in_lists = InListsCounter::new(&Memory::unlimited(), nodes).unwrap();
+    for (v, list) in (0..).zip(lists) {
         counts.add_list(v, list.iter().copied());
         for &t in list {
             in_lists.add(v, t);
@@ -943,7 +955,7 @@ fn stats_of_version(older: bool, damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let e = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&e.index).unwrap();
     let mut w = Writer::create(Mem::default()).unwrap();
-    add_adjacency(&mut w, "adjacency.out", &lists, None);
+    add_adjacency(&mut w, "adjacency.out", lists, None);
     let hash = |name| w.get(name).unwrap().hash;
     let binding =
         AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
@@ -958,10 +970,42 @@ fn stats_of_version(older: bool, damage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     seal(
         &mut w,
         "provenance/ingest",
-        built_with(&[("directed", "false"), ("self_loops", "keep")]),
+        built_with(&[("directed", directed), ("self_loops", "keep")]),
     );
     w.commit().unwrap();
     w.into_sink().into_inner()
+}
+
+/// `verify --deep` counts the in-lists of a graph of many groups (more than `GROUP`
+/// nodes), whose records it reads a piece at a time: a sound record is intact, and one
+/// whose in-lists' data bytes or longest in-list is off by one is a problem.
+#[test]
+fn the_in_lists_of_a_graph_of_many_groups_are_counted_again() {
+    let n = 70_000_u32;
+    let lists: Vec<Vec<u32>> = (0..n)
+        .map(|v| {
+            let mut l = vec![(v + 1) % n, (v * 7 + 3) % n, (v / 3) % n];
+            l.sort_unstable();
+            l.dedup();
+            l
+        })
+        .collect();
+    let sound = stats_file(&lists, "true", false, |_| {});
+    let report = check(&sound, Depth::Deep);
+    assert!(
+        report.is_intact() && report.unchecked.is_empty(),
+        "{report:?}"
+    );
+    for (from_end, what) in [(8, "in-lists' data bytes"), (16, "longest in-list")] {
+        let file = stats_file(&lists, "true", false, |b| {
+            let at = b.len() - from_end;
+            b[at] += 1;
+        });
+        assert_eq!(
+            problems(&file)[0].what,
+            format!("its {what} differ from the lists")
+        );
+    }
 }
 
 /// [`stats_of_version`] 2.

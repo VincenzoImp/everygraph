@@ -31,7 +31,8 @@
 //! graph identity ([`identity`](crate::identity)), a piece of a group at a time; from a
 //! source that is not mapped, each piece's bytes are read into a buffer reserved against
 //! the caller's [`Memory`], so the memory used is that of the largest pieces, not of the
-//! file. Symmetry and transposition are compared through a sum of pair hashes, each
+//! file; but a `.stats` record of version 2 has its in-lists counted again on one thread,
+//! with 8 bytes a node (adjacency spec § 5). Symmetry and transposition are compared through a sum of pair hashes, each
 //! times the pair's stored events, in constant memory per group. Each provenance record is decoded once.
 //!
 //! The identifier dictionary (`ids.*`) is checked by `everygraph_ingest::ids`, which this

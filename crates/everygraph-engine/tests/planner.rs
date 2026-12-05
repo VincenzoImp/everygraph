@@ -978,6 +978,138 @@ fn the_in_lists_a_file_lacks_are_planned_from_its_statistics() {
     }
 }
 
+/// A directed band of `n` nodes, each `v` listing `v + 1 … v + 5`, in a file without its
+/// in-adjacency: its in-lists, as the statistics count them, take far fewer bytes than
+/// their bound.
+fn band(n: u32) -> Stored {
+    let mut offsets = vec![0];
+    let mut targets = Vec::new();
+    for v in 0..n {
+        targets.extend((v + 1..=v.saturating_add(5)).take_while(|&t| t < n));
+        offsets.push(targets.len() as u64);
+    }
+    let mut s = Stored::new(offsets, targets, true);
+    s.inn = None;
+    s
+}
+
+/// Plans `op` on `g`, the graph of `s` as its file's statistics give it, at the smallest
+/// budget the plan names, and runs it in the plan's ledger (the budget less the reserve
+/// and the open graph). Returns the plan, the run, and its ledger's stages.
+fn at_smallest(s: &Stored, g: &Graph, op: &Call) -> (Plan, Result<Table, RunError>, Arc<Apart>) {
+    let refused = planner::plan(op, g, &machine(), &request(1, Force::default())).unwrap();
+    let smallest = refused
+        .refusal()
+        .unwrap()
+        .shortfall
+        .as_ref()
+        .unwrap()
+        .smallest_budget_bytes
+        .unwrap();
+    let plan = planner::plan(op, g, &machine(), &request(smallest, Force::default())).unwrap();
+    assert!(plan.fits(), "{plan}");
+    let accountant = Arc::new(Apart::new(Budget::new(plan.ledger() - g.held), &[]));
+    let memory = Memory::from(Arc::clone(&accountant));
+    let lists = s.lists(plan.regime() == Regime::Mapped);
+    let begin = |p: &planner::Phase| accountant.begin(p.name);
+    let out = execute(&plan, &lists, &memory, &mut Session::new(), &begin);
+    (plan, out, accountant)
+}
+
+/// The build of the in-lists reserves what its plan counts from the statistics, stage by
+/// stage, on a graph where their bound is far above their size (1.5 MB more on 100,000
+/// nodes, above the slack of a block of out-lists): the run at the smallest budget fits
+/// its ledger. `n = 2,000,000` is the case the review of PR 616 found refused at
+/// 115,068,735 bytes.
+fn in_lists_build_stays_within_its_plan(n: u32, smallest: Option<u64>) {
+    let s = band(n);
+    let g = s.graph();
+    let bound = everygraph_engine::represent::in_lists_bound(&Graph {
+        in_size: None,
+        ..g.clone()
+    });
+    assert!(g.in_size.unwrap().data_bytes + (1 << 20) < bound.data_bytes);
+    for op in [pagerank("full"), kcore()] {
+        let (plan, out, accountant) = at_smallest(&s, &g, &op);
+        assert!(plan.in_lists().is_some(), "{plan}");
+        if let (Some(budget), "pagerank") = (smallest, op.name()) {
+            assert_eq!(plan.budget(), budget);
+        }
+        out.unwrap_or_else(|e| panic!("{n} {}: {e}\n{plan}", op.name()));
+        let what = format!("band {n} {}", op.name());
+        let counted = plan.peak_bytes() - plan.reserve() - g.held;
+        assert!(accountant.budget.peak() <= counted, "{what}");
+        check_stages(&plan, &accountant, g.held, &what);
+    }
+}
+
+#[test]
+fn the_in_lists_build_reserves_what_its_plan_counts() {
+    in_lists_build_stays_within_its_plan(100_000, None);
+}
+
+#[test]
+#[ignore = "2,000,000 nodes: run in a release build, under a memory limit"]
+fn the_in_lists_build_reserves_what_its_plan_counts_on_two_million_nodes() {
+    in_lists_build_stays_within_its_plan(2_000_000, Some(115_068_735));
+}
+
+/// Statistics that lie low (a longest list at the bottom of its bucket, in-lists at the
+/// least size the record's rules allow) give a plan that fits a smaller budget than the
+/// graph needs. The run reserves what the lists hold: it fits the ledger, or the ledger
+/// refuses it with a typed error. It never holds more than the budget, nor panics.
+#[test]
+fn statistics_that_lie_low_give_a_typed_refusal_or_a_run_within_the_ledger() {
+    // Lists of far nodes, so that the in-lists' words take 3 bytes, not the 1 byte the
+    // least size gives them.
+    let n = 100_000_u32;
+    let (mut offsets, mut targets) = (vec![0], Vec::new());
+    for v in 0..n {
+        let mut list: Vec<u32> = (1..=5_u64)
+            .map(|k| ((u64::from(v) * 7919 + k * 104_729) % u64::from(n)) as u32)
+            .collect();
+        list.sort_unstable();
+        list.dedup();
+        targets.extend(list);
+        offsets.push(targets.len() as u64);
+    }
+    let mut s = Stored::new(offsets, targets, true);
+    s.inn = None;
+    let truth = s.graph();
+    let entries = truth.entries;
+    let lying = Graph {
+        // 5 lies in the bucket of 4 to 7.
+        max_degree: truth.max_degree.min(4),
+        in_size: Some(InLists {
+            data_bytes: entries + entries.div_ceil(4),
+            max_degree: u32::try_from(entries.div_ceil(u64::from(truth.nodes))).unwrap(),
+        }),
+        ..truth.clone()
+    };
+    let mut refused = 0;
+    for op in operations(truth.nodes) {
+        if op.needs(true).is_err() {
+            continue;
+        }
+        let unbounded = planner::plan(&op, &lying, &machine(), &request(1, Force::default()))
+            .unwrap()
+            .unbounded()
+            .is_some();
+        if unbounded {
+            continue;
+        }
+        let (plan, out, accountant) = at_smallest(&s, &lying, &op);
+        let ledger = plan.ledger() - lying.held;
+        assert!(accountant.budget.peak() <= ledger, "{}", op.name());
+        match out {
+            Ok(_) => {}
+            Err(RunError::Kernel(everygraph_kernels::edge_map::Error::Memory(_))) => refused += 1,
+            Err(e) => panic!("{}: {e}", op.name()),
+        }
+    }
+    assert!(refused > 0, "the lie was never caught by the ledger");
+}
+
 /// The edge list `text` built into a graph file by the ingest, with its in-adjacency or
 /// not; and the same file without its `.stats` sections.
 fn built(text: &str, directed: bool, in_adjacency: bool) -> [Vec<u8>; 2] {
@@ -2141,37 +2273,6 @@ fn twitter_plans_a_raw_copy_in_parts_of_one_segment() {
         assert!(plan.fits() && plan.peak_bytes() <= budget);
     }
     eprintln!("twitter raw copy: {} parts", parts.len());
-    // The same graph without its in-adjacency: the smallest budget of a PageRank that
-    // builds the in-lists, with their size as a version-2 record gives it and without.
-    let lacking = Graph {
-        inn: None,
-        in_size: graph.inn,
-        ..graph.clone()
-    };
-    let unknown = Graph {
-        in_size: None,
-        ..lacking.clone()
-    };
-    for (name, g) in [("counted", &lacking), ("bound", &unknown)] {
-        let plan = planner::plan(
-            &pagerank("full"),
-            g,
-            &machine(),
-            &request(1, Force::default()),
-        );
-        let smallest = plan
-            .unwrap()
-            .refusal()
-            .unwrap()
-            .shortfall
-            .as_ref()
-            .unwrap()
-            .smallest_budget_bytes;
-        eprintln!(
-            "twitter in-lists {name}: {:?}; pagerank's smallest budget {smallest:?}",
-            everygraph_engine::represent::in_lists_bound(g)
-        );
-    }
 }
 
 /// Lists of `n` nodes from `m` seeded arcs (both ways when not `directed`), each pair
