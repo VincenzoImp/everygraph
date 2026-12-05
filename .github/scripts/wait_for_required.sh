@@ -21,7 +21,7 @@ for _ in $(seq 90); do
       exit 0
     fi
     state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '
-      [.jobs[] | select(.name | test("^test [0-9]+/[0-9]+$"))] as $t
+      [.jobs[] | select(.name | startswith("test "))] as $t
       | ([.jobs[] | select(.name == "build" and .status == "completed" and .conclusion != "success")] | length) as $failed
       | if $failed > 0 then "build-ended"
         elif ($t | length) > 0 and all($t[]; .status == "in_progress" or .status == "completed") then "started"

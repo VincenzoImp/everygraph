@@ -20,8 +20,18 @@ slow-timeout = { period = "120s", terminate-after = 10 }
 [profile.determinism]
 slow-timeout = { period = "120s", terminate-after = 15 }
 
-# The longest tests start first, so that no test partition of CI ends on one of them
-# (PR run 47523331284: 40 to 114 s each, where most tests take under a second).
+# The tests that take a minute or more on a CI runner (PR runs 47523331284 and
+# 47532008021: 60 to 114 s each, where most tests take under a second). CI runs them in
+# a job of their own beside the hash partitions (`group(long)`), longest first.
+[test-groups]
+long = { max-threads = "num-cpus" }
+
 [[profile.default.overrides]]
-filter = 'package(everygraph-determinism) | binary_id(everygraph-memtest::no_oom) | binary_id(everygraph-bench::matrix) | binary_id(everygraph-bench::stats) | binary_id(everygraph-community::hierarchy) | binary_id(everygraph-engine::planner)'
+filter = """
+test(=kernels_give_the_same_bits_everywhere) | test(=untracked_heap_does_not_grow_with_the_graph)
+| test(=every_kernel_gives_the_same_bits_on_a_view_as_a_mask_and_materialized)
+| test(=every_read_mode_gives_the_hashes_of_linux) | test(=leiden_gives_the_same_bits_everywhere)
+| test(=ratio_intervals_cover_the_true_ratio)
+"""
+test-group = "long"
 priority = 100

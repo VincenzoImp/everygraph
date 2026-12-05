@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Durations of recent CI runs, for the sweep (CLAUDE.md § 6) and for issue #572.
+"""Durations of recent CI runs: the table of the sweep (CLAUDE.md § 6).
 
 For the last N completed, not cancelled runs of ci.yml on pull requests and on pushes
 to main, it prints: the wall time of each run (first job queued to last job done), its

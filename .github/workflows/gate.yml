@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The regression gate (#55; bench/specs/gate.toml, bench/README.md "The regression
-# gate"): the pull request's base and its merge commit, built in two parallel jobs, then
-# run in paired, interleaved rounds of one harness run on one free runner. The verdict
+# gate"): the pull request's base and its merge commit, built in two parallel jobs, each
+# linked in 4 code layouts, then run in paired, interleaved rounds of one harness run on
+# one free runner, the layouts pooled. The verdict
 # of each pair comes from ratios inside this job; no time is compared with a number from
 # another run or another machine (REPORT § 8.3). The job fails when a pair is slower by
 # more than δ, or has too few rounds to judge.
@@ -102,11 +103,20 @@ jobs:
         with:
           key: gate
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: cargo build --release
+      # As the spec's prepare steps: the same code, its functions in 4 orders (lld). A
+      # push only warms the cache: one layout.
+      - name: cargo build --release, 4 code layouts
+        env:
+          LAYOUTS: ${{ github.event_name == 'push' && '1' || '1 2 3 4' }}
         run: |
-          cargo build --release --locked -p everygraph-bench -p everygraph-cli
+          cargo build --release --locked -p everygraph-cli
           mkdir -p out
-          cp target/release/everygraph-bench target/release/everygraph out/
+          cp target/release/everygraph out/
+          for l in $LAYOUTS; do
+            cargo rustc --release --locked -p everygraph-bench --bin everygraph-bench -- -C "link-arg=-Wl,--shuffle-sections=*=$l"
+            mkdir -p "out/layout-$l"
+            cp target/release/everygraph-bench "out/layout-$l/"
+          done
           git rev-parse HEAD > out/revision
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -139,12 +149,12 @@ jobs:
           key: gate-data-${{ hashFiles('datasets/datasets.toml', 'bench/specs/gate.toml', 'crates/everygraph-format/src/**', 'crates/everygraph-ingest/src/**') }}
       - name: everygraph-bench run gate
         run: |
-          chmod +x bench/work/gate/*/everygraph*
+          chmod +x bench/work/gate/*/everygraph bench/work/gate/*/layout-*/everygraph-bench
           mkdir -p data
           echo "base $(cat bench/work/gate/base/revision), head $(cat bench/work/gate/head/revision)" >> "$GITHUB_STEP_SUMMARY"
           set +e
-          bench/work/gate/head/everygraph-bench run gate --interleave --seed "$GITHUB_RUN_ID" \
-            --compare-by build=base --data data --out gate.jsonl > gate.md
+          bench/work/gate/head/layout-1/everygraph-bench run gate --interleave --seed "$GITHUB_RUN_ID" \
+            --compare-by build=base --pool layout --data data --out gate.jsonl > gate.md
           status=$?
           awk '/^## Paired rounds/{p=1} p' gate.md >> "$GITHUB_STEP_SUMMARY"
           exit $status

@@ -234,16 +234,18 @@ jobs:
         run: cargo test -p everygraph-core --no-default-features --locked
 
   # The archive is unpacked where the build job built it, so that the paths compiled into
-  # the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold.
+  # the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold. The tests of a minute or
+  # more (test group `long`, .config/nextest.toml) run in a job of their own, so that no
+  # hash partition gathers several of them.
   test:
-    name: test ${{ matrix.partition }}/4
+    name: test ${{ matrix.part }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3, 4]
+        part: ["1/4", "2/4", "3/4", "4/4", long]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -276,10 +278,12 @@ jobs:
           sudo mount -t tmpfs -o "size=256k,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/eg-small-disk
           echo "EVERYGRAPH_TEST_SMALL_DISK=/mnt/eg-small-disk" >> "$GITHUB_ENV"
       - name: nextest
-        run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst"
-          --workspace-remap . --extract-to . --extract-overwrite
-          --partition hash:${{ matrix.partition }}/4
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = long ]; then set -- -E 'group(long)'; else set -- -E 'not group(long)' --partition "hash:$PART"; fi
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" \
+            --workspace-remap . --extract-to . --extract-overwrite "$@"
 
   wasm:
     name: wasm32
@@ -791,17 +795,11 @@ jobs:
     defaults:
       run:
         shell: bash
-    # On a pull request everygraph-determinism is built with the five crates, so that its
-    # read modes test shares their build; nextest then runs only that test of it. Built
-    # alone, it compiled the crates again with other features (3.7 min on Windows).
     env:
       PACKAGES: >-
         ${{ inputs.packages || (github.event_name == 'pull_request'
-        && '-p everygraph-core -p everygraph-io -p everygraph-format -p everygraph-ingest -p everygraph-cli -p everygraph-py -p everygraph-determinism'
+        && '-p everygraph-core -p everygraph-io -p everygraph-format -p everygraph-ingest -p everygraph-cli -p everygraph-py'
         || '--workspace --exclude everygraph-memtest') }}
-      FILTER: >-
-        ${{ (inputs.packages || github.event_name != 'pull_request') && 'all()'
-        || 'not package(everygraph-determinism) | binary(read_modes)' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -822,17 +820,56 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       # The adjacency codec's tests run its SIMD decoder for the platform (NEON on
-      # arm64). everygraph-determinism's read modes test: a stream of a graph file reads
-      # direct on Linux and buffered on macOS and Windows, and gives the hashes recorded
-      # on Linux x86-64. nextest does not run doc tests, hence the second command.
+      # arm64). The read modes test runs in its own job. nextest does not run doc tests,
+      # hence the second command.
       - name: nextest
         run: |
-          cargo nextest run $PACKAGES -E "$FILTER" --no-tests=warn --locked
+          cargo nextest run $PACKAGES -E 'not binary_id(everygraph-determinism::read_modes)' --no-tests=warn --locked
           cargo test $PACKAGES --doc --locked
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
       - name: wasm32 build (core, no default features)
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
+
+  # A stream of a graph file reads direct on Linux and buffered on macOS and Windows, and
+  # gives the hashes recorded on Linux x86-64 (everygraph-determinism's read modes test).
+  # Beside the platforms job: its crates build with other features than the platforms
+  # job's (3.7 min on Windows, PR run 47523331284).
+  read-modes:
+    name: read modes (${{ matrix.os }})
+    needs: lint
+    if: needs.lint.outputs.platform == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(
+            inputs.platform == 'macos' && '["macos-15"]'
+            || inputs.platform == 'windows' && '["windows-2025"]'
+            || inputs.platform == 'linux-arm' && '["ubuntu-24.04-arm"]'
+            || '["macos-15", "windows-2025", "ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: read modes
+        run: cargo nextest run -p everygraph-determinism --test read_modes --locked
 
   # Each fuzz target's committed corpus, once (CONTRIBUTING.md, "Fuzzing"). The longer
   # runs are in fuzz.yml.
@@ -942,7 +979,7 @@ jobs:
   # The one check a merge waits for: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
-    needs: [lint, build, doctests, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, fuzz-replay, fuzz-release]
+    needs: [lint, build, doctests, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, read-modes, fuzz-replay, fuzz-release]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
