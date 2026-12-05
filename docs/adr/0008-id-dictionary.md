@@ -198,7 +198,7 @@ read equals scratch written in B; in A every file is read at least once.
 Consequences: `ids/` is kept (6,447 source lines before, 6,448 after). Its 1 GiB caps now
 follow the segment rule of ADR 0002 (same pull request): the prefix index takes
 more than 2^26 keys, and reserves exactly what it holds (83 M text keys built and searched
-under a 4 GiB budget, ABOVE226). The per-worker tables' scratch goes to
+under a 4 GiB budget: heap peak 4.16 GB; the index alone reserved 3.06 GB and allocated 9 bytes more, its key buffer). The per-worker tables' scratch goes to
 `x-scale-01-ingest-at-scale`.
 
 ## Rules for files built by appends (2026-11-25, ADR 0028; for #111, not built in 0.1)
