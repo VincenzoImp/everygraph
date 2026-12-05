@@ -9,9 +9,14 @@ labels: type:feature, area:algorithms, P1, risk:medium, size:M
 
 **Design.** Production practice first: GAP's sliding queue with per-thread buffers merged at the end of a level; Ligra's sparse frontiers; Galois' worklists. Candidates: per-worker next buffers merged in node order (determinism kept); drains sized by the marked words, not by `n / 2^18`; one fork-join per level instead of one per phase. Each is measured by an interleaved A/B in the harness of `lab/f2-04-bfs-parents`, against GAP on europe-osm and roadNet-CA and without loss on orkut, with instructions and cycles beside time.
 
+**Also here: the test gaps the review of PR #649 found** (review comment on pull request 649). The marks tree is never tested at depths 4 and 5 (above 2^24 nodes: europe-osm, a path of 2^26 nodes): a mutant that swaps the lengths of two levels passes every test. The test of "the smallest frontier node is the parent" kills its mutant by a race, 8 of 10 runs on one processor. ADR 0014 says parents cost 1.15× of BFS without them; the measured values are 1.18 (orkut) and 1.17 (roadNet-CA). `NodeSet::clear` and `drain_into` walk the tree more often than needed.
+
 **Acceptance criteria**
 - [ ] The per-level cost before and after on europe-osm and roadNet-CA (instructions per level), and the ratio to GAP, exploratory, with the commands
 - [ ] No loss on a social graph (orkut) and on a path; the same parents and distances at every thread count
 - [ ] The gap that remains has its cause recorded
+- [ ] A unit test of the marks alone at words 0, 1, 64, 65, 4096, 4097, 2^18, 2^18 + 1, 2^24, 2^24 + 1 and 2^26: the level lengths, the bytes `Counts::node_set` declares, the marked words listed, every level empty after `clear`
+- [ ] The claim rule of BFS is a small type tested without a race: a later smaller frontier node replaces the parent, and the node is closed at the next level; the race test stays as the end-to-end check
+- [ ] ADR 0014 states the measured cost of parents
 
 **Depends on** {{#f2-04-bfs-parents}}
