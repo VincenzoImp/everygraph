@@ -66,20 +66,19 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 **Pull requests**
 
 - One issue → one branch named after the issue file (`f1-03-node-array`) → one pull
-  request that says `Closes #N`. The size of a pull request is chosen for the fastest
-  path to a correct merge: closely related low-risk issues may go in one pull request
+  request that says `Closes #N`. A pull request's size is chosen for the fastest path
+  to a correct merge: closely related low-risk issues may go in one pull request
   that closes them all; `risk:high` memory, format and `unsafe` work goes in slices of one
   mechanism each, because a large pull request of that kind costs several review rounds.
-  A pull request that builds one slice says `Part of #N`, and the issue file then lists
-  what is left.
+  A pull request of one slice says `Part of #N`.
 - The pull request copies the issue's acceptance criteria as a checklist. Tick a box only
   with its evidence beside it: a test name, a result file, or a command and its output.
-- If a criterion cannot be met, do not quietly relax it. Record the measured value and
-  the reason; then change the issue text and republish, or open a follow-up. A gap to the
-  best known implementation is a finding: it goes, with its cause, into an issue.
-- A pull request that closes an issue, or a slice of one, also updates every
-  forward-looking reference to it (`rg '#N|<issue-file>'`), and moves each leftover
-  criterion to a named open issue.
+- A criterion that cannot be met is not quietly relaxed: the pull request records the
+  measured value and the reason; a gap is a finding (§ 3).
+- An issue file is not edited once its work starts: evidence goes in the pull request,
+  leftovers in a new issue. Code pull requests never edit `design/DECISIONS.md` or
+  `docs/DESIGN.md` § 4: the coordinator adds the rows after the merge, from the body.
+  A pull request updates each forward-looking reference to its issue (`rg '#N|<file>'`).
 - A milestone that must not change results commits its baseline (the hashes it compares
   against) in its first pull request.
 - Anything a user sees or types is built to the approved design. Read the issue's "Design
@@ -162,8 +161,8 @@ follow-up. After each merge, check the CI run of `dev`. Tier 0 changes merge at 
 
 `docs/DESIGN.md` lists the decisions with their evidence; each has an ADR under
 `docs/adr/`. To change one: write or amend the ADR (context, measurement, decision,
-consequences), update DESIGN.md in the same pull request, and note it in STATE.md. Do not
-drift by implementing something different.
+consequences) in the pull request; after the merge the coordinator updates DESIGN.md § 4
+and STATE.md. Do not drift by implementing something different.
 
 ## 6. Subagents
 
