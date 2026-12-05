@@ -7,10 +7,13 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 
 **Context.** Found while building {{#f1-34-explain}} (PR #673): the three copies of `size()` (engine, command line, Python) round after choosing the unit, so a value just below a unit boundary prints with one digit too many. The same plan also showed a plan decided after counting choose its regime on a peak above the budget, so its reason reads "the state leaves 0 B of it".
 
+The command line's `wrap` (`render.rs`) can also split a figure from its unit ("3.5" at the end of a line, "GB" on the next) in a refusal (PR #673's fix round).
+
 **Design.** One `size()` (the engine's; the command line and Python call it), rounding before the unit is chosen. The regime of a plan decided after counting is chosen on what the run holds until its checkpoint, or its reason is not printed until it is counted.
 
 **Acceptance criteria**
 - [ ] One `size()`; a property test over every boundary of every unit (`x.95`, `x99.95`, `999.95`) checks the digits and the unit
 - [ ] A plan decided after counting prints no reason that says the state leaves 0 B
+- [ ] `wrap` never breaks a line between a figure and its unit
 
 **Depends on** {{#f1-34-explain}}
