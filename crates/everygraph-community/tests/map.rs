@@ -5,11 +5,12 @@
 //! - Oracle: on planted, nested, ring and oracle-corpus graphs, every rule of the tree
 //!   is checked by code of its own: node counts, fan-out, kinds on every path, the
 //!   partition kept exactly, every split equal to Leiden run on the region's subgraph
-//!   built here, every leaf above the leaf size one Leiden cannot split, aggregates that
+//!   built here (modularity, or the Constant Potts Model at a density counted here),
+//!   every leaf above the leaf size one Leiden cannot split, aggregates that
 //!   keep the largest children, and the super level equal to Leiden at its resolution
 //!   with a majority vote done here, at the largest resolution that meets the cover.
 //! - Metamorphic: the subtree of a community equals the map of that community's
-//!   subgraph alone.
+//!   subgraph alone, renumbered, with either objective.
 //! - Stored: the strictest readers find the file intact; the kinds and the partition
 //!   read back are the tree's; the bytes are the same at 1, 3 and 8 threads.
 //! - The super level's rule on rebuilds; refused options and budgets; a forged kind
@@ -31,7 +32,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use everygraph_community::map::{self, Kind, MapOptions, MapTree, StoredMap, SuperLevel};
-use everygraph_community::{Options, leiden};
+use everygraph_community::{Objective, Options, leiden};
 use everygraph_core::{
     Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, Reservation, par,
 };
@@ -163,10 +164,6 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
         (Kind::Root, 0),
         "{name}: the root"
     );
-    let sub = Options {
-        resolution: 1.0,
-        ..o.leiden
-    };
     for x in 0..r {
         let (kids, members) = (&v.kids[x as usize], &v.members[x as usize]);
         assert_eq!(
@@ -217,7 +214,27 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
                 );
                 continue;
             }
-            let found = run(&lists.induced(members), &sub);
+            let alone = lists.induced(members);
+            let k = members.len() as f64;
+            let pairs = (0..members.len() as u32)
+                .map(|i| {
+                    alone
+                        .list(i)
+                        .iter()
+                        .map(|&j| if j == i { 2 } else { 1 })
+                        .sum::<u64>()
+                })
+                .sum::<u64>() as f64
+                / 2.0;
+            let sub = Options {
+                objective: o.region_objective,
+                resolution: match o.region_objective {
+                    Objective::Modularity => 1.0,
+                    Objective::Cpm => pairs / (k * (k - 1.0) / 2.0),
+                },
+                ..o.leiden
+            };
+            let found = run(&alone, &sub);
             let mut got: Vec<Vec<u32>> = parts
                 .iter()
                 .map(|&c| v.members[c as usize].clone())
@@ -421,6 +438,14 @@ fn graphs() -> Vec<(String, Lists, Option<Vec<u32>>)> {
     ] {
         out.push((name.to_owned(), Lists::from_pairs(n, &pairs), None));
     }
+    // Loops on half the nodes: they count in a region's density.
+    let (n, mut pairs) = nested(&[400, 8], &[6, 1, 0], 4);
+    pairs.extend((0..n).step_by(2).map(|v| (v, v)));
+    out.push((
+        "nested 8x400, loops".to_owned(),
+        Lists::from_pairs(n, &pairs),
+        None,
+    ));
     // 90 cliques as the partition: a super level.
     let (n, pairs) = ring(90, 4);
     let cliques = (0..n).map(|v| v / 4).collect();
@@ -460,8 +485,12 @@ fn every_map_tree_keeps_its_rules_and_matches_the_oracle() {
         leaf: 16,
         ..MapOptions::default()
     };
+    let cpm = MapOptions {
+        region_objective: Objective::Cpm,
+        ..small.clone()
+    };
     for (name, lists, partition) in graphs() {
-        for o in [MapOptions::default(), small.clone()] {
+        for o in [MapOptions::default(), small.clone(), cpm.clone()] {
             let (partition, t) = tree(&lists, partition.as_deref(), &o);
             rules(&name, &lists, &partition, &t, &o);
             let s = &t.shape;
@@ -556,37 +585,45 @@ fn subtree(t: &MapTree, root: u32, name: impl Fn(u32) -> u32) -> Vec<(Vec<u32>, 
 fn a_community_alone_gives_the_subtree_it_has_in_the_whole_map() {
     let (n, pairs) = nested(&[40, 8, 6], &[6, 2, 1, 0], 7);
     let lists = Lists::from_pairs(n, &pairs);
-    let o = MapOptions {
-        fan_out: 4..=6,
-        leaf: 20,
-        super_level: SuperLevel::Never,
-        ..MapOptions::default()
-    };
-    let (_, whole) = tree(&lists, None, &o);
-    let v = View::new(&whole);
-    let mut communities: Vec<u32> = (0..whole.parent.len() as u32)
-        .filter(|&x| whole.kind[x as usize] == Kind::Community)
-        .collect();
-    communities.sort_by_key(|&x| std::cmp::Reverse(whole.nodes[x as usize]));
-    let mut compared = 0;
-    for &c in communities.iter().take(3) {
-        let members = v.members[c as usize].clone();
-        if members.len() <= o.leaf as usize {
-            continue;
+    for region_objective in [Objective::Modularity, Objective::Cpm] {
+        let o = MapOptions {
+            fan_out: 4..=6,
+            leaf: 20,
+            region_objective,
+            super_level: SuperLevel::Never,
+            ..MapOptions::default()
+        };
+        let (_, whole) = tree(&lists, None, &o);
+        let v = View::new(&whole);
+        let mut communities: Vec<u32> = (0..whole.parent.len() as u32)
+            .filter(|&x| whole.kind[x as usize] == Kind::Community)
+            .collect();
+        communities.sort_by_key(|&x| std::cmp::Reverse(whole.nodes[x as usize]));
+        let mut compared = 0;
+        for &c in communities.iter().take(3) {
+            let members = v.members[c as usize].clone();
+            if members.len() <= o.leaf as usize {
+                continue;
+            }
+            let alone = lists.induced(&members);
+            let (_, part) = tree(&alone, Some(&vec![0; members.len()]), &o);
+            let first = (0..part.parent.len() as u32)
+                .find(|&x| part.kind[x as usize] == Kind::Community)
+                .unwrap();
+            let got = subtree(&whole, c, |u| u);
+            assert!(
+                got.len() > 1,
+                "{region_objective:?}: community {c} is not split"
+            );
+            assert_eq!(
+                subtree(&part, first, |u| members[u as usize]),
+                got,
+                "{region_objective:?}: community {c}"
+            );
+            compared += 1;
         }
-        let alone = lists.induced(&members);
-        let (_, part) = tree(&alone, Some(&vec![0; members.len()]), &o);
-        let first = (0..part.parent.len() as u32)
-            .find(|&x| part.kind[x as usize] == Kind::Community)
-            .unwrap();
-        assert_eq!(
-            subtree(&part, first, |u| members[u as usize]),
-            subtree(&whole, c, |u| u),
-            "community {c}"
-        );
-        compared += 1;
+        assert!(compared > 0);
     }
-    assert!(compared > 0);
 }
 
 /// `lists` and the map tree of `t` in one committed file, and its key.
@@ -651,6 +688,15 @@ impl Read {
 #[test]
 fn a_stored_map_reads_back_the_tree_its_counts_and_its_siblings_and_verifies() {
     let memory = Memory::unlimited();
+    let id = graph_file(&graphs()[0].1).graph_identity().unwrap();
+    let cpm = MapOptions {
+        region_objective: Objective::Cpm,
+        ..MapOptions::default()
+    };
+    assert_ne!(
+        map::key(id, &MapOptions::default()).unwrap(),
+        map::key(id, &cpm).unwrap()
+    );
     for (name, lists, partition) in graphs() {
         let o = MapOptions {
             fan_out: 2..=8,

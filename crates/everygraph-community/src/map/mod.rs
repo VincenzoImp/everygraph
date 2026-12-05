@@ -10,10 +10,10 @@
 //!   `2^-j` whose groups need at most `F − 1` (or, when none does, the try of the
 //!   smallest cover), each community of T in the group that holds most of its nodes.
 //! - **Below T**, every region of more than `leaf` nodes is split again by Leiden on
-//!   its own induced subgraph (its own null model: local modularity, resolution 1),
+//!   its own induced subgraph, with its own null model ([`MapOptions::region_objective`]),
 //!   until regions are that small or Leiden finds one community. Each region is solved
-//!   alone, so its split does not depend on the rest of the graph or on the order of
-//!   the work.
+//!   alone, with the run's seed, so its split depends only on its subgraph: not on the
+//!   rest of the graph, its id or the order of the work.
 //! - **Tails:** a region with more than `F` children keeps its `F − 1` largest and one
 //!   aggregate of the others, "+N smaller communities". The communities without an
 //!   edge are one aggregate of their own under the root.
@@ -39,7 +39,7 @@ use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
 use crate::aggregate::{Members, Parts, ix};
 use crate::array::{Whole, array};
 use crate::quality::communities;
-use crate::{Options, modularity};
+use crate::{Objective, Options, modularity};
 
 pub(crate) use check::check;
 pub use read::StoredMap;
@@ -91,13 +91,22 @@ impl Default for SuperLevel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapOptions {
     /// The options of the Leiden run that found the partition. The splits and the
-    /// super level run Leiden with them, at their own resolution.
+    /// super level run Leiden with them, at their own resolution; the splits with
+    /// their own objective.
     pub leiden: Options,
     /// The target fan-out: no region has more children than its end, and [`Shape`]
     /// reports the share of parents inside it. 8 to 64 by default.
     pub fan_out: RangeInclusive<u32>,
     /// Regions of more nodes than this are split again; 64 by default.
     pub leaf: u32,
+    /// What Leiden maximizes when it splits a region: the Reichardt–Bornholdt form at
+    /// resolution 1 with the region's own null model. [`Objective::Modularity`], the
+    /// default, is modularity on the region's subgraph. [`Objective::Cpm`] is the
+    /// Constant Potts Model at the region's edge density, `γ = L / (n(n − 1)/2)` with
+    /// `L` its pairs, a kept loop once (`leidenalg`'s `RBERVertexPartition`): free of
+    /// the resolution limit (Traag, Van Dooren and Nesterov 2011), so the communities
+    /// it finds at `γ` do not depend on the size of the graph around them.
+    pub region_objective: Objective,
     /// Automatic by default.
     pub super_level: SuperLevel,
 }
@@ -108,6 +117,7 @@ impl Default for MapOptions {
             leiden: Options::default(),
             fan_out: 8..=64,
             leaf: 64,
+            region_objective: Objective::Modularity,
             super_level: SuperLevel::default(),
         }
     }
@@ -386,6 +396,7 @@ pub fn build<S: Source>(
     })?;
     drop(region);
     let sub = Options {
+        objective: options.region_objective,
         resolution: 1.0,
         ..options.leiden
     };
