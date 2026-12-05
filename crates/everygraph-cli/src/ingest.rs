@@ -563,7 +563,8 @@ impl Run<'_> {
         result_block(output, bytes, &report, elapsed, self.style);
         if args.common.json {
             let kept: Vec<&str> = job.found().kept.iter().map(|p| p.name()).collect();
-            let document = file_document(job.id(), output, bytes, &report, &kept, elapsed);
+            let mut document = file_document(job.id(), output, bytes, &report, &kept, elapsed);
+            document["written"] = native::written(&job.wrote(), report.edges);
             let _ = writeln!(io::stdout(), "{document}");
         }
         Ok(())

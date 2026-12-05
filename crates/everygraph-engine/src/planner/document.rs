@@ -18,7 +18,7 @@ use super::{
 use crate::represent;
 
 /// For figures in text and in a document's floats.
-fn to_f64(x: u64) -> f64 {
+pub(super) fn to_f64(x: u64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
         reason = "a printed figure of a few digits"
@@ -28,7 +28,7 @@ fn to_f64(x: u64) -> f64 {
 }
 
 /// A size in powers of 10, one decimal below 100 (§ 2.6).
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
     let (mut value, mut unit) = (to_f64(bytes), 0);
     while value >= 1000.0 && unit < UNITS.len() - 1 {
@@ -769,6 +769,7 @@ impl Plan {
             "output": output,
             "fits": self.fits(),
             "refusal": self.refusal.as_ref().map(Refusal::document),
+            "measured": super::measured::document(self.measured.as_ref()),
         });
         if let Some(free) = free_disk {
             doc["scratch"]["free_bytes"] = json!(free);
@@ -875,6 +876,7 @@ impl fmt::Display for Plan {
             self.threads,
             advice.join(", ")
         )?;
+        super::measured::lines(f, self.measured.as_ref())?;
         if let Some(r) = &self.refusal {
             write!(f, "\n\n  Ways forward:")?;
             for w in &r.ways_forward {

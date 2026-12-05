@@ -190,6 +190,27 @@ fn with_threads_runs_the_facade_on_a_pool_of_that_size() {
     }
 }
 
+/// [`sum_over_threads`] runs its function once on each thread of the call's pool, or once
+/// without threads, and gives `None` when any thread does.
+#[test]
+fn a_sum_over_threads_counts_each_thread_of_the_pool_once() {
+    for threads in [1, 2, 5] {
+        let (sum, none) = with_threads(grain(threads), || {
+            let sum = sum_over_threads(|| Some(to_u64(rayon_index().map_or(1, |i| 1 << i))));
+            let none = sum_over_threads(|| rayon_index().filter(|&i| i > 0).map(to_u64));
+            (sum, none)
+        })
+        .unwrap();
+        let expected = if cfg!(feature = "parallel") {
+            (1 << threads) - 1
+        } else {
+            1
+        };
+        assert_eq!(sum, Some(expected), "threads {threads}");
+        assert_eq!(none, None, "threads {threads}");
+    }
+}
+
 /// The index of the current worker in the current pool, when there is one.
 fn rayon_index() -> Option<usize> {
     #[cfg(feature = "parallel")]

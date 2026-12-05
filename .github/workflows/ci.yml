@@ -921,6 +921,10 @@ jobs:
           tool: cargo-nextest@0.9.152
       - name: read modes
         run: cargo nextest run -p everygraph-determinism --test read_modes --locked
+      # A streamed run reads the bytes recorded on Linux x86-64 in each read mode, and
+      # times its reads and its processor time with the platform's clock.
+      - name: measured rates
+        run: cargo nextest run -p everygraph-engine --test measured --locked
 
   # Each fuzz target's committed corpus, once (CONTRIBUTING.md, "Fuzzing"). The longer
   # runs are in fuzz.yml.

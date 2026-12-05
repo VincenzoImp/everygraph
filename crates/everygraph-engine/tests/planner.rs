@@ -582,7 +582,7 @@ fn planned_with(
     )
     .unwrap();
     let lists = s.lists(plan.regime() == Regime::Mapped);
-    let out = execute(&plan, &lists, memory, session, &|p| begin(p.name)).map(|o| {
+    let out = execute(&plan, &lists, memory, session, &|p| begin(p.name), None).map(|o| {
         // A run reads in the read mode of its plan.
         if !plan.kept() {
             assert_eq!(o.run.read_mode, Some(plan.read_mode()), "{}", op.name());
@@ -1017,7 +1017,7 @@ fn at_smallest(s: &Stored, g: &Graph, op: &Call) -> (Plan, Result<Table, RunErro
     let memory = Memory::from(Arc::clone(&accountant));
     let lists = s.lists(plan.regime() == Regime::Mapped);
     let begin = |p: &planner::Phase| accountant.begin(p.name);
-    let out = execute(&plan, &lists, &memory, &mut Session::new(), &begin);
+    let out = execute(&plan, &lists, &memory, &mut Session::new(), &begin, None);
     (plan, out, accountant)
 }
 
@@ -1668,10 +1668,14 @@ fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
         threads: Some(threads(1)),
         ..Force::default()
     };
-    assert!(!run::kept(&s.file, &op, false, s.nodes()).unwrap());
+    assert!(run::kept(&s.file, &op, false, s.nodes()).unwrap().is_none());
     s.file = graph_file(&s.out, Some((&op, &reference)));
-    assert!(run::kept(&s.file, &op, false, s.nodes()).unwrap());
-    assert!(!run::kept(&s.file, &kcore(), false, s.nodes()).unwrap());
+    assert!(run::kept(&s.file, &op, false, s.nodes()).unwrap().is_some());
+    assert!(
+        run::kept(&s.file, &kcore(), false, s.nodes())
+            .unwrap()
+            .is_none()
+    );
     let mut graph = s.graph();
     graph.kept = true;
     let heap = s.lists(false);
@@ -1681,14 +1685,14 @@ fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
     assert!(plan.fits() && plan.kept());
     let accountant = Arc::new(Budget::new(served));
     let memory = Memory::from(Arc::clone(&accountant));
-    let got = execute(&plan, &heap, &memory, &mut Session::new(), &|_| {}).unwrap();
+    let got = execute(&plan, &heap, &memory, &mut Session::new(), &|_| {}, None).unwrap();
     assert_eq!(bits(&got), bits(&reference));
     // A kept result the file does not hold: refused before any reservation.
     let other = Stored::new(s.out.offsets.clone(), s.out.targets.clone(), false);
     let accountant = Arc::new(Budget::new(served));
     let memory = Memory::from(Arc::clone(&accountant));
     let lists = other.lists(false);
-    let refused = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {});
+    let refused = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}, None);
     assert!(matches!(refused, Err(RunError::Refused(_))), "{refused:?}");
     assert_eq!(accountant.peak(), 0);
 }
@@ -2349,7 +2353,7 @@ Plan for components() on test.eg
             "scratch":{"path":"graphs","from":"default","memory_backed":false,
                 "free_bytes":1099511627776},
             "output":{"path":"graphs/test.eg","kind":"result","free_bytes":1099511627776},
-            "fits":true,"refusal":null}"#
+            "fits":true,"refusal":null,"measured":null}"#
         )
     );
     for plan in [&fits, &refused] {
@@ -3689,7 +3693,7 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
             let memory = Memory::from(Arc::clone(&accountant));
             let lists = s.lists(plan.regime() == Regime::Mapped);
             let begin = |p: &planner::Phase| accountant.begin(p.name);
-            let got = execute(&plan, &lists, &memory, &mut Session::new(), &begin);
+            let got = execute(&plan, &lists, &memory, &mut Session::new(), &begin, None);
             got.unwrap_or_else(|e| panic!("{name} {}: {e}\n{plan}", op.name()));
             let counted = plan.peak_bytes() - plan.reserve() - g.held;
             let what = format!("{name} {}", op.name());
@@ -3996,7 +4000,7 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
             ..s.lists(false)
         };
         let memory = Memory::unlimited();
-        let table = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}).unwrap();
+        let table = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}, None).unwrap();
         assert_eq!(bits(&table), reference);
         assert_eq!(table.run.read_mode, Some(expected));
         read.push(table.run.bytes_read.unwrap());

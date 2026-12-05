@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
 use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps};
-use everygraph_bench::matrix::throttle::{Clock, Throttle};
-use everygraph_core::{ByteSource, MemorySource, ReadError};
+use everygraph_bench::matrix::throttle::{Throttle, Wait};
+use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
 use serde_json::{Value, json};
 
@@ -50,20 +51,24 @@ fn read_all<S: ByteSource + Sync>(source: &S, chunk: usize, threads: usize) -> V
 }
 
 /// A clock that moves only when a read waits: to the time it is due.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Virtual {
-    start: Instant,
-    since: Mutex<Duration>,
+    ns: AtomicU64,
 }
 
 impl Clock for Virtual {
-    fn now(&self) -> Instant {
-        self.start + *self.since.lock().unwrap()
+    fn now_ns(&self) -> u64 {
+        self.ns.load(Ordering::SeqCst)
     }
 
-    fn wait_until(&self, due: Instant) {
-        let mut since = self.since.lock().unwrap();
-        *since = (*since).max(due - self.start);
+    fn thread_cpu_ns(&self) -> Option<u64> {
+        None
+    }
+}
+
+impl Wait for Virtual {
+    fn wait_until(&self, due: u64) {
+        self.ns.fetch_max(due, Ordering::SeqCst);
     }
 }
 
@@ -71,7 +76,7 @@ impl Clock for Virtual {
 struct Noted<'a> {
     bytes: &'a [u8],
     clock: &'a Virtual,
-    reads: Mutex<Vec<(Duration, u64)>>,
+    reads: Mutex<Vec<(u64, u64)>>,
 }
 
 impl ByteSource for Noted<'_> {
@@ -80,7 +85,7 @@ impl ByteSource for Noted<'_> {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        let at = self.clock.now() - self.clock.start;
+        let at = self.clock.now_ns();
         self.reads.lock().unwrap().push((at, buf.len() as u64));
         MemorySource::new(self.bytes).read_at(offset, buf)
     }
@@ -98,10 +103,7 @@ fn the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given() {
     let rate = 16_u64 << 20;
     let seconds = total as f64 / rate as f64;
 
-    let clock = Virtual {
-        start: Instant::now(),
-        since: Mutex::new(Duration::ZERO),
-    };
+    let clock = Virtual::default();
     let noted = Noted {
         bytes: &bytes,
         clock: &clock,
@@ -119,8 +121,8 @@ fn the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given() {
     for (at, n) in reads {
         read += n;
         assert!(
-            read as f64 <= rate as f64 * at.as_secs_f64(),
-            "{read} bytes at {at:?}"
+            read as f64 <= rate as f64 * at as f64 / 1e9,
+            "{read} bytes at {at} ns"
         );
     }
     assert_eq!(read, total);

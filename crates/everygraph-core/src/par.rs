@@ -106,6 +106,26 @@ where
     }
 }
 
+/// The sum of `f` run once on each thread of the current pool, or on the calling thread
+/// without the `parallel` feature; `None` if any thread gives `None`. Inside
+/// [`with_threads`] the pool is the call's own, so a per-thread count summed here (the
+/// processor time of [`Clock::thread_cpu_ns`](crate::Clock::thread_cpu_ns)) is the call's.
+pub fn sum_over_threads<F>(f: F) -> Option<u64>
+where
+    F: Fn() -> Option<u64> + Sync,
+{
+    #[cfg(feature = "parallel")]
+    {
+        rayon::broadcast(|_| f())
+            .into_iter()
+            .try_fold(0_u64, |sum, x| sum.checked_add(x?))
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        f()
+    }
+}
+
 /// Why [`with_threads`] could not make its pool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadsError(String);
