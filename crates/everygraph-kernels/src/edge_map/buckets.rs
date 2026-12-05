@@ -137,7 +137,8 @@ impl<'g> Buckets<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] if a key is below [`base`](Self::base).
+    /// [`Error::Invalid`] if a key is below [`base`](Self::base). The buckets may not be
+    /// used after an error: a split may have moved some nodes already.
     pub fn peek(
         &mut self,
         key: impl Fn(Node<'g>) -> Option<u32> + Sync,
@@ -182,7 +183,9 @@ impl<'g> Buckets<'g> {
             }
             // The least key bucket `j` may hold. Its keys agree with `least` from bit
             // `j − 1` up, so each node moves to a bucket below `j`, and a key above
-            // bucket `j` is in the same bucket from `least` as from `base`.
+            // bucket `j` is in the same bucket from `least` as from `base`. The filter
+            // `bucket(k, base) == j` is needed: a node popped and added again with a
+            // higher key leaves an old copy in a lower bucket, whose key is now above it.
             let least = (base >> (j - 1) | 1) << (j - 1);
             let below = AtomicBool::new(false);
             let (lower, rest) = self.open.split_at_mut(j);
@@ -377,6 +380,36 @@ mod tests {
             live.store(0, Relaxed);
             assert_eq!(b.pop(key, &mut out).unwrap(), None);
             assert!(out.is_empty());
+        });
+    }
+
+    /// A node added again after its pop, with a key above an old copy's, comes out with
+    /// its new key (review of PR #662: the split filter is needed).
+    #[test]
+    fn a_node_added_again_with_a_higher_key_leaves_its_old_copy() {
+        let offsets = [0_u64; 4];
+        let csr = Raw::new(&offsets, &[]).unwrap();
+        let memory = Memory::unlimited();
+        Plan::with(&csr, &memory, Settings::default(), |plan| {
+            let keys = [AtomicU32::new(8), AtomicU32::new(100), AtomicU32::new(1)];
+            let live = AtomicU32::new(0b111);
+            let key = |v: Node<'_>| {
+                (live.load(Relaxed) >> v.get() & 1 == 1).then(|| keys[v.index()].load(Relaxed))
+            };
+            let mut b = Buckets::new(&plan, &memory).unwrap();
+            plan.all_nodes().for_each(|v| b.insert(v));
+            let mut out = Frontier::new(&plan, &memory).unwrap();
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(1));
+            live.fetch_and(!0b100, Relaxed);
+            keys[0].store(2, Relaxed);
+            b.decreased(plan.node(0).unwrap(), 8, 2);
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(2));
+            // Node 0 is added again with 50; its copy of key 8 is still in bucket 4.
+            keys[0].store(50, Relaxed);
+            b.insert(plan.node(0).unwrap());
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(50));
+            live.fetch_and(!0b001, Relaxed);
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(100));
         });
     }
 }
