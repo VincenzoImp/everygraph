@@ -364,9 +364,9 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         let mut session = Session::new();
         let grant = match plan.admit(&root, &mut session) {
             Ok(grant) => grant,
-            Err(r) => {
+            Err(refused) => {
                 record["status"] = json!("refused");
-                record["refusal"] = refusal_json(&r);
+                record["refusal"] = refused.refusal().map_or(Value::Null, refusal_json);
                 return Ok(record);
             }
         };

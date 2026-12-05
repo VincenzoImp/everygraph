@@ -18,6 +18,12 @@
   a checkpoint has no band in between, a call takes all its plan counts from the ledger
   in one reservation and plans again in what is left when another call took it, and the
   default of a call is the system's when the call starts (Decision, "Promise 2"; step 1).
+  The same day, by the review of slice 5 (PR 647): a plan with a checkpoint ahead and a
+  holder of no bound goes to its checkpoint on its whole budget, a run that goes to its
+  checkpoint keeps nothing beside it, the checkpoint lowers the run's reservation to the
+  plan of what it counted, a refusal at a checkpoint gives back what the run built, and
+  the holders at their `least` until the checkpoint are those of the entry that are not
+  exact (Decision, "Promise 2"; step 1).
 
 ## Context
 
@@ -148,7 +154,10 @@ documents, nothing run):
   Spark's memory manager grants execution memory to a task. The session first drops what
   the plan drops. Then one reservation takes all that the plan counts and the ledger
   does not hold yet: the plan's peak, or the whole budget when the run is decided at
-  its checkpoint (step 1), where its need is not known before. So two calls admitted at
+  its checkpoint (step 1), where its need is not known before. At its checkpoint the run
+  lowers the reservation to the plan of what it counted, in one step, and the ledger has
+  the rest for other calls: a call decided at its checkpoint does not hold the process's
+  memory to its end. So two calls admitted at
   once never both get memory that only one can have, and an admitted call is not refused
   later because another call took its memory. When the ledger does not have the
   reservation, another call took it since the plan was made: the call is planned again
@@ -250,21 +259,40 @@ documents, nothing run):
      refused before any work, with the smallest budget that fits. In between, the run
      goes to its checkpoint: the end of a counting pass whose own holders are exact.
      There the kernel says what it counted, the planner computes the same holders again
-     from it, and the run continues or is refused with the exact smallest budget.
+     from it, and the run continues or is refused with the exact smallest budget. A plan
+     with a checkpoint ahead and a holder of no bound has no `high`: it goes to its
+     checkpoint whenever what it holds until there is within the budget, because the
+     bytes its plan counts are not a bound of the run.
    - *What a run holds until its checkpoint* is every holder at what the plan counts for
-     it, except the holders the kernel counts there, which are at their `least`. The
+     it, except the holders of its registry entry that are not exact, which are at their
+     `least`: the kernel reserves none of them before its checkpoint, whether it then
+     says what it counted for each or not. The
      planner's own holders (the readers' buffers, the partial values, the rounding of
      blocks to pages) and the builds stay at their `most`: nothing counts them, and the
      counting pass uses them. So a run reaches its checkpoint as surely as an admitted
-     plan runs. A registry entry declares that its kernel has a checkpoint. A call whose
+     plan runs. A count the kernel says is taken as no less than the holder's `least`,
+     so what a run holds until its checkpoint is never more than the plan of what it
+     counts, and a refusal before any work never refuses a run that would have fitted.
+     A registry entry declares that its kernel has a checkpoint. A call whose
      entry declares none holds its whole peak from the start: it has no band in between
      and is refused before any work, because a refusal by the ledger at an arbitrary
      point of a run cannot name an exact budget.
+   - *The run at its checkpoint.* A run under way drops nothing and changes nothing of
+     how it runs. So a run that goes to its checkpoint keeps nothing beside it: before
+     it starts, its session drops the representations the run does not read. The plan
+     at the checkpoint is the plan of the run as it runs: on its threads, in its
+     regime, on its tier, with the read window of its stream, beside all that its
+     session keeps. When that plan fits and has a bound, the run's reservation in the
+     ledger is lowered to it.
    - *Threads.* A plan takes fewer threads while its `high` is above the budget. Only
      when it is still above the budget on one thread is it admitted to its checkpoint,
-     so the budget a checkpoint names is the smallest over every thread count.
-   - *A refusal at a checkpoint* is typed, names the exact smallest budget, and leaves
-     the graph file unchanged (`docs/ux-contract.md` § 3.5). The same planning function
+     so the budget a checkpoint names is the smallest over every thread count. A plan
+     without a bound keeps the threads the bytes it counts fit on: the budget its
+     checkpoint names is the smallest on those threads.
+   - *A refusal at a checkpoint* is typed, names the exact smallest budget, leaves
+     the graph file unchanged (`docs/ux-contract.md` § 3.5), and gives back every
+     reservation the run made, also the representations it built for its session to
+     keep. The same planning function
      runs before the run and at every checkpoint; only the counts it reads differ.
 2. **The obvious choice.**
    - *In memory* when every holder fits the budget and the graph's data is in memory: a

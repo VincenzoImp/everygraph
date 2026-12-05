@@ -444,13 +444,16 @@ impl Drop for Lent<'_> {
 pub(crate) struct Run(Option<u64>, String, Option<NonZeroUsize>, String, bool);
 
 impl Shared {
-    /// Plans `op` as `run` asks, sends the plan document to `on_event` (`plan`, its
-    /// text), and returns the plan for a dry run, refuses one that does not fit, or runs
-    /// it within its budget on its threads. Then `on_event` gets each phase as it begins
-    /// (`begin`), the last as it ends (`end`), or a kept phase (`kept`), with the seconds
-    /// since the start and the budget's peak. The result is the table, or `None` for a
-    /// dry run, with what its `meta` gains: `plan` and `plan_text` always, and `unkept`,
-    /// why a result could not be kept in the file.
+    /// Plans `op` as `run` asks and, unless only to plan, takes its memory from the
+    /// process's ledger; then sends the plan document to `on_event` (`plan`, its text):
+    /// the plan that runs, or the plan that is refused, which is the plan of what the
+    /// ledger had left when another call took the memory meanwhile (`docs/ux-contract.md`
+    /// § 3.6, G-16). It returns the plan for a dry run, refuses one that does not fit, or
+    /// runs it within its budget on its threads. Then `on_event` gets each phase as it
+    /// begins (`begin`), the last as it ends (`end`), or a kept phase (`kept`), with the
+    /// seconds since the start and the budget's peak. The result is the table, or `None`
+    /// for a dry run, with what its `meta` gains: `plan` and `plan_text` always, and
+    /// `unkept`, why a result could not be kept in the file.
     fn call<'py>(
         self: &Arc<Self>,
         py: Python<'py>,
@@ -470,32 +473,31 @@ impl Shared {
         let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let info = PyDict::new(py);
-        let note = |plan: &planner::Plan| {
+        let mut note = |plan: &planner::Plan| {
             let document = plan.to_json();
             info.set_item("plan", &document)?;
             info.set_item("plan_text", plan.to_string())?;
-            PyResult::Ok(document)
+            // The user's progress function runs here: not the engine's fixed cost.
+            clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
+            PyResult::Ok(())
         };
-        let document = note(&plan)?;
-        // The user's progress function runs here: not the engine's fixed cost.
-        clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
         if *dry_run {
+            note(&plan)?;
             return Ok((None, info));
         }
         // The call takes all its plan counts from the process's ledger at once, or is
-        // refused before any work.
+        // refused before any work. The `plan` event comes after: it is of the plan that
+        // was admitted or refused, also when another call took memory meanwhile.
         let grant = match plan.admit(root(), &mut session) {
             Ok(grant) => grant,
-            Err(refusal) => {
+            Err(refused) => {
+                note(&refused)?;
                 let elsewhere = kernels::held_elsewhere(self, &session);
-                return Err(kernels::refused(&refusal, elsewhere).into_err(py));
+                let refusal = refused.refusal().expect("a plan that was not admitted");
+                return Err(kernels::refused(refusal, elsewhere).into_err(py));
             }
         };
-        // Another call took its memory since the plan: it runs on the plan of what was
-        // left.
-        if grant.plan().budget() != plan.budget() {
-            note(grant.plan())?;
-        }
+        note(grant.plan())?;
         let plan = grant.plan();
         let budget = grant.budget();
         let last = plan.phases().last().map_or(op.name(), |p| p.name);

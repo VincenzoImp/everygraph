@@ -665,44 +665,70 @@ case = sys.argv[3]
 seen = []
 
 
-def refused(call):
+def call(g, progress):
     try:
-        call()
+        return g.pagerank(threads=1, progress=progress)
     except eg.InsufficientBudget as e:
         return e
-    return None
 
 
+def same_plan(events, outcome):
+    # One `plan` event, first: the plan the call ran on, or the plan that was refused.
+    plans = [e["plan"] for e in events if e["event"] == "plan"]
+    assert events[0]["event"] == "plan" and len(plans) == 1, events
+    if isinstance(outcome, eg.InsufficientBudget):
+        refusal = plans[0]["refusal"]
+        assert not plans[0]["fits"], plans[0]
+        assert refusal["budget_bytes"] == outcome.budget_bytes, (refusal, outcome.to_dict())
+    else:
+        assert plans[0] == outcome.meta["plan"], plans[0]
+
+
+first, second = [], []
 if case == "planned":
     # The second call is made while the first runs, its plan claimed: refused when it
     # plans.
     def progress(event):
+        first.append(event)
         if event["event"] == "phase" and event["state"] == "running" and not seen:
-            seen.append(refused(lambda: g2.pagerank(threads=1, progress=False)))
+            seen.append(call(g2, second.append))
 
-    first = g1.pagerank(threads=1, progress=progress)
+    seen.insert(0, call(g1, progress))
 else:
-    # The second call's plan fits; before it claims, the first call claims the same
-    # memory on another thread: the second is refused when it claims, before any work.
+    # The first call's `plan` event comes after its claim. The second call is made on
+    # another thread when that event arrives: it plans in what the first left, and is
+    # refused before any work. Were the event sent before the claim, the second call
+    # would take the memory and hold it, and the first would be refused on a plan its
+    # event never showed.
     claimed, done = threading.Event(), threading.Event()
 
     def hold(event):
+        second.append(event)
         if event["event"] == "phase" and event["state"] == "running":
             claimed.set()
             done.wait(60)
 
     def other():
-        seen.append(g1.pagerank(threads=1, progress=hold))
+        seen.append(call(g2, hold))
+        claimed.set()
+
+    worker = threading.Thread(target=other)
 
     def progress(event):
+        first.append(event)
         if event["event"] == "plan":
-            threading.Thread(target=other).start()
+            worker.start()
             claimed.wait(60)
 
-    seen.append(refused(lambda: g2.pagerank(threads=1, progress=progress)))
+    ran = call(g1, progress)
     done.set()
-assert isinstance(seen[0], eg.InsufficientBudget), seen
-print(seen[0])
+    worker.join(60)
+    seen.insert(0, ran)
+same_plan(first, seen[0])
+same_plan(second, seen[1])
+assert not isinstance(seen[0], eg.InsufficientBudget), seen[0]
+assert isinstance(seen[1], eg.InsufficientBudget), seen
+print(seen[1])
 # What the first call claimed beyond its result is given back when it ends.
 for g in (g1, g2):
     g.pagerank(threads=1, progress=False)
@@ -713,9 +739,11 @@ for g in (g1, g2):
 def test_graphs_and_calls_of_a_process_share_one_ledger(tmp_path, case):
     """Two graphs and two calls at once in one process reserve from the one ledger of the
     process (ADR 0031, "Promise 2"). With a process budget that holds one call's plan and
-    not two, the second call is refused before any work, whether the first holds the
-    memory when the second plans (`planned`) or takes it between the second's plan and
-    its claim (`claimed`), and the refusal says what the others hold."""
+    not two, the second call is refused before any work, whether it is made while the
+    first runs (`planned`) or when the first's `plan` event arrives (`claimed`): a call
+    claims its memory before it sends its plan, so the `plan` event of each call is the
+    plan it ran on or was refused with (`docs/ux-contract.md` § 3.6, G-16). The refusal
+    says what the others hold."""
     import os
     import subprocess
 

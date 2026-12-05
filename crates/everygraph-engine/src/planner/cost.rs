@@ -99,7 +99,7 @@ pub(super) struct Supplies {
 
 /// What a cost is counted on: the graph, the threads of the run, the tier it reads, how
 /// the page backend rounds a block, and the bytes of the holders the run has counted at
-/// its checkpoint, each taken as exact.
+/// its checkpoint, each taken as exact and as no less than the holder's least.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct On<'a> {
     pub graph: &'a Graph,
@@ -277,7 +277,10 @@ impl Cost {
             in_lists: inn.is_some(),
         });
         // A holder the run has counted at its checkpoint holds exactly that; before, its
-        // kernel has the checkpoint ahead.
+        // kernel has the checkpoint ahead. A count is no less than the holder's least:
+        // the bytes a run holds until its checkpoint (`Plan::counting_bytes`) are then a
+        // lower bound of the plan of whatever it counts, so a refusal before any work
+        // never refuses a run that would have fitted.
         let count = |name| counted?.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
         let ahead = call.entry().checkpoint && counted.is_none();
         let mut kernel: Vec<Holder> = work
@@ -286,7 +289,7 @@ impl Cost {
             .map(|h| {
                 count(h.name).map_or_else(
                     || Holder::of(h, &counts, ahead),
-                    |b| Holder::exact(h.name, b),
+                    |b| Holder::exact(h.name, b.max(h.least(&counts))),
                 )
             })
             .collect();
@@ -363,8 +366,14 @@ impl Cost {
 
 /// `cost` with the readers of a stream (`Compressed::streamed`, the streamed regime) in place
 /// of decode readers, and their window: half of what `budget` leaves beside the open
-/// file, the state and the readers' smallest size, shared among them.
-pub(super) fn streamed(mut cost: Cost, graph: &Graph, budget: u64) -> (Cost, usize) {
+/// file, the state and the readers' smallest size, shared among them; or the window
+/// `reads` of a run under way, whose readers keep it.
+pub(super) fn streamed(
+    mut cost: Cost,
+    graph: &Graph,
+    budget: u64,
+    reads: Option<usize>,
+) -> (Cost, usize) {
     let batch = Settings::default().batch_entries;
     let each = |window| {
         Compressed::reader_bytes(
@@ -382,7 +391,7 @@ pub(super) fn streamed(mut cost: Cost, graph: &Graph, budget: u64) -> (Cost, usi
         .saturating_sub(graph.held.saturating_add(cost.state()))
         .saturating_sub(fixed);
     let readers = usize::try_from(cost.readers).unwrap_or(usize::MAX);
-    let window = Compressed::window_for(left, readers);
+    let window = reads.unwrap_or_else(|| Compressed::window_for(left, readers));
     cost.buffers = cost.readers.saturating_mul(each(window));
     (cost, window)
 }

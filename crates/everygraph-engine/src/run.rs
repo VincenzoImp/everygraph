@@ -15,8 +15,8 @@
 //! kept result by the same lookup, or builds the representations the plan names
 //! (`crate::represent`) and runs the kernel, with a [`Session`] that keeps what was
 //! built from one call to the next. A kernel that counts first says what it counted at
-//! its checkpoint, where the run is planned again and continues or is refused
-//! (`docs/ux-contract.md` P-22).
+//! its checkpoint, where the run is planned again and continues on a claim lowered to
+//! that plan, or is refused and gives back what it built (`docs/ux-contract.md` P-22).
 //!
 //! An undirected graph's out-lists are its lists. A directed graph's kernels read what
 //! their entry's needs say (`docs/spec/graph-semantics.md` § 3): the in-lists, the
@@ -64,7 +64,8 @@ pub enum RunError {
     Stored(ContainerError),
     /// The plan does not fit its budget, or cannot run: [`execute`] did no work. Or the
     /// run does not fit with what it counted at its checkpoint ([`planner::When`]): it
-    /// holds nothing more, and the graph file is unchanged.
+    /// holds nothing more, its session keeps what it kept before the run and nothing the
+    /// run built, and the graph file is unchanged.
     Refused(Box<planner::Refusal>),
     /// The threads of the plan could not be started.
     Threads(ThreadsError),
@@ -269,6 +270,29 @@ impl Session {
             self.projection = None;
         }
     }
+
+    /// Which representations it keeps: the raw copy, the in-lists, the projection.
+    fn keeps(&self) -> [bool; 3] {
+        [
+            self.raw.is_some(),
+            self.inn.is_some(),
+            self.projection.is_some(),
+        ]
+    }
+
+    /// Drops what it did not keep when `kept` was taken ([`Session::keeps`]): what a
+    /// run built since.
+    fn drop_built(&mut self, [raw, inn, projection]: [bool; 3]) {
+        if !raw {
+            self.raw = None;
+        }
+        if !inn {
+            self.inn = None;
+        }
+        if !projection {
+            self.projection = None;
+        }
+    }
 }
 
 /// Carries out `plan`, made with [`Session::request`] on `lists`, within `memory`, on
@@ -287,8 +311,11 @@ impl Session {
 /// list. Its budget's peak is the caller's to add.
 ///
 /// A kernel whose entry declares a checkpoint says there what it counted: the run is
-/// planned again with it ([`planner::Plan::counted`]), and continues when that plan
-/// fits, with its peak as the estimate.
+/// planned again with it ([`planner::Plan::counted`]). When that plan fits, the run
+/// continues with its peak as the estimate, and the claim of `memory` on the process's
+/// ledger is lowered to it. When it does not, the run is refused there: the session
+/// drops what the run built, so the ledger holds what it held before the call once the
+/// caller drops its grant.
 ///
 /// # Errors
 ///
@@ -311,8 +338,11 @@ pub fn execute<S: ByteSource + Sync>(
     }
     let session = session.on(lists.file.graph_identity().ok());
     session.drop_for(plan);
+    let kept = session.keeps();
     let gate = Gate {
         plan,
+        memory,
+        kept: session.held_bytes(),
         counted: OnceLock::new(),
     };
     let work = || {
@@ -333,7 +363,15 @@ pub fn execute<S: ByteSource + Sync>(
         };
         let ran = match compute(plan, lists, memory, session, &mut began, clock, &gate) {
             Ok(ran) => ran,
-            Err(e) => return Err(gate.refusal().map_or(e, RunError::Refused)),
+            Err(e) => {
+                let Some(refusal) = gate.refusal() else {
+                    return Err(e);
+                };
+                // A refusal at the checkpoint gives back every reservation the run made
+                // (P-22): also what it built for the session to keep.
+                session.drop_built(kept);
+                return Err(RunError::Refused(refusal));
+            }
         };
         let counted = gate.counted.get().map(planner::Plan::peak_bytes);
         let shape = Shape {
@@ -364,11 +402,13 @@ pub fn execute<S: ByteSource + Sync>(
     par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
 }
 
-/// The checkpoint of the run of `plan`: the plan of the same run with what its kernel
-/// counted, once it has.
+/// The checkpoint of the run of `plan` in `memory`, whose session kept `kept` bytes when
+/// the run began: the plan of the same run with what its kernel counted, once it has.
 #[derive(Debug)]
 struct Gate<'a> {
     plan: &'a planner::Plan,
+    memory: &'a Memory,
+    kept: u64,
     counted: OnceLock<planner::Plan>,
 }
 
@@ -381,16 +421,32 @@ impl Gate<'_> {
 }
 
 impl Checkpoint for Gate<'_> {
+    /// When the plan of the run with what it counted fits, lowers the run's claim to
+    /// it. When it does not, the error says by how much: the engine reports the plan's
+    /// refusal in its place.
     fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
-        let plan = self.counted.get_or_init(|| self.plan.counted(counted));
-        match plan.refusal() {
-            None => Ok(()),
-            Some(_) => Err(InsufficientBudget::new(
-                plan.call().name(),
-                plan.peak_bytes(),
-                plan.budget(),
-            )),
+        let mut first = false;
+        let exact = self.counted.get_or_init(|| {
+            first = true;
+            self.plan.counted(counted)
+        });
+        debug_assert!(
+            first || exact.counts() == Some(counted),
+            "a run reaches its checkpoint once"
+        );
+        if exact.fits() {
+            if first {
+                exact.trim(self.memory, self.kept);
+            }
+            return Ok(());
         }
+        let available = self.memory.available();
+        let short = exact.peak_bytes().saturating_sub(exact.budget());
+        Err(InsufficientBudget::new(
+            exact.call().name(),
+            available.saturating_add(short),
+            available,
+        ))
     }
 }
 
