@@ -627,6 +627,44 @@ fn bfs_variants_agree() {
     }
 }
 
+/// A top-down step keeps the smallest frontier node with an edge to a node, whichever
+/// claim lands first. The source reaches `0 < i <= N`; node `N + 1 + j` is reached from
+/// `H - j` and `H + 1 + j`, `H = N / 2`. Pushing on several workers, the second half of
+/// the frontier starts on another worker while the first half runs, so the larger of
+/// the two nodes with an edge to `N + 1 + j` often claims it first.
+#[test]
+fn bfs_parents_do_not_depend_on_which_claim_lands_first() {
+    const N: u32 = 40_000;
+    const H: u32 = N / 2;
+    let mut offsets = vec![0_u64, u64::from(N)];
+    let mut targets: Vec<u32> = (1..=N).collect();
+    for i in 1..=N {
+        let j = if i <= H { H - i } else { i - H - 1 };
+        targets.push(N + 1 + j);
+        offsets.push(targets.len() as u64);
+    }
+    offsets.extend(std::iter::repeat_n(targets.len() as u64, H as usize));
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    let p = Bfs {
+        parents: true,
+        ..Bfs::default()
+    };
+    // Repeated, so that some search runs while the workers are awake at once.
+    for threads in [1, 4, 4, 4, 4, 16, 16, 16, 16] {
+        par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+            Plan::with(&csr, &memory, Settings::default(), |plan| {
+                for _ in 0..8 {
+                    let parent = bfs(&plan, None, 0, &p, &memory).unwrap().parent.unwrap();
+                    let wrong = (0..H).filter(|&j| parent[(N + 1 + j) as usize] != H - j);
+                    assert_eq!(wrong.count(), 0, "{threads} threads");
+                }
+            });
+        })
+        .unwrap();
+    }
+}
+
 /// Bad weights and arguments are refused before any work.
 #[test]
 fn refusals() {

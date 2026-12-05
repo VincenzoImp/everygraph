@@ -1,0 +1,40 @@
+{"round": 1, "load": "61.43 89.31 81.65"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.098538323890625, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.100471643421875, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.021356582640625007, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.03309213415625001, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.13922433443750004, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.027993406296874995, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "orkut", "seconds": 0.04534}
+{"round": 2, "load": "68.01 82.50 80.08"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.2530212345, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.24788413968749992, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.06426690367187501, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.12925941243749994, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.46949352554687507, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.11335115771875001, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "orkut", "seconds": 0.37291}
+{"round": 3, "load": "78.81 87.32 82.71"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.199717536265625, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.2054835365625, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.044448915390625, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.12432794554687499, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.4739499201562498, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.1007898434375, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "orkut", "seconds": 0.19731}
+{"round": 4, "load": "139.71 123.31 97.43"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.106812623671875, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.10613726546874998, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.02348474606249999, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.0274435215, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.10456519765625004, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.023874927015625002, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "orkut", "seconds": 0.02132}
+{"round": 5, "load": "60.77 100.08 91.51"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.24932378328124993, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.257985401234375, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.06207327660937499, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "base"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "found", "sources": 64, "seconds": 0.07625234359375004, "lists": 3407463, "entries": 84650869, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "pass", "sources": 64, "seconds": 0.28049471995312497, "lists": 6479904, "entries": 319021035, "parents_hash": "cf2fdd567d3eb4dd", "build": "new"}
+{"graph": "orkut", "threads": 16, "round": 0, "arm": "hops", "sources": 64, "seconds": 0.06354976398437502, "lists": 3407463, "entries": 84650869, "parents_hash": "cbf29ce484222325", "build": "new"}
+{"tool": "gap", "graph": "orkut", "seconds": 0.20553}
