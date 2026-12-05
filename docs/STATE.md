@@ -70,7 +70,7 @@ newest green push run of `dev`.
 Every product merge goes through `tools/merge.sh N…`; direct commits to `dev` use
 `tools/merge.sh --lock -- git push origin dev`. The plan is in waves (#664): `later`
 issues are frozen, `plan/LATER.md` takes ideas. Next, beside the feature work: C, D, F,
-G of the directive. Subagents use Opus only (no Fable: the owner, 2026-12-05).
+G of the directive. Subagents use Opus only (no Fable: the owner, 2026-12-05). The branches were renamed on GitHub after #671: `dev` is the default branch, `main` the verified one.
 
 The sweep of 2026-12-05 is merged (#653).
 
