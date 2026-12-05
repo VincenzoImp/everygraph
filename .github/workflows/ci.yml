@@ -112,7 +112,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@0.22.2,cargo-machete@0.10.1
@@ -175,7 +175,7 @@ jobs:
     env: &sccache
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
-      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+      SCCACHE_GHA_RW_MODE: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,7 +193,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.half }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
@@ -245,7 +245,7 @@ jobs:
       - *sccache-install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: Doc tests (nextest does not run them)
         run: cargo test --workspace --doc --locked
       - name: cargo test (core, no default features)
@@ -330,7 +330,7 @@ jobs:
           node --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: wasm32 build (core, no default features)
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
       - name: wasm32 build (everygraph-ingest)
@@ -381,7 +381,7 @@ jobs:
           node --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       # The .eg container: an independent Python reader, written from the specification,
       # lists and verifies a file the Rust writer made (#28).
       - name: Container, Python reader against the Rust writer
@@ -393,7 +393,7 @@ jobs:
           cache-dependency-glob: |
             tools/check_columns_python.py
             tools/check_egmap_readers.py
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: The scripts' Python packages, from PyPI (retried once)
         run: |
           for script in tools/check_columns_python.py tools/check_egmap_readers.py; do
@@ -431,7 +431,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: Portability canary
         run: python3 tools/check_portability_canary.py
 
@@ -459,7 +459,7 @@ jobs:
           workspaces: |
             . -> target/nested
             . -> target/nested-fuzzing
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: tools/check_nested_crates.sh
         run: tools/check_nested_crates.sh
 
@@ -491,7 +491,7 @@ jobs:
           install || { sleep 15; install; }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: cargo test (core, i686)
         run: cargo test -p everygraph-core --target i686-unknown-linux-gnu --locked
       - name: cargo test (core, i686, no default features)
@@ -517,7 +517,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: Release build
         run: cargo build --workspace --release --locked
 
@@ -544,14 +544,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: oracle
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.13"
           enable-cache: true
           cache-python: true
           cache-dependency-glob: oracle/uv.lock
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: oracle/run-ci.sh
         env:
           ORACLE_SKIP_RUST_TESTS: "1"
@@ -591,7 +591,7 @@ jobs:
         if: steps.toolchain.outputs.same != 'true'
         with:
           key: msrv
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         if: steps.toolchain.outputs.same != 'true'
         with:
@@ -639,7 +639,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: sanitizers-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: Cache the Miri sysroots
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -736,7 +736,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: sanitizers-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: Cache the Miri sysroots
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -784,7 +784,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: no-oom
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: cargo test --release -p everygraph-memtest -- --ignored
         env:
           EVERYGRAPH_MEMTEST_RECORDS: ${{ runner.temp }}/no-oom-records.txt
@@ -838,7 +838,7 @@ jobs:
           rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       # Clippy on each platform: it compiles code under that platform's `cfg`, which
       # the Linux lint runs never see.
       - name: clippy
@@ -891,7 +891,7 @@ jobs:
           rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
@@ -920,7 +920,7 @@ jobs:
           workspaces: |
             crates/everygraph-format/fuzz -> target
             crates/everygraph-ingest/fuzz -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - &fuzz-nightly
         name: Install the pinned nightly and cargo-fuzz
         run: |
@@ -956,7 +956,7 @@ jobs:
           workspaces: |
             crates/everygraph-${{ matrix.package }}/fuzz -> target
             . -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/f2-27-measure2') }}
       - name: tools/fuzz.sh compare ${{ matrix.targets }}
         run: tools/fuzz.sh compare ${{ matrix.targets }}
       # The files the `container` and `egmap` corpora reach, read by the Rust and the
