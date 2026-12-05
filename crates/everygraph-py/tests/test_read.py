@@ -311,13 +311,15 @@ def test_two_ctrl_c_end_the_process_at_once(tmp_path):
         f"g = eg.read({str(path)!r}, progress=False)\n"
         "said = []\n"
         "def ready(event):\n"
-        "    if not said:\n"
+        "    if event['event'] == 'phase' and not said:\n"
         "        said.append(print('ready', flush=True))\n"
         "g.pagerank(tol=0, max_iter=10**7, progress=ready)\n"
         "print('finished', flush=True)\n"
     )
     child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
     try:
+        # Said at the engine's first event: the plan event comes before the call runs,
+        # when a signal is a plain `KeyboardInterrupt` that nothing holds.
         assert child.stdout.readline().strip() == "ready"
         # The call holds the first signal it takes and ends the process at the second;
         # two signals that come before the call looks are one (Python's signal flag), so
