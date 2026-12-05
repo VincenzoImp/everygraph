@@ -8,13 +8,18 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::le::{u32_at, u64_at};
-use everygraph_core::{par, usize_of};
+use everygraph_core::{Memory, MemoryError, NodeArray, par, usize_of};
 
 use super::FormatError;
 use super::index::AdjacencyIndex;
+use super::svb;
 
 const MAGIC: [u8; 8] = *b"EGADJSTA";
-const VERSION: u32 = 1;
+/// The version of a record without its in-lists; version 2 appends them.
+const VERSION_1: u32 = 1;
+const VERSION_2: u32 = 2;
+/// Bytes version 2 appends: the in-lists' longest list and data bytes.
+const IN_LISTS_BYTES: usize = 16;
 /// Bytes before the histogram.
 const HEADER: usize = 112;
 /// Buckets of the degree histogram: degree 0, then `[2^(k−1), 2^k)` for `k` in 1..=32.
@@ -32,7 +37,7 @@ const TASK_NODES: u64 = 1 << 16;
 /// The most partial counts [`DegreeProfile::of`] holds at once.
 const PARTS: usize = 64;
 /// The most bytes of a `.stats` section.
-pub const MAX_SECTION_BYTES: usize = FIXED + 8 * usize_of(MAX_RANGES);
+pub const MAX_SECTION_BYTES: usize = FIXED + 8 * usize_of(MAX_RANGES) + IN_LISTS_BYTES;
 /// The most heap that counting a [`DegreeProfile`] and writing its section hold: the
 /// partial counts, the entries per range as they grow, and the section's bytes.
 pub const STATS_HEAP_BYTES: usize =
@@ -277,18 +282,108 @@ impl ListCounts {
     }
 }
 
+/// The size of the in-lists of an adjacency: the longest list and the data bytes of its
+/// transpose, as the codec stores it. For the out-adjacency of a directed graph, its
+/// in-adjacency; for an in-adjacency or a symmetric adjacency, the out-lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InLists {
+    /// Bytes of the data part.
+    pub data_bytes: u64,
+    /// The longest list.
+    pub max_degree: u32,
+}
+
+/// Counts the [`InLists`] of an adjacency from its entries, given in node order: per
+/// node, its in-degree and the last node whose list held it (8 bytes a node, reserved
+/// when it is made), and the bytes of the words of the in-lists' records.
+pub struct InListsCounter {
+    nodes: NodeArray<[u32; 2]>,
+    words: u64,
+}
+
+impl std::fmt::Debug for InListsCounter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InListsCounter")
+            .field("nodes", &self.nodes.len())
+            .field("words", &self.words)
+            .finish()
+    }
+}
+
+impl InListsCounter {
+    /// A counter for an adjacency of `nodes` nodes, under `memory`.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeArray::try_from_fn`].
+    pub fn new(memory: &Memory, nodes: u32) -> Result<Self, MemoryError> {
+        Ok(Self {
+            nodes: NodeArray::try_from_fn(memory, "in-list counts", usize_of(nodes), |_| [0; 2])?,
+            words: 0,
+        })
+    }
+
+    /// Adds the entry `target` of the list of `source`. The entries come in the order of
+    /// the lists: by `source`, then by `target`, each pair once.
+    ///
+    /// # Panics
+    ///
+    /// If `target` is not below the counter's nodes.
+    pub fn add(&mut self, source: u32, target: u32) {
+        let [degree, last] = &mut self.nodes[usize_of(target)];
+        // The in-list of `target` is increasing: its first word is coded from `target`,
+        // each later one from the word before it.
+        let word = match *degree {
+            0 => svb::first_word(target, source),
+            _ => source.wrapping_sub(*last).wrapping_sub(1),
+        };
+        self.words += svb::word_len(word) as u64;
+        *degree += 1;
+        *last = source;
+    }
+
+    /// The size of the in-lists of the entries added.
+    #[must_use]
+    pub fn finish(self) -> InLists {
+        let (mut max_degree, mut control) = (0, 0);
+        for &[degree, _] in self.nodes.iter() {
+            max_degree = max_degree.max(degree);
+            control += u64::from(degree.div_ceil(4));
+        }
+        InLists {
+            data_bytes: control + self.words,
+            max_degree,
+        }
+    }
+}
+
 /// The statistics of an adjacency, as its `.stats` section holds them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdjacencyStats {
     degrees: DegreeProfile,
     lists: ListCounts,
+    in_lists: Option<InLists>,
 }
 
 impl AdjacencyStats {
-    /// The statistics of an adjacency of this profile whose lists count `lists`.
+    /// The statistics of an adjacency of this profile whose lists count `lists`, its
+    /// in-lists not known: a version-1 record.
     #[must_use]
     pub fn new(degrees: DegreeProfile, lists: ListCounts) -> Self {
-        Self { degrees, lists }
+        Self {
+            degrees,
+            lists,
+            in_lists: None,
+        }
+    }
+
+    /// The same, with the size of its in-lists: a version-2 record.
+    #[must_use]
+    pub fn with_in_lists(self, in_lists: InLists) -> Self {
+        Self {
+            in_lists: Some(in_lists),
+            ..self
+        }
     }
 
     /// The degree counts.
@@ -303,17 +398,43 @@ impl AdjacencyStats {
         self.lists
     }
 
-    /// The degree counts and the counts of the lists, apart.
+    /// The size of the in-lists; `None` when the record does not hold it (version 1).
     #[must_use]
-    pub fn into_parts(self) -> (DegreeProfile, ListCounts) {
-        (self.degrees, self.lists)
+    pub fn in_lists(&self) -> Option<InLists> {
+        self.in_lists
     }
 
-    /// Bytes of the section of an adjacency of `nodes` nodes: at most
-    /// [`MAX_SECTION_BYTES`].
+    /// The degree counts, the counts of the lists and the size of the in-lists, apart.
+    #[must_use]
+    pub fn into_parts(self) -> (DegreeProfile, ListCounts, Option<InLists>) {
+        (self.degrees, self.lists, self.in_lists)
+    }
+
+    /// Bytes of the section of an adjacency of `nodes` nodes, with its in-lists (version
+    /// 2): at most [`MAX_SECTION_BYTES`]. A version-1 record is 16 bytes shorter.
     #[must_use]
     pub fn section_bytes(nodes: u32) -> usize {
-        FIXED + 8 * usize_of(nodes.div_ceil(1 << range_shift(nodes)))
+        Self::bytes_of(nodes, VERSION_2)
+    }
+
+    /// Bytes of a record of `version` for `nodes` nodes.
+    fn bytes_of(nodes: u32, version: u32) -> usize {
+        let ranges = FIXED + 8 * usize_of(nodes.div_ceil(1 << range_shift(nodes)));
+        match version {
+            VERSION_1 => ranges,
+            _ => ranges + IN_LISTS_BYTES,
+        }
+    }
+
+    /// Whether `bytes` have the header and the length of a record this reader knows, for
+    /// an adjacency of `nodes` nodes: a record that [`parse`](Self::parse) ignores only
+    /// for its binding.
+    pub(crate) fn is_known(bytes: &[u8], nodes: u32) -> bool {
+        bytes.len() >= 16
+            && bytes[..8] == MAGIC
+            && u32_at(bytes, 12) == 0
+            && matches!(u32_at(bytes, 8), VERSION_1 | VERSION_2)
+            && bytes.len() == Self::bytes_of(nodes, u32_at(bytes, 8))
     }
 
     /// What binds a record to the sections it was counted from: BLAKE3 of the hashes,
@@ -331,9 +452,13 @@ impl AdjacencyStats {
     #[must_use]
     pub fn to_bytes(&self, sections: &[u8; 32]) -> Vec<u8> {
         let d = &self.degrees;
-        let mut out = Vec::with_capacity(Self::section_bytes(d.nodes));
+        let version = match self.in_lists {
+            Some(_) => VERSION_2,
+            None => VERSION_1,
+        };
+        let mut out = Vec::with_capacity(Self::bytes_of(d.nodes, version));
         out.extend_from_slice(&MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&0_u32.to_le_bytes());
         out.extend_from_slice(sections);
         for x in [
@@ -352,6 +477,10 @@ impl AdjacencyStats {
         for x in d.lists.iter().chain(&d.bucket_entries).chain(&d.ranges) {
             out.extend_from_slice(&x.to_le_bytes());
         }
+        if let Some(i) = self.in_lists {
+            out.extend_from_slice(&u64::from(i.max_degree).to_le_bytes());
+            out.extend_from_slice(&i.data_bytes.to_le_bytes());
+        }
         out
     }
 
@@ -363,13 +492,13 @@ impl AdjacencyStats {
     /// (`verify`).
     ///
     /// `None` for a record this reader must not use and may ignore, as if the section
-    /// were absent: of another version or flags, longer than a version-1 record, or
-    /// counted from other sections.
+    /// were absent: of another version or flags, longer than its version gives, or
+    /// counted from other sections. A version-1 record has no in-lists.
     ///
     /// # Errors
     ///
     /// [`FormatError::Truncated`] and [`FormatError::BadMagic`] for bytes that are not a
-    /// record, [`FormatError::Length`] for a version-1 record cut short, and
+    /// record, [`FormatError::Length`] for a record of version 1 or 2 cut short, and
     /// [`FormatError::Invalid`] for counts that break a rule.
     pub fn parse(
         bytes: &[u8],
@@ -380,11 +509,12 @@ impl AdjacencyStats {
         if head[..8] != MAGIC {
             return Err(FormatError::BadMagic);
         }
-        if u32_at(head, 8) != VERSION || u32_at(head, 12) != 0 {
+        let version = u32_at(head, 8);
+        if !matches!(version, VERSION_1 | VERSION_2) || u32_at(head, 12) != 0 {
             return Ok(None);
         }
         let (nodes, entries) = (index.nodes(), index.entries());
-        let expected = Self::section_bytes(nodes);
+        let expected = Self::bytes_of(nodes, version);
         if bytes.len() > expected {
             return Ok(None);
         }
@@ -411,6 +541,19 @@ impl AdjacencyStats {
         let word = |k: usize| u64_at(bytes, HEADER + 8 * k);
         let lists = std::array::from_fn(word);
         let bucket_entries = std::array::from_fn(|k| word(DEGREE_BUCKETS + k));
+        let ranges_end = Self::bytes_of(nodes, VERSION_1);
+        let in_lists = match version {
+            VERSION_1 => None,
+            _ => {
+                let Ok(max_degree) = u32::try_from(long(ranges_end)) else {
+                    return invalid(".stats longest in-list is 2^32 entries or more");
+                };
+                Some(InLists {
+                    max_degree,
+                    data_bytes: long(ranges_end + 8),
+                })
+            }
+        };
         let stats = Self {
             degrees: DegreeProfile {
                 nodes,
@@ -421,7 +564,7 @@ impl AdjacencyStats {
                 hubs: long(88),
                 hub_lines: long(96),
                 range_shift: range_shift(nodes),
-                ranges: bytes[FIXED..]
+                ranges: bytes[FIXED..ranges_end]
                     .chunks_exact(8)
                     .map(|w| u64_at(w, 0))
                     .collect(),
@@ -430,6 +573,7 @@ impl AdjacencyStats {
                 loops: long(72),
                 gap_bits: long(80),
             },
+            in_lists,
         };
         stats.check().map_or(Ok(Some(stats)), invalid)
     }
@@ -486,6 +630,23 @@ impl AdjacencyStats {
         if d.hubs > u64::from(d.nodes) || !hub_lines.contains(&d.hub_lines) {
             return Some(".stats hubs or their lines are not possible");
         }
+        if let Some(i) = self.in_lists {
+            // An in-list holds each node at most once; the longest is at least the mean.
+            let (max, nodes) = (u128::from(i.max_degree), u128::from(d.nodes));
+            let longest = (max == 0) == (entries == 0) && max <= nodes.min(entries);
+            if !longest || max * nodes < entries {
+                return Some(".stats longest in-list does not fit the nodes and entries");
+            }
+            // A record of `d` entries takes ⌈d/4⌉ control bytes and 1 to 4 bytes a word;
+            // the control bytes of the lists add up to between ⌈entries/4⌉ and
+            // (entries + 3·lists)/4, with at most min(nodes, entries) lists that are not
+            // empty.
+            let control = entries.div_ceil(4)..=(entries + 3 * nodes.min(entries)) / 4;
+            let data = (entries + control.start())..=(4 * entries + control.end());
+            if !data.contains(&u128::from(i.data_bytes)) {
+                return Some(".stats in-lists' data bytes do not fit the entries");
+            }
+        }
         None
     }
 
@@ -506,6 +667,14 @@ impl AdjacencyStats {
                 a.bucket_entries != b.bucket_entries,
             ),
             ("entries per range", a.ranges != b.ranges),
+            (
+                "longest in-list",
+                self.in_lists.map(|i| i.max_degree) != other.in_lists.map(|i| i.max_degree),
+            ),
+            (
+                "in-lists' data bytes",
+                self.in_lists.map(|i| i.data_bytes) != other.in_lists.map(|i| i.data_bytes),
+            ),
         ]
         .into_iter()
         .filter_map(|(name, differ)| differ.then_some(name))

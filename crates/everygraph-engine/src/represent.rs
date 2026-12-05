@@ -23,7 +23,7 @@ use everygraph_core::{
     MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation,
 };
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, EncodeError, encode, index_bytes_bound, merge, record_bound,
+    Adjacency, AdjacencyIndex, EncodeError, encode, index_bytes_bound, merge, record_bytes,
     union_degrees,
 };
 use everygraph_kernels::edge_map::{Error, Raw, one_segment, one_segment_mut};
@@ -109,16 +109,18 @@ fn raw_work(g: &Graph, _: usize, _: InLists) -> Built {
     }
 }
 
-/// The in-lists a file does not hold, before they are built: no list longer than the
-/// graph's nodes or entries, and records of at most [`record_bound`] bytes, `⌈d/4⌉ + 4d`
-/// for a list of `d` entries.
+/// The in-lists a file does not hold, before they are built: their size as the graph's
+/// statistics count it ([`Graph::in_size`]); where they do not, no list longer than the
+/// graph's nodes or entries, and records of at most
+/// [`record_bound`](everygraph_format::adjacency::record_bound) bytes, `⌈d/4⌉ + 4d` for
+/// a list of `d` entries.
 #[must_use]
 pub fn in_lists_bound(g: &Graph) -> InLists {
     let n = u64::from(g.nodes);
-    InLists {
+    g.in_size.unwrap_or(InLists {
         data_bytes: 4 * g.entries + g.entries.div_ceil(4) + n,
         max_degree: u32::try_from(g.entries.min(n)).unwrap_or(u32::MAX),
-    }
+    })
 }
 
 /// The offsets (8 per node) and targets (4 per entry) of the transposed lists, the out-
@@ -159,6 +161,7 @@ pub fn projection_graph(g: &Graph, inn: InLists) -> Graph {
         held: 0,
         opened: 0,
         inn: None,
+        in_size: None,
         ..g.clone()
     }
 }
@@ -323,21 +326,27 @@ pub fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error>
     }
     drop(scratch);
     let offsets_slice = one_segment(&offsets)?;
-    let data_bound: u64 = offsets_slice
-        .windows(2)
-        .map(|w| record_bound(w[1] - w[0]))
-        .sum();
+    let targets_slice = one_segment(&targets)?;
+    // The exact data part, as the plan counts it from the statistics: one pass over the
+    // sorted in-lists.
+    let mut data_bytes = 0;
+    for (t, w) in (0..n).zip(offsets_slice.windows(2)) {
+        let list = &targets_slice[usize::try_from(w[0]).unwrap_or(usize::MAX)
+            ..usize::try_from(w[1]).unwrap_or(usize::MAX)];
+        data_bytes +=
+            record_bytes(t, list).ok_or(Error::Invalid("an in-list that is not increasing"))?;
+    }
     let index_bound =
-        index_bytes_bound(u64::from(n), index.entries(), data_bound).unwrap_or(u64::MAX);
+        index_bytes_bound(u64::from(n), index.entries(), data_bytes).unwrap_or(u64::MAX);
     // `encode` writes the records' lengths, the data part and the index outside the
     // budget: they are reserved beside it first, and the reservation then shrinks to
     // what it made.
     let mut held = memory.reserve(
         "in-lists",
         MemoryKind::Anonymous,
-        8 * (u64::from(n) + 1) + data_bound + index_bound,
+        8 * (u64::from(n) + 1) + data_bytes + index_bound,
     )?;
-    let encoded = encode(offsets_slice, one_segment(&targets)?).map_err(encode_error)?;
+    let encoded = encode(offsets_slice, targets_slice).map_err(encode_error)?;
     drop((offsets, targets));
     held.shrink(
         held.bytes()

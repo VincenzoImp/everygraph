@@ -14,4 +14,5 @@ The Rust test `the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given` d
 **Acceptance criteria**
 - [ ] The call returns only after the job's clean-up; a test stops the read at every progress event, many times under load (all cores busy), and finds only the input and the old output.
 - [ ] The same for the CLI on SIGINT.
+- [ ] `test_read.py::test_an_exception_of_the_progress_function_stops_the_call` passes 100 runs in a row; it failed 4 of 30 on `main` at b82b4fb8 (found on PR #616; likely cause: the build commits before it sees the stop the callback asked for).
 - [ ] `the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given` passes under load without a timing margin (it checks what the limiter counts, not the wall clock), or it leaves the required set with an issue ({{#f1-27-pr-runs-what-it-can-break}}).

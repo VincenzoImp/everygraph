@@ -17,7 +17,7 @@ use std::alloc::Allocator;
 
 /// Bytes the shortest code of `w` takes (1 to 4).
 #[inline]
-fn word_len(w: u32) -> usize {
+pub(crate) fn word_len(w: u32) -> usize {
     // The fuzz canary (issue #191; CONTRIBUTING.md, "Fuzzing"): an off-by-one that codes
     // 0x100 in one byte. Only a build with `--cfg everygraph_canary` has it, and the
     // round trip of the `adjacency` fuzz target must find it.
@@ -36,7 +36,7 @@ fn word_len(w: u32) -> usize {
 /// `zigzag32(x − v)`: the wrapping difference read as an `i32`, so any two ids give a
 /// word, and ids close to `v` a small one.
 #[inline]
-fn first_word(v: u32, x: u32) -> u32 {
+pub(crate) fn first_word(v: u32, x: u32) -> u32 {
     let d = x.wrapping_sub(v);
     (d << 1) ^ (0u32.wrapping_sub(d >> 31))
 }

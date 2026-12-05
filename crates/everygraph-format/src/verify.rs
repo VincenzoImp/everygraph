@@ -31,7 +31,8 @@
 //! graph identity ([`identity`](crate::identity)), a piece of a group at a time; from a
 //! source that is not mapped, each piece's bytes are read into a buffer reserved against
 //! the caller's [`Memory`], so the memory used is that of the largest pieces, not of the
-//! file. Symmetry and transposition are compared through a sum of pair hashes, each
+//! file; but a `.stats` record of version 2 has its in-lists counted again on one thread,
+//! with 8 bytes a node (adjacency spec § 5). Symmetry and transposition are compared through a sum of pair hashes, each
 //! times the pair's stored events, in constant memory per group. Each provenance record is decoded once.
 //!
 //! The identifier dictionary (`ids.*`) is checked by `everygraph_ingest::ids`, which this
@@ -50,7 +51,7 @@ use crate::adjacency::{
 use crate::container::layout::{self, BLOCK_USIZE, Block, HEADER_USED, MAGIC, padded, small};
 use crate::container::read::hash_range;
 use crate::container::{Container, ContainerError, Entry, GRAPH_ADJACENCY, Kind, MAX_TOC_BYTES};
-use crate::identity::{Bytes, Pass, Scan, Stop, graph_identity, scan, whole};
+use crate::identity::{Bytes, Pass, Scan, Stop, graph_identity, in_lists, scan, whole};
 
 /// The largest section whose hash [`Depth::Fast`] checks.
 pub const FAST_SECTION_BYTES: u64 = 1 << 20;
@@ -566,7 +567,7 @@ fn check_adjacency<S: ByteSource + Sync>(
         }
         return Ok(None);
     };
-    check_stats(file, base, &index, &scan, report)?;
+    check_stats(file, base, (&index, &data), &scan, memory, report)?;
     let params = index_entry.provenance.as_ref().and_then(|record| {
         declared
             .entry(Arc::clone(record))
@@ -661,14 +662,16 @@ fn check_adjacency<S: ByteSource + Sync>(
 }
 
 /// The `.stats` section of the adjacency `base`, when it has one, against the counts of
-/// its lists: `index` and what `scan` found. A record of a version this reader does not
-/// know is noted as unchecked, as readers ignore it; one counted from other sections is
-/// a problem, though readers ignore it too.
+/// its lists: `index`, what `scan` found, and the size of its in-lists counted from
+/// `data` when the record holds it. A record of a version this reader does not know is
+/// noted as unchecked, as readers ignore it; one counted from other sections is a
+/// problem, though readers ignore it too.
 fn check_stats<S: ByteSource>(
     file: &Container<S>,
     base: &str,
-    index: &AdjacencyIndex,
+    (index, data): (&AdjacencyIndex, &Bytes<'_, S>),
     scan: &Scan,
+    memory: &Memory,
     report: &mut Report,
 ) -> Result<(), ReadError> {
     let name = format!("{base}.stats");
@@ -694,9 +697,7 @@ fn check_stats<S: ByteSource>(
     let stored = match AdjacencyStats::parse(&bytes, index, &binding) {
         Ok(Some(stored)) => stored,
         Ok(None) => {
-            let current = bytes.len() == AdjacencyStats::section_bytes(index.nodes())
-                && bytes[8..16] == [1, 0, 0, 0, 0, 0, 0, 0];
-            if current {
+            if AdjacencyStats::is_known(&bytes, index.nodes()) {
                 report.problem(
                     Some(&name),
                     "it was counted from other index or data sections",
@@ -711,7 +712,19 @@ fn check_stats<S: ByteSource>(
             return Ok(());
         }
     };
-    let counted = AdjacencyStats::new(DegreeProfile::of(index), scan.lists);
+    let mut counted = AdjacencyStats::new(DegreeProfile::of(index), scan.lists);
+    if stored.in_lists().is_some() {
+        match in_lists(index, data, memory) {
+            Ok(in_lists) => counted = counted.with_in_lists(in_lists),
+            Err(Stop::Read(e)) => return Err(e),
+            Err(_) => {
+                report.unchecked.push(format!(
+                    "{name}: the size of the in-lists (not enough memory to count it)"
+                ));
+                counted = counted.with_in_lists(stored.in_lists().expect("held"));
+            }
+        }
+    }
     let differ = stored.differences(&counted);
     if !differ.is_empty() {
         report.problem(

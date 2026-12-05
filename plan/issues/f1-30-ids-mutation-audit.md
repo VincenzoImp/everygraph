@@ -1,0 +1,16 @@
+---
+title: Mutation audit of the identifier dictionary
+milestone: F1 · Foundations
+labels: type:infra, area:ingest, P1, risk:low, size:M
+---
+**Goal.** Every mutant of `crates/everygraph-ingest/src/ids/` is caught by a test or explained.
+
+**Context.** {{#f0-07-ingest-ids}} kept the dictionary (ADR 0008, 2026-12-05). The audits of {{#f0-10-tests}} and {{#f1-29-verifier-and-resume-checks-tested}} left `ids/` out while its fate was open. `ids/` has 1,874 mutants (PR #620: build 432, dict 349, kind 234, mphf 193, scratch 169, table 161, dense 146, prefix 113, hash 59, mod 18) and an in-source `tests.rs` of 1,293 lines. A survivor in a reservation bound is judged by its direction: one that reserves less is memory outside the ledger, not a harmless loosening.
+
+**Design.** `gh workflow run mutants.yml -f package=everygraph-ingest -f shards=16`, filtered to `ids/`. Property tests over every section offset and every release path, rather than one test per mutant (CLAUDE.md § 6, "Few strong tests").
+
+**Acceptance criteria**
+- [ ] The `missed.txt` of `ids/` in the pull request; each survivor killed by a test or explained, and each reservation survivor says whether it reserves more or less
+- [ ] `ids/tests.rs` keeps only tests of private helpers; tests of public behaviour move to the crate's `tests/`
+
+**Depends on** {{#f0-07-ingest-ids}}

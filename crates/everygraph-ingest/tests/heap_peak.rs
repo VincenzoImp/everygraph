@@ -341,7 +341,7 @@ fn the_statistics_add_at_most_their_reservation() {
     }
     use everygraph_core::Memory;
     use everygraph_format::adjacency::{
-        AdjacencyStats, IndexBuilder, ListCounts, STATS_HEAP_BYTES,
+        AdjacencyStats, InLists, IndexBuilder, ListCounts, STATS_HEAP_BYTES,
     };
 
     everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
@@ -355,7 +355,13 @@ fn the_statistics_add_at_most_their_reservation() {
             lists.add_list(v, 0..d);
         }
         let start = counting::reset_peak();
-        let bytes = AdjacencyStats::new(index.profile(), lists).to_bytes(&[0; 32]);
+        let in_lists = InLists {
+            data_bytes: index.data_bytes(),
+            max_degree: 6,
+        };
+        let bytes = AdjacencyStats::new(index.profile(), lists)
+            .with_in_lists(in_lists)
+            .to_bytes(&[0; 32]);
         let heap = counting::peak() - start;
         assert_eq!(bytes.len(), AdjacencyStats::section_bytes(nodes));
         #[expect(clippy::print_stderr, reason = "the peak is the test's report")]

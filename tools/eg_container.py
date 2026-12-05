@@ -227,8 +227,9 @@ def stats(f, entry, index, data):  # eg-adjacency.md § 3.3 and § 5: the counts
     while -(-nodes // (1 << s)) > 1024:
         s += 1
     ranges = -(-nodes // (1 << s))
-    expected = 640 + 8 * ranges
-    if struct.unpack_from("<II", data_, 8) != (1, 0) or length > expected:
+    version, flags = struct.unpack_from("<II", data_, 8)
+    expected = 640 + 8 * ranges + (16 if version == 2 else 0)  # version 2 appends the in-lists
+    if version not in (1, 2) or flags != 0 or length > expected:
         return None  # a version, flags or length this reader does not know
     need(length == expected, ".stats length")
     if data_[16:48] != blake3(index[5] + data[5]):
@@ -254,7 +255,15 @@ def stats(f, entry, index, data):  # eg-adjacency.md § 3.3 and § 5: the counts
     need(loops <= entries and entries <= gap_bits + loops and gap_bits <= 32 * entries, ".stats loops and gap bits")
     hubs, hub_lines = counts["hubs"], counts["hub_lines"]
     need(hubs <= nodes and -(-hubs // 16) <= hub_lines <= min(hubs, -(-nodes // 16)), ".stats hubs")
-    return dict(counts, range_nodes=1 << s, lists=lists, bucket_entries=in_bucket, range_entries=range_entries)
+    in_max = in_data = None
+    if version == 2:
+        in_max, in_data = struct.unpack_from("<QQ", data_, 640 + 8 * ranges)
+        need((in_max == 0) == (entries == 0) and in_max <= min(nodes, entries) and in_max * nodes >= entries,
+             ".stats longest in-list")
+        control = (-(-entries // 4), (entries + 3 * min(nodes, entries)) // 4)
+        need(entries + control[0] <= in_data <= 4 * entries + control[1], ".stats in-lists' data bytes")
+    return dict(counts, range_nodes=1 << s, lists=lists, bucket_entries=in_bucket, range_entries=range_entries,
+                in_max_degree=in_max, in_data_bytes=in_data)
 
 
 def adjacency_stats(f, found):  # the counts of each `<adjacency>.stats`; None unless its sections are whole and it is one to use
