@@ -4,7 +4,8 @@
 //! the specification's match rules: BFS (direction-optimizing, bottom-up along the
 //! in-lists of a directed graph, from the in-adjacency `everygraph-ingest` derives), `PageRank` (f64, the data set's fixed iteration count:
 //! `tol = 0`, directed and undirected), SSSP on weighted data sets, and WCC (#48),
-//! sampled and in one pass, on the merged lists of a directed graph. Each runs on raw
+//! sampled and in one pass, on the merged lists of a directed graph, and LCC (#51), on a
+//! directed graph from the out- and in-lists. Each runs on raw
 //! arrays and on the compressed format streamed from a file, at 1 and 8 threads; the
 //! results must be identical bit for bit as well.
 //!
@@ -30,6 +31,7 @@ use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{Graph, PageRank, pagerank, strength};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
+use everygraph_kernels::triangles::{directed_clustering, triangles};
 use everygraph_oracle::ldbc::read::{Lists, merge_directions};
 use everygraph_oracle::ldbc::run::{Row, row};
 use everygraph_oracle::ldbc::{Algorithm, Dataset, LdbcGraph, UNREACHABLE, Values};
@@ -112,6 +114,14 @@ fn run_on<S: Source>(
                     (0..n).map(|v| d.get(v).unwrap_or(f64::INFINITY)).collect(),
                 ))
             }
+            Algorithm::Lcc => {
+                let c = if directed {
+                    directed_clustering(&po, &pi, &memory, settings).map_err(e)?
+                } else {
+                    triangles(&po, &memory, settings).map_err(e)?.clustering
+                };
+                Ok(Values::Reals(c.iter().copied().collect()))
+            }
             _ => Err("skipped: not a kernel of this crate".into()),
         })
         .map_err(|t| t.to_string())?
@@ -162,9 +172,10 @@ fn check_dataset(dir: &Path, tmp: &Path) -> Vec<Row> {
     for a in ds.algorithms() {
         let (out, inn) = match (a, &merged) {
             (Algorithm::Wcc, Some(m)) => (m.lists(), m.lists()),
-            (Algorithm::Bfs | Algorithm::Pr | Algorithm::Sssp | Algorithm::Wcc, _) => {
-                (g.out.lists(), inn())
-            }
+            (
+                Algorithm::Bfs | Algorithm::Pr | Algorithm::Sssp | Algorithm::Wcc | Algorithm::Lcc,
+                _,
+            ) => (g.out.lists(), inn()),
             _ => continue,
         };
         let (fo, fi) = (stream_file(out, &files[0]), stream_file(inn, &files[1]));
