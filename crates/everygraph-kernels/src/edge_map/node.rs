@@ -340,10 +340,16 @@ const MARK_GRAIN: NonZeroUsize = NonZeroUsize::new(GRAIN.get() / 64).expect("non
 /// round of two nodes on a path of 2^29 nodes reads a few words, not `n / 2^18`. Marks
 /// are cleared all at once.
 struct Marks {
-    /// The levels, from a bit per word of the set to the one word of the top. A word of
-    /// a level with a bit has its bit in the level above.
-    levels: Vec<NodeArray<AtomicU64>>,
+    /// The levels, from a bit per word of the set to the one word of the top, then empty
+    /// arrays. A word of a level with a bit has its bit in the level above. In the
+    /// struct, not on the heap, which the budget does not count.
+    levels: [NodeArray<AtomicU64>; LEVELS],
+    /// The number of levels that are not empty arrays.
+    depth: usize,
 }
+
+/// Levels of [`Marks`] at most: 2^32 nodes are 2^26 words, whose marks take 5 levels.
+const LEVELS: usize = 5;
 
 /// The positions of the bits of `x`, in increasing order, from `base`.
 fn bits(base: usize, mut x: u64) -> impl Iterator<Item = usize> + Clone {
@@ -359,19 +365,36 @@ fn bits(base: usize, mut x: u64) -> impl Iterator<Item = usize> + Clone {
 impl Marks {
     /// No marks, for a set of `words` words.
     fn new(memory: &Memory, words: usize) -> Result<Self, Error> {
-        let zeros = |len| NodeArray::try_from_fn(memory, "node set", len, |_| AtomicU64::new(0));
-        let mut levels = Vec::new();
-        let mut len = words.div_ceil(64);
+        let mut lens = [0; LEVELS];
+        let (mut len, mut depth) = (words.div_ceil(64), 0);
         loop {
-            let level = zeros(len)?;
-            level.as_slice().ok_or(SEGMENTS)?;
-            levels.push(level);
+            lens[depth] = len;
+            depth += 1;
             if len <= 1 {
                 break;
             }
             len = len.div_ceil(64);
         }
-        Ok(Self { levels })
+        let zeros = |len| -> Result<NodeArray<AtomicU64>, Error> {
+            let level = NodeArray::try_from_fn(memory, "node set", len, |_| AtomicU64::new(0))?;
+            level.as_slice().ok_or(SEGMENTS)?;
+            Ok(level)
+        };
+        Ok(Self {
+            levels: [
+                zeros(lens[0])?,
+                zeros(lens[1])?,
+                zeros(lens[2])?,
+                zeros(lens[3])?,
+                zeros(lens[4])?,
+            ],
+            depth,
+        })
+    }
+
+    /// The levels that are not empty arrays.
+    fn levels(&self) -> &[NodeArray<AtomicU64>] {
+        &self.levels[..self.depth]
     }
 
     /// The bits of the words of the set, level 0, in one segment (`new`).
@@ -388,7 +411,7 @@ impl Marks {
     /// Marks word `w`, which got its first node.
     #[inline]
     fn mark(&self, mut w: usize) {
-        for level in &self.levels {
+        for level in self.levels() {
             let words = level.as_slice().unwrap_or_default();
             if words[w >> 6].fetch_or(1 << (w & 63), Ordering::Relaxed) != 0 {
                 return;
@@ -421,8 +444,9 @@ impl Marks {
                 }
             }
         }
-        if self.levels.len() > 1 {
-            down(&self.levels[1..], take, 0, &mut f);
+        let levels = self.levels();
+        if levels.len() > 1 {
+            down(&levels[1..], take, 0, &mut f);
         } else if self.low().len() == 1 {
             // One level: its one word, which no level above marks.
             f(0);
@@ -832,11 +856,11 @@ mod tests {
         let memory = Memory::unlimited();
         let n = 1 << 19;
         let mut set = NodeSet::empty(&memory, n).unwrap();
-        assert_eq!(set.marks.levels.len(), 3);
+        assert_eq!(set.marks.depth, 3);
         let mut out = NodeList::new(&memory);
         let clean = |set: &NodeSet<'_>| {
             let marked = |l: &NodeArray<AtomicU64>| l.iter().any(|w| w.load(Relaxed) != 0);
-            !set.marks.levels.iter().any(marked)
+            !set.marks.levels().iter().any(marked)
         };
         for (step, drain) in [(61, true), (1 << 12, true), (61, false), (1 << 12, false)] {
             // SAFETY: ids below `n`.
