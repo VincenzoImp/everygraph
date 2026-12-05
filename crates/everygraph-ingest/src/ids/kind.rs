@@ -180,63 +180,121 @@ fn enough(count: usize, of: usize) -> bool {
     count > 0 && count * 100 >= of * 99
 }
 
+/// [`KeyKind::detect`] one key at a time, in memory that does not depend on the keys:
+/// how many keys each kind accepts.
+#[derive(Clone, Debug)]
+pub(crate) struct Detector {
+    column: ColumnType,
+    seen: usize,
+    integers: usize,
+    uuids: usize,
+    /// Keys of each hexadecimal form, by prefix and digits.
+    hex: [[usize; 129]; 2],
+    /// Keys of each base58 form, by decoded width.
+    base58: [usize; MAX_FIXED_WIDTH + 1],
+}
+
+impl Detector {
+    pub(crate) const fn new(column: ColumnType) -> Self {
+        Self {
+            column,
+            seen: 0,
+            integers: 0,
+            uuids: 0,
+            hex: [[0; 129]; 2],
+            base58: [0; MAX_FIXED_WIDTH + 1],
+        }
+    }
+
+    /// Whether it has seen [`SAMPLE_SIZE`] keys; it ignores more.
+    pub(crate) const fn is_full(&self) -> bool {
+        self.seen >= SAMPLE_SIZE
+    }
+
+    pub(crate) fn add(&mut self, key: Key<'_>) {
+        if self.is_full() {
+            return;
+        }
+        self.seen += 1;
+        // Other column types have one kind.
+        if self.column != ColumnType::Utf8 {
+            return;
+        }
+        self.integers += usize::from(KeyKind::Integers.accepts(self.column, key));
+        self.uuids += usize::from(KeyKind::Uuid.accepts(self.column, key));
+        let Key::Bytes(text) = key else { return };
+        let (prefixed, body) = match text {
+            [b'0', b'x' | b'X', rest @ ..] => (true, rest),
+            _ => (false, text),
+        };
+        if let Ok(digits) = u8::try_from(body.len()) {
+            let hex_like = (1..=128).contains(&digits)
+                && (prefixed || digits >= 16)
+                && body.iter().all(|&c| HEX_VALUE[usize::from(c)] != INVALID);
+            if hex_like {
+                self.hex[usize::from(prefixed)][usize::from(digits)] += 1;
+                return;
+            }
+        }
+        if (20..=base58_max_len(MAX_FIXED_WIDTH)).contains(&text.len()) {
+            if let Some(width) = base58_decode(text).map(|d| d.len()) {
+                if width <= MAX_FIXED_WIDTH && text.len() <= base58_max_len(width) {
+                    self.base58[width] += 1;
+                }
+            }
+        }
+    }
+
+    /// The kind of the keys seen ([`KeyKind::detect`]).
+    pub(crate) fn kind(&self) -> KeyKind {
+        match self.column {
+            ColumnType::Int { .. } | ColumnType::UInt { .. } => return KeyKind::Integers,
+            ColumnType::FixedBinary { width } => return KeyKind::Fixed { width },
+            ColumnType::Binary => return KeyKind::Bytes,
+            ColumnType::Utf8 => {}
+        }
+        if enough(self.integers, self.seen) {
+            return KeyKind::Integers;
+        }
+        if enough(self.uuids, self.seen) {
+            return KeyKind::Uuid;
+        }
+        // The most frequent hexadecimal form, then the most frequent base58 width; ties
+        // go to the smaller code (the order of the loops).
+        let hex = (0..2_u8).flat_map(|p| (1..=128_u8).map(move |d| (p, d)));
+        let hex = hex.map(|(p, d)| {
+            let kind = KeyKind::Hex {
+                prefixed: p == 1,
+                digits: d,
+            };
+            (self.hex[usize::from(p)][usize::from(d)], kind)
+        });
+        let base58 = (self.base58.iter().zip(0_u8..))
+            .map(|(&count, width)| (count, KeyKind::Base58 { width }));
+        let mut best = (0, KeyKind::Bytes);
+        for form in hex.chain(base58) {
+            if form.0 > best.0 {
+                best = form;
+            }
+        }
+        if enough(best.0, self.seen) {
+            best.1
+        } else {
+            KeyKind::Bytes
+        }
+    }
+}
+
 impl KeyKind {
     /// Chooses the kind of a column from a sample of its keys: the first
     /// [`SAMPLE_SIZE`] keys of the input in input order, so that the choice is the same
     /// at any thread count. A kind is chosen when at least 99 % of the sample fits it.
     pub fn detect<'a>(column: ColumnType, sample: impl IntoIterator<Item = Key<'a>>) -> Self {
-        let sample: Vec<Key<'a>> = sample.into_iter().take(SAMPLE_SIZE).collect();
-        let of = sample.len();
-        let fitting = |kind: Self| sample.iter().filter(|k| kind.accepts(column, **k)).count();
-        match column {
-            ColumnType::Int { .. } | ColumnType::UInt { .. } => return Self::Integers,
-            ColumnType::FixedBinary { width } => return Self::Fixed { width },
-            ColumnType::Binary => return Self::Bytes,
-            ColumnType::Utf8 => {}
+        let mut detector = Detector::new(column);
+        for key in sample.into_iter().take(SAMPLE_SIZE) {
+            detector.add(key);
         }
-        for kind in [Self::Integers, Self::Uuid] {
-            if enough(fitting(kind), of) {
-                return kind;
-            }
-        }
-        // The most frequent hexadecimal form, then the most frequent base58 width.
-        let mut forms: Vec<(usize, Self)> = Vec::new();
-        let mut count = |kind: Self| match forms.iter_mut().find(|(_, k)| *k == kind) {
-            Some((c, _)) => *c += 1,
-            None => forms.push((1, kind)),
-        };
-        for key in &sample {
-            let Key::Bytes(text) = key else { continue };
-            let text: &[u8] = text;
-            let (prefixed, body) = match text {
-                [b'0', b'x' | b'X', rest @ ..] => (true, rest),
-                _ => (false, text),
-            };
-            if let Ok(digits) = u8::try_from(body.len()) {
-                let hex_like = (1..=128).contains(&digits)
-                    && (prefixed || digits >= 16)
-                    && body.iter().all(|&c| HEX_VALUE[usize::from(c)] != INVALID);
-                if hex_like {
-                    count(Self::Hex { prefixed, digits });
-                    continue;
-                }
-            }
-            if (20..=base58_max_len(MAX_FIXED_WIDTH)).contains(&text.len()) {
-                if let Some(width) = base58_decode(text).and_then(|d| u8::try_from(d.len()).ok()) {
-                    if usize::from(width) <= MAX_FIXED_WIDTH
-                        && text.len() <= base58_max_len(usize::from(width))
-                    {
-                        count(Self::Base58 { width });
-                    }
-                }
-            }
-        }
-        // Most frequent first; ties in a fixed order of the forms' codes.
-        forms.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.encode().cmp(&b.1.encode())));
-        match forms.first() {
-            Some(&(c, kind)) if enough(c, of) => kind,
-            _ => Self::Bytes,
-        }
+        detector.kind()
     }
 
     /// Length of the normalized keys, or `None` for [`KeyKind::Bytes`].
