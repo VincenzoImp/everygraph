@@ -22,8 +22,9 @@ pub(crate) fn operations(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
     PyList::new(py, items)
 }
 
-/// `listed` as a `dict`: `name`, `doc`, `domain`, `params`, `flags`, `columns` and
-/// `directed_columns` (`(name, doc)` each), and `facts` (`(name, doc)` each).
+/// `listed` as a `dict`: `name`, `doc`, `domain`, `params`, `flags` (`(flag, dict)`
+/// each, the `dict` of the entry it selects), `columns` and `directed_columns`
+/// (`(name, doc)` each), and `facts` (`(name, doc)` each).
 fn describe<'py>(py: Python<'py>, listed: &Listed) -> PyResult<Bound<'py, PyDict>> {
     let entry = listed.entry;
     let out = PyDict::new(py);
@@ -58,7 +59,11 @@ fn describe<'py>(py: Python<'py>, listed: &Listed) -> PyResult<Bound<'py, PyDict
         params.append(param)?;
     }
     out.set_item("params", params)?;
-    let flags: Vec<(&str, &str)> = listed.flags.iter().map(|(f, e)| (*f, e.doc)).collect();
+    let flags = listed
+        .flags
+        .iter()
+        .map(|(f, l)| Ok((*f, describe(py, l)?)))
+        .collect::<PyResult<Vec<_>>>()?;
     out.set_item("flags", flags)?;
     let columns = |specs: &[ColumnSpec]| -> Vec<(&str, &str)> {
         specs.iter().map(|c| (c.name, c.doc)).collect()

@@ -72,27 +72,43 @@ def _sentence(text: str) -> str:
     return text[:1].upper() + text[1:] + "."
 
 
-def docstring(op: Op) -> str:
-    """The doc of the method of `op`: its doc line, its columns, its facts and its
-    parameters, each with its doc line."""
+def _columns(op: Op) -> list[str]:
+    """The lines of the doc of `op` on its columns."""
     lead = ["node"] if op["domain"] == "nodes" else []
-    lines = [_sentence(op["doc"]), ""]
     columns = ", ".join(f"`{c}`" for c in [*lead, *(n for n, _ in op["columns"])])
-    lines.append(f"Columns: {columns}.")
+    lines = [f"Columns: {columns}."]
     if op["directed_columns"] != op["columns"]:
         directed = ", ".join(f"`{c}`" for c in [*lead, *(n for n, _ in op["directed_columns"])])
         lines.append(f"On a directed graph: {directed}.")
     for name, doc in {**dict(op["columns"]), **dict(op["directed_columns"])}.items():
         lines.append(f"    {name}: {doc}")
+    return lines
+
+
+def _facts(op: Op) -> list[str]:
+    """The lines of the doc of `op` on its facts."""
+    return ["`meta` has:", *(f"    {name}: {doc}" for name, doc in op["facts"])] if op["facts"] else []
+
+
+def docstring(op: Op) -> str:
+    """The doc of the method of `op`: its doc line, its columns, its facts and its
+    parameters, each with its doc line; then what each flag changes of the columns and
+    facts."""
+    lines = [_sentence(op["doc"]), "", *_columns(op)]
     if op["facts"]:
-        lines += ["", "`meta` has:"]
-        lines += [f"    {name}: {doc}" for name, doc in op["facts"]]
+        lines += ["", *_facts(op)]
     params = [(q["name"], _WEIGHT if is_weight(q) else q["doc"] + (f"; {q['range_text']}" if q["range_text"] else ""))
               for q in op["params"]]
-    params += list(op["flags"])
+    params += [(flag, flagged["doc"]) for flag, flagged in op["flags"]]
     if params:
         lines += ["", "Parameters:"]
         lines += [f"    {name}: {doc}" for name, doc in params]
+    for flag, flagged in op["flags"]:
+        changed = [] if _columns(flagged) == _columns(op) else _columns(flagged)
+        if flagged["facts"] != op["facts"]:
+            changed += _facts(flagged) or ["`meta` has none of the facts above."]
+        if changed:
+            lines += ["", f"With `{flag}=True`:", *(f"    {line}" for line in changed)]
     lines += ["", "With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4)."]
     return "\n".join(lines)
 

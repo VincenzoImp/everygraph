@@ -13,6 +13,8 @@
 //!   lists.
 //! - **Adding an edge** `{a, b}` (R4) adds exactly the common neighbours `c` of `a` and
 //!   `b`: one triangle to each of them, `c` to `a`, to `b` and to the total.
+//! - **Skewed lists.** A graph whose triangle is found by galloping, at the last entry of
+//!   the long list.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::disallowed_methods, clippy::cast_possible_truncation)]
@@ -131,17 +133,52 @@ fn run<S: Source>(source: &S, threads: usize, chunk: u64) -> Got {
     }
 }
 
-/// The kernel on raw arrays and compressed, at 1, 3 and 16 threads and two chunkings:
-/// all four the same.
+/// The runs each kernel is checked at, all with the same bits: (compressed, threads,
+/// entries per chunk).
+const RUNS: [(bool, usize, u64); 4] = [
+    (false, 1, 1 << 16),
+    (false, 16, 64),
+    (true, 3, 1 << 16),
+    (true, 1, 64),
+];
+
+/// `l` encoded in the compressed format.
+struct Encoded {
+    index: Vec<u8>,
+    data: Vec<u8>,
+}
+
+impl Encoded {
+    fn new(l: &Lists) -> Self {
+        let e = encode(&l.offsets, &l.targets).unwrap();
+        Self {
+            index: e.index,
+            data: e.data,
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&Compressed<'_>) -> T) -> T {
+        let index = AdjacencyIndex::parse(&self.index).unwrap();
+        f(&Compressed::new(
+            Adjacency::new(&index, &self.data).unwrap(),
+        ))
+    }
+}
+
+/// The kernel at each of [`RUNS`]: all four the same.
 fn count(l: &Lists) -> Got {
     let raw = Raw::new(&l.offsets, &l.targets).unwrap();
-    let first = run(&raw, 1, 1 << 16);
-    let encoded = encode(&l.offsets, &l.targets).unwrap();
-    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-    let compressed = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    assert_eq!(run(&raw, 16, 64), first);
-    assert_eq!(run(&compressed, 3, 1 << 16), first);
-    assert_eq!(run(&compressed, 1, 64), first);
+    let encoded = Encoded::new(l);
+    let [first, rest @ ..] = RUNS.map(|(compressed, threads, chunk)| {
+        if compressed {
+            encoded.with(|c| run(c, threads, chunk))
+        } else {
+            run(&raw, threads, chunk)
+        }
+    });
+    for other in &rest {
+        assert_eq!(other, &first);
+    }
     first
 }
 
@@ -169,6 +206,60 @@ fn permutation(n: u32, seed: u64) -> Vec<u32> {
         to.swap(i, rng.below(i as u64 + 1) as usize);
     }
     to
+}
+
+/// The directed clustering of the out-lists `out` and in-lists `inn` on `source`s of one
+/// kind, by its bits.
+fn directed<S: Source>(out: &S, inn: &S, threads: usize, chunk: u64) -> Vec<u64> {
+    let memory = Memory::unlimited();
+    let settings = Settings {
+        chunk_entries: chunk,
+        ..Settings::default()
+    };
+    par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+        Plan::with_pair(out, inn, &memory, settings, |po, pi| {
+            directed_clustering(&po, &pi, &memory, settings)
+        })
+    })
+    .unwrap()
+    .unwrap()
+    .unwrap()
+    .iter()
+    .map(|x| x.to_bits())
+    .collect()
+}
+
+/// A 40-clique whose node `i` has `2 i` leaves besides, so its ranks follow the ids, and
+/// a node `v` joined to the first and the last of them. The triangle of `v` is found from
+/// `v`, by galloping its one node above the first in the forward list of the first: 39
+/// nodes, with the last at its end.
+#[test]
+fn galloping_finds_a_triangle_at_the_end_of_the_long_list() {
+    const K: u32 = 40;
+    let leaves: u32 = (0..K).map(|i| 2 * i).sum();
+    let v = K + leaves;
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); v as usize + 1];
+    let mut join = |a: u32, b: u32| {
+        lists[a as usize].push(b);
+        lists[b as usize].push(a);
+    };
+    let mut leaf = K;
+    for i in 0..K {
+        for j in i + 1..K {
+            join(i, j);
+        }
+        for _ in 0..2 * i {
+            join(i, leaf);
+            leaf += 1;
+        }
+    }
+    join(v, 0);
+    join(v, K - 1);
+    let l = Lists::from_lists(lists.into_iter());
+    let got = count(&l);
+    certify(&l, &got);
+    assert_eq!(got.triangles[v as usize], 1);
+    assert_eq!(got.total, u64::from(K * (K - 1) * (K - 2) / 6 + 1));
 }
 
 proptest! {
@@ -243,23 +334,18 @@ proptest! {
                 c.to_bits()
             })
             .collect();
-        let memory = Memory::unlimited();
         let (ro, ri) = (
             Raw::new(&out.offsets, &out.targets).unwrap(),
             Raw::new(&inn.offsets, &inn.targets).unwrap(),
         );
-        for threads in [1, 3, 16] {
-            let settings = Settings { chunk_entries: 64, ..Settings::default() };
-            let got = par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-                Plan::with_pair(&ro, &ri, &memory, settings, |po, pi| {
-                    directed_clustering(&po, &pi, &memory, settings)
-                })
-            })
-            .unwrap()
-            .unwrap()
-            .unwrap();
-            let got: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
-            prop_assert_eq!(&got, &want);
+        let (eo, ei) = (Encoded::new(&out), Encoded::new(&inn));
+        for (compressed, threads, chunk) in RUNS {
+            let got = if compressed {
+                eo.with(|co| ei.with(|ci| directed(co, ci, threads, chunk)))
+            } else {
+                directed(&ro, &ri, threads, chunk)
+            };
+            prop_assert_eq!(&got, &want, "compressed {} threads {} chunk {}", compressed, threads, chunk);
         }
     }
 }

@@ -4,7 +4,7 @@
 //! and § 5.4 define them, and the local clustering coefficient of LDBC Graphalytics on
 //! a directed graph (specification § 2.3.5).
 //!
-//! The design of GAP's and GBBS's triangle counts:
+//! The orientation is that of GAP's and GBBS's triangle counts:
 //!
 //! - **Orientation.** Each pair `{u, v}` of the undirected projection is kept once, in
 //!   the forward list of its end of lower rank, the rank being (degree, id). A forward
@@ -15,9 +15,10 @@
 //!   loop) is in no list: a loop is never a side of a triangle (§ 5).
 //! - **Intersection.** Each triangle `v < u < w` in rank is found once, from `v`: `w`
 //!   is in the forward list of `u`, and after `u` in that of `v`. The two are
-//!   intersected by merge, or by galloping through the longer one when one is 32
-//!   times the other. Ranks, not ids, take 19% fewer instructions and 15% fewer cycles
-//!   on orkut at 16 threads (exploratory, `perf stat` on a loaded host, PR of #51).
+//!   intersected by merge, or by galloping through the longer one when it is more than
+//!   [`SKEW`] times the other. Ranks, not ids, take 19% fewer instructions and 15% fewer
+//!   cycles on orkut at 16 threads (exploratory, `perf stat` on a loaded host, PR of
+//!   #51).
 //! - **Counts per node.** The task of `v` counts its own triangles, and for each node of
 //!   its forward list the triangles that list position takes part in; it then adds each
 //!   to the node's counter, once per position. So a counter takes an atomic add per
@@ -37,15 +38,18 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use crate::edge_map::{
-    Error, Plan, Raw, Settings, Source, all, ids, ix, one_segment, one_segment_mut,
+    Error, Plan, Raw, Settings, Source, all, blocks, ids, ix, one_segment, one_segment_mut,
 };
 
 mod entry;
 pub(crate) use entry::{DIRECTED, ENTRY};
 
-/// A list this many times longer than the other is searched by galloping, not merged.
-/// Where the two cost the same: a merge reads `a + b` entries, galloping about
-/// `a · 2 log2(b / a)`, equal near `b = 32 a`.
+/// A list more than this many times longer than the other is searched by galloping, not
+/// merged. A merge reads `a + b` entries; galloping makes about `c · a · log2(b / a)`
+/// probes, each dearer than a step of the merge by a factor `c` that is not measured.
+/// The value is provisional: no model or measurement gives it yet. #438 validates it on
+/// the matrix (orkut, twitter-sym, a web graph, a road graph; instruction and cycle
+/// counts).
 const SKEW: usize = 32;
 
 /// Nodes per chunk of the sums over all nodes.
@@ -192,11 +196,14 @@ fn orient<'s, 'g, S: Source>(
     let before = |a: u32, b: u32| rank[ix(a.into())] < rank[ix(b.into())];
     let mut neighbours = NodeArray::try_from_fn(memory, "triangle neighbours", n, |_| 0_u32)?;
     let mut offsets = NodeArray::try_from_fn(memory, "forward offsets", n + 1, |_| 0_u64)?;
-    // Chunks of a reduction block: at most 4,097 of them.
-    let cuts: Vec<u32> = (0..out.nodes())
-        .step_by(ix(out.block_nodes().into()))
-        .chain(std::iter::once(out.nodes()))
-        .collect();
+    // The chunks are the reduction blocks; their first nodes and the end, and later the
+    // ends of their forward lists, are 12 bytes each.
+    let chunks = ix(blocks(out.nodes()).into()) + 1;
+    let _held = memory.reserve("triangle chunks", MemoryKind::Anonymous, 12 * chunks as u64)?;
+    let mut cuts = Vec::with_capacity(chunks);
+    cuts.extend((0..out.nodes()).step_by(ix(out.block_nodes().into())));
+    cuts.push(out.nodes());
+    debug_assert_eq!(cuts.len(), chunks);
     let read = Read {
         out,
         inn,
@@ -227,16 +234,23 @@ fn orient<'s, 'g, S: Source>(
     let at = &*at;
     let entries = ix(at[n]);
     let mut targets = NodeArray::try_from_fn(memory, "forward lists", entries, |_| 0_u32)?;
-    let ends: Vec<u64> = cuts.iter().map(|&v| at[ix(v.into())]).collect();
+    let mut ends = Vec::with_capacity(cuts.len());
+    ends.extend(cuts.iter().map(|&v| at[ix(v.into())]));
     let fill = |first: u32, rows: &mut dyn Rows, v: u32, row: Neighbours<'_>| {
         let base = at[ix(first.into())];
         let list = ix(at[ix(v.into())] - base)..ix(at[ix(v.into()) + 1] - base);
         let (out, inn) = (row.a, row.b);
         let (list, arcs) = rows.list(list);
-        let higher = row.filter(|&u| before(v, u));
-        for (slot, u) in list.iter_mut().zip(higher) {
+        let mut higher = row.filter(|&u| before(v, u));
+        let mut written = 0;
+        for (slot, u) in list.iter_mut().zip(&mut higher) {
             *slot = rank[ix(u.into())];
+            written += 1;
         }
+        debug_assert!(
+            written == list.len() && higher.next().is_none(),
+            "the two scans of node {v} disagree"
+        );
         list.sort_unstable();
         for (a, &r) in arcs.iter_mut().zip(list.iter()) {
             let u = by_rank[ix(r.into())];
@@ -577,7 +591,32 @@ fn gallop(a: &[u32], b: &[u32], mut found: impl FnMut(usize, usize)) {
 
 #[cfg(test)]
 mod tests {
-    use super::intersect;
+    use std::collections::BTreeSet;
+
+    use everygraph_oracle::rng::SplitMix64;
+    use proptest::prelude::*;
+
+    use super::{SKEW, intersect};
+
+    /// `intersect` of `a` and `b` both ways round equals a plain merge.
+    fn check(a: &[u32], b: &[u32]) {
+        let mut want = Vec::new();
+        let (mut j, mut q) = (0, 0);
+        while j < a.len() && q < b.len() {
+            if a[j] == b[q] {
+                want.push((j, q));
+            }
+            let x = a[j];
+            j += usize::from(x <= b[q]);
+            q += usize::from(b[q] <= x);
+        }
+        let mut got = Vec::new();
+        intersect(a, b, |j, q| got.push((j, q)));
+        assert_eq!(got, want, "{a:?} in {b:?}");
+        got.clear();
+        intersect(b, a, |q, j| got.push((j, q)));
+        assert_eq!(got, want, "{a:?} in {b:?}, swapped");
+    }
 
     #[test]
     fn merge_and_galloping_find_the_same_pairs() {
@@ -585,21 +624,39 @@ mod tests {
         for short in [
             vec![],
             vec![0],
-            vec![3, 5, 5999, 6000],
-            (0..40).map(|x| x * 51).collect(),
+            vec![5997],
+            vec![3, 5, 5994, 5997, 5999, 6000],
+            (0..40).map(|x| x * 51).chain([5994, 5997]).collect(),
         ] {
-            let mut want = Vec::new();
-            for (j, x) in short.iter().enumerate() {
-                if let Ok(q) = long.binary_search(x) {
-                    want.push((j, q));
-                }
+            check(&short, &long);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Lists `skew` times longer than the other, around the switch to galloping and
+        /// far past it, with both ends of the long list in the short one.
+        #[test]
+        fn galloping_equals_a_merge(
+            skew in prop::sample::select(vec![1, SKEW - 1, SKEW, SKEW + 1, 1000]),
+            len in 2_usize..=10,
+            seed: u64,
+        ) {
+            let mut rng = SplitMix64::new(seed);
+            let mut x = rng.below_u32(3);
+            let long: Vec<u32> = (0..skew * len)
+                .map(|_| {
+                    x += 1 + rng.below_u32(3);
+                    x
+                })
+                .collect();
+            let last = long[long.len() - 1];
+            let mut short = BTreeSet::from([long[0], last]);
+            while short.len() < len {
+                short.insert(rng.below_u32(last + 3));
             }
-            let mut got = Vec::new();
-            intersect(&short, &long, |j, q| got.push((j, q)));
-            assert_eq!(got, want, "{short:?}");
-            let mut got = Vec::new();
-            intersect(&long, &short, |q, j| got.push((j, q)));
-            assert_eq!(got, want, "{short:?} swapped");
+            check(&short.into_iter().collect::<Vec<_>>(), &long);
         }
     }
 }

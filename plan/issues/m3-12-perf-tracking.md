@@ -21,6 +21,7 @@ labels: type:infra, area:bench, P0, risk:medium, size:M, lab-evidence
 - [ ] The `-march=native` variant and interleaved-against-consecutive check are run once and recorded with their result file.
 - [ ] Per 0.1 kernel, a table row: ours against the best known, with algorithm, precision, threads, measurement level and storage in the same row; each gap names its cause and issue.
 - [ ] Every input of `bench/specs/references.toml` is prepared from a `.eg` (`everygraph-bench export`, PR #558): `uk-2005.eg` is made (BVGraph through the webgraph reader of {{#m2-15-webgraph-feature}} or an edge TSV, as for sk-2005). (`bench/references/eg-driver` is built by CI's nested-crates job since PR #571.)
+- [ ] Triangles on twitter-sym at 16 threads, `tc-eg`, `tc-gap` and `tc-gbbs`, in the F2 official window: #51 has only an exploratory orkut comparison (PR #638).
 - [ ] The S9 capacity curve under `MemoryMax` (time or OOM per budget, for us and the references, data residence proven by `memory.stat` counters) for PageRank and components on Friendster.
 
 **Status (2026-12-01, PR #529).** Built: the paired-round gate (`crates/everygraph-bench/src/harness/compare.rs`, `bench/specs/gate.toml`, `.github/workflows/gate.yml`); the reference spec on every family with validation, the `-march=native` and capacity groups (`bench/specs/references.toml`); the per-kernel table (`lab/m3-12-reference-runs/tables.py --best`). Their official runs (every family, native, the order check, the capacity curve) are in the window of {{#f2-99-close}}.

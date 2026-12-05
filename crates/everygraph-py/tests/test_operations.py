@@ -156,7 +156,9 @@ TOY = {
         {"name": "scale", "type": "real", "choices": [], "required": False, "default": 0.5,
          "doc": "how much", "range": (0.0, 1.0), "range_text": "between 0 and 1"},
     ],
-    "flags": [("other", "the other toy")],
+    "flags": [("other", {"name": "toy", "doc": "the other toy", "domain": "nodes", "params": [], "flags": [],
+                         "columns": [("other", "the node's other score")],
+                         "directed_columns": [("other", "the node's other score")], "facts": []})],
     "columns": [("score", "the node's score")],
     "directed_columns": [("score", "the node's score")],
     "facts": [("rounds", "the rounds run")],
@@ -176,6 +178,9 @@ def test_a_toy_operation_of_the_registry_becomes_a_method_with_no_code(small):
     assert Toyed.toy.__doc__.startswith("A toy that scores each node.")
     assert "rounds: rounds to run; at least 1" in Toyed.toy.__doc__
     assert "score: the node's score" in Toyed.toy.__doc__
+    assert "other: the other toy" in Toyed.toy.__doc__
+    assert ("With `other=True`:\n    Columns: `node`, `other`.\n        other: the node's other score\n"
+            "    `meta` has none of the facts above.") in Toyed.toy.__doc__
 
     g = eg.read(path, progress=False)
     native = _Recorder(g._native)
