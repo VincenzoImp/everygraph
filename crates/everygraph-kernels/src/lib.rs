@@ -2,7 +2,7 @@
 
 //! The edge-map framework and the kernels written on it once for every execution regime
 //! (`PageRank` and eigenvector centrality, traversals, shortest paths, components, k-core,
-//! degrees).
+//! degrees, triangles).
 //!
 //! What lives here:
 //!
@@ -21,11 +21,14 @@
 //! - [`scc`]: strongly connected components of a directed graph, by BGSS (#223).
 //! - [`kcore`]: core numbers (#50).
 //! - [`degrees`]: degree and strength columns (#50).
+//! - [`triangles`]: triangles and clustering coefficients, undirected and by LDBC
+//!   Graphalytics on a directed graph (#51).
 //! - [`proof`]: the lab's Afforest on the framework, the first-neighbour baseline of
 //!   [`components`].
 //!
 //! - [`operation`]: the declaration of an operation (ADR 0032), and [`operations`], the
-//!   entries of this crate's: `pagerank`, `components`, `kcore`, `degrees`, `bfs`.
+//!   entries of this crate's: `pagerank`, `components`, `kcore`, `degrees`, `bfs`,
+//!   `triangles`.
 //! - [`result`]: the result of an operation (ADR 0033): typed columns over a domain,
 //!   with the facts of its run.
 //!
@@ -83,6 +86,7 @@ pub mod result;
 pub mod scc;
 pub mod sssp;
 pub mod traversal;
+pub mod triangles;
 mod weights;
 
 /// The operations of this crate, each declared beside its kernel.
@@ -95,5 +99,7 @@ pub fn operations() -> Vec<&'static operation::Entry> {
         &kcore::ENTRY,
         &degrees::ENTRY,
         &traversal::ENTRY,
+        &triangles::ENTRY,
+        &triangles::DIRECTED,
     ]
 }
