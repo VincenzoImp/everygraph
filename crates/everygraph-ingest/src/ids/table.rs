@@ -252,10 +252,11 @@ impl Table {
             self.arena.capacity()
         };
         let slots_len = (entries_cap * 2).next_power_of_two();
-        // No single allocation above the workspace's ceiling (1 GiB): a table that
-        // would need one is full.
-        let limit = everygraph_core::MAX_ALLOCATION_BYTES;
-        if widen(entries_cap * size_of::<Entry>()) > limit
+        // No array above one segment (ADR 0002), and entries numbered by `u32`: a table
+        // that would need more is full.
+        let limit = everygraph_core::MAX_SEGMENT_BYTES;
+        if entries_cap > index(u64::from(EMPTY))
+            || widen(entries_cap * size_of::<Entry>()) > limit
             || widen(arena_cap) > limit
             || widen(slots_len * size_of::<u32>()) > limit
         {

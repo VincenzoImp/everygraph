@@ -61,12 +61,12 @@ impl<'a> PrefixIndex<'a> {
     ) -> Result<Self, DictionaryError> {
         let n = dict.len();
         // The index is built in memory, in single arrays: its ids and spans (16 bytes per
-        // key) and the keys must each fit one allocation of at most 1 GiB (about 67 M
-        // keys, 1 GiB of key bytes). Larger dictionaries are refused.
-        let limit = everygraph_core::MAX_ALLOCATION_BYTES;
+        // key) and the keys must each fit one segment (ADR 0002). Only wasm32 has a limit
+        // a dictionary can reach: 1 GiB, about 67 M keys.
+        let limit = everygraph_core::MAX_SEGMENT_BYTES;
         let too_large = || {
             DictionaryError::Unsupported(
-                "the prefix index holds at most 1 GiB of keys and 67 million keys",
+                "on this platform the prefix index holds at most 1 GiB of keys and 67 million keys",
             )
         };
         if u64::from(n) * 16 > limit {

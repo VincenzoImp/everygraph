@@ -263,6 +263,52 @@ fn the_heap_stays_within_the_budget_at_large_sizes() {
     check(&cases(16));
 }
 
+/// More text keys than one 1 GiB allocation of 16-byte spans holds (2^26), built and
+/// searched by prefix within the budget. Before the segment rule, the prefix index
+/// refused them.
+#[test]
+#[ignore = "minutes and about 7 GB: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored above_2_26"]
+fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let scratch = Files::new(
+        std::env::temp_dir().join(format!("everygraph-heap-{}-above-2-26", std::process::id())),
+    );
+    // The index reserves 16 bytes per key and twice its key arena while it grows.
+    let budget = 6_u64 << 30;
+    let ledger = Budget::new(budget);
+    let n = 96_000_000;
+    let source = Synthetic {
+        column: ColumnType::Utf8,
+        n,
+        stream: 2 * n,
+        make: short,
+    };
+    let start = counting::reset_peak();
+    let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+    let dict = built.dictionary;
+    assert!(dict.len() > 1 << 26, "{} keys", dict.len());
+    let prefix = b"u1234567";
+    let found = dict.prefix_search(prefix, 100).unwrap();
+    let heap = u64::try_from(counting::peak() - start).unwrap();
+    // `u1234567` and `u12345670`..`u12345679` are below `n`; most of them were drawn.
+    assert!(found.len() > 1, "{found:?}");
+    for id in found {
+        let mut key = Vec::new();
+        dict.normalized_key(id, &mut key).unwrap();
+        assert!(key.starts_with(prefix), "{key:?}");
+    }
+    #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+    {
+        eprintln!(
+            "{} keys: heap peak {heap} B, ledger peak {} B, budget {budget} B",
+            dict.len(),
+            ledger.peak()
+        );
+    }
+    assert!(heap <= budget, "heap {heap} above the budget {budget}");
+}
+
 /// A zstd frame (RFC 8878 § 3.1.1) holding `text` in one raw block, with a window
 /// descriptor of 128 MiB (`0x88`: exponent 17, mantissa 0), the most `ruzstd` accepts.
 fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
