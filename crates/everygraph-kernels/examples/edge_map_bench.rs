@@ -663,8 +663,8 @@ fn encode_store(a: &Args) {
     }
     file.flush().expect("write data");
     let (entries, data_bytes) = (builder.entries(), builder.data_bytes());
-    let (bytes, _) = builder.finish(false).expect("the index");
-    std::fs::write(index, bytes).expect("write index");
+    let bytes = builder.finish(false).expect("the index");
+    std::fs::write(index, &*bytes).expect("write index");
     println!("{{\"entries\": {entries}, \"data_bytes\": {data_bytes}}}");
 }
 

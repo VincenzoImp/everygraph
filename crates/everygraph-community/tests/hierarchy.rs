@@ -597,7 +597,7 @@ fn quotient_parts(
         index.push(d, (data.len() - before) as u64).unwrap();
     }
     let has_events = events > entries;
-    let index = index.finish(has_events).unwrap().0;
+    let index = index.finish(has_events).unwrap().to_vec();
     let name = |s: &str| format!("{level}/quotient.{s}");
     vec![
         (name("index"), Kind::RESULT_ADJACENCY_INDEX, Some(index)),

@@ -620,10 +620,6 @@ fn every_reservation_of_a_build_covers_its_heap() {
         return;
     }
     let _measuring = MEASURING.lock().unwrap();
-    // The build still releases the reservations of the buckets being finished before
-    // it frees what they cover (a follow-up of #610): until that is fixed, only
-    // allocations are compared with the ledger here.
-    counting::check_releases(false);
     let plain = Build {
         text: false,
         hubs: false,

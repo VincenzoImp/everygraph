@@ -51,7 +51,7 @@ fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &Lists) {
     }
     let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
     let repeated = ms.iter().any(|&m| m > 1);
-    let (index, _held) = index.finish(repeated).unwrap();
+    let index = index.finish(repeated).unwrap();
     w.add_section(
         &format!("{name}.index"),
         Kind::ADJACENCY_INDEX,

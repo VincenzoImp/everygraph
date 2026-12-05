@@ -160,10 +160,6 @@ pub fn measure(
     std::fs::create_dir_all(scratch).expect("the scratch directory");
     let ledger = Arc::new(Ledger::new(limit, Pages::HEAP, fail_at));
     let memory = Memory::from(Arc::clone(&ledger));
-    // Some operations of the suite still release a reservation before they free what
-    // it covers, by up to 22 MB at these sizes (a follow-up of #610): until they are
-    // fixed, only allocations are compared with the ledger here.
-    counting::check_releases(false);
     let base = counting::start();
     let result = catch_unwind(AssertUnwindSafe(|| op(&memory, scratch)));
     let heap_peak = counting::peak() - base;
