@@ -281,6 +281,13 @@ impl Plan {
                     "            more than the {} free now: the system may swap",
                     rough_size(free)
                 );
+            } else if self.budget == 0 && args.common.memory.is_none() {
+                // P-11: the default is 0 when less than the process's reserve is free.
+                let _ = writeln!(
+                    out,
+                    "            the {} free now is less than the process's reserve",
+                    rough_size(free)
+                );
             }
         }
         let regime = match self.estimate.regime {
