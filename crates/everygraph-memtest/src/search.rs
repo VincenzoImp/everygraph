@@ -34,8 +34,8 @@ pub struct Growth {
 /// race.
 const TIGHT: [u64; 5] = [105, 110, 125, 150, 200];
 
-/// Runs each of `ops` on `recipe` at each of `sizes`, with `dir` for the inputs, and
-/// records its [`Growth`].
+/// Runs each of `ops` on `recipe` at each of `sizes` nodes, with `dir` for the inputs,
+/// and records its [`Growth`].
 ///
 /// Each run that takes a budget is measured at a tight one: 1.05 times the declared
 /// minimum where the engine declares one, else 1.05 times the smallest budget that
@@ -51,7 +51,7 @@ pub fn growth(ops: &[Op], recipe: &Recipe, sizes: &[u32], dir: &Path) -> Vec<Gro
     let scratch = dir.join("scratch");
     for &n in sizes {
         let at = dir.join(format!("input-{n}"));
-        let input = Input::prepare(&recipe.at(n), &at);
+        let input = sized(recipe, n, &at);
         for (&op, g) in ops.iter().zip(&mut out) {
             let at = |budget: Option<u64>| {
                 measure(budget, None, &scratch, |memory, scratch| {
@@ -98,6 +98,25 @@ pub fn growth(ops: &[Op], recipe: &Recipe, sizes: &[u32], dir: &Path) -> Vec<Gro
         let _ = std::fs::remove_dir_all(at);
     }
     out
+}
+
+/// The input of `recipe` in `dir`, with about `n` nodes. The slope is fitted over the
+/// nodes of the graph, and a recipe whose parts leave nodes out (no random edges, a
+/// short chain) has fewer than its size: it is made again at the size that gives `n`.
+/// Else the two largest sizes of a chain of 1/16 of the nodes are 3,072 nodes apart, and
+/// the few KB that a run holds more or less from one run to the next, or a sample that
+/// fills up between them (the dictionary's first 4,096 keys), read as more than 1 B/node
+/// (issue #666).
+fn sized(recipe: &Recipe, n: u32, dir: &Path) -> Input {
+    let input = Input::prepare(&recipe.at(n), dir);
+    if input.nodes >= n {
+        return input;
+    }
+    // The parts are shares of the size, so the nodes grow in proportion to it.
+    let size = u64::from(n) * u64::from(n) / u64::from(input.nodes.max(1));
+    drop(input);
+    let _ = std::fs::remove_dir_all(dir);
+    Input::prepare(&recipe.at(u32::try_from(size).unwrap_or(u32::MAX)), dir)
 }
 
 /// The worst seen for one operation.
