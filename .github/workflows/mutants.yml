@@ -14,19 +14,9 @@
 name: Mutants
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - "crates/everygraph-core/src/memory.rs"
-      - "crates/everygraph-core/src/memory/**"
-      - "crates/everygraph-format/src/**"
-      - "crates/everygraph-kernels/src/**"
-      - "crates/everygraph-engine/src/**"
-      - "crates/everygraph-ingest/src/**"
-      - "crates/everygraph-community/src/**"
-      - ".cargo/mutants.toml"
-      - "tools/mutants.sh"
-      - ".github/workflows/mutants.yml"
+  # On a pull request ci.yml calls it once its test jobs have ended (`mutants` flag of
+  # .github/scripts/ci_changes.py), so that it never holds a runner a required job needs.
+  workflow_call:
   workflow_dispatch:
     inputs:
       package:
@@ -52,8 +42,9 @@ on:
 permissions:
   contents: read
 
+# Not `github.workflow`: called from ci.yml, that is ci.yml's name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: mutants-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -63,31 +54,8 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
-  # A pull request's advisory runs start once CI's required jobs have started
-  # (.github/scripts/wait_for_required.sh).
-  wait:
-    name: wait for the required jobs
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - name: Wait for CI's test jobs to start
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: .github/scripts/wait_for_required.sh
-
   plan:
     name: Mutants to test
-    needs: wait
-    if: ${{ !cancelled() && needs.wait.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

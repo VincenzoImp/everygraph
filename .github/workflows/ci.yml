@@ -81,6 +81,8 @@ jobs:
       fuzz_format: ${{ steps.changes.outputs.fuzz_format }}
       fuzz_ingest: ${{ steps.changes.outputs.fuzz_ingest }}
       platform: ${{ steps.changes.outputs.platform }}
+      gate: ${{ steps.changes.outputs.gate }}
+      mutants: ${{ steps.changes.outputs.mutants }}
       full: ${{ steps.changes.outputs.full }}
       test: ${{ steps.changes.outputs.test }}
     steps:
@@ -1009,6 +1011,21 @@ jobs:
           name: fuzz-artifacts-${{ matrix.target }}
           path: crates/*/fuzz/artifacts/
           if-no-files-found: ignore
+
+  # The advisory workflows of a pull request, after its test jobs (the last required jobs
+  # to start), so that they never hold a runner that a required job waits for; not in
+  # ci-ok. A pending job holds no runner.
+  gate:
+    name: gate
+    needs: [lint, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.gate == 'true' }}
+    uses: ./.github/workflows/gate.yml
+
+  mutants:
+    name: mutants
+    needs: [lint, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.mutants == 'true' }}
+    uses: ./.github/workflows/mutants.yml
 
   # The one check a merge waits for: every job above passed or was not needed.
   ci-ok:

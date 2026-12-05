@@ -8,26 +8,17 @@
 # another run or another machine (REPORT § 8.3). The job fails when a pair is slower by
 # more than δ, or has too few rounds to judge.
 #
-# On a pull request that changes a crate the gate measures, the gate spec or this file.
+# On a pull request that changes a crate the gate measures, the gate spec or this file
+# (called by ci.yml).
 # A push of such a change to main only builds, to keep the build cache warm for both
 # sides (a cache saved on main is the one every pull request can read).
 
 name: Gate
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/gate.yml"
-      - "bench/specs/gate.toml"
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "crates/everygraph-bench/**"
-      - "crates/everygraph-core/**"
-      - "crates/everygraph-format/**"
-      - "crates/everygraph-ingest/**"
-      - "crates/everygraph-io/**"
-      - "crates/everygraph-kernels/**"
-      - "crates/everygraph-engine/**"
+  # On a pull request ci.yml calls it once its test jobs have ended (`gate` flag of
+  # .github/scripts/ci_changes.py), so that it never holds a runner a required job needs.
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -45,8 +36,10 @@ on:
 permissions:
   contents: read
 
+# Not `github.workflow`: called from ci.yml, that is ci.yml's name, and the group would
+# be ci.yml's own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: gate-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -57,31 +50,8 @@ env:
   BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
 jobs:
-  # A pull request's advisory runs start once CI's required jobs have started
-  # (.github/scripts/wait_for_required.sh).
-  wait:
-    name: wait for the required jobs
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - name: Wait for CI's test jobs to start
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: .github/scripts/wait_for_required.sh
-
   build:
     name: build ${{ matrix.side }}
-    needs: wait
-    if: ${{ !cancelled() && needs.wait.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
