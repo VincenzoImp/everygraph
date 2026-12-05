@@ -825,9 +825,11 @@ jobs:
             || inputs.platform == 'linux-arm' && '["ubuntu-24.04-arm"]'
             || '["macos-15", "windows-2025", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
-    # Windows, the slowest: 3 min on the four crates with a warm cache; 21 to 40 min on
-    # the workspace (five pushes to main, 2026-11-27).
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 65 }}
+    # Windows, the slowest: on a pull request 14.4 min median and 19.6 at most over 16
+    # runs, with the read modes test that now has its own job (tools/ci_durations.py,
+    # 2026-12-05; PR run 47535222654 reached the 20-minute limit in that test), so 30
+    # (rule 4); 21 to 40 min on the workspace (five pushes to main, 2026-11-27).
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 65 }}
     defaults:
       run:
         shell: bash
