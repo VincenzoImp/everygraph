@@ -19,16 +19,21 @@
 //! A phase is the purpose of the last reservation made on the thread that allocates, or,
 //! on a thread that made none since [`start`], the last purpose reserved on any thread
 //! (the map of maxima of `PerfFuzz`, `docs/research/sota-testing.md` challenge 3, item 3).
+//! A release made before the free of what it covered puts bytes beyond the ledger with
+//! no allocation: it is recorded in the phase of the reservation released.
 //!
 //! Safe code cannot replace the global allocator, hence the module's `unsafe`
 //! (CONTRIBUTING.md, "`unsafe`").
+//!
+//! The heap tests of other crates include this file and [`ledger`](crate::ledger) by
+//! `#[path]`: the two may use only `std`, `everygraph_core` and each other.
 
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering::Relaxed};
 
 /// Phases told apart: the purposes of all operations of the suite fit, and any further
 /// one shares the last phase, [`OTHER`].
@@ -55,6 +60,8 @@ static LAST: AtomicUsize = AtomicUsize::new(0);
 static NAMES: [OnceLock<&'static str>; PHASES] = [const { OnceLock::new() }; PHASES];
 static CLAIMED: AtomicUsize = AtomicUsize::new(1);
 static UNTRACKED: [AtomicUsize; PHASES] = [const { AtomicUsize::new(0) }; PHASES];
+/// Whether a release is compared with the heap ([`check_releases`]).
+static RELEASES: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
     /// (generation, phase) of the last reservation on this thread.
@@ -115,13 +122,45 @@ pub(crate) fn reserved(bytes: u64) {
     BEYOND.fetch_sub(signed(bytes), Relaxed);
 }
 
-/// Counts `bytes` released.
-pub(crate) fn released(bytes: u64) {
-    BEYOND.fetch_add(signed(bytes), Relaxed);
+/// Counts `bytes` of a reservation for `purpose` released. A release before the free
+/// of what it covered puts those bytes beyond the ledger at once: when
+/// [`check_releases`] is on, it is recorded in the phase of `purpose`.
+pub(crate) fn released(purpose: &'static str, bytes: u64) {
+    let bytes = signed(bytes);
+    let beyond = BEYOND.fetch_add(bytes, Relaxed).saturating_add(bytes);
+    if RELEASES.load(Relaxed) {
+        record(phase_of(purpose), beyond);
+    }
+}
+
+/// Turns on or off the check of each release against the heap ([`released`]); it is on
+/// at first. A suite whose operations still release some reservations before they free
+/// what these cover turns it off, until they are fixed.
+pub fn check_releases(on: bool) {
+    RELEASES.store(on, Relaxed);
 }
 
 fn signed(bytes: u64) -> isize {
     isize::try_from(bytes).unwrap_or(isize::MAX)
+}
+
+/// Records `beyond`, a value [`BEYOND`] just took, in the maximum of `phase`. The
+/// arithmetic saturates: an unlimited ledger may hold a reservation of `u64::MAX`
+/// bytes, and the allocator must not panic.
+fn record(phase: usize, beyond: isize) {
+    let beyond = beyond.saturating_sub(BASE.load(Relaxed));
+    if let Ok(beyond @ 1..) = usize::try_from(beyond) {
+        UNTRACKED[phase].fetch_max(beyond, Relaxed);
+    }
+}
+
+/// The phase of this thread (module documentation).
+fn this_phase() -> usize {
+    let generation = GENERATION.load(Relaxed);
+    TAG.try_with(Cell::get)
+        .ok()
+        .filter(|&(g, _)| g == generation)
+        .map_or_else(|| LAST.load(Relaxed), |(_, p)| p)
 }
 
 fn freed(bytes: usize) {
@@ -155,17 +194,9 @@ fn phase_of(purpose: &'static str) -> usize {
 fn grew(bytes: usize) {
     let now = LIVE.fetch_add(bytes, Relaxed) + bytes;
     PEAK.fetch_max(now, Relaxed);
-    let beyond =
-        BEYOND.fetch_add(bytes.cast_signed(), Relaxed) + bytes.cast_signed() - BASE.load(Relaxed);
-    if let Ok(beyond @ 1..) = usize::try_from(beyond) {
-        let generation = GENERATION.load(Relaxed);
-        let phase = TAG
-            .try_with(Cell::get)
-            .ok()
-            .filter(|&(g, _)| g == generation)
-            .map_or_else(|| LAST.load(Relaxed), |(_, p)| p);
-        UNTRACKED[phase].fetch_max(beyond, Relaxed);
-    }
+    let bytes = bytes.cast_signed();
+    let beyond = BEYOND.fetch_add(bytes, Relaxed).saturating_add(bytes);
+    record(this_phase(), beyond);
 }
 
 /// The counting allocator (module documentation).

@@ -115,12 +115,13 @@ pub fn merge(
             Ok(())
         });
     });
+    drop(jobs);
     results.into_iter().collect::<Result<(), _>>()?;
 
     let nodes = u32::try_from(n).expect("the node count of an index");
     let degrees = offsets.windows(2).map(|w| w[1][0] - w[0][0]);
     let blocks = block_starts(n, degrees);
-    let index = AdjacencyIndex::from_parts(
+    let parsed = AdjacencyIndex::from_parts(
         false,
         nodes,
         entries,
@@ -132,7 +133,9 @@ pub fn merge(
             .ok_or(EncodeError::OutOfMemory { bytes: index_bytes })?,
     );
     drop(offsets);
-    let index = index.write();
+    // What is not kept is freed before the reservation shrinks.
+    let index = parsed.write();
+    drop(parsed);
     let kept = data_bytes + widen(index.len());
     held.shrink(held.bytes().saturating_sub(kept));
     Ok((Encoded { index, data }, held))

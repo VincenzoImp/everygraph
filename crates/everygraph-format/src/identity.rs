@@ -193,7 +193,9 @@ impl From<ContainerError> for DigestError {
 /// Computes the graph identity of the graph whose sections are `entries` of `source`,
 /// directed or not, and the digest of each of its property columns but those of the
 /// in-adjacency (derived from the out-adjacency) and of results. Buffers are reserved
-/// against `memory`.
+/// against `memory`: for the lists, at most [`pass_bytes`]; then, one column at a time,
+/// twice its layout and the buffers of one read of its values: at most 8,192 rows of
+/// its type's width and their validity bits, however long the column and its strings.
 ///
 /// # Errors
 ///
@@ -340,7 +342,8 @@ fn read_part<'f, S: ByteSource>(
 /// group starts and leaves, and per task that runs one group's records and one list.
 /// `longest` bounds the longest lists, one per thread, in any order; a list is also at
 /// most `nodes` long. A task's two buffers hold whole pages as `rounding` says. A build
-/// checks it before any work, with its other steps.
+/// checks it before any work, with its other steps. The column digests come after the
+/// lists and are not counted here ([`compute`]).
 #[must_use]
 pub fn pass_bytes(
     nodes: u64,
@@ -747,10 +750,11 @@ pub(crate) fn scan<S: ByteSource + Sync>(
     let per_task = par::map_ranges(starts.len() - 1, GROUPS_PER_TASK, |groups| {
         // From the budget's pages: a buffer as long as a hub's list goes back to the
         // system when the task ends, not to its thread's heap.
-        let pages = memory.pages().allocator();
-        let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
+        // The reservations first: each is released after the buffer it covers is freed.
         let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
         let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+        let pages = memory.pages().allocator();
+        let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
         let mut found = Scan::default();
         for g in groups {
             let group: Range<u32> = starts[g]..starts[g + 1];
@@ -843,10 +847,11 @@ pub(crate) fn in_lists<S: ByteSource>(
         MemoryError::Budget(b) => Stop::Budget(b),
         _ => Stop::TooLarge(8 * u64::from(index.nodes())),
     })?;
-    let pages = memory.pages().allocator();
-    let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
+    // The reservations first: each is released after the buffer it covers is freed.
     let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
     let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
+    let pages = memory.pages().allocator();
+    let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
     let decoder = Decoder::best();
     let starts = group_starts(index);
     for group in starts.windows(2) {

@@ -63,4 +63,15 @@ fn every_block_is_counted_and_each_phase_keeps_its_untracked_bytes() {
     );
     drop((before, held, covered, second, beyond));
     assert_eq!(ledger.budget().used(), 0);
+
+    // A reservation released before the buffer it covers is freed, with no allocation
+    // in between: the release is the moment the buffer is beyond the ledger.
+    counting::start();
+    let early = memory
+        .reserve("early", MemoryKind::Anonymous, 2000)
+        .unwrap();
+    let buffer = vec![0_u8; 2000];
+    drop(early);
+    drop(buffer);
+    assert_eq!(counting::untracked_by_phase(), [("early", 2000)]);
 }
