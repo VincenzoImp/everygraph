@@ -845,7 +845,15 @@ mod tests {
             let marked = |l: &NodeArray<AtomicU64>| l.iter().any(|w| w.load(Relaxed) != 0);
             !set.marks.levels().iter().any(marked)
         };
-        for (step, drain) in [(61, true), (1 << 12, true), (61, false), (1 << 12, false)] {
+        // Under Miri a sparse step keeps the walk in its time box; both steps still mark
+        // words in every level of a set of depth 3.
+        let dense = if cfg!(miri) { 4099 } else { 61 };
+        for (step, drain) in [
+            (dense, true),
+            (1 << 12, true),
+            (dense, false),
+            (1 << 12, false),
+        ] {
             // SAFETY: ids below `n`.
             for v in unsafe { node_range(0..n) }.step_by(step) {
                 set.insert(v);
