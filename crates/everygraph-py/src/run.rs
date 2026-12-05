@@ -8,18 +8,21 @@
 //! The engine has no cancellation yet (`Run::cancel` of § 4). So the first
 //! `KeyboardInterrupt`, or an exception of the progress function, is held: the work
 //! sees it through [`Events::stopped`] between its stages and drops its result, and the
-//! exception is raised once the work has ended. A second signal while one is held ends
-//! the process at once (`docs/ux-contract.md` C-5), which C-1 makes safe: no file is
-//! ever half-written.
+//! exception is raised once the work has ended, so after its clean-up. Before it keeps
+//! a result the work waits until this thread has taken every event it sent
+//! ([`Progress::settle`]): a stop asked for in answer to an event is never late. A
+//! second signal while one is held ends the process at once (`docs/ux-contract.md`
+//! C-5), which C-1 makes safe: no file is ever half-written.
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{Budget, par};
 use everygraph_ingest::build::{Phase, Progress};
+use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
 
 use crate::error::Failure;
@@ -43,17 +46,27 @@ pub(crate) enum Event {
     Kept(&'static str),
 }
 
+/// What the engine sends to the calling thread.
+#[derive(Debug)]
+enum Message {
+    /// An event, and the seconds since the start.
+    Event(Event, f64),
+    /// Answered once every message before it is taken ([`Progress::settle`]).
+    Settle(SyncSender<()>),
+}
+
 /// Where the engine sends its events, from any thread.
 #[derive(Debug)]
 pub(crate) struct Events {
-    to: Sender<(Event, f64)>,
+    to: Sender<Message>,
     start: Instant,
     stop: Arc<AtomicBool>,
 }
 
 impl Events {
     pub(crate) fn send(&self, event: Event) {
-        let _ = self.to.send((event, self.start.elapsed().as_secs_f64()));
+        let t = self.start.elapsed().as_secs_f64();
+        let _ = self.to.send(Message::Event(event, t));
     }
 
     /// Whether the caller asked to stop: the work drops its result.
@@ -78,6 +91,14 @@ impl Progress for Events {
     fn stopped(&self) -> bool {
         Events::stopped(self)
     }
+
+    fn settle(&self) {
+        let (answer, answered) = mpsc::sync_channel(1);
+        if self.to.send(Message::Settle(answer)).is_ok() {
+            // An error means the calling thread dropped the question: it is past it.
+            let _ = answered.recv();
+        }
+    }
 }
 
 /// What stops a call: the first exception, and how many signals came.
@@ -88,19 +109,30 @@ struct Stop {
 }
 
 impl Stop {
-    fn exception(&mut self, e: PyErr) {
-        self.first.get_or_insert(e);
+    /// Takes `e`, raised by the progress function: a `KeyboardInterrupt` there is a
+    /// signal that came while it ran.
+    fn raised(&mut self, py: Python<'_>, e: PyErr) {
+        if e.is_instance_of::<PyKeyboardInterrupt>(py) {
+            self.signal(e);
+        } else {
+            self.first.get_or_insert(e);
+        }
     }
 
-    /// Takes a signal, if one came; a second one ends the process at once.
+    /// Takes a signal, if one came.
     fn signals(&mut self, py: Python<'_>) {
         if let Err(e) = py.check_signals() {
-            self.signals += 1;
-            if self.signals > 1 {
-                std::process::exit(HARD_STOP);
-            }
-            self.exception(e);
+            self.signal(e);
         }
+    }
+
+    /// Takes the exception of a signal; a second signal ends the process at once.
+    fn signal(&mut self, e: PyErr) {
+        self.signals += 1;
+        if self.signals > 1 {
+            std::process::exit(HARD_STOP);
+        }
+        self.first.get_or_insert(e);
     }
 }
 
@@ -141,23 +173,30 @@ pub(crate) fn run<T: Send>(
             par::with_threads(threads, || work(&events))
         });
         loop {
-            match py.detach(recv) {
-                Ok((event, t)) if stop.first.is_none() => {
-                    let (kind, phase, value) = match event {
-                        Event::Begin(p, total) => ("begin", p, total),
-                        Event::Advance(p, done) => ("advance", p, Some(done)),
-                        Event::End(p, made) => ("end", p, Some(made)),
-                        Event::Kept(p) => ("kept", p, None),
-                    };
-                    if let Err(e) = on_event.call1((kind, phase, value, t, budget.peak())) {
-                        stop.exception(e);
+            let answer = match py.detach(recv) {
+                Ok(Message::Event(event, t)) => {
+                    if stop.first.is_none() {
+                        let (kind, phase, value) = match event {
+                            Event::Begin(p, total) => ("begin", p, total),
+                            Event::Advance(p, done) => ("advance", p, Some(done)),
+                            Event::End(p, made) => ("end", p, Some(made)),
+                            Event::Kept(p) => ("kept", p, None),
+                        };
+                        if let Err(e) = on_event.call1((kind, phase, value, t, budget.peak())) {
+                            stop.raised(py, e);
+                        }
                     }
+                    None
                 }
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Message::Settle(answer)) => Some(answer),
+                Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
-            }
+            };
             stop.signals(py);
             stopping.store(stop.first.is_some(), Ordering::Relaxed);
+            if let Some(answer) = answer {
+                let _ = answer.send(());
+            }
         }
         py.detach(|| worker.join())
     });

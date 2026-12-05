@@ -10,13 +10,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
 use everygraph_bench::matrix::report::{guarantees, regrets, steps};
-use everygraph_bench::matrix::throttle::Throttle;
-use everygraph_core::{ByteSource, MemorySource};
+use everygraph_bench::matrix::throttle::{Clock, Throttle};
+use everygraph_core::{ByteSource, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
 use serde_json::{Value, json};
 
@@ -48,30 +49,87 @@ fn read_all<S: ByteSource + Sync>(source: &S, chunk: usize, threads: usize) -> V
     out
 }
 
+/// A clock that moves only when a read waits: to the time it is due.
+#[derive(Debug)]
+struct Virtual {
+    start: Instant,
+    since: Mutex<Duration>,
+}
+
+impl Clock for Virtual {
+    fn now(&self) -> Instant {
+        self.start + *self.since.lock().unwrap()
+    }
+
+    fn wait_until(&self, due: Instant) {
+        let mut since = self.since.lock().unwrap();
+        *since = (*since).max(due - self.start);
+    }
+}
+
+/// Bytes in memory that note when, on `clock`, each read of them begins, and its length.
+struct Noted<'a> {
+    bytes: &'a [u8],
+    clock: &'a Virtual,
+    reads: Mutex<Vec<(Duration, u64)>>,
+}
+
+impl ByteSource for Noted<'_> {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        let at = self.clock.now() - self.clock.start;
+        self.reads.lock().unwrap().push((at, buf.len() as u64));
+        MemorySource::new(self.bytes).read_at(offset, buf)
+    }
+}
+
+/// What the limiter grants, on a clock that moves only when a read waits: every byte
+/// once, never more than the rate allows since the first read, and all of them in
+/// exactly the time the rate gives. On the machine's clock the reads take at least that
+/// time.
 #[test]
 fn the_rate_limiter_reads_every_byte_once_at_the_rate_it_is_given() {
     let bytes: Vec<u8> = (0..4_u32 << 20).map(|i| (i % 251) as u8).collect();
     let total = bytes.len() as u64;
     let chunk = 64 << 10;
     let rate = 16_u64 << 20;
-    let slow = Throttle::new(MemorySource::new(&bytes[..]), Some(rate));
-    let started = Instant::now();
+    let seconds = total as f64 / rate as f64;
+
+    let clock = Virtual {
+        start: Instant::now(),
+        since: Mutex::new(Duration::ZERO),
+    };
+    let noted = Noted {
+        bytes: &bytes,
+        clock: &clock,
+        reads: Mutex::new(Vec::new()),
+    };
+    let slow = Throttle::with_clock(&noted, Some(rate), &clock);
     assert_eq!(read_all(&slow, chunk, 4), bytes);
-    let wall = started.elapsed().as_secs_f64();
     let t = slow.traffic();
-    assert_eq!(t.bytes, total);
-    assert_eq!(t.reads, total / chunk as u64);
-    // Every read waits for its share, so the span is at least total / rate; the last
-    // read may finish one read's time early, which bounds the error above.
-    let measured = t.rate().expect("reads");
-    let limit = rate as f64;
-    let error = chunk as f64 / total as f64;
-    assert!(
-        measured <= limit * (1.0 + error),
-        "{measured} above {limit}"
-    );
-    assert!(measured >= limit * 0.9, "{measured} far below {limit}");
-    assert!(wall >= (total - chunk as u64) as f64 / limit);
+    assert_eq!((t.bytes, t.reads), (total, total / chunk as u64));
+    assert_eq!(t.seconds, seconds);
+    assert_eq!(t.rate(), Some(rate as f64));
+    let mut reads = noted.reads.into_inner().unwrap();
+    reads.sort_unstable();
+    let mut read = 0;
+    for (at, n) in reads {
+        read += n;
+        assert!(
+            read as f64 <= rate as f64 * at.as_secs_f64(),
+            "{read} bytes at {at:?}"
+        );
+    }
+    assert_eq!(read, total);
+
+    let started = Instant::now();
+    let slow = Throttle::new(MemorySource::new(&bytes[..]), Some(rate));
+    assert_eq!(read_all(&slow, chunk, 4), bytes);
+    assert!(started.elapsed().as_secs_f64() >= seconds);
+    assert!(slow.traffic().seconds >= seconds);
 
     let fast = Throttle::new(MemorySource::new(&bytes[..]), None);
     assert_eq!(read_all(&fast, chunk, 4), bytes);
