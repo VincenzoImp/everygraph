@@ -113,9 +113,12 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 // What the allocator counted beyond the ledger, less the input the test
                 // keeps beside the operation, is within the reserve's part outside page
                 // tables (`docs/ux-contract.md` P-21). That part also holds the stacks
-                // and what glibc keeps: the check is looser than the heap's own share.
+                // and what glibc keeps: the check is looser than the heap's own share. A
+                // known finding adds its own bound, with its issue
+                // ([`Known::untracked`](everygraph_memtest::ops::Known::untracked)).
                 let untracked = r.untracked.saturating_sub(input.heap_bytes())
-                    > everygraph_core::reserve(op.threads().get(), 0, 0);
+                    > everygraph_core::reserve(op.threads().get(), 0, 0)
+                        + known(op).map_or(0, |k| k.untracked);
                 // The written pages not yet on the drive are counted, under a limit. With
                 // no limit the room is unbounded, and a file that ends leaves the count
                 // without a writeback: nothing is written back and nothing waits (ADR
