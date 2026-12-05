@@ -758,6 +758,76 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    /// What `verify --deep` reads of every value (`Column::check_values`) does not
+    /// depend on how the rows are cut: in batches of 2^15 rows, read 2^13 rows at a
+    /// time, a column gives the statistics computed here and the digest of the same
+    /// column in batches of 2^10.
+    #[test]
+    fn checked_values_do_not_depend_on_batches(
+        t in 0..TYPES.len(),
+        rows in 8_000usize..20_000,
+        nullable: bool,
+        seed: u64,
+    ) {
+        let ty = TYPES[t];
+        let checked = |batch_rows| {
+            let (case, read) = run_case(ty, rows, batch_rows, nullable, seed, false);
+            let column = Column::open(&read.layout, Mem::new(read.column)).unwrap();
+            let (stats, digest) = column.check_values().unwrap();
+            (case, stats.as_ref().map(key), digest)
+        };
+        let (case, stats, digest) = checked(1 << 15);
+        let (_, small_stats, small_digest) = checked(1 << 10);
+        prop_assert_eq!(stats, oracle(ty, &case).as_ref().map(key));
+        prop_assert_eq!(small_stats, stats);
+        prop_assert_eq!(small_digest, digest);
+    }
+
+    /// A dictionary code that names no string, the first past the strings or any later
+    /// one, in any valid row of a column of any code width, is the value check's
+    /// refusal; the column as written passes it.
+    #[test]
+    fn a_code_that_names_no_string_is_refused(
+        t in 0..3usize,
+        rows in 1usize..40,
+        r in 0u32..4,
+        nullable: bool,
+        seed: u64,
+        at: prop::sample::Index,
+        past in prop_oneof![0u64..2, 0u64..100_000],
+    ) {
+        let ty = TYPES[TYPES.len() - 3 + t];
+        let (case, read) = run_case(ty, rows, 1 << r, nullable, seed, false);
+        let check = |column: Vec<u8>| {
+            Column::open(&read.layout, Mem::new(column)).unwrap().check_values().map(|_| ())
+        };
+        prop_assert!(check(read.column.clone()).is_ok());
+        let valid: Vec<usize> = (0..rows).filter(|&i| case.valid[i]).collect();
+        prop_assume!(!valid.is_empty());
+        let row = valid[at.index(valid.len())];
+        let width = usize::try_from(ty.width()).unwrap();
+        let batch_rows = 1usize << r;
+        let batch = &read.layout.batches()[row / batch_rows];
+        let start = usize::try_from(batch.values.start).unwrap() + row % batch_rows * width;
+        let strings = read.layout.dictionary().unwrap().values;
+        let code = (strings + past).min((1u64 << (8 * width)) - 1);
+        prop_assume!(code >= strings);
+        let mut column = read.column.clone();
+        column[start..start + width].copy_from_slice(&code.to_le_bytes()[..width]);
+        prop_assert_eq!(
+            check(column).unwrap_err().to_string(),
+            ColumnError::Invalid(
+                "a float that is not canonical, a code that names no string, or a decimal \
+                 past its precision",
+            )
+            .to_string()
+        );
+    }
+}
+
 /// The statistics sum of a `float64` column of `xs`.
 fn float_sum(xs: &[f64]) -> f64 {
     let mut w = Writer::create(Mem::new(Vec::new())).unwrap();

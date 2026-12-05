@@ -14,7 +14,8 @@ use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::columns::{Bits, ColumnSpec, ColumnType, Values};
 use everygraph_format::container::{
-    Container, ContainerError, Domain, FACTS, Form, Kind, Provenance, ResultKey, Role, Writer,
+    Container, ContainerError, Domain, FACTS, Form, Input, Kind, Provenance, ResultKey, Role,
+    SECTION_INPUT, Writer,
 };
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_oracle::rng::SplitMix64;
@@ -107,7 +108,12 @@ fn write(w: &mut Writer<Mem>, key: &ResultKey, columns: &[Col], facts: &[(&str, 
             .parameters
             .insert(format!("{FACTS}{k}"), (*v).to_owned());
     }
-    w.begin_result(key, &about).unwrap();
+    write_about(w, key, columns, &about);
+}
+
+/// Writes the result of `key` with `columns`, made as `about` says.
+fn write_about(w: &mut Writer<Mem>, key: &ResultKey, columns: &[Col], about: &Provenance) {
+    w.begin_result(key, about).unwrap();
     for c in columns {
         let spec = ColumnSpec {
             nullable: c.nullable,
@@ -710,4 +716,173 @@ fn a_descriptor_of_a_later_version_is_listed_not_checked() {
         .collect();
     assert_eq!(problems, ["results/lost/0"], "{:?}", report.problems);
     assert!(file.find_columns(&ok).unwrap().is_some());
+}
+
+/// A result in its stored form is served only under its own key, of this graph, and
+/// while the result it was computed from is unchanged (spec § 6, "Lineage"): one stored
+/// from another's column is stale once that one is stored again with other values,
+/// and listed with what changed; the file still verifies.
+#[test]
+fn a_stored_result_is_served_only_under_its_key_and_while_its_input_is_unchanged() {
+    let mut w = graph();
+    let x = |v: u32| {
+        [Col {
+            name: "x",
+            role: Role::Value,
+            nullable: false,
+            data: Data::U32((0..N).map(|i| Some(i + v)).collect()),
+        }]
+    };
+    let first = described(&w, "first", Domain::Nodes, &x(0));
+    let then = described(&w, "then", Domain::Nodes, &x(0));
+    write(&mut w, &first, &x(0), &[]);
+    let column = format!("{}/arrow/x", first.section_name().unwrap());
+    let e = w.get(&column).unwrap();
+    let about = Provenance {
+        engine: "everygraph test".into(),
+        inputs: vec![Input {
+            name: e.name.to_string(),
+            bytes: e.len,
+            modified: None,
+            algorithm: SECTION_INPUT.into(),
+            digest: e.hash.to_vec(),
+        }],
+        ..Provenance::default()
+    };
+    write_about(&mut w, &then, &x(1), &about);
+    w.commit().unwrap();
+    let served = |w: &Writer<Mem>, key: &ResultKey| file_of(w).find_columns(key).unwrap().is_some();
+    assert!(served(&w, &first) && served(&w, &then));
+    // Another graph, another version, another parameter: nothing is served.
+    let other = ResultKey::new(
+        Writer::create(Mem::default())
+            .unwrap()
+            .graph_identity()
+            .unwrap(),
+        "first",
+        1,
+        true,
+    )
+    .unwrap()
+    .describe(Domain::Nodes, [("x", Role::Value)])
+    .unwrap();
+    let version = ResultKey::new(w.graph_identity().unwrap(), "first", 2, true)
+        .unwrap()
+        .describe(Domain::Nodes, [("x", Role::Value)])
+        .unwrap();
+    let parameter = first.clone().with("damping", "0.5").unwrap();
+    for key in [&other, &version, &parameter] {
+        assert!(!served(&w, key), "{key:?}");
+    }
+    // The section the key names, of another kind than a record: not served.
+    let mut planted = graph();
+    let record = format!("{}.provenance", first.section_name().unwrap());
+    planted
+        .add_section(&record, Kind::PRIVATE, b"x", None)
+        .unwrap();
+    planted.commit().unwrap();
+    assert!(!served(&planted, &first));
+
+    write(&mut w, &first, &x(2), &[]);
+    w.commit().unwrap();
+    assert!(served(&w, &first));
+    assert!(!served(&w, &then));
+    let listed = file_of(&w).results().unwrap();
+    let stale = listed
+        .iter()
+        .find(|r| r.name == then.section_name().unwrap())
+        .unwrap();
+    assert_eq!(stale.changed, [column]);
+    assert!(deep(w.sink()).is_intact(), "{:?}", deep(w.sink()).problems);
+}
+
+/// Every section under a stored result is one of its columns: another one, whatever its
+/// name sorts beside, is found by `verify --deep`.
+#[test]
+fn a_section_under_a_result_that_is_not_its_column_is_found() {
+    let cols = [Col {
+        name: "x",
+        role: Role::Value,
+        nullable: false,
+        data: Data::U32((0..N).map(Some).collect()),
+    }];
+    for rest in ["", "arrow", "arrow/y", "layout/x/z", "zz"] {
+        let mut w = graph();
+        let k = described(&w, "op", Domain::Nodes, &cols);
+        write(&mut w, &k, &cols, &[]);
+        let name = format!("{}/{rest}", k.section_name().unwrap());
+        w.add_section(&name, Kind::PRIVATE, b"x", None).unwrap();
+        w.commit().unwrap();
+        let found: Vec<String> = deep(w.sink())
+            .problems
+            .into_iter()
+            .map(|p| p.what)
+            .collect();
+        assert!(
+            found.iter().any(|p| p.contains("not one of its columns")),
+            "{rest:?}: {found:?}"
+        );
+    }
+}
+
+/// A rows result holds no null in a column of node ids or group keys. The writer
+/// refuses one; a file whose record calls a nullable column a group key is refused by
+/// `verify --deep`, and the same file whose record calls it a value is not.
+#[test]
+fn a_null_group_key_of_a_rows_result_is_found() {
+    let cols = [
+        Col {
+            name: "node",
+            role: Role::Node,
+            nullable: false,
+            data: Data::U32(vec![Some(0), Some(1), Some(2)]),
+        },
+        Col {
+            name: "g",
+            role: Role::Value,
+            nullable: true,
+            data: Data::U32(vec![Some(4), None, Some(5)]),
+        },
+    ];
+    let mut w = graph();
+    let k = described(&w, "groups", Domain::Rows, &cols);
+    write(&mut w, &k, &cols, &[]);
+    w.commit().unwrap();
+    let file = file_of(&w);
+    let name = k.section_name().unwrap();
+    let record = format!("{name}.provenance");
+    let mut parameters = file.read_provenance(&record).unwrap();
+    let under: Vec<_> = file
+        .entries()
+        .iter()
+        .filter(|e| e.name.starts_with(&format!("{name}/")))
+        .map(|e| {
+            let section = file.section(&e.name).unwrap();
+            let mut bytes = vec![0; usize::try_from(section.len()).unwrap()];
+            section.read_at(0, &mut bytes).unwrap();
+            (e.name.to_string(), e.kind, bytes, e.provenance.is_some())
+        })
+        .collect();
+    for (role, refused) in [("value", false), ("group", true)] {
+        parameters
+            .parameters
+            .insert("schema.column.g".into(), role.into());
+        let mut w = graph();
+        w.add_provenance(&record, &parameters).unwrap();
+        for (section, kind, bytes, refers) in &under {
+            w.add_section(section, *kind, bytes, refers.then_some(record.as_str()))
+                .unwrap();
+        }
+        w.commit().unwrap();
+        let found: Vec<String> = deep(w.sink())
+            .problems
+            .into_iter()
+            .map(|p| p.what)
+            .collect();
+        let null = found
+            .iter()
+            .any(|p| p.contains("a null node id or group key"));
+        assert_eq!(null, refused, "{role}: {found:?}");
+        assert_eq!(found.is_empty(), !refused, "{role}: {found:?}");
+    }
 }
