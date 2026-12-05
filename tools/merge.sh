@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The one way a pull request enters main: its head squashed on the tip of main in one
+# The one way a pull request enters dev: its head squashed on the tip of dev in one
 # kept merge worktree, tools/gate.sh full on the result, then the merge on GitHub. Run by
 # the coordinator only, one run at a time (a lock file in the common git directory).
 #
 #   tools/merge.sh [--dry-run] N [N...]      merge pull requests N..., in this order
 #   tools/merge.sh --dry-run --head REF...   the same on local refs, with no GitHub call
 #   tools/merge.sh --lock -- COMMAND...      run COMMAND under the merge lock: the
-#                                            coordinator's direct commits to main
+#                                            coordinator's direct commits to dev
 #
-# In order: tools/promote.sh; fetch, and record the tip of origin/main; only open pull
+# In order: tools/promote.sh; fetch, and record the tip of origin/dev; only open pull
 # requests of this repository by the repository's owner (the gate runs their code on this
 # host); in the worktree, reset to the tip, then `git merge --squash` and one commit per
 # pull request (one that does not apply is left out); the gate on the result. Green and
-# origin/main still at the tip: `gh pr merge --squash --match-head-commit` in the same
+# origin/dev still at the tip: `gh pr merge --squash --match-head-commit` in the same
 # order, with the squash rule of docs/STATE.md (the title and the number; a body with only
-# the pull request's own closing keywords), then the tree of origin/main must be the
-# tested tree, or the script stops and runs the gate on origin/main. Red: a batch is
+# the pull request's own closing keywords), then the tree of origin/dev must be the
+# tested tree, or the script stops and runs the gate on origin/dev. Red: a batch is
 # tested again as halves, so that only the failing pull requests stay out.
 #
 # EVERYGRAPH_MERGE_WT      the kept worktree (default /home/tux/graphlab/merge-wt)
@@ -80,7 +80,7 @@ tip=""
 # shellcheck disable=SC2317  # called by the trap
 cleanup() {
   if [ -n "$tip" ] && [ -d "$wt" ]; then
-    git -C "$wt" checkout -q -f --detach "$(git rev-parse origin/main)" 2>/dev/null || true
+    git -C "$wt" checkout -q -f --detach "$(git rev-parse origin/dev)" 2>/dev/null || true
     git -C "$wt" clean -fdq 2>/dev/null || true
   fi
 }
@@ -91,9 +91,9 @@ if [ $heads = 0 ]; then
   dryflag=(); [ $dry = 0 ] || dryflag=(--dry-run)
   tools/promote.sh "${dryflag[@]}" 9>&- || say "tools/promote.sh failed; merging goes on"
 fi
-git fetch -q origin main
-tip=$(git rev-parse origin/main)
-say "tip of origin/main: $tip"
+git fetch -q origin dev
+tip=$(git rev-parse origin/dev)
+say "tip of origin/dev: $tip"
 
 if [ ! -d "$wt" ]; then
   git worktree add -q --detach "$wt" "$tip"
@@ -121,7 +121,7 @@ for it in "${items[@]}"; do
     elif .author.login != $o then "author \(.author.login) is not \($o)"
     elif .headRepositoryOwner.login != $o then "head repository of \(.headRepositoryOwner.login)"
     elif .state != "OPEN" then "state \(.state)"
-    elif .baseRefName != "main" then "base \(.baseRefName)"
+    elif .baseRefName != "dev" then "base \(.baseRefName)"
     else "" end' <<<"$json")
   if [ -n "$why" ]; then say "refused #$it: $why"; refused+=("$it"); continue; fi
   git -C "$wt" fetch -q origin "refs/pull/$it/head"
@@ -189,9 +189,9 @@ status=0; [ -z "$rest" ] || status=1
 if [ ${#accepted[@]} = 0 ]; then echo "merge:${rest:- nothing}"; exit 1; fi
 if [ $dry = 1 ]; then echo "merge: tested ${accepted[*]}$rest"; exit $status; fi
 
-git fetch -q origin main
-if [ "$(git rev-parse origin/main)" != "$tip" ]; then
-  say "origin/main moved during the gate; nothing merged, run again"
+git fetch -q origin dev
+if [ "$(git rev-parse origin/dev)" != "$tip" ]; then
+  say "origin/dev moved during the gate; nothing merged, run again"
   echo "merge: moved"; exit 4
 fi
 apply "${accepted[@]}"
@@ -216,11 +216,11 @@ done
 [ ${#merged[@]} -gt 0 ] || { echo "merge: nothing$rest"; exit 1; }
 
 # The tree GitHub made must be the tree the gate tested, prefix by prefix.
-git fetch -q origin main
+git fetch -q origin dev
 expected=$(git -C "$wt" rev-parse "HEAD~$((${#accepted[@]} - ${#merged[@]}))^{tree}")
-if [ "$(git rev-parse "origin/main^{tree}")" != "$expected" ]; then
-  say "the tree of origin/main is not the tested tree; the gate runs on origin/main"
-  tip=$(git rev-parse origin/main); apply
+if [ "$(git rev-parse "origin/dev^{tree}")" != "$expected" ]; then
+  say "the tree of origin/dev is not the tested tree; the gate runs on origin/dev"
+  tip=$(git rev-parse origin/dev); apply
   verdict=green; run_gate || verdict=red
   echo "merge: mismatch merged ${merged[*]} gate=$verdict log=$last_log"; exit 3
 fi

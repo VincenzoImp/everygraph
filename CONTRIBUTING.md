@@ -121,7 +121,7 @@ cargo-nextest as the test runner. `.cargo/mutants.toml` holds the options every 
 shares; `tools/mutants.sh` runs what CI runs:
 
 ```sh
-tools/mutants.sh diff origin/main      # the product-code diff of your branch, and its mutant count
+tools/mutants.sh diff origin/dev      # the product-code diff of your branch, and its mutant count
 tools/mutants.sh pr 0/1                # test those mutants (k/n: one shard of n)
 tools/mutants.sh crate everygraph-format  # every mutant of a crate: the milestone audit
 tools/mutants.sh report                # the last run as Markdown
@@ -138,7 +138,7 @@ kernel bugs that the oracle and its metamorphic relations exist to catch.
 
 What is mutated:
 
-- **Nightly** (`mutants.yml`), the lines `main` changed since the last nightly run in
+- **Nightly** (`mutants.yml`), the lines `dev` changed since the last nightly run in
   the product code of `tools/mutants.sh` (`everygraph-kernels`, `-engine`, `-format`,
   `-ingest`, `-community`, `-query`, and the core's `memory` module). Diff-only mutants
   keep a run to the changed code, most of them useful (Petrović et al., TSE'21).
@@ -178,7 +178,7 @@ The workflows follow these rules:
 4. Time limits come from measurement: the 99th percentile × 1.5, rounded up, and at
    least 10 minutes until the job has 20 measured runs. A job that reaches its limit is
    a defect to fix.
-5. Tiers. A push to `main` runs every job; nightly adds the exhaustive checks.
+5. Tiers. A push to `dev` runs every job; nightly adds the exhaustive checks.
 6. A test runs where its property can differ. Platform-neutral computation runs on Linux
    only. Miri runs only the tests that reach `unsafe` code (the `unsafe` table below).
 7. Steps that use the network are separate steps, retried once.
@@ -189,24 +189,24 @@ The workflows follow these rules:
 
 | Workflow | When | Jobs (each Linux step is a step of `tools/gate.sh`) |
 |---|---|---|
-| `ci.yml` | every push to `main` (one run in progress, one waiting, none cancelled), unless only documentation or results changed (`*.md`, `docs/`, `plan/`, `design/`, `lab/`, `bench/results/`); nightly at 03:41 UTC; by hand (`gh workflow run ci.yml --ref <branch>`, optionally `-f platform=macos\|windows\|linux-arm -f packages="-p <crate>"` for the platforms job) | **lint**: fmt, the clippy runs (the codec's on i686 included), `check_core_portability.py`, `numerics_lint.py --check`, `cargo deny check`, `cargo machete` (no unused dependency outside `lab/` and the review's experiments), docs. **build a**, **build b**: `cargo nextest archive` of the workspace in two halves on two runners, a the crates up to the command line and b the rest, with sccache over the workspace crates. **doc tests**: doc tests, the core without default features. **test a 1/2 … b 2/2**: each archive, `--partition hash:k/2`, without the tests of a minute or more; **test b long**: those (test group `long` in `.config/nextest.toml`). **wasm**: the three wasm32 builds (core, ingest, everygraph-wasm), the wasm32 clippy runs (the codec with and without `simd128`, kernels, engine, community, map, query), the wasm toy (with the edge-map kernels), the wasm codec check (`simd128` in Node against scalar). **readers**: the container, columns and map-file checks against the Rust writers, the Python package. **canary**: the portability canary. **nested crates**: `tools/check_nested_crates.sh`. **i686**: the core's and the codec's tests natively on i686. **release**: the release build. **platforms**: clippy, nextest and doc tests, and the wasm32 build of the core, on macOS arm64, Windows x86_64 and Linux aarch64, of the workspace (without `everygraph-memtest`); and, in a job of their own beside it, **read modes** (`everygraph-determinism`'s `tests/read_modes.rs`: a stream reads direct on Linux, buffered elsewhere, and gives the hashes recorded on Linux x86-64). **fuzz-replay**: `tools/fuzz.sh replay`. **fuzz-release**, one job per fuzz package: `tools/fuzz.sh compare`, and for `everygraph-format` `tools/check_fuzz_readers.py`. **gate** (pushes, not in ci-ok): `gate.yml` against `stable`. **ci-ok**: passes when every other job passed or was not needed. **oracle (corpus)**, **oracle (planner)**: `oracle/run-ci.sh` in two parallel parts (`ORACLE_PART`; the correctness oracle: Python references through `uv`, toy kernel, the edge-map kernels against the Python references, seeded bugs, golden files; `oracle/README.md`). **msrv**: the tests on 1.100, skipped while 1.100 is the current stable (the test job ran them on the same compiler, the oracle crate's included). **sanitizers**, four parallel parts: the Miri commands through `cargo miri nextest run` (I/O, codec and ingest; the core's `NodeArray` fill; the edge map and memtest, with the kernels' doc tests on nightly), and `check_tsan.py`. **miri-core**, two parallel parts: the core's three Miri commands. **no-oom** (nightly and by hand only): `cargo test --release -p everygraph-memtest -- --ignored`, the no-OOM suite at the nightly sizes, the long search and the cgroup matrix, its records kept as an artifact and its failed records in the summary (a run the kernel kills has a record too, written by its parent). **issue** (on `main`, after ci-ok and gate): a failed run opens or updates an issue (below). All but platforms on Linux x86_64 |
-| `fuzz.yml` | nightly at 02:17 UTC; by hand | **nightly**: 1 hour per target, then `tools/fuzz.sh merge` (only the new inputs that add coverage over the committed corpus are kept); the corpus is uploaded as an artifact. **corpus** (on `main`): those inputs, with the ones of earlier nights not yet on `main`, committed by the workflow on one standing branch `fuzz-corpus`, replaced each night, with a pull request when none is open and the repository lets workflows open one (otherwise the summary names the branch); the branch is deleted when nothing is new. **canary**: `tools/fuzz.sh canary 3600`, its time to detect in the summary. **miri**: `tools/fuzz.sh miri adjacency`, scalar and SSSE3 ("Fuzzing" above). **issue**: a failed run opens or updates an issue, with the inputs that crashed |
+| `ci.yml` | every push to `dev` (one run in progress, one waiting, none cancelled), unless only documentation or results changed (`*.md`, `docs/`, `plan/`, `design/`, `lab/`, `bench/results/`); nightly at 03:41 UTC; by hand (`gh workflow run ci.yml --ref <branch>`, optionally `-f platform=macos\|windows\|linux-arm -f packages="-p <crate>"` for the platforms job) | **lint**: fmt, the clippy runs (the codec's on i686 included), `check_core_portability.py`, `numerics_lint.py --check`, `cargo deny check`, `cargo machete` (no unused dependency outside `lab/` and the review's experiments), docs. **build a**, **build b**: `cargo nextest archive` of the workspace in two halves on two runners, a the crates up to the command line and b the rest, with sccache over the workspace crates. **doc tests**: doc tests, the core without default features. **test a 1/2 … b 2/2**: each archive, `--partition hash:k/2`, without the tests of a minute or more; **test b long**: those (test group `long` in `.config/nextest.toml`). **wasm**: the three wasm32 builds (core, ingest, everygraph-wasm), the wasm32 clippy runs (the codec with and without `simd128`, kernels, engine, community, map, query), the wasm toy (with the edge-map kernels), the wasm codec check (`simd128` in Node against scalar). **readers**: the container, columns and map-file checks against the Rust writers, the Python package. **canary**: the portability canary. **nested crates**: `tools/check_nested_crates.sh`. **i686**: the core's and the codec's tests natively on i686. **release**: the release build. **platforms**: clippy, nextest and doc tests, and the wasm32 build of the core, on macOS arm64, Windows x86_64 and Linux aarch64, of the workspace (without `everygraph-memtest`); and, in a job of their own beside it, **read modes** (`everygraph-determinism`'s `tests/read_modes.rs`: a stream reads direct on Linux, buffered elsewhere, and gives the hashes recorded on Linux x86-64). **fuzz-replay**: `tools/fuzz.sh replay`. **fuzz-release**, one job per fuzz package: `tools/fuzz.sh compare`, and for `everygraph-format` `tools/check_fuzz_readers.py`. **gate** (pushes, not in ci-ok): `gate.yml` against `main`. **ci-ok**: passes when every other job passed or was not needed. **oracle (corpus)**, **oracle (planner)**: `oracle/run-ci.sh` in two parallel parts (`ORACLE_PART`; the correctness oracle: Python references through `uv`, toy kernel, the edge-map kernels against the Python references, seeded bugs, golden files; `oracle/README.md`). **msrv**: the tests on 1.100, skipped while 1.100 is the current stable (the test job ran them on the same compiler, the oracle crate's included). **sanitizers**, four parallel parts: the Miri commands through `cargo miri nextest run` (I/O, codec and ingest; the core's `NodeArray` fill; the edge map and memtest, with the kernels' doc tests on nightly), and `check_tsan.py`. **miri-core**, two parallel parts: the core's three Miri commands. **no-oom** (nightly and by hand only): `cargo test --release -p everygraph-memtest -- --ignored`, the no-OOM suite at the nightly sizes, the long search and the cgroup matrix, its records kept as an artifact and its failed records in the summary (a run the kernel kills has a record too, written by its parent). **issue** (on `dev`, after ci-ok and gate): a failed run opens or updates an issue (below). All but platforms on Linux x86_64 |
+| `fuzz.yml` | nightly at 02:17 UTC; by hand | **nightly**: 1 hour per target, then `tools/fuzz.sh merge` (only the new inputs that add coverage over the committed corpus are kept); the corpus is uploaded as an artifact. **corpus** (on `dev`): those inputs, with the ones of earlier nights not yet on `dev`, committed by the workflow on one standing branch `fuzz-corpus`, replaced each night, with a pull request when none is open and the repository lets workflows open one (otherwise the summary names the branch); the branch is deleted when nothing is new. **canary**: `tools/fuzz.sh canary 3600`, its time to detect in the summary. **miri**: `tools/fuzz.sh miri adjacency`, scalar and SSSE3 ("Fuzzing" above). **issue**: a failed run opens or updates an issue, with the inputs that crashed |
 | `mutants.yml` | nightly at 23:07 UTC; by hand for one crate | **plan**: `tools/mutants.sh diff BASE`, BASE the commit of the last nightly run, and one shard per three mutants, at most six. **shard**: `tools/mutants.sh pr k/n` in a 240-minute box; a list in the run's summary; `mutants.out` is uploaded. By hand: `tools/mutants.sh crate CRATE k/n` over the shards asked for, six at a time ("Mutation testing" above). **missed** (nightly): red when a mutant was missed. **issue**: a failed run opens or updates an issue, with the missed mutants |
-| `docs.yml` | every pull request and every push to `main` | the document checks: `docs/tools/check_adrs.py`, `check_drift.py` (closed issues named in `crates/`, `tools/` and `bench/`, line numbers in open issues, this table against `.github/workflows/`) and its tests, `check_api_sketch.py`, `check_graph_semantics.py`, `check_transcripts.py docs/ux-contract.md`, `check_schemas.py docs/ux-contract.md docs/api-sketch.md` (with `jsonschema`, through `uv`), `plan/publish.py VincenzoImp/everygraph --dry-run`, and the design system: `design/system/tools/build.py --check`, `measure.mjs` (Node), `lint_colours.py`. Standard library only, except the schema check |
+| `docs.yml` | every pull request and every push to `dev` | the document checks: `docs/tools/check_adrs.py`, `check_drift.py` (closed issues named in `crates/`, `tools/` and `bench/`, line numbers in open issues, this table against `.github/workflows/`) and its tests, `check_api_sketch.py`, `check_graph_semantics.py`, `check_transcripts.py docs/ux-contract.md`, `check_schemas.py docs/ux-contract.md docs/api-sketch.md` (with `jsonschema`, through `uv`), `plan/publish.py VincenzoImp/everygraph --dry-run`, and the design system: `design/system/tools/build.py --check`, `measure.mjs` (Node), `lint_colours.py`. Standard library only, except the schema check |
 | `dco.yml` | every pull request | the `Signed-off-by` check ("Sign-off" below) |
 | `determinism.yml` | nightly at 01:53 UTC; by hand; pull requests that change it | **grid**: `everygraph-determinism` with `EVERYGRAPH_DETERMINISM=full` (every combination of 1, 2, 3, 8 and 32 threads, two chunkings and the three sources in memory (raw, the codec in the heap, mapped), and the buffered and direct streams once per graph, over a third of the CI corpus) and the determinism tests of the kernels, Leiden and the build, optimized. **schedules**: Miri with `-Zmiri-many-seeds` over seeds 0 to 15, in four jobs, on the tests of the core's `par`. **issue**: a failed scheduled or hand-started run opens or updates an issue. The sampled grid runs in `ci.yml`'s test job |
-| `gate.yml` | called by `ci.yml` on each push to `main`, against `stable` (with no `stable` yet, the parent of the push's first commit); by hand, against `main` | **build** base and head (two parallel jobs, release). **paired rounds**: `everygraph-bench run gate --interleave --compare-by build=base --pool layout` on one free runner, each build in 4 code layouts; red when a pair is slower by more than δ or has too few rounds (bench/README.md, "The regression gate"). Its verdicts are in the summary; its times are not results |
+| `gate.yml` | called by `ci.yml` on each push to `dev`, against `main` (with no `main` yet, the parent of the push's first commit); by hand, against `dev` | **build** base and head (two parallel jobs, release). **paired rounds**: `everygraph-bench run gate --interleave --compare-by build=base --pool layout` on one free runner, each build in 4 code layouts; red when a pair is slower by more than δ or has too few rounds (bench/README.md, "The regression gate"). Its verdicts are in the summary; its times are not results |
 | `matrix.yml` | weekly, Sundays at 04:17 UTC; by hand | **runner subset**, one job per runner (x86-64 Linux, arm64 Linux, macOS arm64, Windows): `tools/matrix.py laptop` over the `runner` subset of `bench/matrix.toml` (ADR 0030; bench/README.md, "The validation matrix"), its rows uploaded. **report**: `everygraph-bench matrix report --known bench/matrix.toml` over the rows of every machine; red when a guarantee fails outside the known list (`[[known]]` of `bench/matrix.toml`: the cells that break a guarantee for a cause an issue tracks, each entry with its issue). **issue** (weekly and by hand): a failed run opens or updates an issue, with the cells broken outside the list. On runners only counts, peaks, bits, refusals and ratios inside one job are results, never absolute times |
 | `reproducible.yml` | by hand; called by the release workflow; pull requests that change it or `tools/check_reproducible.sh` | **build a**, **build b**: `tools/check_reproducible.sh build`, a clean release build of the command line and the wheel, without a Rust cache, on two runners. **compare**: `tools/check_reproducible.sh compare`, byte for byte ("What dependencies do at build time" below) |
 
 **A failed scheduled run opens an issue.** The workflows that run on a schedule or by
 hand (`ci.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`, `mutants.yml`) end with a
 job `issue`, which runs only when another job of the run failed and the run was
-scheduled, started by hand on `main`, or (`ci.yml`) a push (never on a pull request or a
+scheduled, started by hand on `dev`, or (`ci.yml`) a push (never on a pull request or a
 branch). It calls `.github/actions/report-failure`: for each failed job, the open issue
 titled "WORKFLOW: JOB failed" gets a comment with the run, the commit and the failing
 input; when none is open, a new one is opened with the same. The failing input is the
-commits since `stable` and the failed no-OOM records (`ci.yml`), the inputs that crashed
+commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that crashed
 (`fuzz.yml`), the missed mutants (`mutants.yml`), or the matrix cells broken outside the
 known list (`matrix.yml`). Close the issue with the fix; the next failure opens a new
 one. Only the `issue` job gets `issues: write`.
@@ -218,7 +218,7 @@ every job of every platform.
 
 The caches (`Swatinem/rust-cache`, sccache's entries in the GitHub Actions cache
 (`SCCACHE_GHA_RW_MODE`), and `astral-sh/setup-uv`'s cache of the oracle's Python
-packages) are written by runs on `main` and read by every branch. Third-party actions
+packages) are written by runs on `dev` and read by every branch. Third-party actions
 are pinned to a commit, with the version in a comment; workflows get `contents: read` and nothing
 else (the lint job and the mutants plan read Actions runs; each `issue` job reads
 Actions runs and writes issues; the fuzz `corpus` job pushes its branch).
@@ -314,7 +314,7 @@ scale.
 slower comes from A and B run in paired, interleaved rounds inside one harness run,
 with one of three verdicts: faster, slower, or no detectable change
 (`run --interleave --compare-by`, bench/README.md "The regression gate"; `gate.yml` on
-pushes to `main`). Never compare against a stored number from another day.
+pushes to `dev`). Never compare against a stored number from another day.
 `CLAUDE.md` § 3 says which numbers are official and which exploratory.
 
 **The validation-matrix rule.** No default, constant or threshold rests on a few graphs
@@ -638,13 +638,13 @@ for good.
 ```sh
 git commit -s                       # adds the line from user.name and user.email
 git commit --amend -s               # adds it to the last commit
-git rebase --signoff origin/main    # adds it to every commit of the branch
+git rebase --signoff origin/dev    # adds it to every commit of the branch
 ```
 
 `.github/workflows/dco.yml` checks every commit of a pull request. It always runs on
 pull requests from forks, and on every pull request while the repository variable
-`DCO_ALL_PULL_REQUESTS` is `true` (it is). When you merge `origin/main`
-into a branch, sign the merge commit too: `git merge --signoff origin/main`.
+`DCO_ALL_PULL_REQUESTS` is `true` (it is). When you merge `origin/dev`
+into a branch, sign the merge commit too: `git merge --signoff origin/dev`.
 
 ### AI-assisted contributions
 
@@ -658,7 +658,7 @@ is responsible for that work.)
 
 ### Review
 
-Every change of code or of a specification reaches `main` through a pull request that
+Every change of code or of a specification reaches `dev` through a pull request that
 follows `.github/pull_request_template.md` and passes the checks under "Checks". How a
 pull request is scoped, reviewed and merged is in [CLAUDE.md](CLAUDE.md) § 2 and § 4.
 Pull requests are merged by squash. A rework pull request holds no optimization. Its

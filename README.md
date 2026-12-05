@@ -9,7 +9,7 @@
 **Every graph, every size, every machine.** One engine to ingest, analyze, query and map
 graphs on a single computer, inside a memory budget it never exceeds.
 
-[![CI](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml?query=branch%3Amain)
+[![CI](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml?query=branch%3Adev)
 [![Licence: Apache-2.0 or MIT](https://img.shields.io/badge/licence-Apache--2.0%20or%20MIT-6b6258)](#licence)
 [![MSRV: Rust 1.100](https://img.shields.io/badge/MSRV-Rust%201.100-6b6258)](CONTRIBUTING.md#rust-version)
 [![Status: early development](https://img.shields.io/badge/status-early%20development-6b6258)](#what-works-today)

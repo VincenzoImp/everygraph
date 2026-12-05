@@ -60,6 +60,6 @@ jobs:
           done < commits.tsv
           if [ "$failed" -ne 0 ]; then
             echo "Add the sign-off with 'git commit --amend -s' (last commit) or"
-            echo "'git rebase --signoff origin/main' (all commits), then push again."
+            echo "'git rebase --signoff origin/dev' (all commits), then push again."
             exit 1
           fi

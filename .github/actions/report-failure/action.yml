@@ -13,7 +13,7 @@
 #         with: {persist-credentials: false, sparse-checkout: .github/actions}
 #       - uses: ./.github/actions/report-failure
 #
-# One issue per failed job, titled "WORKFLOW: JOB failed" (and "on BRANCH" off main):
+# One issue per failed job, titled "WORKFLOW: JOB failed" (and "on BRANCH" off dev):
 # the first failure opens it, each later one comments on it. Closing the issue with the
 # fix lets the next failure open a new one.
 
@@ -42,7 +42,7 @@ runs:
         file="${GITHUB_WORKFLOW_REF#*/*/}"
         file="${file%@*}"
         where=""
-        [ "$GITHUB_REF" = refs/heads/main ] || where=" on $GITHUB_REF_NAME"
+        [ "$GITHUB_REF" = refs/heads/dev ] || where=" on $GITHUB_REF_NAME"
         extra=""
         if [ -n "$DETAILS" ] && [ -s "$DETAILS" ]; then
           extra="$(printf '\n\n%s' "$(head -c 50000 "$DETAILS")")"

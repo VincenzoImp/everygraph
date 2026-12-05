@@ -12,8 +12,8 @@ the crates you touch.
 
 Rules:
 - Work in your own git worktree, on a branch named after the issue file (for example
-  `f1-03-node-array`). Never commit to `main`. Sign every commit: `git commit -s`, and
-  `git merge --signoff` when you merge `origin/main`.
+  `f1-03-node-array`). Never commit to `dev`. Sign every commit: `git commit -s`, and
+  `git merge --signoff` when you merge `origin/dev`.
 - Stay inside the issue's scope. If you find something else worth doing, describe it in
   your final report as a proposed new issue; do not build it.
 - Product code is clean from the first pull request: the simplest form that serves the

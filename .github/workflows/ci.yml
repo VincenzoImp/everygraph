@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Continuous integration: every push to main, nightly, and by hand. A pull request gets
+# Continuous integration: every push to dev, nightly, and by hand. A pull request gets
 # no run here: tools/merge.sh runs tools/gate.sh full on the merge result, and one branch
 # alone is checked with `gh workflow run ci.yml --ref <branch>`. The rules it follows are
 # in CONTRIBUTING.md, "CI". Its Linux jobs mirror the steps of tools/gate.sh
@@ -10,13 +10,13 @@
 # Every run runs every job, with no job or package selection, except a nightly run of a
 # commit whose push run already passed (then only `lint`, for new advisories and a new
 # stable toolchain). Every job needs `lint`. `ci-ok` is the summary of the run;
-# tools/promote.sh moves `stable` only to a commit whose push run passed.
+# tools/promote.sh moves `main` only to a commit whose push run passed.
 
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -47,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Pushes to main: one run in progress and one waiting, never cancelled; a newer push
+  # Pushes to dev: one run in progress and one waiting, never cancelled; a newer push
   # replaces the waiting run, which then tests every commit merged since the run in
   # progress started. A scheduled or hand-started run gets a group of its own.
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name != 'push' && format('-{0}', github.run_id) || '' }}
@@ -65,7 +65,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      # The nightly run asks whether main's commit already passed.
+      # The nightly run asks whether dev's commit already passed.
       actions: read
     outputs:
       test: ${{ steps.checked.outputs.test }}
@@ -92,7 +92,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@0.22.2,cargo-machete@0.10.1
@@ -141,7 +141,7 @@ jobs:
   # (PR run 47532008021), split by crate. Half a is the crates up to the command line;
   # half b is the rest of the workspace, so that a new crate lands in it. rust-cache
   # restores the dependencies; sccache serves the workspace crates that the change did
-  # not reach, which rust-cache never keeps. Both are written by main only.
+  # not reach, which rust-cache never keeps. Both are written by dev only.
   build:
     name: build ${{ matrix.half }}
     needs: lint
@@ -155,7 +155,7 @@ jobs:
     env: &sccache
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
-      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/dev' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,7 +173,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.half }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
@@ -220,7 +220,7 @@ jobs:
       - *sccache-install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Doc tests (nextest does not run them)
         run: cargo test --workspace --doc --locked
       - name: cargo test (core, no default features)
@@ -305,7 +305,7 @@ jobs:
           node --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: wasm32 build (core, no default features)
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
       - name: wasm32 build (everygraph-ingest)
@@ -356,7 +356,7 @@ jobs:
           node --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       # The .eg container: an independent Python reader, written from the specification,
       # lists and verifies a file the Rust writer made (#28).
       - name: Container, Python reader against the Rust writer
@@ -368,7 +368,7 @@ jobs:
           cache-dependency-glob: |
             tools/check_columns_python.py
             tools/check_egmap_readers.py
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/dev' }}
       - name: The scripts' Python packages, from PyPI (retried once)
         run: |
           for script in tools/check_columns_python.py tools/check_egmap_readers.py; do
@@ -406,7 +406,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Portability canary
         run: python3 tools/check_portability_canary.py
 
@@ -434,7 +434,7 @@ jobs:
           workspaces: |
             . -> target/nested
             . -> target/nested-fuzzing
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: tools/check_nested_crates.sh
         run: tools/check_nested_crates.sh
 
@@ -466,7 +466,7 @@ jobs:
           install || { sleep 15; install; }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: cargo test (core, i686)
         run: cargo test -p everygraph-core --target i686-unknown-linux-gnu --locked
       - name: cargo test (core, i686, no default features)
@@ -492,7 +492,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Release build
         run: cargo build --workspace --release --locked
 
@@ -500,7 +500,7 @@ jobs:
   # scipy, the in-process references, the toy kernel, the seeded bugs and the golden files
   # that need no network. The oracle crate's other Rust tests run in the `test` jobs, so
   # the script skips them here. uv is pinned like every other tool; the Python
-  # interpreter and the packages are cached, written by main only. Two parallel parts:
+  # interpreter and the packages are cached, written by dev only. Two parallel parts:
   # the planner and the seeded bugs, and the rest (11.5 min median as one job, 16 at
   # most, over the 20 pull-request runs before PR #622).
   oracle:
@@ -525,14 +525,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: oracle-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.13"
           enable-cache: true
           cache-python: true
           cache-dependency-glob: oracle/uv.lock
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/dev' }}
       - name: oracle/run-ci.sh
         env:
           ORACLE_SKIP_RUST_TESTS: "1"
@@ -571,7 +571,7 @@ jobs:
         if: steps.toolchain.outputs.same != 'true'
         with:
           key: msrv
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         if: steps.toolchain.outputs.same != 'true'
         with:
@@ -618,7 +618,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: sanitizers-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Cache the Miri sysroots
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -714,7 +714,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: sanitizers-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Cache the Miri sysroots
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -744,7 +744,7 @@ jobs:
   # The no-OOM suite at the nightly sizes (issue #53): the slope test up to 2^18 nodes,
   # the long search, and the cgroup matrix (graphs up to 2^22 nodes, budgets from a
   # quarter of each operation's peak to 8 GiB, each run in a `systemd-run` scope). Every
-  # night, whatever main's last run did: its records are the evidence of the promise.
+  # night, whatever dev's last run did: its records are the evidence of the promise.
   # The small sizes run in the `test` jobs.
   no-oom:
     name: no-OOM, nightly sizes
@@ -762,7 +762,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: no-oom
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: cargo test --release -p everygraph-memtest -- --ignored
         env:
           EVERYGRAPH_MEMTEST_RECORDS: ${{ runner.temp }}/no-oom-records.txt
@@ -822,7 +822,7 @@ jobs:
           rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       # Clippy on each platform: it compiles code under that platform's `cfg`, which
       # the Linux lint runs never see.
       - name: clippy
@@ -875,7 +875,7 @@ jobs:
           rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
@@ -908,7 +908,7 @@ jobs:
           workspaces: |
             crates/everygraph-format/fuzz -> target
             crates/everygraph-ingest/fuzz -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - &fuzz-nightly
         name: Install the pinned nightly and cargo-fuzz
         run: |
@@ -944,7 +944,7 @@ jobs:
           workspaces: |
             crates/everygraph-${{ matrix.package }}/fuzz -> target
             . -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: tools/fuzz.sh compare ${{ matrix.targets }}
         run: tools/fuzz.sh compare ${{ matrix.targets }}
       # The files the `container` and `egmap` corpora reach, read by the Rust and the
@@ -953,8 +953,8 @@ jobs:
         if: matrix.package == 'format'
         run: python3 tools/check_fuzz_readers.py
 
-  # The regression gate (gate.yml) on each push, against `stable`: beside the other jobs,
-  # not in ci-ok, but a red gate makes the run red, so `stable` does not move past it.
+  # The regression gate (gate.yml) on each push, against `main`: beside the other jobs,
+  # not in ci-ok, but a red gate makes the run red, so `main` does not move past it.
   gate:
     name: gate
     needs: lint
@@ -973,13 +973,13 @@ jobs:
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
 
-  # A failed run on main (push, nightly, or by hand) opens an issue per failed job, or
-  # comments on the open one, with the commits since `stable` (the suspects) and the
+  # A failed run on dev (push, nightly, or by hand) opens an issue per failed job, or
+  # comments on the open one, with the commits since `main` (the suspects) and the
   # failed no-OOM records (.github/actions/report-failure).
   issue:
     name: open or update an issue (failed run)
     needs: [ci-ok, gate]
-    if: failure() && github.ref == 'refs/heads/main'
+    if: failure() && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -1002,11 +1002,11 @@ jobs:
       - name: The suspect commits and the failed no-OOM records
         run: |
           {
-            if git rev-parse -q --verify origin/stable >/dev/null; then
-              echo 'Commits since `stable` (`git log --oneline origin/stable..'"$GITHUB_SHA"'`):'
-              range=("origin/stable..$GITHUB_SHA")
+            if git rev-parse -q --verify origin/main >/dev/null; then
+              echo 'Commits since `main` (`git log --oneline origin/main..'"$GITHUB_SHA"'`):'
+              range=("origin/main..$GITHUB_SHA")
             else
-              echo 'No branch `stable` yet; the last 20 commits:'
+              echo 'No branch `main` yet; the last 20 commits:'
               range=(-20 "$GITHUB_SHA")
             fi
             printf '\n```\n%s\n```\n' "$(git log --oneline "${range[@]}" | head -100)"

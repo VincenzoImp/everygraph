@@ -88,13 +88,13 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 
 **Merging**
 
-- **All else reaches `main` by a pull request, and a pull request only by
+- **All else reaches `dev` by a pull request, and a pull request only by
   `tools/merge.sh N…`,** run by the coordinator once the review (§ 4) has no open
-  findings: it squashes the heads on the tip of `main` in one kept merge worktree, runs
+  findings: it squashes the heads on the tip of `dev` in one kept merge worktree, runs
   `tools/gate.sh full` on the result, and merges in order only when it is green.
 - **Documents and the plan** merge right away: `docs/STATE.md`, `plan/` (republished with
-  `plan/publish.py`) and records of decisions may be committed directly to `main`, pushed
-  under the merge lock (`tools/merge.sh --lock -- git push origin main`).
+  `plan/publish.py`) and records of decisions may be committed directly to `dev`, pushed
+  under the merge lock (`tools/merge.sh --lock -- git push origin dev`).
 
 ## 3. Evidence rules
 
@@ -150,12 +150,12 @@ Proportional to risk:
   "no-OOM, nightly sizes"), and the pull request links that run.
 
 Code merges on local evidence, a green `tools/gate.sh full` of the merge result, and does
-not wait for hosted CI. Hosted CI runs every job on pushes to `main` only (one pull
+not wait for hosted CI. Hosted CI runs every job on pushes to `dev` only (one pull
 request alone: `gh workflow run ci.yml --ref <branch>`) and checks what the gate cannot.
 This is a development phase: be pragmatic. A red advisory check with a known cause
-tracked in an issue does not block a merge. If `main` turns red, fix forward at once
+tracked in an issue does not block a merge. If `dev` turns red, fix forward at once
 rather than hold other work. Do not spend hours on small details: a nit goes to a
-follow-up. After each merge, check the CI run of `main`. Tier 0 changes merge at once
+follow-up. After each merge, check the CI run of `dev`. Tier 0 changes merge at once
 (§ 2).
 
 ## 5. Changing a decision
@@ -210,9 +210,9 @@ that were underspecified. The coordinator itself runs on the session's model.
   the memory limit (§ 7) and the rules of this file that apply.
 - Every agent works in its own git worktree, also when it only reads or writes
   documents, and opens a pull request. No agent commits in the main checkout or pushes to
-  `main`.
+  `dev`.
 - Every commit carries `Signed-off-by`: `git commit -s`, and `git merge --signoff` when
-  merging `origin/main` into a branch. The owner authorized sign-offs with his identity;
+  merging `origin/dev` into a branch. The owner authorized sign-offs with his identity;
   the DCO check is on.
 - Subagents cannot write `.md` report files. They return their report as text and the
   coordinator records it. Do not ask them to work around that.
@@ -269,9 +269,9 @@ scripts, the oracle's plumbing) may be rough; they are tidied when they get in t
   code, stale issues, narrating comments in product code; and what is behind: CI
   workflows, tools and checks that are outdated, slow, flaky or no longer cover the code
   (a crate or tool that CI does not build). It also reviews CI health over the recent
-  runs (each job's duration, failures and flaky reruns, cache hits, the run on `main`)
+  runs (each job's duration, failures and flaky reruns, cache hits, the run on `dev`)
   and the development history since the last sweep (review rounds, merges that broke
-  `main`, conflicts and reruns between parallel pull requests, waits). It deletes what
+  `dev`, conflicts and reruns between parallel pull requests, waits). It deletes what
   has no reader, fixes or files what is behind, and opens one pull request. Its report to
   the coordinator says what kind of drift recurs and why, and each inefficiency it
   measured with the process change that would remove it.
@@ -348,7 +348,7 @@ irreversible mistake cheaper:
 
 1. Update `docs/STATE.md`: where we are, in flight (with branch and pull request), next,
    new lessons. Replace what is no longer true: STATE.md is not a journal.
-2. Commit and push it. Leave no uncommitted work on `main`; unfinished work lives on its
+2. Commit and push it. Leave no uncommitted work on `dev`; unfinished work lives on its
    branch with a draft pull request that says what is missing.
 3. Clean scratch space and merged worktrees. Confirm no process of ours is still running.
 4. Tell the owner, in Italian: what was finished (with the evidence), what changed in the

@@ -72,7 +72,7 @@ else:
     raise SystemExit(__doc__)
 
 # closed.json is what the ADR citations are checked against: a push of a version that
-# breaks them turns the docs checks red on main and on every open pull request.
+# breaks them turns the docs checks red on dev and on every open pull request.
 root = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root / "docs" / "tools"))
 import check_adrs

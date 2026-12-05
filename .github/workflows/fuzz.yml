@@ -9,7 +9,7 @@
 # - nightly: 1 hour per target, then `tools/fuzz.sh merge`: of the new inputs, only those
 #   that add coverage over the committed corpus are kept; the corpus is uploaded as an
 #   artifact;
-# - corpus: those new inputs, with the ones of earlier nights not yet on main, committed
+# - corpus: those new inputs, with the ones of earlier nights not yet on dev, committed
 #   on one standing branch `fuzz-corpus` (replaced each night), and a pull request from
 #   it when none is open and the repository lets workflows open one (Settings > Actions >
 #   General, "Allow GitHub Actions to create and approve pull requests"); otherwise the
@@ -57,7 +57,7 @@ jobs:
           workspaces: |
             crates/everygraph-format/fuzz -> target
             crates/everygraph-ingest/fuzz -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Install the pinned nightly and cargo-fuzz
         run: |
           rustup toolchain install "$(cat tools/nightly-toolchain)" --profile minimal
@@ -83,7 +83,7 @@ jobs:
   corpus:
     name: New corpus entries, on the standing branch
     needs: nightly
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -102,7 +102,7 @@ jobs:
           BRANCH: fuzz-corpus
         run: |
           set -euo pipefail
-          # The entries of earlier nights that main does not have yet.
+          # The entries of earlier nights that dev does not have yet.
           if git fetch -q origin "$BRANCH"; then
             git checkout FETCH_HEAD -- crates/*/fuzz/corpus
           fi
@@ -144,7 +144,7 @@ jobs:
         with:
           key: fuzz-canary
           workspaces: crates/everygraph-format/fuzz -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Install the pinned nightly and cargo-fuzz
         run: |
           rustup toolchain install "$(cat tools/nightly-toolchain)" --profile minimal
@@ -185,7 +185,7 @@ jobs:
   issue:
     name: open or update an issue (failed run)
     needs: [nightly, corpus, canary, miri]
-    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
