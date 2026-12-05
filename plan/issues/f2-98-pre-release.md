@@ -26,6 +26,7 @@ labels: type:feature, area:launch, P0, risk:medium, size:M
 - [ ] The release notes, README, `--version`, the `info` document and `eg.__version__` say "pre-release, formats and names not frozen" (a test greps the outputs)
 - [ ] `docs/STATE.md` announced the pre-release in an earlier session (CLAUDE.md § 8)
 - [ ] The pre-release is published on PyPI and crates.io, and the GitHub release is marked as a pre-release
+- [ ] `cargo package` of every published crate builds its tests: the heap tests of `everygraph-format` and `everygraph-ingest` include `everygraph-memtest/src/counting.rs` and `ledger.rs` by `#[path]`, which a packaged crate does not contain (review of PR #637)
 
 **Needs the owner's hands.** Creating the PyPI project with its trusted publisher and the crates.io API token (or trusted publishing there) need the owner's logins. Everything else is prepared first; the publish steps stay off until then.
 

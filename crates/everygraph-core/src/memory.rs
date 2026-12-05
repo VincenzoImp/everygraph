@@ -65,6 +65,7 @@
 use std::alloc::{Allocator, Global};
 use std::error::Error;
 use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 
 mod budget;
@@ -547,6 +548,34 @@ impl Reservation {
 impl Drop for Reservation {
     fn drop(&mut self) {
         self.shrink(self.bytes);
+    }
+}
+
+/// A value and the reservation that covers its memory. When the guard is dropped, the
+/// value is freed first and the reservation is given back after it: the ledger never
+/// shows as free memory that is still allocated.
+#[derive(Debug)]
+pub struct Held<T> {
+    // Fields drop in declaration order: the value before its reservation.
+    value: T,
+    _reservation: Reservation,
+}
+
+impl<T> Held<T> {
+    /// `value`, covered by `reservation`.
+    pub const fn new(value: T, reservation: Reservation) -> Self {
+        Self {
+            value,
+            _reservation: reservation,
+        }
+    }
+}
+
+impl<T> Deref for Held<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
     }
 }
 

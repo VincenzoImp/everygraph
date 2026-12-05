@@ -58,6 +58,28 @@ the counting allocator; four under-reservations of format fixed; reviewed after 
 Merged since: #635 (measured rates), #638 + #646 (triangles; Friendster count equals
 SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
 
+**The owner's process review (2026-12-05) is the plan of the process work:**
+`docs/research/process-review-2026-12/directive.md`. It overrides CLAUDE.md § 2 "Merging",
+§ 4 (`ci-ok` before a merge), § 5 (the DESIGN.md row in the same pull request), § 6
+(`ci_local.sh` before every push) and the `board.py` steps; each pull request of its § 3
+replaces the lines it makes false. Applied as a side lane beside the feature work, in
+the order of its § 4: `tools/gate.sh`, `tools/merge.sh`, `tools/promote.sh` and the
+versioned hooks first; then the workflow change (hosted CI on pushes to `main` only,
+nothing cancelled); then the branch `stable` at the last commit with a green full run.
+Until `merge.sh` exists the coordinator merges a batch by hand the same way: the heads
+squashed on the tip of `main` in the kept merge worktree (`/home/tux/graphlab/merge-wt`),
+`tools/ci_local.sh` on the result, then the merges in order. A full run by hand on
+`main` is in progress: 47560539853 (the last finished full run on `main` was 804ee04a,
+14:51 UTC). The sweep of 2026-12-05 is merged (#653).
+
+Red on `main` now, each with its owner: the planner test
+`a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges`
+on macOS and Windows since #625 (the follow-up of slice 5 fixes it); the nightly no-OOM
+job (two tests: `f1-33-nightly-no-oom-green`). Review findings that live only in a pull
+request until their follow-up merges: #647's (M1, S1–S4, N1–N6: branch
+`f1-07-planner-v2-s5-review`). Waiting to merge as one batch: #651 (Parquet review
+fixes), #652 (f1-32).
+
 Next: f1-25,
 f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
 of the new CI layout (#622) and the first nightly with the issue reporter (#634).
@@ -93,13 +115,23 @@ once the planner tests read `export/` (`f1-07`).
 
 ## Lessons that still change behaviour
 
+- **A checkpoint after every batch of merges.** With `main` checking only its newest
+  commit (#628) and merges every few minutes, no CI run of `main` completed for five
+  hours on 2026-12-05 (the last was 804ee04a at 14:51 UTC; 22 product pull requests
+  later, macOS, Windows, Miri and TSan had not run on the combined `main`). The rule:
+  after a batch of merges, and at least every three hours of development, stop merging
+  product code, dispatch a full run on `main` by hand (`gh workflow run ci.yml --ref
+  main`: a run by hand is not cancelled by a push and includes the nightly sizes), run
+  the workspace tests locally meanwhile, and merge again only when the run has been
+  read and each red job has a fix or an issue.
+- Review after merge finds real defects every time (nine in four reviews on
+  2026-12-05): each finding gets a follow-up pull request or an issue the same hour, and
+  a pull request that changes the bytes of a file on disk is reviewed before it merges.
+
 - A red scheduled run is a defect, never the normal state: the nightly no-OOM job was red
   four nights and its fix sat on a local branch for three days while other pull requests
   merged (F0 retrospective, finding 1). Work that fixes a red `main` or nightly opens a
   draft pull request the same day; f1-26 makes failures open issues.
-- `tools/ci_local.sh` does not run every required check: the fuzz readers check
-  (`check_fuzz_readers.py`) was red on #616 while the local run was green. A format change
-  runs that check by hand until the script includes it.
 - A planner bound that drops must be checked against the run's reservation, stage by
   stage, on a graph larger than the block slack: #616's smaller plan was refused by the
   run it planned.

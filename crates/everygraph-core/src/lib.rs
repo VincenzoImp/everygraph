@@ -100,7 +100,7 @@ pub use clock::Clock;
 pub use exact_sum::ExactSum;
 pub use ids::{EdgeOffset, NodeId, NodeIdOverflow, OffsetOverflow};
 pub use memory::{
-    Budget, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryError, MemoryKind,
+    Budget, Held, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryError, MemoryKind,
     MemoryProbe, MemoryReport, PROCESS_RESERVE, Pages, PurposeUsage, Reservation, Rounding,
     SystemMemory, ledger_within, reserve, untracked,
 };
