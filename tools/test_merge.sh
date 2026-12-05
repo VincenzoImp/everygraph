@@ -8,6 +8,8 @@
 #
 #   tools/test_merge.sh
 set -euo pipefail
+# The scratch repository has its own lock: this test may run inside tools/merge.sh's gate.
+unset EVERYGRAPH_MERGE_LOCKED
 src=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-merge.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -38,6 +40,7 @@ done
 git switch -q main
 
 runs=$tmp/gate-runs
+: >"$runs"
 cat >"$tmp/gate" <<EOF
 #!/bin/sh
 echo run >>"$runs"
