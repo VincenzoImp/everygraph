@@ -116,7 +116,7 @@ use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{
-    Call, Counts, Needs, Rep, Shape, Stability, Times, Unsupported,
+    Bytes, Call, Counts, Needs, Rep, Shape, Stability, Times, Unsupported,
 };
 use everygraph_kernels::result::RunFacts;
 
@@ -124,7 +124,7 @@ pub use admit::{Grant, process_ledger};
 use cost::Supplies;
 pub use cost::advice;
 pub(crate) use document::count;
-pub use document::typed;
+pub use document::{Shown, Surface, typed};
 pub use measured::duration;
 
 use crate::hints::Hints;
@@ -439,26 +439,25 @@ pub enum Band {
 }
 
 /// What a plan needs that the budget does not have (P-13).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortfall {
-    /// All the plan needs: the state, the readers' buffers, and what the open graph and
-    /// the session hold.
+    /// All the plan needs on its threads: the state, the readers' buffers, and what the
+    /// open graph and the session hold.
     pub needs_bytes: u64,
-    /// The state: per-node arrays, sets, the raw copy and the projection.
-    pub state_bytes: u64,
-    /// What the state is, in words: `per-node state`, and the copy it holds.
-    pub what: &'static str,
+    /// What it needs, in words for the sentence of a refusal after the operation's name:
+    /// `needs 238 MB on 16 threads: 98.7 MB for per-node state (…)`.
+    pub needs: String,
     /// Whether the edges stay on disk, whatever the budget.
     pub on_disk: bool,
     /// The budget.
     pub budget_bytes: u64,
-    /// The exact smallest budget that fits, the state and the readers' buffers (P-14),
-    /// also when the machine has less; `None` when the plan has no bound.
+    /// The exact smallest budget that fits, on one thread (P-14), also when the machine
+    /// has less; `None` when the plan has no bound.
     pub smallest_budget_bytes: Option<u64>,
     /// The nodes of the arithmetic.
     pub nodes: u64,
-    /// The bytes each node needs, rounded down: `nodes × bytes_each` is most of
-    /// `state_bytes`.
+    /// The bytes each node needs, rounded down: `nodes × bytes_each` is most of the
+    /// state.
     pub bytes_each: u64,
 }
 
@@ -524,6 +523,12 @@ pub struct Holder {
     /// with a checkpoint ahead that is not exact. The kernel reserves none of it before
     /// the checkpoint, whether it says there what it counted for it or not.
     counted: bool,
+    /// The count and the bytes of each, when its figure is one count times a size: the
+    /// threads' read buffers, a value per node.
+    each: Option<(u64, u64)>,
+    /// Whether its figure grows with the nodes alone, or not at all: not with the
+    /// entries or the threads.
+    per_node: bool,
 }
 
 impl Holder {
@@ -536,6 +541,8 @@ impl Holder {
             elastic: false,
             reclaimable: false,
             counted: false,
+            each: None,
+            per_node: true,
         }
     }
 
@@ -551,6 +558,10 @@ impl Holder {
     /// ahead, before which its kernel reserves no holder that is not exact.
     fn of(h: &everygraph_kernels::operation::Holder, counts: &Counts, checkpoint: bool) -> Self {
         let (least, most) = (h.least(counts), h.most(counts));
+        let grows = |b: &Bytes| b.per_entry > 0 || b.per_worker > 0;
+        let each = h.most.and_then(|b| b.term(counts)).filter(|&(n, each)| {
+            (least == 0 || Some(least) == most) && n.checked_mul(each) == most
+        });
         Self {
             name: h.name,
             least,
@@ -558,6 +569,16 @@ impl Holder {
             elastic: h.elastic.is_some(),
             reclaimable: h.elastic.is_some(),
             counted: checkpoint && most != Some(least),
+            each,
+            per_node: !grows(&h.least) && !h.most.as_ref().is_some_and(grows),
+        }
+    }
+
+    /// The same, as `count` items of `each` bytes when that is its figure.
+    fn times(self, count: u64, each: u64) -> Self {
+        Self {
+            each: (each > 0 && count.checked_mul(each) == self.most).then_some((count, each)),
+            ..self
         }
     }
 
@@ -625,12 +646,9 @@ impl Stage {
         let planned = total(ledger.iter().map(Holder::planned));
         let counting = total(ledger.iter().map(Holder::counting));
         let outside = Holder {
-            name: "memory outside the ledger",
             least: reserve(total(ledger.iter().map(|h| h.least))),
             most: most(&ledger).map(reserve),
-            elastic: false,
-            reclaimable: false,
-            counted: false,
+            ..Holder::exact("memory outside the ledger", 0)
         };
         ledger.push(outside);
         Self {
@@ -654,6 +672,9 @@ impl Stage {
         most(&self.holders)
     }
 }
+
+/// The name of the stage that opens the graph file.
+const OPENING: &str = "opening";
 
 /// Bytes together.
 fn total(bytes: impl Iterator<Item = u64>) -> u64 {
@@ -765,11 +786,12 @@ const fn only(reason: &'static str) -> Unsupported {
 
 /// Decides how `call` runs on `graph` (module documentation). When the plan does not fit
 /// on the threads it would choose, it takes fewer: each holds a reader, and the thread
-/// count never changes a result (DESIGN D14). A refusal names the smallest budget over
-/// every thread count, which is the one of a single thread. A plan that still does not
-/// fit is admitted to its checkpoint when its entry declares one and what it holds
-/// until there fits ([`Band`]); else it is refused. So is a plan with a checkpoint ahead
-/// and a holder of no bound.
+/// count never changes a result (DESIGN D14). A plan that still does not fit is admitted
+/// to its checkpoint when its entry declares one and what it holds until there fits
+/// ([`Band`]); else it is refused. So is a plan with a checkpoint ahead and a holder of
+/// no bound. A refused plan is the plan on the threads it would choose: its refusal names
+/// what that plan needs, and the smallest budget over every thread count, which is the
+/// one of a single thread.
 ///
 /// # Errors
 ///
@@ -815,6 +837,7 @@ pub fn plan(
     // Threads fall only when the plan does not fit on more: the regime never changes
     // them, so they do not drop where the data part comes to fit the page cache.
     let mut plan = at(first);
+    let full = plan.clone();
     if request.force.threads.is_none() {
         let mut t = first.get();
         while plan.peak_bytes() > budget && t > 1 {
@@ -851,15 +874,14 @@ pub fn plan(
     if let Some(refused) = refusal {
         plan.refusal = Some(document::unsupported(call, refused));
     } else if plan.counting_bytes() > budget {
+        // The refused plan is the one on the threads the call would take: its refusal
+        // names what that needs, and the smallest budget, on the fewest threads.
         let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
-        plan.refusal = Some(Refusal {
-            when: if request.counted.is_some() {
-                When::Checkpoint
-            } else {
-                When::Before
-            },
-            ..document::refusal(&plan, first, &on)
-        });
+        let refusal = document::refusal(&full, &plan, &on);
+        plan = Plan {
+            refusal: Some(refusal),
+            ..full
+        };
     }
     Ok(plan)
 }
@@ -973,8 +995,10 @@ fn choose(
     // nothing fits beside it either.)
     let stages_of = |cost: &cost::Cost| {
         let under_way = counted.is_some();
-        let undecided =
-            !graph.kept && call.entry().checkpoint && !under_way && cost.unknown.is_some();
+        let undecided = !graph.kept
+            && call.entry().checkpoint.is_some()
+            && !under_way
+            && cost.unknown.is_some();
         let mut stages: Vec<(&'static str, Vec<Holder>)> = Vec::new();
         if graph.kept {
             stages.push((cost.phase, vec![Holder::upper("kept result", cost.output)]));
@@ -1013,7 +1037,7 @@ fn choose(
         }
         if graph.opened > 0 {
             let opening = Holder::exact("opening the graph file", graph.opened);
-            stages.insert(0, ("opening", vec![opening]));
+            stages.insert(0, (OPENING, vec![opening]));
         }
         (stages, drops)
     };
@@ -1320,7 +1344,7 @@ impl Plan {
     pub fn band(&self) -> Band {
         // The peak of a plan without a bound counts its holder of no bound at its
         // least: with a checkpoint ahead, what the run needs is known only there.
-        let ahead = self.call.entry().checkpoint && self.request.counted.is_none();
+        let ahead = self.call.entry().checkpoint.is_some() && self.request.counted.is_none();
         if self.refusal.is_some() {
             Band::Refused
         } else if self.peak_bytes() > self.budget || (ahead && !self.bounded()) {

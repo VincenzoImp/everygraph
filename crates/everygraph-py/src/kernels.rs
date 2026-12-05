@@ -157,8 +157,7 @@ pub(crate) fn refused(r: &planner::Refusal, elsewhere: u64) -> Failure {
         .count("process_budget_bytes", graph::root().limit());
     match &r.shortfall {
         Some(s) => f
-            .count("state_bytes", s.state_bytes)
-            .text("what", s.what)
+            .text("needs", &s.needs)
             .count("on_disk", u64::from(s.on_disk)),
         None => f,
     }

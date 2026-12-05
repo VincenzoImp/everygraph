@@ -67,7 +67,9 @@ def test_story_8_an_operation_that_does_not_fit(friends):
     with pytest.raises(eg.InsufficientBudget) as refused:
         g.pagerank(memory="1kB")  # or just try: it is refused first
     text = str(refused.value)
-    assert text.startswith("pagerank() needs ") and "for per-node state" in text
+    # The state of this dense multigraph is mostly its pair weights, one per entry: the
+    # sentence names its largest holders (`design/preview/explain.md` § 7).
+    assert text.startswith("pagerank() needs ") and " for the pair weights " in " ".join(text.split())
     assert "Ways forward:" in text and text.endswith("Nothing was changed.")
     smallest = refused.value.smallest_budget_bytes
     assert smallest == plan.refusal["smallest_budget_bytes"]
