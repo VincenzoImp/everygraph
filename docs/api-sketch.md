@@ -508,52 +508,42 @@ Issues: #87 (subgraph and the bridge to small-graph tools, with size guards), #8
 ### Story 8 — An operation that does not fit the budget
 
 ```python
-g.explain("communities", memory="4GB")      # look before running: a Plan
-g.communities(memory="4GB")                 # or just try: it is refused first
+g = eg.open("com-orkut.eg")
+g.explain("communities", memory="6GB")      # look before running: a Plan
+g.communities(memory="6GB")                 # or just try: it is refused first
 ```
 
 ```text
->>> g.communities(memory="4GB")
+>>> g.communities(memory="6GB")
 Traceback (most recent call last):
   File "<stdin>", line 1, in <module>
-InsufficientBudget: communities() needs 5.6 GB: 5.1 GB for per-node state
-(212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes;
-the budget is 4.0 GB.
+InsufficientBudget: communities() needs 10.1 GB on 16 threads: 5.7 GB for the
+quotient graphs, 3.5 GB for the community tables (16 × 218 MB) and 892 MB for
+the rest; the budget is 6.0 GB.
 The edges stay on disk either way.
 
   Ways forward:
-    g.communities(memory="6GB")       the smallest budget that works
+    g.communities(memory="7GB")       the smallest budget that works (1 thread)
+    g.communities(memory="11GB")      the budget for all 16 threads
 
 Nothing was changed.
 ```
 
-With enough memory, `g.explain("communities")` shows how it would run:
-
-```text
->>> g.explain("communities")
-Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
-  fits     peak 5.6 GB of 8.0 GB budget
-
-  1  keep per-node state              memory            5.1 GB
-  2  move nodes between communities   edges from disk   0.5 GB   about 12 passes
-  3  merge communities and repeat     memory          < 0.4 GB   4 levels
-  4  write the result                 disk                   —
-
-  why      212,418,907 nodes × 24 bytes = 5.1 GB of state
-           the edges (9.3 GB) stay on disk and are read each pass
-  reads    direct · what to hold in memory is decided after pass 1
-```
+With enough memory, `g.explain("communities")` shows how it would run: the step table,
+every stage with its holders, the regime and the read mode with their reasons, and the
+counted passes (the text form of `docs/ux-contract.md` § 3.4).
 
 ```console
-$ everygraph run communities transfers.eg --memory 4GB
+$ everygraph run communities com-orkut.eg --memory 6GB
 ✗ Not enough memory for this step.
 
-  communities needs 5.6 GB: 5.1 GB for per-node state (212,418,907 nodes × 24
-  bytes), and 0.5 GB for buffers and the graph's indexes. The budget is 4.0 GB.
-  The edges stay on disk either way.
+  communities needs 10.1 GB on 16 threads: 5.7 GB for the quotient graphs, 3.5
+  GB for the community tables (16 × 218 MB) and 892 MB for the rest. The budget
+  is 6.0 GB. The edges stay on disk either way.
 
   Ways forward:
-    --memory 6GB            the smallest budget that works
+    --memory 7GB             the smallest budget that works (1 thread)
+    --memory 11GB            the budget for all 16 threads
 
 Nothing was changed.
 $ echo $?

@@ -1411,6 +1411,7 @@ fn golden_transcripts() {
         &["export", "g.eg", "--out", "edges.csv", "--topology-only"],
         &["compact", "g.eg"],
         &["run", "pagerank", "g.eg", "--max-hops", "3"],
+        &["explain", "components", "g.eg", "--memory", "1GB"],
     ];
     let mut md = format!("{PREAMBLE}Piped: standard output, then standard error.\n");
     for args in sessions {
@@ -1427,6 +1428,7 @@ fn golden_transcripts() {
         &["run", "pagerank", "g.eg", "--top", "3"],
         &["run", "bfs", "g.eg", "a"],
         &["info", "g.eg"],
+        &["explain", "components", "g.eg", "--memory", "1GB"],
     ];
     let env = [("LANG", "C.UTF-8"), ("TERM", "dumb")];
     let mut md = format!("{PREAMBLE}On a terminal under `TERM=dumb`: no colour.\n");

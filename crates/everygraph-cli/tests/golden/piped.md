@@ -115,3 +115,30 @@ Nothing was written.
 $ echo $?
 2
 ```
+
+```console
+$ everygraph explain components g.eg --memory 1GB
+Plan for components() on g.eg
+  fits     peak 18.9 MB of 1.0 GB budget (--memory)
+  plan     in memory - the graph fits the memory budget
+
+  1  read the kept result             memory             8.2 kB
+
+  stages
+    opening                                                    18.9 MB
+    components, at its peak                                    18.9 MB
+      graph indexes                                             2.3 kB
+      kept result                                            <= 8.2 kB
+      outside the ledger         reserve                       18.9 MB
+
+  why      8 nodes x 16 bytes = 128 B of state
+           the edges (19 B) fit the memory budget
+  reads    mapped | in place, through the graph file's memory map
+  threads  1 | reads: components warmed ahead
+  measured 1 pass
+  elapsed  <time>
+Dry run: nothing was written.
+  to run it: the same command with run in place of explain
+$ echo $?
+0
+```
