@@ -582,8 +582,6 @@ impl DecodeReader {
         if checked.is_err() {
             self.batch.clear();
         }
-        #[cfg(feature = "frontier-counters")]
-        super::counters::decoded(self.batch.targets().len());
         checked
     }
 
@@ -612,8 +610,6 @@ impl DecodeReader {
         if checked.is_err() {
             self.batch.clear();
         }
-        #[cfg(feature = "frontier-counters")]
-        super::counters::decoded(self.batch.targets().len());
         checked
     }
 
@@ -673,8 +669,6 @@ impl DecodeReader {
         if checked.is_err() {
             self.batch.clear();
         }
-        #[cfg(feature = "frontier-counters")]
-        super::counters::decoded(self.batch.targets().len());
         checked.map(|()| self.batch.list(0))
     }
 

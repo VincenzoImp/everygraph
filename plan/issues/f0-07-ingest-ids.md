@@ -1,16 +1,17 @@
 ---
 title: Ingest ids: compare the dictionary and perfect hash with a sort-based mapping, keep the simpler
-milestone: F2 · Engine on every machine
-labels: type:experiment, area:ingest, P1, risk:medium, size:L
+milestone: F1 · Foundations
+labels: type:experiment, area:ingest, P0, risk:medium, size:L
 ---
 **Goal.** The id mapping of ingest is the simplest code that meets the scale path. Today's dictionary with a minimal perfect hash is compared, like for like, with a mapping by sorting; the simpler one that meets the scale path stays, and the other is deleted.
 
-**Time-boxed, and not a gate of F0.** Steps 1–3 get one working day of agent time. The F0 close ({{#f0-11-close}}) does not wait for this issue. If the comparison has not decided by then, today's mapping stays for 0.1, and the comparison is finished as part of {{#x-scale-01-ingest-at-scale}}.
+**The next ingest work, time-boxed.** This issue is P0: {{#f2-12-dictionary-untracked-heap}} (P0) and {{#f2-23-dictionary-read-errors}} wait for its decision, because a fix to a mapping that may be deleted is waste. It is in F1 because {{#m2-33-signed-integer-ids}}, a P0 of F1, depends on it. Its files (`ingest/src/ids/`) do not overlap the planner path, so it runs beside the planner work. Steps 1–3 get one working day of agent time. If the comparison has not decided when the time box ends, today's mapping stays: the cap lift (the refusal above about 67 M non-integer keys, `ids/prefix.rs` and `table.rs`) and the mutation audit of `ids/` go on today's code as one new issue, the dependants above move to it, and the comparison is finished as part of {{#x-scale-01-ingest-at-scale}}.
 
 **Context**
 - `crates/everygraph-ingest/src/ids/` holds about 6,400 source lines without its 1,305-line `tests.rs`: `build.rs` 1,483, `dict.rs` 1,316, `kind.rs` 862, `mphf.rs` 653, `scratch.rs` 640, `table.rs` 453, `mod.rs` 364, `dense.rs` 336, `prefix.rs` 211, `hash.rs` 143 (`wc -l` at `45aa0d7c`). REPORT § 6.13 names it as the largest rework candidate in the product.
 - ADR 0008 chose typed keys, a rank bitmap for integers and a minimal perfect hash (`ptr_hash`) with an id-ordered key store for other keys. Measured: 500 M 20-byte keys under a 4 GiB budget in 76.4 s, and 3.6 B mappings in 34–37 s, both official (`bench/results/id-dictionary/20261126T042659Z-c0d7f248bb47.jsonl`, `…/20261125T220117Z-c855fdd77cf9.jsonl`; audit `issues.md` § 6, #34).
 - The scale path of REPORT § 6.12 needs ingest of 10^11 edges with an external sort and bounded memory. On the scale path disk binds before RAM: today's build writes 25.0–30.7 B of scratch per edge on Friendster (m1-21), so about 2.5–3 TB at 10^11 edges (extrapolation), above a 1–2 TB workstation. So the scale path states a scratch requirement ({{#x-scale-01-ingest-at-scale}}): scratch within about 1–2× the output, with sorted runs written compressed, as webgraph-rs writes its batches (`ParSortPairs`, gap-coded runs). A mapping by sorting distinct keys and joining endpoints to their ranks needs no hash function and no dictionary structure, and it reuses the external sort the build needs anyway (REPORT § 6.13: "compare with a sort-based mapping, as production loaders use").
+- The refusal above about 67 M non-integer keys hits the owner's hex-keyed graphs; 38.7 B per node of heap outside the ledger is {{#f2-12-dictionary-untracked-heap}}'s; `ids/` has had no mutation audit, and its in-source `tests.rs` holds 1,293 lines (F0 retrospective, finding 2).
 - Dense ids follow graph order: results are ordered and tie-broken by the original keys (`docs/api-sketch.md` § 2.2, § 2.12). A rank in sorted key order gives that order by construction.
 
 **Design.**

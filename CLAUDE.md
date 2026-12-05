@@ -81,6 +81,8 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 - A pull request that closes an issue, or a slice of one, also updates every
   forward-looking reference to it (`rg '#N|<issue-file>'`), and moves each leftover
   criterion to a named open issue.
+- A milestone that must not change results commits its baseline (the hashes it compares
+  against) in its first pull request.
 - Anything a user sees or types is built to the approved design. Read the issue's "Design
   reference" paragraph, `design/DECISIONS.md` and the page it points to under
   `design/preview/` first. A change to what the user sees needs a preview first (§ 8).
@@ -144,6 +146,9 @@ Proportional to risk:
   accounting, and experiments whose result changes a decision or a public number. One
   round; a second round only when the first found a must-fix on correctness. Findings are
   fixed or answered in the pull request before merge.
+- **A Tier 2 pull request that changes memory accounting** also runs the nightly sizes
+  before merge: `gh workflow run ci.yml --ref <branch>` (a run by hand includes the job
+  "no-OOM, nightly sizes"), and the pull request links that run.
 
 Product code merges when the required check (`ci-ok`) is green, checked with `gh pr
 checks` immediately before `gh pr merge`. This is a development phase: be pragmatic. A

@@ -123,6 +123,6 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
 ## Closed by
 
 #417 (the F1 exit: the guarantees in every cell of the validation subset); #574 (`f1-20-ingest-many-threads-in-budget`: no OOM under
-`MemoryMax` = the budget at every thread count); #566 (`f2-21-cgroup-monitor`: every
-killed run recorded); #447
+`MemoryMax` = the budget at every thread count); #566 (`f2-21-cgroup-monitor`: the monitor
+and the peaks of macOS and Windows); #608 (`f1-26-scheduled-failures-seen`: every killed run recorded); #447
 (the resident share's three ways); #451 (the official runs of the paired-round gate and the references).

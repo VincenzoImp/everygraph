@@ -19,7 +19,7 @@ Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1
 - Measurement: {{#m3-12-perf-tracking}}, {{#m3-33-harness-iteration-level}}, {{#m7-08-query-performance}}
 - Ingest: {{#f2-06-ingest-product}} (P0: the `.eg` freeze waits for its measurement)
 - Packages and the pre-release: {{#m6-02-wheels}}, {{#f2-98-pre-release}}
-- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}
+- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}, {{#f2-35-node-array-one-allocation}}
 - Close: {{#f2-99-close}}
 
 **Exit criteria.** No numeric bars (REPORT § 8.2).
