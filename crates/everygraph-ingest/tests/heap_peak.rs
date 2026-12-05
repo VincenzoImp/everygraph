@@ -555,3 +555,193 @@ fn the_heap_of_a_build_stays_within_its_budget() {
         );
     }
 }
+
+/// Parquet files whose headers declare sizes far above their length (issue #33): the
+/// reader refuses them before it allocates anything of the declared size.
+#[test]
+fn parquet_sizes_a_file_declares_are_not_allocated() {
+    use everygraph_core::{Memory, MemorySource};
+    use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::Column;
+    use support::parquet::Crafted;
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let file = Crafted::of(&(0..100).collect::<Vec<i64>>());
+    let mut hostile = vec![
+        Crafted {
+            dictionary: Some((vec![0; 16], i32::MAX)),
+            ..file.clone()
+        },
+        Crafted {
+            declared_groups: Some(1 << 40),
+            ..file.clone()
+        },
+    ];
+    for codec in [0, 1, 2, 6] {
+        hostile.push(Crafted {
+            codec,
+            declared_uncompressed: i32::MAX,
+            ..file.clone()
+        });
+    }
+    let options = ParquetOptions {
+        source: Some(Column::Index(0)),
+        target: Some(Column::Index(0)),
+        ..ParquetOptions::default()
+    };
+    for crafted in hostile {
+        let bytes = crafted.bytes();
+        let mut result = None;
+        let peak = peak_of(|| {
+            let opened =
+                ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited());
+            result = Some(matches!(opened, Err(ParquetError::InvalidInput(_))));
+        });
+        assert_eq!(result, Some(true), "{crafted:?}");
+        // Each declares 2 GiB or more; threads of the pool that first take part hold a
+        // little.
+        assert!(peak < 1 << 20, "{crafted:?}: {peak} bytes");
+    }
+}
+
+/// The heap of Parquet reads against their ledger: what the reader holds beyond what it
+/// reserved stays below a few kilobytes (the parallel facade's vectors), for tables of
+/// strings and numbers, in every codec and both page versions, and for the files of
+/// production writers (`tests/parquet/`).
+#[test]
+fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
+    use std::path::Path;
+
+    use everygraph_core::{Memory, MemorySource};
+    use everygraph_ingest::parquet::{ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::{Batch, Column, OnInvalid};
+    use parquet::basic::Compression;
+    use support::parquet::{Ids, Table, TimeType, Writing, gzip};
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let n = 50_000_u64;
+    let key = |i: u64| Some(format!("node-{}", splitmix(i) % 20_000).into_bytes());
+    let strings = Table {
+        ids: Ids::Strings(
+            (0..n).map(|i| key(2 * i)).collect(),
+            (0..n).map(|i| key(2 * i + 1)).collect(),
+        ),
+        weight: Some((0..n).map(|i| (i % 13 != 0).then_some(i as f64)).collect()),
+        time: Some((
+            TimeType::Nanos,
+            (0..n)
+                .map(|i| Some(i.cast_signed() * 1_000_000_007))
+                .collect(),
+        )),
+        kind: Some(
+            (0..n)
+                .map(|i| Some(vec![b'a' + (i % 3) as u8; 1 + (i % 50) as usize]))
+                .collect(),
+        ),
+        optional: true,
+    };
+    let numbers = Table {
+        ids: Ids::Int64(
+            (0..n)
+                .map(|i| Some((splitmix(i) % 1_000_000).cast_signed()))
+                .collect(),
+            (0..n).map(|i| Some(i.cast_signed())).collect(),
+        ),
+        weight: None,
+        time: None,
+        kind: None,
+        optional: false,
+    };
+    let mut files = Vec::new();
+    for (table, delta) in [
+        (&strings, false),
+        (&strings, true),
+        (&numbers, true),
+        (&numbers, false),
+    ] {
+        for (compression, v2, dictionary) in [
+            (Compression::UNCOMPRESSED, false, true),
+            (Compression::SNAPPY, true, false),
+            (gzip(), false, false),
+            (Compression::SNAPPY, false, true),
+        ] {
+            let writing = Writing {
+                compression,
+                v2,
+                dictionary,
+                delta,
+                split: true,
+                rows_per_page: 3000,
+                rows_per_group: 20_000,
+            };
+            let options = ParquetOptions {
+                weight: table.weight.as_ref().map(|_| Column::from("w")),
+                time: table.time.as_ref().map(|_| Column::from("t")),
+                kind: table.kind.as_ref().map(|_| Column::from("k")),
+                on_invalid: OnInvalid::Skip,
+                ..ParquetOptions::default()
+            };
+            files.push((
+                format!("{compression:?} v2 {v2} dictionary {dictionary} delta {delta}"),
+                table.write(&writing),
+                options,
+            ));
+        }
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
+    for name in [
+        "duckdb-zstd.parquet",
+        "polars-zstd.parquet",
+        "pyarrow-zstd-v2.parquet",
+        "duckdb-strings-v2.parquet",
+    ] {
+        let options = ParquetOptions {
+            source: Some(Column::from("src")),
+            target: Some(Column::from("dst")),
+            weight: Some(Column::from("w")),
+            time: Some(Column::from("t")),
+            kind: Some(Column::from("name")),
+            on_invalid: OnInvalid::Skip,
+            ..ParquetOptions::default()
+        };
+        files.push((
+            name.to_owned(),
+            std::fs::read(dir.join(name)).unwrap(),
+            options,
+        ));
+    }
+    for (name, bytes, options) in files {
+        let ledger = std::sync::Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(ledger.clone());
+        let source = MemorySource::new(bytes);
+        let start = counting::reset_peak();
+        let reader = ParquetReader::open(source, &options, &memory).unwrap();
+        let rows = reader.read(&memory, Batch::len).unwrap().summary.rows;
+        let heap = widen(counting::peak() - start);
+        // The file itself is not the reader's, nor are the counts `read` returns.
+        let file = reader.layout().rows;
+        #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+        {
+            eprintln!(
+                "{name}: {rows} rows, heap peak {heap} B, ledger peak {} B",
+                ledger.peak()
+            );
+        }
+        assert!(rows > 0 && file > 0);
+        assert!(
+            heap <= ledger.peak() + (16 << 10),
+            "{name}: heap {heap} above the ledger's {}",
+            ledger.peak()
+        );
+        drop(reader);
+        assert_eq!(ledger.used(), 0, "{name}");
+    }
+}

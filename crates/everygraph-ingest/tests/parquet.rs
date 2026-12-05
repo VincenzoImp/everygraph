@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The Parquet reader (issue #33): tables written by arrow-rs's writer with every
+//! option drawn, read back as the table holds them and as the text reader reads the
+//! same table written as CSV; files of three production writers (`tests/parquet/`);
+//! files whose headers declare sizes their bytes do not justify; and a source whose
+//! every read fails in turn.
+
+#![forbid(unsafe_code)]
+
+mod support;
+
+use std::path::Path;
+
+use everygraph_core::{Budget, Memory, MemorySource, widen};
+use everygraph_ingest::hooks;
+use everygraph_ingest::parquet::{
+    ParquetError, ParquetOptions, ParquetReader, ProblemKind, Summary,
+};
+use everygraph_ingest::text::{
+    Batch, Column, Header, IdType, Ids, OnInvalid, TextOptions, TextReader, TimeUnit,
+};
+use everygraph_io::faults::{Faulty, Plan};
+use parquet::basic::Compression;
+use proptest::prelude::*;
+use support::parquet::{Crafted, Ids as TableIds, Table, TimeType, Writing, gzip};
+
+/// One row as the tests compare it.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    source: Key,
+    target: Key,
+    weight: Option<u64>,
+    time: Option<i64>,
+    kind: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Key {
+    Int(u64),
+    Bytes(Vec<u8>),
+}
+
+fn rows_of(batch: &Batch) -> Vec<Row> {
+    let key = |ids: &Ids, i: usize| match ids {
+        Ids::Integer(v) => Key::Int(v[i]),
+        Ids::String(s) => Key::Bytes(s.get(i).unwrap().to_vec()),
+    };
+    (0..batch.len())
+        .map(|i| Row {
+            source: key(&batch.source, i),
+            target: key(&batch.target, i),
+            weight: batch.weight.as_ref().map(|w| w[i].to_bits()),
+            time: batch.time.as_ref().map(|t| t[i]),
+            kind: batch.kind.as_ref().map(|k| k.get(i).unwrap().to_vec()),
+        })
+        .collect()
+}
+
+fn options_for(table: &Table) -> ParquetOptions {
+    ParquetOptions {
+        weight: table.weight.as_ref().map(|_| Column::from("w")),
+        time: table.time.as_ref().map(|_| Column::from("t")),
+        kind: table.kind.as_ref().map(|_| Column::from("k")),
+        on_invalid: OnInvalid::Skip,
+        ..ParquetOptions::default()
+    }
+}
+
+/// Reads `bytes` with `options`, `step` rows at a time, in a budget of what it reserves.
+fn read(
+    bytes: Vec<u8>,
+    options: &ParquetOptions,
+    step: usize,
+) -> Result<(Vec<Row>, Summary), ParquetError> {
+    let memory = Memory::unlimited();
+    let reader = ParquetReader::open(MemorySource::new(bytes), options, &memory)?;
+    let reader = hooks::parquet_with_step(reader, step);
+    let out = reader.read(&memory, rows_of)?;
+    Ok((out.batches.concat(), out.summary))
+}
+
+/// Microseconds in a day.
+const DAY: i64 = 86_400_000_000;
+
+/// The rows of `table` this reader keeps, and the number of rows it refuses.
+fn expected(table: &Table) -> (Vec<Row>, u64) {
+    let mut rows = Vec::new();
+    let mut invalid = 0;
+    for i in 0..table.rows() {
+        let ids = match &table.ids {
+            TableIds::Int64(s, d) => {
+                let key = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok()).map(Key::Int);
+                key(s[i]).zip(key(d[i]))
+            }
+            TableIds::UInt32(s, d) => {
+                let key = |v: Option<u32>| v.map(|v| Key::Int(u64::from(v)));
+                key(s[i]).zip(key(d[i]))
+            }
+            TableIds::Strings(s, d) => {
+                let key = |v: &Option<Vec<u8>>| v.clone().map(Key::Bytes);
+                key(&s[i]).zip(key(&d[i]))
+            }
+        };
+        let weight = table.weight.as_ref().map(|w| w[i].map(f64::to_bits));
+        let time = table.time.as_ref().map(|(ty, t)| {
+            t[i].and_then(|v| match ty {
+                TimeType::Millis => v.checked_mul(1000),
+                TimeType::Micros => Some(v),
+                TimeType::Nanos => Some(v / 1000),
+                TimeType::Date => v.checked_mul(DAY),
+                TimeType::Seconds => v.checked_mul(1_000_000),
+            })
+        });
+        let kind = table.kind.as_ref().map(|k| k[i].clone());
+        let row = ids.and_then(|(source, target)| {
+            Some(Row {
+                source,
+                target,
+                weight: weight.map_or(Some(None), |w| w.map(Some))?,
+                time: time.map_or(Some(None), |t| t.map(Some))?,
+                kind: kind.map_or(Some(None), |k| k.map(Some))?,
+            })
+        });
+        match row {
+            Some(row) => rows.push(row),
+            None => invalid += 1,
+        }
+    }
+    (rows, invalid)
+}
+
+/// `table` as CSV, a null as an empty field, a time as microseconds (one that does not
+/// fit, as a number too large for them).
+fn csv(table: &Table) -> Vec<u8> {
+    let mut out = b"src,dst".to_vec();
+    for (name, present) in [
+        ("w", table.weight.is_some()),
+        ("t", table.time.is_some()),
+        ("k", table.kind.is_some()),
+    ] {
+        if present {
+            out.extend_from_slice(b",");
+            out.extend_from_slice(name.as_bytes());
+        }
+    }
+    out.push(b'\n');
+    for i in 0..table.rows() {
+        let mut fields: Vec<Vec<u8>> = Vec::new();
+        let opt = |v: Option<String>| v.unwrap_or_default().into_bytes();
+        match &table.ids {
+            TableIds::Int64(s, d) => {
+                fields.push(opt(s[i].map(|v| v.to_string())));
+                fields.push(opt(d[i].map(|v| v.to_string())));
+            }
+            TableIds::UInt32(s, d) => {
+                fields.push(opt(s[i].map(|v| v.to_string())));
+                fields.push(opt(d[i].map(|v| v.to_string())));
+            }
+            TableIds::Strings(s, d) => {
+                fields.push(s[i].clone().unwrap_or_default());
+                fields.push(d[i].clone().unwrap_or_default());
+            }
+        }
+        if let Some(w) = &table.weight {
+            fields.push(opt(w[i].map(|v| v.to_string())));
+        }
+        if let Some((ty, t)) = &table.time {
+            let micros = t[i].map(|v| {
+                let m = match ty {
+                    TimeType::Millis => v.checked_mul(1000),
+                    TimeType::Micros => Some(v),
+                    TimeType::Nanos => Some(v / 1000),
+                    TimeType::Date => v.checked_mul(DAY),
+                    TimeType::Seconds => v.checked_mul(1_000_000),
+                };
+                m.map_or_else(|| "99999999999999999999".to_owned(), |m| m.to_string())
+            });
+            fields.push(opt(micros));
+        }
+        if let Some(k) = &table.kind {
+            fields.push(k[i].clone().unwrap_or_default());
+            // An empty type is valid text: a null one makes the row invalid through its
+            // source instead.
+            if k[i].is_none() {
+                fields[0].clear();
+            }
+        }
+        out.extend_from_slice(&fields.join(&b','));
+        out.push(b'\n');
+    }
+    out
+}
+
+fn text_rows(table: &Table) -> (Vec<Row>, Summary) {
+    let options = TextOptions {
+        delimiter: everygraph_ingest::text::Delimiter::Byte(b','),
+        header: Header::Present,
+        weight: table.weight.as_ref().map(|_| Column::from("w")),
+        time: table.time.as_ref().map(|_| Column::from("t")),
+        kind: table.kind.as_ref().map(|_| Column::from("k")),
+        ids: match table.ids {
+            TableIds::Strings(..) => IdType::String,
+            _ => IdType::Integer,
+        },
+        time_unit: TimeUnit::Microseconds,
+        on_invalid: OnInvalid::Skip,
+        ..TextOptions::default()
+    };
+    let reader = TextReader::open(MemorySource::new(csv(table)), &options).unwrap();
+    let out = reader.read(|b| rows_of(&b)).unwrap();
+    let s = out.summary;
+    (
+        out.batches.concat(),
+        Summary {
+            rows: s.rows,
+            invalid_rows: s.invalid_rows,
+            problems: Vec::new(),
+        },
+    )
+}
+
+fn optional<T: Clone + std::fmt::Debug>(
+    values: impl Strategy<Value = T>,
+    nulls: bool,
+) -> impl Strategy<Value = Option<T>> {
+    let weight = if nulls { 1 } else { 0 };
+    prop_oneof![weight => Just(None), 8 => values.prop_map(Some)]
+}
+
+fn table() -> impl Strategy<Value = Table> {
+    (
+        0..120_usize,
+        any::<bool>(),
+        0..3_u8,
+        any::<bool>(),
+        0..6_u8,
+        any::<bool>(),
+    )
+        .prop_flat_map(|(n, nullable, ids, weight, time, kind)| {
+            let o = nullable;
+            let text = || proptest::collection::vec(b'a'..=b'z', 1..6);
+            let ids = match ids {
+                0 => proptest::collection::vec((optional_i64(o, 40), optional_i64(o, 40)), n)
+                    .prop_map(|v| {
+                        let (s, d) = v.into_iter().unzip();
+                        TableIds::Int64(s, d)
+                    })
+                    .boxed(),
+                1 => proptest::collection::vec((optional(0..50_u32, o), optional(0..50_u32, o)), n)
+                    .prop_map(|v| {
+                        let (s, d) = v.into_iter().unzip();
+                        TableIds::UInt32(s, d)
+                    })
+                    .boxed(),
+                _ => proptest::collection::vec((optional(text(), o), optional(text(), o)), n)
+                    .prop_map(|v| {
+                        let (s, d) = v.into_iter().unzip();
+                        TableIds::Strings(s, d)
+                    })
+                    .boxed(),
+            };
+            let weights = proptest::collection::vec(optional(-1e6..1e6_f64, o), n);
+            let ty = [
+                TimeType::Millis,
+                TimeType::Micros,
+                TimeType::Nanos,
+                TimeType::Date,
+                TimeType::Seconds,
+            ][usize::from(time % 5)];
+            let range = if ty == TimeType::Date {
+                -100_000..100_000_i64
+            } else {
+                i64::MIN / 2..i64::MAX / 2
+            };
+            let times = proptest::collection::vec(optional(range, o), n);
+            let kinds = proptest::collection::vec(optional(text(), o), n);
+            (ids, weights, times, kinds).prop_map(move |(ids, w, t, k)| Table {
+                ids,
+                weight: weight.then_some(w),
+                time: (time < 5).then_some((ty, t)),
+                kind: kind.then_some(k),
+                optional: nullable,
+            })
+        })
+}
+
+fn optional_i64(nulls: bool, limit: i64) -> impl Strategy<Value = Option<i64>> {
+    optional(-limit / 8..limit, nulls)
+}
+
+fn writing() -> impl Strategy<Value = Writing> {
+    (
+        0..4_u8,
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+        1..40_usize,
+        1..90_usize,
+    )
+        .prop_map(
+            |(codec, v2, dictionary, delta, split, rows_per_page, rows_per_group)| Writing {
+                compression: match codec {
+                    0 => Compression::UNCOMPRESSED,
+                    1 => Compression::SNAPPY,
+                    _ => gzip(),
+                },
+                v2,
+                dictionary,
+                delta,
+                split,
+                rows_per_page,
+                rows_per_group,
+            },
+        )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    /// Any table, written any way the writer allows, reads back as the table holds it,
+    /// at any step, and as the text reader reads the same table as CSV.
+    #[test]
+    fn tables_read_back_as_written(table in table(), writing in writing(), step in 1..70_usize) {
+        let bytes = table.write(&writing);
+        let (rows, summary) = read(bytes, &options_for(&table), step).unwrap();
+        let (want, invalid) = expected(&table);
+        prop_assert_eq!(&rows, &want);
+        prop_assert_eq!(summary.rows, widen(want.len()));
+        prop_assert_eq!(summary.invalid_rows, invalid);
+        let (text, text_summary) = text_rows(&table);
+        prop_assert_eq!(rows, text);
+        prop_assert_eq!(summary.invalid_rows, text_summary.invalid_rows);
+    }
+}
+
+/// The rows of the fixtures (`tests/parquet/fixtures.py`).
+fn fixture_rows(strings: bool) -> (Vec<Row>, u64) {
+    let mut rows = Vec::new();
+    let mut invalid = 0;
+    for i in 0..3000_u64 {
+        if i % 97 == 0 {
+            invalid += 1;
+            continue;
+        }
+        let (s, d) = ((i * 7919) % 1000, (i * 104_729 + 3) % 1000);
+        let key = |v: u64| {
+            if strings {
+                Key::Bytes(format!("u{v}").into_bytes())
+            } else {
+                Key::Int(v)
+            }
+        };
+        rows.push(Row {
+            source: key(s),
+            target: key(d),
+            weight: Some((i as f64 / 2.0).to_bits()),
+            time: Some(1_600_000_000_000_000 + i64::try_from(i).unwrap() * 1000),
+            kind: Some(format!("n{}", i % 37).into_bytes()),
+        });
+    }
+    (rows, invalid)
+}
+
+#[test]
+fn files_of_production_writers_read_as_written() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
+    let options = ParquetOptions {
+        source: Some(Column::from("src")),
+        target: Some(Column::from("dst")),
+        weight: Some(Column::from("w")),
+        time: Some(Column::from("t")),
+        kind: Some(Column::from("name")),
+        on_invalid: OnInvalid::Skip,
+        ..ParquetOptions::default()
+    };
+    let mut files = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "parquet") {
+            continue;
+        }
+        files += 1;
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&path).unwrap();
+        let (want, invalid) = fixture_rows(name.contains("strings"));
+        for step in [7, 1 << 15] {
+            let (rows, summary) =
+                read(bytes.clone(), &options, step).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(rows, want, "{name}");
+            assert_eq!(summary.invalid_rows, invalid, "{name}");
+            assert!(
+                summary
+                    .problems
+                    .iter()
+                    .all(|p| p.kind == ProblemKind::Null && p.column == "w")
+            );
+        }
+    }
+    assert_eq!(files, 6);
+}
+
+fn open(bytes: Vec<u8>) -> Result<ParquetReader<MemorySource<Vec<u8>>>, ParquetError> {
+    let options = ParquetOptions {
+        source: Some(Column::Index(0)),
+        target: Some(Column::Index(0)),
+        ..ParquetOptions::default()
+    };
+    ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited())
+}
+
+fn read_all(reader: &ParquetReader<MemorySource<Vec<u8>>>) -> Result<u64, ParquetError> {
+    Ok(reader.read(&Memory::unlimited(), Batch::len)?.summary.rows)
+}
+
+#[test]
+fn a_file_made_byte_by_byte_reads() {
+    let values: Vec<i64> = (0..100).collect();
+    let reader = open(Crafted::of(&values).bytes()).unwrap();
+    assert_eq!(read_all(&reader).unwrap(), 100);
+    let dictionary: Vec<u8> = [5_i64, 7].iter().flat_map(|v| v.to_le_bytes()).collect();
+    // 100 indices of 1 bit: a bit width, then one bit-packed run of 13 groups of 8.
+    let mut page = vec![1_u8, (13 << 1) | 1];
+    page.extend([0b1010_1010; 13]);
+    let file = Crafted {
+        page: page.clone(),
+        declared_uncompressed: i32::try_from(page.len()).unwrap(),
+        declared_compressed: i32::try_from(page.len()).unwrap(),
+        dictionary: Some((dictionary, 2)),
+        ..Crafted::of(&values)
+    };
+    assert_eq!(read_all(&open(file.bytes()).unwrap()).unwrap(), 100);
+}
+
+fn is_invalid(result: Result<impl std::fmt::Debug, ParquetError>) -> bool {
+    matches!(result, Err(ParquetError::InvalidInput(_)))
+}
+
+/// Sizes that the file declares and its bytes do not justify are refused before they
+/// are allocated (`heap_peak.rs` checks that nothing of their size is allocated).
+#[test]
+fn sizes_the_bytes_do_not_justify_are_refused() {
+    let values: Vec<i64> = (0..100).collect();
+    let file = Crafted::of(&values);
+    for codec in [0, 1, 2, 6] {
+        let huge = Crafted {
+            codec,
+            declared_uncompressed: i32::MAX,
+            ..file.clone()
+        };
+        assert!(is_invalid(open(huge.bytes())), "codec {codec}");
+    }
+    let footer = Crafted {
+        footer_len: Some(u32::MAX),
+        ..file.clone()
+    };
+    assert!(is_invalid(open(footer.bytes())));
+    let groups = Crafted {
+        declared_groups: Some(1 << 40),
+        ..file.clone()
+    };
+    assert!(is_invalid(open(groups.bytes())));
+    let dictionary = Crafted {
+        dictionary: Some((vec![0; 16], i32::MAX)),
+        ..file.clone()
+    };
+    assert!(is_invalid(open(dictionary.bytes())));
+    // More values in the page than in the chunk, and a page past its chunk.
+    let values = Crafted {
+        values: 101,
+        ..file.clone()
+    };
+    assert!(is_invalid(open(values.bytes())));
+    let past = Crafted {
+        declared_compressed: 801 + 100,
+        declared_uncompressed: 801 + 100,
+        ..file.clone()
+    };
+    assert!(is_invalid(open(past.bytes())));
+    // Fewer bytes than the values need: refused by the decoder, not a panic.
+    let short = Crafted {
+        page: vec![0; 80],
+        declared_compressed: 80,
+        declared_uncompressed: 80,
+        ..file
+    };
+    let reader = open(short.bytes()).unwrap();
+    assert!(is_invalid(read_all(&reader)));
+}
+
+/// A row group refuses to read in a budget smaller than it reserves, and reads in that
+/// budget exactly.
+#[test]
+fn a_row_group_reads_in_the_budget_it_names() {
+    let table = Table {
+        ids: TableIds::Strings(
+            (0..5000)
+                .map(|i| Some(format!("node{}", i % 300).into_bytes()))
+                .collect(),
+            (0..5000)
+                .map(|i| Some(format!("node{}", i % 7).into_bytes()))
+                .collect(),
+        ),
+        weight: Some((0..5000).map(|i| Some(f64::from(i))).collect()),
+        time: None,
+        kind: None,
+        optional: false,
+    };
+    let bytes = table.write(&Writing {
+        compression: Compression::SNAPPY,
+        dictionary: true,
+        rows_per_page: 500,
+        ..Writing::default()
+    });
+    let reader = ParquetReader::open(
+        MemorySource::new(bytes),
+        &options_for(&table),
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    let need = reader.row_group_memory(0);
+    let tight = Memory::from(std::sync::Arc::new(Budget::new(need - 1)));
+    assert!(matches!(
+        reader.read_row_group(0, &tight, &mut |_| {}),
+        Err(ParquetError::Budget(_))
+    ));
+    let budget = std::sync::Arc::new(Budget::new(need + (1 << 20)));
+    let memory = Memory::from(std::sync::Arc::clone(&budget));
+    let tally = reader.read_row_group(0, &memory, &mut |_| {}).unwrap();
+    assert_eq!(tally.rows(), 5000);
+    assert_eq!(budget.used(), 0);
+}
+
+/// Every read of the source fails in turn, as `EIO` and as a short read: the reader
+/// returns the source's error, never a panic, and reads the file when none fails.
+#[test]
+fn every_failed_read_is_an_error() {
+    let table = Table {
+        ids: TableIds::Int64(
+            (0..300).map(Some).collect(),
+            (0..300).map(|i| Some(i / 3)).collect(),
+        ),
+        weight: None,
+        time: None,
+        kind: Some(
+            (0..300)
+                .map(|i| Some(vec![b'a' + u8::try_from(i % 26).unwrap()]))
+                .collect(),
+        ),
+        optional: true,
+    };
+    let bytes = table.write(&Writing {
+        compression: Compression::SNAPPY,
+        dictionary: true,
+        rows_per_page: 40,
+        rows_per_group: 100,
+        ..Writing::default()
+    });
+    let options = options_for(&table);
+    let run = |plan: Plan| {
+        let source = Faulty::new(MemorySource::new(bytes.clone()), plan);
+        let memory = Memory::unlimited();
+        ParquetReader::open(source, &options, &memory)
+            .and_then(|reader| reader.read(&memory, Batch::len).map(|o| o.summary.rows))
+    };
+    let clean = Faulty::new(MemorySource::new(bytes.clone()), Plan::NONE);
+    let memory = Memory::unlimited();
+    let reader = ParquetReader::open(clean, &options, &memory).unwrap();
+    assert_eq!(reader.read(&memory, Batch::len).unwrap().summary.rows, 300);
+    let ops = reader_ops(&bytes, &options);
+    assert!(ops > 10);
+    for k in 0..ops {
+        for short_read in [false, true] {
+            match run(Plan {
+                short_read,
+                ..Plan::at(k)
+            }) {
+                Err(ParquetError::Read(_)) => {}
+                other => panic!("read {k} failed (short: {short_read}): {other:?}"),
+            }
+        }
+    }
+}
+
+/// Reads of a clean run of `bytes`.
+fn reader_ops(bytes: &[u8], options: &ParquetOptions) -> u64 {
+    let source = std::sync::Arc::new(Faulty::new(MemorySource::new(bytes.to_vec()), Plan::NONE));
+    let memory = Memory::unlimited();
+    let shared = Shared(std::sync::Arc::clone(&source));
+    let reader = ParquetReader::open(shared, options, &memory).unwrap();
+    reader.read(&memory, Batch::len).unwrap();
+    source.ops()
+}
+
+/// A source shared with the test, to count its reads after the reader is done.
+struct Shared<S>(std::sync::Arc<S>);
+
+impl<S: everygraph_core::ByteSource> everygraph_core::ByteSource for Shared<S> {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), everygraph_core::ReadError> {
+        self.0.read_at(offset, buf)
+    }
+}

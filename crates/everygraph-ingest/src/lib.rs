@@ -7,7 +7,8 @@
 //! [`graph`] opens what the build wrote. With the feature `native`, `native` makes a
 //! graph file from a file: a job that keeps its finished phases in its scratch
 //! directory and continues from them after a stop, the output's name, and a file never
-//! left half-written. Still to come: the Parquet reader (#33).
+//! left half-written. [`parquet`] reads Parquet edge tables into the text reader's
+//! batches (issue #33).
 
 #![forbid(unsafe_code)]
 
@@ -19,4 +20,5 @@ pub mod hooks;
 pub mod ids;
 #[cfg(feature = "native")]
 pub mod native;
+pub mod parquet;
 pub mod text;

@@ -958,7 +958,7 @@ jobs:
           - package: format
             targets: adjacency container columns hierarchy egmap
           - package: ingest
-            targets: text
+            targets: text parquet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -995,10 +995,10 @@ jobs:
         target: >-
           ${{ fromJSON(
             needs.lint.outputs.fuzz_format == 'true' && needs.lint.outputs.fuzz_ingest == 'true'
-            && '["adjacency", "container", "columns", "hierarchy", "egmap", "text"]'
+            && '["adjacency", "container", "columns", "hierarchy", "egmap", "text", "parquet"]'
             || needs.lint.outputs.fuzz_format == 'true'
             && '["adjacency", "container", "columns", "hierarchy", "egmap"]'
-            || '["text"]') }}
+            || '["text", "parquet"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
