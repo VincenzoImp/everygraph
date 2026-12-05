@@ -147,3 +147,17 @@ fn dangling_mass_is_the_same_for_any_chunking_full_size() {
         "the test would see a difference"
     );
 }
+
+/// An infinity in either part survives a merge, whatever the other part holds.
+#[test]
+fn a_merge_keeps_the_infinities_of_both_parts() {
+    for infinity in [f64::INFINITY, f64::NEG_INFINITY] {
+        let mut finite: ExactSum = [1.0].into_iter().collect();
+        let infinite: ExactSum = [infinity].into_iter().collect();
+        finite.merge(&infinite);
+        assert_eq!(finite.value(), infinity);
+        let mut infinite = infinite;
+        infinite.merge(&[2.0].into_iter().collect());
+        assert_eq!(infinite.value(), infinity);
+    }
+}

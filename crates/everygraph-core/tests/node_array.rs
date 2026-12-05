@@ -66,9 +66,11 @@ fn elements_segments_and_ledger_follow_the_layout() {
                 assert_eq!(all.len(), len);
             }
             assert!(array.get_mut(len).is_none());
-            for i in (0..len).step_by(3) {
+            for i in 0..len {
                 let x = array.get_mut(i).unwrap();
-                *x = !*x;
+                if i % 3 == 0 {
+                    *x = !*x;
+                }
             }
             assert!((0..len).all(|i| array[i] == if i % 3 == 0 { !value(i) } else { value(i) }));
             array.fill(5);

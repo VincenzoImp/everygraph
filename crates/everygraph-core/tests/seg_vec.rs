@@ -30,8 +30,9 @@ fn filled<T: Copy>(
 }
 
 /// The invariants every operation must keep: the reservation is the capacity in
-/// bytes, every used segment but the last is full, and the elements match `model`.
-fn check<T: Copy + PartialEq + fmt::Debug>(vec: &SegVec<T>, model: &[T]) {
+/// bytes, every used segment but the last is full, and every accessor (by index,
+/// by slice, by segment, by iterator) sees the elements of `model`.
+fn check<T: Copy + PartialEq + fmt::Debug>(vec: &mut SegVec<T>, model: &[T]) {
     let bytes = vec.capacity() as u64 * size_of::<T>() as u64;
     assert_eq!(vec.reserved_bytes(), bytes, "reserved = capacity");
     assert!(vec.capacity() >= vec.len());
@@ -42,6 +43,24 @@ fn check<T: Copy + PartialEq + fmt::Debug>(vec: &SegVec<T>, model: &[T]) {
     assert_eq!(vec.len(), model.len());
     assert!(vec.iter().eq(model.iter()));
     assert_eq!(segments.concat(), model);
+    let one = (segments.len() <= 1).then_some(model);
+    assert_eq!(vec.as_slice(), one);
+    assert_eq!(vec.is_empty(), model.is_empty());
+    for (i, value) in model.iter().enumerate() {
+        assert_eq!(vec[i], *value, "index {i}");
+    }
+    for i in 0..=model.len() {
+        assert_eq!(vec.get(i), model.get(i), "get {i}");
+        assert_eq!(
+            vec.get_mut(i).copied(),
+            model.get(i).copied(),
+            "get_mut {i}"
+        );
+    }
+    assert_eq!(
+        vec.as_mut_slice().map(|s| s.to_vec()),
+        one.map(<[T]>::to_vec)
+    );
 }
 
 /// Random operations against a `Vec` model, under a budget tight enough that some
@@ -80,9 +99,10 @@ fn random_operations_keep_the_books_exact() {
                     }
                     6 => {
                         vec.shrink_to_fit();
+                        assert!(vec.capacity() <= model.len().next_multiple_of(vec.segment_len()));
                         Ok(())
                     }
-                    7 => vec.try_clone().map(|copy| check(&copy, &model)),
+                    7 => vec.try_clone().map(|mut copy| check(&mut copy, &model)),
                     _ => {
                         if let Some(i) = model.len().checked_sub(1).map(|n| rng.below(n + 1)) {
                             vec[i] = value;
@@ -95,7 +115,7 @@ fn random_operations_keep_the_books_exact() {
                     assert!(matches!(error, MemoryError::Budget(_)), "{error}");
                     assert_eq!(model, before, "a refused operation changes nothing");
                 }
-                check(&vec, &model);
+                check(&mut vec, &model);
                 assert_eq!(budget.used(), vec.reserved_bytes());
                 assert!(budget.peak() <= limit);
             }

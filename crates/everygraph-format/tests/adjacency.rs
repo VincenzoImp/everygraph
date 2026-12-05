@@ -606,6 +606,77 @@ fn one_damaged_byte_is_an_error_at_its_node_in_every_api() {
     }
 }
 
+/// The check of `a_merge_is_the_encoded_union`: the merge of the first lists of `a` and
+/// `b`, as many as the shorter has, against `encode` of their unions.
+fn merge_is_the_encoded_union(a: (Vec<u64>, Vec<u32>), b: (Vec<u64>, Vec<u32>)) {
+    let n = (a.0.len()).min(b.0.len()) - 1;
+    let cut = |(o, t): &(Vec<u64>, Vec<u32>)| (o[..=n].to_vec(), t[..to_usize(o[n])].to_vec());
+    let (a, b) = (cut(&a), cut(&b));
+    let (mut offsets, mut targets) = (vec![0u64], Vec::new());
+    for v in 0..n {
+        let mut union: Vec<u32> = list(&a.0, &a.1, v)
+            .iter()
+            .chain(list(&b.0, &b.1, v))
+            .copied()
+            .collect();
+        union.sort_unstable();
+        union.dedup();
+        targets.extend(union);
+        offsets.push(targets.len() as u64);
+    }
+    let (ea, eb) = (encode(&a.0, &a.1).unwrap(), encode(&b.0, &b.1).unwrap());
+    let (ia, ib) = (
+        AdjacencyIndex::parse(&ea.index).unwrap(),
+        AdjacencyIndex::parse(&eb.index).unwrap(),
+    );
+    let (merged, held) = merge(
+        &Adjacency::new(&ia, &ea.data).unwrap(),
+        &Adjacency::new(&ib, &eb.data).unwrap(),
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    assert!(merged == encode(&offsets, &targets).unwrap());
+    assert!(held.bytes() >= merged.data.len() as u64);
+    // The degrees of the union, a node's own entry counted twice.
+    let mut degrees = vec![0_u32; n];
+    union_degrees(
+        &Adjacency::new(&ia, &ea.data).unwrap(),
+        &Adjacency::new(&ib, &eb.data).unwrap(),
+        &Memory::unlimited(),
+        &mut degrees,
+    )
+    .unwrap();
+    let want: Vec<u32> = (0..n)
+        .map(|v| {
+            let l = list(&offsets, &targets, v);
+            let own = l.contains(&u32::try_from(v).unwrap());
+            u32::try_from(l.len() + usize::from(own)).unwrap()
+        })
+        .collect();
+    assert_eq!(degrees, want);
+}
+
+/// Graphs with more nodes than one task of `merge` holds, so that the tasks' pieces of
+/// the output start past its beginning.
+#[test]
+fn a_merge_over_many_tasks_is_the_encoded_union() {
+    if MIRI {
+        return;
+    }
+    let lists = |seed: u32| -> Vec<Vec<u32>> {
+        (0..(3 << 12) + 5)
+            .map(|v: u32| {
+                (0..(v ^ seed) % 5)
+                    .map(|k| (v * 7 + k * seed) % 9_000)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
+            })
+            .collect()
+    };
+    merge_is_the_encoded_union(csr(&lists(3)), csr(&lists(11)));
+}
+
 proptest! {
     #![proptest_config(config())]
 
@@ -617,42 +688,7 @@ proptest! {
     /// `merge` gives the bytes `encode` gives for the union of the lists.
     #[test]
     fn a_merge_is_the_encoded_union((a, b) in (arb_csr(), arb_csr())) {
-        let n = (a.0.len()).min(b.0.len()) - 1;
-        let cut = |(o, t): &(Vec<u64>, Vec<u32>)| (o[..=n].to_vec(), t[..to_usize(o[n])].to_vec());
-        let (a, b) = (cut(&a), cut(&b));
-        let (mut offsets, mut targets) = (vec![0u64], Vec::new());
-        for v in 0..n {
-            let mut union: Vec<u32> = list(&a.0, &a.1, v).iter().chain(list(&b.0, &b.1, v)).copied().collect();
-            union.sort_unstable();
-            union.dedup();
-            targets.extend(union);
-            offsets.push(targets.len() as u64);
-        }
-        let (ea, eb) = (encode(&a.0, &a.1).unwrap(), encode(&b.0, &b.1).unwrap());
-        let (ia, ib) = (AdjacencyIndex::parse(&ea.index).unwrap(), AdjacencyIndex::parse(&eb.index).unwrap());
-        let (merged, held) = merge(
-            &Adjacency::new(&ia, &ea.data).unwrap(),
-            &Adjacency::new(&ib, &eb.data).unwrap(),
-            &Memory::unlimited(),
-        ).unwrap();
-        prop_assert!(merged == encode(&offsets, &targets).unwrap());
-        prop_assert!(held.bytes() >= merged.data.len() as u64);
-        // The degrees of the union, a node's own entry counted twice.
-        let mut degrees = vec![0_u32; n];
-        union_degrees(
-            &Adjacency::new(&ia, &ea.data).unwrap(),
-            &Adjacency::new(&ib, &eb.data).unwrap(),
-            &Memory::unlimited(),
-            &mut degrees,
-        ).unwrap();
-        let want: Vec<u32> = (0..n)
-            .map(|v| {
-                let l = list(&offsets, &targets, v);
-                let own = l.contains(&u32::try_from(v).unwrap());
-                u32::try_from(l.len() + usize::from(own)).unwrap()
-            })
-            .collect();
-        prop_assert_eq!(degrees, want);
+        merge_is_the_encoded_union(a, b);
     }
 
     #[test]
