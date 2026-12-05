@@ -264,13 +264,13 @@ rules:
 | `matrix.yml` | weekly, Sundays at 04:17 UTC; by hand; pull requests that change it, `bench/matrix.toml`, `tools/matrix.py` or `crates/everygraph-bench/src/matrix/` | **debounce** (pull requests): 5 minutes, so that a newer push cancels the run before the runners start. **runner subset**, one job per runner (x86-64 Linux, arm64 Linux, macOS arm64, Windows): `tools/matrix.py laptop` over the `runner` subset of `bench/matrix.toml` (ADR 0030; bench/README.md, "The validation matrix"), its rows uploaded. **report**: `everygraph-bench matrix report --known bench/matrix.toml` over the rows of every machine; red when a guarantee fails outside the known list (`[[known]]` of `bench/matrix.toml`: the cells that break a guarantee for a cause an issue tracks, each entry with its issue). **issue** (weekly and by hand): a failed run opens or updates an issue, with the cells broken outside the list. On runners only counts, peaks, bits, refusals and ratios inside one job are results, never absolute times |
 | `reproducible.yml` | by hand; called by the release workflow; pull requests that change it or `tools/check_reproducible.sh` | **build a**, **build b**: `tools/check_reproducible.sh build`, a clean release build of the command line and the wheel, without a Rust cache, on two runners. **compare**: `tools/check_reproducible.sh compare`, byte for byte ("What dependencies do at build time" below) |
 
-**A failed scheduled or hand-started run opens an issue.** The workflows that run on a
-schedule or by hand (`ci.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`, and
-`mutants.yml` by hand) end with a job `issue`, which runs only when another job of the
-run failed and the run was scheduled or started by hand (never on a pull request or a
-push). It calls `.github/actions/report-failure`: for each failed job, the open issue
-titled "WORKFLOW: JOB failed" (with "on BRANCH" when the run was not on `main`) gets a
-comment with the run, the commit and the failing input; when none is open, a new one is
+**A failed scheduled run opens an issue.** The workflows that run on a schedule or by
+hand (`ci.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`, and `mutants.yml` by hand)
+end with a job `issue`, which runs only when another job of the run failed and the run
+was scheduled, or started by hand on `main` (never on a pull request or a push, and not
+for a run by hand on a branch, which its author watches). It calls
+`.github/actions/report-failure`: for each failed job, the open issue titled "WORKFLOW:
+JOB failed" gets a comment with the run, the commit and the failing input; when none is open, a new one is
 opened with the same. The failing input is the failed no-OOM records (`ci.yml`), the
 inputs that crashed (`fuzz.yml`), or the matrix cells broken outside the known list
 (`matrix.yml`). Close the issue with the fix; the next failure opens a new one. Only the

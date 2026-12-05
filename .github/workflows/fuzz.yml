@@ -186,7 +186,7 @@ jobs:
   issue:
     name: open or update an issue (failed run)
     needs: [nightly, corpus, canary, miri]
-    if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
