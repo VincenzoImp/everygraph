@@ -90,7 +90,9 @@ class EverygraphError(Exception):
 
 
 class InsufficientBudget(EverygraphError):
-    """The state of an operation does not fit the memory budget. Raised before any work."""
+    """The state of an operation does not fit the memory budget. Raised before any work,
+    or at a checkpoint of the run, where `when` is `"checkpoint"`: the run has counted
+    what it needs, or the ledger refused a reservation. The graph file is unchanged."""
 
 
 class InsufficientDisk(EverygraphError):
@@ -148,6 +150,12 @@ def _ways(document: Mapping[str, Any]) -> list[Way]:
     return [Way(w["command"], w["python"], w["note"], w.get("needs_bytes")) for w in document["ways_forward"]]
 
 
+def _when(fields: Mapping[str, Any]) -> dict[str, str]:
+    """`when` of a refusal for memory, where it says: absent, it came before any work
+    (`docs/ux-contract.md` M-5)."""
+    return {"when": fields["when"]} if "when" in fields else {}
+
+
 def held_elsewhere(fields: Mapping[str, Any]) -> str | None:
     """What the other graphs and calls of the process hold of its budget, when that took
     the room a refused call needed (ADR 0031, "Promise 2")."""
@@ -187,6 +195,7 @@ def from_plan(fields: Mapping[str, Any], operation: str, where: str) -> Everygra
             needs_bytes=document["needs_bytes"],
             budget_bytes=document["budget_bytes"],
             smallest_budget_bytes=document["smallest_budget_bytes"],
+            **_when(document),
             **common,
         )
     reason = document.get("reason", document["why"])
@@ -247,6 +256,7 @@ def raise_native(
             needs_bytes=f["needs_bytes"],
             budget_bytes=budget,
             smallest_budget_bytes=None,
+            **_when(f),
             **common,
         ) from None
     if cls == "InvalidInput":

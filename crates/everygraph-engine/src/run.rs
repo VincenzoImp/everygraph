@@ -7,13 +7,16 @@
 //! [`stored`] finds a result in the graph file before it is computed, and [`store`]
 //! keeps one there (`docs/api-sketch.md` § 2.8), when the entry's result says it is kept.
 //!
-//! The command line and Python run an operation in three calls: [`kept`] says whether
+//! The command line and Python run an operation in four calls: [`kept`] says whether
 //! the file serves its result, [`crate::planner::plan`] decides how it runs (its
 //! `Display` is `explain`, its `to_json` the plan document, its `refusal` the error
-//! before any work), and [`execute`] carries the plan out on its threads: it serves the
+//! before any work), [`planner::Plan::admit`] takes its memory from the process's
+//! ledger, and [`execute`] carries the plan out on its threads: it serves the
 //! kept result by the same lookup, or builds the representations the plan names
 //! (`crate::represent`) and runs the kernel, with a [`Session`] that keeps what was
-//! built from one call to the next.
+//! built from one call to the next. A kernel that counts first says what it counted at
+//! its checkpoint, where the run is planned again and continues or is refused
+//! (`docs/ux-contract.md` P-22).
 //!
 //! An undirected graph's out-lists are its lists. A directed graph's kernels read what
 //! their entry's needs say (`docs/spec/graph-semantics.md` § 3): the in-lists, the
@@ -21,10 +24,12 @@
 //! does not hold are built from the out-lists when a call needs them.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 use everygraph_core::par::{self, ThreadsError};
 use everygraph_core::{
-    AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, ReadMode, ReadModes,
+    AccessHint, ByteSink, ByteSource, InsufficientBudget, Memory, MemoryError, NodeArray, ReadMode,
+    ReadModes,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::columns::{
@@ -37,7 +42,7 @@ use everygraph_format::container::{
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw};
 pub use everygraph_kernels::operation::Unsupported;
 pub use everygraph_kernels::operation::{Call, Lanes};
-use everygraph_kernels::operation::{DETERMINISTIC, Lists as Source, Rep, Shape};
+use everygraph_kernels::operation::{Checkpoint, DETERMINISTIC, Lists as Source, Rep, Shape};
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
@@ -56,7 +61,9 @@ pub enum RunError {
     Unsupported(&'static str),
     /// A stored result could not be read: the file is damaged.
     Stored(ContainerError),
-    /// The plan does not fit its budget, or cannot run: [`execute`] did no work.
+    /// The plan does not fit its budget, or cannot run: [`execute`] did no work. Or the
+    /// run does not fit with what it counted at its checkpoint ([`planner::When`]): it
+    /// holds nothing more, and the graph file is unchanged.
     Refused(Box<planner::Refusal>),
     /// The threads of the plan could not be started.
     Threads(ThreadsError),
@@ -225,15 +232,6 @@ impl Session {
         raw.into_iter().chain(inn).chain(projection)
     }
 
-    /// Bytes it holds beside the run of `plan`, which drops what does not fit first.
-    #[must_use]
-    pub fn held_beside(&self, plan: &planner::Plan) -> u64 {
-        self.held()
-            .filter(|(rep, _)| !plan.drops(*rep))
-            .map(|(_, bytes)| bytes)
-            .sum()
-    }
-
     /// Bytes it holds in all.
     #[must_use]
     pub fn held_bytes(&self) -> u64 {
@@ -259,7 +257,7 @@ impl Session {
     }
 
     /// Drops what `plan` drops.
-    fn drop_for(&mut self, plan: &planner::Plan) {
+    pub(crate) fn drop_for(&mut self, plan: &planner::Plan) {
         if plan.drops(Rep::Raw) {
             self.raw = None;
         }
@@ -281,9 +279,14 @@ impl Session {
 /// `session`. A result it computes carries the facts the plan knows (the regime, the
 /// threads, the estimate); its time and its budget's peak are the caller's to add.
 ///
+/// A kernel whose entry declares a checkpoint says there what it counted: the run is
+/// planned again with it ([`planner::Plan::counted`]), and continues when that plan
+/// fits, with its peak as the estimate.
+///
 /// # Errors
 ///
-/// [`RunError::Refused`] for a plan that does not fit, and for a kept result that the
+/// [`RunError::Refused`] for a plan that does not fit, for a run that does not fit with
+/// what it counted at its checkpoint, and for a kept result that the
 /// file no longer serves; [`RunError::Threads`]; [`RunError::Kernel`] with
 /// [`Error::Invalid`] when a data part is not in memory and the plan does not stream
 /// it; the errors of [`run`] and [`stored`].
@@ -300,13 +303,21 @@ pub fn execute<S: ByteSource + Sync>(
     }
     let session = session.on(lists.file.graph_identity().ok());
     session.drop_for(plan);
+    let gate = Gate {
+        plan,
+        counted: OnceLock::new(),
+    };
     let work = || {
         if plan.kept() {
             let nodes = lists.index.nodes();
             return stored(lists.file, call, lists.directed, nodes, memory)?
                 .ok_or_else(|| RunError::Refused(Box::new(planner::Refusal::not_kept(call))));
         }
-        let (output, reads) = compute(plan, lists, memory, session, begin)?;
+        let (output, reads) = match compute(plan, lists, memory, session, begin, &gate) {
+            Ok(computed) => computed,
+            Err(e) => return Err(gate.refusal().map_or(e, RunError::Refused)),
+        };
+        let counted = gate.counted.get().map(planner::Plan::peak_bytes);
         let shape = Shape {
             directed: lists.directed,
             in_lists: plan.in_lists().is_some(),
@@ -317,12 +328,42 @@ pub fn execute<S: ByteSource + Sync>(
             read_mode: Some(reads.mode),
             bytes_read: reads.bytes,
             threads: u32::try_from(plan.threads().get()).ok(),
-            estimate: Some(plan.peak_bytes()),
+            estimate: Some(counted.unwrap_or_else(|| plan.peak_bytes())),
             ..RunFacts::default()
         };
         Ok(table)
     };
     par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
+}
+
+/// The checkpoint of the run of `plan`: the plan of the same run with what its kernel
+/// counted, once it has.
+#[derive(Debug)]
+struct Gate<'a> {
+    plan: &'a planner::Plan,
+    counted: OnceLock<planner::Plan>,
+}
+
+impl Gate<'_> {
+    /// The refusal at the checkpoint, when the run did not fit with what it counted.
+    fn refusal(&self) -> Option<Box<planner::Refusal>> {
+        let refusal = self.counted.get()?.refusal()?;
+        Some(Box::new(refusal.clone()))
+    }
+}
+
+impl Checkpoint for Gate<'_> {
+    fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
+        let plan = self.counted.get_or_init(|| self.plan.counted(counted));
+        match plan.refusal() {
+            None => Ok(()),
+            Some(_) => Err(InsufficientBudget::new(
+                plan.call().name(),
+                plan.peak_bytes(),
+                plan.budget(),
+            )),
+        }
+    }
 }
 
 /// How a run read its edges: the read mode its stream got, and the bytes it read; `None`
@@ -348,6 +389,7 @@ fn compute<S: ByteSource + Sync>(
     memory: &Memory,
     session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
+    gate: &Gate<'_>,
 ) -> Result<(Output, Reads), RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
     let counted = plan.needs().reads(Rep::Events);
@@ -387,6 +429,7 @@ fn compute<S: ByteSource + Sync>(
                 call,
                 &Lanes::out(&p, directed)
                     .with_settings(settings)
+                    .with_checkpoint(gate)
                     .weighted([weights.as_ref(), None]),
                 memory,
             )
@@ -407,6 +450,7 @@ fn compute<S: ByteSource + Sync>(
                 call,
                 &Lanes::out(&p, directed)
                     .with_settings(settings)
+                    .with_checkpoint(gate)
                     .weighted([weights.as_ref(), None]),
                 memory,
             )
@@ -453,7 +497,13 @@ fn compute<S: ByteSource + Sync>(
             .ok_or(Error::Invalid("no projection"))?;
         let both = Compressed::new(projection.adjacency()?);
         let output = Plan::with(&both, memory, settings, |p| {
-            run(call, &Lanes::out(&p, false).with_settings(settings), memory)
+            run(
+                call,
+                &Lanes::out(&p, false)
+                    .with_settings(settings)
+                    .with_checkpoint(gate),
+                memory,
+            )
         })?;
         return Ok((output, IN_PLACE));
     }
@@ -474,6 +524,7 @@ fn compute<S: ByteSource + Sync>(
                     inn: Some(&i),
                     ..Lanes::out(&o, directed)
                         .with_settings(settings)
+                        .with_checkpoint(gate)
                         .weighted([weights[0].as_ref(), weights[1].as_ref()])
                 };
                 run(call, &lanes, memory)
@@ -492,6 +543,7 @@ fn compute<S: ByteSource + Sync>(
                     call,
                     &Lanes::out(&p, directed)
                         .with_settings(settings)
+                        .with_checkpoint(gate)
                         .weighted([weights.as_ref(), None]),
                     memory,
                 )

@@ -13,7 +13,8 @@ use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Unsupported
 use everygraph_kernels::result::regime_name;
 
 use super::{
-    Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Supply, Tier, Way,
+    Band, Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Supply, Tier, Way,
+    When,
 };
 use crate::represent;
 
@@ -174,6 +175,7 @@ pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory, threads: 
                 needs_bytes: None,
             },
         ],
+        when: When::Before,
     }
 }
 
@@ -189,6 +191,7 @@ impl Refusal {
             shortfall: None,
             machine_memory_bytes: None,
             ways_forward: Vec::new(),
+            when: When::Before,
         }
     }
 }
@@ -209,6 +212,7 @@ pub(super) fn unsupported(call: &Call, refused: Unsupported) -> Refusal {
         shortfall: None,
         machine_memory_bytes: None,
         ways_forward,
+        when: When::Before,
     }
 }
 
@@ -409,6 +413,7 @@ pub(super) fn refusal(
         }),
         machine_memory_bytes: machine,
         ways_forward: ways,
+        when: When::Before,
     }
 }
 
@@ -435,6 +440,10 @@ impl Refusal {
             put("needs_bytes", json!(s.needs_bytes));
             put("budget_bytes", json!(s.budget_bytes));
             put("smallest_budget_bytes", json!(s.smallest_budget_bytes));
+            // Absent, a refusal came before any work (M-5).
+            if self.when == When::Checkpoint {
+                put("when", json!("checkpoint"));
+            }
             put(
                 "arithmetic",
                 json!({"count": s.nodes, "unit": "nodes", "bytes_each": s.bytes_each}),
@@ -612,9 +621,13 @@ impl Plan {
 
     /// The peak as an estimate (§ 3.6): what the plan counts; at the least, what the run
     /// needs at the least; at the high end, what it can reach, which the ledger keeps
-    /// within the budget when that is more than the plan counts.
+    /// within the budget when that is more than the plan counts. A plan admitted to its
+    /// checkpoint counts more than the budget: its run holds the budget at most.
     fn peak_estimate(&self) -> Value {
-        let peak = self.peak_bytes();
+        let peak = match self.band() {
+            Band::Checkpoint => self.budget,
+            _ => self.peak_bytes(),
+        };
         let high = self
             .high_bytes()
             .unwrap_or(u64::MAX)
@@ -801,6 +814,12 @@ impl fmt::Display for Plan {
             None if !self.bounded() => writeln!(
                 f,
                 "  fits     peak at least {} of {budget} budget: no bound",
+                size(self.peak_bytes())
+            )?,
+            None if self.band() == Band::Checkpoint => writeln!(
+                f,
+                "  fits     peak between {} and {} of {budget} budget: decided after counting",
+                size(self.counting_bytes()),
                 size(self.peak_bytes())
             )?,
             None => writeln!(

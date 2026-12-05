@@ -75,6 +75,18 @@
 //! asks for it: its plan is not [`bounded`](Plan::bounded), and its refusal names no
 //! smallest budget. A stable entry has no such holder: its plan is refused.
 //!
+//! **Admission** (ADR 0031, step 1; `docs/ux-contract.md` P-22) is in three bands
+//! ([`Band`]). A plan whose peak is within the budget runs. One that cannot reach a
+//! checkpoint within the budget is refused before any work. In between, the run goes to
+//! its checkpoint: there its kernel has counted what its holders will hold, the same
+//! function plans the run again with them ([`Request::counted`]), and the run continues,
+//! or is refused with the exact smallest budget. What a run holds until its checkpoint
+//! ([`Plan::counting_bytes`]) is every holder at what the plan counts for it, but those
+//! its kernel counts there, at their least: so it reaches the checkpoint as surely as an
+//! admitted plan runs. A call whose entry declares no checkpoint has no band in between:
+//! it is refused before any work. [`Plan::admit`] takes what an admitted plan may hold
+//! from the process's ledger, in one reservation.
+//!
 //! Every choice can be forced ([`Force`]). None changes a result: every source gives
 //! the same bits, for any thread count (DESIGN D14, the edge-map framework's rules),
 //! and `tests/planner.rs` runs every choice against the in-memory run.
@@ -83,12 +95,16 @@
 //! writes nothing. It prints as the step table of `explain` (§ 3.4) and serializes to
 //! the plan document of § 3.6 ([`Plan::to_json`]).
 
+mod admit;
 mod cost;
 mod document;
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::{AccessHint, NoDirect, ReadMode, ReadModes, Rounding, Storage, SystemMemory};
+use everygraph_core::{
+    AccessHint, Budget, NoDirect, PROCESS_RESERVE, ReadMode, ReadModes, Rounding, Storage,
+    SystemMemory,
+};
 pub use everygraph_format::adjacency::InLists;
 use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_kernels::edge_map::{Compressed, Settings};
@@ -97,6 +113,7 @@ use everygraph_kernels::operation::{
     Call, Counts, Needs, Rep, Shape, Stability, Times, Unsupported,
 };
 
+pub use admit::{Grant, process_ledger};
 use cost::Supplies;
 pub use cost::advice;
 pub(crate) use document::count;
@@ -299,8 +316,38 @@ pub struct Request {
     /// Bytes the process's ledger holds for other graphs and calls: the page cache
     /// cannot use them (ADR 0031, step 2).
     pub elsewhere: u64,
+    /// The most the process's ledger can give the call, with what it holds already for
+    /// the call's graph and session and the process's part of the reserve, which the
+    /// plan counts: the budget is at most this. `None`: the call has the ledger alone.
+    pub room: Option<u64>,
+    /// The bytes each holder named here holds, as the run counted them at its
+    /// checkpoint: the plan takes each as exact, and has no checkpoint left. `None`
+    /// before the run.
+    pub counted: Option<Vec<(&'static str, u64)>>,
     /// Choices forced by the caller.
     pub force: Force,
+}
+
+impl Request {
+    /// The same request, of a call inside the process's ledger `root`, which holds
+    /// `own` bytes already for the call's graph and its session: the call plans against
+    /// what the ledger has left (ADR 0031, "Promise 2"). A budget asked for above the
+    /// ledger's limit counts as the limit: [`Plan::admit`] raises it.
+    #[must_use]
+    pub fn within(self, root: &Budget, own: u64) -> Self {
+        // The root holds the process's part of the reserve once; every plan counts it.
+        let elsewhere = root
+            .used()
+            .saturating_sub(own.saturating_add(PROCESS_RESERVE));
+        let limit = self
+            .memory
+            .map_or(root.limit(), |(asked, _)| asked.max(root.limit()));
+        Self {
+            elsewhere,
+            room: Some(limit.saturating_sub(elsewhere)),
+            ..self
+        }
+    }
 }
 
 /// A representation that a session holds, and so counts in every plan
@@ -347,6 +394,30 @@ pub struct Refusal {
     pub machine_memory_bytes: Option<u64>,
     /// What would work (P-15).
     pub ways_forward: Vec<Way>,
+    /// When it was decided (P-22).
+    pub when: When,
+}
+
+/// When a refusal is decided (`when` of `docs/ux-contract.md` § 6.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    /// Before any work.
+    #[default]
+    Before,
+    /// At the checkpoint of the run, from what it counted. The graph file is unchanged.
+    Checkpoint,
+}
+
+/// How a plan is admitted (ADR 0031, step 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    /// Its peak is within the budget: it runs.
+    Run,
+    /// What it holds until its checkpoint is within the budget and its peak is not: it
+    /// runs to its checkpoint, and is decided there.
+    Checkpoint,
+    /// It is refused before any work.
+    Refused,
 }
 
 /// What a plan needs that the budget does not have (P-13).
@@ -431,6 +502,9 @@ pub struct Holder {
     /// representation the session keeps beside the run, which a plan it does not fit
     /// beside drops.
     pub reclaimable: bool,
+    /// Whether the kernel counts it at the run's checkpoint: until then the run holds
+    /// its least.
+    counted: bool,
 }
 
 impl Holder {
@@ -442,6 +516,7 @@ impl Holder {
             most: Some(bytes),
             elastic: false,
             reclaimable: false,
+            counted: false,
         }
     }
 
@@ -453,14 +528,17 @@ impl Holder {
         }
     }
 
-    /// The holder of an entry, on a graph of `counts`.
-    fn of(h: &everygraph_kernels::operation::Holder, counts: &Counts) -> Self {
+    /// The holder of an entry, on a graph of `counts`; of a run with a `checkpoint`
+    /// ahead, where its kernel counts each holder that is not exact.
+    fn of(h: &everygraph_kernels::operation::Holder, counts: &Counts, checkpoint: bool) -> Self {
+        let (least, most) = (h.least(counts), h.most(counts));
         Self {
             name: h.name,
-            least: h.least(counts),
-            most: h.most(counts),
+            least,
+            most,
             elastic: h.elastic.is_some(),
             reclaimable: h.elastic.is_some(),
+            counted: checkpoint && most != Some(least),
         }
     }
 
@@ -488,6 +566,16 @@ impl Holder {
             _ => self.least,
         }
     }
+
+    /// The bytes it holds until the run's checkpoint: its least when the kernel counts it
+    /// there, else what the plan counts for it.
+    fn counting(&self) -> u64 {
+        if self.counted {
+            self.least
+        } else {
+            self.planned()
+        }
+    }
 }
 
 /// A stage of a run (ADR 0031, step 1): a moment of it, with the holders it holds
@@ -502,6 +590,9 @@ pub struct Stage {
     /// The bytes the plan counts for it: what it counts for each holder in the ledger
     /// ([`Holder::planned`]), and the memory outside the ledger beside those.
     pub bytes: u64,
+    /// The bytes it holds until the run's checkpoint: as `bytes`, with each holder the
+    /// kernel counts there at its least. `bytes`, in a run without a checkpoint ahead.
+    pub counting: u64,
 }
 
 impl Stage {
@@ -512,18 +603,21 @@ impl Stage {
         ledger.retain(|h| h.most != Some(0));
         let reserve = |bytes| everygraph_core::reserve(threads, mapped, bytes);
         let planned = total(ledger.iter().map(Holder::planned));
+        let counting = total(ledger.iter().map(Holder::counting));
         let outside = Holder {
             name: "memory outside the ledger",
             least: reserve(total(ledger.iter().map(|h| h.least))),
             most: most(&ledger).map(reserve),
             elastic: false,
             reclaimable: false,
+            counted: false,
         };
         ledger.push(outside);
         Self {
             name,
             holders: ledger,
             bytes: planned.saturating_add(reserve(planned)),
+            counting: counting.saturating_add(reserve(counting)),
         }
     }
 
@@ -572,6 +666,8 @@ pub struct Plan {
     stored: bool,
     graph: Graph,
     machine: Machine,
+    /// What was asked: admission and the checkpoint plan again from it.
+    request: Request,
     budget: u64,
     /// The part of the budget the process holds outside the ledger.
     reserve: u64,
@@ -648,7 +744,9 @@ const fn only(reason: &'static str) -> Unsupported {
 /// Decides how `call` runs on `graph` (module documentation). When the plan does not fit
 /// on the threads it would choose, it takes fewer: each holds a reader, and the thread
 /// count never changes a result (DESIGN D14). A refusal names the smallest budget over
-/// every thread count, which is the one of a single thread.
+/// every thread count, which is the one of a single thread. A plan that still does not
+/// fit is admitted to its checkpoint when its entry declares one and what it holds
+/// until there fits ([`Band`]); else it is refused.
 ///
 /// # Errors
 ///
@@ -682,6 +780,9 @@ pub fn plan(
             |m| m.default_budget(first.get()),
         ),
     };
+    // A call inside a process's ledger has at most what the ledger leaves it: its
+    // default is the smaller of that and what the system has available now.
+    let budget = request.room.map_or(budget, |room| budget.min(room));
     let budget_from = request.memory.map_or(Origin::Default, |(_, from)| from);
     let at = |threads| Plan {
         budget_from,
@@ -726,9 +827,16 @@ pub fn plan(
     };
     if let Some(refused) = refusal {
         plan.refusal = Some(document::unsupported(call, refused));
-    } else if plan.peak_bytes() > budget {
+    } else if plan.counting_bytes() > budget {
         let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
-        plan.refusal = Some(document::refusal(&plan, first, &on));
+        plan.refusal = Some(Refusal {
+            when: if request.counted.is_some() {
+                When::Checkpoint
+            } else {
+                When::Before
+            },
+            ..document::refusal(&plan, first, &on)
+        });
     }
     Ok(plan)
 }
@@ -782,7 +890,17 @@ fn choose(
     let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
     let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
     let supplies = supplies(&needs, graph, &usable);
-    let of = |tier| cost::Cost::of(call, &needs, graph, threads, tier, supplies, machine.pages);
+    let counted = request.counted.as_deref();
+    let of = |tier| {
+        let on = cost::On {
+            graph,
+            threads,
+            tier,
+            pages: machine.pages,
+            counted,
+        };
+        cost::Cost::of(call, &needs, &on, supplies)
+    };
     let (compressed, raw) = (of(Tier::Compressed), of(Tier::Raw));
     let tier = match request.force.tier {
         Some(t) => t,
@@ -994,6 +1112,7 @@ fn choose(
         stored,
         graph: graph.clone(),
         machine: *machine,
+        request: request.clone(),
         budget: whole,
         reserve,
         budget_from: Origin::Default,
@@ -1157,10 +1276,22 @@ pub fn view_form(passes: u32, nodes: u32, entries: u64, room: u64) -> ViewForm {
 }
 
 impl Plan {
-    /// Whether it can run inside the limits.
+    /// Whether it is admitted: it runs, or runs to its checkpoint ([`Band`]).
     #[must_use]
     pub fn fits(&self) -> bool {
         self.refusal.is_none()
+    }
+
+    /// How it is admitted.
+    #[must_use]
+    pub fn band(&self) -> Band {
+        if self.refusal.is_some() {
+            Band::Refused
+        } else if self.peak_bytes() > self.budget {
+            Band::Checkpoint
+        } else {
+            Band::Run
+        }
     }
 
     /// Why not, when it does not fit.
@@ -1284,12 +1415,21 @@ impl Plan {
     }
 
     /// The bytes the plan counts for its largest stage ([`Stage::bytes`]): the smallest
-    /// budget it runs in, with its elastic holders at their least. When the plan is
-    /// [`bounded`](Self::bounded), the run reserves no more, beside what its elastic
-    /// holders take when the budget has room.
+    /// budget it runs in whatever its run counts, with its elastic holders at their
+    /// least. When the plan is [`bounded`](Self::bounded), the run reserves no more,
+    /// beside what its elastic holders take when the budget has room.
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
         self.stages.iter().map(|s| s.bytes).max().unwrap_or(0)
+    }
+
+    /// The bytes the run holds until its checkpoint, where its kernel has counted what
+    /// its holders will hold: its largest stage by [`Stage::counting`]. The smallest
+    /// budget at which it is admitted. The [peak](Self::peak_bytes), for a run without a
+    /// checkpoint ahead.
+    #[must_use]
+    pub fn counting_bytes(&self) -> u64 {
+        self.stages.iter().map(|s| s.counting).max().unwrap_or(0)
     }
 
     /// The bytes the run needs at the least: its largest stage by [`Stage::least`].
