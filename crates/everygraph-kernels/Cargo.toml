@@ -17,11 +17,6 @@ everygraph-format = { path = "../everygraph-format" }
 # The digest of a set of nodes in the key of a stored result.
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 
-[features]
-# Global work counters of the frontier driver and the decoder, for experiment #266
-# (`lab/m3-27-frontier-counters`). Off in every product build.
-frontier-counters = []
-
 [dev-dependencies]
 # Tests and the benchmark run the kernels on threads (`par::with_threads`).
 everygraph-core = { path = "../everygraph-core" }
