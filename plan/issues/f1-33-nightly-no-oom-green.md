@@ -19,6 +19,7 @@ A run by hand on a branch opens no issue, so nothing tracked these.
 - [ ] Each figure of the long search above 1.0 B per node has its cause, and is fixed or is a known exception with its issue
 - [ ] The stale part of the ingest `KNOWN` entry is removed
 - [ ] `untracked_peak_bytes` of a command-line run sees heap outside the ledger below the process reserve: a test allocates 1 MiB outside the ledger and finds it
+- [ ] `everygraph-memtest --test counting every_block_is_counted_and_each_phase_keeps_its_untracked_bytes` is deterministic: it failed once under load ("live 1900, expected 1000", 900 bytes from another thread of the process while it measured; found on PR #654) and passes alone; the measure starts once every thread of the test runs, as PR #652 did for the ledger test, proven by 1,000 runs under load
 - [ ] A run of the job on `main` is green, linked here
 
 **Depends on** {{#f1-32-releases-after-frees}}
