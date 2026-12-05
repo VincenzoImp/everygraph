@@ -2,17 +2,20 @@
 
 //! The Parquet reader (issue #33): tables written by arrow-rs's writer with every
 //! option drawn, read back as the table holds them and as the text reader reads the
-//! same table written as CSV; files of three production writers (`tests/parquet/`);
-//! files whose headers declare sizes their bytes do not justify; and a source whose
-//! every read fails in turn.
+//! same table written as CSV, and in the budget a refusal names; files of three
+//! production writers (`tests/parquet/`); files whose headers declare sizes their bytes
+//! do not justify, or work out of proportion to them; a file rewritten while it is
+//! read; and a source whose every read fails in turn.
 
 #![forbid(unsafe_code)]
 
 mod support;
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use everygraph_core::{Budget, Memory, MemorySource, widen};
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, widen};
 use everygraph_ingest::hooks;
 use everygraph_ingest::parquet::{
     ParquetError, ParquetOptions, ParquetReader, ProblemKind, Summary,
@@ -23,7 +26,9 @@ use everygraph_ingest::text::{
 use everygraph_io::faults::{Faulty, Plan};
 use parquet::basic::Compression;
 use proptest::prelude::*;
-use support::parquet::{Crafted, Ids as TableIds, Table, TimeType, Writing, gzip};
+use support::parquet::{
+    Crafted, Ids as TableIds, Table, TimeType, Writing, delta_run, gzip, wrapping_lengths,
+};
 
 /// One row as the tests compare it.
 #[derive(Clone, Debug, PartialEq)]
@@ -220,12 +225,16 @@ fn text_rows(table: &Table) -> (Vec<Row>, Summary) {
     )
 }
 
-fn optional<T: Clone + std::fmt::Debug>(
-    values: impl Strategy<Value = T>,
+/// `values`, and nulls if `nulls` (never otherwise, also while shrinking).
+fn optional<T: Clone + std::fmt::Debug + 'static>(
+    values: impl Strategy<Value = T> + 'static,
     nulls: bool,
-) -> impl Strategy<Value = Option<T>> {
-    let weight = if nulls { 1 } else { 0 };
-    prop_oneof![weight => Just(None), 8 => values.prop_map(Some)]
+) -> BoxedStrategy<Option<T>> {
+    if nulls {
+        prop_oneof![1 => Just(None), 8 => values.prop_map(Some)].boxed()
+    } else {
+        values.prop_map(Some).boxed()
+    }
 }
 
 fn table() -> impl Strategy<Value = Table> {
@@ -312,6 +321,7 @@ fn writing() -> impl Strategy<Value = Writing> {
                 split,
                 rows_per_page,
                 rows_per_group,
+                ..Writing::default()
             },
         )
 }
@@ -332,6 +342,32 @@ proptest! {
         let (text, text_summary) = text_rows(&table);
         prop_assert_eq!(rows, text);
         prop_assert_eq!(summary.invalid_rows, text_summary.invalid_rows);
+    }
+
+    /// A read refused by a budget that holds the buffers of every row group names a
+    /// budget in which it reads the table.
+    #[test]
+    fn a_refusal_names_a_budget_that_reads(table in table(), writing in writing()) {
+        let bytes = table.write(&writing);
+        let options = options_for(&table);
+        let reader =
+            ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited()).unwrap();
+        let (want, _) = expected(&table);
+        let most = (0..reader.layout().row_groups)
+            .map(|g| reader.row_group_memory(g))
+            .max()
+            .unwrap_or(0);
+        let read_in = |bytes: u64| {
+            let memory = Memory::from(Arc::new(Budget::new(bytes)));
+            reader.read(&memory, rows_of).map(|o| o.batches.concat())
+        };
+        match read_in(most.saturating_sub(1)) {
+            Ok(rows) => prop_assert_eq!(rows, want),
+            Err(ParquetError::Budget(refused)) => {
+                prop_assert_eq!(read_in(refused.needed).unwrap(), want);
+            }
+            Err(e) => panic!("{e}"),
+        }
     }
 }
 
@@ -433,8 +469,10 @@ fn a_file_made_byte_by_byte_reads() {
     assert_eq!(read_all(&open(file.bytes()).unwrap()).unwrap(), 100);
 }
 
+/// Whether `result` is a refusal of the input by the reader's checks, not by a panic of
+/// `parquet` caught (on wasm32 a panic aborts).
 fn is_invalid(result: Result<impl std::fmt::Debug, ParquetError>) -> bool {
-    matches!(result, Err(ParquetError::InvalidInput(_)))
+    matches!(result, Err(ParquetError::InvalidInput(m)) if !m.starts_with("the Parquet decoder failed"))
 }
 
 /// Sizes that the file declares and its bytes do not justify are refused before they
@@ -483,14 +521,211 @@ fn sizes_the_bytes_do_not_justify_are_refused() {
         page: vec![0; 80],
         declared_compressed: 80,
         declared_uncompressed: 80,
-        ..file
+        ..file.clone()
     };
     let reader = open(short.bytes()).unwrap();
     assert!(is_invalid(read_all(&reader)));
+    // Two row groups of one column chunk: it would be decoded twice.
+    let twice = Crafted {
+        groups: 2,
+        ..file.clone()
+    };
+    assert!(is_invalid(open(twice.bytes())));
+    // A page header longer than 16 MiB.
+    let long = Crafted {
+        header_padding: 16 << 20,
+        ..file
+    };
+    assert!(is_invalid(open(long.bytes())));
 }
 
-/// A row group refuses to read in a budget smaller than it reserves, and reads in that
-/// budget exactly.
+/// Pages whose work is out of proportion to their bytes are refused: a run of 2^21
+/// rows from a dictionary of one value in a few bytes, and `DELTA_BYTE_ARRAY` values
+/// each one byte longer than the one before, which copy n²/2 bytes from n.
+#[test]
+fn work_out_of_proportion_to_the_bytes_is_refused() {
+    let rows = 1 << 21;
+    let mut run = vec![0_u8];
+    let mut header = rows << 1;
+    while header >= 0x80 {
+        run.push(u8::try_from(header & 0x7f).unwrap() | 0x80);
+        header >>= 7;
+    }
+    run.push(u8::try_from(header).unwrap());
+    let len = i32::try_from(run.len()).unwrap();
+    let constant = Crafted {
+        rows: i64::from(rows),
+        values: rows,
+        page: run,
+        declared_uncompressed: len,
+        declared_compressed: len,
+        dictionary: Some((7_i64.to_le_bytes().to_vec(), 1)),
+        ..Crafted::of(&[])
+    };
+    assert!(is_invalid(open(constant.bytes())));
+
+    let n = 100_000;
+    let mut page = delta_run(0, 1, n, 0);
+    page.extend(delta_run(1, 0, n, 0));
+    page.extend(vec![b'a'; n as usize]);
+    let growing = Crafted::strings(page, n, 7);
+    let reader = open(growing.bytes()).unwrap();
+    let memory = Memory::from(Arc::new(Budget::new(256 << 20)));
+    assert!(is_invalid(reader.read(&memory, Batch::len)));
+}
+
+/// Lengths that `parquet` decodes as 32-bit integers whose sums wrap are checked as it
+/// decodes them: lengths that add up to the bytes left only as 64-bit integers whose
+/// sum wraps are refused, in a release build as with overflow checks.
+#[test]
+fn lengths_are_checked_as_parquet_decodes_them() {
+    let (page, n) = wrapping_lengths();
+    let reader = open(Crafted::strings(page, n, 6).bytes()).unwrap();
+    let result = read_all(&reader);
+    let shown = format!("{result:?}");
+    assert!(is_invalid(result), "{shown}");
+}
+
+/// A data page of a dictionary in `PLAIN_DICTIONARY`, as Parquet 1.0 writers mark it,
+/// reads as one in `RLE_DICTIONARY`.
+#[test]
+fn a_page_of_dictionary_indices_reads_under_either_name() {
+    let values: Vec<i64> = (0..100).collect();
+    let dictionary: Vec<u8> = [5_i64, 7].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mut page = vec![1_u8, (13 << 1) | 1];
+    page.extend([0b1010_1010; 13]);
+    let len = i32::try_from(page.len()).unwrap();
+    for encoding in [2, 8] {
+        let file = Crafted {
+            page: page.clone(),
+            declared_uncompressed: len,
+            declared_compressed: len,
+            dictionary: Some((dictionary.clone(), 2)),
+            encoding: Some(encoding),
+            ..Crafted::of(&values)
+        };
+        assert_eq!(read_all(&open(file.bytes()).unwrap()).unwrap(), 100);
+    }
+}
+
+/// Ids are compared by their bytes: a column whose equal values may differ in their
+/// bytes, or that holds numbers, is refused as ids on every physical type
+/// (design/DECISIONS.md); text, an enumeration, a UUID are read.
+#[test]
+fn ids_whose_bytes_are_not_their_identity_are_refused() {
+    let bytes: Vec<u8> = [1_u32, 2]
+        .iter()
+        .flat_map(|&n| {
+            let mut v = n.to_le_bytes().to_vec();
+            v.extend(vec![b'x'; n as usize]);
+            v
+        })
+        .collect();
+    let file = |converted| Crafted {
+        converted,
+        ..Crafted::strings(bytes.clone(), 2, 0)
+    };
+    for (converted, accepted) in [
+        (None, true),
+        (Some(0), true),
+        (Some(4), true),
+        (Some(5), false),
+    ] {
+        let opened = open(file(converted).bytes());
+        assert_eq!(opened.is_ok(), accepted, "{converted:?}: {opened:?}");
+    }
+    let decimal = Crafted {
+        converted: Some(5),
+        ..Crafted::of(&[1, 2])
+    };
+    assert!(matches!(
+        open(decimal.bytes()),
+        Err(ParquetError::Unsupported(_))
+    ));
+}
+
+/// A fixed-length column holds the bytes of a step's values only when it is decoded
+/// from `BYTE_STREAM_SPLIT`: one value of 1 MiB in the plain encoding needs a few MiB.
+#[test]
+fn long_fixed_length_values_are_reserved_as_they_are_held() {
+    let n = 1 << 20;
+    let file = Crafted {
+        physical: 7,
+        type_length: Some(n),
+        rows: 1,
+        values: 1,
+        page: vec![3; 1 << 20],
+        declared_uncompressed: n,
+        declared_compressed: n,
+        ..Crafted::of(&[])
+    };
+    let reader = open(file.bytes()).unwrap();
+    assert!(
+        reader.row_group_memory(0) < 8 << 20,
+        "{}",
+        reader.row_group_memory(0)
+    );
+    let memory = Memory::from(Arc::new(Budget::new(reader.row_group_memory(0))));
+    assert_eq!(reader.read(&memory, Batch::len).unwrap().summary.rows, 1);
+}
+
+/// A source whose bytes are replaced by others once the test says so.
+struct Rewritten {
+    before: MemorySource<Vec<u8>>,
+    after: MemorySource<Vec<u8>>,
+    swapped: Arc<AtomicBool>,
+}
+
+impl ByteSource for Rewritten {
+    fn len(&self) -> u64 {
+        self.before.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        if self.swapped.load(Ordering::Relaxed) {
+            self.after.read_at(offset, buf)
+        } else {
+            self.before.read_at(offset, buf)
+        }
+    }
+}
+
+/// A file rewritten after the reader walked its pages is refused, not trusted: its
+/// page header now declares 10 times the bytes of its page.
+#[test]
+fn a_file_rewritten_while_it_is_read_is_refused() {
+    let file = Crafted::of(&(0..100).collect::<Vec<i64>>());
+    let rewritten = Crafted {
+        declared_uncompressed: 8000,
+        declared_compressed: 8000,
+        ..file.clone()
+    };
+    let (before, after) = (file.bytes(), rewritten.bytes());
+    assert_eq!(before.len(), after.len());
+    let swapped = Arc::new(AtomicBool::new(false));
+    let source = Rewritten {
+        before: MemorySource::new(before),
+        after: MemorySource::new(after),
+        swapped: Arc::clone(&swapped),
+    };
+    let options = ParquetOptions {
+        source: Some(Column::Index(0)),
+        target: Some(Column::Index(0)),
+        ..ParquetOptions::default()
+    };
+    let reader = ParquetReader::open(source, &options, &Memory::unlimited()).unwrap();
+    swapped.store(true, Ordering::Relaxed);
+    let result = reader
+        .read(&Memory::unlimited(), Batch::len)
+        .map(|o| o.summary);
+    let shown = format!("{result:?}");
+    assert!(is_invalid(result), "{shown}");
+}
+
+/// A row group refuses to read in a budget smaller than it reserves, names a budget,
+/// and reads in that budget exactly: for strings in the plain encoding, which the page
+/// headers bound, it is the memory reserved before reading; for strings from a
+/// dictionary, more.
 #[test]
 fn a_row_group_reads_in_the_budget_it_names() {
     let table = Table {
@@ -507,29 +742,99 @@ fn a_row_group_reads_in_the_budget_it_names() {
         kind: None,
         optional: false,
     };
-    let bytes = table.write(&Writing {
-        compression: Compression::SNAPPY,
-        dictionary: true,
-        rows_per_page: 500,
-        ..Writing::default()
-    });
-    let reader = ParquetReader::open(
-        MemorySource::new(bytes),
-        &options_for(&table),
-        &Memory::unlimited(),
-    )
-    .unwrap();
-    let need = reader.row_group_memory(0);
-    let tight = Memory::from(std::sync::Arc::new(Budget::new(need - 1)));
-    assert!(matches!(
-        reader.read_row_group(0, &tight, &mut |_| {}),
-        Err(ParquetError::Budget(_))
-    ));
-    let budget = std::sync::Arc::new(Budget::new(need + (1 << 20)));
-    let memory = Memory::from(std::sync::Arc::clone(&budget));
-    let tally = reader.read_row_group(0, &memory, &mut |_| {}).unwrap();
-    assert_eq!(tally.rows(), 5000);
-    assert_eq!(budget.used(), 0);
+    for dictionary in [false, true] {
+        let bytes = table.write(&Writing {
+            compression: Compression::SNAPPY,
+            dictionary,
+            rows_per_page: 500,
+            ..Writing::default()
+        });
+        let reader = ParquetReader::open(
+            MemorySource::new(bytes),
+            &options_for(&table),
+            &Memory::unlimited(),
+        )
+        .unwrap();
+        let need = reader.row_group_memory(0);
+        let tight = Memory::from(Arc::new(Budget::new(need - 1)));
+        let Err(ParquetError::Budget(refused)) = reader.read_row_group(0, &tight, &mut |_| {})
+        else {
+            panic!("read in a budget below the memory it reserves");
+        };
+        assert_eq!(
+            refused.needed == need,
+            !dictionary,
+            "{} {need}",
+            refused.needed
+        );
+        let budget = Arc::new(Budget::new(refused.needed));
+        let memory = Memory::from(Arc::clone(&budget));
+        let tally = reader.read_row_group(0, &memory, &mut |_| {}).unwrap();
+        assert_eq!(tally.rows(), 5000);
+        assert_eq!(budget.used(), 0);
+    }
+}
+
+/// Row groups read in parallel fit every budget in which each reads alone: two row
+/// groups of 100,000 ids of 34 bytes in pages of 20,000 rows, as the review of #643
+/// found them refused in a budget of the sum of their estimates (M2), with strings in
+/// the plain encoding, from a dictionary and in `DELTA_BYTE_ARRAY`. A budget a byte
+/// below what one needs alone is refused, naming a budget that reads the file.
+#[test]
+fn parallel_reads_fit_where_each_row_group_fits_alone() {
+    let n = 200_000_u64;
+    let id = |i: u64| Some(format!("{:034}", (i * 7919) % (n / 4)).into_bytes());
+    let table = Table {
+        ids: TableIds::Strings(
+            (0..n).map(id).collect(),
+            (0..n).map(|i| id(i + 1)).collect(),
+        ),
+        weight: None,
+        time: None,
+        kind: None,
+        optional: false,
+    };
+    for (dictionary, delta) in [(false, false), (true, false), (false, true)] {
+        let bytes = table.write(&Writing {
+            compression: Compression::SNAPPY,
+            dictionary,
+            delta,
+            rows_per_page: 20_000,
+            rows_per_group: 100_000,
+            ..Writing::default()
+        });
+        let reader = ParquetReader::open(
+            MemorySource::new(bytes),
+            &options_for(&table),
+            &Memory::unlimited(),
+        )
+        .unwrap();
+        assert_eq!(reader.layout().row_groups, 2);
+        let alone: Vec<u64> = (0..2)
+            .map(|g| {
+                let budget = Arc::new(Budget::new(u64::MAX));
+                reader
+                    .read_row_group(g, &Memory::from(Arc::clone(&budget)), &mut |_| {})
+                    .unwrap();
+                budget.peak()
+            })
+            .collect();
+        let estimates: u64 = (0..2).map(|g| reader.row_group_memory(g)).sum();
+        let read_in = |bytes: u64| {
+            let budget = Arc::new(Budget::new(bytes));
+            let rows = reader.read(&Memory::from(Arc::clone(&budget)), Batch::len);
+            assert_eq!(budget.used(), 0);
+            rows.map(|o| o.summary.rows)
+        };
+        let most = alone.iter().copied().max().unwrap();
+        let what = format!("dictionary {dictionary}, delta {delta}: alone {alone:?}");
+        assert_eq!(read_in(most.max(estimates)).unwrap(), n, "{what}");
+        let Err(ParquetError::Budget(refused)) = read_in(most - 1) else {
+            panic!("{what}: read in a budget below a row group's");
+        };
+        assert!(refused.needed >= most, "{what}: {refused}");
+        assert_eq!(read_in(refused.needed).unwrap(), n, "{what}");
+    }
 }
 
 /// Every read of the source fails in turn, as `EIO` and as a short read: the reader

@@ -60,6 +60,10 @@ pub struct Writing {
     pub split: bool,
     pub rows_per_page: usize,
     pub rows_per_group: usize,
+    /// The writer's limits on the bytes of a data page and of a dictionary, past which
+    /// it starts a page or falls back to the plain encoding (its defaults: 1 MiB each).
+    pub page_bytes: usize,
+    pub dictionary_bytes: usize,
 }
 
 impl Default for Writing {
@@ -72,6 +76,8 @@ impl Default for Writing {
             split: false,
             rows_per_page: 1 << 20,
             rows_per_group: 1 << 20,
+            page_bytes: 1 << 20,
+            dictionary_bytes: 1 << 20,
         }
     }
 }
@@ -132,6 +138,8 @@ impl Table {
             .set_writer_version(version)
             .set_dictionary_enabled(w.dictionary)
             .set_data_page_row_count_limit(w.rows_per_page)
+            .set_data_page_size_limit(w.page_bytes)
+            .set_dictionary_page_size_limit(w.dictionary_bytes)
             .set_write_batch_size(w.rows_per_page.min(1024))
             .set_max_row_group_row_count(Some(w.rows_per_group));
         let path = |name: &str| ColumnPath::new(vec![name.to_owned()]);
@@ -356,11 +364,22 @@ impl Compact {
     }
 }
 
-/// A file made byte by byte: one required `INT64` column `a`, one row group, one data
-/// page in the plain encoding. Its fields may declare anything.
+/// A file made byte by byte: required columns of one type (`INT64` unless said
+/// otherwise), each of one data page in the plain encoding, the same in each. Its fields
+/// may declare anything.
 #[derive(Clone, Debug)]
 pub struct Crafted {
     pub rows: i64,
+    /// The column's physical type (`Type`: 2 `INT64`, 6 `BYTE_ARRAY`, 7
+    /// `FIXED_LEN_BYTE_ARRAY`), its length and its converted type, if any.
+    pub physical: i32,
+    pub type_length: Option<i32>,
+    pub converted: Option<i32>,
+    /// The data page's encoding, if not the plain one (or `RLE_DICTIONARY` after a
+    /// dictionary).
+    pub encoding: Option<i32>,
+    /// Bytes of an unknown field in the data page's header.
+    pub header_padding: usize,
     /// `CompressionCodec`: 0 uncompressed, 1 Snappy, 2 gzip, 6 zstd.
     pub codec: i32,
     /// The page's bytes, as stored.
@@ -372,8 +391,12 @@ pub struct Crafted {
     pub dictionary: Option<(Vec<u8>, i32)>,
     /// The footer's length as the file states it, if not its real length.
     pub footer_len: Option<u32>,
-    /// The number of row groups the footer's list declares, if not 1.
+    /// The number of row groups the footer's list declares, if not `groups`.
     pub declared_groups: Option<u64>,
+    /// Row groups in the footer, each of the same column chunks.
+    pub groups: usize,
+    /// Columns `a`, `b`, …, each of a chunk of the same pages.
+    pub columns: usize,
 }
 
 impl Crafted {
@@ -383,6 +406,11 @@ impl Crafted {
         let len = i32::try_from(page.len()).unwrap();
         Self {
             rows: i64::try_from(values.len()).unwrap(),
+            physical: 2,
+            type_length: None,
+            converted: None,
+            encoding: None,
+            header_padding: 0,
             codec: 0,
             page,
             declared_uncompressed: len,
@@ -391,11 +419,36 @@ impl Crafted {
             dictionary: None,
             footer_len: None,
             declared_groups: None,
+            groups: 1,
+            columns: 1,
         }
     }
 
-    /// A page header of type `kind` (0 data, 2 dictionary), values in `encoding`.
-    fn page_header(kind: i32, sizes: (i32, i32), values: i32, encoding: i32) -> Vec<u8> {
+    /// A file of a `BYTE_ARRAY` column whose one data page holds `page`: `values`
+    /// values in `encoding`.
+    pub fn strings(page: Vec<u8>, values: u32, encoding: i32) -> Self {
+        let len = i32::try_from(page.len()).unwrap();
+        Self {
+            rows: i64::from(values),
+            physical: 6,
+            encoding: Some(encoding),
+            page,
+            declared_uncompressed: len,
+            declared_compressed: len,
+            values: i32::try_from(values).unwrap(),
+            ..Self::of(&[])
+        }
+    }
+
+    /// A page header of type `kind` (0 data, 2 dictionary), values in `encoding`, with
+    /// an unknown field of `padding` bytes.
+    fn page_header(
+        kind: i32,
+        sizes: (i32, i32),
+        values: i32,
+        encoding: i32,
+        padding: usize,
+    ) -> Vec<u8> {
         let mut c = Compact::default();
         c.begin(None).i32(1, kind).i32(2, sizes.0).i32(3, sizes.1);
         if kind == 2 {
@@ -408,50 +461,87 @@ impl Crafted {
                 .i32(4, 3)
                 .end();
         }
+        if padding > 0 {
+            c.binary(15, &vec![0; padding]);
+        }
         c.end();
         c.bytes
     }
 
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = b"PAR1".to_vec();
-        let dictionary_offset = self.dictionary.as_ref().map(|(page, values)| {
-            let at = i64::try_from(out.len()).unwrap();
-            let len = i32::try_from(page.len()).unwrap();
-            out.extend(Self::page_header(2, (len, len), *values, 0));
-            out.extend_from_slice(page);
-            at
-        });
-        let data_offset = i64::try_from(out.len()).unwrap();
-        // A data page after a dictionary refers to it (`RLE_DICTIONARY`).
-        let encoding = if self.dictionary.is_some() { 8 } else { 0 };
-        let sizes = (self.declared_uncompressed, self.declared_compressed);
-        let header = Self::page_header(0, sizes, self.values, encoding);
-        out.extend_from_slice(&header);
-        out.extend_from_slice(&self.page);
-        let start = dictionary_offset.unwrap_or(data_offset);
-        let total = i64::try_from(out.len()).unwrap() - start;
+        // Each column's chunk: where it starts, its data page, its dictionary page.
+        let mut chunks = Vec::new();
+        for _ in 0..self.columns {
+            let dictionary_offset = self.dictionary.as_ref().map(|(page, values)| {
+                let at = i64::try_from(out.len()).unwrap();
+                let len = i32::try_from(page.len()).unwrap();
+                out.extend(Self::page_header(2, (len, len), *values, 0, 0));
+                out.extend_from_slice(page);
+                at
+            });
+            let data_offset = i64::try_from(out.len()).unwrap();
+            // A data page after a dictionary refers to it (`RLE_DICTIONARY`).
+            let encoding = self
+                .encoding
+                .unwrap_or(if self.dictionary.is_some() { 8 } else { 0 });
+            let sizes = (self.declared_uncompressed, self.declared_compressed);
+            let header = Self::page_header(0, sizes, self.values, encoding, self.header_padding);
+            out.extend_from_slice(&header);
+            out.extend_from_slice(&self.page);
+            chunks.push((
+                dictionary_offset.unwrap_or(data_offset),
+                data_offset,
+                dictionary_offset,
+            ));
+        }
+        let total = (i64::try_from(out.len()).unwrap() - 4) / i64::try_from(self.columns).unwrap();
+        let names: Vec<[u8; 1]> = (0..self.columns)
+            .map(|i| [b'a' + u8::try_from(i).unwrap()])
+            .collect();
 
         let mut c = Compact::default();
         c.begin(None).i32(1, 1);
-        c.list(2, 12, 2);
-        c.begin(None).binary(4, b"schema").i32(5, 1).end();
-        c.begin(None).i32(1, 2).i32(3, 0).binary(4, b"a").end();
-        c.i64(3, self.rows);
-        c.list(4, 12, self.declared_groups.unwrap_or(1));
-        c.begin(None).list(1, 12, 1);
-        c.begin(None).i64(2, start).begin(Some(3));
-        c.i32(1, 2).list(2, 5, 1).element_i32(0);
-        c.list(3, 8, 1).element_binary(b"a");
-        c.i32(4, self.codec)
-            .i64(5, self.rows)
-            .i64(6, total)
-            .i64(7, total)
-            .i64(9, data_offset);
-        if let Some(d) = dictionary_offset {
-            c.i64(11, d);
+        c.list(2, 12, u64::try_from(self.columns).unwrap() + 1);
+        c.begin(None)
+            .binary(4, b"schema")
+            .i32(5, i32::try_from(self.columns).unwrap())
+            .end();
+        for name in &names {
+            c.begin(None).i32(1, self.physical);
+            if let Some(n) = self.type_length {
+                c.i32(2, n);
+            }
+            c.i32(3, 0).binary(4, name);
+            if let Some(t) = self.converted {
+                c.i32(6, t);
+            }
+            c.end();
         }
-        c.end().end();
-        c.i64(2, total).i64(3, self.rows).end();
+        let groups = u64::try_from(self.groups).unwrap();
+        c.i64(3, self.rows * i64::try_from(groups).unwrap());
+        c.list(4, 12, self.declared_groups.unwrap_or(groups));
+        for _ in 0..self.groups {
+            c.begin(None)
+                .list(1, 12, u64::try_from(self.columns).unwrap());
+            for (&(start, data_offset, dictionary_offset), name) in chunks.iter().zip(&names) {
+                c.begin(None).i64(2, start).begin(Some(3));
+                c.i32(1, self.physical).list(2, 5, 1).element_i32(0);
+                c.list(3, 8, 1).element_binary(name);
+                c.i32(4, self.codec)
+                    .i64(5, self.rows)
+                    .i64(6, total)
+                    .i64(7, total)
+                    .i64(9, data_offset);
+                if let Some(d) = dictionary_offset {
+                    c.i64(11, d);
+                }
+                c.end().end();
+            }
+            c.i64(2, total * i64::try_from(self.columns).unwrap())
+                .i64(3, self.rows)
+                .end();
+        }
         c.end();
         let footer = c.bytes;
         out.extend_from_slice(&footer);
@@ -462,4 +552,58 @@ impl Crafted {
         out.extend_from_slice(b"PAR1");
         out
     }
+}
+
+/// A `DELTA_BINARY_PACKED` run of `count` values, the first `first`, each next one
+/// `step` more, and the last `last` more again: blocks of 128 values in 4 miniblocks,
+/// of 0 bits but the one of the last delta, of 32.
+pub fn delta_run(first: i64, step: i32, count: u32, last: u32) -> Vec<u8> {
+    let mut c = Compact::default();
+    let zigzag = |v: i64| ((v << 1) ^ (v >> 63)).cast_unsigned();
+    c.varint(128);
+    c.varint(4);
+    c.varint(u64::from(count));
+    c.varint(zigzag(first));
+    let deltas = count.saturating_sub(1) as usize;
+    for block in 0..deltas.div_ceil(128) {
+        c.varint(zigzag(i64::from(step)));
+        // The miniblock that holds the last delta, if it is in this block.
+        let at = (deltas - 1).checked_sub(block * 128).filter(|&i| i < 128);
+        let mut widths = [0_u8; 4];
+        if let Some(i) = at {
+            widths[i / 32] = 32;
+        }
+        c.bytes.extend(widths);
+        if let Some(i) = at {
+            let mut miniblock = [0_u8; 128];
+            miniblock[(i % 32) * 4..][..4].copy_from_slice(&last.to_le_bytes());
+            c.bytes.extend(miniblock);
+        }
+    }
+    c.bytes
+}
+
+/// A `DELTA_LENGTH_BYTE_ARRAY` page with no bytes after its lengths, and its number of
+/// values. As 64-bit integers its lengths are not negative and add up to exactly 2^64,
+/// so that a sum that wraps finds them right; as `parquet` decodes them, 32-bit
+/// integers whose sums wrap, most are negative (issue #33, review of #643, M3).
+pub fn wrapping_lengths() -> (Vec<u8>, u32) {
+    let step = u128::from(i32::MAX.cast_unsigned());
+    let sum = |n: u128| step * n * (n - 1) / 2;
+    let mut n = 2;
+    while sum(n + 1) <= 1 << 64 {
+        n += 1;
+    }
+    // Lengths k·step + first, and `last` more for the last: 2^64 in all.
+    let rest = (1 << 64) - sum(n);
+    let first = rest / n;
+    let last = rest - first * n;
+    let count = u32::try_from(n).unwrap();
+    let run = delta_run(
+        i64::try_from(first).unwrap(),
+        i32::MAX,
+        count,
+        u32::try_from(last).unwrap(),
+    );
+    (run, count)
 }

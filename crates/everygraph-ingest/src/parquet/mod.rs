@@ -24,15 +24,23 @@
 //!   the largest page and dictionary, from which the memory of a row group is counted
 //!   ([`ParquetReader::row_group_memory`]).
 //! - **Decoding** a row group reserves that memory first. A page is decompressed into a
-//!   buffer of exactly its declared size, and refused if it makes more or fewer bytes.
-//!   Its definition levels are counted and its values walked before `parquet` sees
-//!   them (module `check`): the lengths of plain and delta-encoded byte arrays, and the
-//!   counts of delta runs, from which `parquet` allocates. A panic of `parquet` is
-//!   caught all the same and becomes [`ParquetError::InvalidInput`].
+//!   buffer of exactly its declared size, and refused if it makes more or fewer bytes;
+//!   its header, read again, must fit what the walk found. Its definition levels are
+//!   counted and its values walked before `parquet` sees them (module `check`): the
+//!   lengths of plain and delta-encoded byte arrays, and the counts of delta runs, from
+//!   which `parquet` allocates, decoded as `parquet` decodes them. A panic of `parquet`
+//!   is caught all the same and becomes [`ParquetError::InvalidInput`]. On
+//!   `wasm32-unknown-unknown` a panic aborts, so nothing is caught there: the checks
+//!   before decoding are the only defence, and a panic caught in a native test is a
+//!   defect of the checks.
 //!
-//! The work of a read is linear in the rows the row groups declare
-//! ([`ParquetLayout::rows`]): a run-length encoding makes many rows of a few bytes, so
-//! a caller that bounds its work looks at that count first.
+//! **Work.** The column chunks read may not overlap, so each byte of the file is
+//! decoded once. A data page declares at most 32,768 values per byte it stores (its
+//! header and its compressed bytes), and its `DELTA_BYTE_ARRAY` values copy at most
+//! 32,768 bytes per byte it stores: the most a zstd block makes of a byte, the ratio
+//! the text reader accepts. So the work of a read is at most linear in the bytes of the
+//! file, with that factor; a run-length encoding still makes many rows of a few bytes,
+//! and a caller that bounds its work tighter looks at [`ParquetLayout::rows`] first.
 //!
 //! # Columns
 //!
@@ -55,6 +63,7 @@ mod thrift;
 
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -66,7 +75,7 @@ use everygraph_core::{
 use crate::text::{Batch, Column, IdType, Ids, OnInvalid, Strings, TimeUnit, truncate};
 use decode::{Cell, column_bytes, value_bytes};
 use meta::{Codec, Field, Footer, Leaf, Logical, Physical, Unit};
-use pages::ChunkPlan;
+use pages::{BINARY_PACKED, BYTE_ARRAY, ChunkPlan, INDICES, LENGTH_BYTE_ARRAY, PLAIN_VALUES};
 
 /// Options of [`ParquetReader::open`]. The default reads the source and target columns
 /// the text reader would pick by name, else the first two, and refuses invalid rows.
@@ -302,17 +311,22 @@ const STEP: usize = 1 << 15;
 
 /// Bytes a column reader of `parquet` holds beside the buffers the plan counts: its
 /// decoders, their run-length state (a table of 1024 indices each) and bit readers.
-const DECODER: usize = 32 << 10;
+const DECODER: u64 = 32 << 10;
 
 /// Bytes a decompressor holds beside its output: zlib-rs's state and window and the
 /// buffer of `flate2`'s reader for gzip; for zstd, the decoder's tables and a block of
 /// literals, its history being at most the page itself.
-const fn codec_bytes(codec: Codec, page: usize) -> usize {
+const fn codec_bytes(codec: Codec, page: usize) -> u64 {
     match codec {
         Codec::Uncompressed | Codec::Snappy => 0,
         Codec::Gzip => 256 << 10,
-        Codec::Zstd => (1 << 20) + page,
+        Codec::Zstd => (1 << 20) + widen(page),
     }
+}
+
+/// The sum of `terms`, `u64::MAX` if it overflows: a reservation that large is refused.
+fn total(terms: impl IntoIterator<Item = u64>) -> u64 {
+    terms.into_iter().fold(0, u64::saturating_add)
 }
 
 /// How an id column is read.
@@ -383,16 +397,15 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
         let (footer, (mut layout, plan)) =
             meta::footer(&source, memory, |fields| select(fields, options))?;
         let mut held = Reservation::empty(memory, "parquet reader", MemoryKind::Anonymous);
-        let names: usize = footer
+        let names = footer
             .fields
             .iter()
-            .map(|f| f.name.len() + size_of::<String>())
-            .sum();
-        held.try_grow(widen(names))?;
+            .map(|f| widen(f.name.len() + size_of::<String>()));
+        held.try_grow(total(names))?;
         layout.columns = footer.fields.iter().map(|f| f.name.clone()).collect();
         layout.row_groups = footer.row_groups.len();
-        layout.rows = footer.row_groups.iter().map(|g| g.rows).sum();
-        held.try_grow(widen(footer.chunks.len() * size_of::<ChunkPlan>()))?;
+        layout.rows = footer.row_groups.last().map_or(0, |g| g.first_row + g.rows);
+        held.try_grow(widen(footer.chunks.len()).saturating_mul(widen(size_of::<ChunkPlan>())))?;
         let slots = footer.read.len();
         let source = Arc::new(source);
         // Each row group's pages are walked in parallel, into the plans of its chunks.
@@ -423,7 +436,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
         if let Some((_, e)) = failed.into_inner().unwrap_or_else(PoisonError::into_inner) {
             return Err(e);
         }
-        Ok(Self {
+        let reader = Self {
             source,
             layout,
             footer,
@@ -433,7 +446,16 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
             on_invalid: options.on_invalid,
             max_problems: options.max_problems,
             step: STEP,
-        })
+        };
+        // On a 32-bit target, a row group may need more than an allocation can hold.
+        if (0..reader.layout.row_groups)
+            .any(|g| isize::try_from(reader.row_group_memory(g)).is_err())
+        {
+            return Err(unsupported(
+                "a row group larger than this machine can address",
+            ));
+        }
+        Ok(reader)
     }
 
     #[cfg(feature = "test-hooks")]
@@ -460,11 +482,17 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     }
 
     /// The bytes [`read_row_group`](Self::read_row_group) reserves for row group
-    /// `group` before it reads, beside the bytes of its columns of strings: per column,
-    /// the largest page twice (one decoded, the next read: a step ends at the end of a
-    /// page of each column, so that its values refer to one page), the dictionary and
-    /// its values, the compressed page and the decompressor, the decoder's state, two
-    /// page headers and the values of a step; and the rows of a step.
+    /// `group` before it reads. Per column: the largest page of each value encoding it
+    /// uses, and the largest page once more (`parquet` keeps a decoder per encoding, each
+    /// holding the last page it decoded, while the next is read: a step ends at the end
+    /// of a page of each column, so that its values refer to one page); the lengths that
+    /// delta-encoded byte arrays decode at once, in vectors that grow by doubling; the
+    /// dictionary and its values, the compressed page and the decompressor, the
+    /// decoder's state, two page headers and the values of a step. Then the rows of a
+    /// step, and the strings of a step where the page headers bound them: plain and
+    /// `DELTA_LENGTH_BYTE_ARRAY` strings lie in their page, fixed-length ones have their
+    /// length. Strings from a dictionary and `DELTA_BYTE_ARRAY` values are reserved as
+    /// they are decoded.
     ///
     /// # Panics
     ///
@@ -472,22 +500,128 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     #[must_use]
     pub fn row_group_memory(&self, group: usize) -> u64 {
         let slots = self.footer.read.len();
-        let columns: usize = (0..slots)
-            .map(|slot| {
-                let leaf = self.footer.leaf(slot);
-                let chunk = self.footer.chunk(group, slot);
-                let p = &self.chunk_plans[group * slots + slot];
-                p.compressed
-                    + codec_bytes(chunk.codec, p.page)
-                    + p.dictionary
-                    + p.dictionary_values * value_bytes(leaf.physical)
-                    + 2 * p.page
-                    + p.page_values * 4 * p.delta_arrays
-                    + DECODER
-                    + column_bytes(leaf, self.step, p.header)
-            })
-            .sum();
-        widen(columns) + widen(self.step) * self.row_bytes()
+        let columns = (0..slots).map(|slot| {
+            let leaf = self.footer.leaf(slot);
+            let chunk = self.footer.chunk(group, slot);
+            let p = self.chunk_plan(group, slot);
+            let retained = total(p.pages.map(widen));
+            let lengths =
+                8 * (widen(p.values[LENGTH_BYTE_ARRAY]) + 2 * widen(p.values[BYTE_ARRAY]));
+            total([
+                widen(p.compressed),
+                codec_bytes(chunk.codec, p.page()),
+                widen(p.dictionary),
+                widen(p.dictionary_values).saturating_mul(widen(value_bytes(leaf.physical))),
+                retained,
+                widen(p.page()),
+                lengths,
+                DECODER,
+                column_bytes(leaf, self.step, p),
+            ])
+        });
+        let rows = widen(self.step).saturating_mul(self.row_bytes());
+        total(columns.chain([self.string_credit(group), rows]))
+    }
+
+    fn chunk_plan(&self, group: usize, slot: usize) -> &ChunkPlan {
+        &self.chunk_plans[group * self.footer.read.len() + slot]
+    }
+
+    /// The slot of each column of strings of a [`Batch`] (the source and the target may
+    /// read one slot).
+    fn string_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        let p = &self.plan;
+        let ids = (p.source.1 == Role::Bytes).then_some([p.source.0, p.target.0]);
+        ids.into_iter()
+            .flatten()
+            .chain(p.kind)
+            .chain(p.extra.iter().copied())
+    }
+
+    /// The bytes of the strings of a step of `slot` in `group` and of their ends, the
+    /// first where its page headers bound them.
+    fn known_strings(&self, group: usize, slot: usize) -> (u64, u64) {
+        let p = self.chunk_plan(group, slot);
+        let count = widen(self.step.min(p.page_values()));
+        let bytes = match self.footer.leaf(slot).physical {
+            Physical::Fixed(n) => count.saturating_mul(widen(n)),
+            _ => widen(p.pages[PLAIN_VALUES].max(p.pages[LENGTH_BYTE_ARRAY])),
+        };
+        (bytes, count * widen(size_of::<usize>()))
+    }
+
+    /// The bytes of the strings of a step of the columns of a [`Batch`], and of their
+    /// ends, where the page headers of row group `group` bound them.
+    fn string_credit(&self, group: usize) -> u64 {
+        total(self.string_slots().map(|slot| {
+            let (bytes, ends) = self.known_strings(group, slot);
+            bytes.saturating_add(ends)
+        }))
+    }
+
+    /// Whether decoding `slot` in `group` takes memory its page headers do not bound:
+    /// strings from a dictionary, `DELTA_BYTE_ARRAY` values, the bit widths of delta
+    /// runs.
+    fn unbounded(&self, group: usize, slot: usize) -> bool {
+        let p = self.chunk_plan(group, slot);
+        let strings = self.footer.leaf(slot).physical == Physical::ByteArray;
+        (strings && p.values[INDICES] > 0)
+            || p.values[LENGTH_BYTE_ARRAY..=BYTE_ARRAY]
+                .iter()
+                .any(|&v| v > 0)
+            || p.values[BINARY_PACKED] > 0
+    }
+
+    /// The budget that reads row group `group`: [`row_group_memory`] and what the
+    /// columns that [`unbounded`](Self::unbounded) names take, found by walking their
+    /// pages (the buffers of a page are reserved in `memory` meanwhile).
+    ///
+    /// [`row_group_memory`]: Self::row_group_memory
+    fn need(&self, group: usize, memory: &Memory) -> Result<u64, ParquetError> {
+        let mut need = self.row_group_memory(group);
+        for slot in 0..self.footer.read.len() {
+            if !self.unbounded(group, slot) {
+                continue;
+            }
+            let p = self.chunk_plan(group, slot);
+            let chunk = self.footer.chunk(group, slot);
+            let leaf = self.footer.leaf(slot);
+            let buffers = total([
+                widen(p.compressed),
+                widen(p.page().max(p.dictionary)),
+                codec_bytes(chunk.codec, p.page()),
+                widen(p.header),
+            ]);
+            let _held = memory.reserve("parquet page", MemoryKind::Anonymous, buffers)?;
+            let stream = pages::PageStream::new(Arc::clone(&self.source), chunk, leaf, p, memory)?;
+            let (strings, expanded) = stream.measure(memory)?;
+            let columns = widen(self.string_slots().filter(|&s| s == slot).count());
+            let more = strings.saturating_sub(self.known_strings(group, slot).0);
+            need = total([need, expanded, columns.saturating_mul(more)]);
+        }
+        Ok(need)
+    }
+
+    /// `e`, or for a refusal by the budget, one that names a budget that reads each row
+    /// group of `groups` alone. If even walking a row group's pages does not fit, it
+    /// names the bytes reserved before reading, which are then too few for a row group
+    /// that [`unbounded`](Self::unbounded) names.
+    fn refusal(&self, e: ParquetError, groups: Range<usize>, memory: &Memory) -> ParquetError {
+        if !matches!(e, ParquetError::Budget(_)) {
+            return e;
+        }
+        let mut need = 0;
+        for group in groups {
+            let n = self
+                .need(group, memory)
+                .unwrap_or_else(|_| self.row_group_memory(group));
+            need = need.max(n);
+        }
+        ParquetError::Budget(InsufficientBudget::new(
+            "a parquet row group",
+            need,
+            memory.available(),
+        ))
     }
 
     /// Bytes of a row of a [`Batch`] in its columns of numbers; the columns of strings
@@ -503,12 +637,20 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     /// Decodes every row and calls `f` on each batch, row groups in parallel as far as
     /// `memory` allows; returns what `f` returned, in file order, and the counts.
     ///
+    /// Row groups are read at once while their [`row_group_memory`] fits what is left
+    /// of the budget. One that then needs more than is left (its strings from a
+    /// dictionary or in `DELTA_BYTE_ARRAY`) is read again alone after the others, and
+    /// `f` sees its batches again.
+    ///
     /// # Errors
     ///
-    /// [`ParquetError::Budget`] if a row group does not fit `memory`; the errors of
-    /// [`read_row_group`](Self::read_row_group); and [`ParquetError::InvalidRows`] under
-    /// [`OnInvalid::Refuse`] if any row is invalid (the whole file is read first, so
-    /// that the count is exact).
+    /// [`ParquetError::Budget`] if a row group does not fit `memory` alone: it names a
+    /// budget that reads each row group (as [`read_row_group`](Self::read_row_group)
+    /// says); the other errors of [`read_row_group`](Self::read_row_group); and
+    /// [`ParquetError::InvalidRows`] under [`OnInvalid::Refuse`] if any row is invalid
+    /// (the whole file is read first, so that the count is exact).
+    ///
+    /// [`row_group_memory`]: Self::row_group_memory
     pub fn read<T, F>(&self, memory: &Memory, f: F) -> Result<ParquetOutput<T>, ParquetError>
     where
         T: Send,
@@ -530,14 +672,20 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
                 sum += need;
                 end += 1;
             }
-            let parts = par::map_ranges(end - first, NonZeroUsize::MIN, |range| {
+            let group = |g: usize| {
                 let mut out = Vec::new();
-                let tally =
-                    self.read_row_group(first + range.start, memory, &mut |b| out.push(f(b)))?;
+                let tally = self.read_group(g, memory, &mut |b| out.push(f(b)))?;
                 Ok::<_, ParquetError>((out, tally))
+            };
+            let parts = par::map_ranges(end - first, NonZeroUsize::MIN, |range| {
+                group(first + range.start)
             });
-            for part in parts {
-                let (out, tally) = part?;
+            for (g, part) in (first..end).zip(parts) {
+                let part = match part {
+                    Err(ParquetError::Budget(_)) if end - first > 1 => group(g),
+                    part => part,
+                };
+                let (out, tally) = part.map_err(|e| self.refusal(e, 0..groups, memory))?;
                 batches.extend(out);
                 tallies.push(tally);
             }
@@ -549,12 +697,15 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
 
     /// Decodes row group `group` and calls `f` on each batch of its valid rows, in
     /// order. The batch's buffers are made once and kept from step to step, within
-    /// [`row_group_memory`](Self::row_group_memory) and the bytes of its strings, all
-    /// reserved in `memory` before they are allocated.
+    /// [`row_group_memory`](Self::row_group_memory) and the bytes of the strings it
+    /// does not bound, all reserved in `memory` before they are allocated.
     ///
     /// # Errors
     ///
-    /// [`ParquetError::Budget`] if the row group does not fit `memory`;
+    /// [`ParquetError::Budget`] if the row group does not fit `memory`: it names a
+    /// budget that reads it, found by walking the pages of the columns whose strings
+    /// [`row_group_memory`](Self::row_group_memory) does not bound (or, if the budget
+    /// does not hold a page of them, the bytes reserved before reading);
     /// [`ParquetError::Read`] if the source fails; [`ParquetError::InvalidInput`] if
     /// its pages or values are damaged.
     ///
@@ -567,12 +718,31 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
         memory: &Memory,
         f: &mut dyn FnMut(&Batch),
     ) -> Result<Tally, ParquetError> {
+        self.read_group(group, memory, f)
+            .map_err(|e| self.refusal(e, group..group + 1, memory))
+    }
+
+    /// [`read_row_group`](Self::read_row_group), with the refusal of the reservation
+    /// that failed.
+    fn read_group(
+        &self,
+        group: usize,
+        memory: &Memory,
+        f: &mut dyn FnMut(&Batch),
+    ) -> Result<Tally, ParquetError> {
         let _held = memory.reserve(
             "parquet row group",
             MemoryKind::Anonymous,
             self.row_group_memory(group),
         )?;
+        // The strings that `row_group_memory` bounds are reserved in it.
+        let mut credit = self.string_credit(group);
         let mut strings = Reservation::empty(memory, "parquet strings", MemoryKind::Anonymous);
+        let mut grow = |more: usize| {
+            let free = widen(more).min(credit);
+            credit -= free;
+            strings.try_grow(widen(more) - free)
+        };
         let slots = self.footer.read.len();
         let mut columns = Vec::with_capacity(slots);
         for slot in 0..slots {
@@ -609,7 +779,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
                 })?;
             }
             truncate(&mut batch, 0);
-            self.room_for_strings(&columns, &mut batch, &mut strings)?;
+            self.room_for_strings(&columns, &mut batch, &mut grow)?;
             self.rows(&columns, (n, row), &mut next, &mut batch, &mut tally);
             if !batch.is_empty() {
                 f(&batch);
@@ -663,17 +833,17 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     }
 
     /// Makes each column of strings of `batch` hold room for the strings of its slot in
-    /// this step, reserving the room in `strings` before it is taken.
+    /// this step; `grow` is told of the bytes of the room before it is taken.
     fn room_for_strings(
         &self,
         columns: &[decode::Column<S>],
         batch: &mut Batch,
-        strings: &mut Reservation,
+        grow: &mut dyn FnMut(usize) -> Result<(), InsufficientBudget>,
     ) -> Result<(), ParquetError> {
         let p = &self.plan;
         let mut room = |slot: usize, s: &mut Strings| {
             let (count, bytes) = columns[slot].string_room();
-            s.room(count, bytes, |more| strings.try_grow(widen(more)))
+            s.room(count, bytes, &mut *grow)
         };
         if let (Ids::String(s), Ids::String(t)) = (&mut batch.source, &mut batch.target) {
             room(p.source.0, s)?;
@@ -938,13 +1108,15 @@ fn select(
             && matches!(l.logical, Logical::Plain | Logical::Unsigned)
     };
     let bytes = |l: Leaf| matches!(l.physical, Physical::ByteArray | Physical::Fixed(_));
+    // An id is compared by its integer or its bytes: a column whose equal values may
+    // differ in their bytes, or that holds numbers, is refused (design/DECISIONS.md).
     let id_role = |f: usize, what: &str| {
         let l = leaf(f, what)?;
         if integer(l) && l.logical == Logical::Unsigned {
             Ok(Role::Unsigned)
         } else if integer(l) {
             Ok(Role::Signed)
-        } else if bytes(l) {
+        } else if bytes(l) && l.logical != Logical::Other {
             Ok(Role::Bytes)
         } else {
             Err(wrong(f, what))
@@ -1030,7 +1202,7 @@ fn describe(leaf: Leaf) -> String {
         Logical::String => " (string)",
         Logical::Timestamp(_) => " (timestamp)",
         Logical::Date => " (date)",
-        Logical::Other => " (with a logical type)",
+        Logical::Bytes | Logical::Other => " (with a logical type)",
     };
     format!("{}{logical}", leaf.physical.name())
 }

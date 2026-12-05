@@ -107,11 +107,14 @@ pub(super) enum Logical {
     Unsigned,
     /// Text.
     String,
+    /// Values whose bytes are their identity: an enumeration, JSON, BSON, a UUID.
+    Bytes,
     /// A timestamp in a unit since the epoch.
     Timestamp(Unit),
     /// Days since the epoch.
     Date,
-    /// A logical type this reader does not convert (decimal, time of day, interval, …).
+    /// A logical type this reader does not convert, and whose equal values may differ
+    /// in their bytes or are numbers (decimal, half float, time of day, interval, …).
     Other,
 }
 
@@ -231,6 +234,12 @@ fn footer_bytes(
         return Err(invalid("the file does not start and end with PAR1"));
     }
     let footer = u64::from(u32::from_le_bytes(tail[..4].try_into().expect("4 bytes")));
+    // parquet-mr reads the length as a signed 32-bit integer.
+    if footer > i32::MAX as u64 {
+        return Err(ParquetError::InvalidInput(format!(
+            "the footer declares {footer} bytes, more than 2^31 - 1"
+        )));
+    }
     if footer > len - 12 {
         return Err(ParquetError::InvalidInput(format!(
             "the footer declares {footer} bytes and the file has {len}"
@@ -298,9 +307,26 @@ fn schema(input: &mut Input<'_>, held: &mut Reservation) -> Result<Vec<Field>, P
     Ok(fields)
 }
 
+/// A column's name, each sequence of `bytes` that is not UTF-8 replaced with U+FFFD.
 fn name(held: &mut Reservation, bytes: &[u8]) -> Result<String, InsufficientBudget> {
-    held.try_grow(widen(bytes.len()))?;
-    Ok(String::from_utf8_lossy(bytes).into_owned())
+    let replaced = |c: &std::str::Utf8Chunk<'_>| {
+        if c.invalid().is_empty() {
+            ""
+        } else {
+            "\u{FFFD}"
+        }
+    };
+    let len: usize = bytes
+        .utf8_chunks()
+        .map(|c| c.valid().len() + replaced(&c).len())
+        .sum();
+    held.try_grow(widen(len))?;
+    let mut name = String::with_capacity(len);
+    for c in bytes.utf8_chunks() {
+        name.push_str(c.valid());
+        name.push_str(replaced(&c));
+    }
+    Ok(name)
 }
 
 /// The fields of a `SchemaElement` this reader uses.
@@ -344,6 +370,7 @@ impl<'a> Element<'a> {
         e.logical = logical.unwrap_or(match converted {
             None | Some(15..=18) => Logical::Plain,
             Some(0) => Logical::String,
+            Some(4 | 19 | 20) => Logical::Bytes,
             Some(6) => Logical::Date,
             Some(9) => Logical::Timestamp(Unit::Millis),
             Some(10) => Logical::Timestamp(Unit::Micros),
@@ -369,6 +396,7 @@ fn logical_type(input: &mut Input<'_>, t: u8) -> Result<Logical, Malformed> {
     input.fields(|input, id, t| {
         out = match id {
             1 => Logical::String,
+            4 | 12..=14 => Logical::Bytes,
             6 => Logical::Date,
             8 => return timestamp(input, t).map(|unit| out = unit),
             10 => return integer(input, t).map(|signed| out = signed),
@@ -486,6 +514,7 @@ pub(super) fn footer<S: ByteSource, T>(
     })?;
     held.shrink(widen(found.capacity() * size_of::<Option<Chunk>>()));
     drop(found);
+    disjoint(&chunks, memory)?;
     let footer = Footer {
         fields,
         row_groups,
@@ -494,6 +523,24 @@ pub(super) fn footer<S: ByteSource, T>(
         held,
     };
     Ok((footer, selection))
+}
+
+/// Refuses column chunks that overlap, so that each byte of the file is decoded once.
+fn disjoint(chunks: &[Chunk], memory: &Memory) -> Result<(), ParquetError> {
+    let mut held = Reservation::empty(memory, "parquet chunk ranges", MemoryKind::Anonymous);
+    held.try_grow(widen(chunks.len()).saturating_mul(widen(size_of::<(u64, u64)>())))?;
+    let mut ranges = Vec::with_capacity(chunks.len());
+    ranges.extend(
+        chunks
+            .iter()
+            .filter(|c| c.start < c.end)
+            .map(|c| (c.start, c.end)),
+    );
+    ranges.sort_unstable();
+    if ranges.windows(2).any(|w| w[1].0 < w[0].1) {
+        return Err(invalid("two column chunks overlap"));
+    }
+    Ok(())
 }
 
 /// What [`row_group`] read of a `RowGroup` beside its chunks.
@@ -654,4 +701,25 @@ fn column_meta(input: &mut Input<'_>, t: u8) -> Result<ColumnMeta, Malformed> {
         data_page_offset: data.ok_or(missing)?,
         dictionary_page_offset: dictionary,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_reserved_as_it_is_kept() {
+        let memory = Memory::unlimited();
+        for bytes in [
+            &b"src"[..],
+            b"a\xff\xfeb",
+            b"\xe2\x82",
+            b"\xf0\x9f\x98\x80!",
+        ] {
+            let mut held = Reservation::empty(&memory, "test", MemoryKind::Anonymous);
+            let kept = name(&mut held, bytes).unwrap();
+            assert_eq!(kept, String::from_utf8_lossy(bytes));
+            assert_eq!(held.bytes(), widen(kept.capacity()));
+        }
+    }
 }

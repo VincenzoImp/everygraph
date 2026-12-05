@@ -749,7 +749,9 @@ fn parquet_sizes_a_file_declares_are_not_allocated() {
 /// The heap of Parquet reads against their ledger, at every allocation: what the reader
 /// holds beyond what it reserved stays below a few kilobytes (the parallel facade's
 /// vectors, the counts it returns), for tables of strings and numbers, in every codec
-/// and both page versions, and for the files of production writers (`tests/parquet/`).
+/// and both page versions, for a column whose dictionary overflows into plain pages of
+/// more than 1 MiB (`parquet` then holds a page of each encoding besides the one it
+/// reads), and for the files of production writers (`tests/parquet/`).
 #[test]
 fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
     /// What a read may hold without a reservation: 2.4 KiB at most in these reads
@@ -823,6 +825,7 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
                 split: true,
                 rows_per_page: 3000,
                 rows_per_group: 20_000,
+                ..Writing::default()
             };
             let options = ParquetOptions {
                 weight: table.weight.as_ref().map(|_| Column::from("w")),
@@ -838,6 +841,36 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
             ));
         }
     }
+    // 700,000 ids from 4,000 keys, a dictionary page of 48 KB and indices of 12 bits in
+    // a page of 1.05 MB; then distinct ids, past the dictionary's 64 KiB, in plain pages
+    // of 1.5 MB.
+    let fallback = |i: u64| {
+        Some(if i < 700_000 {
+            format!("k{:07}", splitmix(i) % 4000).into_bytes()
+        } else {
+            format!("u{i:011}").into_bytes()
+        })
+    };
+    let fallback = Table {
+        ids: Ids::Strings(
+            (0..920_000).map(fallback).collect(),
+            (0..920_000).map(|i| fallback(i ^ 1)).collect(),
+        ),
+        weight: None,
+        time: None,
+        kind: None,
+        optional: false,
+    };
+    files.push((
+        "dictionary, then plain pages of 1.5 MB".to_owned(),
+        fallback.write(&Writing {
+            dictionary: true,
+            dictionary_bytes: 64 << 10,
+            page_bytes: 1_500_000,
+            ..Writing::default()
+        }),
+        ParquetOptions::default(),
+    ));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
     for name in [
         "duckdb-zstd.parquet",
