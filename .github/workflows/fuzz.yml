@@ -20,8 +20,7 @@
 # - miri: the `adjacency` corpus under Miri, for the `unsafe` SIMD decoders.
 # - issue: a failed run opens an issue per failed job, or comments on the open one, with
 #   the inputs that crashed (.github/actions/report-failure).
-# The replay of every corpus, its release-build comparison and the 5-minute runs of a
-# pull request are in ci.yml.
+# The replay of every corpus and its release-build comparison are in ci.yml.
 
 name: Fuzz
 

@@ -32,8 +32,6 @@ EXCLUDED = {
 }
 # Job tags of gate steps that are not jobs of ci.yml.
 OTHER_TAGS = {"docs", "gate"}
-# Commands of ci.yml that only steer GitHub: the gate runs every job.
-CI_ONLY = {"python3 .github/scripts/ci_changes.py"}
 
 COMMAND = re.compile(r"^(cargo|python3|tools/|oracle/|uv run|node) ?")
 JOB = re.compile(r"^  ([a-z0-9-]+):\s*$")
@@ -69,7 +67,7 @@ def ci_jobs(text, nightly):
                     block.append(nxt.strip())
             for cmd in block:
                 cmd = cmd.replace('"+$NIGHTLY"', "+" + nightly)
-                if not COMMAND.match(cmd) or "$" in cmd.replace("${{", "") or cmd in CI_ONLY:
+                if not COMMAND.match(cmd) or "$" in cmd.replace("${{", ""):
                     continue
                 jobs[name][2].append(tokens(TEMPLATE.sub("@ANY@", cmd)))
         i += 1

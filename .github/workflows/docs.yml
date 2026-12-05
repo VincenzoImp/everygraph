@@ -7,8 +7,8 @@
 # (generated files match `tokens.css`, contrast and palette measured, no literal colours
 # in product stylesheets).
 # Python standard library and the runner's Node only, except the schema check, which needs
-# `jsonschema`; about a minute. They run on every pull request and push, including
-# documentation-only ones, which ci.yml skips.
+# `jsonschema`; about a minute. They run on every pull request and push to main, including
+# documentation-only ones, which ci.yml skips. A push to main is never cancelled.
 
 name: Docs
 
@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: docs-${{ github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:

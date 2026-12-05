@@ -2,23 +2,24 @@
 #
 # Mutation testing (issue #193; CONTRIBUTING.md, "Mutation testing";
 # docs/research/sota-testing.md, challenge 8). Every job is a command of tools/mutants.sh.
-# Advisory: a missed mutant is a test gap to close or explain, not a failure, and a
-# mutation score is never an argument that the code is correct.
+# A missed mutant is a test gap to close or explain, and a mutation score is never an
+# argument that the code is correct. At most 6 shards run at a time, so that a run never
+# holds every runner of the repository.
 #
-# - A pull request that changes product code (tools/mutants.sh's scope): the mutants of
-#   the lines it changed, over up to four parallel shards, each boxed to 10 minutes. The
-#   missed ones appear as annotations on the changed lines and in the run's summary.
+# - Nightly: the mutants of the product-code lines that main changed since the last
+#   nightly run (24 hours back when there is none), over up to six shards, each boxed
+#   to 150 minutes. A missed mutant fails the job `missed`, so the issue job reports it.
 # - By hand, for the milestone audit: every mutant of one crate, over N shards
-#   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`). A failed
-#   run by hand opens an issue per failed job, or comments on the open one
-#   (.github/actions/report-failure).
+#   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`).
+# - A failed scheduled run, or one by hand on main, opens an issue per failed job, or
+#   comments on the open one (.github/actions/report-failure).
 
 name: Mutants
 
 on:
-  # On a pull request ci.yml calls it after ci-ok (`mutants` flag of
-  # .github/scripts/ci_changes.py), so that it never holds a runner a required job needs.
-  workflow_call:
+  schedule:
+    # 23:07 UTC, so that the box ends before determinism.yml's nightly run.
+    - cron: "7 23 * * *"
   workflow_dispatch:
     inputs:
       package:
@@ -44,11 +45,6 @@ on:
 permissions:
   contents: read
 
-# Not `github.workflow`: called from ci.yml, that is ci.yml's name.
-concurrency:
-  group: mutants-${{ github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -60,15 +56,19 @@ jobs:
     name: Mutants to test
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # The nightly run asks for the commit of the last one.
+      actions: read
     outputs:
+      base: ${{ steps.plan.outputs.base }}
       count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # GitHub's merge commit and its parents: enough for `git diff HEAD^1 HEAD`.
-          fetch-depth: 2
+          fetch-depth: 0
       - &rust
         name: Install stable Rust
         run: |
@@ -79,41 +79,45 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.152
-      # Three mutants per shard: in the box go the build, one baseline run of the crate's
-      # tests, then an incremental build and the tests per mutant. On #193's PR the
-      # format crate's tests took 100 s on the runner, and the box ended after five
-      # of six mutants.
-      - name: tools/mutants.sh diff HEAD^1 (pull request), or the shards asked for
+      # One shard per three mutants, at most six: in the box go the build, one baseline
+      # run of the crate's tests, then an incremental build and the tests per mutant.
+      - name: tools/mutants.sh diff BASE (nightly), or the shards asked for
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
           SHARDS: ${{ inputs.shards }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$EVENT_NAME" = pull_request ]; then
-            count="$(tools/mutants.sh diff HEAD^1)"
-            n=$(( (count + 2) / 3 )); [ "$n" -gt 4 ] && n=4
+          base=""
+          if [ "$EVENT_NAME" = schedule ]; then
+            base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutants.yml/runs?event=schedule&status=completed&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
+            git cat-file -e "${base:-none}^{commit}" 2>/dev/null || base="$(git rev-list -1 --before='24 hours ago' HEAD)"
+            count="$(tools/mutants.sh diff "$base")"
+            n=$(( (count + 2) / 3 )); [ "$n" -gt 6 ] && n=6
           else
             count=all; n="$SHARDS"
           fi
-          echo "mutants: $count, shards: $n"
+          echo "base: ${base:-none}, mutants: $count, shards: $n"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "shards=$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "$n")" >> "$GITHUB_OUTPUT"
 
   shard:
-    name: Mutants, shard ${{ matrix.shard }} (advisory)
+    name: Mutants, shard ${{ matrix.shard }}
     needs: plan
     if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 330 }}
+    timeout-minutes: 330
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - *rust
       # The cache of ci.yml's test job, read only: the same dependencies, built the same way.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -121,19 +125,20 @@ jobs:
           shared-key: test
           save-if: false
       - *install
-      # Exit statuses that are results, not failures: 2 (missed mutants), 3 (timeouts),
-      # 4 (the tests fail without a mutant: ci.yml's test job reports that), 124 (box).
+      # Exit statuses that are results, not failures: 2 (missed mutants, which the job
+      # `missed` reports), 3 (timeouts), 4 (the tests fail without a mutant: ci.yml's test
+      # job reports that), 124 (box).
       - name: cargo mutants, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
         id: run
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          BASE: ${{ needs.plan.outputs.base }}
           PACKAGE: ${{ inputs.package }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           set +e
-          if [ "$EVENT_NAME" = pull_request ]; then
-            tools/mutants.sh diff HEAD^1
-            timeout -s INT -k 60 600 tools/mutants.sh pr "$SHARD"
+          if [ -n "$BASE" ]; then
+            tools/mutants.sh diff "$BASE"
+            timeout -s INT -k 60 9000 tools/mutants.sh pr "$SHARD"
           else
             tools/mutants.sh crate "$PACKAGE" "$SHARD"
           fi
@@ -153,9 +158,37 @@ jobs:
           path: target/mutants/mutants.out/
           if-no-files-found: ignore
 
+  # The missed mutants of a nightly run, from every shard: the job fails when there is one.
+  missed:
+    name: missed mutants
+    needs: [plan, shard]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.plan.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # A shard that tested nothing uploads nothing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: mutants-shard-*
+          path: ${{ runner.temp }}/shards
+      - name: Missed mutants
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          missed="$(cat "$RUNNER_TEMP"/shards/*/missed.txt 2>/dev/null | sort || true)"
+          [ -n "$missed" ] || { echo "no missed mutant"; exit 0; }
+          printf 'Missed mutants of the lines changed since %s: no test failed with each change. Kill each with a test or explain it.\n\n```\n%s\n```\n' "$BASE" "$missed" | tee missed.md >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: mutants-missed
+          path: missed.md
+
   issue:
     name: open or update an issue (failed run)
-    needs: [plan, shard]
+    needs: [plan, shard, missed]
     if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -168,4 +201,12 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/actions
+      # Only the details are lost if the list is missing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: mutants-missed
+          path: ${{ runner.temp }}/missed
       - uses: ./.github/actions/report-failure
+        with:
+          details: ${{ runner.temp }}/missed/missed.md
