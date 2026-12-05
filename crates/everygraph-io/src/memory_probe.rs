@@ -473,8 +473,8 @@ mod tests {
     }
 
     /// `memory.high` binds like `memory.max` at each v2 level, the tighter of the two:
-    /// `systemd-run -p MemoryHigh=…` with no `MemoryMax`, or Kubernetes' memory QoS, sets
-    /// it alone.
+    /// `systemd-run -p MemoryHigh=…` with no `MemoryMax`, or the memory `QoS` of
+    /// Kubernetes, sets it alone.
     #[test]
     fn memory_high_is_a_limit_too() {
         let root = Root::new();
@@ -524,7 +524,7 @@ mod tests {
         root.write("cgroup/outer/memory.max", &format!("{}\n", 4 * GIB));
         root.write("cgroup/outer/memory.current", &format!("{GIB}\n"));
         let refused = root.0.join("cgroup/outer/inner/memory.max");
-        fs::set_permissions(&refused, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&refused, fs::Permissions::from_mode(0o000)).unwrap();
         let memory = root.probe().unwrap();
         assert_eq!(memory.machine_total, 65_536_000 * 1024);
         assert_eq!(memory.limit, Some(4 * GIB));
