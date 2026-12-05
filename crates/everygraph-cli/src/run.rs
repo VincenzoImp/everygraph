@@ -389,12 +389,21 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
         Verb::Run => "the same command without --dry-run",
         Verb::Explain => "the same command with run in place of explain",
     };
-    let text = format!("{plan}\nDry run: nothing was written.\n  to run it: {hint}\n");
+    let style = if args.common.json {
+        Style::stderr()
+    } else {
+        Style::stdout()
+    };
+    let shown = plan.shown(planner::Surface::Command);
+    // The figures of the stages are aligned with the symbols the stream shows.
+    let shown = if style.unicode { shown } else { shown.ascii() };
+    let text = format!("{shown}\nDry run: nothing was written.\n  to run it: {hint}\n");
+    let text = style.symbols(&text);
     if args.common.json {
-        let _ = io::stderr().write_all(Style::stderr().symbols(&text).as_bytes());
+        let _ = io::stderr().write_all(text.as_bytes());
         let _ = writeln!(io::stdout(), "{}", plan.to_json());
     } else {
-        let _ = io::stdout().write_all(Style::stdout().symbols(&text).as_bytes());
+        let _ = io::stdout().write_all(text.as_bytes());
     }
     match plan.refusal() {
         Some(r) => {

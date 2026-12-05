@@ -697,8 +697,9 @@ its last line says that nothing happened to the user's files.
     later calls (in-lists, a raw copy);
   - has the text form of the refusals below, after the progress lines already printed
     for the counting pass: the headline `Not enough memory to go on.`, the sentence
-    `triangles needs 7.8 GB, now counted exactly. The budget is 7.0 GB.`, one way
-    forward, `the smallest budget that works for this graph`, and the last line
+    `triangles needs 7.8 GB, now counted exactly. The budget is 7.0 GB.`, the way
+    forward `the smallest budget that works for this graph`, beside it the budget for
+    all the threads when that rounds to another value (P-14), and the last line
     `Nothing was changed.` (`Nothing was written.` for an ingest).
 
   When a reservation past the budget happens anyway (statistics in the file that do
@@ -715,7 +716,8 @@ its last line says that nothing happened to the user's files.
   from 1 GB, of 100 MB from 100 MB, and below 100 MB two significant digits (`2.9MB`).
   The exact figure is in the machine-readable form. The smallest budget is the one of
   a single thread; when the budget for all the threads the call would take rounds to
-  another value, the refusal names both (`design/preview/cli.md` § 2):
+  another value, and the machine has it, the refusal names both (`design/preview/cli.md`
+  § 2):
 
 ```console
   Ways forward:
@@ -731,37 +733,40 @@ its last line says that nothing happened to the user's files.
   machine would work.
 
 ```console
-$ everygraph run communities transfers.eg --memory 4GB
+$ everygraph run communities com-orkut.eg --memory 6GB
 ✗ Not enough memory for this step.
 
-  communities needs 5.6 GB on 16 threads: 5.1 GB for per-node state (212,418,907
-  nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes. The budget
-  is 4.0 GB. The edges stay on disk either way.
+  communities needs 10.1 GB on 16 threads: 5.7 GB for the quotient graphs, 3.5
+  GB for the community tables (16 × 218 MB) and 892 MB for the rest. The budget
+  is 6.0 GB. The edges stay on disk either way.
 
   Ways forward:
-    --memory 6GB            the smallest budget that works
+    --memory 7GB             the smallest budget that works (1 thread)
+    --memory 11GB            the budget for all 16 threads
 
 Nothing was changed.
 ```
 
-The arithmetic: 212,418,907 × 24 = 5,098,053,768 bytes of state; with the plan's fixed
-buffers of 0.5 GB (invented) the smallest budget is 5,598,053,768 bytes, rounded up
-to `6GB` (P-14).
+The arithmetic, on com-orkut (3,072,441 nodes, 117,185,083 edges) and a machine of 16
+cores: the state grows with the edges (the quotient graphs) and the threads (one
+community table each), so the sentence names those two holders. On one thread the plan
+needs 6,559,385,449 bytes, rounded up to `7GB`; on 16 threads it needs 10,080,079,760
+bytes, rounded up to `11GB` (P-14).
 
 When no budget on this machine is enough (an invented graph of 2.6 B nodes: 2.6 × 10⁹ ×
-24 bytes = 62.4 GB, plus 0.5 GB of buffers, rounds up to 63 GB, more than 61 GB):
+32 bytes = 83.2 GB, plus 0.5 GB of buffers, rounds up to 84 GB, more than 61 GB):
 
 ```console
-$ everygraph run communities web.eg
+$ everygraph run pagerank web.eg
 ✗ Not enough memory for this step.
 
-  communities needs 62.9 GB on 16 threads: 62.4 GB for per-node state
-  (2,600,000,000 nodes × 24 bytes), and 0.5 GB for buffers and the graph's
+  pagerank needs 83.7 GB on 16 threads: 83.2 GB for per-node state
+  (2,600,000,000 nodes × 32 bytes), and 0.5 GB for buffers and the graph's
   indexes. The budget is 8.0 GB, and this machine has 61 GB of memory in all, so
   no budget on it is enough. The edges stay on disk either way.
 
   Ways forward:
-    a machine with at least 63 GB of memory
+    a machine with at least 84 GB of memory
 
 Nothing was changed.
 ```
@@ -1297,17 +1302,25 @@ error schema:
   "schema": 1,
   "error": "InsufficientBudget",
   "message": "Not enough memory for this step.",
-  "why": "communities needs 5.6 GB on 16 threads: 5.1 GB for per-node state.",
+  "why": "communities needs 10.1 GB on 16 threads: 5.7 GB for the quotient …",
   "step": "communities",
-  "needs_bytes": 5598053768,
-  "budget_bytes": 4000000000,
-  "smallest_budget_bytes": 5598053768,
-  "arithmetic": {"count": 212418907, "unit": "nodes", "bytes_each": 24},
+  "needs_bytes": 10080079760,
+  "budget_bytes": 6000000000,
+  "smallest_budget_bytes": 6559385449,
+  "arithmetic": {"count": 3072441, "unit": "nodes", "bytes_each": 3249},
+  "machine_memory_bytes": 61000000000,
   "ways_forward": [
     {
-      "command": "--memory 6GB",
-      "python": "g.communities(memory=\"6GB\")",
-      "note": "the smallest budget that works"
+      "command": "--memory 7GB",
+      "python": "g.communities(memory=\"7GB\")",
+      "note": "the smallest budget that works (1 thread)",
+      "needs_bytes": 6559385449
+    },
+    {
+      "command": "--memory 11GB",
+      "python": "g.communities(memory=\"11GB\")",
+      "note": "the budget for all 16 threads",
+      "needs_bytes": 10080079760
     }
   ],
   "changed": false
@@ -2295,13 +2308,14 @@ Three patterns, and no others.
   text, so a log or a traceback carries everything:
 
 ```text
-InsufficientBudget: communities() needs 5.6 GB on 16 threads: 5.1 GB for
-per-node state (212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the
-graph's indexes; the budget is 4.0 GB.
+InsufficientBudget: communities() needs 10.1 GB on 16 threads: 5.7 GB for the
+quotient graphs, 3.5 GB for the community tables (16 × 218 MB) and 892 MB for
+the rest; the budget is 6.0 GB.
 The edges stay on disk either way.
 
   Ways forward:
-    g.communities(memory="6GB")       the smallest budget that works
+    g.communities(memory="7GB")       the smallest budget that works (1 thread)
+    g.communities(memory="11GB")      the budget for all 16 threads
 
 Nothing was changed.
 ```
@@ -2473,18 +2487,19 @@ where no budget on the machine is enough:
   "schema": 1,
   "error": "InsufficientBudget",
   "message": "Not enough memory for this step.",
-  "why": "communities needs 62.9 GB on 16 threads: 62.4 GB for per-node state.",
-  "step": "communities",
-  "needs_bytes": 62900000000,
+  "why": "pagerank needs 83.7 GB on 16 threads: 83.2 GB for per-node state …",
+  "step": "pagerank",
+  "needs_bytes": 83700000000,
   "budget_bytes": 8000000000,
-  "smallest_budget_bytes": null,
+  "smallest_budget_bytes": 83300000000,
   "machine_memory_bytes": 61000000000,
-  "arithmetic": {"count": 2600000000, "unit": "nodes", "bytes_each": 24},
+  "arithmetic": {"count": 2600000000, "unit": "nodes", "bytes_each": 32},
   "ways_forward": [
     {
-      "command": "a machine with at least 63 GB of memory",
-      "python": "a machine with at least 63 GB of memory",
-      "note": ""
+      "command": "a machine with at least 84 GB of memory",
+      "python": "a machine with at least 84 GB of memory",
+      "note": "",
+      "needs_bytes": 83300000000
     }
   ],
   "changed": false
