@@ -366,24 +366,27 @@ impl Link {
 
     /// Takes `bytes` from the claim, and what it lacks from the root.
     fn take(&self, purpose: &'static str, bytes: u64) -> Result<(), InsufficientBudget> {
-        let mut claim = self.lock();
-        let from_claim = bytes.min(claim.left);
-        let beyond = bytes - from_claim;
-        if beyond > 0 {
-            self.root
-                .try_reserve(INSIDE, MemoryKind::Anonymous, beyond)
-                .map_err(|refused| {
-                    InsufficientBudget::new(purpose, bytes, refused.available + claim.left)
-                })?;
+        {
+            let mut claim = self.lock();
+            let from_claim = bytes.min(claim.left);
+            let beyond = bytes - from_claim;
+            if beyond > 0 {
+                self.root
+                    .book(INSIDE, MemoryKind::Anonymous, beyond)
+                    .map_err(|refused| {
+                        InsufficientBudget::new(purpose, bytes, refused.available + claim.left)
+                    })?;
+            }
+            claim.left -= from_claim;
+            claim.extra += beyond;
+            self.root.unclaimed.fetch_sub(from_claim, Ordering::Relaxed);
         }
-        claim.left -= from_claim;
-        claim.extra += beyond;
-        self.root.unclaimed.fetch_sub(from_claim, Ordering::Relaxed);
-        // What the claim pays for will be allocated: what the pages keep must leave room
-        // for it, as for a reservation of the root itself.
-        if from_claim > 0 {
-            self.root.give_back_kept();
-        }
+        // What is reserved will be allocated: what the pages keep must leave room for it,
+        // as for a reservation of the root itself. Outside the lock, because giving back
+        // may wait for the drive, and the call's other reservations and releases must
+        // not wait behind it. The ledger already holds the bytes, so what the pages keep
+        // is measured against at least what is reserved.
+        self.root.give_back_kept();
         Ok(())
     }
 
@@ -432,32 +435,10 @@ impl MemoryAccountant for Budget {
         kind: MemoryKind,
         bytes: u64,
     ) -> Result<(), InsufficientBudget> {
-        if kind == MemoryKind::FileBacked {
-            let now = saturating_add(&self.file_backed, bytes);
-            self.file_backed_peak.fetch_max(now, Ordering::Relaxed);
-            if let Some(link) = &self.root {
-                link.root.try_reserve(INSIDE, kind, bytes)?;
-            }
-        } else {
-            let limit = self.limit();
-            let previous = update(&self.used, |used| {
-                used.checked_add(bytes).filter(|&total| total <= limit)
-            })
-            .map_err(|used| InsufficientBudget::new(purpose, bytes, self.available_beside(used)))?;
-            if let Some(link) = &self.root {
-                if let Err(refused) = link.take(purpose, bytes) {
-                    let _ = update(&self.used, |used| used.checked_sub(bytes));
-                    return Err(refused);
-                }
-            } else {
-                self.give_back_kept();
-            }
-            if purpose != INSIDE {
-                super::untracked::held(bytes);
-            }
-            self.peak.fetch_max(previous + bytes, Ordering::Relaxed);
+        self.book(purpose, kind, bytes)?;
+        if kind == MemoryKind::Anonymous && self.root.is_none() {
+            self.give_back_kept();
         }
-        self.slot(purpose, kind).add(bytes);
         Ok(())
     }
 
@@ -497,6 +478,42 @@ impl MemoryAccountant for Budget {
 }
 
 impl Budget {
+    /// Enters `bytes` of `purpose` in the ledger, and in the root's for a budget inside
+    /// one, without giving back what the root's pages keep: the caller does that, after
+    /// it releases its locks.
+    fn book(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        if kind == MemoryKind::FileBacked {
+            let now = saturating_add(&self.file_backed, bytes);
+            self.file_backed_peak.fetch_max(now, Ordering::Relaxed);
+            if let Some(link) = &self.root {
+                link.root.book(INSIDE, kind, bytes)?;
+            }
+        } else {
+            let limit = self.limit();
+            let previous = update(&self.used, |used| {
+                used.checked_add(bytes).filter(|&total| total <= limit)
+            })
+            .map_err(|used| InsufficientBudget::new(purpose, bytes, self.available_beside(used)))?;
+            if let Some(link) = &self.root
+                && let Err(refused) = link.take(purpose, bytes)
+            {
+                let _ = update(&self.used, |used| used.checked_sub(bytes));
+                return Err(refused);
+            }
+            if purpose != INSIDE {
+                super::untracked::held(bytes);
+            }
+            self.peak.fetch_max(previous + bytes, Ordering::Relaxed);
+        }
+        self.slot(purpose, kind).add(bytes);
+        Ok(())
+    }
+
     /// Has the pages give back what they keep ([`Kept`](super::Kept)) beyond what the
     /// limit leaves beside the ledger: in a root, the ledger and what is kept together
     /// stay within the limit.
