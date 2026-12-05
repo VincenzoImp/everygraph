@@ -23,9 +23,10 @@ The planner (ADR 0031) runs an operation in one of these regimes:
 1. **In memory**, when the declared bytes of every holder fit the budget, the graph's
    data in the heap or mapped. Mapped data counts as in memory when the page cache can
    keep it: its data bytes S are no more than M, the memory the operating system could
-   give the page cache (the memory it reports available to the process, minus the
-   budget), or the page cache already holds them. Mapped warm and heap cost the same
-   (below).
+   give the page cache beside the run (ADR 0031, step 2: the smaller of the machine's
+   available memory and what a limit leaves with the cached bytes added, less what the
+   process's ledger holds for other calls and the plan's peak), or the page cache
+   already holds them. Mapped warm and heap cost the same (below).
 2. **Streamed**, otherwise: the graph is read once per pass, in node order, and only
    per-node state and the holders of the pass stay in memory. The stream has a **read
    mode**, chosen per run: **direct** (no page cache) only when M < S and the page cache

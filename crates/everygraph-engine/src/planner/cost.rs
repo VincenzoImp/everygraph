@@ -31,12 +31,6 @@ use everygraph_kernels::operation::{Access, Call, Counts, Needs, Rep, Shape, Tim
 use super::{Graph, Holder, InLists, Regime, Supply, Tier};
 use crate::represent::{self, Built};
 
-/// The default budget where free memory is not known (placeholder, as the CLI's).
-const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
-/// The raw copy is built only if it and the state take at most this share of the
-/// budget, so that the rest of the session keeps room: a margin chosen, not measured.
-const RAW_SHARE: (u64, u64) = (9, 10);
-
 // ---- Memory -------------------------------------------------------------------------
 
 /// The memory of one call on one graph, its phase and how it reads.
@@ -388,11 +382,6 @@ fn block_nodes(n: u32) -> u32 {
     n.div_ceil(4096).next_power_of_two().clamp(64, 4096)
 }
 
-/// Whether the raw copy and the state fit `budget` with the margin of [`RAW_SHARE`].
-pub(super) fn fits_with_margin(peak: u64, budget: u64) -> bool {
-    u128::from(peak) * u128::from(RAW_SHARE.1) <= u128::from(budget) * u128::from(RAW_SHARE.0)
-}
-
 /// Whether the state a call that `needs` what it says holds on `graph` is in one
 /// segment: one value per node, and one weight per entry when it reads them. Only
 /// wasm32 limits it (ADR 0002).
@@ -409,9 +398,10 @@ pub(super) fn raw_fits(graph: &Graph) -> bool {
         && u64::from(graph.max_degree) <= Raw::PART_ENTRIES
 }
 
-/// Half of the memory free now (P-11).
-pub fn default_budget(memory: Option<SystemMemory>) -> u64 {
-    memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.available() / 2)
+/// Half of the memory free now (P-11); `None` where the platform reports no memory
+/// figure, for which a plan takes the smallest budget it fits.
+pub fn default_budget(memory: Option<SystemMemory>) -> Option<u64> {
+    memory.map(|m| m.available() / 2)
 }
 
 /// Threads for `graph`, at most `cap`: one per task of the framework's partition

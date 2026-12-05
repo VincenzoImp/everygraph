@@ -280,21 +280,27 @@ contract fixes the names and the words.
 
 | `regime.name` | Printed as | Chosen when |
 |---|---|---|
-| `in_memory` | `in memory` (ingest: `build in memory`) | Everything the operation touches fits the budget. |
-| `mapped` | `edges on disk, read as needed` | Per-node state fits, the graph does not, and the operation reads lists at random (point queries, frontier kernels). |
-| `streamed` | `edges on disk, read in passes` | Per-node state fits, the graph does not, and the operation scans the edges. |
+| `in_memory` | `in memory` (ingest: `build in memory`) | Every holder fits the budget, and the graph's edges are in memory: a graph that was never written, edges the page cache holds, or edges it can keep beside the run (below). |
+| `mapped` | `edges on disk, read as needed` | Every holder fits, the edges are not in memory, and the operation reads lists at random (point queries, frontier kernels), reads a directed graph's in-lists, or scans with readers that do not fit as a stream's. |
+| `streamed` | `edges on disk, read in passes` | Every holder fits, the edges are not in memory, and the operation scans the edges. |
+
+The edges are in memory when their bytes S are no more than M, the memory the operating
+system could give the page cache beside the run: M = min(machine available, limit
+available + cached) − what the process's ledger holds for other calls − the plan's peak.
+The machine's available memory (Linux `MemAvailable`) already counts the page cache; what
+a control group's limit leaves does not, since its usage holds it, so the bytes of the
+data part the page cache holds (`cached`) are added to it. Under a limit equal to the
+budget, M is what the budget leaves beside the plan. Where the platform reports no memory
+figure, the budget stands for that memory. The regime never changes the thread count.
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
 
 `regime.read_mode` is how the operation reads the edges, chosen per run. `mapped`: in
 place, through the graph file's memory map or from memory; every regime but `streamed`
 reads so, and so does a graph that was never written. A streamed operation reads the
 data part `direct` (around the page cache) only when the page cache can neither keep it
-nor already holds it: the memory the operating system could give the page cache beside
-the budget, the bytes of the data part it holds (`cachestat` or `mincore` on Linux)
-counted once, is less than the edge bytes. The machine's available memory (Linux
-`MemAvailable`) already counts those cached bytes; what a control group's limit leaves
-does not, since its usage holds them, so they are added to it. A few cached pages, such
-as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
+nor already holds it: M, beside the streamed plan's peak, is less than the edge bytes,
+and the page cache (`cachestat` or `mincore` on Linux) does not hold them all. A few
+cached pages, such as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
@@ -306,10 +312,10 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 |---|---|
 | `in place, through the graph file's memory map` | not streamed |
 | `in place, from memory` | a graph that was never written |
-| `the page cache can keep the edges: 12 GB free` | buffered: the memory free beside the budget is at least the edge bytes |
+| `the page cache can keep the edges: 12 GB free` | buffered: M is at least the edge bytes |
 | `the page cache holds 2.1 GB of the edges` | buffered: the page cache can keep the edges only with the bytes it holds of them |
 | `the free memory is not known` | buffered: the platform reports no memory figure |
-| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory the page cache could use beside the budget, its cached bytes of the edges included once, is less than the edge bytes |
+| `the page cache cannot keep the edges: 1.2 GB free` | direct: M, its cached bytes of the edges included once, is less than the edge bytes |
 | `this platform reads through the page cache` | buffered in place of direct: macOS, Windows |
 | `the graph file is on a file system held in memory` | buffered in place of direct: tmpfs, ramfs |
 | `the file system refuses direct reads` | buffered in place of direct: the direct open, or the direct read of one block, failed |
@@ -328,7 +334,9 @@ such change happens at a pass boundary, never changes a result (DESIGN D14), and
 listed in `measured.changes`.
 
 - **P-6** The reason always carries its arithmetic: `the graph is 4.6× the memory
-  budget`, `the graph fits the memory budget`. A choice of regime is never printed
+  budget`, `the graph fits the memory budget`, and for edges in memory beside the budget
+  `the page cache can keep the graph: 12 GB free` (M) or `the page cache holds the
+  graph`. A choice of regime is never printed
   without one. The ratio is `regime.working_bytes / budget.memory_bytes`, printed with
   one decimal, where `working_bytes` is the graph as the operation must handle it:
   for an operation on a graph, the size of the edge data it reads (the map example

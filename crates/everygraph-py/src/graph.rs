@@ -58,8 +58,13 @@ pub(crate) fn root() -> &'static Arc<Budget> {
         .expect("the package sets the process budget first")
 }
 
+/// The process budget where the platform reports no memory figure and the user gave
+/// none: no limit, and each call runs in the smallest budget its plan fits (P-11).
+pub(crate) const UNBOUNDED: u64 = u64::MAX;
+
 /// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which
-/// the package reads and passes), or the default (P-11). Returns it.
+/// the package reads and passes), or the default (P-11), [`UNBOUNDED`] where the
+/// platform reports no memory figure. Returns it.
 ///
 /// # Errors
 ///
@@ -72,7 +77,7 @@ pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<u64
     }
     let limit = bytes.unwrap_or_else(|| {
         let memory = everygraph_io::ProcMemoryProbe::new().probe().ok();
-        planner::default_budget(memory)
+        planner::default_budget(memory).unwrap_or(UNBOUNDED)
     });
     let root = Budget::new(limit).with_pages(everygraph_io::PAGES);
     // Never released: the process holds it for as long as it runs.
