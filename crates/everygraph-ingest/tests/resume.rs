@@ -14,7 +14,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use everygraph_core::{Budget, Memory, MemorySource};
 use everygraph_format::container::{Input, Provenance};
@@ -97,6 +97,53 @@ impl Progress for StopAt {
     }
 }
 
+/// A caller that takes events late, as the Python package does on its own thread: a
+/// stop it asks for in answer to its `k`-th phase event (a begin or an end) is seen
+/// only once the build settles.
+struct Late {
+    k: usize,
+    taken: AtomicUsize,
+    asked: AtomicBool,
+    seen: AtomicBool,
+}
+
+impl Late {
+    fn new(k: usize) -> Self {
+        Self {
+            k,
+            taken: AtomicUsize::new(0),
+            asked: AtomicBool::new(false),
+            seen: AtomicBool::new(false),
+        }
+    }
+
+    fn take(&self) {
+        if self.taken.fetch_add(1, Ordering::Relaxed) + 1 == self.k {
+            self.asked.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Progress for Late {
+    fn begin(&self, _: Phase, _: Option<u64>) {
+        self.take();
+    }
+
+    fn end(&self, _: Phase, _: u64) {
+        self.take();
+    }
+
+    fn stopped(&self) -> bool {
+        self.seen.load(Ordering::Relaxed)
+    }
+
+    fn settle(&self) {
+        if self.asked.load(Ordering::Relaxed) {
+            self.seen.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// What one run made, or why it did not; and the phases it found kept.
 type Ran = (Result<(Vec<u8>, Report), WriteError>, Option<Vec<Phase>>);
 
@@ -132,12 +179,15 @@ fn run_on<F: Store>(
         Output::File(&out),
         Provenance::default(),
         progress,
-        &|| true,
+        &|| !progress.stopped(),
     );
     match written {
         Ok((_, report, _)) => (Ok((std::fs::read(&out).unwrap(), report)), Some(kept)),
         Err(e) => {
-            if matches!(e, WriteError::Build(BuildError::Stopped)) {
+            if matches!(
+                e,
+                WriteError::Build(BuildError::Stopped) | WriteError::Withdrawn
+            ) {
                 let _ = job.stop();
             } else {
                 let _ = job.fail(false);
@@ -225,6 +275,46 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
             assert_eq!(names(&root), ["g.eg"], "{case}");
             std::fs::remove_file(root.join("g.eg")).unwrap();
         }
+    }
+}
+
+/// C-2, C-3 and G-18 for a caller that takes events late: a stop asked for at any
+/// phase event keeps exactly the phases that ended at or before it, the graph takes its
+/// name only when no stop was asked, and the same job then continues from what was kept
+/// to the bytes of an uninterrupted build.
+#[test]
+fn a_late_stop_at_any_event_keeps_the_phases_ended_before_it() {
+    let root = dir("late");
+    let (text, graph, budget) = (small(), GraphOptions::default(), (64 << 20, 2));
+    let (reference, _) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
+    let (reference, _) = reference.unwrap();
+    std::fs::remove_file(root.join("g.eg")).unwrap();
+    // Each phase sends a begin and an end: event `k` comes after `k / 2` ends.
+    for k in 1..=2 * PHASES.len() {
+        let (stopped, _) = run_on(Quick, &text, graph, &root, budget, &Late::new(k));
+        assert!(
+            matches!(
+                stopped,
+                Err(WriteError::Build(BuildError::Stopped) | WriteError::Withdrawn)
+            ),
+            "event {k}: {stopped:?}"
+        );
+        // `reading` alone keeps nothing, and `checking` is never kept.
+        let expected = match k / 2 {
+            0 | 1 => vec![],
+            ended => PHASES[..ended.min(3)].to_vec(),
+        };
+        let mut left = names(&root);
+        if !expected.is_empty() {
+            assert!(left.remove(0).starts_with(".everygraph-"), "event {k}");
+        }
+        let partial = expected.contains(&Phase::Building);
+        assert_eq!(left, ["g.eg.partial"][..usize::from(partial)], "event {k}");
+        let (again, kept) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
+        assert_eq!(kept, Some(expected), "event {k}");
+        assert!(again.unwrap().0 == reference, "event {k}: other bytes");
+        assert_eq!(names(&root), ["g.eg"], "event {k}");
+        std::fs::remove_file(root.join("g.eg")).unwrap();
     }
 }
 

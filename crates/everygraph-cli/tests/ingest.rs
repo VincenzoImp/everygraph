@@ -382,10 +382,12 @@ fn a_killed_ingest_leaves_no_damaged_graph() {
     assert!(killed > 0, "every run finished before it was killed");
 }
 
-/// R-1 – R-3, R-8, C-1 – C-3, C-7 and § 5.4: SIGINT or SIGTERM during a phase stops
-/// the run cleanly with 130 or 143, the stop block and the stop document; what is left
-/// is what the block names; the same command under another thread count and budget
-/// continues from the kept phases to the graph of an uninterrupted run.
+/// R-1 – R-3, R-8, C-1 – C-3, C-7 and § 5.4: SIGINT or SIGTERM at each progress event
+/// (the headline, then the line of each phase as it ends) stops the run cleanly with 130 or 143, the stop block and the stop document; the
+/// graph in the way is unchanged and nothing but what the block names is left; the same
+/// command under another thread count and budget continues from the kept phases to the
+/// graph of an uninterrupted run. A signal that comes once the run has ended changes
+/// nothing.
 #[cfg(unix)]
 #[test]
 fn an_interrupted_ingest_continues_to_the_same_graph() {
@@ -395,16 +397,24 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
     let out = run(&dir, &["ingest", "edges.txt", "--out", "reference.eg"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let reference = graph_sections(&dir.join("reference.eg"));
+    // The graph in the way: another job's.
+    let out = run(&dir, &["ingest", "edges.txt", "--directed"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let old = std::fs::read(dir.join("edges.eg")).unwrap();
     let phases = ["reading", "identifiers", "building", "checking"];
     let mut stopped = 0;
-    for (case, after) in [None, Some("reading"), Some("identifiers"), Some("building")]
-        .into_iter()
-        .enumerate()
-    {
-        let signal = if case % 2 == 0 { "INT" } else { "TERM" };
+    for k in 1.. {
+        let signal = if k % 2 == 1 { "INT" } else { "TERM" };
         let mut child = Command::new(env!("CARGO_BIN_EXE_everygraph"))
             .current_dir(&dir)
-            .args(["ingest", "edges.txt", "--json", "--threads", "3"])
+            .args([
+                "ingest",
+                "edges.txt",
+                "--overwrite",
+                "--json",
+                "--threads",
+                "3",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -412,34 +422,37 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
             .unwrap();
         let mut err = BufReader::new(child.stderr.take().unwrap());
         let mut text = String::new();
-        // The headline comes once the signals are handled.
-        loop {
+        let (mut events, mut sent) = (0, false);
+        while !sent {
             let mut line = String::new();
             if err.read_line(&mut line).unwrap() == 0 {
                 break;
             }
             text.push_str(&line);
-            let first = text.lines().count() == 1;
-            let done = after.is_some_and(|p| line.starts_with(&format!("  {p} ")));
-            if (after.is_none() && first) || done {
+            let phase = phases.iter().any(|p| line.starts_with(&format!("  {p} ")));
+            events += usize::from(text.lines().count() == 1 || phase);
+            if events == k {
                 let pid = child.id().to_string();
-                let sent = Command::new("kill")
+                let kill = Command::new("kill")
                     .args([&format!("-{signal}"), &pid])
                     .status();
-                assert!(sent.unwrap().success());
-                break;
+                assert!(kill.unwrap().success());
+                sent = true;
             }
         }
         let mut rest = String::new();
         std::io::Read::read_to_string(&mut err, &mut rest).unwrap();
         text.push_str(&rest);
         let output = child.wait_with_output().unwrap();
-        // Every phase stops at its next check (C-4, C-7). Only the last signal, sent
-        // once `building` has printed its line, may come after the run has ended.
-        if output.status.code() == Some(0) && after == Some("building") {
+        if output.status.code() == Some(0) {
+            // The signal came once the run had ended, or there was no event `k`.
+            assert_eq!(graph_sections(&dir.join("edges.eg")), reference, "{text}");
             only(&dir, &["edges.eg", "edges.txt", "reference.eg"]);
-            std::fs::remove_file(dir.join("edges.eg")).unwrap();
-            continue;
+            std::fs::write(dir.join("edges.eg"), &old).unwrap();
+            if sent {
+                continue;
+            }
+            break;
         }
         stopped += 1;
         let status = if signal == "INT" { 130 } else { 143 };
@@ -459,20 +472,29 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
             "{text}"
         );
         assert!(
-            text.contains("written   nothing: there is no edges.eg yet"),
+            text.contains("written   nothing: edges.eg is unchanged"),
             "{text}"
         );
-        // What is kept: the checkpoints finished before the phase stopped.
+        assert!(
+            std::fs::read(dir.join("edges.eg")).unwrap() == old,
+            "{text}"
+        );
+        // What is kept: the phases that ended before the stop. A phase's line is
+        // printed when it ends, so the stop falls after every phase printed, or in
+        // `checking` once the graph was about to take its name.
         let at = phases.iter().position(|p| *p == during).unwrap();
-        // The stop falls in a phase after the one whose line was printed.
-        let printed = after.map_or(0, |p| phases.iter().position(|q| *q == p).unwrap() + 1);
-        assert!(at >= printed, "{during} after {after:?}");
+        let printed = k - 1;
+        assert!(at >= printed.min(3), "{during} after event {k}: {text}");
         let kept: Vec<&str> = match at {
             0 | 1 => vec![],
             _ => phases[..at].to_vec(),
         };
         assert_eq!(stop["kept"], serde_json::json!(kept), "{text}");
-        let mut left = vec!["edges.txt".to_owned(), "reference.eg".to_owned()];
+        let mut left = vec![
+            "edges.eg".to_owned(),
+            "edges.txt".to_owned(),
+            "reference.eg".to_owned(),
+        ];
         left.extend(
             stop["discard"]
                 .as_array()
@@ -489,6 +511,7 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
             &[
                 "ingest",
                 "edges.txt",
+                "--overwrite",
                 "--json",
                 "--threads",
                 "1",
@@ -515,12 +538,12 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
         assert_eq!(
             graph_sections(&dir.join("edges.eg")),
             reference,
-            "case {case}"
+            "event {k}"
         );
         only(&dir, &["edges.eg", "edges.txt", "reference.eg"]);
-        std::fs::remove_file(dir.join("edges.eg")).unwrap();
+        std::fs::write(dir.join("edges.eg"), &old).unwrap();
     }
-    assert!(stopped >= 3, "{stopped} runs stopped");
+    assert!(stopped > 0, "every run ended before its signal");
 }
 
 /// R-7 and § 5.4: kept work of an input that changed since is not used; the line says

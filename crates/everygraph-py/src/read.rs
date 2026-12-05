@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use everygraph_core::{Budget, ByteSource, InsufficientBudget, Memory, MemoryKind};
@@ -18,7 +18,7 @@ use everygraph_ingest::build::{
     self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Report, Sample, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
-use everygraph_ingest::native::{self, Call, Held, Output, Spec, WriteError, Written};
+use everygraph_ingest::native::{self, Call, Held, Left, Output, Spec, WriteError, Written};
 use everygraph_ingest::text::{Column, Compression, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
 use pyo3::prelude::*;
@@ -286,8 +286,18 @@ pub(crate) fn read<'py>(
         overwrite,
     };
     let untracked = everygraph_core::untracked::Measure::start();
+    let left = Mutex::new(None);
     let made = run(py, threads, &budget, &on_event, |events| {
-        make(&ask, &run_on, events)
+        make(&ask, &run_on, events, &left)
+    });
+    let made = made.inspect_err(|_| {
+        // A stop: the package's stop event and block name what it left (C-3).
+        if let Some(left) = left.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let kept: Vec<&str> = left.kept.iter().map(|p| p.name()).collect();
+            let scratch = left.scratch.map(|d| d.display().to_string());
+            let partial = left.partial.map(|p| p.display().to_string());
+            let _ = on_event.call_method1("left", (kept, scratch, left.bytes, partial));
+        }
     })?;
     let (graph, report) = made.map_err(|e| e.into_err(py))?;
     let info = PyDict::new(py);
@@ -339,8 +349,14 @@ fn output_exists(out: &Path, held: Held) -> Fail {
         .into()
 }
 
-/// The graph of `ask`, and the build's report (`None` for the cache).
-fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>), Fail> {
+/// The graph of `ask`, and the build's report (`None` for the cache). A stop puts in
+/// `left` what the job's directory keeps.
+fn make(
+    ask: &Ask,
+    run: &Run,
+    events: &Events,
+    left: &Mutex<Option<Left>>,
+) -> Result<(Shared, Option<Report>), Fail> {
     let input = &ask.path;
     let limit = run.memory;
     let opened = open_input(ask)?;
@@ -390,8 +406,15 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
             .text("message", "Another run of this job is in progress.")
             .into(),
         native::JobError::Io { path, error } => Fail::Os(error, path.display().to_string()),
-        native::JobError::Stopped(_) => stopped(),
+        native::JobError::Stopped(kept) => {
+            *left.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);
+            stopped()
+        }
     })?;
+    // A run that continues a stopped one is served the phases it kept (G-17).
+    for phase in &job.found().kept {
+        events.send(Event::Kept(phase.name()));
+    }
     let memory = Memory::from(Arc::clone(&run.budget));
     let mut options = BuildOptions::new(opened.graph, run.threads);
     if opened.parameters["ids"] == "string" {
@@ -405,6 +428,7 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
         job: &job,
         events,
         identity: &opened.identity,
+        left,
     };
     let reader = &opened.reader;
     let (written, report) = match Sample::of(reader).map_err(|e| error::text(input, e))? {
@@ -422,7 +446,7 @@ fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<Report>
                 .plain(reader, &ask.text, events)
                 .map_err(|e| build.end(e))?;
             if events.stopped() {
-                return Err(stopped());
+                return Err(build.end(WriteError::Build(BuildError::Stopped)));
             }
             let plain_bytes = plain.source().len();
             // Scratch on a file system held in memory is memory (P-18). The plain size is
@@ -468,6 +492,7 @@ struct Build<'a> {
     job: &'a native::Job,
     events: &'a Events,
     identity: &'a Input,
+    left: &'a Mutex<Option<Left>>,
 }
 
 impl Build<'_> {
@@ -527,7 +552,7 @@ impl Build<'_> {
     fn end(&self, e: WriteError) -> Fail {
         match e {
             WriteError::Withdrawn | WriteError::Build(BuildError::Stopped) => {
-                let _ = self.job.stop();
+                *self.left.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.job.stop());
                 stopped()
             }
             e => {

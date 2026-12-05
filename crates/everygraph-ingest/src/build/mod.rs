@@ -260,6 +260,12 @@ pub trait Progress: Sync {
     fn stopped(&self) -> bool {
         false
     }
+
+    /// Returns once the caller has taken every event sent before, so that a stop it
+    /// asks for in answer to one of them is seen by the next [`Progress::stopped`].
+    /// Asked before a phase ends, since what follows keeps the phase's result. A caller
+    /// that takes each event as it is sent has nothing to do.
+    fn settle(&self) {}
 }
 
 /// A [`Progress`] that ignores everything.
@@ -765,8 +771,11 @@ where
     if built.invalid.count > 0 && reader.on_invalid() == OnInvalid::Refuse {
         return Err(BuildError::InvalidKeys(built.invalid));
     }
-    go_on(progress)?;
-    progress.end(Phase::Identifiers, u64::from(built.dictionary.len()));
+    finish(
+        progress,
+        Phase::Identifiers,
+        u64::from(built.dictionary.len()),
+    )?;
     Ok(Keys {
         dictionary: built.dictionary,
         fingerprints,
@@ -890,7 +899,7 @@ where
     };
     stats.write(&mut writer, in_lists)?;
     copy_dictionary(dictionary, &mut writer, memory)?;
-    progress.end(Phase::Building, widen(made));
+    finish(progress, Phase::Building, widen(made))?;
 
     let events = graph.duplicates == Duplicates::Events;
     let invalid_rows = keys.counts.invalid_rows;
@@ -997,6 +1006,16 @@ pub(crate) fn go_on(progress: &dyn Progress) -> Result<(), BuildError> {
     } else {
         Ok(())
     }
+}
+
+/// Ends `phase`, which made `made`, unless `progress` asked to stop at one of the events
+/// before ([`Progress::settle`]): a phase whose end was sent is kept, a phase stopped
+/// before its end is not.
+pub(crate) fn finish(progress: &dyn Progress, phase: Phase, made: u64) -> Result<(), BuildError> {
+    progress.settle();
+    go_on(progress)?;
+    progress.end(phase, made);
+    Ok(())
 }
 
 /// The input of the passes, after the dictionary.
