@@ -255,6 +255,17 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
         assert!(plan.contains(line), "{plan}");
     }
     only(&dir, &["edges.txt"]);
+    // Integers that no 64-bit type holds together are text, and the summary says why.
+    std::fs::write(dir.join("mixed.txt"), "-1 18446744073709551615\n").unwrap();
+    let out = run(&dir, &["ingest", "mixed.txt", "--dry-run"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(
+            "  ids       text (negative and above 2^63 - 1: no 64-bit integer type holds both)\n"
+        ),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    std::fs::remove_file(dir.join("mixed.txt")).unwrap();
 
     // With --json, standard output is the plan document (§ 3.6) and nothing else.
     let out = run(&dir, &["ingest", "edges.txt", "--dry-run", "--json"]);

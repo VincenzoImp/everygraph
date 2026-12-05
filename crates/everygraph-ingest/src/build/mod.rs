@@ -68,7 +68,8 @@ use everygraph_format::container::{Container, ContainerError, Entry, Kind, Prove
 use everygraph_format::identity::{self, DigestError};
 
 use crate::ids::{
-    self, Buf, Dictionary, DictionaryError, IdOrder, InvalidKeys, Scratch, build_dictionary,
+    self, Buf, Dictionary, DictionaryError, IdOrder, InvalidKeys, KeyKind, Scratch,
+    build_dictionary,
 };
 use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
@@ -750,6 +751,9 @@ where
     // A row is at least `0 0` and a line end, so the text holds at most `bytes / 2 + 1`
     // keys: integer keys far above that can only take the hashed form, at any budget.
     let mut ids_options = options.ids;
+    if reader.layout().ids_mixed_sign {
+        ids_options.kind = ids_options.kind.or(Some(KeyKind::Bytes));
+    }
     ids_options.max_keys = ids_options.max_keys.or(Some(reader.source().len() / 2 + 1));
     let built = build_dictionary(&keys, &ids_options, memory.accountant(), scratch)?;
     if blocks == 0 {
