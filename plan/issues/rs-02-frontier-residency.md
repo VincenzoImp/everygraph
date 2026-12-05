@@ -1,7 +1,7 @@
 ---
 title: Which records stay resident for frontier kernels
 milestone: Research
-labels: type:experiment, area:engine, P2, risk:medium, size:M
+labels: type:experiment, area:engine, P2, risk:medium, size:M, later
 ---
 **Goal.** Decide, by measurement on our compressed records, which records a frontier kernel (BFS, SSSP, k-hop, active-set kernels) should keep resident when only part of the graph fits. This track may end with "not worth it".
 

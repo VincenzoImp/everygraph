@@ -1,7 +1,7 @@
 ---
 title: Pyodide wheels on PyPI
 milestone: 0.x · Interfaces
-labels: type:infra, area:wasm, P2, risk:low, size:S
+labels: type:infra, area:wasm, P2, risk:low, size:S, later
 ---
 **Goal.** `import everygraph` works in Pyodide (JupyterLite, browser notebooks), installed from PyPI.
 

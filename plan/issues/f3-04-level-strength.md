@@ -1,7 +1,7 @@
 ---
 title: How strong is each level: description length per level and a weak flag per split
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P0, risk:medium, size:M
+labels: type:feature, area:community, P0, risk:medium, size:M, later
 ---
 **Goal.** Every stored hierarchy says, per level and per region split, whether it is supported structure or only a subdivision for navigation. The map then draws and captions weak splits as weak ({{#m5-12-honest-map}}), and the `.egmap` levels array carries the flag ({{#f4-01-egmap-freeze}}, item F3).
 

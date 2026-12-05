@@ -1,7 +1,7 @@
 ---
 title: LCC when the data does not fit: chunked triangle listing in bounded memory
 milestone: G · Graphalytics
-labels: type:feature, area:algorithms, P1, risk:high, size:L
+labels: type:feature, area:algorithms, P1, risk:high, size:L, later
 ---
 **Goal.** Local clustering coefficients (Graphalytics definition) run on datasets whose oriented adjacency does not fit the budget, with results identical to the in-memory kernel.
 

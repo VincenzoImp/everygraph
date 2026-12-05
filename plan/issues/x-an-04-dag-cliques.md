@@ -1,7 +1,7 @@
 ---
 title: Topological order, cycles with a witness, and cliques
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:medium, size:M
+labels: type:feature, area:algorithms, P2, risk:medium, size:M, later
 ---
 **Goal.** A topological order of a DAG (or a cycle as proof that none exists), maximal cliques, and k-clique counts, with bounded output.
 

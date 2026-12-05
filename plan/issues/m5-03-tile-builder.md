@@ -1,7 +1,7 @@
 ---
 title: Tile pyramid builder: one sort, per-zoom streams, no edge pass, bounded memory
 milestone: F4 · The map
-labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence
+labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Build the `.egmap` of a 10^9-edge graph under a budget, with the same bytes at any thread count and budget, in a pipeline of stages that each read the previous artifact and can be tested alone.
 

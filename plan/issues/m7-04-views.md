@@ -1,7 +1,7 @@
 ---
 title: Views: saved views, the mask-or-materialize rule from measurement, and views that skip work
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Views that persist (`save()`), that skip whole lists and blocks, and a planner rule for mask against materialized taken from a measured crossover.
 

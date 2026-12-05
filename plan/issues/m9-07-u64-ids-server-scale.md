@@ -1,7 +1,7 @@
 ---
 title: Graphs beyond 2^32 nodes: partition-local u32 ids with a u64 base
 milestone: 0.x · Scale
-labels: type:feature, area:engine, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:engine, P1, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Ingest and run kernels on graphs with more than 2^32 nodes (Software Heritage, Graph500 SCALE 33), with no regression for graphs below 2^32.
 

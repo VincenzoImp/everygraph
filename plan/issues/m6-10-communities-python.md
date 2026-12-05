@@ -1,7 +1,7 @@
 ---
 title: Communities and their levels in Python: Arrow tables and community views
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:python, P0, risk:low, size:M
+labels: type:feature, area:python, P0, risk:low, size:M, later
 ---
 **Goal.** `g.communities()` returns the approved `Communities` object: per-level Arrow tables, the levels of a node, and each community usable wherever a node set is expected. Story 1 of `docs/api-sketch.md` (file → table of communities) runs from Python.
 

@@ -1,7 +1,7 @@
 ---
 title: A cost model across plans, only if the simple planner shows regret
 milestone: Research
-labels: type:experiment, area:engine, P2, risk:medium, size:M
+labels: type:experiment, area:engine, P2, risk:medium, size:M, later
 ---
 **Goal.** Decide whether the planner needs more than its three steps (exact feasibility, the obvious choice, adaptation from rates measured in the run). The question is answered by regret measured on the validation matrix, not by a model's accuracy. This track may end with "not worth it", which is the expected answer.
 

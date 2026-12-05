@@ -1,7 +1,7 @@
 ---
 title: BFS and SSSP on the Graphalytics datasets that do not fit: runs, SLA and what the largest graphs add
 milestone: G · Graphalytics
-labels: type:feature, area:engine, P1, risk:medium, size:M, lab-evidence
+labels: type:feature, area:engine, P1, risk:medium, size:M, lab-evidence, later
 ---
 **Goal.** BFS and SSSP run on the largest Graphalytics datasets, whose adjacency does not fit this host's memory, under the official rules, with the same results as in RAM; each SLA breach is reported with its cause. The out-of-core regime of frontier kernels itself is {{#f2-15-frontier-out-of-core}}, in F2; this issue adds what only the largest datasets need, and the runs.
 

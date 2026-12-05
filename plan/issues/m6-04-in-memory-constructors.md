@@ -1,7 +1,7 @@
 ---
 title: Build graphs from in-memory data
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:python, P1, risk:low, size:S
+labels: type:feature, area:python, P1, risk:low, size:S, later
 ---
 **Goal.** A user who has arrays or a DataFrame gets a `Graph` without writing a file first.
 

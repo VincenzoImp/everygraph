@@ -1,7 +1,7 @@
 ---
 title: Release v0.1.0
 milestone: F5 · Packages and v0.1 launch
-labels: type:infra, area:launch, P0, risk:low, size:M
+labels: type:infra, area:launch, P0, risk:low, size:M, later
 ---
 **Goal.** Publish v0.1.0 on PyPI, crates.io, npm and GitHub: the first release with frozen formats and a stable public API, with launch material in which every claim links to a reproducible result. Unfrozen pre-releases of the engine, the command line and Python come before it ({{#f2-98-pre-release}}).
 

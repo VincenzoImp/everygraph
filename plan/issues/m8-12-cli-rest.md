@@ -1,7 +1,7 @@
 ---
 title: Command line: map, open, doctor, stopping, completions; g.map().show() in Python
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:cli, P0, risk:low, size:M
+labels: type:feature, area:cli, P0, risk:low, size:M, later
 ---
 **Goal.** The command line of 0.1 is complete: `everygraph map` and `everygraph open` give a map in the browser, `doctor` says what the machine offers, a stop is always clean, and the binary installs with completions. From Python, `g.map().show()` does the same as `map` and `open`.
 

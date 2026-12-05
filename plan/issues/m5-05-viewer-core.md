@@ -1,7 +1,7 @@
 ---
 title: Viewer core: WebGL2 renderer and tile loader
 milestone: F4 · The map
-labels: type:feature, area:viewer, P0, risk:medium, size:L, lab-evidence
+labels: type:feature, area:viewer, P0, risk:medium, size:L, lab-evidence, later
 ---
 **Why.** The lab viewer shows a dependency-free WebGL2 page is enough for regions, nodes and edges with smooth zoom. It also showed what to fix: animated zooms fetch every intermediate level (up to 146 tiles per step) and there is no usable software-rendering path.
 

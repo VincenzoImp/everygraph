@@ -1,7 +1,7 @@
 ---
 title: Power-diagram cells against nested discs, measured end to end
 milestone: Research
-labels: type:experiment, area:map, P2, risk:low, size:M
+labels: type:experiment, area:map, P2, risk:low, size:M, later
 ---
 **Goal.** Decide whether a "cells" map mode is worth its code, from the whole pipeline, not the layout alone. This track may end with "not worth it".
 

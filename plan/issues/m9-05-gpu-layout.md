@@ -1,7 +1,7 @@
 ---
 title: Optional GPU acceleration for layout, native and WebGPU
 milestone: Research
-labels: type:experiment, area:map, P2, risk:medium, size:M
+labels: type:experiment, area:map, P2, risk:medium, size:M, later
 ---
 **Goal.** Decide, with measurements, whether an optional GPU path for layout (native and in the browser) is worth its code. The engine never requires a GPU.
 

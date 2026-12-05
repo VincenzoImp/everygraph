@@ -1,7 +1,7 @@
 ---
 title: Read-only GQL / openCypher by bridging to an embedded engine
 milestone: 0.x · Interfaces
-labels: type:feature, area:query, P2, risk:high, size:L
+labels: type:feature, area:query, P2, risk:high, size:L, later
 ---
 **Goal.** Analysts who expect pattern matching can run read-only GQL or Cypher on an Everygraph graph, through an existing embedded engine, if users ask for it.
 

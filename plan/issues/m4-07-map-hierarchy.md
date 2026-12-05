@@ -1,7 +1,7 @@
 ---
 title: Map hierarchy: hard child bound, hub-heavy graphs, layout comparison
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P0, risk:high, size:M, lab-evidence
+labels: type:feature, area:community, P0, risk:high, size:M, lab-evidence, later
 ---
 **Goal.** The map tree that the layout reads has a hard bound on children per parent on every graph, hub-heavy ones included, and every derived region carries its kind. The remaining open questions of the built shaping are answered.
 

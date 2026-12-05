@@ -1,7 +1,7 @@
 ---
 title: Python 0.1 core: configuration, cancellation, did-you-mean, the plan
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:python, P0, risk:medium, size:M
+labels: type:feature, area:python, P0, risk:medium, size:M, later
 ---
 **Goal.** The Python surface of 0.1 around the methods that {{#f1-14-python-from-registry}} derives from the registry. A user configures nothing: `eg.read(...)`, `g.pagerank()`, `g.explain()`; `eg.config(memory=...)` only if they want another budget.
 

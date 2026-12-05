@@ -1,7 +1,7 @@
 ---
 title: A differentially private map export
 milestone: Research
-labels: type:experiment, area:map, P2, risk:high, size:M
+labels: type:experiment, area:map, P2, risk:high, size:M, later
 ---
 **Goal.** Decide whether a map can be shared with a formal privacy guarantee, beyond the k-threshold merging of `reveal="summary"` ({{#m5-15-summary-export}}). This track may end with "not worth it".
 

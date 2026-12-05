@@ -1,7 +1,7 @@
 ---
 title: Domain integrations: GraphSense, OpenAleph, research datasets
 milestone: 0.x · Project
-labels: type:feature, area:interop, P2, risk:medium, size:M
+labels: type:feature, area:interop, P2, risk:medium, size:M, later
 ---
 **Goal.** Specialists get a macro view of their own data in the tools they already use, so Everygraph has real users without competing with mature domain platforms.
 

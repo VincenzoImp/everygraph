@@ -1,7 +1,7 @@
 ---
 title: 0.x epic: the algorithm catalog after 0.2
 milestone: 0.x · Analytics
-labels: type:epic, area:algorithms, P1
+labels: type:epic, area:algorithms, P1, later
 ---
 Tracking issue for the later thread "Analytics".
 

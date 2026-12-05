@@ -1,7 +1,7 @@
 ---
 title: Community comparison and inspection tools
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:community, P2, risk:low, size:S
+labels: type:feature, area:community, P2, risk:low, size:S, later
 ---
 **Why.** Users need to judge a partition, compare runs and parameters, and export results — beyond a single modularity number.
 

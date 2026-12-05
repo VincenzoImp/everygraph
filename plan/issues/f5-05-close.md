@@ -1,7 +1,7 @@
 ---
 title: F5 close: dogfood, simplification pass, official window, report
 milestone: F5 · Packages and v0.1 launch
-labels: type:infra, area:foundations, P0, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:M, later
 ---
 **Goal.** Close F5 as every milestone closes (CLAUDE.md § 6, § 10), and leave 0.1 with no unused or duplicated code.
 

@@ -1,7 +1,7 @@
 ---
 title: Professional trademark and freedom-to-operate opinions, advisable before 0.1
 milestone: F5 · Packages and v0.1 launch
-labels: type:decision, area:launch, P1, risk:high, size:S
+labels: type:decision, area:launch, P1, risk:high, size:S, later
 ---
 **Goal.** Professional answers on the name and on two patents, recorded before the first release, or the reason they were skipped.
 

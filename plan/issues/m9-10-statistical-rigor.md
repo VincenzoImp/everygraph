@@ -1,7 +1,7 @@
 ---
 title: Statistical rigor: significance of communities and SBM on the coarsened graph
 milestone: 0.x · Analytics
-labels: type:experiment, area:community, P2, risk:medium, size:L
+labels: type:experiment, area:community, P2, risk:medium, size:L, later
 ---
 **Goal.** Users who need statistical evidence for their communities get it at scale: a measure of significance per level and per community, and a recipe to check our hierarchy against a stochastic block model.
 

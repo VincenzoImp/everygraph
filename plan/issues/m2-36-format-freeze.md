@@ -1,7 +1,7 @@
 ---
 title: Freeze the .eg format for 0.1: every byte-level decision taken, a compatibility corpus in CI
 milestone: F5 · Packages and v0.1 launch
-labels: type:spec, area:format, P0, risk:medium, size:M
+labels: type:spec, area:format, P0, risk:medium, size:M, later
 ---
 **Goal.** Release 0.1 promises that the files it writes stay readable. The freeze is the act that makes that promise: every `.eg` byte decision, taken in F1, is checked as written into `docs/spec/`, each specification states the version it freezes, and a corpus of files written by the release candidate is opened by every later reader in CI. The act is in F5, once the product ingest that writes the format is measured ({{#f2-06-ingest-product}}) and the release candidate exists; the decisions stay in F1.
 

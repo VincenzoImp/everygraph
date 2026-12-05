@@ -1,7 +1,7 @@
 ---
 title: G epic: LDBC Graphalytics, every algorithm on every dataset
 milestone: G · Graphalytics
-labels: type:epic, area:bench, P1
+labels: type:epic, area:bench, P1, later
 ---
 Tracking issue for track G (`docs/research/review-2026-12/REPORT.md` § 9.2).
 

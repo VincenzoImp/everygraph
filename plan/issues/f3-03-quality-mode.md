@@ -1,7 +1,7 @@
 ---
 title: Leiden quality mode and default iterations, decided by measurement
 milestone: F3 · Communities and hierarchy
-labels: type:experiment, area:community, P1, risk:medium, size:M
+labels: type:experiment, area:community, P1, risk:medium, size:M, later
 ---
 **Goal.** Decide, from interleaved A/B runs on the six graph families, what the default run and the quality mode of `g.communities()` do: iterations, prolongation, refinement rule and when disconnected communities are split. Then build that definition and nothing else.
 

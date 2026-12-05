@@ -1,7 +1,7 @@
 ---
 title: Out-of-core query path: pinned offsets, frontier reads, point-to-point pruning
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence
+labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Point queries and paths stay useful when the graph is several times the budget.
 

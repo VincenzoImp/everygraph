@@ -1,7 +1,7 @@
 ---
 title: Leiden beyond RAM, deterministic, with the in-RAM bits
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence
+labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence, later
 ---
 **Goal.** Deterministic Leiden runs on a graph whose Leiden state and levels do not fit the budget, keeps the O(n) state in RAM (semi-external), reads the graph through the product source, and gives the same bits as in RAM at every budget the planner accepts. Bytes read fall smoothly as the budget grows.
 

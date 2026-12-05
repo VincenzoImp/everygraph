@@ -1,7 +1,7 @@
 ---
 title: Minimum spanning forest, biconnected components, articulation points and bridges
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P1, risk:medium, size:M
+labels: type:feature, area:algorithms, P1, risk:medium, size:M, later
 ---
 **Goal.** Minimum spanning forests and the biconnected structure of a graph (components, articulation points, bridges), deterministic, in memory and streamed where the method allows.
 

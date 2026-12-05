@@ -1,7 +1,7 @@
 ---
 title: Showcase map 2: the OpenAlex citation graph
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:launch, P1, risk:medium, size:L
+labels: type:feature, area:launch, P1, risk:medium, size:L, later
 ---
 **Goal.** A map of science at full scale on open data: a billion-edge citation graph, directed, with years, built on one machine under a budget.
 

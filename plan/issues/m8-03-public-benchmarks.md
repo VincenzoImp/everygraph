@@ -1,7 +1,7 @@
 ---
 title: Public, reproducible benchmark report and the comparison protocol
 milestone: F5 · Packages and v0.1 launch
-labels: type:docs, area:bench, P0, risk:medium, size:L, lab-evidence
+labels: type:docs, area:bench, P0, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** Every kernel of 0.1 has an official like-for-like comparison with the best known implementation, every gap is recorded with its cause and an issue, and anyone can reproduce the tables with one kit. This issue owns the comparison protocol for the whole project.
 

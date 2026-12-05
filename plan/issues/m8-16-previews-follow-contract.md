@@ -1,7 +1,7 @@
 ---
 title: The terminal, notebook, export and viewer previews follow the UX contract
 milestone: F5 · Packages and v0.1 launch
-labels: type:docs, area:cli, P2, risk:low, size:M
+labels: type:docs, area:cli, P2, risk:low, size:M, later
 ---
 **Goal.** The approved preview pages show what `docs/ux-contract.md` decided, and a docs check keeps retired forms out.
 

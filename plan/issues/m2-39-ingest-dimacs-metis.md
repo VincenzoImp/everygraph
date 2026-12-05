@@ -1,7 +1,7 @@
 ---
 title: Ingest reads the DIMACS shortest-path and METIS graph formats
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:ingest, P2, risk:low, size:S
+labels: type:feature, area:ingest, P2, risk:low, size:S, later
 ---
 **Why.** Two standard public graph formats cannot be ingested without a conversion step (found in {{#m1-10-graph-families}}):
 - the 9th DIMACS challenge format of the road graphs with real weights (`usa-road-d-ny`, `usa-road-d-usa`): `c` comment lines, a `p sp n m` line, then `a u v w` per arc. The text reader takes `a` for the source column;

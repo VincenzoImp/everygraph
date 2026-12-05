@@ -1,7 +1,7 @@
 ---
 title: Node-pair similarity scores and partition comparison
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:low, size:M
+labels: type:feature, area:algorithms, P2, risk:low, size:M, later
 ---
 **Goal.** Similarity scores for node pairs (common neighbours, Jaccard, Adamic–Adar, resource allocation) and the comparison of two partitions (NMI, ARI, element-centric similarity).
 
