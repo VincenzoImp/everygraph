@@ -37,7 +37,8 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par, reserve,
+    MemorySource, NoDirect, PROCESS_RESERVE, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
+    reserve,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request, Stage, Tier,
@@ -3142,7 +3143,7 @@ fn every_entry_declares_what_the_engine_reads() {
         assert!(
             item.flags
                 .iter()
-                .any(|(f, entry)| *f == flag && std::ptr::eq(*entry, *e))
+                .any(|(f, listed)| *f == flag && std::ptr::eq(listed.entry, *e))
         );
         // A result's key selects its entry again.
         let found = everygraph_engine::operation(e.name, [(flag, "true")]).unwrap();
@@ -4373,5 +4374,557 @@ fn plans_do_not_saturate_at_the_largest_counts() {
                 assert!(a < 1 << 60 && a > b, "{what}: {a} against {b}");
             }
         }
+    }
+}
+
+// ---- Admission ------------------------------------------------------------------------
+
+/// An operation whose kernel counts first, declared as a crate of algorithms declares
+/// one: it counts the entries it keeps (all, those of an even target, or those of target
+/// 0), says so at its checkpoint, and only then holds 8 bytes for each. Its entry bounds
+/// them by 8 bytes an entry, which keeping all reaches. After the checkpoint it also
+/// holds 64 bytes a node that it does not count there: an upper bound to the end.
+mod counting {
+    use everygraph_core::{Memory, NodeArray};
+    use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
+    use everygraph_kernels::operation::{
+        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
+        Lanes, Output, Param, Pass, Returns, Schema, Times, Work, kind,
+    };
+
+    static PARAMS: [Param; 1] = [Param::choice(
+        "keep",
+        &["all", "even", "first"],
+        "all",
+        "the entries it keeps, by their target",
+    )];
+
+    const KEEP: Arg<kind::Choice> = Arg::new(&PARAMS, "keep");
+
+    pub(super) static COUNTING: Entry = Entry::new(
+        "counting",
+        Category::Structure,
+        "the entries of each node that it keeps",
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "kept",
+            ColumnType::U64,
+            "the entries kept",
+        )])),
+        |_, _: &Counts| Work {
+            step: "count and keep",
+            holders: vec![
+                Holder::exact("counts", Bytes::nodes(8), &["counts"]),
+                Holder::upper("kept entries", Bytes::ZERO.and_entries(8)),
+                Holder::upper("spare", Bytes::nodes(64)),
+            ],
+            readers: 1,
+            passes: vec![Pass::scan("entries", Times::exactly(1))],
+        },
+        &Counting,
+    )
+    .params(&PARAMS)
+    .checkpoint();
+
+    struct Counting;
+
+    impl Kernel for Counting {
+        fn run<S: Source>(
+            &self,
+            args: &Args,
+            lanes: &Lanes<'_, '_, '_, S>,
+            memory: &Memory,
+        ) -> Result<Output, Error> {
+            let n = lanes.out.nodes() as usize;
+            let keep = args.get(KEEP);
+            let mut counts = NodeArray::try_from_fn(memory, "counts", n, |_| 0_u64)?;
+            lanes.out.scan(
+                one_segment_mut(&mut counts)?,
+                all,
+                |(): &mut (), o, i, row, _| {
+                    let kept = row.list.iter().filter(|v| match keep {
+                        "all" => true,
+                        "even" => v.index() % 2 == 0,
+                        _ => v.index() == 0,
+                    });
+                    o[i] = kept.count() as u64;
+                },
+            )?;
+            let kept: u64 = counts.iter().sum();
+            lanes
+                .checkpoint
+                .reached(&[("kept entries", 8 * kept)])
+                .map_err(|e| Error::Memory(e.into()))?;
+            let _entries = NodeArray::try_from_fn(memory, "kept entries", kept as usize, |i| i)?;
+            let _spare = NodeArray::try_from_fn(memory, "spare", 8 * n, |i| i)?;
+            Ok(Output::column("kept", Column::U64(counts)))
+        }
+    }
+}
+
+/// The ledger of a process that holds its own part of the reserve and `held` bytes for an
+/// open graph, as Python's does.
+fn process(limit: u64, held: u64) -> Arc<Budget> {
+    let root = Arc::new(Budget::new(limit));
+    for (purpose, bytes) in [("the process itself", PROCESS_RESERVE), ("a graph", held)] {
+        root.try_reserve(purpose, MemoryKind::Anonymous, bytes)
+            .unwrap();
+    }
+    root
+}
+
+/// What a call left: the result's bits or the error of its run, the estimate its run
+/// recorded, the phases that began, and what the process's ledger held while the grant
+/// lived.
+struct Admitted {
+    plan: Plan,
+    out: Result<Vec<u64>, RunError>,
+    estimate: Option<u64>,
+    began: usize,
+    claimed: u64,
+}
+
+/// Plans `op` on `s` under `budget` inside `root`, admits it and runs it in its grant;
+/// the refusal of a plan that is not admitted.
+fn admitted(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    root: &Arc<Budget>,
+) -> Result<Admitted, Box<Refusal>> {
+    let mut session = Session::new();
+    let ask = request(budget, Force::default()).within(root, s.graph().held);
+    let plan = planner::plan(op, &s.graph(), &machine(), &ask).unwrap();
+    let before = root.used();
+    let grant = plan.admit(root, &mut session)?;
+    let claimed = root.used() - before;
+    let began = AtomicUsize::new(0);
+    let lists = s.lists(grant.plan().regime() == Regime::Mapped);
+    let begin = |_: &planner::Phase| {
+        began.fetch_add(1, Ordering::Relaxed);
+    };
+    let memory = grant.memory();
+    let out = execute(grant.plan(), &lists, &memory, &mut session, &begin, None);
+    let estimate = out.as_ref().ok().and_then(|o| o.run.estimate);
+    let out = out.map(|o| bits(&o));
+    assert!(grant.peak() <= grant.plan().budget(), "{}", op.name());
+    Ok(Admitted {
+        plan: grant.plan().clone(),
+        out,
+        estimate,
+        began: began.into_inner(),
+        claimed,
+    })
+}
+
+/// Admission in three bands (ADR 0031, step 1; ux-contract P-22), for every entry that
+/// declares a checkpoint, the registry's and one made here, on several graphs. With
+/// `high` the plan's peak and `least` what it holds until its checkpoint: a budget of
+/// `high` runs; one below `least` is refused before any work, naming `high`; one in
+/// between runs to the checkpoint, and there
+/// continues, or is refused with `when: "checkpoint"` and the exact smallest budget S:
+/// every budget below S is refused there naming S, and S runs, with S as the estimate
+/// its result records. A grant holds the whole budget until the run is decided. A refusal at either point leaves the ledger at what
+/// it held before the call, and the graph file byte for byte, which `verify --deep`
+/// accepts.
+#[test]
+fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_trace() {
+    use everygraph_format::verify::{Depth, verify};
+
+    let mut entries = everygraph_engine::operations();
+    entries.push(&counting::COUNTING);
+    let mut decided = [0, 0];
+    for s in [small(), star(300), path(300), band(2000)] {
+        let file = s.file.source().as_slice().unwrap().to_vec();
+        let held = s.graph().held;
+        let calls = entries
+            .iter()
+            .filter(|e| e.checkpoint)
+            .flat_map(|e| e.variants(s.nodes() / 2));
+        for op in calls {
+            let what = format!("{} {:?} on {} nodes", op.name(), op.parameters(), s.nodes());
+            let root = process(PLENTY, held);
+            let baseline = root.used();
+            let unchanged = |what: &str| {
+                assert_eq!(root.used(), baseline, "{what}");
+                assert_eq!(s.file.source().as_slice().unwrap(), &file[..], "{what}");
+                let source = MemorySource::new(file.clone());
+                let report = verify(&source, Depth::Deep, &Memory::unlimited()).unwrap();
+                assert!(report.is_intact(), "{what}");
+            };
+            let wide = admitted(&s, &op, PLENTY, &root).unwrap();
+            let expected = wide.out.unwrap();
+            let (least, high) = (wide.plan.counting_bytes(), wide.plan.peak_bytes());
+            assert!(least < high, "{what}: nothing to count");
+            assert_eq!(wide.plan.band(), planner::Band::Run, "{what}");
+
+            // Within the budget: it runs, on a claim of its peak.
+            let fits = admitted(&s, &op, high, &root).unwrap();
+            assert_eq!(fits.plan.band(), planner::Band::Run, "{what}");
+            assert_eq!(fits.claimed, high - held - PROCESS_RESERVE, "{what}");
+            assert_eq!(fits.out.unwrap(), expected, "{what}");
+
+            // The least above the budget: refused before any work.
+            let refused = admitted(&s, &op, least - 1, &root).err().unwrap();
+            assert_eq!(refused.when, planner::When::Before, "{what}");
+            let named = refused.shortfall.unwrap().smallest_budget_bytes;
+            assert_eq!(named, Some(high), "{what}");
+            assert!(!refused.to_json().contains("\"when\""), "{what}");
+            unchanged(&what);
+
+            // In between: decided at the checkpoint, with the exact smallest budget.
+            let (mut exact, mut smallest) = (None, None);
+            let step = ((high - least) / 16).max(1);
+            let mut budgets: Vec<u64> = (least..high).step_by(step as usize).collect();
+            budgets.push(high - 1);
+            for b in budgets {
+                let run = admitted(&s, &op, b, &root).unwrap();
+                assert_eq!(run.plan.band(), planner::Band::Checkpoint, "{what} at {b}");
+                assert_eq!(run.claimed, b - held - PROCESS_RESERVE, "{what} at {b}");
+                assert_eq!(run.began, 1, "{what} at {b}");
+                let doc = json(&run.plan.to_json());
+                check_schema("plan:1", &doc);
+                let peak = &doc["estimate"]["peak_memory_bytes"];
+                assert_eq!(
+                    (doc["fits"].as_bool(), peak["high"].as_u64()),
+                    (Some(true), Some(b))
+                );
+                assert!(run.plan.to_string().contains("decided after counting"));
+                match run.out {
+                    Ok(bits) => {
+                        assert_eq!(bits, expected, "{what} at {b}");
+                        assert!(
+                            exact.is_none_or(|s| s <= b),
+                            "{what}: ran at {b} below {exact:?}"
+                        );
+                        exact = exact.or(Some(b));
+                        // The estimate of a run that counted is the peak of what it counted.
+                        let counted = run.estimate.unwrap();
+                        assert!(counted <= b, "{what} at {b}: {counted}");
+                        assert!(smallest.is_none_or(|s| s == counted), "{what} at {b}");
+                        decided[0] += 1;
+                    }
+                    Err(RunError::Refused(r)) => {
+                        assert_eq!(r.when, planner::When::Checkpoint, "{what} at {b}");
+                        let doc = json(&r.to_json());
+                        check_schema("error:1", &doc);
+                        assert_eq!(doc["when"], "checkpoint");
+                        assert_eq!(doc["changed"], false);
+                        let shortfall = r.shortfall.unwrap();
+                        assert_eq!(shortfall.budget_bytes, b);
+                        let named = shortfall.smallest_budget_bytes.unwrap();
+                        assert!(b < named && named <= high, "{what} at {b}: {named}");
+                        assert!(smallest.is_none_or(|s| s == named), "{what} at {b}");
+                        smallest = Some(named);
+                        assert!(exact.is_none(), "{what}: refused at {b} above {exact:?}");
+                        // The budget it names runs, and one byte less does not.
+                        let at = admitted(&s, &op, named, &root).unwrap();
+                        assert_eq!(at.out.unwrap(), expected, "{what} at {named}");
+                        let below = admitted(&s, &op, named - 1, &root).unwrap();
+                        let Err(RunError::Refused(again)) = below.out else {
+                            panic!("{what}: ran below {named}");
+                        };
+                        let again = again.shortfall.unwrap().smallest_budget_bytes;
+                        assert_eq!(again, Some(named), "{what}");
+                        decided[1] += 1;
+                    }
+                    Err(e) => panic!("{what} at {b}: {e}"),
+                }
+                unchanged(&what);
+            }
+        }
+    }
+    assert!(decided[0] > 0 && decided[1] > 0, "{decided:?}");
+}
+
+/// The plan of a run that counted is the plan of the run as it runs: on its threads, in
+/// its regime and on its tier, also where the same call planned afresh with those counts
+/// would choose another regime or more threads. Here the page cache can keep the edges
+/// beside what the run counted, and not beside its upper bound: the run streams, and its
+/// plan at the checkpoint counts the stream.
+#[test]
+fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_and_tier() {
+    let op = counting::COUNTING.call([]).unwrap();
+    let ask = request(PLENTY, Force::default());
+    for (nodes, entries) in [(1000, 50_000), (1 << 20, 1 << 26)] {
+        let mut g = counted_graph(nodes, entries, 1000, false, false);
+        g.stored = Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        });
+        let in_memory = planner::plan(&op, &g, &machine(), &ask).unwrap();
+        assert_eq!(in_memory.regime(), Regime::InMemory);
+        let available = in_memory.peak_bytes() + g.data_bytes - 1;
+        let m = Machine {
+            memory: Some(SystemMemory::new(1 << 50, available, None, None)),
+            ..machine()
+        };
+        let p = planner::plan(&op, &g, &m, &ask).unwrap();
+        assert_eq!(p.regime(), Regime::Streamed, "{p}");
+        let counted = p.counted(&[("kept entries", 0)]);
+        assert_eq!(
+            (counted.threads(), counted.regime(), counted.tier()),
+            (p.threads(), p.regime(), p.tier())
+        );
+        assert!(counted.fits() && counted.peak_bytes() + 8 * entries <= p.peak_bytes());
+        assert_eq!(counted.counting_bytes(), counted.peak_bytes());
+        // A run admitted to its checkpoint took fewer threads to fit: it keeps them.
+        let one = Force {
+            threads: Some(threads(1)),
+            ..Force::default()
+        };
+        let high = planner::plan(&op, &g, &machine(), &request(PLENTY, one)).unwrap();
+        let below = request(high.peak_bytes() - 1, Force::default());
+        let p = planner::plan(&op, &g, &machine(), &below).unwrap();
+        assert_eq!(
+            (p.band(), p.threads().get()),
+            (planner::Band::Checkpoint, 1)
+        );
+        let counted = p.counted(&[("kept entries", 0)]);
+        assert!(counted.fits() && counted.threads() == p.threads());
+    }
+}
+
+/// A call whose memory another call took between its plan and its admission is planned
+/// again in exactly what the ledger has left: it is granted that plan, on fewer threads,
+/// down to the smallest budget of the call, and one byte below it is refused before any
+/// work, naming that budget and the budget it had.
+#[test]
+fn a_call_whose_memory_another_took_is_planned_again_in_what_is_left() {
+    let g = counted_graph(1 << 20, 1 << 27, 1 << 10, false, false);
+    let op = pagerank("full");
+    let ask = |root: &Budget| Request::default().within(root, g.held);
+    let plan = |request: &Request| planner::plan(&op, &g, &machine(), request).unwrap();
+    let alone = plan(&ask(&process(u64::MAX, g.held)));
+    let peak = alone.peak_bytes();
+    let smallest = plan(&request(1, Force::default()))
+        .refusal()
+        .and_then(|r| r.shortfall)
+        .and_then(|s| s.smallest_budget_bytes)
+        .unwrap();
+    assert!(alone.threads().get() > 1 && smallest < peak);
+    let own = g.held + PROCESS_RESERVE;
+    for taken in [
+        0,
+        1,
+        (peak - smallest) / 2,
+        peak - smallest,
+        peak - smallest + 1,
+    ] {
+        // The ledger has room for the call alone, on all its threads.
+        let root = process(peak, g.held);
+        let first = plan(&ask(&root));
+        assert_eq!((first.budget(), first.threads()), (peak, alone.threads()));
+        root.try_reserve("another call", MemoryKind::Anonymous, taken)
+            .unwrap();
+        let left = peak - taken;
+        match first.admit(&root, &mut Session::new()) {
+            Ok(grant) => {
+                let p = grant.plan();
+                assert!(left >= smallest, "granted with {left} left");
+                assert_eq!(p.budget(), left);
+                assert_eq!(p.threads() < first.threads(), taken > 0);
+                assert_eq!(root.used(), own + taken + p.peak_bytes() - own);
+                assert!(p.peak_bytes() <= left);
+            }
+            Err(refusal) => {
+                assert_eq!(left, smallest - 1, "refused with {left} left");
+                let shortfall = refusal.shortfall.unwrap();
+                assert_eq!(shortfall.budget_bytes, left);
+                assert_eq!(shortfall.smallest_budget_bytes, Some(smallest));
+                assert_eq!(refusal.when, planner::When::Before);
+                assert_eq!(root.used(), own + taken);
+            }
+        }
+    }
+}
+
+/// A plan that drops what its session keeps is admitted after the drop: the ledger gets
+/// the copy back first, and then holds the whole plan in one claim, also when it had no
+/// room for the claim beside the copy.
+#[test]
+fn what_a_plan_drops_is_given_back_before_its_claim() {
+    let s = path(20_001);
+    let held = s.graph().held;
+    let own = held + PROCESS_RESERVE;
+    let root = process(PLENTY, held);
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        ..one
+    };
+    let mut session = Session::new();
+    let plan = |op: &Call, budget: u64, force: Force, session: &Session| {
+        let ask = session.request(&s.lists(false), request(budget, force));
+        let ask = ask.within(&root, held + session.held_bytes());
+        planner::plan(op, &s.graph(), &machine(), &ask).unwrap()
+    };
+    let run = |grant: &planner::Grant, session: &mut Session| {
+        let lists = s.lists(grant.plan().regime() == Regime::Mapped);
+        bits(
+            &execute(
+                grant.plan(),
+                &lists,
+                &grant.memory(),
+                session,
+                &|_| {},
+                None,
+            )
+            .unwrap(),
+        )
+    };
+    let first = plan(&search(0, None, "out"), PLENTY, raw, &session);
+    let grant = first.admit(&root, &mut session).unwrap();
+    run(&grant, &mut session);
+    drop(grant);
+    let copy = session.raw_bytes().expect("the copy is built");
+    assert_eq!(root.used(), own + copy);
+
+    let core = kcore();
+    let peak = plan(&core, PLENTY, one, &Session::new()).peak_bytes();
+    // Other calls leave the ledger less than the plan claims, until the copy is dropped.
+    let left = (peak - own).saturating_sub(copy);
+    let others = PLENTY - root.used() - left;
+    root.try_reserve("other calls", MemoryKind::Anonymous, others)
+        .unwrap();
+    let second = plan(&core, peak, one, &session);
+    assert!(second.fits() && second.drops(Rep::Raw), "{second}");
+    assert_eq!(second.budget(), peak);
+    let grant = second.admit(&root, &mut session).unwrap();
+    assert!(session.raw_bytes().is_none());
+    assert_eq!(root.used(), others + peak);
+    assert_eq!(
+        run(&grant, &mut session),
+        bits(&s.in_memory(&core).unwrap())
+    );
+}
+
+/// What a thread found of its call: its number, what went wrong, and for a call that was
+/// refused the smallest budget its refusal names.
+type Outcome = (usize, Result<(), String>, Option<Option<u64>>);
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Calls admitted at once from several threads into one ledger (ADR 0031, "Promise
+    /// 2"), on synthetic counts: each plans in what the ledger has left, at its default
+    /// or at a budget it asks for, and is granted or refused before any work. The grants
+    /// together stay within the ledger: every call that was granted then reserves all
+    /// that its plan counts, at the same time as the others, and none is refused. A call
+    /// that was refused names a smallest budget, at which it is admitted once the others
+    /// have given their grants back. At the end the ledger holds what it held before.
+    #[test]
+    fn calls_admitted_at_once_are_never_granted_what_only_one_can_have(
+        g in counts(),
+        calls in prop::collection::vec((any::<prop::sample::Index>(), 0..5_u64), 2..7),
+        share in 1..40_u64,
+    ) {
+        let ops = operations(g.nodes);
+        let ask = |budget: Option<u64>, root: &Budget| Request {
+            memory: budget.map(|b| (b, Origin::Argument)),
+            ..Request::default()
+        }
+        .within(root, g.held);
+        let plan = |op: &Call, request: &Request| planner::plan(op, &g, &machine(), request).unwrap();
+        let unlimited = process(u64::MAX, g.held);
+        let peaks: Vec<u64> = calls
+            .iter()
+            .map(|(pick, _)| plan(&ops[pick.index(ops.len())], &ask(None, &unlimited)).peak_bytes())
+            .collect();
+        // A ledger that holds from a tenth of the largest call to all of them.
+        let all: u64 = peaks.iter().sum();
+        let limit = (all / 10 * share / 4).max(PROCESS_RESERVE + g.held + 1);
+        let root = process(limit, g.held);
+        let baseline = root.used();
+        let (start, hold) = (std::sync::Barrier::new(calls.len()), std::sync::Barrier::new(calls.len()));
+        // A thread that panics between the barriers leaves the others waiting: each
+        // returns what it found instead.
+        let outcomes: Vec<Outcome> =
+            std::thread::scope(|scope| {
+                let threads: Vec<_> = calls
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (pick, part))| {
+                        let (root, ops, peaks, start, hold) = (&root, &ops, &peaks, &start, &hold);
+                        let (ask, plan) = (&ask, &plan);
+                        scope.spawn(move || {
+                            let op = &ops[pick.index(ops.len())];
+                            // Its default, or a part of what it needs with all its threads.
+                            let budget = (*part > 0).then(|| (peaks[i] / 4 * part).min(limit));
+                            start.wait();
+                            let admitted =
+                                plan(op, &ask(budget, root)).admit(root, &mut Session::new());
+                            let used = admitted.as_ref().map(|grant| {
+                                let p = grant.plan();
+                                let ledger = (p.peak_bytes() - p.reserve()).saturating_sub(g.held);
+                                let run = grant.memory().reserve("its run", MemoryKind::Anonymous, ledger);
+                                (p.fits() && p.peak_bytes() <= p.budget(), run)
+                            });
+                            hold.wait();
+                            let found = match &used {
+                                Ok((false, _)) => Err(format!("{}: granted a plan that does not fit", op.name())),
+                                Ok((_, Err(e))) => Err(format!("{} was granted, then: {e}", op.name())),
+                                _ if root.used() > root.limit() => Err("the ledger is past its limit".to_owned()),
+                                _ => Ok(()),
+                            };
+                            drop(used);
+                            let named = admitted
+                                .err()
+                                .map(|r| r.shortfall.and_then(|s| s.smallest_budget_bytes));
+                            (i, found, named)
+                        })
+                    })
+                    .collect();
+                threads.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+        for (_, found, _) in &outcomes {
+            prop_assert_eq!(found, &Ok(()));
+        }
+        let refused = outcomes.into_iter().filter_map(|(i, _, named)| Some((i, named?)));
+        prop_assert_eq!(root.used(), baseline);
+        for (i, named) in refused {
+            let op = &ops[calls[i].0.index(ops.len())];
+            // No budget is named for an operation that cannot run, or has no bound.
+            let Some(smallest) = named else { continue };
+            let grant = plan(op, &ask(Some(smallest), &root)).admit(&root, &mut Session::new());
+            prop_assert!(grant.is_ok(), "{} at its smallest budget {smallest}", op.name());
+            drop(grant);
+            prop_assert_eq!(root.used(), baseline);
+        }
+    }
+
+    /// A call inside a ledger plans in the smaller of its budget and what the ledger
+    /// leaves it; its default is the default of the system's figures now, so a later
+    /// call is bounded by what is available when it starts, not when the process took its
+    /// budget.
+    #[test]
+    fn a_call_inside_a_ledger_plans_in_what_the_ledger_and_the_system_leave(
+        g in counts(),
+        pick in any::<prop::sample::Index>(),
+        (limit, elsewhere, available) in (0..1_u64 << 40, 0..1_u64 << 40, 0..1_u64 << 40),
+        asked in prop::option::of(0..1_u64 << 40),
+    ) {
+        let ops = operations(g.nodes);
+        let op = &ops[pick.index(ops.len())];
+        let total = 1 << 41;
+        let figures = SystemMemory::new(total, available, None, None);
+        let m = Machine { memory: Some(figures), ..machine() };
+        let limit = limit.max(PROCESS_RESERVE + g.held + elsewhere);
+        let root = process(limit, g.held);
+        root.try_reserve("other calls", MemoryKind::Anonymous, elsewhere).unwrap();
+        let request = Request {
+            memory: asked.map(|b| (b, Origin::Argument)),
+            ..Request::default()
+        }
+        .within(&root, g.held);
+        prop_assert_eq!(request.elsewhere, elsewhere);
+        let p = planner::plan(op, &g, &m, &request).unwrap();
+        let room = limit.max(asked.unwrap_or(0)) - elsewhere;
+        // Alone, its default is the system's.
+        let alone = planner::plan(op, &g, &m, &Request::default()).unwrap();
+        let budget = asked.unwrap_or_else(|| alone.budget());
+        prop_assert_eq!(p.budget(), budget.min(room));
     }
 }

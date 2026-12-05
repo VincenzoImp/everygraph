@@ -548,8 +548,9 @@ fn check_adjacency<S: ByteSource + Sync>(
         digest: graph && declared.is_some(),
         sums: true,
     };
-    let (scan, _groups) = match scan(&index, &data, events.as_ref(), memory, pass) {
-        Ok(scan) => scan,
+    // One value, whose fields drop in order: the scan, then its reservation.
+    let scanned = match scan(&index, &data, events.as_ref(), memory, pass) {
+        Ok(scanned) => scanned,
         Err(Stop::Bad(node, what)) => {
             report.problem(Some(&data_name), format!("node {node}: {what}"));
             return Ok(None);
@@ -560,6 +561,7 @@ fn check_adjacency<S: ByteSource + Sync>(
         }
         Err(Stop::Read(e)) => return Err(e),
     };
+    let scan = &scanned.0;
     let Some(declared) = declared else {
         // A result's adjacency is an undirected graph whose loops are kept.
         if scan.forward != scan.backward {
@@ -567,7 +569,7 @@ fn check_adjacency<S: ByteSource + Sync>(
         }
         return Ok(None);
     };
-    check_stats(file, base, (&index, &data), &scan, memory, report)?;
+    check_stats(file, base, (&index, &data), scan, memory, report)?;
     let params = index_entry.provenance.as_ref().and_then(|record| {
         declared
             .entry(Arc::clone(record))
@@ -646,6 +648,10 @@ fn check_adjacency<S: ByteSource + Sync>(
             )),
         }
     }
+    // The counts are kept; the leaves are freed before their reservation is released.
+    let (mut scan, groups) = scanned;
+    scan.leaves = Vec::new();
+    drop(groups);
     Ok(Some(Checked {
         facts: AdjacencyFacts {
             name: base.to_owned(),

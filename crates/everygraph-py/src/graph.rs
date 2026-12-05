@@ -20,9 +20,7 @@ use arrow_array::builder::{
 };
 use arrow_schema::DataType;
 use everygraph_core::ByteSource;
-use everygraph_core::{
-    Budget, Memory, MemoryAccountant, MemoryKind, MemorySource, NodeId, PROCESS_RESERVE,
-};
+use everygraph_core::{Budget, Memory, MemorySource, NodeId};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
 use everygraph_format::container::Container;
@@ -80,14 +78,9 @@ pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<Opt
     }
     let default = || crate::machine_memory().map(|(_, _, default)| default);
     let bytes = bytes.or_else(default).unwrap_or(NO_LIMIT);
-    let root = Budget::new(bytes).with_pages(everygraph_io::PAGES);
-    // Never released: the process holds it for as long as it runs.
-    if let Err(refused) =
-        root.try_reserve("the process itself", MemoryKind::Anonymous, PROCESS_RESERVE)
-    {
-        return Err(error::budget(&refused, bytes).into_err(py));
-    }
-    Ok(limit(ROOT.get_or_init(|| Arc::new(root))))
+    let root = planner::process_ledger(bytes, everygraph_io::PAGES)
+        .map_err(|refused| error::budget(&refused, bytes).into_err(py))?;
+    Ok(limit(ROOT.get_or_init(|| root)))
 }
 
 /// A budget of `limit` bytes inside the process's ledger: a graph's, or a build's.
@@ -475,45 +468,47 @@ impl Shared {
         let mut session = self.sessions.take(py);
         let mut clock = everygraph_io::CallClock::start();
         let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
-        let root = root();
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
-        let document = plan.to_json();
         let info = PyDict::new(py);
-        info.set_item("plan", &document)?;
-        info.set_item("plan_text", plan.to_string())?;
+        let note = |plan: &planner::Plan| {
+            let document = plan.to_json();
+            info.set_item("plan", &document)?;
+            info.set_item("plan_text", plan.to_string())?;
+            PyResult::Ok(document)
+        };
+        let document = note(&plan)?;
         // The user's progress function runs here: not the engine's fixed cost.
         clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
         if *dry_run {
             return Ok((None, info));
         }
-        let elsewhere = kernels::held_elsewhere(self, &session);
-        if let Some(r) = plan.refusal() {
-            return Err(kernels::refused(r, elsewhere).into_err(py));
-        }
-        let (limit, claim) = kernels::budget_of(self, &plan, &parts, &session);
-        if let Some((bytes, _)) = asked.memory {
-            root.raise_to(bytes);
-        }
-        let budget = match Budget::within(root, limit, claim) {
-            Ok(b) => Arc::new(b),
-            // Another call took the memory between the plan and now.
-            Err(_) => {
+        // The call takes all its plan counts from the process's ledger at once, or is
+        // refused before any work.
+        let grant = match plan.admit(root(), &mut session) {
+            Ok(grant) => grant,
+            Err(refusal) => {
                 let elsewhere = kernels::held_elsewhere(self, &session);
-                return Err(kernels::claim_refused(&plan, claim, elsewhere).into_err(py));
+                return Err(kernels::refused(&refusal, elsewhere).into_err(py));
             }
         };
+        // Another call took its memory since the plan: it runs on the plan of what was
+        // left.
+        if grant.plan().budget() != plan.budget() {
+            note(grant.plan())?;
+        }
+        let plan = grant.plan();
+        let budget = grant.budget();
         let last = plan.phases().last().map_or(op.name(), |p| p.name);
-        let out = run(py, NonZeroUsize::MIN, &budget, on_event, |events| {
-            let memory = Memory::from(Arc::clone(&budget));
+        let out = run(py, NonZeroUsize::MIN, budget, on_event, |events| {
             if plan.kept() {
                 events.send(Event::Kept(last));
             }
             let out = kernels::execute(
                 self,
-                &plan,
+                plan,
                 &parts,
                 &mut session,
-                (&budget, &memory),
+                (budget, &grant.memory()),
                 (events, &clock),
             );
             if out.is_ok() && !plan.kept() {
@@ -521,7 +516,8 @@ impl Shared {
             }
             out
         });
-        budget.settle();
+        let (peak, kept) = (grant.peak(), plan.kept());
+        drop(grant);
         drop(session);
         let (out, unkept) = out?.map_err(|e| e.into_err(py))?;
         if let Some(why) = unkept {
@@ -545,11 +541,8 @@ impl Shared {
             op.needs(self.file.directed())
                 .is_ok_and(|n| n.reads(Rep::Projection)),
         )?;
-        // What the plan counted outside the run's own budget: the graph's indexes and
-        // events, and the session's raw copy; the reserve is not a ledger's.
-        let beside = plan.ledger().saturating_sub(limit);
-        info.set_item("peak_memory_bytes", budget.peak() + beside)?;
-        info.set_item("cached", plan.kept())?;
+        info.set_item("peak_memory_bytes", peak)?;
+        info.set_item("cached", kept)?;
         Ok((Some(table), info))
     }
 }

@@ -93,6 +93,10 @@ class Operations:
         Parameters:
             strong: the strongly connected component of each node of a directed graph, numbered from 0 by decreasing size; of two of equal size, the one with the earlier node first
 
+        With `strong=True`:
+            Columns: `node`, `component`.
+                component: the number of the node's strong component, from 0 by decreasing size
+
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """
 
@@ -133,6 +137,11 @@ class Operations:
 
         Parameters:
             use_direction: the clustering coefficient of each node of a directed graph, by the arcs among its neighbours (LDBC Graphalytics)
+
+        With `use_direction=True`:
+            Columns: `node`, `clustering`.
+                clustering: the arcs among the node's neighbours in either direction, over their ordered pairs; 0 below two neighbours
+            `meta` has none of the facts above.
 
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """

@@ -13,7 +13,11 @@
   cache holds is in memory only when S ≤ M, and the regime keeps the thread count
   (step 2). The same day, by slice 3 of #424: the share and the reserve of the default
   budget, the figures it reads on each platform, and the default where the system
-  reports no memory figure (Decision, "Default budget"; step 2).
+  reports no memory figure (Decision, "Default budget"; step 2). The same day, by slice 5
+  of #424: the bands are decided on what a run holds until its checkpoint, a call without
+  a checkpoint has no band in between, a call takes all its plan counts from the ledger
+  in one reservation and plans again in what is left when another call took it, and the
+  default of a call is the system's when the call starts (Decision, "Promise 2"; step 1).
 
 ## Context
 
@@ -137,9 +141,20 @@ documents, nothing run):
 - **Enforcement at allocation is the guarantee.** The ledger refuses every reservation
   past the budget, and the refusal is typed. The plan is admission: it decides whether a
   run starts and with which choices, and names the smallest budget. It is not the only
-  defence against an OOM. A call is admitted by one atomic grant from the ledger; there
-  is no memory arbiter between calls. Reclaimable holders (a resident share, a raw copy)
-  are dropped on demand.
+  defence against an OOM. There is no memory arbiter between calls. Reclaimable holders
+  (a resident share, a raw copy) are dropped on demand.
+- **A call is admitted by one atomic grant from the ledger**, in the engine
+  (`Plan::admit`), as DuckDB's buffer manager reserves memory for an operator and
+  Spark's memory manager grants execution memory to a task. The session first drops what
+  the plan drops. Then one reservation takes all that the plan counts and the ledger
+  does not hold yet: the plan's peak, or the whole budget when the run is decided at
+  its checkpoint (step 1), where its need is not known before. So two calls admitted at
+  once never both get memory that only one can have, and an admitted call is not refused
+  later because another call took its memory. When the ledger does not have the
+  reservation, another call took it since the plan was made: the call is planned again
+  in what the ledger had left, and runs on that plan (on fewer threads) or is refused
+  before any work with the smallest budget. The grant gives back what the run did not
+  use when the call ends. Every caller admits this way; none computes a claim.
 - **Default budget:** `min(share × limit, available − reserve)`.
   - *The limit* is the memory the process may use: the cgroup or job-object limit if
     one is set, else the physical memory. *The share* is four fifths, DuckDB's default.
@@ -176,12 +191,10 @@ documents, nothing run):
     against a machine that states nothing. A build, whose smallest budget is not known
     before its input is read, asks for a budget until ingest plans through the same
     holders (`f1-07-planner-v2`).
-  - The default is never above what is free when it is taken: by the command, for the
-    command line; by the process, once, when the package first needs it, for the Python
-    module. A later call's default in Python is not bounded by what is free when the
-    call starts: admission in the engine (slice 5 of `f1-07-planner-v2`, #424) does
-    that. Until then, processes that each take their default at once on an idle machine
-    may together hold more than it has.
+  - The Python module sets the limit of the process's ledger when the package first
+    needs it. The default of each call is the default of the figures the system states
+    when the call starts, and at most what the ledger has left: a later call is bounded
+    by what is available when it starts.
   - The user may set a budget; nothing else is required.
 - **Allocators.** Large blocks come from the page backend on every platform. The command
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
@@ -232,12 +245,24 @@ documents, nothing run):
      shrinks). An exact holder has `least` = `most`. The peak of a plan is the largest
      sum over its stages; `least` and `high` of the plan are that maximum taken over the
      holders' `least` and over their `most`.
-   - *Admission.* When the plan's `high` is within the budget, the run starts. When its
-     `least` is above the budget, the call is refused before any work, with the smallest
-     budget that fits. In between, the run goes to its first checkpoint: a counting pass
-     whose own holders are exact. There the planner computes the same holders again from
-     the counts measured so far, and the run continues or is refused with the exact
-     smallest budget.
+   - *Admission.* When the plan's `high` is within the budget, the run starts. When
+     what the run holds until its first checkpoint is above the budget, the call is
+     refused before any work, with the smallest budget that fits. In between, the run
+     goes to its checkpoint: the end of a counting pass whose own holders are exact.
+     There the kernel says what it counted, the planner computes the same holders again
+     from it, and the run continues or is refused with the exact smallest budget.
+   - *What a run holds until its checkpoint* is every holder at what the plan counts for
+     it, except the holders the kernel counts there, which are at their `least`. The
+     planner's own holders (the readers' buffers, the partial values, the rounding of
+     blocks to pages) and the builds stay at their `most`: nothing counts them, and the
+     counting pass uses them. So a run reaches its checkpoint as surely as an admitted
+     plan runs. A registry entry declares that its kernel has a checkpoint. A call whose
+     entry declares none holds its whole peak from the start: it has no band in between
+     and is refused before any work, because a refusal by the ledger at an arbitrary
+     point of a run cannot name an exact budget.
+   - *Threads.* A plan takes fewer threads while its `high` is above the budget. Only
+     when it is still above the budget on one thread is it admitted to its checkpoint,
+     so the budget a checkpoint names is the smallest over every thread count.
    - *A refusal at a checkpoint* is typed, names the exact smallest budget, and leaves
      the graph file unchanged (`docs/ux-contract.md` § 3.5). The same planning function
      runs before the run and at every checkpoint; only the counts it reads differ.

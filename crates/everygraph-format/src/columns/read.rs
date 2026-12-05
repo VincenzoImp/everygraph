@@ -2,6 +2,8 @@
 
 //! Reading a column section against its layout (`docs/spec/eg-columns.md` § 7).
 
+use std::ops::Range;
+
 use everygraph_core::ByteSource;
 use everygraph_core::le::array;
 
@@ -65,7 +67,8 @@ impl<'a, S: ByteSource> Column<'a, S> {
         &self.source
     }
 
-    /// The string of dictionary code `code`, read into `buf`.
+    /// The string of dictionary code `code`, read into `buf`. A `buf` too small for it
+    /// is replaced, not grown, so that the old block and the new are not held at once.
     ///
     /// # Errors
     ///
@@ -77,6 +80,24 @@ impl<'a, S: ByteSource> Column<'a, S> {
         code: u64,
         buf: &'b mut Vec<u8>,
     ) -> Result<&'b str, ColumnError> {
+        let range = self.dictionary_range(code)?;
+        let len = usize::try_from(range.end - range.start).unwrap_or(0);
+        if buf.capacity() < len {
+            *buf = Vec::new();
+            buf.reserve_exact(len);
+        }
+        buf.clear();
+        buf.resize(len, 0);
+        self.source.read_at(range.start, buf)?;
+        std::str::from_utf8(buf).map_err(|_| NOT_UTF8)
+    }
+
+    /// The bytes of the column section that hold the string of dictionary code `code`.
+    ///
+    /// # Errors
+    ///
+    /// As [`dictionary_entry`](Self::dictionary_entry), but for the UTF-8 check.
+    pub(crate) fn dictionary_range(&self, code: u64) -> Result<Range<u64>, ColumnError> {
         let d = self
             .layout
             .dictionary()
@@ -96,13 +117,13 @@ impl<'a, S: ByteSource> Column<'a, S> {
                 "dictionary offsets out of order or past the strings",
             ));
         }
-        buf.clear();
-        buf.resize(usize::try_from(end - start).unwrap_or(0), 0);
-        self.source.read_at(d.data.start + start, buf)?;
-        std::str::from_utf8(buf)
-            .map_err(|_| ColumnError::Invalid("a dictionary string that is not UTF-8"))
+        Ok(d.data.start + start..d.data.start + end)
     }
 }
+
+/// The error of a dictionary string that is not UTF-8.
+pub(crate) const NOT_UTF8: ColumnError =
+    ColumnError::Invalid("a dictionary string that is not UTF-8");
 
 fn check_frame<S: ByteSource>(source: &S, frame: &Frame) -> Result<(), ColumnError> {
     expect(source, frame.at, &frame.metadata)?;
