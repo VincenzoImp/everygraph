@@ -5,8 +5,8 @@
 //! refuse the k-th one (DESIGN D2: every allocation is fallible, so every refusal must
 //! end in a typed error).
 //!
-//! The heap tests of other crates include this file and [`counting`](crate::counting)
-//! by `#[path]`: the two may use only `std`, `everygraph_core` and each other.
+//! The heap tests of other crates include this file and [`counting`] by `#[path]`: the
+//! two may use only `std`, `everygraph_core` and each other.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};

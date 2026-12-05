@@ -133,9 +133,9 @@ pub(crate) fn released(purpose: &'static str, bytes: u64) {
     }
 }
 
-/// Turns on or off the check of each release against the heap ([`released`]); it is on
-/// at first. A suite whose operations still release some reservations before they free
-/// what these cover turns it off, until they are fixed.
+/// Turns on or off the check of each release against the heap (module documentation);
+/// it is on at first. A suite whose operations still release some reservations before
+/// they free what these cover turns it off, until they are fixed.
 pub fn check_releases(on: bool) {
     RELEASES.store(on, Relaxed);
 }
