@@ -137,8 +137,8 @@ GAPS = {
     "cc": "cause not isolated; Afforest's sampled skip against our hybrid sampling (f2-05-kernel-gaps, "
           "components arms)",
     "kcore": "sampled hub degrees read again: 1.47x the graph on twitter-sym (f2-05-kernel-gaps, k-core arm)",
-    "bfs": "the parents: a second pass over each reached list, for the same result at any thread count "
-           "(f2-04-bfs-parents)",
+    "bfs": "the parents are found in the traversal since f2-04-bfs-parents; the rest of the gap: the cost "
+           "of a level (fork-joins and frontier sets) on graphs of many small levels (lab/f2-04-bfs-parents)",
     "sssp": "cause not isolated; candidates: the bucket width, the f64 representation (f2-05-kernel-gaps, "
             "SSSP arm)",
 }

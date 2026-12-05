@@ -178,6 +178,36 @@ def test_a_kernel_that_does_not_fit_is_refused_with_the_smallest_budget(small, v
         g.pagerank(memory=smallest - 1, progress=False)
 
 
+def test_a_refusal_at_a_checkpoint_says_when(small, validate):
+    """A refusal for memory that comes during the run says `when: "checkpoint"` in its
+    document and on the exception (`docs/ux-contract.md` P-22): a reservation the ledger
+    refused, and a plan that does not fit with what its run counted. One that comes
+    before any work says nothing: absent means before (M-5)."""
+    import json
+
+    from everygraph import _errors, _native
+
+    _, path = small
+    g = eg.read(path, progress=False)
+    with pytest.raises(eg.InsufficientBudget) as before:
+        g.pagerank(memory=64, progress=False)
+    assert "when" not in before.value.to_dict()
+    step = {"step": "pairs found", "needs_bytes": 4096, "available_bytes": 1024, "budget_bytes": 1 << 20}
+    with pytest.raises(eg.InsufficientBudget) as e:
+        _errors.raise_native(_native.NativeError("InsufficientBudget", {**step, "when": "checkpoint"}),
+                             "components", lambda kw: f"g.components({kw})")
+    doc = e.value.to_dict()
+    validate(doc, "urn:everygraph:schema:error:1")
+    assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)
+    assert str(e.value).splitlines()[-1] == "Nothing was changed."
+    document = {**g.explain("pagerank", memory=64).refusal, "when": "checkpoint"}
+    fields = {"document": json.dumps(document), "state_bytes": 8 * g.num_nodes, "what": "per-node state", "on_disk": 1}
+    counted = _errors.from_plan(fields, "pagerank", "this graph")
+    validate(counted.to_dict(), "urn:everygraph:schema:error:1")
+    assert counted.to_dict()["when"] == "checkpoint"
+    assert counted.smallest_budget_bytes == document["smallest_budget_bytes"]
+
+
 def directed_graphs():
     """Small directed graphs with sinks, cycles, reciprocal pairs, repeated edges and a
     loop, seeded."""

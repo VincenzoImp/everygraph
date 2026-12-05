@@ -37,11 +37,13 @@ buffers a build reads back from a file sink that is not mapped.
 a page is first touched, so an allocation beyond the commit charge fails at once. Two
 things keep that failure out of a run: an array is reserved whole in the ledger before
 it is allocated, so the ledger counts every committed byte first; and the memory probe
-reads, on Windows, the commit charge left and the limits of the process's job object,
-so the budget stays below what Windows can commit. An array beyond it is refused by
-the ledger (`crates/everygraph-io/tests/commit_limit.rs`, on the Windows runner). A
-job-wide limit is shared with the job's other processes, whose commit the probe does
-not read: what it leaves is read high when they hold memory.
+reads, on Windows, the commit charge left and the limits of the process's innermost job
+object, so the budget stays below what Windows can commit. An array beyond it is
+refused by the ledger (`crates/everygraph-io/tests/commit_limit.rs`, on the Windows
+runner). A job-wide limit is shared with the job's other processes: what it leaves is
+the limit less the job's peak commit, never read high
+(`crates/everygraph-io/tests/job_memory_limit.rs`). A limit set only on an outer job is
+not read (ADR 0031).
 
 ## Evidence
 

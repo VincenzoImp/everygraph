@@ -177,6 +177,8 @@ fn finish_bucket<T: Item>(
     if !repeated {
         out.multiplicities = None;
     }
+    // Freed before `held` shrinks to what the result keeps.
+    drop((starts, ordered));
     // Each buffer from the pages holds whole pages.
     let rounding = held.memory().pages().rounding();
     let block = |bytes: usize| rounding.block(widen(bytes));

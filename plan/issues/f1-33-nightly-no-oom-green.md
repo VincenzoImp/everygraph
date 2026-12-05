@@ -1,0 +1,21 @@
+---
+title: The nightly no-OOM job passes on main
+milestone: F1 · Foundations
+labels: type:feature, area:foundations, P0, risk:medium, size:M
+---
+**Goal.** The job "no-OOM, nightly sizes" is green on `main`: each failure is fixed, or is a known exception that names its open issue.
+
+**Context.** PR #606 removed the kills and gave the cgroup matrix its tracked exceptions. Two other tests of the job still fail (dispatch run 47552707595 on the branch of PR #639, which held `main` up to about 18:00 UTC of 2026-12-05; the same in run 47551025027 and in a local run of PR #652):
+- `a_long_search_finds_no_graph_where_untracked_heap_grows`: the dictionary 34.7 B per node ({{#f2-12-dictionary-untracked-heap}}), hops/mapped 1.4 B per node, leiden/streamed 2.4 B per node, bfs/streamed 1.06, wcc/streamed 1.03, against the suite's limit of 1.0 B per node.
+- `untracked_heap_does_not_grow_at_nightly_sizes`: "ingest no longer holds untracked heap that grows … remove it from `ops::KNOWN`". The entry is stale; it also carries the cgroup bound and `refuses_late` of {{#m3-28-ingest-first-pass}}.
+
+A run by hand on a branch opens no issue, so nothing tracked these.
+
+**Design.** For each figure above the limit: find the allocation (the counting allocator names the purpose), reserve it or fix its release, or, when its fix belongs to an open issue ({{#f2-12-dictionary-untracked-heap}}), give the test a known exception that names the issue, as the cgroup matrix has. Split the stale ingest entry: remove the untracked part the test no longer needs, keep what {{#m3-28-ingest-first-pass}} still tracks.
+
+**Acceptance criteria**
+- [ ] Each figure of the long search above 1.0 B per node has its cause, and is fixed or is a known exception with its issue
+- [ ] The stale part of the ingest `KNOWN` entry is removed
+- [ ] A run of the job on `main` is green, linked here
+
+**Depends on** {{#f1-32-releases-after-frees}}

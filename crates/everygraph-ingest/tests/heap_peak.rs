@@ -612,6 +612,8 @@ fn every_reservation_of_a_build_covers_its_heap() {
 
     /// What a build may hold without a reservation: small vectors of the control flow
     /// and of the file's metadata, at most 15 KiB in these builds (exploratory, #610).
+    /// About twice that, because the unreserved vectors of up to 4 threads can add up
+    /// on these pools. A buffer that a rule under-reserves by 100 KiB still shows.
     const UNRESERVED: u64 = 32 << 10;
 
     if cfg!(miri) {

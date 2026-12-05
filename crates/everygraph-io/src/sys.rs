@@ -16,8 +16,8 @@
 //! the macOS calls of [`mach_memory`] pass a pointer to a local structure of the size
 //! they are told, and `GetThreadTimes` pointers to four local `FILETIME`s. Miri cannot
 //! run foreign calls, so these blocks are reached by the crate's tests natively
-//! (`tests/conformance.rs`, `tests/commit_limit.rs`, `tests/memory_query.rs`), not under
-//! Miri.
+//! (`tests/conformance.rs`, `tests/commit_limit.rs`, `tests/job_memory_limit.rs`,
+//! `tests/memory_query.rs`), not under Miri.
 //!
 //! Platforms: Linux and Android bypass the page cache with `O_DIRECT`, macOS and iOS
 //! with `F_NOCACHE` (no `O_DIRECT` there), Windows with `FILE_FLAG_NO_BUFFERING`.
@@ -672,10 +672,11 @@ pub(crate) fn thread_cpu_ns() -> Option<u64> {
 }
 
 /// What Windows states: the physical memory in all and available, the commit charge
-/// the system has left, and the memory limits of the job object the process runs in,
-/// less what the process has committed. Windows commits memory when it is allocated, so
-/// an allocation beyond the commit charge or a job's limit fails at once: the budget
-/// must stay below both.
+/// the system has left, and the memory limits of the innermost job object the process
+/// runs in, with what they leave ([`job_limit`]). Windows commits memory when it is
+/// allocated, so an allocation beyond the commit charge or a job's limit fails at once:
+/// the budget must stay below both. No public call reads the job that holds the
+/// innermost one, so a limit set only on an outer job is not seen.
 #[cfg(windows)]
 pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
     use windows_sys::Win32::System::JobObjects::{
@@ -707,9 +708,8 @@ pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
     if unsafe { IsProcessInJob(process, std::ptr::null_mut(), &mut in_job) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut limit = None;
+    let mut job = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     if in_job != 0 {
-        let mut job = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         // SAFETY: a null job handle asks for the job of the calling process; `job` is a
         // live structure of the size passed, and no return length is asked for.
         let read = unsafe {
@@ -724,13 +724,8 @@ pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
         if read == 0 {
             return Err(io::Error::last_os_error());
         }
-        let flags = job.BasicLimitInformation.LimitFlags;
-        let limits = [
-            (flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY != 0).then_some(job.ProcessMemoryLimit),
-            (flags & JOB_OBJECT_LIMIT_JOB_MEMORY != 0).then_some(job.JobMemoryLimit),
-        ];
-        limit = limits.into_iter().flatten().map(|l| l as u64).min();
     }
+    let flags = job.BasicLimitInformation.LimitFlags;
     let mut counters = PROCESS_MEMORY_COUNTERS {
         cb: size::<PROCESS_MEMORY_COUNTERS>(),
         ..PROCESS_MEMORY_COUNTERS::default()
@@ -739,22 +734,50 @@ pub(crate) fn windows_memory() -> io::Result<everygraph_core::SystemMemory> {
     if unsafe { K32GetProcessMemoryInfo(process, &mut counters, counters.cb) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // The process's own commit charge: other processes of a job with a job-wide limit are
-    // not counted, so what such a limit leaves is read high (ADR 0002).
-    let committed = counters.PagefileUsage as u64;
+    let (limit, limit_available) = job_limit(
+        (flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY != 0).then_some(job.ProcessMemoryLimit as u64),
+        (flags & JOB_OBJECT_LIMIT_JOB_MEMORY != 0).then_some(job.JobMemoryLimit as u64),
+        counters.PagefileUsage as u64,
+        job.PeakJobMemoryUsed as u64,
+    );
     Ok(everygraph_core::SystemMemory::new(
         status.ullTotalPhys,
         status.ullAvailPhys,
         limit,
-        limit.map(|l| l.saturating_sub(committed)),
+        limit_available,
     )
     .with_commit(status.ullAvailPageFile))
+}
+
+/// The tightest memory limit of a Windows job object and the least it leaves, from the
+/// limit on each process of the job, the limit on the whole job, what this process has
+/// committed and the most the job's processes have committed at once. A limit on each
+/// process leaves that limit less this process's commit. A limit on the whole job leaves
+/// it less the job's peak commit (`PeakJobMemoryUsed`): the job's current commit is not
+/// in the documented API, and its peak is never below it. So what is left is never read
+/// high, but a peak of a process that has ended lowers it until the job ends.
+#[cfg(any(windows, test))]
+fn job_limit(
+    process: Option<u64>,
+    job: Option<u64>,
+    committed: u64,
+    job_peak: u64,
+) -> (Option<u64>, Option<u64>) {
+    let limit = [process, job].into_iter().flatten().min();
+    let left = [
+        process.map(|l| l.saturating_sub(committed)),
+        job.map(|l| l.saturating_sub(job_peak)),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    (limit, left)
 }
 
 /// The virtual-memory counts of a Mach host, in pages (`vm_statistics64` of
 /// `mach/vm_statistics.h`, through its first revision: every macOS since 10.9 fills it,
 /// and a later system fills no more than the count it is given).
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 #[repr(C)]
 #[derive(Default)]
 struct VmStatistics64 {
@@ -785,12 +808,12 @@ struct VmStatistics64 {
 }
 
 // `HOST_VM_INFO64_REV1_COUNT`: 38 integers of 4 bytes.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 const _: () = assert!(size_of::<VmStatistics64>() == 38 * 4);
 
 // The Mach calls of `mach_memory`, declared here: the `libc` crate marks its own
 // declarations of them as deprecated.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     static mach_task_self_: u32;
     fn mach_host_self() -> u32;
@@ -807,7 +830,7 @@ unsafe extern "C" {
 /// system can reclaim once, as Linux's `MemAvailable` does. The speculative pages are
 /// file pages that `free_count` holds too, so they come off. macOS has no memory limit
 /// of a process to read.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn mach_memory() -> io::Result<everygraph_core::SystemMemory> {
     /// `HOST_VM_INFO64` of `mach/host_info.h`.
     const HOST_VM_INFO64: i32 = 4;
@@ -962,6 +985,39 @@ mod tests {
         let status =
             unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         assert_eq!(status, 0);
+    }
+
+    /// A Windows job's limits leave the limit on each process less this process's commit,
+    /// and the limit on the whole job less what all its processes committed at most: here
+    /// another process of the job holds 2 GiB.
+    #[test]
+    fn a_job_wide_limit_leaves_what_the_whole_job_has_not_committed() {
+        const GIB: u64 = 1 << 30;
+        let own = GIB / 4;
+        let job_peak = own + 2 * GIB;
+        assert_eq!(job_limit(None, None, own, job_peak), (None, None));
+        assert_eq!(
+            job_limit(Some(4 * GIB), None, own, job_peak),
+            (Some(4 * GIB), Some(4 * GIB - own))
+        );
+        assert_eq!(
+            job_limit(None, Some(4 * GIB), own, job_peak),
+            (Some(4 * GIB), Some(4 * GIB - job_peak))
+        );
+        // Both set: the tighter limit, and the least either leaves.
+        assert_eq!(
+            job_limit(Some(3 * GIB), Some(4 * GIB), own, job_peak),
+            (Some(3 * GIB), Some(4 * GIB - job_peak))
+        );
+        assert_eq!(
+            job_limit(Some(GIB), Some(4 * GIB), own, job_peak),
+            (Some(GIB), Some(GIB - own))
+        );
+        // A peak above the limit leaves nothing, never an overflow.
+        assert_eq!(
+            job_limit(None, Some(GIB), own, job_peak),
+            (Some(GIB), Some(0))
+        );
     }
 
     /// A direct-I/O file the way Windows serves one: a read at an unaligned offset is an

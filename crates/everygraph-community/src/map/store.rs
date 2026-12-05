@@ -418,33 +418,46 @@ fn write<K: ByteSink>(
     data.finish()?;
     let entries = siblings.len() as u64;
     let events: u64 = siblings.iter().map(|e| e.2).sum();
+    // Declared before the bytes it covers, so that it is released after they are freed.
+    let _events_held;
     let events_bytes = if events > entries {
         let bytes = events_section_bytes(entries, events)
             .ok_or_else(|| invalid("a sibling graph too large"))?;
-        let _held = memory
-            .reserve(
-                "map sibling events",
-                MemoryKind::Anonymous,
-                bytes.saturating_mul(2),
-            )
-            .map_err(Error::from)?;
+        _events_held = Some(
+            memory
+                .reserve(
+                    "map sibling events",
+                    MemoryKind::Anonymous,
+                    bytes.saturating_mul(2),
+                )
+                .map_err(Error::from)?,
+        );
         Some(encode_events(
             entries,
             events,
             siblings.iter().map(|e| e.2),
         )?)
     } else {
+        _events_held = None;
         None
     };
-    let (index_bytes, _held) = index.finish(events_bytes.is_some())?;
+    let index_bytes = index.finish(events_bytes.is_some())?;
     let parts = [
-        ("index", Section::RESULT_ADJACENCY_INDEX, Some(index_bytes)),
-        ("events", Section::RESULT_ADJACENCY_EVENTS, events_bytes),
+        (
+            "index",
+            Section::RESULT_ADJACENCY_INDEX,
+            Some(&index_bytes[..]),
+        ),
+        (
+            "events",
+            Section::RESULT_ADJACENCY_EVENTS,
+            events_bytes.as_deref(),
+        ),
     ];
     for (suffix, kind, bytes) in parts {
         if let Some(bytes) = bytes {
             let mut s = writer.begin_result_part(key, &format!("{SIBLINGS}.{suffix}"), kind)?;
-            s.write(&bytes)?;
+            s.write(bytes)?;
             s.finish()?;
         }
     }

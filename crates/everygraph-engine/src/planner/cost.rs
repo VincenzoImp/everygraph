@@ -97,18 +97,29 @@ pub(super) struct Supplies {
     pub projection: Option<Supply>,
 }
 
+/// What a cost is counted on: the graph, the threads of the run, the tier it reads, how
+/// the page backend rounds a block, and the bytes of the holders the run has counted at
+/// its checkpoint, each taken as exact.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct On<'a> {
+    pub graph: &'a Graph,
+    pub threads: NonZeroUsize,
+    pub tier: Tier,
+    pub pages: Rounding,
+    pub counted: Option<&'a [(&'static str, u64)]>,
+}
+
 impl Cost {
-    /// The cost of `call`, which `needs` what it says, on `graph` on `threads` threads,
-    /// reading `tier`, with the in-lists and the projection of `supplies`.
-    pub fn of(
-        call: &Call,
-        needs: &Needs,
-        graph: &Graph,
-        threads: NonZeroUsize,
-        tier: Tier,
-        supplies: Supplies,
-        pages: Rounding,
-    ) -> Self {
+    /// The cost of `call`, which `needs` what it says, on what `on` says, with the
+    /// in-lists and the projection of `supplies`.
+    pub fn of(call: &Call, needs: &Needs, on: &On<'_>, supplies: Supplies) -> Self {
+        let On {
+            graph,
+            threads,
+            tier,
+            pages,
+            ..
+        } = *on;
         let t = threads.get();
         let in_counts = graph
             .inn
@@ -138,7 +149,12 @@ impl Cost {
         let projection = supplies.projection.filter(|_| tier == Tier::Compressed);
         let mut cost = if let Some(supply) = projection {
             let both = represent::projection_graph(graph, in_counts);
-            let kernel = Self::lists(call, needs, &both, threads, Tier::Compressed, None, pages);
+            let on = On {
+                graph: &both,
+                tier: Tier::Compressed,
+                ..*on
+            };
+            let kernel = Self::lists(call, needs, &on, None);
             let merge = built(Rep::Projection);
             if supply == Supply::Build {
                 builds.push(Build {
@@ -156,7 +172,7 @@ impl Cost {
         } else {
             let read = tier == Tier::Compressed && supplies.inn.is_some();
             let inn = read.then(|| file_inn.unwrap_or(in_counts));
-            let mut cost = Self::lists(call, needs, graph, threads, tier, inn, pages);
+            let mut cost = Self::lists(call, needs, on, inn);
             if read {
                 cost.inn = inn_held;
                 cost.data += file_inn.map_or(0, |i| i.data_bytes);
@@ -172,17 +188,16 @@ impl Cost {
         cost
     }
 
-    /// The cost of `call` on the out-lists of `graph`, and on the in-lists `inn` when it
-    /// reads them.
-    fn lists(
-        call: &Call,
-        needs: &Needs,
-        graph: &Graph,
-        threads: NonZeroUsize,
-        tier: Tier,
-        inn: Option<InLists>,
-        pages: Rounding,
-    ) -> Self {
+    /// The cost of `call` on the out-lists of the graph of `on`, and on the in-lists
+    /// `inn` when it reads them.
+    fn lists(call: &Call, needs: &Needs, on: &On<'_>, inn: Option<InLists>) -> Self {
+        let On {
+            graph,
+            threads,
+            tier,
+            pages,
+            counted,
+        } = *on;
         let n = u64::from(graph.nodes);
         let counts = Counts {
             nodes: graph.nodes,
@@ -261,10 +276,19 @@ impl Cost {
             directed: graph.directed,
             in_lists: inn.is_some(),
         });
+        // A holder the run has counted at its checkpoint holds exactly that; before, its
+        // kernel has the checkpoint ahead.
+        let count = |name| counted?.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
+        let ahead = call.entry().checkpoint && counted.is_none();
         let mut kernel: Vec<Holder> = work
             .holders
             .iter()
-            .map(|h| Holder::of(h, &counts))
+            .map(|h| {
+                count(h.name).map_or_else(
+                    || Holder::of(h, &counts, ahead),
+                    |b| Holder::exact(h.name, b),
+                )
+            })
             .collect();
         kernel.push(Holder::upper("partial values", partials));
         Self {
@@ -285,11 +309,12 @@ impl Cost {
             unknown: work
                 .holders
                 .iter()
-                .find(|h| h.most.is_none())
+                .find(|h| h.most.is_none() && count(h.name).is_none())
                 .map(|h| (h.name, h.purposes)),
             scratch: work
                 .holders
                 .iter()
+                .filter(|h| count(h.name).is_none())
                 .map(|h| h.scratch(&counts))
                 .fold(0, u64::saturating_add),
             builds,
