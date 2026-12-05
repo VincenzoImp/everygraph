@@ -146,6 +146,28 @@ def test_text_identifiers_come_back_as_text(tmp_path):
     assert sorted(t["node"].to_pylist()) == ["alice", "bob", "carol"]
 
 
+def test_negative_integer_identifiers_come_back_as_int64(tmp_path, capsys):
+    path = write_edges(tmp_path / "e.csv", [(-1, 5), (5, 6)], header=None)
+    g = eg.read(path)
+    assert "ids       integers\n" in capsys.readouterr().err
+    t = pa.table(g.nodes())
+    assert t.schema.field("node").type == pa.int64()
+    assert t["node"].to_pylist() == [-1, 5, 6]
+    d = pa.table(g.degrees([-1, 6], progress=False))
+    assert d["node"].to_pylist() == [-1, 6] and d["degree"].to_pylist() == [1, 1]
+
+
+def test_integers_no_64_bit_type_holds_are_text_and_the_summary_says_why(tmp_path, capsys):
+    path = write_edges(tmp_path / "e.csv", [(-1, 2**64 - 1), (2**64 - 1, 6)], header=None)
+    g = eg.read(path)
+    assert "ids       text (negative and above 2^63 - 1: no 64-bit integer type holds both)" in (
+        capsys.readouterr().err
+    )
+    t = pa.table(g.nodes())
+    assert t.schema.field("node").type == pa.utf8()
+    assert t["node"].to_pylist() == ["-1", str(2**64 - 1), "6"]
+
+
 def test_gzip_input(tmp_path):
     plain = write_edges(tmp_path / "e.csv", [(i, i + 1) for i in range(100)])
     packed = tmp_path / "e.csv.gz"
