@@ -1,62 +1,71 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The regression gate (#55; bench/specs/gate.toml, bench/README.md "The regression
-# gate"): the pull request's base and its merge commit, built in two parallel jobs, each
-# linked in 4 code layouts, then run in paired, interleaved rounds of one harness run on
-# one free runner, the layouts pooled. The verdict
-# of each pair comes from ratios inside this job; no time is compared with a number from
-# another run or another machine (REPORT § 8.3). The job fails when a pair is slower by
-# more than δ, or has too few rounds to judge.
+# gate"): a base and a head commit, built in two parallel jobs, each linked in 4 code
+# layouts, then run in paired, interleaved rounds of one harness run on one free runner,
+# the layouts pooled. The verdict of each pair comes from ratios inside this job; no time
+# is compared with a number from another run or another machine (REPORT § 8.3). The job
+# fails when a pair is slower by more than δ, or has too few rounds to judge.
 #
-# On a pull request that changes a crate the gate measures, the gate spec or this file
-# (called by ci.yml).
-# A push of such a change to main only builds, to keep the build cache warm for both
-# sides (a cache saved on main is the one every pull request can read).
+# Called by ci.yml on each push to main: the base is `stable`, the last commit whose full
+# run passed, so the gate judges every commit not yet verified at once. With no branch
+# `stable` yet, the base is the parent of the push's first commit; with no base, or a
+# base equal to the head, the gate is skipped with a notice. By hand it compares a branch
+# with main: gh workflow run gate.yml --ref <branch>
 
 name: Gate
 
 on:
-  # On a pull request ci.yml calls it after ci-ok (`gate` flag of
-  # .github/scripts/ci_changes.py), so that it never holds a runner a required job needs.
   workflow_call:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/gate.yml"
-      - "Cargo.lock"
-      - "crates/everygraph-bench/**"
-      - "crates/everygraph-core/**"
-      - "crates/everygraph-format/**"
-      - "crates/everygraph-ingest/**"
-      - "crates/everygraph-io/**"
-      - "crates/everygraph-kernels/**"
-      - "crates/everygraph-engine/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Not `github.workflow`: called from ci.yml, that is ci.yml's name, and the group would
-# be ci.yml's own.
-concurrency:
-  group: gate-${{ github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # The base: the tip of the target branch the merge commit was made from; a run by hand
-  # compares with main.
-  BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
 jobs:
+  base:
+    name: base commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.base.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: stable, the push's parent, or main
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" != push ]; then base=origin/main
+          elif git rev-parse -q --verify origin/stable >/dev/null; then base=origin/stable
+          else base=$BEFORE; fi
+          sha="$(git rev-parse -q --verify "${base:-none}^{commit}" || true)"
+          if [ -z "$sha" ] || [ "$sha" = "$(git rev-parse HEAD)" ]; then
+            echo "::notice::No base to compare with (${base:-none}): the gate is skipped"
+            sha=""
+          else
+            echo "base $base = $sha"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   build:
     name: build ${{ matrix.side }}
+    needs: base
+    if: needs.base.outputs.sha != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       matrix:
-        side: ${{ fromJSON(github.event_name == 'push' && '["head"]' || '["base", "head"]') }}
+        side: [base, head]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +73,8 @@ jobs:
           fetch-depth: 0
       - name: Check out the base
         if: matrix.side == 'base'
+        env:
+          BASE: ${{ needs.base.outputs.sha }}
         run: git checkout --detach "$BASE"
       - name: Install stable Rust
         run: |
@@ -73,16 +84,13 @@ jobs:
         with:
           key: gate
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # As the spec's prepare steps: the same code, its functions in 4 orders (lld). A
-      # push only warms the cache: one layout.
+      # As the spec's prepare steps: the same code, its functions in 4 orders (lld).
       - name: cargo build --release, 4 code layouts
-        env:
-          LAYOUTS: ${{ github.event_name == 'push' && '1' || '1 2 3 4' }}
         run: |
           cargo build --release --locked -p everygraph-cli
           mkdir -p out
           cp target/release/everygraph out/
-          for l in $LAYOUTS; do
+          for l in 1 2 3 4; do
             cargo rustc --release --locked -p everygraph-bench --bin everygraph-bench -- -C "link-arg=-Wl,--shuffle-sections=*=$l"
             mkdir -p "out/layout-$l"
             cp target/release/everygraph-bench "out/layout-$l/"
@@ -97,7 +105,6 @@ jobs:
   gate:
     name: paired rounds
     needs: build
-    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

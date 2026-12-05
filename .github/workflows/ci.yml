@@ -1,22 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Continuous integration: every pull request, every push to main, nightly. The rules it
-# follows are in CONTRIBUTING.md, "CI". Each step is a command of CONTRIBUTING.md, so
-# that anything that fails here can be reproduced locally with the same command.
+# Continuous integration: every push to main, nightly, and by hand. A pull request gets
+# no run here: tools/merge.sh runs tools/gate.sh full on the merge result, and one branch
+# alone is checked with `gh workflow run ci.yml --ref <branch>`. The rules it follows are
+# in CONTRIBUTING.md, "CI". Its Linux jobs mirror the steps of tools/gate.sh
+# (tools/check_gate_coverage.py checks it), so that anything that fails here can be
+# reproduced locally with the same command.
 #
-# Every job needs `lint`. Its first step, .github/scripts/ci_changes.py, decides from
-# `git diff` of the merge commit which jobs a pull request needs. A push to main, the
-# label `full-ci` and a change under .github/ run everything; so does a nightly run,
-# unless main's last commit already passed a full run (then only `lint`, for new
-# advisories and a new stable toolchain). `ci-ok` is the one check a merge waits for.
+# Every run runs every job, with no job or package selection, except a nightly run of a
+# commit whose push run already passed (then only `lint`, for new advisories and a new
+# stable toolchain). Every job needs `lint`. `ci-ok` is the summary of the run;
+# tools/promote.sh moves `stable` only to a commit whose push run passed.
 
 name: CI
 
 on:
-  pull_request:
-    # `labeled`: adding `full-ci` starts a full run; other labels start nothing.
-    types: [opened, synchronize, reopened, labeled]
-    paths-ignore: &docs-only
+  push:
+    branches: [main]
+    paths-ignore:
       - "**.md"
       - "docs/**"
       - "plan/**"
@@ -24,9 +25,6 @@ on:
       - "lab/**"
       - "bench/results/**"
       - "LICENSE*"
-  push:
-    branches: [main]
-    paths-ignore: *docs-only
   schedule:
     # 03:41 UTC (off the hour, when scheduled runs are less often delayed).
     - cron: "41 3 * * *"
@@ -49,17 +47,11 @@ permissions:
   contents: read
 
 concurrency:
-  # Only the newest commit of a branch is checked: a new push to a pull request or to main
-  # cancels the run it supersedes, and a pending run is replaced by the newer one. A
-  # scheduled or hand-started run, and a label other than full-ci, gets a group of its own,
-  # so that it cancels nothing and nothing cancels it.
-  group: >-
-    ${{ github.workflow }}-${{ github.ref }}${{
-    github.event.action == 'labeled' && github.event.label.name != 'full-ci'
-    && format('-label-{0}', github.run_id) || '' }}${{
-    (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  # Pushes to main: one run in progress and one waiting, never cancelled; a newer push
+  # replaces the waiting run, which then tests every commit merged since the run in
+  # progress started. A scheduled or hand-started run gets a group of its own.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name != 'push' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -69,7 +61,6 @@ env:
 jobs:
   lint:
     name: lint
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -77,38 +68,23 @@ jobs:
       # The nightly run asks whether main's commit already passed.
       actions: read
     outputs:
-      core: ${{ steps.changes.outputs.core }}
-      oracle: ${{ steps.changes.outputs.oracle }}
-      msrv: ${{ steps.changes.outputs.msrv }}
-      fuzz_format: ${{ steps.changes.outputs.fuzz_format }}
-      fuzz_ingest: ${{ steps.changes.outputs.fuzz_ingest }}
-      platform: ${{ steps.changes.outputs.platform }}
-      gate: ${{ steps.changes.outputs.gate }}
-      mutants: ${{ steps.changes.outputs.mutants }}
-      full: ${{ steps.changes.outputs.full }}
-      test: ${{ steps.changes.outputs.test }}
+      test: ${{ steps.checked.outputs.test }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The merge commit and its parents: enough for `git diff HEAD^1 HEAD`.
-          fetch-depth: 2
       - name: Already checked? (nightly run only)
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          n="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)"
-          echo "successful push runs of $GITHUB_SHA: $n"
-          if [ "$n" != "0" ]; then echo "ALREADY_CHECKED=1" >> "$GITHUB_ENV"; fi
-      - name: Which jobs this run needs
-        id: changes
+        id: checked
         env:
           EVENT_NAME: ${{ github.event_name }}
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 .github/scripts/ci_changes.py
-          if [ "${ALREADY_CHECKED:-}" = 1 ]; then echo "test=false" >> "$GITHUB_OUTPUT"; else echo "test=true" >> "$GITHUB_OUTPUT"; fi
+          n=0
+          if [ "$EVENT_NAME" = schedule ]; then
+            n="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)"
+            echo "successful push runs of $GITHUB_SHA: $n"
+          fi
+          if [ "$n" = 0 ]; then echo "test=true" >> "$GITHUB_OUTPUT"; else echo "test=false" >> "$GITHUB_OUTPUT"; fi
       - name: Install stable Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --target i686-unknown-linux-gnu
@@ -201,25 +177,20 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
-      # The oracle's own tests run when the oracle job does: the oracle crate has no
-      # workspace dependency, so only its own files can break them, and those switch the
-      # oracle flag on. A manifest change (a dependency) runs them too: the msrv job skips
-      # its own run while the minimum is the current stable. Its seeded-bug tests run in
-      # the oracle job only (.config/nextest.toml). The examples are left out: they were
-      # a sixth of this build's CPU time (cargo --timings, 2026-11-27), lint's clippy
-      # compiles them, and the readers job runs the ones it needs.
+      # The oracle crate's seeded-bug tests run in the oracle job only
+      # (.config/nextest.toml). The examples are left out: they were a sixth of this
+      # build's CPU time (cargo --timings, 2026-11-27), lint's clippy compiles them, and
+      # the readers job runs the ones it needs.
       - name: nextest archive
         env:
           HALF: ${{ matrix.half }}
           HALF_A: everygraph-core everygraph-io everygraph-format everygraph-ingest everygraph-map everygraph-cli everygraph-py everygraph-wasm
-          ORACLE: ${{ needs.lint.outputs.oracle == 'true' || needs.lint.outputs.msrv == 'true' }}
         run: |
           if [ "$HALF" = a ]; then
             for c in $HALF_A; do set -- "$@" -p "$c"; done
           else
             set -- --workspace
             for c in $HALF_A; do set -- "$@" --exclude "$c"; done
-            if [ "$ORACLE" != true ]; then set -- "$@" --exclude everygraph-oracle; fi
           fi
           cargo nextest archive "$@" --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -472,7 +443,7 @@ jobs:
   i686:
     name: i686
     needs: lint
-    if: needs.lint.outputs.test == 'true' && needs.lint.outputs.core == 'true'
+    if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -503,11 +474,11 @@ jobs:
       - name: cargo test (format, i686)
         run: cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked
 
-  # The release profile (fat LTO): what a manifest or a profile can break. Full runs only.
+  # The release profile (fat LTO): what a manifest or a profile can break.
   release:
     name: release build
     needs: lint
-    if: needs.lint.outputs.full == 'true'
+    if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -535,7 +506,7 @@ jobs:
   oracle:
     name: oracle (${{ matrix.part }})
     needs: lint
-    if: needs.lint.outputs.oracle == 'true'
+    if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -572,14 +543,12 @@ jobs:
           ORACLE_MEMORY_GIB: "2"
         run: oracle/run-ci.sh
 
-  # On a pull request only when a manifest changed (rust-version, a dependency, a new
-  # crate). Newer *std* APIs are caught on every run anyway by clippy's
-  # `incompatible_msrv` lint, which reads rust-version; newer *language* features are
-  # caught on main and nightly.
+  # Newer *std* APIs are also caught by clippy's `incompatible_msrv` lint, which reads
+  # rust-version; newer *language* features only here.
   msrv:
     name: MSRV (1.100)
     needs: lint
-    if: needs.lint.outputs.msrv == 'true'
+    if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -616,13 +585,12 @@ jobs:
           cargo +1.100 test --workspace --doc --locked
 
   # Miri and ThreadSanitizer, on the pinned nightly, over the tests that reach `unsafe`
-  # code (CONTRIBUTING.md, the `unsafe` table). On a pull request only when the core, a
-  # module of that table or the nightly tooling changed. Each part runs its tests through
+  # code (CONTRIBUTING.md, the `unsafe` table). Each part runs its tests through
   # nextest: one Miri process per test, as many at once as the runner has cores.
   sanitizers:
     name: Miri and TSan (${{ matrix.title }})
     needs: lint
-    if: needs.lint.outputs.core == 'true'
+    if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -715,15 +683,14 @@ jobs:
         run: python3 tools/check_tsan.py
 
   # The core under Miri. The core's only `unsafe` is in `node_array/fill.rs`, which the
-  # sanitizers job runs on pull requests; these runs check it, the standard library and
-  # rayon under all of the core's tests, and the 32-bit `usize`. On a push to main,
-  # nightly and in a full run; the native i686 tests (job `i686`) run on pull requests. Tests named `*full_size` are skipped: the numerics
+  # sanitizers job also runs; these runs check it, the standard library and rayon under
+  # all of the core's tests, and the 32-bit `usize`. Tests named `*full_size` are skipped: the numerics
   # golden vectors and the exact sum over chunks of 65,536 take minutes under Miri, and
   # run natively on every target. nextest does not run doc tests, hence the `--doc` runs.
   miri-core:
     name: Miri, core (${{ matrix.title }})
     needs: lint
-    if: needs.lint.outputs.full == 'true'
+    if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -778,7 +745,7 @@ jobs:
   # the long search, and the cgroup matrix (graphs up to 2^22 nodes, budgets from a
   # quarter of each operation's peak to 8 GiB, each run in a `systemd-run` scope). Every
   # night, whatever main's last run did: its records are the evidence of the promise.
-  # The pull-request part runs in the `test` jobs.
+  # The small sizes run in the `test` jobs.
   no-oom:
     name: no-OOM, nightly sizes
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -820,14 +787,13 @@ jobs:
           if-no-files-found: warn
 
 
-  # macOS arm64, Windows x86_64 and Linux aarch64. A pull request that touches the crates
-  # whose code depends on the platform tests those crates (`platform` flag); a full run
-  # tests the workspace. The no-OOM suite (everygraph-memtest) measures Linux cgroups and
-  # the Linux allocator path, so it runs on Linux x86_64 only.
+  # macOS arm64, Windows x86_64 and Linux aarch64, over the workspace (a run by hand may
+  # narrow it). The no-OOM suite (everygraph-memtest) measures Linux cgroups and the Linux
+  # allocator path, so it runs on Linux x86_64 only.
   platforms:
     name: platforms (${{ matrix.os }})
     needs: lint
-    if: needs.lint.outputs.platform == 'true'
+    if: needs.lint.outputs.test == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -838,19 +804,13 @@ jobs:
             || inputs.platform == 'linux-arm' && '["ubuntu-24.04-arm"]'
             || '["macos-15", "windows-2025", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
-    # Windows, the slowest: on a pull request 14.4 min median and 19.6 at most over 16
-    # runs, with the read modes test that now has its own job (tools/ci_durations.py,
-    # 2026-12-05; PR run 47535222654 reached the 20-minute limit in that test), so 30
-    # (rule 4); 21 to 40 min on the workspace (five pushes to main, 2026-11-27).
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 65 }}
+    # Windows, the slowest: 21 to 40 min on the workspace (five pushes to main, 2026-11-27).
+    timeout-minutes: 65
     defaults:
       run:
         shell: bash
     env:
-      PACKAGES: >-
-        ${{ inputs.packages || (github.event_name == 'pull_request'
-        && '-p everygraph-core -p everygraph-io -p everygraph-format -p everygraph-ingest -p everygraph-host -p everygraph-cli -p everygraph-py'
-        || '--workspace --exclude everygraph-memtest') }}
+      PACKAGES: ${{ inputs.packages || '--workspace --exclude everygraph-memtest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -889,7 +849,7 @@ jobs:
   read-modes:
     name: read modes (${{ matrix.os }})
     needs: lint
-    if: needs.lint.outputs.platform == 'true'
+    if: needs.lint.outputs.test == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -993,64 +953,15 @@ jobs:
         if: matrix.package == 'format'
         run: python3 tools/check_fuzz_readers.py
 
-  # 5 minutes per target of a crate the pull request changed. Advisory, so not in ci-ok:
-  # a crash it finds is a bug to fix before merging; a broken nightly toolchain is not.
-  # It starts after ci-ok, so that it never holds a runner that a required job waits for.
-  fuzz-campaign:
-    name: fuzz ${{ matrix.target }}, 5 min (advisory)
-    needs: [lint, ci-ok]
-    if: >-
-      !cancelled() && github.event_name == 'pull_request'
-      && (needs.lint.outputs.fuzz_format == 'true' || needs.lint.outputs.fuzz_ingest == 'true')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        target: >-
-          ${{ fromJSON(
-            needs.lint.outputs.fuzz_format == 'true' && needs.lint.outputs.fuzz_ingest == 'true'
-            && '["adjacency", "container", "columns", "hierarchy", "egmap", "text", "parquet"]'
-            || needs.lint.outputs.fuzz_format == 'true'
-            && '["adjacency", "container", "columns", "hierarchy", "egmap"]'
-            || '["text", "parquet"]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *fuzz-cache
-      - *fuzz-nightly
-      - name: tools/fuzz.sh run ${{ matrix.target }} 300
-        run: tools/fuzz.sh run "${{ matrix.target }}" 300
-      - name: Upload what crashed
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-artifacts-${{ matrix.target }}
-          path: crates/*/fuzz/artifacts/
-          if-no-files-found: ignore
-
-  # The advisory workflows of a pull request, after ci-ok, so that they never hold a runner
-  # that a required job waits for (a pending job holds none).
+  # The regression gate (gate.yml) on each push, against `stable`: beside the other jobs,
+  # not in ci-ok, but a red gate makes the run red, so `stable` does not move past it.
   gate:
     name: gate
-    needs: [lint, ci-ok]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.gate == 'true' }}
+    needs: lint
+    if: github.event_name == 'push'
     uses: ./.github/workflows/gate.yml
 
-  mutants:
-    name: mutants
-    needs: [lint, ci-ok]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.mutants == 'true' }}
-    # The most the called workflow's jobs may ask for: its `issue` job, which never runs on
-    # a pull request, asks for `issues: write`; the other jobs get `contents: read`.
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-    uses: ./.github/workflows/mutants.yml
-
-  # The one check a merge waits for: every job above passed or was not needed.
+  # The summary of the run: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
     needs: [lint, build, doctests, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, read-modes, fuzz-replay, fuzz-release]
@@ -1062,12 +973,13 @@ jobs:
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
 
-  # A failed nightly or hand-started run opens an issue per failed job, or comments on the
-  # open one, with the failed no-OOM records (.github/actions/report-failure).
+  # A failed run on main (push, nightly, or by hand) opens an issue per failed job, or
+  # comments on the open one, with the commits since `stable` (the suspects) and the
+  # failed no-OOM records (.github/actions/report-failure).
   issue:
     name: open or update an issue (failed run)
-    needs: [ci-ok]
-    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    needs: [ci-ok, gate]
+    if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -1079,18 +991,30 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/actions
+          fetch-depth: 0
+          filter: blob:none
       # Only the details are lost if the records are missing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: no-oom-records
           path: ${{ runner.temp }}/records
-      - name: The failed no-OOM records
+      - name: The suspect commits and the failed no-OOM records
         run: |
-          failed="$(cat "$RUNNER_TEMP"/records/*/no-oom-records.txt 2>/dev/null | grep ' verdict=fail ' | head -50 || true)"
-          if [ -n "$failed" ]; then
-            printf 'Failed no-OOM records (all in the artifact `no-oom-records`):\n\n```\n%s\n```\n' "$failed" > "$RUNNER_TEMP/details.md"
-          fi
+          {
+            if git rev-parse -q --verify origin/stable >/dev/null; then
+              echo 'Commits since `stable` (`git log --oneline origin/stable..'"$GITHUB_SHA"'`):'
+              range=("origin/stable..$GITHUB_SHA")
+            else
+              echo 'No branch `stable` yet; the last 20 commits:'
+              range=(-20 "$GITHUB_SHA")
+            fi
+            printf '\n```\n%s\n```\n' "$(git log --oneline "${range[@]}" | head -100)"
+            failed="$(cat "$RUNNER_TEMP"/records/*/no-oom-records.txt 2>/dev/null | grep ' verdict=fail ' | head -50 || true)"
+            if [ -n "$failed" ]; then
+              printf '\nFailed no-OOM records (all in the artifact `no-oom-records`):\n\n```\n%s\n```\n' "$failed"
+            fi
+          } > "$RUNNER_TEMP/details.md"
       - uses: ./.github/actions/report-failure
         with:
           details: ${{ runner.temp }}/details.md

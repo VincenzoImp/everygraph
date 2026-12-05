@@ -458,13 +458,13 @@ to one A/A run alarmed on 47% of unchanged cases).
 outliers (12 pairs, 20 rounds): no verdict on a change of 0 or δ in at least 95% of
 runs; a change of 5% found in at least 75% of pairs and of 10% in at least 99%.
 
-**The gate on pull requests.** `specs/gate.toml` runs the base revision
+**The gate on `main`.** `specs/gate.toml` runs the base revision
 (`EVERYGRAPH_GATE_BASE`, default `origin/main`, built from `git archive`) against the
 working tree, through `everygraph-bench matrix cell` (the product's planner and
 `run::execute`), on 4 graphs (social, web, road, R-MAT) × PageRank, components and core
 numbers, 4 threads, 4 code layouts of each build × 5 rounds. The `gate` workflow runs it
-on every pull request that changes a measured crate, on one free runner, with the two
-builds made in parallel jobs.
+on each push to `main` against `stable`, on one free runner, with the two builds made in
+parallel jobs.
 Only its verdicts are results; its times are not (REPORT § 8.3). With
 `EVERYGRAPH_GATE_BASE=HEAD` both builds are of one source: an A/A run.
 
