@@ -105,12 +105,11 @@ declare -A sha title body branch
 labels=() refused=() conflicts=() reds=() accepted=() applied=()
 declare -A redlog
 owner=""
-signoff="Signed-off-by: $(git config user.name) <$(git config user.email)>"
 for it in "${items[@]}"; do
   if [ $heads = 1 ]; then
     sha[$it]=$(git rev-parse --verify "$it^{commit}")
     title[$it]=$(git log -1 --format=%s "${sha[$it]}")
-    body[$it]=$signoff
+    body[$it]=""
     labels+=("$it"); continue
   fi
   [ -n "$owner" ] || owner=$(gh repo view --json owner -q .owner.login)
@@ -131,7 +130,7 @@ for it in "${items[@]}"; do
   branch[$it]=$(jq -r .headRefName <<<"$json")
   keywords=$(jq -r .body <<<"$json" |
     grep -oiE '\b((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' | awk '!seen[tolower($0)]++' || true)
-  body[$it]="${keywords:+$keywords$'\n\n'}$signoff"
+  body[$it]=$keywords
   labels+=("$it")
 done
 

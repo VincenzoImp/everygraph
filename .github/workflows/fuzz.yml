@@ -122,8 +122,7 @@ jobs:
           bot="github-actions[bot]"
           email="41898282+github-actions[bot]@users.noreply.github.com"
           git -c user.name="$bot" -c user.email="$email" commit -q \
-            -m "Fuzz corpora: new entries that add coverage, up to the nightly run ${{ github.run_id }}" \
-            -m "Signed-off-by: $bot <$email>"
+            -m "Fuzz corpora: new entries that add coverage, up to the nightly run ${{ github.run_id }}"
           git push -q --force origin "HEAD:refs/heads/$BRANCH"
           echo "New corpus entries: $(git show --stat --format= HEAD | tail -1), on branch $BRANCH." >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ] &&

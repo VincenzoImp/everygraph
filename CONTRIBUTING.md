@@ -5,7 +5,6 @@ Issues and pull requests are welcome. In short:
 1. Before larger work, find the issue for it or open one. The planned work is a set of
    issue files under `plan/issues/`, published as GitHub issues.
 2. One pull request per issue. Run the checks below before you push.
-3. Sign off every commit (`git commit -s`); see "Sign-off".
 
 What the project asks of every change:
 
@@ -23,9 +22,8 @@ What the project asks of every change:
 
 This file holds the coding rules of the Rust workspace and describes CI. How work is
 planned, reviewed and merged is in [CLAUDE.md](CLAUDE.md); why the engine is shaped this
-way is in [docs/DESIGN.md](docs/DESIGN.md). Licensing, sign-off, review, the code of
-conduct and the security policy are in the last section, "Licensing, sign-off and
-review".
+way is in [docs/DESIGN.md](docs/DESIGN.md). Licensing, review, the code of
+conduct and the security policy are in the last section, "Licensing and review".
 
 ## Checks
 
@@ -193,7 +191,6 @@ The workflows follow these rules:
 | `fuzz.yml` | nightly at 02:17 UTC; by hand | **nightly**: 1 hour per target, then `tools/fuzz.sh merge` (only the new inputs that add coverage over the committed corpus are kept); the corpus is uploaded as an artifact. **corpus** (on `dev`): those inputs, with the ones of earlier nights not yet on `dev`, committed by the workflow on one standing branch `fuzz-corpus`, replaced each night, with a pull request when none is open and the repository lets workflows open one (otherwise the summary names the branch); the branch is deleted when nothing is new. **canary**: `tools/fuzz.sh canary 3600`, its time to detect in the summary. **miri**: `tools/fuzz.sh miri adjacency`, scalar and SSSE3 ("Fuzzing" above). **issue**: a failed run opens or updates an issue, with the inputs that crashed |
 | `mutants.yml` | nightly at 23:07 UTC; by hand for one crate | **plan**: `tools/mutants.sh diff BASE`, BASE the commit of the last nightly run, and one shard per three mutants, at most six. **shard**: `tools/mutants.sh pr k/n` in a 240-minute box; a list in the run's summary; `mutants.out` is uploaded. By hand: `tools/mutants.sh crate CRATE k/n` over the shards asked for, six at a time ("Mutation testing" above). **missed** (nightly): red when a mutant was missed. **issue**: a failed run opens or updates an issue, with the missed mutants |
 | `docs.yml` | every pull request and every push to `dev` | the document checks: `docs/tools/check_adrs.py`, `check_drift.py` (closed issues named in `crates/`, `tools/` and `bench/`, line numbers in open issues, this table against `.github/workflows/`) and its tests, `check_api_sketch.py`, `check_graph_semantics.py`, `check_transcripts.py docs/ux-contract.md`, `check_schemas.py docs/ux-contract.md docs/api-sketch.md` (with `jsonschema`, through `uv`), `plan/publish.py VincenzoImp/everygraph --dry-run`, and the design system: `design/system/tools/build.py --check`, `measure.mjs` (Node), `lint_colours.py`. Standard library only, except the schema check |
-| `dco.yml` | every pull request | the `Signed-off-by` check ("Sign-off" below) |
 | `determinism.yml` | nightly at 01:53 UTC; by hand; pull requests that change it | **grid**: `everygraph-determinism` with `EVERYGRAPH_DETERMINISM=full` (every combination of 1, 2, 3, 8 and 32 threads, two chunkings and the three sources in memory (raw, the codec in the heap, mapped), and the buffered and direct streams once per graph, over a third of the CI corpus) and the determinism tests of the kernels, Leiden and the build, optimized. **schedules**: Miri with `-Zmiri-many-seeds` over seeds 0 to 15, in four jobs, on the tests of the core's `par`. **issue**: a failed scheduled or hand-started run opens or updates an issue. The sampled grid runs in `ci.yml`'s test job |
 | `gate.yml` | called by `ci.yml` on each push to `dev`, against `main` (with no `main` yet, the parent of the push's first commit); by hand, against `dev` | **build** base and head (two parallel jobs, release). **paired rounds**: `everygraph-bench run gate --interleave --compare-by build=base --pool layout` on one free runner, each build in 4 code layouts; red when a pair is slower by more than δ or has too few rounds (bench/README.md, "The regression gate"). Its verdicts are in the summary; its times are not results |
 | `matrix.yml` | weekly, Sundays at 04:17 UTC; by hand | **runner subset**, one job per runner (x86-64 Linux, arm64 Linux, macOS arm64, Windows): `tools/matrix.py laptop` over the `runner` subset of `bench/matrix.toml` (ADR 0030; bench/README.md, "The validation matrix"), its rows uploaded. **report**: `everygraph-bench matrix report --known bench/matrix.toml` over the rows of every machine; red when a guarantee fails outside the known list (`[[known]]` of `bench/matrix.toml`: the cells that break a guarantee for a cause an issue tracks, each entry with its issue). **issue** (weekly and by hand): a failed run opens or updates an issue, with the cells broken outside the list. On runners only counts, peaks, bits, refusals and ratios inside one job are results, never absolute times |
@@ -223,7 +220,7 @@ are pinned to a commit, with the version in a comment; workflows get `contents: 
 else (the lint job and the mutants plan read Actions runs; each `issue` job reads
 Actions runs and writes issues; the fuzz `corpus` job pushes its branch).
 
-**A push to a pull request starts only `dco.yml` and `docs.yml`.** Run `tools/gate.sh`
+**A push to a pull request starts only `docs.yml`.** Run `tools/gate.sh`
 locally ("Checks") before you push.
 
 What the checks of the checks in `tools/gate.sh` are for:
@@ -605,7 +602,7 @@ The release binaries are checked for reproducible builds by `tools/check_reprodu
 two clean builds of the command line and of the wheel, at the same path, must give the
 same bytes (workflow `reproducible.yml`, which the release runs before it publishes).
 
-## Licensing, sign-off and review
+## Licensing and review
 
 ### Under which licence a contribution comes in
 
@@ -626,33 +623,12 @@ agreement.
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Say in the pull request where it
   came from. Copyleft code is not accepted.
 
-### Sign-off
-
-Every commit carries a `Signed-off-by:` line with your name and the same e-mail address
-as the commit's author. By adding it you certify the
-[Developer Certificate of Origin 1.1](https://developercertificate.org/): in short, that
-you wrote the change or otherwise have the right to submit it under the project's
-licences, and that you understand the contribution and your sign-off are public and kept
-for good.
-
-```sh
-git commit -s                       # adds the line from user.name and user.email
-git commit --amend -s               # adds it to the last commit
-git rebase --signoff origin/dev    # adds it to every commit of the branch
-```
-
-`.github/workflows/dco.yml` checks every commit of a pull request. It always runs on
-pull requests from forks, and on every pull request while the repository variable
-`DCO_ALL_PULL_REQUESTS` is `true` (it is). When you merge `origin/dev`
-into a branch, sign the merge commit too: `git merge --signoff origin/dev`.
-
 ### AI-assisted contributions
 
 Welcome, on the same terms as any other. The person who submits the pull request is its
 author for every purpose here: they have read and understood the change, they answer for
-it in review, and their sign-off certifies the Developer Certificate of Origin for it —
-including that the output does not reproduce code under a licence the project cannot
-accept. Say in the pull request which tools were used. (The project itself is developed
+it in review, and they confirm that the output does not reproduce code under a licence
+the project cannot accept. Say in the pull request which tools were used. (The project itself is developed
 by AI agents under [CLAUDE.md](CLAUDE.md); [GOVERNANCE.md](GOVERNANCE.md) explains who
 is responsible for that work.)
 
