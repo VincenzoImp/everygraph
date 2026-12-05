@@ -1370,3 +1370,37 @@ fn only_the_graph_adjacency_holds_the_buffers_of_the_identity() {
     assert!(check(&other, Depth::Deep).is_intact());
     assert_eq!(smallest(&other), smallest(&result));
 }
+
+/// The rows of a column of an adjacency with repeated pairs: one per pair in its `.pair`
+/// scope, one per event in its `.event` scope.
+#[test]
+fn a_column_has_a_row_per_pair_or_per_event_of_its_adjacency() {
+    use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
+    // 3 pairs, 5 events.
+    let arcs = [(0, 1), (0, 1), (0, 2), (1, 2), (1, 2)];
+    let file = |pair_rows: u64, event_rows: u64| {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        add_with_events(&mut w, "adjacency.out", 3, &arcs);
+        for (scope, rows) in [
+            ("adjacency.out.pair", pair_rows),
+            ("adjacency.out.event", event_rows),
+        ] {
+            let values: Vec<f64> = (0..rows).map(|i| i as f64).collect();
+            let spec = ColumnSpec::new("w", ColumnType::Float64, rows);
+            write_column(&mut w, scope, &spec, &values[..], None).unwrap();
+        }
+        seal(
+            &mut w,
+            "provenance/ingest",
+            built_with(&[("directed", "true"), ("self_loops", "keep")]),
+        );
+        w.commit().unwrap();
+        problems(&w.into_sink().into_inner())
+            .into_iter()
+            .map(|p| p.what)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(file(3, 5), Vec::<String>::new());
+    assert_eq!(file(5, 5), ["5 rows, but its adjacency gives its scope 3"]);
+    assert_eq!(file(3, 3), ["3 rows, but its adjacency gives its scope 5"]);
+}
