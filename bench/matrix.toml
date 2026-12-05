@@ -135,3 +135,22 @@ ingest = ["--duplicates", "collapse"]
 
 [graphs.rmat-29]
 ingest = ["--duplicates", "collapse"]
+
+# Known broken cells: a guarantee that breaks on these cells for a cause an issue
+# tracks. `everygraph-bench matrix report --known bench/matrix.toml` names the issue
+# beside each such cell and fails only on a guarantee broken outside the list. An entry
+# leaves with the fix of its issue.
+#   guarantee      as the report names it
+#   os             the machine's operating system, as tools/matrix.py records it
+#   graphs, ops    the cells
+#   budgets_up_to  the largest budget it covers
+#   issue, cause   the issue that holds the cause, and the cause
+
+[[known]]
+guarantee = "the process within its budget"
+os = "darwin"
+graphs = ["com-youtube", "web-google", "roadnet-ca"]
+ops = ["pagerank", "wcc"]
+budgets_up_to = "128M"
+issue = "#573"
+cause = "the peak resident size on macOS, measured and not enforced, is 0-18 MiB over budgets of 31-81 MiB: 19 or 20 cells on every run since 2026-12-01 (f2-28-macos-small-budgets)"

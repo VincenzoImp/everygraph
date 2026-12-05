@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
-use everygraph_bench::matrix::report::{guarantees, regrets, steps};
+use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps};
 use everygraph_bench::matrix::throttle::{Clock, Throttle};
 use everygraph_core::{ByteSource, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
@@ -319,11 +319,11 @@ fn good_rows() -> Vec<Value> {
 
 #[test]
 fn the_report_names_each_broken_guarantee_and_only_it() {
-    assert_eq!(guarantees(&good_rows()), vec![]);
+    assert_eq!(guarantees(&good_rows(), &[]), vec![]);
     let broken = |change: &dyn Fn(&mut Vec<Value>)| {
         let mut rows = good_rows();
         change(&mut rows);
-        guarantees(&rows)
+        guarantees(&rows, &[])
             .into_iter()
             .map(|b| b.guarantee)
             .collect::<Vec<_>>()
@@ -366,10 +366,61 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[4]["process"]["exit_code"] = json!(1)),
         ["runs or refuses"]
     );
+    // A process ended by a signal has no exit code; its parent records the signal.
+    assert_eq!(
+        broken(&|r| {
+            r[4]["process"]["exit_code"] = Value::Null;
+            r[4]["process"]["signal"] = json!(11);
+        }),
+        ["runs or refuses"]
+    );
     assert_eq!(
         broken(&|r| r[5]["sweep"]["violations"] = json!([{"what": "x", "from": 1, "to": 2}])),
         ["estimates monotone in the budget"]
     );
+}
+
+#[test]
+fn a_known_entry_covers_its_cells_only() {
+    let known = Known::parse(
+        r##"
+        [[known]]
+        guarantee = "the process within its budget"
+        os = "darwin"
+        graphs = ["g"]
+        ops = ["pagerank"]
+        budgets_up_to = "200"
+        issue = "#1"
+        cause = "a test"
+        "##,
+    )
+    .expect("an entry");
+    let over = |change: &dyn Fn(&mut Value)| {
+        let mut rows = good_rows();
+        rows[3]["process"]["peak_bytes"] = json!(201);
+        rows[3]["machine"]["os"] = json!("darwin");
+        change(&mut rows[3]);
+        let broken = guarantees(&rows, &known);
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        broken[0].known.clone()
+    };
+    assert_eq!(over(&|_| {}), Some("#1".into()));
+    assert_eq!(over(&|r| r["machine"]["os"] = json!("linux")), None);
+    assert_eq!(over(&|r| r["matrix"]["op"] = json!("wcc")), None);
+    assert_eq!(over(&|r| r["matrix"]["graph"] = json!("h")), None);
+    assert_eq!(
+        over(&|r| {
+            r["cell"]["budget_bytes"] = json!(201);
+            r["process"]["peak_bytes"] = json!(202);
+        }),
+        None
+    );
+    // Another guarantee on the same cell is not covered.
+    let mut rows = good_rows();
+    rows[3]["machine"]["os"] = json!("darwin");
+    rows[3]["process"]["oom_kills"] = json!(1);
+    assert_eq!(guarantees(&rows, &known)[0].known, None);
+    assert!(Known::parse("[[known]]\nguarantee = \"x\"").is_err());
 }
 
 #[test]
@@ -389,8 +440,8 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
 #[test]
 fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validation() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/matrix.toml");
-    let matrix: toml::Value =
-        toml::from_str(&std::fs::read_to_string(path).expect("matrix.toml")).expect("TOML");
+    let text = std::fs::read_to_string(path).expect("matrix.toml");
+    let matrix: toml::Value = toml::from_str(&text).expect("TOML");
     let registry = Registry::embedded().expect("registry");
     let shapes: BTreeSet<&str> = matrix["shape"]
         .as_array()
@@ -427,6 +478,15 @@ fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validatio
         graphs.insert(name, names);
     }
     assert!(graphs["calibration"].is_disjoint(&graphs["validation"]));
+    for k in Known::parse(&text).expect("the known entries") {
+        assert!(
+            k.graphs
+                .iter()
+                .all(|g| graphs["runner"].contains(g.as_str())),
+            "{k:?}: a graph outside the runner subset"
+        );
+        assert!(k.issue.starts_with('#'), "{k:?}: name the issue");
+    }
     let families = |set: &BTreeSet<&str>| -> BTreeSet<String> {
         set.iter()
             .filter_map(|g| registry.get(g))
