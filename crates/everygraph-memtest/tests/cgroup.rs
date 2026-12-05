@@ -116,8 +116,12 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
                 // and what glibc keeps: the check is looser than the heap's own share.
                 let untracked = r.untracked.saturating_sub(input.heap_bytes())
                     > everygraph_core::reserve(op.threads().get(), 0, 0);
-                // The written pages not yet on the drive are counted.
-                let uncounted = r.uncounted_peak > uncounted_allowed(op.threads().get());
+                // The written pages not yet on the drive are counted, under a limit. With
+                // no limit the room is unbounded, and a file that ends leaves the count
+                // without a writeback: nothing is written back and nothing waits (ADR
+                // 0031, "Written pages"; `docs/ux-contract.md` P-21).
+                let uncounted =
+                    budget.is_some() && r.uncounted_peak > uncounted_allowed(op.threads().get());
                 if !r.measured() {
                     failures.push(format!("{} at {budget:?}: not measured: {r:?}", op.name()));
                 } else if !clean || r.oom_kill > 0 || gap || untracked || uncounted {

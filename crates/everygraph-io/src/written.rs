@@ -76,18 +76,25 @@ static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
 /// writeback.
 #[derive(Debug)]
 struct Pending {
-    file: File,
+    /// `None` only once the file was taken out, or while it closes.
+    file: Option<File>,
     bytes: AtomicU64,
 }
 
 impl Pending {
+    fn file(&self) -> &File {
+        self.file
+            .as_ref()
+            .expect("the file closes only with its count")
+    }
+
     /// Writes the file back and waits for it; returns the bytes taken off the count.
     fn write_back(&self) -> io::Result<u64> {
         let bytes = self.bytes.swap(0, AcqRel);
         if bytes == 0 {
             return Ok(0);
         }
-        let done = sys::write_back(&self.file, true);
+        let done = sys::write_back(self.file(), true);
         UNSYNCED.fetch_sub(bytes, AcqRel);
         done.map(|()| bytes)
     }
@@ -124,7 +131,7 @@ impl Written {
     /// The count of `file`, which it now owns.
     pub(crate) fn new(file: File) -> Self {
         let pending = Arc::new(Pending {
-            file,
+            file: Some(file),
             bytes: AtomicU64::new(0),
         });
         if cfg!(target_os = "linux") {
@@ -146,7 +153,7 @@ impl Written {
 
     /// The file, to write it or to read it.
     pub(crate) fn file(&self) -> &File {
-        &self.pending().file
+        self.pending().file()
     }
 
     /// Counts `bytes` just written to the file, and writes files back as the room says
@@ -167,7 +174,7 @@ impl Written {
         pending.bytes.fetch_add(bytes, AcqRel);
         let room = ROOM.load(Acquire);
         if total > room / 2 {
-            sys::write_back(&pending.file, false)?;
+            sys::write_back(pending.file(), false)?;
         }
         if total > room {
             give_back(total - room / 2)?;
@@ -204,7 +211,13 @@ impl Written {
             .expect("the file is taken out only with the count");
         // A writer that writes the largest files back may hold this one for a moment:
         // the file is then shared, not taken.
-        Arc::try_unwrap(pending).map_or_else(|shared| shared.file.try_clone(), |p| Ok(p.file))
+        match Arc::try_unwrap(pending) {
+            Ok(mut alone) => Ok(alone
+                .file
+                .take()
+                .expect("the file closes only with its count")),
+            Err(shared) => shared.file().try_clone(),
+        }
     }
 
     /// Ends the writes of a file that stays mapped. What it holds stays counted, with the
@@ -240,12 +253,21 @@ impl Drop for Written {
         if pending.bytes.load(Acquire) == 0 {
             return;
         }
-        // A file without a name and without a map loses its pages with its last handle.
-        if unlinked(&pending.file) {
-            pending.forget();
-        } else {
+        // A file without a name and without a map loses its pages with its last handle,
+        // and its bytes leave the count then (`Pending`'s drop).
+        if !unlinked(pending.file()) {
             let _ = pending.settle();
         }
+    }
+}
+
+impl Drop for Pending {
+    /// The last handle closes first: the pages of a file without a name go with it, so
+    /// its bytes leave the count only after its pages left the page cache. A file with
+    /// a name was settled before (`Written`'s drop, `into_file`).
+    fn drop(&mut self) {
+        drop(self.file.take());
+        self.forget();
     }
 }
 
