@@ -168,22 +168,21 @@ def held_elsewhere(fields: Mapping[str, Any]) -> str | None:
 
 def from_plan(fields: Mapping[str, Any], operation: str, where: str) -> EverygraphError:
     """The exception of a plan's refusal, from the engine's `fields`: its error document
-    and, for a budget, the state and what it is. `InsufficientBudget` in the words of
+    and, for a budget, what it needs in words. `InsufficientBudget` in the words of
     story 8, or `Unsupported`; `where` names the graph."""
     document = json.loads(fields["document"])
     machine = document.get("machine_memory_bytes")
     common = {"ways_forward": _ways(document), "machine_memory_bytes": machine}
     if document["error"] == "InsufficientBudget":
         arithmetic = document["arithmetic"]
-        needs, state = document["needs_bytes"], fields["state_bytes"]
-        rest = f", and {_text.size(needs - state)} for buffers and the graph's indexes" if needs > state else ""
-        message = (f"{operation}() needs {_text.size(needs)}: {_text.size(state)} for {fields['what']} "
-                   f"({arithmetic['count']:,} nodes × {arithmetic['bytes_each']} bytes){rest}; "
-                   f"the budget is {_text.size(document['budget_bytes'])}.")
+        # At a checkpoint the run has counted what it needs (P-22).
+        counted = document.get("when") == "checkpoint"
+        lead = f"{operation}() cannot go on: it" if counted else f"{operation}()"
+        message = f"{lead} {fields['needs']}; the budget is {_text.size(document['budget_bytes'])}."
         after = []
-        if machine is not None and needs > machine:
+        if machine is not None and fields["beyond_machine"]:
             after.append(f"This machine has {_text.size(machine)} of memory in all, so no budget on it is enough.")
-        if fields["on_disk"]:
+        if fields["on_disk"] and not counted:
             after.append("The edges stay on disk either way.")
         if elsewhere := held_elsewhere(fields):
             after.append(elsewhere)

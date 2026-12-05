@@ -9,12 +9,14 @@ use std::fmt;
 use everygraph_core::{AccessHint, SystemMemory};
 use serde_json::{Value, json};
 
-use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Unsupported, Value as Arg};
+use everygraph_kernels::operation::{
+    Call, Literal, Param, Rep, Stability, Times, Type, Unsupported, Value as Arg,
+};
 use everygraph_kernels::result::regime_name;
 
 use super::{
-    Band, Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Supply, Tier, Way,
-    When,
+    Band, Estimate, Holder, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Supply,
+    Tier, Way, When,
 };
 use crate::represent;
 
@@ -101,12 +103,33 @@ fn origin(o: Origin) -> &'static str {
     }
 }
 
+/// The regime in the words of the plan block (P-6).
+fn regime_words(r: Regime) -> &'static str {
+    match r {
+        Regime::InMemory => "in memory",
+        Regime::Mapped => "edges on disk, read as needed",
+        Regime::Streamed => "edges on disk, read in passes",
+    }
+}
+
 fn advice_name(a: AccessHint) -> &'static str {
     match a {
         AccessHint::Sequential => "read in order",
         AccessHint::Random => "random, no read-ahead",
         AccessHint::WillNeed => "warmed ahead",
         _ => "default read-ahead",
+    }
+}
+
+/// The keyword of a Python call that sets the flag `p` to `value`, against its default:
+/// `name=True`, or `name=False` for a flag on by default.
+fn sets(p: &Param, value: &Arg) -> Option<String> {
+    let on = p.default == Some(Literal::Bool(true));
+    match value {
+        Arg::Bool(b) if p.ty == Type::Bool && *b != on => {
+            Some(format!("{}={}", p.name, if *b { "True" } else { "False" }))
+        }
+        _ => None,
     }
 }
 
@@ -120,8 +143,8 @@ fn python(call: &Call) -> String {
     for (p, value) in call.args().iter() {
         if p.default.is_none() {
             text.push_str(&format!("{}, ", p.name));
-        } else if p.ty == Type::Bool && *value == Arg::Bool(true) {
-            text.push_str(&format!("{}=True, ", p.name));
+        } else if let Some(set) = sets(p, value) {
+            text.push_str(&format!("{set}, "));
         }
     }
     text
@@ -233,8 +256,8 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
         }
         if p.default.is_none() {
             given.push(p.name.to_owned());
-        } else if p.ty == Type::Bool && *value == Arg::Bool(true) {
-            given.push(format!("{}=True", p.name));
+        } else {
+            given.extend(sets(p, value));
         }
     }
     let mut command = Vec::new();
@@ -272,28 +295,49 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
     }
 }
 
-/// P-13: the plan's state and buffers do not fit its budget, even on one thread when
-/// the planner chose `first` threads. `on` plans another call as `plan` was planned, on
-/// its threads: a lighter value of a parameter is offered when its plan fits.
-pub(super) fn refusal(
-    plan: &Plan,
-    first: std::num::NonZeroUsize,
-    on: &dyn Fn(&Call) -> Plan,
-) -> Refusal {
-    let cost = &plan.cost;
-    let machine = plan.machine.memory.map(|m| m.total());
-    let smallest = plan.peak_bytes();
-    let possible = machine.is_none_or(|m| smallest <= m);
+/// `n` threads, in words.
+fn threads(n: usize) -> String {
+    let unit = if n == 1 { "thread" } else { "threads" };
+    format!("{n} {unit}")
+}
+
+/// `bytes` as a count of items of `each` bytes says it: `8 bytes`, `4.2 MB`.
+fn each(bytes: u64) -> String {
+    match bytes {
+        1 => "1 byte".to_owned(),
+        b if b < 1000 => format!("{b} bytes"),
+        b => size(b),
+    }
+}
+
+/// The count behind a holder's figure, when it is one count times a size: `16 × 4.2 MB`.
+fn times(h: &Holder) -> Option<String> {
+    h.each.map(|(n, b)| format!("{} × {}", count(n), each(b)))
+}
+
+/// P-13: the plan `full`, on the threads the call would take, does not fit its budget,
+/// nor does `least`, the same call on the fewest threads; or at its checkpoint, `least`,
+/// the plan of what the run counted on its threads, does not fit, and `full` is that
+/// plan on the threads the call would take. `on` plans another call as `least` was
+/// planned: a lighter value of a parameter is offered when its plan fits.
+pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> Refusal {
+    let cost = &full.cost;
+    let call = &full.call;
+    let machine = full.machine.memory.map(|m| m.total());
+    let all = full.peak_bytes();
+    let smallest = least.peak_bytes();
+    let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     // Without a bound, the peak is the least the run needs, not a budget that works.
     // With one, it is the smallest budget that works, whether this machine has it or not.
-    let known = plan.bounded();
-    let call = &plan.call;
-    let state = if plan.graph.kept {
-        smallest
+    let known = least.bounded();
+    let checkpoint = full.request.counted.is_some();
+    // At its checkpoint the run needs what it counted, on the threads it runs on.
+    let needs = if checkpoint { smallest } else { all };
+    let works = if checkpoint {
+        "the smallest budget that works for this graph"
     } else {
-        cost.state()
+        "the smallest budget that works"
     };
-    let bytes_each = state / cost.nodes.max(1);
     let mut ways = Vec::new();
     if !known {
         ways.push(budget_way(
@@ -304,19 +348,7 @@ pub(super) fn refusal(
                 cost.unknown.map_or("rest", |(name, _)| name)
             ),
         ));
-    } else if possible {
-        let note = if plan.threads < first {
-            let unit = if plan.threads.get() == 1 {
-                "thread"
-            } else {
-                "threads"
-            };
-            format!("the smallest budget that works, on {} {unit}", plan.threads)
-        } else {
-            "the smallest budget that works".to_owned()
-        };
-        ways.push(budget_way(call, smallest, &note));
-    } else {
+    } else if !fits_machine(smallest) {
         let at_least = format!("a machine with at least {} of memory", typed(smallest));
         ways.push(Way {
             command: at_least.clone(),
@@ -324,6 +356,15 @@ pub(super) fn refusal(
             note: String::new(),
             needs_bytes: Some(smallest),
         });
+    } else if typed(smallest) == typed(all) {
+        ways.push(budget_way(call, smallest, works));
+    } else {
+        let note = format!("{works} ({})", threads(least.threads.get()));
+        ways.push(budget_way(call, smallest, &note));
+        if fits_machine(all) {
+            let note = format!("the budget for all {}", threads(full.threads.get()));
+            ways.push(budget_way(call, all, &note));
+        }
     }
     for p in call.entry().params {
         let Some((value, note)) = &p.lighter else {
@@ -336,7 +377,7 @@ pub(super) fn refusal(
             continue;
         }
         let needs = on(&lighter).peak_bytes();
-        if needs <= plan.budget {
+        if needs <= full.budget {
             let shown = match value {
                 Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
                 other => {
@@ -356,64 +397,59 @@ pub(super) fn refusal(
             });
         }
     }
-    let what = if cost.raw.planned() > 0 {
-        "per-node state and the raw copy of the edges"
-    } else if cost.projection.planned() > 0 {
-        "per-node state and the edges of both directions merged"
-    } else if cost.inn.planned() > 0 {
-        "per-node state and the edges turned around"
+    let bytes_each = full.held_state() / cost.nodes.max(1);
+    let words = if checkpoint {
+        format!("needs {}, now counted exactly", size(needs))
     } else {
-        "per-node state"
+        format!(
+            "needs {} on {}: {}",
+            size(needs),
+            threads(full.threads.get()),
+            full.parts()
+        )
     };
-    // The rest of what it needs: the readers' buffers, what the open graph and the
-    // session hold, and the reserve.
-    let rest = smallest.saturating_sub(state);
-    let mut why = format!(
-        "{} needs {}: {} for {what} ({} nodes × {} bytes)",
-        call.name(),
-        size(smallest),
-        size(state),
-        count(cost.nodes),
-        bytes_each
-    );
-    if rest > 0 {
-        why.push_str(&format!(
-            ", and {} for buffers and the graph's indexes",
-            size(rest)
-        ));
-    }
-    why.push('.');
-    let on_disk = cost.raw.planned() == 0 && cost.projection.planned() == 0;
+    let mut why = format!("{} {words}.", call.name());
+    let beyond_machine = !fits_machine(smallest);
     match machine {
-        Some(m) if !possible => why.push_str(&format!(
+        Some(m) if beyond_machine => why.push_str(&format!(
             " The budget is {}, and this machine has {} of memory in all, so no budget \
              on it is enough.",
-            size(plan.budget),
+            size(full.budget),
             size(m)
         )),
-        _ => why.push_str(&format!(" The budget is {}.", size(plan.budget))),
+        _ => why.push_str(&format!(" The budget is {}.", size(full.budget))),
     }
-    if on_disk {
+    let on_disk = cost.raw.planned() == 0 && cost.projection.planned() == 0;
+    if on_disk && !checkpoint {
         why.push_str(" The edges stay on disk either way.");
     }
     Refusal {
         error: "InsufficientBudget",
         operation: call.name(),
-        message: "Not enough memory for this step.".to_owned(),
+        message: if checkpoint {
+            "Not enough memory to go on."
+        } else {
+            "Not enough memory for this step."
+        }
+        .to_owned(),
         why,
         shortfall: Some(Shortfall {
-            needs_bytes: smallest,
-            state_bytes: state,
-            what,
+            needs_bytes: needs,
+            needs: words,
             on_disk,
-            budget_bytes: plan.budget,
+            budget_bytes: full.budget,
             smallest_budget_bytes: known.then_some(smallest),
+            beyond_machine,
             nodes: cost.nodes,
             bytes_each,
         }),
         machine_memory_bytes: machine,
         ways_forward: ways,
-        when: When::Before,
+        when: if checkpoint {
+            When::Checkpoint
+        } else {
+            When::Before
+        },
     }
 }
 
@@ -490,6 +526,115 @@ struct Step {
 }
 
 impl Plan {
+    /// The state the kernel holds, with the pages its arrays are rounded to: the first
+    /// step, without the representations it reads.
+    fn state_bytes(&self) -> u64 {
+        let c = &self.cost;
+        c.state() - c.raw.planned() - c.projection.planned() - c.inn.planned()
+    }
+
+    /// The state of P-13's arithmetic: with the representations the run holds, or the
+    /// kept result it reads.
+    fn held_state(&self) -> u64 {
+        if self.graph.kept {
+            self.peak_bytes()
+        } else {
+            self.cost.state()
+        }
+    }
+
+    /// Whether the kernel's state grows with the nodes alone, so that `nodes × bytes`
+    /// says what it is.
+    fn per_node(&self) -> bool {
+        self.graph.kept || self.cost.kernel.iter().all(|h| h.per_node)
+    }
+
+    /// Whether the kernel's holders that grow with the entries or the threads hold at
+    /// most half of its state.
+    fn mostly_per_node(&self) -> bool {
+        let kernel = &self.cost.kernel;
+        let grows: u64 = kernel
+            .iter()
+            .filter(|h| !h.per_node)
+            .map(Holder::planned)
+            .sum();
+        self.graph.kept || 2 * grows <= self.cost.kernel_bytes()
+    }
+
+    /// Whether the figures of an experimental operation are upper bounds: each holder its
+    /// entry declares has a bound and no known least, so a run holds less, often far less
+    /// (`design/preview/explain.md` § 7).
+    fn upper_bounds(&self) -> bool {
+        let kernel = &self.cost.kernel;
+        self.call.entry().sheet.stability == Stability::Experimental
+            && !kernel.is_empty()
+            && kernel.iter().all(|h| h.least == 0 && h.most.is_some())
+    }
+
+    /// The stage of the peak: the largest, the first of those.
+    fn peak_stage(&self) -> Option<usize> {
+        let peak = self.peak_bytes();
+        self.stages.iter().position(|s| s.bytes == peak)
+    }
+
+    /// What the plan needs, in the words of P-13: the per-node state with its arithmetic,
+    /// and the rest; or where the state grows mostly with the entries or the threads, the
+    /// two largest holders of the peak with their counts, and the rest.
+    fn parts(&self) -> String {
+        let needs = self.peak_bytes();
+        if self.mostly_per_node() {
+            let cost = &self.cost;
+            let state = self.held_state();
+            let what = if cost.raw.planned() > 0 {
+                "per-node state and the raw copy of the edges"
+            } else if cost.projection.planned() > 0 {
+                "per-node state and the edges of both directions merged"
+            } else if cost.inn.planned() > 0 {
+                "per-node state and the edges turned around"
+            } else {
+                "per-node state"
+            };
+            let mut text = format!(
+                "{} for {what} ({} nodes × {} bytes)",
+                size(state),
+                count(cost.nodes),
+                state / cost.nodes.max(1)
+            );
+            // The rest of what it needs: the readers' buffers, what the open graph and
+            // the session hold, and the reserve.
+            let rest = needs.saturating_sub(state);
+            if rest > 0 {
+                text.push_str(&format!(
+                    ", and {} for buffers and the graph's indexes",
+                    size(rest)
+                ));
+            }
+            return text;
+        }
+        let mut largest: Vec<&Holder> = self
+            .peak_stage()
+            .and_then(|i| self.stages[i].holders.split_last())
+            .map(|(_, ledger)| ledger.iter().collect())
+            .unwrap_or_default();
+        largest.sort_by_key(|h| std::cmp::Reverse(h.planned()));
+        largest.truncate(2);
+        let mut parts: Vec<String> = largest
+            .iter()
+            .map(|h| match times(h) {
+                Some(t) => format!("{} for the {} ({t})", size(h.planned()), h.name),
+                None => format!("{} for the {}", size(h.planned()), h.name),
+            })
+            .collect();
+        let rest = needs.saturating_sub(largest.iter().map(|h| h.planned()).sum());
+        if rest > 0 {
+            parts.push(format!("{} for the rest", size(rest)));
+        }
+        match parts.split_last() {
+            Some((last, first)) if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            _ => parts.concat(),
+        }
+    }
+
     fn steps(&self) -> Vec<Step> {
         let cost = &self.cost;
         if self.graph.kept {
@@ -503,9 +648,7 @@ impl Plan {
         let mut steps = vec![Step {
             what: "keep per-node state",
             place: "memory",
-            memory: Some(
-                cost.state() - cost.raw.planned() - cost.projection.planned() - cost.inn.planned(),
-            ),
+            memory: Some(self.state_bytes()),
             work: match cost.unknown {
                 Some((name, _)) => Some(format!("and the {name}: no bound")),
                 None if cost.more() > 0 => Some(format!(
@@ -791,52 +934,228 @@ impl Plan {
     }
 }
 
+/// Where a plan is shown: the origin of its budget and its ways forward are spelled as
+/// each interface takes them (`--memory`, `memory=`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The command line.
+    Command,
+    /// Python.
+    Python,
+}
+
+/// A plan as `explain` shows it on a [`Surface`] ([`Plan::shown`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+    plan: &'a Plan,
+    surface: Surface,
+    ascii: bool,
+}
+
+impl Plan {
+    /// The text of `explain` and `--dry-run` on `surface` (ux-contract § 3.4,
+    /// `design/preview/explain.md`).
+    #[must_use]
+    pub fn shown(&self, surface: Surface) -> Shown<'_> {
+        Shown {
+            plan: self,
+            surface,
+            ascii: false,
+        }
+    }
+}
+
 impl fmt::Display for Plan {
-    /// The step table of `explain` and `--dry-run` (ux-contract § 3.4).
+    /// The text of `explain` on the command line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = self
+        self.shown(Surface::Command).fmt(f)
+    }
+}
+
+/// The columns of the stages block: a holder's count starts at the first, every figure
+/// ends at the second.
+const COUNT_AT: usize = 33;
+const FIGURE_END: usize = 70;
+
+/// One row of the stages block: `name` from column `indent`, `count` from [`COUNT_AT`],
+/// `figure` up to [`FIGURE_END`]. A name too long for its column takes a line of its own
+/// when a count follows it.
+fn row(
+    f: &mut fmt::Formatter<'_>,
+    indent: usize,
+    name: &str,
+    count: &str,
+    figure: &str,
+) -> fmt::Result {
+    let mut left = format!("{:indent$}{name}", "");
+    if !count.is_empty() {
+        if left.chars().count() >= COUNT_AT {
+            writeln!(f, "{left}")?;
+            left.clear();
+        }
+        left = format!("{left:<COUNT_AT$}{count}");
+    }
+    let width = left.chars().count() + figure.chars().count();
+    let pad = FIGURE_END.saturating_sub(width).max(1);
+    writeln!(f, "{left}{:pad$}{figure}", "")
+}
+
+impl Shown<'_> {
+    /// The same text with `<=` and `...` in the figures of its stages, aligned as they
+    /// are, for a stream that is not Unicode (ux-contract § 2.3), whose writer turns the
+    /// other symbols.
+    #[must_use]
+    pub fn ascii(self) -> Self {
+        Self {
+            ascii: true,
+            ..self
+        }
+    }
+
+    /// A size from `low` to `high`, as a range (`1.3 GB … 8.1 GB`).
+    fn range(&self, low: u64, high: u64) -> String {
+        let to = if self.ascii { "..." } else { "…" };
+        format!("{} {to} {}", size(low), size(high))
+    }
+
+    /// A holder's figure: exact, `≤` a bound with no known least, or a range. `None`
+    /// without a bound.
+    fn figure(&self, h: &Holder) -> Option<String> {
+        let at_most = if self.ascii { "<=" } else { "≤" };
+        Some(match h.most? {
+            most if most == h.least => size(most),
+            most if h.least == 0 => format!("{at_most} {}", size(most)),
+            most => self.range(h.least, most),
+        })
+    }
+
+    /// The `fits` line: the peak against the budget, with where the budget came from;
+    /// for a plan decided after counting, what counting holds and the most after.
+    fn fits(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let plan = self.plan;
+        let budget = size(plan.budget);
+        let from = match (plan.budget_from, self.surface) {
+            (Origin::Default, _) => " (default)",
+            (Origin::Argument, Surface::Command) => " (--memory)",
+            (Origin::Argument, Surface::Python) => " (memory=)",
+            (Origin::Graph | Origin::Environment, _) => "",
+        };
+        let counts = plan
+            .call
+            .entry()
+            .checkpoint
+            .filter(|_| plan.band() == Band::Checkpoint);
+        match (&plan.refusal, counts) {
+            (None, _) if !plan.bounded() => writeln!(
+                f,
+                "  fits     peak at least {} of {budget} budget: no bound",
+                size(plan.peak_bytes())
+            ),
+            (None, Some(what)) => {
+                writeln!(
+                    f,
+                    "  fits     {} of {budget} budget{from} to count {what},",
+                    size(plan.counting_bytes())
+                )?;
+                writeln!(
+                    f,
+                    "           then up to {}: decided once they are counted",
+                    size(plan.peak_bytes())
+                )
+            }
+            (None, None) => writeln!(
+                f,
+                "  fits     peak {} of {budget} budget{from}",
+                size(plan.peak_bytes())
+            ),
+            (Some(r), _) => match &r.shortfall {
+                Some(s) => writeln!(
+                    f,
+                    "  fits     no — needs {}, the budget is {budget}",
+                    size(s.needs_bytes)
+                ),
+                None => writeln!(f, "  fits     no — {}", r.why),
+            },
+        }
+    }
+
+    /// The stages block: each stage with its figure, the peak marked, and each holder
+    /// of a stage that holds more than the opened file, with its count and figure.
+    fn stages(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let plan = self.plan;
+        let peak = plan.peak_stage();
+        writeln!(f, "  stages")?;
+        for (i, s) in plan.stages.iter().enumerate() {
+            let name = if Some(i) == peak {
+                format!("{}, at its peak", s.name)
+            } else {
+                s.name.to_owned()
+            };
+            let total = if s.counting < s.bytes {
+                self.range(s.counting, s.bytes)
+            } else {
+                size(s.bytes)
+            };
+            row(f, 4, &name, "", &total)?;
+            let Some((_, ledger)) = s.holders.split_last() else {
+                continue;
+            };
+            if s.name == super::OPENING {
+                continue;
+            }
+            for h in ledger {
+                let ranged = h.least > 0 && h.most.is_some_and(|m| m > h.least);
+                let count = if h.counted && ranged {
+                    Some("counted first".to_owned())
+                } else {
+                    times(h)
+                };
+                let shown = self.figure(h).unwrap_or_default();
+                row(f, 6, h.name, count.as_deref().unwrap_or(""), &shown)?;
+            }
+            let reserve = s.bytes - super::total(ledger.iter().map(Holder::planned));
+            row(f, 6, "outside the ledger", "reserve", &size(reserve))?;
+        }
+        writeln!(f)
+    }
+}
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let plan = self.plan;
+        let name = plan
             .graph
             .path
             .as_deref()
             .map_or("the graph", |p| p.rsplit(['/', '\\']).next().unwrap_or(p));
-        let params: Vec<String> = self
+        let params: Vec<String> = plan
             .call
             .parameters()
             .into_iter()
             .map(|(k, v)| format!("{k} {v}"))
             .collect();
-        write!(f, "Plan for {}() on {name}", self.call.name())?;
+        write!(f, "Plan for {}() on {name}", plan.call.name())?;
         if !params.is_empty() {
             write!(f, " — {}", params.join(", "))?;
         }
         writeln!(f)?;
-        let budget = size(self.budget);
-        match &self.refusal {
-            None if !self.bounded() => writeln!(
+        self.fits(f)?;
+        if plan.refusal.is_none() {
+            writeln!(
                 f,
-                "  fits     peak at least {} of {budget} budget: no bound",
-                size(self.peak_bytes())
-            )?,
-            None if self.band() == Band::Checkpoint => writeln!(
-                f,
-                "  fits     peak between {} and {} of {budget} budget: decided after counting",
-                size(self.counting_bytes()),
-                size(self.peak_bytes())
-            )?,
-            None => writeln!(
-                f,
-                "  fits     peak {} of {budget} budget",
-                size(self.peak_bytes())
-            )?,
-            Some(r) if r.shortfall.is_some() => writeln!(
-                f,
-                "  fits     no — needs {}, the budget is {budget}",
-                size(self.peak_bytes())
-            )?,
-            Some(r) => writeln!(f, "  fits     no — {}", r.why)?,
+                "  plan     {} — {}",
+                regime_words(plan.regime),
+                plan.reason()
+            )?;
+            if plan.upper_bounds() {
+                writeln!(
+                    f,
+                    "  note     experimental: these figures are upper bounds; a run holds far less"
+                )?;
+            }
         }
         writeln!(f)?;
-        for (i, s) in self.steps().iter().enumerate() {
+        for (i, s) in plan.steps().iter().enumerate() {
             let memory = s.memory.map_or_else(|| "—".to_owned(), size);
             let work = s.work.as_deref().unwrap_or("");
             let row = format!(
@@ -848,17 +1167,31 @@ impl fmt::Display for Plan {
             writeln!(f, "{}", row.trim_end())?;
         }
         writeln!(f)?;
-        let c = &self.cost;
-        writeln!(
-            f,
-            "  why      {} nodes × {} bytes = {} of state",
-            count(c.nodes),
-            c.state() / c.nodes.max(1),
-            size(c.state())
-        )?;
-        let edges = size(self.cost.data);
-        match self.regime {
-            Regime::InMemory => match self.resident {
+        // A plan without a bound has a holder with no figure: its stages are not shown.
+        let stages = plan.bounded();
+        if stages {
+            self.stages(f)?;
+        }
+        let c = &plan.cost;
+        let state = plan.state_bytes();
+        if stages && !plan.per_node() {
+            writeln!(
+                f,
+                "  why      {} of state, counted per holder above",
+                size(state)
+            )?;
+        } else {
+            writeln!(
+                f,
+                "  why      {} nodes × {} bytes = {} of state",
+                count(c.nodes),
+                state / c.nodes.max(1),
+                size(state)
+            )?;
+        }
+        let edges = size(c.data);
+        match plan.regime {
+            Regime::InMemory => match plan.resident {
                 Resident::Budget => {
                     writeln!(f, "           the edges ({edges}) fit the memory budget")?;
                 }
@@ -870,21 +1203,21 @@ impl fmt::Display for Plan {
             Regime::Streamed => writeln!(
                 f,
                 "           the edges ({edges}) stay on disk and are read in passes, {} at a time",
-                size(self.window as u64)
+                size(plan.window as u64)
             )?,
             Regime::Mapped => writeln!(
                 f,
                 "           the edges ({edges}) stay on disk and are read as needed"
             )?,
         }
-        if self.smallest_default() {
+        if plan.smallest_default() {
             writeln!(
                 f,
                 "           the budget is the smallest that fits: {NO_FIGURE}"
             )?;
         }
-        writeln!(f, "  reads    {} · {}", self.read_mode, self.read_reason())?;
-        let advice: Vec<String> = self
+        writeln!(f, "  reads    {} · {}", plan.read_mode, plan.read_reason())?;
+        let advice: Vec<String> = plan
             .phases
             .iter()
             .map(|p| format!("{} {}", p.name, advice_name(p.advice)))
@@ -892,14 +1225,17 @@ impl fmt::Display for Plan {
         write!(
             f,
             "  threads  {} · reads: {}",
-            self.threads,
+            plan.threads,
             advice.join(", ")
         )?;
-        super::measured::lines(f, self.measured.as_ref())?;
-        if let Some(r) = &self.refusal {
+        super::measured::lines(f, plan.measured.as_ref())?;
+        if let Some(r) = &plan.refusal {
             write!(f, "\n\n  Ways forward:")?;
             for w in &r.ways_forward {
-                let line = format!("    {:<24} {}", w.command, w.note);
+                let line = match self.surface {
+                    Surface::Command => format!("    {:<24} {}", w.command, w.note),
+                    Surface::Python => format!("    {:<29} {}", w.python, w.note),
+                };
                 write!(f, "\n{}", line.trim_end())?;
             }
         }
