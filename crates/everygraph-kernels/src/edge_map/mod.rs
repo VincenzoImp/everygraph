@@ -711,6 +711,11 @@ fn block_nodes(n: u32) -> u32 {
         .clamp(MIN_BLOCK, MAX_BLOCK)
 }
 
+/// The reduction blocks of a graph of `n` nodes.
+pub(crate) fn blocks(n: u32) -> u32 {
+    n.div_ceil(block_nodes(n))
+}
+
 /// Takes a value from `pool`, or makes one.
 /// A value of no size (no scratch, the reader of [`Raw`]) is made, not pooled: frontier
 /// runs are short, and every worker would take the one lock.

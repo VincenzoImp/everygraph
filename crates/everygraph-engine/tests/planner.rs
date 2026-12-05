@@ -3142,7 +3142,7 @@ fn every_entry_declares_what_the_engine_reads() {
         assert!(
             item.flags
                 .iter()
-                .any(|(f, entry)| *f == flag && std::ptr::eq(*entry, *e))
+                .any(|(f, listed)| *f == flag && std::ptr::eq(listed.entry, *e))
         );
         // A result's key selects its entry again.
         let found = everygraph_engine::operation(e.name, [(flag, "true")]).unwrap();
