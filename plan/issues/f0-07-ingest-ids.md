@@ -23,7 +23,7 @@ labels: type:experiment, area:ingest, P0, risk:medium, size:L
 
 The type rules of `kind.rs` (integers, hex, strings; `docs/spec/graph-semantics.md` § 2) do not change.
 
-**Result (2026-12-05).** The dictionary stays: the mapping by sorting wrote 82–111 bytes of scratch per edge against the dictionary's 22–58 and took longer in every interleaved pair (A/B means 0.53–0.73), and it cannot delete the stored dictionary that the `.eg` file holds (ADR 0008, amendment of 2026-12-05). The 1 GiB caps of `prefix.rs` and `table.rs` follow the segment rule. The mutation audit of `ids/` (1,874 mutants) moves to a new issue, proposed in the pull request; the per-worker tables' scratch (threads × distinct keys) goes to {{#x-scale-01-ingest-at-scale}}.
+**Result (2026-12-05).** The dictionary stays: the mapping by sorting wrote 82–111 bytes of scratch per edge against the dictionary's 22–58 and took longer in every interleaved pair (A/B means 0.53–0.73), and it cannot delete the stored dictionary that the `.eg` file holds (ADR 0008, amendment of 2026-12-05). The 1 GiB caps of `prefix.rs` and `table.rs` follow the segment rule. The mutation audit of `ids/` (1,874 mutants) moves to {{#f1-30-ids-mutation-audit}}; the per-worker tables' scratch (threads × distinct keys) goes to {{#x-scale-01-ingest-at-scale}}.
 
 **Acceptance criteria**
 - [ ] The production-loader reading, with code references, in the pull request
@@ -34,4 +34,4 @@ The type rules of `kind.rs` (integers, hex, strings; `docs/spec/graph-semantics.
 - [ ] The fault-injection sweep of the dictionary build ({{#m2-29-fault-injection-io}}) still covers the kept code
 - [ ] Scratch bytes per edge of each arm stated against the scale path's requirement
 - [ ] The kept mapping builds above 2^26 keys: the prefix index of `ids/` still refuses above about 67 M keys (`MAX_ALLOCATION_BYTES` in `ingest/src/ids/prefix.rs` and `table.rs`, found by PR #551); a test ingests more keys than that limit allowed, under the counting allocator.
-- [ ] A mutation audit of the kept `ids/` code (the part of {{#f0-10-tests}}'s ingest audit that waits for this issue)
+- A mutation audit of the kept `ids/` code: moved to {{#f1-30-ids-mutation-audit}}

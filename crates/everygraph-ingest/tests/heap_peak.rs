@@ -18,12 +18,17 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use everygraph_core::Budget;
 use everygraph_core::widen;
-use everygraph_ingest::ids::{BuildOptions, ColumnType, IdOrder, Layout, build_dictionary};
-use support::dictionary::{Files, Synthetic, binary20, hex, short, sparse_int, splitmix, url};
+use everygraph_ingest::ids::{
+    BuildOptions, ColumnType, Dictionary, IdOrder, Layout, build_dictionary,
+};
+use support::dictionary::{
+    Files, Sealed, Synthetic, binary20, hex, short, sparse_int, splitmix, url,
+};
 
 mod counting {
     //! A global allocator that passes everything to `System` and counts the bytes in
@@ -263,19 +268,101 @@ fn the_heap_stays_within_the_budget_at_large_sizes() {
     check(&cases(16));
 }
 
-/// More text keys than one 1 GiB allocation of 16-byte spans holds (2^26), built and
-/// searched by prefix within the budget. Before the segment rule, the prefix index
-/// refused them.
+/// Opens the sections of `built` again with a fresh ledger, then builds the prefix
+/// index alone: returns (the heap it allocated at its peak, what it reserved at its
+/// peak). The keys are read from the scratch files, not from the heap.
+fn prefix_index_peaks(built: &Dictionary<'_, Sealed>, prefix: &[u8], budget: u64) -> (u64, u64) {
+    let sections: BTreeMap<&str, &Sealed> = built.sections().collect();
+    let ledger = Budget::new(budget);
+    let dict = Dictionary::open(&ledger, |name| sections.get(name).copied()).unwrap();
+    let opened = ledger.used();
+    assert_eq!(ledger.peak(), opened, "opening reserves only what it keeps");
+    let start = counting::reset_peak();
+    let found = dict.prefix_search(prefix, 100).unwrap();
+    let heap = counting::peak() - start;
+    assert!(!found.is_empty());
+    for id in found {
+        let mut key = Vec::new();
+        dict.normalized_key(id, &mut key).unwrap();
+        assert!(key.starts_with(prefix), "{key:?}");
+    }
+    (u64::try_from(heap).unwrap(), ledger.peak() - opened)
+}
+
+/// The prefix index reserves every byte it allocates before it allocates it, and not
+/// much more: the key arena's old and new blocks while it grows, then what it keeps at
+/// exact sizes.
 #[test]
-#[ignore = "minutes and about 7 GB: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored above_2_26"]
+fn the_prefix_index_reserves_what_it_holds() {
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let n = if cfg!(miri) { 300 } else { 300_000 };
+    let kinds: [(
+        &str,
+        ColumnType,
+        fn(u64, &mut Vec<u8>) -> Option<u64>,
+        &[u8],
+    ); 3] = [
+        ("short", ColumnType::Utf8, short, b"u12"),
+        (
+            "url",
+            ColumnType::Utf8,
+            url,
+            b"https://www.example-social-network.com/profiles/user-12",
+        ),
+        (
+            "binary20",
+            ColumnType::FixedBinary { width: 20 },
+            binary20,
+            b"",
+        ),
+    ];
+    for (name, column, make, prefix) in kinds {
+        let scratch = Files::new(
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("heap-{}-prefix-{name}", std::process::id())),
+        );
+        let source = Synthetic {
+            column,
+            n,
+            stream: n + n / 2,
+            make,
+        };
+        let ledger = Budget::new(1 << 30);
+        let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+        let (heap, reserved) = prefix_index_peaks(&built.dictionary, prefix, 1 << 30);
+        #[expect(clippy::print_stderr, reason = "the ratio is the test's report")]
+        {
+            eprintln!(
+                "{name}: prefix index heap peak {heap} B, reserved {reserved} B ({:.3})",
+                reserved as f64 / heap as f64
+            );
+        }
+        // Unreserved: the key being read and the result list, a few hundred bytes here.
+        assert!(
+            heap <= reserved + (4 << 10),
+            "{name}: heap {heap} above its reservation {reserved}"
+        );
+        assert!(
+            reserved <= heap + heap / 4,
+            "{name}: reserved {reserved} for a heap of {heap}"
+        );
+    }
+}
+
+/// More text keys than one 1 GiB allocation of 16-byte spans holds (2^26), built and
+/// searched by prefix within one 4 GiB budget, and the prefix index alone within its
+/// reservation. Before the segment rule, the prefix index refused them.
+#[test]
+#[ignore = "minutes, about 5 GB and 8 GB of scratch: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored above_2_26"]
 fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
     let _measuring = MEASURING.lock().unwrap();
     everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
     let scratch = Files::new(
-        std::env::temp_dir().join(format!("everygraph-heap-{}-above-2-26", std::process::id())),
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-above-2-26", std::process::id())),
     );
-    // The index reserves 16 bytes per key and twice its key arena while it grows.
-    let budget = 6_u64 << 30;
+    let budget = 4_u64 << 30;
     let ledger = Budget::new(budget);
     let n = 96_000_000;
     let source = Synthetic {
@@ -288,25 +375,22 @@ fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
     let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
     let dict = built.dictionary;
     assert!(dict.len() > 1 << 26, "{} keys", dict.len());
-    let prefix = b"u1234567";
-    let found = dict.prefix_search(prefix, 100).unwrap();
-    let heap = u64::try_from(counting::peak() - start).unwrap();
     // `u1234567` and `u12345670`..`u12345679` are below `n`; most of them were drawn.
-    assert!(found.len() > 1, "{found:?}");
-    for id in found {
-        let mut key = Vec::new();
-        dict.normalized_key(id, &mut key).unwrap();
-        assert!(key.starts_with(prefix), "{key:?}");
-    }
+    let prefix = b"u1234567";
+    assert!(dict.prefix_search(prefix, 100).unwrap().len() > 1);
+    let heap = u64::try_from(counting::peak() - start).unwrap();
+    let (index_heap, index_reserved) = prefix_index_peaks(&dict, prefix, budget);
     #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
     {
         eprintln!(
-            "{} keys: heap peak {heap} B, ledger peak {} B, budget {budget} B",
+            "{} keys: build and index heap peak {heap} B, ledger peak {} B, budget {budget} B; \
+             index alone: heap peak {index_heap} B, reserved {index_reserved} B",
             dict.len(),
             ledger.peak()
         );
     }
     assert!(heap <= budget, "heap {heap} above the budget {budget}");
+    assert!(index_heap <= index_reserved + (4 << 10));
 }
 
 /// A zstd frame (RFC 8878 § 3.1.1) holding `text` in one raw block, with a window

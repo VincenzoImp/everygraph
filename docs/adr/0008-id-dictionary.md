@@ -138,10 +138,10 @@ aggregate and hash join, spilling by partition) and Kùzu (`COPY` builds a prima
 index; relationship endpoints are looked up in it). Neo4j's `neo4j-admin import` sorts
 encoded ids in memory and finds each endpoint by binary search. Only Spark (GraphFrames)
 joins every endpoint by sorting, because its shuffle moves the rows anyway. The code
-references are in the pull request of #412.
+references are in pull request 620.
 
-**The arm.** A lab arm (commit `207e87f2` of the pull request of #412, deleted after the
-measurement) maps by sorting: endpoints go to key-hash partitions as `[key | position]`;
+**The arm.** A lab arm (pull request 620, commit `207e87f2`,
+`crates/everygraph-ingest/examples/ids_ab.rs`; deleted after the measurement) maps by sorting: endpoints go to key-hash partitions as `[key | position]`;
 each partition is sorted by (key, position) and grouped (distinct keys, first
 positions); first positions are ranked by a distribution by position (the ids, first
 appearance); endpoint records `[position | key reference]` go to position buckets and
@@ -161,8 +161,10 @@ every endpoint):
 | hex, 3.6 B, 4 GiB | 0.73 ± 0.03 (2) | 45 / 82 | 4.0 / 1.5 | 3.9–4.0 / 1.6 |
 | URL-like, 3.6 B, 16 GiB | 0.53 ± 0.72 (2) | 58 / 111 | 16.0 / 4.3 | 14.6–14.7 / 4.6–4.8 |
 
-A builds the whole stored dictionary in that time; B only maps. Scratch read equals
-scratch written in B; in A every file is read at least once.
+A builds the whole stored dictionary in that time; B only maps, and B was not tuned: it
+used about a third of its budget or less (ledger 1.1–1.6 GiB of 4 GiB, 4.1–5.3 GiB of
+16 GiB). With n = 2–3 pairs per cell and a loaded host, the intervals are wide. Scratch
+read equals scratch written in B; in A every file is read at least once.
 
 **Why the dictionary stays.**
 
@@ -170,25 +172,33 @@ scratch written in B; in A every file is read at least once.
   reference: 82 bytes per edge for 20-byte normalized keys and 110–111 for URL-like keys,
   at any budget and any repetition of keys. That term cannot shrink below the key bytes
   of two endpoints per edge, and sorted runs of random keys compress little. A writes
-  per distinct key, not per endpoint: 22–58 bytes per edge here, because each worker's
-  table holds the keys it sees and is written to a run at the end (about threads ×
-  distinct keys). The requirement is about 6–12 bytes per edge on Friendster (its `.eg`
-  is 5.9 bytes per edge). Neither arm meets it today; A can, by partitioning keys over
-  the workers by hash before the tables (DuckDB's radix partitioning), which makes its
-  scratch about one record per distinct key (about 1.4 bytes per edge at this shape, an
-  estimate). That change is `x-scale-01-ingest-at-scale`'s.
+  per distinct key, not per endpoint: 22–58 bytes per edge here, 926–1,609 bytes per
+  distinct key, about 21–28 run records per key at 3.6 B endpoints. That is more than
+  threads × distinct keys: each worker's table holds every key it sees, and a table that
+  fills its share of the budget is written as a run and starts again. The requirement is
+  about 6–12 bytes per edge on Friendster (its `.eg` is 5.9 bytes per edge). Neither arm
+  meets it today. A can, by routing keys to the workers by hash before the tables
+  (DuckDB's radix partitioning), so that each key is in one table. An estimate of A's
+  scratch then, per distinct key: one or two run records (two when one worker's share
+  does not fit its part of the budget), one phase-C order record (about 40 bytes), and
+  the dictionary's sections, which pass through the scratch (the key, about 20 bytes,
+  and the id arrays): about 3–4 records per key, so about 4–6 bytes per edge at this
+  shape. That is inside the requirement, with little margin. The change is
+  `x-scale-01-ingest-at-scale`'s.
 - **Lines.** The stored dictionary (the hash function, the key store, the slot-ordered
   arrays: `mphf.rs`, `dict.rs`, phases B–D of `build.rs`) is part of the `.eg` file and of
   the byte-identity promise, so B cannot delete it; B could replace only the distinct-key
   tables (`table.rs`, the collector of `build.rs`, about 950 lines) and would add an
   endpoint join in the build (289 lines in the lab, without memory accounting or failure
   paths). It is not simpler.
-- **Time.** A was faster in every pair (pair ratios 0.36–0.84, means 0.53–0.73).
+- **Time.** A was faster in all 16 interleaved pairs (pair ratios 0.36–0.84), although
+  its time includes building the stored dictionary. B was untuned, so the ratio says
+  little about a tuned sorting arm; the scratch counts carry the decision.
 
 Consequences: `ids/` is kept (6,447 source lines before, 6,448 after). Its 1 GiB caps now
 follow the segment rule of ADR 0002 (same pull request): the prefix index takes
-more than 2^26 keys (83 M text keys built and searched under a 6 GiB budget, heap peak
-within it). The per-worker tables' scratch (threads × distinct keys) goes to
+more than 2^26 keys, and reserves exactly what it holds (83 M text keys built and searched
+under a 4 GiB budget, ABOVE226). The per-worker tables' scratch goes to
 `x-scale-01-ingest-at-scale`.
 
 ## Rules for files built by appends (2026-11-25, ADR 0028; for #111, not built in 0.1)

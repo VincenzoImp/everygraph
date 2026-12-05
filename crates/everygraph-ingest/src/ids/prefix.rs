@@ -54,6 +54,43 @@ fn get_var(data: &[u8], at: &mut usize) -> usize {
     }
 }
 
+/// A piece of the front-coded form.
+enum Piece<'k> {
+    Var(u64),
+    Bytes(&'k [u8]),
+}
+
+fn var_len(x: u64) -> usize {
+    usize::try_from(x.max(1).ilog2() / 7 + 1).expect("at most 10")
+}
+
+/// Front-codes `keys` (sorted) in blocks of [`BLOCK`]: calls `put(starts_a_block, piece)`
+/// for each piece in order, and returns the length of the encoding.
+fn front_code<'k>(
+    keys: impl Iterator<Item = &'k [u8]>,
+    mut put: impl FnMut(bool, Piece<'k>),
+) -> usize {
+    let mut len = 0;
+    let mut prev: &[u8] = &[];
+    for (r, key) in keys.enumerate() {
+        let shared = if r % BLOCK == 0 {
+            put(true, Piece::Var(widen(key.len())));
+            len += var_len(widen(key.len()));
+            0
+        } else {
+            let shared = key.iter().zip(prev).take_while(|(a, b)| a == b).count();
+            put(false, Piece::Var(widen(shared)));
+            put(false, Piece::Var(widen(key.len() - shared)));
+            len += var_len(widen(shared)) + var_len(widen(key.len() - shared));
+            shared
+        };
+        put(false, Piece::Bytes(&key[shared..]));
+        len += key.len() - shared;
+        prev = key;
+    }
+    len
+}
+
 impl<'a> PrefixIndex<'a> {
     pub(crate) fn build<S: ByteSource>(
         dict: &Dictionary<'_, S>,
@@ -61,36 +98,35 @@ impl<'a> PrefixIndex<'a> {
     ) -> Result<Self, DictionaryError> {
         let n = dict.len();
         // The index is built in memory, in single arrays: its ids and spans (16 bytes per
-        // key) and the keys must each fit one segment (ADR 0002). Only wasm32 has a limit
-        // a dictionary can reach: 1 GiB, about 67 M keys.
+        // key) and the keys must each fit one segment (ADR 0002). Only 32-bit targets have
+        // a limit a dictionary can reach: 1 GiB, about 67 M keys.
         let limit = everygraph_core::MAX_SEGMENT_BYTES;
         let too_large = || {
             DictionaryError::Unsupported(
                 "on this platform the prefix index holds at most 1 GiB of keys and 67 million keys",
             )
         };
-        if u64::from(n) * 16 > limit {
+        let spans_bytes = u64::from(n) * 16;
+        if spans_bytes > limit {
             return Err(too_large());
         }
-        // The keys and their ids, then sorted; reserved as the spans, then twice the
-        // arena as it grows (the sorted copy is front-coded and smaller).
-        let mut memory =
-            Reservation::new(accountant, "id dictionary prefix index", u64::from(n) * 16)?;
+        // Everything is reserved before it is allocated: the spans; the key arena, whose
+        // old and new blocks coexist while it grows; then what stays, at exact sizes.
+        let mut memory = Reservation::new(accountant, "id dictionary prefix index", spans_bytes)?;
         let mut arena: Vec<u8> = Vec::new();
         let mut spans: Vec<(u64, u32, u32)> = Vec::with_capacity(index(u64::from(n)));
         let mut key = Vec::new();
         for id in 0..n {
             dict.normalized_key(NodeId::new(id), &mut key)?;
             if arena.len() + key.len() > arena.capacity() {
-                let new_cap = (2 * arena.capacity())
-                    .max(arena.len() + key.len())
-                    .max(1 << 16);
+                let old_cap = arena.capacity();
+                let new_cap = (2 * old_cap).max(arena.len() + key.len()).max(1 << 16);
                 if widen(new_cap) > limit {
                     return Err(too_large());
                 }
-                // The old and new arenas coexist while it grows.
-                memory.grow(2 * widen(new_cap))?;
+                memory.grow(widen(new_cap))?;
                 arena.reserve_exact(new_cap - arena.len());
+                memory.shrink_to(memory.bytes() - widen(old_cap));
             }
             spans.push((
                 widen(arena.len()),
@@ -101,29 +137,26 @@ impl<'a> PrefixIndex<'a> {
         }
         let k = |s: &(u64, u32, u32)| &arena[index(s.0)..index(s.0) + index(u64::from(s.1))];
         spans.sort_unstable_by(|a, b| k(a).cmp(k(b)));
-        let mut data = Vec::with_capacity(arena.len() / 2);
-        let mut blocks = Vec::with_capacity(spans.len().div_ceil(BLOCK));
-        let mut prev: &[u8] = &[];
-        for (r, s) in spans.iter().enumerate() {
-            let key = k(s);
-            if r % BLOCK == 0 {
-                blocks.push(widen(data.len()));
-                put_var(&mut data, widen(key.len()));
-                data.extend_from_slice(key);
-            } else {
-                let shared = key.iter().zip(prev).take_while(|(a, b)| a == b).count();
-                put_var(&mut data, widen(shared));
-                put_var(&mut data, widen(key.len() - shared));
-                data.extend_from_slice(&key[shared..]);
-            }
-            prev = key;
-        }
-        let ids = spans.iter().map(|s| s.2).collect();
-        drop(arena);
         // What stays: the front-coded data, the block offsets, the ids.
-        let kept = widen(data.capacity() + blocks.capacity() * 8 + spans.len() * 4);
-        drop(memory);
-        let memory = Reservation::new(accountant, "id dictionary prefix index", kept)?;
+        let data_len = front_code(spans.iter().map(k), |_, _| {});
+        let block_count = spans.len().div_ceil(BLOCK);
+        let kept = widen(data_len + block_count * 8 + spans.len() * 4);
+        memory.grow(kept)?;
+        let mut data = Vec::with_capacity(data_len);
+        let mut blocks = Vec::with_capacity(block_count);
+        front_code(spans.iter().map(k), |head, piece| {
+            if head {
+                blocks.push(widen(data.len()));
+            }
+            match piece {
+                Piece::Var(x) => put_var(&mut data, x),
+                Piece::Bytes(b) => data.extend_from_slice(b),
+            }
+        });
+        let ids: Vec<u32> = spans.iter().map(|s| s.2).collect();
+        drop(spans);
+        drop(arena);
+        memory.shrink_to(kept);
         Ok(Self {
             data,
             blocks,
