@@ -758,7 +758,6 @@ proptest! {
     }
 }
 
-/// The statistics sum of a `float64` column of `xs`.
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
@@ -829,6 +828,7 @@ proptest! {
     }
 }
 
+/// The statistics sum of a `float64` column of `xs`.
 fn float_sum(xs: &[f64]) -> f64 {
     let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
     let spec = ColumnSpec::new("s", ColumnType::Float64, xs.len() as u64);
