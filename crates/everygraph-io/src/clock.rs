@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! [`ProcessClock`]: the native [`Clock`] of a call.
+//! [`CallClock`]: the native [`Clock`] of a call.
 
 use std::time::Instant;
 
 use everygraph_core::Clock;
 
 /// The clock of a call, started when it is made: the wall time since then by
-/// [`Instant`], and the process's processor time (`CLOCK_PROCESS_CPUTIME_ID` on Unix,
-/// `GetProcessTimes` on Windows).
+/// [`Instant`], and the calling thread's processor time (`CLOCK_THREAD_CPUTIME_ID` on
+/// Unix, `GetThreadTimes` on Windows; Windows counts it in ticks of about 15.6 ms).
 #[derive(Clone, Copy, Debug)]
-pub struct ProcessClock {
+pub struct CallClock {
     start: Instant,
 }
 
-impl ProcessClock {
+impl CallClock {
     /// A clock whose time starts now.
     #[must_use]
     pub fn start() -> Self {
@@ -22,14 +22,25 @@ impl ProcessClock {
             start: Instant::now(),
         }
     }
+
+    /// Runs `f` with its wall time left out of the clock's: the readings after it are
+    /// as if `f` had taken no time. For what the caller does on its own behalf, such as
+    /// a call of the user's progress function.
+    pub fn leave_out<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let before = Instant::now();
+        let out = f();
+        // `start` is not after `before`, so it stays in the past.
+        self.start += before.elapsed();
+        out
+    }
 }
 
-impl Clock for ProcessClock {
+impl Clock for CallClock {
     fn now_ns(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
 
-    fn cpu_ns(&self) -> Option<u64> {
-        crate::sys::process_cpu_ns()
+    fn thread_cpu_ns(&self) -> Option<u64> {
+        crate::sys::thread_cpu_ns()
     }
 }

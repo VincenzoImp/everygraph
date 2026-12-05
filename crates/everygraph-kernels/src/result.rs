@@ -522,22 +522,28 @@ pub struct RunFacts {
     pub untracked: Option<u64>,
     /// The passes over the lists its plan counted, at most.
     pub passes_counted: Option<u64>,
-    /// The passes its kernel made: its scans of the lists.
+    /// The passes its kernel made: its scans of the lists, of every node or of those
+    /// that pass a filter. A frontier step is not a pass, so for a kernel that reads by
+    /// frontiers (a search, k-core) `bytes_read` over it is not the bytes of a pass.
     pub passes: Option<u64>,
     /// The bytes its stream read, counted in the stream's own read path.
     pub bytes_read: Option<u64>,
     /// The wall time, in nanoseconds, during which at least one reader of its stream
     /// waited for a read: the read rate is `bytes_read` over it.
     pub read_ns: Option<u64>,
-    /// Its fixed cost: the wall time, in nanoseconds, from the start of the call (its
-    /// graph's parts opened, its plan made) to its first phase.
+    /// Its fixed cost: the wall time, in nanoseconds, from the start of the call to its
+    /// first phase (its graph's parts opened, its plan made, its stream opened). The call
+    /// starts once it holds its graph: a wait for another call on the same graph, and
+    /// the caller's own work such as a user's progress function, are not counted.
     pub fixed_ns: Option<u64>,
     /// Each change at a pass boundary, in order.
     pub adaptations: Vec<Adaptation>,
-    /// Its wall time, in nanoseconds, from the start of the call to its end.
+    /// Its wall time, in nanoseconds, from the start of the call, as for `fixed_ns`, to
+    /// its end.
     pub wall_ns: Option<u64>,
-    /// The processor time of the process over every thread, in nanoseconds, from its
-    /// first phase to its end: the compute per byte is it over `bytes_read`.
+    /// The processor time of the threads of its own pool, user and system, in
+    /// nanoseconds, from its first phase to its end: the compute per byte is it over
+    /// `bytes_read`. Other work in the process is not counted.
     pub cpu_ns: Option<u64>,
 }
 
@@ -596,11 +602,14 @@ impl RunFacts {
     }
 
     /// The compute per byte read, in processor seconds per GB (10^9 bytes): `cpu_ns`
-    /// over `bytes_read`; `None` when either was not measured or no byte was read.
+    /// over `bytes_read`; `None` when either was not measured or no byte was read, and
+    /// when `cpu_ns` is 0: below the clock's resolution (Windows counts a thread's
+    /// processor time in ticks of about 15.6 ms), not a measured 0.
     #[must_use]
     #[expect(clippy::cast_precision_loss, reason = "a rate of a few digits")]
     pub fn compute_per_gb(&self) -> Option<f64> {
-        let (ns, bytes) = (self.cpu_ns?, self.bytes_read.filter(|&b| b > 0)?);
+        let ns = self.cpu_ns.filter(|&ns| ns > 0)?;
+        let bytes = self.bytes_read.filter(|&b| b > 0)?;
         Some(ns as f64 / bytes as f64)
     }
 

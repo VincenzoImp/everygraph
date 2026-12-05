@@ -386,13 +386,21 @@ listed in `measured.changes`.
   resident share raised, a read mode switched) with the pass it took effect. These are
   what the run did on this machine, not a forecast for another. The read rate is the
   bytes the stream read over the wall time during which at least one of its readers
-  waited for a read; the compute per byte is the processor time of the process, from
-  the first phase to the end, over the bytes read; the fixed cost is the wall time from
-  the start of the call (the graph opened, the plan made) to its first phase. A figure
-  that was not measured is null: a run in memory reads no bytes, so it has no read rate
-  and no compute per byte. The run's facts hold the counts they come from
-  (`meta.run.read_ns`, `cpu_ns`, `fixed_ns`, `bytes_read`), and nothing is kept
-  between runs.
+  waited for a read. The compute per byte is the processor time, user and system, of
+  the threads of the call's own pool, from the first phase to the end, over the bytes
+  read: other work in the process (another call, the host's own threads) is not
+  counted. Where the platform gives no processor time of a thread, it is null, never
+  the process's; a processor time of 0 is below the clock's resolution (Windows counts
+  it in ticks of about 15.6 ms), so no compute per byte is given for it. The call's
+  time starts once it holds its graph, so a wait for another call on the same graph is
+  not counted, and the user's progress function is left out of it. The fixed cost is
+  the wall time from then to the first phase: the graph's parts opened, the plan made,
+  the stream opened. The passes are the scans of the lists; a frontier step (a search,
+  k-core) is not a pass, so for a kernel that reads by frontiers the bytes read over
+  the passes are not the bytes of a pass. A figure that was not measured is null: a run
+  in memory reads no bytes, so it has no read rate and no compute per byte. The run's
+  facts hold the counts they come from (`meta.run.read_ns`, `cpu_ns`, `fixed_ns`,
+  `bytes_read`), and nothing is kept between runs.
 
 ### 3.4 Text form
 

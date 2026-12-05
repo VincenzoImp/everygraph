@@ -84,8 +84,9 @@ repetition a separate process. Files: run 1
   say that they are the lab prototype's.
 - Bytes written are part of ingest speed on large graphs. The ingest report gives them
   per stored edge, with each phase's write rate measured as it runs (`written`,
-  `docs/ux-contract.md` § 4.7), and the build's temp-traffic reductions are speed work.
-  The product states no drive rate.
+  `docs/ux-contract.md` § 4.7): the phase's bytes over its wall time, compute included,
+  so ingest time ≈ bytes written ÷ write rate; it is not the drive's rate. The build's
+  temp-traffic reductions are speed work. The product states no drive rate.
 - Ingest on large graphs is measured under the harness's warm-up protocol; a rested-drive
   figure may be reported next to the sustained one, never instead of it.
 - The product's ingest is compared with loaders that produce the same output contract

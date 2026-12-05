@@ -9,9 +9,10 @@
 //!
 //! The times come from a fake clock that counts its readings, so the tests assert what
 //! is counted, never how long anything took: the clock is read twice per read of the
-//! stream and twice per run, never per list. With the process's clock, a stream of a
-//! file in either read mode reads the bytes recorded on Linux x86-64; the platforms job
-//! of `ci.yml` runs this file on macOS, Windows and Linux aarch64.
+//! stream and, on each thread of the run's pool, twice per run, never per list. With
+//! the native clock, a stream of a file in either read mode reads the bytes recorded on
+//! Linux x86-64; the read modes job of `ci.yml` runs this file on macOS, Windows and
+//! Linux aarch64.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -36,7 +37,7 @@ use everygraph_engine::run::{self, Call, Lists, RunFacts, Session, Table, execut
 use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile, encode};
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
-use everygraph_io::{FileRange, ProcessClock};
+use everygraph_io::{CallClock, FileRange};
 use everygraph_kernels::operation::{Fact, Value as Arg};
 use serde_json::Value;
 
@@ -60,7 +61,7 @@ impl Clock for Ticks {
         (self.wall.fetch_add(1, Relaxed) + 1) * TICK
     }
 
-    fn cpu_ns(&self) -> Option<u64> {
+    fn thread_cpu_ns(&self) -> Option<u64> {
         Some((self.cpu.fetch_add(1, Relaxed) + 1) * CPU_TICK)
     }
 }
@@ -420,7 +421,7 @@ const BYTES_READ: [[u64; 2]; 3] = [
     [3_758_014, 63_682],
 ];
 
-/// With the process's clock, a stream of a file reads in each read mode the bytes that
+/// With the native clock, a stream of a file reads in each read mode the bytes that
 /// the same run reads from memory, which are the bytes recorded on Linux x86-64, and
 /// reports every time it measures.
 #[test]
@@ -446,7 +447,7 @@ fn a_stream_of_a_file_reads_the_same_bytes_on_every_platform() {
             let counted = streamed(op, &file, &disk, &Ticks::default()).run.bytes_read;
             for mode in [ReadMode::Buffered, ReadMode::Direct] {
                 let forced = ForcedMode { part: &part, mode };
-                let run: RunFacts = streamed(op, &file, &forced, &ProcessClock::start()).run;
+                let run: RunFacts = streamed(op, &file, &forced, &CallClock::start()).run;
                 let at = format!("{name}, {}, {mode}", op.name());
                 assert_eq!(run.bytes_read, counted, "{at}");
                 assert!(run.read_ns.is_some() && run.fixed_ns.is_some(), "{at}");

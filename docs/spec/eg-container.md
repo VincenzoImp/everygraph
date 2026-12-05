@@ -447,7 +447,9 @@ be read is listed as damaged, and the other results are listed still. `everygrap
   `run.bytes_read`, `run.read_ns` (the wall time during which a read of the stream was
   under way), `run.fixed_ns` (from the start of the call to its first phase),
   `run.adaptation.<n>.pass`, `.what` and `.why` (the `n`-th change at a pass boundary,
-  from 0), `run.wall_ns` and `run.cpu_ns` (the processor time from the first phase on). A fact that was not measured is absent, never 0; no fact holds a
+  from 0), `run.wall_ns` and `run.cpu_ns` (the processor time of the threads of the
+  call's pool from the first phase on). A fact that was not measured is absent, never
+  0: a `run.cpu_ns` of 0 was measured, below the clock's resolution. No fact holds a
   predicted time. A reader that does not know a fact ignores it.
 
 **Typed values (kind 10).** A section of kind 10 holds the section of a result with parts

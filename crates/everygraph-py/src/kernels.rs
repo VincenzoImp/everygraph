@@ -27,7 +27,7 @@ use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::graph::OpenError;
-use everygraph_io::ProcessClock;
+use everygraph_io::CallClock;
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::{Domain, Fact, is_valid};
 
@@ -248,7 +248,7 @@ pub(crate) fn execute(
     parts: &Parts<'_>,
     session: &mut Session,
     (budget, memory): (&Budget, &Memory),
-    (events, clock): (&Events, &ProcessClock),
+    (events, clock): (&Events, &CallClock),
 ) -> Result<(Computed, Option<String>), Failure> {
     let started = now();
     let untracked = untracked::Measure::start();

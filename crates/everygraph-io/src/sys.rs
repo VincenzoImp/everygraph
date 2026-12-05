@@ -12,10 +12,10 @@
 //! pointers to two local structures of the layout it is told, `mincore` the address
 //! of a live raw map, whose bytes nothing reads, and a local array of a byte per page,
 //! and `clock_gettime` a local `timespec`. The Windows calls of [`windows_memory`] pass
-//! a pointer to a local structure of the size they are told, and `GetProcessTimes`
-//! pointers to four local `FILETIME`s. Miri cannot run foreign calls, so these blocks are reached by the
-//! crate's tests natively (`tests/conformance.rs`, `tests/commit_limit.rs`), not under
-//! Miri.
+//! a pointer to a local structure of the size they are told, and `GetThreadTimes`
+//! pointers to four local `FILETIME`s. Miri cannot run foreign calls, so these blocks
+//! are reached by the crate's tests natively (`tests/conformance.rs`,
+//! `tests/commit_limit.rs`), not under Miri.
 //!
 //! Platforms: Linux and Android bypass the page cache with `O_DIRECT`, macOS and iOS
 //! with `F_NOCACHE` (no `O_DIRECT` there), Windows with `FILE_FLAG_NO_BUFFERING`.
@@ -627,9 +627,10 @@ pub(crate) fn create_temp(dir: &Path) -> io::Result<File> {
     }
 }
 
-/// The processor time the process has used on all its threads, user and system, in
-/// nanoseconds; `None` where the platform does not say.
-pub(crate) fn process_cpu_ns() -> Option<u64> {
+/// The processor time the calling thread has used, user and system, in nanoseconds;
+/// `None` where the platform does not say. Windows counts it in ticks of the scheduler
+/// (about 15.6 ms), so a thread that ran less than a tick may read 0.
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
     #[cfg(unix)]
     {
         let mut t = libc::timespec {
@@ -637,7 +638,7 @@ pub(crate) fn process_cpu_ns() -> Option<u64> {
             tv_nsec: 0,
         };
         // SAFETY: a clock id and a live `timespec` to write.
-        if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &raw mut t) } != 0 {
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut t) } != 0 {
             return None;
         }
         let secs = u64::try_from(t.tv_sec).ok()?;
@@ -647,14 +648,14 @@ pub(crate) fn process_cpu_ns() -> Option<u64> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::FILETIME;
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
 
         let mut times = [FILETIME::default(); 4];
         let [created, exited, kernel, user] = &mut times;
-        // SAFETY: no argument; the pseudo handle of the calling process needs no closing.
-        let process = unsafe { GetCurrentProcess() };
-        // SAFETY: a live process handle, and four live FILETIMEs to write.
-        let got = unsafe { GetProcessTimes(process, created, exited, kernel, user) };
+        // SAFETY: no argument; the pseudo handle of the calling thread needs no closing.
+        let thread = unsafe { GetCurrentThread() };
+        // SAFETY: a live thread handle, and four live FILETIMEs to write.
+        let got = unsafe { GetThreadTimes(thread, created, exited, kernel, user) };
         if got == 0 {
             return None;
         }
