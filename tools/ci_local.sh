@@ -58,6 +58,7 @@ step machete cargo machete crates tools bench/references
 step doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 step canary python3 tools/check_portability_canary.py
 step fuzz-replay tools/fuzz.sh replay
+step fuzz-readers python3 tools/check_fuzz_readers.py
 step wasm-toy python3 tools/check_wasm_toy.py
 step wasm-codec python3 tools/check_wasm_codec.py
 step container python3 tools/check_container_python.py

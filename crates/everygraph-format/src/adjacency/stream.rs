@@ -32,6 +32,14 @@ pub fn record_bound(degree: u64) -> u64 {
     degree.div_ceil(4).saturating_add(degree.saturating_mul(4))
 }
 
+/// The bytes the record of `list`, the list of node `v`, takes: the length
+/// [`encode`](super::encode) gives it, `⌈d/4⌉` control bytes and 1 to 4 bytes a word; 0
+/// for an empty list. `None` if `list` is not strictly increasing.
+#[must_use]
+pub fn record_bytes(v: u32, list: &[u32]) -> Option<u64> {
+    svb::record_len(v, list).ok().map(|len| len as u64)
+}
+
 /// Appends the record of the list of node `v` to `out` (`docs/spec/eg-adjacency.md`
 /// § 1): the bytes [`encode`](super::encode) writes for it. Returns the list's length;
 /// an empty list appends nothing. `out` grows as a `Vec` does, so a caller that keeps

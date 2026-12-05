@@ -38,7 +38,7 @@ use std::path::Path;
 
 use everygraph_core::{ByteSource, Memory};
 use everygraph_format::adjacency::{
-    self, AdjacencyIndex, AdjacencyStats, DegreeProfile, ListCounts,
+    self, AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, ListCounts,
 };
 use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
 use everygraph_format::container::{
@@ -75,18 +75,23 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut offsets = vec![0u64];
     let mut targets = Vec::new();
     let mut counts = ListCounts::default();
+    let mut in_lists = InListsCounter::new(&Memory::unlimited(), n)?;
     for v in 0..n {
         let mut list = vec![(v + 1) % n, (v + n - 1) % n, (v * 7 + 3) % n];
         list.sort_unstable();
         list.dedup();
         list.retain(|&t| t != v);
         counts.add_list(v, list.iter().copied());
+        for &t in &list {
+            in_lists.add(v, t);
+        }
         targets.extend_from_slice(&list);
         offsets.push(targets.len() as u64);
     }
     let encoded = adjacency::encode(&offsets, &targets)?;
     let index = AdjacencyIndex::parse(&encoded.index)?;
-    let stats = AdjacencyStats::new(DegreeProfile::of(&index), counts);
+    let stats =
+        AdjacencyStats::new(DegreeProfile::of(&index), counts).with_in_lists(in_lists.finish());
     let private = Kind::new(0x8000_0001).ok_or("kind")?;
 
     let partial = path.with_extension("eg.partial");
@@ -285,12 +290,14 @@ fn stats_json(file: &Container<FileSource>, base: &str) -> String {
         return "null".to_owned();
     };
     let (d, l) = (stats.degrees(), stats.lists());
+    let in_lists = stats.in_lists();
+    let or_null = |x: Option<u64>| x.map_or_else(|| "null".to_owned(), |x| x.to_string());
     let list = |xs: &[u64]| {
         let xs: Vec<String> = xs.iter().map(u64::to_string).collect();
         format!("[{}]", xs.join(", "))
     };
     format!(
-        "{{\"nodes\": {}, \"entries\": {}, \"max_degree\": {}, \"loops\": {}, \"gap_bits\": {}, \"hubs\": {}, \"hub_lines\": {}, \"range_nodes\": {}, \"lists\": {}, \"bucket_entries\": {}, \"range_entries\": {}}}",
+        "{{\"nodes\": {}, \"entries\": {}, \"max_degree\": {}, \"loops\": {}, \"gap_bits\": {}, \"hubs\": {}, \"hub_lines\": {}, \"range_nodes\": {}, \"lists\": {}, \"bucket_entries\": {}, \"range_entries\": {}, \"in_max_degree\": {}, \"in_data_bytes\": {}}}",
         d.nodes(),
         d.entries(),
         d.max_degree(),
@@ -302,6 +309,8 @@ fn stats_json(file: &Container<FileSource>, base: &str) -> String {
         list(d.bucket_lists()),
         list(d.bucket_entries()),
         list(d.range_entries()),
+        or_null(in_lists.map(|i| u64::from(i.max_degree))),
+        or_null(in_lists.map(|i| i.data_bytes)),
     )
 }
 

@@ -27,7 +27,7 @@ use everygraph_core::{
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
 use everygraph_format::container::Container;
-use everygraph_ingest::graph::Graph as GraphFile;
+use everygraph_ingest::graph::{Graph as GraphFile, Stats};
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
 use everygraph_io::{FileRange, FileSource, MmapSource};
 use everygraph_kernels::operation::Rep;
@@ -93,6 +93,8 @@ pub(crate) fn budget(limit: u64) -> Arc<Budget> {
 /// What a graph and its results share.
 pub(crate) struct Shared {
     file: GraphFile<Bytes>,
+    /// The statistics of its adjacencies, which the planner reads, held in its budget.
+    _stats: (Stats, Option<Stats>),
     budget: Arc<Budget>,
     memory: Memory,
     path: Option<PathBuf>,
@@ -126,12 +128,19 @@ impl Shared {
             .column();
         let shown = path.as_ref().map(|p| p.display().to_string());
         let bytes = file.container().source().len();
+        let stats = file
+            .stats(&memory)
+            .map_err(|e| error::open(&name, e, limit))?;
+        let in_stats = file
+            .in_stats(&memory)
+            .map_err(|e| error::open(&name, e, limit))?;
         let mut facts = planner::Graph {
             directed: file.directed(),
-            ..planner::Graph::of(file.index(), shown, bytes, file.edges())
+            in_size: stats.in_lists,
+            ..planner::Graph::of(file.index(), &stats.profile, shown, bytes, file.edges())
         };
-        if let Some(inn) = file.in_index() {
-            facts = facts.with_in(inn);
+        if let (Some(inn), Some(in_stats)) = (file.in_index(), &in_stats) {
+            facts = facts.with_in(inn, &in_stats.profile);
         }
         let disk = match disk {
             Some((path, handle)) => {
@@ -147,6 +156,7 @@ impl Shared {
         };
         Ok(Self {
             file,
+            _stats: (stats, in_stats),
             budget,
             memory,
             path,

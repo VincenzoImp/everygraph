@@ -863,20 +863,28 @@ where
         written: Written {
             pairs,
             events_bytes,
+            stats,
         },
         mut regime,
         buckets,
         mut spilled_bytes,
     } = out;
     let mut made = buckets;
-    if in_adjacency {
-        let transposed = transpose::transpose_into(&mut writer, &columns, &cx)?;
+    let in_lists = if in_adjacency {
+        let (transposed, in_lists) = transpose::transpose_into(&mut writer, &columns, &cx)?;
         spilled_bytes += transposed.spilled_bytes;
         made += transposed.buckets;
         if !transposed.in_memory {
             regime = Regime::OnDisk;
         }
-    }
+        in_lists
+    } else if graph.directed {
+        transpose::count_in_lists(&writer, &cx)?
+    } else {
+        // The lists of an undirected graph are their own transpose.
+        stats.size
+    };
+    stats.write(&mut writer, in_lists)?;
     copy_dictionary(dictionary, &mut writer, memory)?;
     progress.end(Phase::Building, widen(made));
 

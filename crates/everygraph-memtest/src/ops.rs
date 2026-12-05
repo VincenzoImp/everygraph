@@ -625,7 +625,14 @@ impl Kernel {
         if g.directed() {
             return None;
         }
-        let mut facts = planner::Graph::of(g.index(), None, input.graph.len(), g.edges());
+        let stats = g.stats(&Memory::unlimited()).ok()?;
+        let mut facts = planner::Graph::of(
+            g.index(),
+            &stats.profile,
+            None,
+            input.graph.len(),
+            g.edges(),
+        );
         facts.opened = opened;
         let machine = planner::Machine {
             cores: THREADS,

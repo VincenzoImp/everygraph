@@ -3,8 +3,9 @@
 //! The `.stats` section of an adjacency (`docs/spec/eg-adjacency.md` § 3.3) against a
 //! naive count of the lists, on the oracle corpus and on generated CSRs: the counts of
 //! the index ([`DegreeProfile::of`]) and of the streaming encoder
-//! ([`IndexBuilder::profile`]) agree with it, the section reads back to what was
-//! written, and bytes that break a rule are refused.
+//! ([`IndexBuilder::profile`]) agree with it, the in-lists' size
+//! ([`InListsCounter`]) is that of the encoded transpose, the section reads back to what
+//! was written in both versions, and bytes that break a rule are refused.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -20,8 +21,9 @@ use std::collections::BTreeSet;
 
 use everygraph_core::Memory;
 use everygraph_format::adjacency::{
-    AdjacencyIndex, AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, FormatError, IndexBuilder,
-    LINE_SHIFT, ListCounts, MAX_RANGES, MAX_SECTION_BYTES, append_record, encode,
+    AdjacencyIndex, AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, FormatError, InLists,
+    InListsCounter, IndexBuilder, LINE_SHIFT, ListCounts, MAX_RANGES, MAX_SECTION_BYTES,
+    append_record, encode,
 };
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -94,8 +96,34 @@ fn naive(lists: &[Vec<u32>]) -> Naive {
 /// A binding of the sections a record was counted from; any value serves here.
 const BOUND: [u8; 32] = [7; 32];
 
+/// The size of the in-lists of `lists`, counted entry by entry.
+fn counted_in_lists(lists: &[Vec<u32>]) -> InLists {
+    let mut counter = InListsCounter::new(&Memory::unlimited(), lists.len() as u32).unwrap();
+    for (v, list) in lists.iter().enumerate() {
+        for &t in list {
+            counter.add(v as u32, t);
+        }
+    }
+    counter.finish()
+}
+
+/// The size of the in-lists of `lists`: their transpose, encoded.
+fn naive_in_lists(lists: &[Vec<u32>]) -> InLists {
+    let mut transpose = vec![Vec::new(); lists.len()];
+    for (v, list) in lists.iter().enumerate() {
+        for &t in list {
+            transpose[t as usize].push(v as u32);
+        }
+    }
+    let (offsets, targets) = csr(&transpose);
+    InLists {
+        data_bytes: encode(&offsets, &targets).unwrap().data.len() as u64,
+        max_degree: transpose.iter().map(Vec::len).max().unwrap_or(0) as u32,
+    }
+}
+
 /// The statistics as a writer computes them: the profile of the streaming encoder, the
-/// list counts list by list.
+/// list counts list by list, and the in-lists.
 fn written(lists: &[Vec<u32>]) -> AdjacencyStats {
     let mut builder = IndexBuilder::new(&Memory::unlimited(), lists.len() as u32).unwrap();
     let mut counts = ListCounts::default();
@@ -110,7 +138,7 @@ fn written(lists: &[Vec<u32>]) -> AdjacencyStats {
         builder.entries(),
         lists.iter().map(Vec::len).sum::<usize>() as u64
     );
-    AdjacencyStats::new(builder.profile(), counts)
+    AdjacencyStats::new(builder.profile(), counts).with_in_lists(counted_in_lists(lists))
 }
 
 /// Every count against the naive one, the index's profile against the encoder's, and
@@ -142,13 +170,26 @@ fn check(lists: &[Vec<u32>]) {
             .fold((0, 0), |(c, e), l| (c + 1, e + l.len() as u64));
         assert_eq!(d.at_least(power), (lists_above, entries_above));
     }
+    assert_eq!(stats.in_lists(), Some(naive_in_lists(lists)));
     let bytes = stats.to_bytes(&BOUND);
     assert_eq!(bytes.len(), AdjacencyStats::section_bytes(index.nodes()));
     assert!(bytes.len() <= MAX_SECTION_BYTES);
+    let (degrees, counts, _) = stats.clone().into_parts();
     assert_eq!(
         AdjacencyStats::parse(&bytes, &index, &BOUND),
         Ok(Some(stats))
     );
+    // A version-1 record, as files written before version 2 hold: the in-lists unknown.
+    let older = AdjacencyStats::new(degrees, counts);
+    let bytes = older.to_bytes(&BOUND);
+    assert_eq!(
+        bytes.len() + 16,
+        AdjacencyStats::section_bytes(index.nodes())
+    );
+    let read = AdjacencyStats::parse(&bytes, &index, &BOUND)
+        .unwrap()
+        .unwrap();
+    assert_eq!((read.in_lists(), read), (None, older));
 }
 
 #[test]
@@ -204,7 +245,7 @@ fn ranges_and_lines_on_their_boundaries() {
         let lists: Vec<Vec<u32>> = (0..n)
             .map(|v| {
                 if v % 37 == 0 {
-                    (0..40).collect()
+                    (0..40.min(n)).collect()
                 } else {
                     vec![v]
                 }
@@ -243,7 +284,8 @@ fn bytes_that_break_a_rule_are_refused() {
     // A count tied to others by a sum, one larger: the nodes, the entries, each bucket
     // and each range.
     let word = |at: usize| u64::from_le_bytes(good[at..at + 8].try_into().unwrap());
-    for at in [48, 56].into_iter().chain((112..good.len()).step_by(8)) {
+    let in_at = good.len() - 16;
+    for at in [48, 56].into_iter().chain((112..in_at).step_by(8)) {
         let damaged = parse(&set(at, word(at) + 1, 8));
         assert!(
             matches!(damaged, Err(FormatError::Invalid(_))),
@@ -264,6 +306,12 @@ fn bytes_that_break_a_rule_are_refused() {
         (80, entries - word(72) - 1),
         (88, 41),
         (96, 0),
+        (in_at, 0),
+        (in_at, 41),
+        (in_at, 1 << 32),
+        (in_at, entries.div_ceil(40) - 1),
+        (in_at + 8, entries + entries.div_ceil(4) - 1),
+        (in_at + 8, 4 * entries + (entries + 3 * 40) / 4 + 1),
     ] {
         let damaged = parse(&set(at, value, 8));
         assert!(
@@ -271,9 +319,19 @@ fn bytes_that_break_a_rule_are_refused() {
             "{value} at {at}: {damaged:?}"
         );
     }
-    // Loops and gap bits within those bounds: only the lists tell (`verify`).
+    // Loops, gap bits and the in-lists within those bounds: only the lists tell
+    // (`verify`).
     assert!(matches!(parse(&set(72, word(72) + 1, 8)), Ok(Some(_))));
     assert!(matches!(parse(&set(80, word(80) + 1, 8)), Ok(Some(_))));
+    assert!(matches!(parse(&set(in_at, 40, 8)), Ok(Some(_))));
+    let most = 4 * entries + (entries + 3 * entries.min(40)) / 4;
+    assert!(matches!(parse(&set(in_at + 8, most, 8)), Ok(Some(_))));
+    let least = entries + entries.div_ceil(4);
+    assert!(matches!(parse(&set(in_at + 8, least, 8)), Ok(Some(_))));
+    assert!(matches!(
+        parse(&set(in_at + 8, word(in_at + 8) + 1, 8)),
+        Ok(Some(_))
+    ));
     assert!(matches!(
         parse(&set(104, 1, 4)),
         Err(FormatError::Invalid(_))
@@ -296,14 +354,14 @@ fn forty() -> (AdjacencyIndex, Vec<u8>) {
 }
 
 /// What a reader ignores, as if the section were absent: a record of a later version
-/// or with flags, one longer than a version-1 record (later counts appended), and one
+/// or with flags, one longer than its version gives (later counts appended), and one
 /// counted from other sections.
 #[test]
 fn records_a_reader_cannot_use_read_as_absent() {
     let (index, good) = forty();
     let parse = |b: &[u8], bound: &[u8; 32]| AdjacencyStats::parse(b, &index, bound);
     let mut newer = good.clone();
-    newer[8] = 2;
+    newer[8] = 3;
     newer.resize(9000, 0xAB);
     assert_eq!(parse(&newer, &BOUND), Ok(None));
     let mut flagged = good.clone();

@@ -3,10 +3,11 @@
 //! The planner: how a whole-graph operation runs within its memory budget, chosen before
 //! any work, and shown as the plan of `docs/ux-contract.md` § 3.
 //!
-//! [`plan`] reads only what the graph file's index and the machine say (P-2), and the
-//! counted work of the call's registry entry and of the builders of the representations
-//! it needs (`cost.rs`, `crate::represent`). It has no code per operation. It predicts
-//! no time (P-19): every choice is made from counts. It decides:
+//! [`plan`] reads only what the graph file's index and statistics and the machine say
+//! (P-2, [`Graph`]), and the counted work of the call's registry entry and of the
+//! builders of the representations it needs (`cost.rs`, `crate::represent`). It has no
+//! code per operation. It predicts no time (P-19): every choice is made from counts. It
+//! decides:
 //!
 //! - **Whether the operation fits** (P-5): the kernel's per-node state, the result
 //!   columns and the readers' buffers must fit the budget. If they do not, the plan is
@@ -82,7 +83,8 @@ mod document;
 use std::num::NonZeroUsize;
 
 use everygraph_core::{AccessHint, NoDirect, ReadMode, ReadModes, Rounding, Storage, SystemMemory};
-use everygraph_format::adjacency::AdjacencyIndex;
+pub use everygraph_format::adjacency::InLists;
+use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{
@@ -136,7 +138,8 @@ pub struct Machine {
     pub pages: Rounding,
 }
 
-/// What the graph file says about the graph, without a pass over its edges.
+/// What the graph file says about the graph, without a pass over its edges: its
+/// indexes and the statistics of its adjacencies (`docs/spec/eg-adjacency.md` § 3.3).
 #[derive(Clone, Debug)]
 pub struct Graph {
     /// The file, as it was named; `None` for a graph in memory.
@@ -161,9 +164,9 @@ pub struct Graph {
     /// `run::execute` serves it by.
     pub kept: bool,
     /// Bytes the open graph file holds of the same budget for the whole run: its
-    /// adjacency indexes, which `everygraph_ingest::graph::Graph` keeps reserved. `of`
-    /// sets the heap of the index it reads; a directed graph's caller adds its
-    /// in-adjacency's.
+    /// adjacency indexes and their statistics, which `everygraph_ingest::graph::Graph`
+    /// and its `Stats` keep reserved. `of` and `with_in` set those of the adjacencies
+    /// they read.
     pub held: u64,
     /// The most the budget held while the file was opened: `Graph::open` reads an index
     /// section whole and parses it, three times its length. A smallest budget below it
@@ -171,6 +174,10 @@ pub struct Graph {
     pub opened: u64,
     /// The in-adjacency of a directed graph, when the file holds one.
     pub inn: Option<InLists>,
+    /// The size of the in-lists, as the out-adjacency's statistics count it: what
+    /// building them makes when the file does not hold them. `None` where the
+    /// statistics do not say (a file written before they did).
+    pub in_size: Option<InLists>,
     /// What the file's kept results say of the graph ([`Hints::of`]); unknown when the
     /// caller does not read them.
     pub hints: Hints,
@@ -198,53 +205,53 @@ impl Stored {
     }
 }
 
-/// What the index of a directed graph's in-adjacency says; it has the out-adjacency's
-/// nodes and entries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InLists {
-    /// Bytes of its compressed data part.
-    pub data_bytes: u64,
-    /// The longest list.
-    pub max_degree: u32,
+/// Bytes the open file holds for the index and the statistics of one adjacency.
+fn held_for(index: &AdjacencyIndex, degrees: &DegreeProfile) -> u64 {
+    u64::try_from(index.heap_bytes() + degrees.heap_bytes()).unwrap_or(u64::MAX)
 }
 
 impl Graph {
-    /// The facts of `index`, the out-adjacency of a graph file of `bytes` bytes at
-    /// `path` with `edges` edges. Reads the index's degrees once, in one pass.
+    /// The facts of the out-adjacency of a graph file of `bytes` bytes at `path` with
+    /// `edges` edges: its index, and the degree counts of its statistics, which a file
+    /// without them counts from the index (`everygraph_ingest::graph::Graph::stats`).
     #[must_use]
-    pub fn of(index: &AdjacencyIndex, path: Option<String>, bytes: u64, edges: u64) -> Self {
-        let n = index.nodes();
+    pub fn of(
+        index: &AdjacencyIndex,
+        degrees: &DegreeProfile,
+        path: Option<String>,
+        bytes: u64,
+        edges: u64,
+    ) -> Self {
         Self {
             path,
             bytes,
-            nodes: n,
+            nodes: degrees.nodes(),
             edges,
-            entries: index.entries(),
+            entries: degrees.entries(),
             data_bytes: index.data_bytes(),
-            max_degree: index.degrees(0..n).max().unwrap_or(0),
+            max_degree: degrees.max_degree(),
             directed: false,
             repeats: index.has_events(),
             kept: false,
-            held: u64::try_from(index.heap_bytes()).unwrap_or(u64::MAX),
+            held: held_for(index, degrees),
             opened: 0,
             inn: None,
+            in_size: None,
             hints: Hints::default(),
             stored: None,
         }
     }
 
-    /// The same graph, with `index` as its in-adjacency, whose parsed index the open
-    /// file holds too. Reads the index's degrees once.
+    /// The same graph, with `index` as its in-adjacency, of the degree counts
+    /// `degrees`, which the open file holds too.
     #[must_use]
-    pub fn with_in(self, index: &AdjacencyIndex) -> Self {
+    pub fn with_in(self, index: &AdjacencyIndex, degrees: &DegreeProfile) -> Self {
         Self {
             inn: Some(InLists {
                 data_bytes: index.data_bytes(),
-                max_degree: index.degrees(0..index.nodes()).max().unwrap_or(0),
+                max_degree: degrees.max_degree(),
             }),
-            held: self
-                .held
-                .saturating_add(u64::try_from(index.heap_bytes()).unwrap_or(u64::MAX)),
+            held: self.held.saturating_add(held_for(index, degrees)),
             ..self
         }
     }

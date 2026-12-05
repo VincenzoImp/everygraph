@@ -21,7 +21,7 @@ use everygraph_engine::call;
 use everygraph_engine::hints::{Hint, Hints};
 use everygraph_engine::planner::{self, Graph, Machine, Origin, Request};
 use everygraph_engine::run::{Call, Lanes, Table, key, run, store};
-use everygraph_format::adjacency::{AdjacencyIndex, encode};
+use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile, encode};
 use everygraph_format::container::{Container, Kind, Provenance, ResultKey, Role, Writer};
 use everygraph_format::identity;
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
@@ -183,7 +183,13 @@ fn document((offsets, targets): &(Vec<u64>, Vec<u32>), hints: Hints) -> Value {
     let index = AdjacencyIndex::parse(&encode(offsets, targets).unwrap().index).unwrap();
     let graph = Graph {
         hints,
-        ..Graph::of(&index, Some("g.eg".into()), 0, index.entries() / 2)
+        ..Graph::of(
+            &index,
+            &DegreeProfile::of(&index),
+            Some("g.eg".into()),
+            0,
+            index.entries() / 2,
+        )
     };
     let machine = Machine {
         cores: NonZeroUsize::new(4).unwrap(),
