@@ -156,8 +156,8 @@ once the planner tests read `export/` (`f1-07`).
   reservations not given back). Slice `risk:high` memory and format work into one
   mechanism per pull request, and ask authors for property tests over every offset and
   every release path before review (the common brief says so).
-- Agents edit only their own issue file; changes to other plan files come back in the
-  report and the coordinator commits them to `dev` (shared plan files caused conflicts).
+- Agents edit no plan file; changes to plan files come back in the report and the
+  coordinator commits them to `dev` (shared plan files caused conflicts).
 - Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
   of the open pull requests.
 - Effort trial of 2026-12-01: `risk:medium` work at Opus medium needed more review
