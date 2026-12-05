@@ -737,8 +737,8 @@ pull request is scoped, reviewed and merged is in [CLAUDE.md](CLAUDE.md) § 2 an
 Pull requests are merged by squash. A rework pull request holds no optimization. Its
 author runs the per-list A/B on a low-degree graph (a road graph) before review. Who
 decides, and how that changes as more people join, is in [GOVERNANCE.md](GOVERNANCE.md).
-Behaviour in the project follows the [code of conduct](CODE_OF_CONDUCT.md); security problems are reported privately as
-described in [SECURITY.md](SECURITY.md).
+Behaviour in the project follows the [code of conduct](CODE_OF_CONDUCT.md); security
+problems are reported privately as described in [SECURITY.md](SECURITY.md).
 
 ### What the project commits to
 
