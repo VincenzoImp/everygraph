@@ -47,19 +47,15 @@ ORACLE = [
     "datasets/",
     "crates/everygraph-bench/src/datasets/",
 ]
-# The crates of the fuzz targets (ci.yml's 5-minute campaigns), with what they build on.
+# The crates whose parsers the fuzz targets reach (ci.yml's 5-minute campaigns). A
+# change in a crate they build on is left to the corpus replays and the nightly campaign.
 FUZZ_FORMAT = [
     "crates/everygraph-format/",
-    "crates/everygraph-community/",
-    "crates/everygraph-kernels/",
-    "crates/everygraph-map/",
-    "crates/everygraph-core/",
     "tools/fuzz.sh",
     "tools/fuzz-harness/",
 ]
 FUZZ_INGEST = [
     "crates/everygraph-ingest/",
-    "crates/everygraph-core/",
     "tools/fuzz.sh",
     "tools/fuzz-harness/",
 ]

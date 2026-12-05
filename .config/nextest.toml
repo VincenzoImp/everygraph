@@ -19,3 +19,9 @@ slow-timeout = { period = "120s", terminate-after = 10 }
 # one process.
 [profile.determinism]
 slow-timeout = { period = "120s", terminate-after = 15 }
+
+# The longest tests start first, so that no test partition of CI ends on one of them
+# (PR run 47523331284: 40 to 114 s each, where most tests take under a second).
+[[profile.default.overrides]]
+filter = 'package(everygraph-determinism) | binary_id(everygraph-memtest::no_oom) | binary_id(everygraph-bench::matrix) | binary_id(everygraph-bench::stats) | binary_id(everygraph-community::hierarchy) | binary_id(everygraph-engine::planner)'
+priority = 100

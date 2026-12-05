@@ -42,7 +42,7 @@ jobs:
       - run: python3 docs/tools/check_transcripts.py docs/ux-contract.md
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.11.28"
+          version: "0.13.13"
       - run: uv run --no-project --with jsonschema==4.26.0 python3 docs/tools/check_schemas.py docs/ux-contract.md docs/api-sketch.md
       - run: python3 plan/publish.py VincenzoImp/everygraph --dry-run
       - run: python3 design/system/tools/build.py --check
