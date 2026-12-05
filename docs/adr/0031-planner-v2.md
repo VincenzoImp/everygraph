@@ -8,7 +8,10 @@
   checkpoint, holders per stage with a range, enforcement at allocation as the guarantee,
   no memory arbiter, and one formula for M. The same day, by
   `f1-22-one-counted-allocator` (review § 1.6): one counted allocator in the command
-  line and the Python module, and the reserve checked as a count.
+  line and the Python module, and the reserve checked as a count. On 2026-12-05, by the
+  review of PR 625 (slice 2 of #424): M counts the page cache once, a data part the page
+  cache holds is in memory only when S ≤ M, and the regime keeps the thread count
+  (step 2).
 
 ## Context
 
@@ -44,9 +47,12 @@ documentation):
 
 - **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
   it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
-  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), dirty
-  pages when a direct write falls back to buffered, and the rounding of transparent huge
-  pages.
+  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), the
+  rounding of transparent huge pages, and the dirty pages of a direct (`O_DIRECT`) write
+  that the file system silently routes through the page cache (ext4 with `data=journal`
+  or inline data, some f2fs cases, ZFS before 2.3): such a write is not counted. Other
+  written pages not yet on the drive are counted with the ledger (Decision, "Written
+  pages").
 - **macOS.** No limit can be set on a process, so the cgroup monitor (`f2-21-cgroup-monitor`) has nothing
   to read. The runner probe compared the engine's own peak with its estimate; that peak
   does not see memory outside the ledger.
@@ -151,6 +157,22 @@ documents, nothing run):
   and the no-OOM suite checks it against the reserve. In the command line no large block
   reaches the system allocator, so glibc's thresholds never move; in Python the host's
   own frees can still move them, and the reserve covers what glibc then keeps.
+- **Written pages.** Bytes written to a file and not yet on the drive are memory the
+  process holds: on Linux they are charged to its cgroup, and the kernel cannot drop
+  them until the drive has them. On a drive slower than the writes they filled 61 MB
+  beside a full ledger at a budget of 191 MB, and builds were killed (the nightly no-OOM
+  runs on the GitHub runners, `f2-33-written-pages-bounded`). Every file that
+  `everygraph-io` writes counts them, in one count for the process. The root budget
+  counts them with the blocks the page backend keeps, so they live in the room the limit
+  leaves beside the ledger: a reservation that would take the ledger and them above the
+  limit has them written back first, and between reservations a write past the room
+  waits until the files with the most bytes are written back (`sync_file_range`), as
+  `RocksDB`'s `strict_bytes_per_sync` does. The part of a claim not used yet is room
+  until the call uses it. A write is cut into pieces of 256 KiB, so the count passes the
+  room by at most one piece per thread that writes; the reserve's term for a thread holds
+  it. A spill file sealed for reading keeps its count with its map, so the seal does not
+  wait for the drive; a file that leaves `everygraph-io`, or is dropped under its name,
+  is written back first. With no limit, nothing is written back and nothing waits.
 - **The guarantee, per platform.**
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).
@@ -182,17 +204,23 @@ documents, nothing run):
      the graph file unchanged (`docs/ux-contract.md` § 3.5). The same planning function
      runs before the run and at every checkpoint; only the counts it reads differ.
 2. **The obvious choice.**
-   - *In memory* when every holder fits the budget. The graph's data counts as in memory
-     when it is mapped and the page cache can keep it: when its data bytes S are no more
-     than M, the memory the operating system could give the page cache beside this run,
-     or when the page cache already holds them. M = min(machine available, limit
-     available + cached) − the ledger's use − this plan's peak, where "limit available"
-     is what the cgroup or job-object limit leaves, if one is set, and "cached" is the
-     page cache charged to that limit, which the system can reclaim. Under `MemoryMax` equal to the budget
-     this is the old rule "data within the room the budget leaves", so one formula
-     serves both cases. Mapped file pages are not
-     holders: the system can drop them, and the thrash refusal (#296) catches a page
-     cache that shrinks under the run.
+   - *In memory* when every holder fits the budget and the graph's data is in memory: a
+     graph never written, or one mapped and the page cache can keep it beside this run, that is its
+     data bytes S are no more than M, the memory the operating system could give the page
+     cache beside this run. M = min(machine available, limit available) − the ledger's
+     use − this plan's peak, where "limit available" is what the cgroup or job-object
+     limit leaves, if one is set. Each figure counts the page cache the system can
+     reclaim, the bytes of the data part it holds among them, exactly once: `MemAvailable`
+     counts it, a cgroup's figure is its limit less its usage without the file pages, and
+     a job object's commit charge holds no page cache. So a data part the page cache
+     already holds is in memory only when S ≤ M: with S > M the run's own peak would
+     evict part of it on every pass. Under `MemoryMax` equal to the budget this is the
+     old rule "data within the room the budget leaves", so one formula serves both
+     cases. Where the system reports no memory figure, the budget stands for that memory
+     (M = budget − the ledger's use − the peak), and the default budget is the smallest
+     at which the plan is in memory. Mapped file pages are not holders: the system can
+     drop them, and the thrash refusal (#296) catches a page cache that shrinks under the
+     run.
    - *Streamed* otherwise. The read mode: **direct only when M < S and the page cache
      does not already hold the data part** (Linux asks with `cachestat`, or `mincore`
      where the kernel lacks it); buffered otherwise; buffered on macOS, Windows and file
@@ -203,7 +231,12 @@ documents, nothing run):
      safety net: a run that passes it continues in memory if that fits, else it is
      refused with the smallest budget at which it runs in memory.
    - Random access under a budget follows ADR 0029. The thread count is ADR 0013's
-     default.
+     default, lowered only while the plan's peak is above the budget; the regime never
+     changes it. A scan whose stream does not fit on those threads reads the map on them
+     rather than streaming on fewer. This is provisional: it rests on one time ratio, of
+     PageRank on livejournal at a 190 MB budget, where a stream on 15 threads took 2.09×
+     [1.46, 2.71] the time of the map on 16 with equal bytes read (exploratory, 3 rounds,
+     load average 186, PR 625); the validation matrix (f1-09) checks it.
 3. **Adaptation at pass boundaries.** During the first streamed pass the executor
    measures the read rate B, the compute time per pass C and the bytes per pass S, and
    the fixed cost of a call. A resident share exists only with direct reads (buffered

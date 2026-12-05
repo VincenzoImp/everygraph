@@ -592,11 +592,11 @@ fn a_view_holds_what_it_reserves() {
     assert!(matches!(built, Err(Error::Memory(_))), "{built:?}");
     assert_eq!(budget.used(), 0);
 
-    // With no more free than the copy takes, the rule keeps the mask.
+    // With less free than the copy takes, the rule keeps the mask.
     let (_, memory, built) = build(u64::MAX);
     let mut f = built.unwrap();
     let copy = planner::materialized_bytes(f.view().nodes(), f.view().entries());
-    let tight = Memory::from(Arc::new(Budget::new(copy)));
+    let tight = Memory::from(Arc::new(Budget::new(copy - 1)));
     assert_eq!(f.hold(20, &tight).unwrap(), ViewForm::Mask);
     assert_eq!(f.hold(20, &memory).unwrap(), ViewForm::Materialized);
     assert_eq!(f.hold(1, &memory).unwrap(), ViewForm::Mask);

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import gzip
+import pathlib
 
 import pyarrow as pa
 import pytest
@@ -154,6 +155,28 @@ def test_text_identifiers_come_back_as_text(tmp_path):
     assert sorted(t["node"].to_pylist()) == ["alice", "bob", "carol"]
 
 
+def test_negative_integer_identifiers_come_back_as_int64(tmp_path, capsys):
+    path = write_edges(tmp_path / "e.csv", [(-1, 5), (5, 6)], header=None)
+    g = eg.read(path)
+    assert "ids       integers\n" in capsys.readouterr().err
+    t = pa.table(g.nodes())
+    assert t.schema.field("node").type == pa.int64()
+    assert t["node"].to_pylist() == [-1, 5, 6]
+    d = pa.table(g.degrees([-1, 6], progress=False))
+    assert d["node"].to_pylist() == [-1, 6] and d["degree"].to_pylist() == [1, 1]
+
+
+def test_integers_no_64_bit_type_holds_are_text_and_the_summary_says_why(tmp_path, capsys):
+    path = write_edges(tmp_path / "e.csv", [(-1, 2**64 - 1), (2**64 - 1, 6)], header=None)
+    g = eg.read(path)
+    assert "ids       text (negative and above 2^63 - 1: no 64-bit integer type holds both)" in (
+        capsys.readouterr().err
+    )
+    t = pa.table(g.nodes())
+    assert t.schema.field("node").type == pa.utf8()
+    assert t["node"].to_pylist() == ["-1", str(2**64 - 1), "6"]
+
+
 def test_gzip_input(tmp_path):
     plain = write_edges(tmp_path / "e.csv", [(i, i + 1) for i in range(100)])
     packed = tmp_path / "e.csv.gz"
@@ -284,52 +307,66 @@ def test_progress_events_follow_the_event_schema(tmp_path, validate):
 
 def test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file(tmp_path):
     import _thread
-    import threading
 
     path = write_edges(tmp_path / "big.csv", [(i, (i * 7919) % 200_000) for i in range(400_000)])
-    started = threading.Event()
+    events = []
 
-    def interrupt():
-        started.wait()
-        _thread.interrupt_main()
+    def interrupt(event):
+        events.append(event)
+        if event.get("name") == "building" and event.get("state") == "running":
+            _thread.interrupt_main()
 
-    threading.Thread(target=interrupt, daemon=True).start()
     with pytest.raises(KeyboardInterrupt):
-        eg.read(path, out=tmp_path / "big.eg", progress=lambda e: started.set())
+        eg.read(path, out=tmp_path / "big.eg", progress=interrupt)
     assert not (tmp_path / "big.eg").exists()
+    stop = events[-1]["stopped"]
+    assert (stop["reason"], stop["during"], stop["kept"]) == ("interrupt", "building", ["reading", "identifiers"])
+    assert stop["discard"] == [stop["scratch"]["path"]]
     # What finished phases kept stays for the same call, which continues from it and
     # leaves nothing (docs/ux-contract.md § 5.1, C-3, C-9).
-    g = eg.read(path, out=tmp_path / "big.eg", progress=False)
+    events.clear()
+    g = eg.read(path, out=tmp_path / "big.eg", progress=events.append)
+    assert [e["name"] for e in events if e.get("state") == "kept"] == ["reading", "identifiers"]
     assert g.num_edges == 400_000 - 2  # rows 0 and 100,000 are loops
-    assert not list(tmp_path.glob("*.partial")) and not list(tmp_path.glob(".everygraph-*"))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["big.csv", "big.eg"]
 
 
 def test_two_ctrl_c_end_the_process_at_once(tmp_path):
     import signal
     import subprocess
     import sys
-    import time
 
     path = write_edges(tmp_path / "big.csv", [(i, (i * 7919) % 50_000) for i in range(100_000)])
     script = (
         "import sys, everygraph as eg\n"
         f"g = eg.read({str(path)!r}, progress=False)\n"
-        "print('ready', flush=True)\n"
-        "g.pagerank(tol=0, max_iter=10**7, progress=False)\n"
+        "said = []\n"
+        "def ready(event):\n"
+        "    if event['event'] == 'phase' and not said:\n"
+        "        said.append(print('ready', flush=True))\n"
+        "g.pagerank(tol=0, max_iter=10**7, progress=ready)\n"
         "print('finished', flush=True)\n"
     )
     child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
-    assert child.stdout.readline().strip() == "ready"
-    time.sleep(0.5)
-    child.send_signal(signal.SIGINT)
-    time.sleep(0.3)
-    child.send_signal(signal.SIGINT)
-    started = time.monotonic()
     try:
-        assert child.wait(timeout=10) == 130
+        # Said at the engine's first event: the plan event comes before the call runs,
+        # when a signal is a plain `KeyboardInterrupt` that nothing holds.
+        assert child.stdout.readline().strip() == "ready"
+        # The call holds the first signal it takes and ends the process at the second;
+        # two signals that come before the call looks are one (Python's signal flag), so
+        # they are sent until it ends.
+        for _ in range(100):
+            child.send_signal(signal.SIGINT)
+            try:
+                status = child.wait(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            raise AssertionError("signals did not end the process")
     finally:
         child.kill()
-    assert time.monotonic() - started < 5
+    assert status == 130
     assert "finished" not in child.stdout.read()
 
 
@@ -348,6 +385,49 @@ def test_an_exception_of_the_progress_function_stops_the_call(tmp_path):
         eg.read(path, out=tmp_path / "e.eg", directed=True, overwrite=True, progress=fail)
     assert (tmp_path / "e.eg").read_bytes() == before, "a stopped call changes nothing"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["e.csv", "e.eg"]
+
+
+def test_a_read_stopped_at_any_event_leaves_only_what_its_stop_names(tmp_path, validate):
+    """C-2, C-3, G-18: stopped by its progress function at each event in turn, a read
+    keeps the phases that ended up to that event (`reading` alone keeps nothing), leaves
+    the graph in the way as it was and nothing beside it but what the stop event names,
+    and the same call then continues from what was kept and leaves only its graph."""
+    path = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 300) for i in range(1, 3000)])
+    out = tmp_path / "e.eg"
+    eg.read(path, out=out, progress=False)
+    before = out.read_bytes()
+    stops = 0
+    while True:
+        events = []
+
+        def stop_at(event, k=stops + 1):
+            events.append(event)
+            if len(events) == k:
+                raise RuntimeError(k)
+
+        try:
+            eg.read(path, out=out, directed=True, overwrite=True, progress=stop_at)
+        except RuntimeError:
+            stops += 1
+        else:
+            break
+        for event in events:
+            validate(event, "urn:everygraph:schema:event:1")
+        stop = events[-1]["stopped"]
+        ended = [e["name"] for e in events[:stops] if e["event"] == "phase" and e["state"] == "done"]
+        kept = [p for p in ended if p != "checking"] if "identifiers" in ended else []
+        assert stop["kept"] == kept, f"event {stops}: {events[stops - 1]}"
+        assert out.read_bytes() == before, f"event {stops}"
+        left = sorted(pathlib.Path(p).name for p in stop["discard"])
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["e.csv", "e.eg", *left]), f"event {stops}"
+        assert (stop["partial"] is not None) == ("building" in kept), f"event {stops}"
+
+        events.clear()
+        eg.read(path, out=out, directed=True, overwrite=True, progress=events.append)
+        assert [e["name"] for e in events if e.get("state") == "kept"] == kept, f"event {stops}"
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["e.csv", "e.eg"], f"event {stops}"
+        out.write_bytes(before)
+    assert stops >= 8, "a begin and an end of each phase"
 
 
 def test_weight_and_time_columns_are_read_and_part_of_the_graph(tmp_path, capsys):

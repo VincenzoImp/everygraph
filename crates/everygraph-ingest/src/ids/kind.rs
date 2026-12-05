@@ -128,9 +128,9 @@ impl fmt::Display for OwnedKey {
 #[non_exhaustive]
 pub enum KeyKind {
     /// Integers, from an integer column or as canonical decimal text (`0`, `17`, never
-    /// `017` or `+17`; text never negative). Normalized: 8 bytes, big-endian, of the
-    /// value for unsigned columns and text, of the value with its sign bit flipped for
-    /// signed columns.
+    /// `017` or `+17`; negative, as `-17` but never `-0`, only for a signed column).
+    /// Normalized: 8 bytes, big-endian, of the value for unsigned columns and text, of
+    /// the value with its sign bit flipped for signed columns.
     Integers,
     /// Hexadecimal text with a fixed number of digits, matched in any case and given
     /// back in lowercase, with `0x` if the input used a prefix (`0x` or `0X`).

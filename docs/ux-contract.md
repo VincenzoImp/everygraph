@@ -280,21 +280,30 @@ contract fixes the names and the words.
 
 | `regime.name` | Printed as | Chosen when |
 |---|---|---|
-| `in_memory` | `in memory` (ingest: `build in memory`) | Everything the operation touches fits the budget. |
-| `mapped` | `edges on disk, read as needed` | Per-node state fits, the graph does not, and the operation reads lists at random (point queries, frontier kernels). |
-| `streamed` | `edges on disk, read in passes` | Per-node state fits, the graph does not, and the operation scans the edges. |
+| `in_memory` | `in memory` (ingest: `build in memory`) | Every holder fits the budget, and the graph's edges are in memory: a graph that was never written, or edges the page cache can keep beside the run (below). |
+| `mapped` | `edges on disk, read as needed` | Every holder fits, the edges are not in memory, and the operation reads lists at random (point queries, frontier kernels), reads a directed graph's in-lists, or scans with readers that do not fit as a stream's. |
+| `streamed` | `edges on disk, read in passes` | Every holder fits, the edges are not in memory, and the operation scans the edges. |
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
+
+The edges are in memory when their bytes S are no more than M, the memory the operating
+system could give the page cache beside the run: M = min(machine available, limit
+available) − what the process's ledger holds for other calls − the plan's peak. Each
+figure counts the page cache the system can reclaim, the bytes of the data part it holds
+(`cached`) among them, once: the machine's available memory (Linux `MemAvailable`) counts
+it, and what a control group's limit leaves is the limit less the group's usage without
+its file pages. So edges the page cache holds are in memory only when S ≤ M: beside a
+larger peak the run would evict them. Under a limit equal to the budget, M is what the
+budget leaves beside the plan. Where the platform reports no memory figure, the budget
+stands for that memory, and the default budget is the smallest at which the plan is in
+memory. The regime never changes the thread count.
 
 `regime.read_mode` is how the operation reads the edges, chosen per run. `mapped`: in
 place, through the graph file's memory map or from memory; every regime but `streamed`
 reads so, and so does a graph that was never written. A streamed operation reads the
 data part `direct` (around the page cache) only when the page cache can neither keep it
-nor already holds it: the memory the operating system could give the page cache beside
-the budget, the bytes of the data part it holds (`cachestat` or `mincore` on Linux)
-counted once, is less than the edge bytes. The machine's available memory (Linux
-`MemAvailable`) already counts those cached bytes; what a control group's limit leaves
-does not, since its usage holds them, so they are added to it. A few cached pages, such
-as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
+nor already holds it: M, beside the streamed plan's peak, is less than the edge bytes,
+and the page cache (`cachestat` or `mincore` on Linux) does not hold them all. A few
+cached pages, such as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
@@ -306,10 +315,10 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 |---|---|
 | `in place, through the graph file's memory map` | not streamed |
 | `in place, from memory` | a graph that was never written |
-| `the page cache can keep the edges: 12 GB free` | buffered: the memory free beside the budget is at least the edge bytes |
+| `the page cache can keep the edges: 12 GB free` | buffered: M is at least the edge bytes |
 | `the page cache holds 2.1 GB of the edges` | buffered: the page cache can keep the edges only with the bytes it holds of them |
 | `the free memory is not known` | buffered: the platform reports no memory figure |
-| `the page cache cannot keep the edges: 1.2 GB free` | direct: the memory the page cache could use beside the budget, its cached bytes of the edges included once, is less than the edge bytes |
+| `the page cache cannot keep the edges: 1.2 GB free` | direct: M, its cached bytes of the edges included once, is less than the edge bytes |
 | `this platform reads through the page cache` | buffered in place of direct: macOS, Windows |
 | `the graph file is on a file system held in memory` | buffered in place of direct: tmpfs, ramfs |
 | `the file system refuses direct reads` | buffered in place of direct: the direct open, or the direct read of one block, failed |
@@ -328,7 +337,9 @@ such change happens at a pass boundary, never changes a result (DESIGN D14), and
 listed in `measured.changes`.
 
 - **P-6** The reason always carries its arithmetic: `the graph is 4.6× the memory
-  budget`, `the graph fits the memory budget`. A choice of regime is never printed
+  budget`, `the graph fits the memory budget`, and for edges in memory beside the budget
+  `the page cache can keep the graph: 12 GB free` (M) or `the page cache holds the
+  graph`. A choice of regime is never printed
   without one. The ratio is `regime.working_bytes / budget.memory_bytes`, printed with
   one decimal, where `working_bytes` is the graph as the operation must handle it:
   for an operation on a graph, the size of the edge data it reads (the map example
@@ -416,7 +427,7 @@ Rules for the lines:
 | Line | Content, in order | Variants |
 |---|---|---|
 | headline | name · size · rows | `~1.83 B rows` when the count is sampled (a text file); for a graph: name · size · nodes · edges |
-| `ids` | kind of identifier (width) · distinct count | kinds: `integers`, `hex addresses (20 bytes)`, `text` |
+| `ids` | kind of identifier (width) · distinct count | kinds: `integers`, `hex addresses (20 bytes)`, `text`; `text (negative and above 2^63 - 1: no 64-bit integer type holds both)` for decimal integers that no 64-bit integer type holds together |
 | `edges` | direction · repeated edges · self-loops | repeated edges `duplicates kept as events`, `duplicates collapsed` or `duplicates summed`, for the options `duplicates="events"`, `"collapse"`, `"sum"` (#36); `self-loops dropped` or `self-loops kept`; `directed (from the column names)` or `undirected (the column names give no direction)` when the caller did not say; a second line, aligned with the first value, when one does not fit |
 | `columns` | each used column `name → role` · `ignored:` the rest | `a → source · b → target` first when they were detected rather than given; more than three ignored columns are counted: `ignored: 12 columns` |
 | `machine` | physical cores · memory installed (free) · free disk where scratch and output go | `(8.0 GB allowed by the container)` in place of the free figure when a limit is lower; a figure the platform does not report is left out, never shown as 0 |
@@ -492,7 +503,16 @@ Rules for the lines:
     page cache (buffered): a direct read's bounce buffer is in no row.
 
   The process's ledger counts the freed blocks that the page backend keeps for reuse,
-  and after every reservation gives back what would take it above its limit. In Python
+  and after every reservation gives back what would take it above its limit. It counts
+  the same way the bytes written to files and not yet on the drive, which on Linux are
+  charged to the limit and cannot be dropped until the drive has them. They stay in the
+  room the limit leaves beside the ledger: a write past that room waits until the
+  files with the most such bytes are written back. A part of a claim not used yet is
+  room until the call uses it. A spill file sealed for reading keeps its count with its
+  map, so the seal does not wait for the drive. With no limit, nothing is written back
+  and nothing waits. Each write is cut into
+  pieces of 256 KiB, so the count passes the room by at most one piece per thread that
+  writes, which the thread's 2 MiB holds. In Python
   the budget is the engine's: what the host program allocates itself is not counted.
   The process's ledger holds the process's part of the reserve once, and a process
   budget smaller than that part is refused before any work; each call claims
@@ -2664,7 +2684,7 @@ on an idle machine (`CLAUDE.md` § 3).
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
 | P-22 | With a fake registry entry whose upper bound is far above its least memory, and a budget between the two: the run goes to its checkpoint and continues when the measured counts fit, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline and the graph file byte-identical (`verify --deep` passes). The same with each reservation of the run failed in turn, and with `.stats` that lie. A run at the budget the refusal names succeeds. | `f1-07-planner-v2` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
-| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator` |
+| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Written bytes not yet on the drive stay within the room beside the ledger on every write path (`crates/everygraph-io/tests/written.rs`), and the suite fails a run in which the kernel's `file_dirty + file_writeback` passes the process's count of them by more than a piece per thread and the counters' lag. The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator`, `f2-33-written-pages-bounded` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give (`crates/everygraph-engine/tests/measured.rs`), and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-06-measured-rates`, `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |

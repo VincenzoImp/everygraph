@@ -151,7 +151,7 @@ enum MatrixCmd {
         threads: Option<NonZeroUsize>,
     },
     /// Guarantees per cell, then the regret, step and gap tables, from the rows of
-    /// tools/matrix.py. Exit status 1 when a guarantee is broken.
+    /// tools/matrix.py. Exit status 1 when a guarantee is broken outside the known list.
     Report {
         /// Row files of tools/matrix.py, of one machine or several.
         #[arg(required = true)]
@@ -159,6 +159,11 @@ enum MatrixCmd {
         /// Result files of the references spec, for the gap table.
         #[arg(long, value_name = "FILE", num_args = 1..)]
         references: Vec<PathBuf>,
+        /// The matrix file whose `[[known]]` entries list the known broken cells
+        /// (bench/matrix.toml): a guarantee broken there names its issue and does not
+        /// fail the report.
+        #[arg(long, value_name = "FILE")]
+        known: Option<PathBuf>,
     },
 }
 
@@ -303,6 +308,10 @@ struct RunArgs {
     /// δ of --compare-by: a verdict reports a relative change beyond it.
     #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare_by")]
     delta: f64,
+    /// Pool the pairs of --compare-by that differ only in this matrix variable into one
+    /// (the gate's code layouts).
+    #[arg(long, value_name = "VAR", requires = "compare_by")]
+    pool: Option<String>,
     #[command(flatten)]
     place: Where,
 }
@@ -351,6 +360,9 @@ struct ReportArgs {
     /// δ of --compare: a verdict reports a relative change beyond it.
     #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare")]
     delta: f64,
+    /// Pool the pairs of --compare that differ only in this matrix variable into one.
+    #[arg(long, value_name = "VAR", requires = "compare")]
+    pool: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -686,6 +698,7 @@ fn run_spec(registry: Registry, data: DataRoot, args: &RunArgs) -> Result<ExitCo
                         &rows,
                         &CompareOptions {
                             by: by.clone(),
+                            pool: args.pool.clone(),
                             delta: args.delta,
                         },
                     );
@@ -936,6 +949,7 @@ fn report_files(args: &ReportArgs) -> Result<ExitCode, String> {
             &rows,
             &CompareOptions {
                 by: by.clone(),
+                pool: args.pool.clone(),
                 delta: args.delta,
             },
         );
@@ -1028,7 +1042,11 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             out!("{record}");
         }
         MatrixCmd::Sweep { graph, op, threads } => out!("{}", cell::sweep(&graph, op, threads)?),
-        MatrixCmd::Report { files, references } => {
+        MatrixCmd::Report {
+            files,
+            references,
+            known,
+        } => {
             let mut rows = Vec::new();
             for f in &files {
                 let text = std::fs::read_to_string(f)
@@ -1048,8 +1066,19 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             for f in &references {
                 refs.extend(row::read_rows(f)?);
             }
-            out!("{}", matrix_report::text(&rows, &refs));
-            if !matrix_report::guarantees(&rows).is_empty() {
+            let known = match known {
+                Some(f) => matrix_report::Known::parse(
+                    &std::fs::read_to_string(&f)
+                        .map_err(|e| format!("cannot read {}: {e}", f.display()))?,
+                )
+                .map_err(|e| format!("{}: {e}", f.display()))?,
+                None => Vec::new(),
+            };
+            out!("{}", matrix_report::text(&rows, &refs, &known));
+            if matrix_report::guarantees(&rows, &known)
+                .iter()
+                .any(|b| b.known.is_none())
+            {
                 return Ok(ExitCode::FAILURE);
             }
         }

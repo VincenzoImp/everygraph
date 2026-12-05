@@ -16,6 +16,8 @@ labels: type:infra, area:foundations, P1, risk:low, size:M
 - Paths that are not crates (tools, scripts, test data, oracle inputs) keep an explicit list, checked by a test that every tracked file maps to a job or to "no job".
 - A test whose verdict depends on timing leaves the required set: it is fixed to be deterministic, or it moves to a nextest group that runs nightly and reports through {{#f1-26-scheduled-failures-seen}}, with an open issue (CONTRIBUTING.md "CI", rule 8).
 
+PR #622 ({{#f2-27-pr-ci-under-15-minutes}}) added path lists for the `gate` and `mutants` jobs to `ci_changes.py`; this issue folds them into the dependency closure.
+
 **Acceptance criteria**
 - [ ] `ci_changes.py` picks jobs from the crate dependency closure; a test feeds it a change in each workspace crate and checks that every job whose crates are in the closure runs.
 - [ ] A pull request that changes only test inputs written as Markdown (the CLI's `tests/golden/*.md`) runs the CI workflow (moved from {{#f2-27-pr-ci-under-15-minutes}}).

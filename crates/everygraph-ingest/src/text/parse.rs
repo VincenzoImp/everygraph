@@ -18,6 +18,8 @@ const EXCERPT: usize = 160;
 pub enum Ids {
     /// Integer ids ([`IdType::Integer`] and [`IdType::Hex`]).
     Integer(Vec<u64>),
+    /// Signed integer ids ([`IdType::Signed`]).
+    Signed(Vec<i64>),
     /// The bytes of each id ([`IdType::String`]).
     String(Strings),
 }
@@ -28,6 +30,7 @@ impl Ids {
     pub fn len(&self) -> usize {
         match self {
             Self::Integer(ids) => ids.len(),
+            Self::Signed(ids) => ids.len(),
             Self::String(ids) => ids.len(),
         }
     }
@@ -41,6 +44,7 @@ impl Ids {
     fn truncate(&mut self, len: usize) {
         match self {
             Self::Integer(ids) => ids.truncate(len),
+            Self::Signed(ids) => ids.truncate(len),
             Self::String(ids) => ids.truncate(len),
         }
     }
@@ -270,6 +274,24 @@ pub(super) fn decimal(b: &[u8]) -> Result<u64, ProblemKind> {
     }
 }
 
+/// A decimal integer that fits in an `i64`, a negative one with a leading `-`.
+pub(super) fn signed(b: &[u8]) -> Result<i64, ProblemKind> {
+    let (negative, digits) = match b.strip_prefix(b"-") {
+        Some(digits) if !digits.is_empty() => (true, digits),
+        _ => (false, b),
+    };
+    let magnitude = decimal(digits).map_err(|e| match e {
+        ProblemKind::TooLarge => ProblemKind::OutsideI64,
+        e => e,
+    })?;
+    let value = if negative {
+        0_i64.checked_sub_unsigned(magnitude)
+    } else {
+        i64::try_from(magnitude).ok()
+    };
+    value.ok_or(ProblemKind::OutsideI64)
+}
+
 fn hex(b: &[u8]) -> Result<u64, ProblemKind> {
     if b.is_empty() {
         return Err(ProblemKind::Empty);
@@ -351,7 +373,7 @@ impl Partial {
             .into_iter()
             .filter_map(|ids| match ids {
                 Ids::String(s) => Some(s),
-                Ids::Integer(_) => None,
+                Ids::Integer(_) | Ids::Signed(_) => None,
             })
             .chain(&b.kind)
             .chain(&b.extra);
@@ -439,6 +461,7 @@ impl Plan {
     pub(super) fn empty_batch(&self, rows: usize, bytes: usize) -> Batch {
         let ids = || match self.ids {
             IdType::String => Ids::String(Strings::with_capacity(rows, bytes)),
+            IdType::Signed => Ids::Signed(Vec::with_capacity(rows)),
             _ => Ids::Integer(Vec::with_capacity(rows)),
         };
         let strings = || Strings::with_capacity(rows, bytes);
@@ -593,8 +616,15 @@ impl Plan {
         match out {
             Ids::Integer(ids) => ids.push(match self.ids {
                 IdType::Hex => hex(field.value(line))?,
-                _ => decimal(field.value(line))?,
+                _ => decimal(field.value(line)).map_err(|e| {
+                    if signed(field.value(line)).is_ok() {
+                        ProblemKind::Negative
+                    } else {
+                        e
+                    }
+                })?,
             }),
+            Ids::Signed(ids) => ids.push(signed(field.value(line))?),
             Ids::String(ids) => {
                 if field.start == field.end {
                     return Err(ProblemKind::Empty);
@@ -611,6 +641,7 @@ impl Plan {
 pub(super) fn heap_bytes(batch: &Batch) -> u64 {
     let ids = |ids: &Ids| match ids {
         Ids::Integer(v) => v.capacity() * 8,
+        Ids::Signed(v) => v.capacity() * 8,
         Ids::String(s) => s.heap_bytes(),
     };
     let numbers = batch.weight.as_ref().map_or(0, Vec::capacity)

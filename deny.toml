@@ -52,6 +52,9 @@ exceptions = [
     { crate = "borrow-or-share", allow = ["MIT-0"] },
 ]
 confidence-threshold = 0.9
+# Dev-dependencies too: the tests and their tools build on every contributor's machine
+# and in CI, so their licences bind us as much as the shipped code's.
+include-dev = true
 # The list is a policy, not an inventory: entries no dependency uses yet are expected.
 unused-allowed-license = "allow"
 

@@ -4,7 +4,6 @@ promise: one row per node in graph order, types, ties, zero copy."""
 
 from __future__ import annotations
 
-import pathlib
 import random
 import re
 import sys
@@ -491,10 +490,11 @@ def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, vali
     assert machine == f"  machine   {doc['machine']['cores']} cores", machine
 
 
-def test_a_stop_prints_the_stop_block(capsys):
+def test_a_stop_prints_the_stop_block(capsys, tmp_path, monkeypatch):
     from everygraph._progress import Progress
 
-    p = Progress("ingest", ["reading", "identifiers"], "0" * 16, True)
+    phases = ["reading", "identifiers", "building", "checking"]
+    p = Progress("ingest", phases, "0" * 16, True)
     p("begin", "reading", None, 0.0, 0)
     p("end", "reading", 3, 1.0, 0)
     p("begin", "identifiers", None, 1.0, 0)
@@ -503,15 +503,40 @@ def test_a_stop_prints_the_stop_block(capsys):
     assert block == [
         "Stopped at your request, during identifiers.",
         "",
-        "  kept      reading",
+        "  kept      nothing",
         "  dropped   identifiers — that phase starts again from its beginning",
         "  written   nothing: there is no e.eg yet",
         "",
         "  continue:  run the same call again",
     ]
+    # Stopped once `building` ended, before the graph took its name.
+    monkeypatch.chdir(tmp_path)
+    p = Progress("ingest", phases, "0" * 16, True)
+    for phase in phases[:3]:
+        p("begin", phase, None, 0.0, 0)
+        p("end", phase, 1, 1.0, 0)
+    real = tmp_path.resolve()  # the engine names canonical paths
+    scratch, partial = str(real / ".everygraph-7c1e"), str(real / "e.eg.partial")
+    p.left(phases[:3], scratch, 31_000_000_000, partial)
+    p.stopped("interrupt", "run the same call again", "nothing: there is no e.eg yet")
+    block = capsys.readouterr().err.splitlines()[-8:]
+    assert block == [
+        "Stopped at your request, during checking.",
+        "",
+        "  kept      reading, identifiers, building · 31.0 GB of scratch in .everygraph-7c1e",
+        "  dropped   checking — that phase starts again from its beginning",
+        "  written   nothing: there is no e.eg yet",
+        "",
+        "  continue:  run the same call again",
+        "  discard:   delete the directory .everygraph-7c1e and e.eg.partial",
+    ]
 
 
-def test_edges_that_do_not_fit_are_streamed_from_the_file(tmp_path):
+def test_edges_beyond_the_budget_are_read_from_the_page_cache(tmp_path):
+    # Edges that do not fit beside the state in the budget stay in memory when the page
+    # cache can keep them (ADR 0031, step 2): the plan says so, keeps its threads, and the
+    # run reserves no more than it. A stream needs less memory than the page cache can
+    # give, which a test cannot ask of this machine; the Rust planner tests cover it.
     n = 200_000
     path = write_edges(tmp_path / "path.csv", [(i, i + 1) for i in range(n - 1)])
     g = eg.read(path, out=tmp_path / "path.eg", progress=False)
@@ -519,24 +544,14 @@ def test_edges_that_do_not_fit_are_streamed_from_the_file(tmp_path):
     assert held["regime"]["name"] == "in_memory"
     budget = held["estimate"]["peak_memory_bytes"]["value"] + held["regime"]["working_bytes"] - 1
     plan = g.explain("pagerank", threads=4, memory=budget).to_dict()
-    assert plan["regime"]["name"] == "streamed" and plan["fits"], plan["regime"]
-    io = pathlib.Path("/proc/self/io")
-    read = (lambda: int(re.search(r"rchar: (\d+)", io.read_text()).group(1))) if io.exists() else (lambda: 0)
-    before = read()
-    streamed = g.pagerank(threads=4, memory=budget, progress=False)
-    streamed_bytes = read() - before
-    assert streamed.meta["plan"]["regime"]["name"] == "streamed"
-    # The stream reads the edges by positional reads of the file, every pass; a run that
-    # holds them reads them through the map, which no read call counts.
-    before = read()
-    g.pagerank(threads=4, damping=0.5, progress=False)
-    mapped_bytes = read() - before
-    if io.exists():
-        data = plan["regime"]["working_bytes"]
-        assert streamed_bytes >= 2 * data > mapped_bytes, (streamed_bytes, mapped_bytes, data)
-    assert streamed.meta["peak_memory_bytes"] <= plan["estimate"]["peak_memory_bytes"]["value"] <= budget
+    assert plan["regime"]["name"] == "in_memory" and plan["fits"], plan["regime"]
+    assert plan["regime"]["reason"].startswith("the page cache "), plan["regime"]
+    assert plan["budget"]["threads"] == held["budget"]["threads"]
+    run = g.pagerank(threads=4, memory=budget, progress=False)
+    assert run.meta["plan"]["regime"]["name"] == "in_memory"
+    assert run.meta["peak_memory_bytes"] <= plan["estimate"]["peak_memory_bytes"]["value"] <= budget
     reference = eg.read(path, progress=False).pagerank(progress=False)
-    assert pa.table(streamed).equals(pa.table(reference))
+    assert pa.table(run).equals(pa.table(reference))
 
 
 def test_an_error_during_a_run_closes_its_phase(small, validate):

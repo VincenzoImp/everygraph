@@ -9,6 +9,9 @@
 #   ORACLE_WORK=dir oracle/run-ci.sh      # keep the corpus and references in `dir`
 #   ORACLE_SKIP_RUST_TESTS=1 oracle/run-ci.sh   # when `cargo test --workspace` already ran
 #                                               # them (the CI `test` job does)
+#   ORACLE_PART=corpus oracle/run-ci.sh   # one of the two halves CI runs in parallel:
+#   ORACLE_PART=planner oracle/run-ci.sh  # `planner` is the planner and the seeded bugs,
+#                                         # `corpus` the rest (default: both)
 #
 # On a shared machine run it under a memory limit, for example
 #   systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 oracle/run-ci.sh
@@ -27,6 +30,8 @@ else
     trap 'rm -rf "$WORK"' EXIT
 fi
 JOBS="${ORACLE_JOBS:-2}"
+PART="${ORACLE_PART:-all}"
+part() { [[ "$PART" == all || "$PART" == "$1" ]]; }
 MEM="${ORACLE_MEMORY_GIB:-3}"
 step() { printf '\n== %s (%s, %d s)\n' "$1" "$(date +%T)" "$((SECONDS - START))"; }
 START=$SECONDS
@@ -41,9 +46,14 @@ fi
 
 step "Rust: build the oracle, the dataset fetcher and the tests that read the corpus"
 cargo build -p everygraph-oracle -p everygraph-bench --release --locked
-cargo test --release --locked --no-run -p everygraph-oracle --test seeded_bugs
-cargo test --release --locked --no-run -p everygraph-kernels --test oracle --test ldbc
-cargo test --release --locked --no-run -p everygraph-engine --test planner
+if part corpus; then
+    cargo test --release --locked --no-run -p everygraph-kernels --test oracle --test ldbc
+    cargo test --release --locked --no-run -p everygraph-query --test oracle
+fi
+if part planner; then
+    cargo test --release --locked --no-run -p everygraph-oracle --test seeded_bugs
+    cargo test --release --locked --no-run -p everygraph-engine --test planner
+fi
 ORACLE="$ROOT/target/release/everygraph-oracle"
 
 step "Corpus: CI tier"
@@ -66,34 +76,38 @@ uv run --locked oracle-ref probe --check > /dev/null && echo "semantics probe un
 uv run --locked oracle-ref golden --check --data-root "$WORK/data"
 cd "$ROOT"
 
-step "In-process references against the Python references"
-"$ORACLE" check --corpus "$WORK/ci" --plugin reference --require-python
+if part corpus; then
+    step "In-process references against the Python references"
+    "$ORACLE" check --corpus "$WORK/ci" --plugin reference --require-python
 
-step "Toy kernel against everything"
-"$ORACLE" check --corpus "$WORK/ci" --plugin toy --require-python
+    step "Toy kernel against everything"
+    "$ORACLE" check --corpus "$WORK/ci" --plugin toy --require-python
 
-step "Edge-map kernels (#44, #47–#50) against everything, on every source and configuration"
-EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-kernels --release --locked \
-    --test oracle -- --nocapture
+    step "Edge-map kernels (#44, #47–#50) against everything, on every source and configuration"
+    EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-kernels --release --locked \
+        --test oracle -- --nocapture
 
-step "Point queries (#90) against everything, on every source"
-EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-query --release --locked \
-    --test oracle -- --nocapture
+    step "Point queries (#90) against everything, on every source"
+    EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-query --release --locked \
+        --test oracle -- --nocapture
 
-step "The planner's every choice against the in-memory run, and its smallest budgets (#45)"
-cargo test -p everygraph-engine --release --locked --test planner -- --nocapture
+    step "Golden files (karate and the generated tier-1 datasets)"
+    "$ORACLE" golden --dir "$ROOT/oracle/golden" --data-root "$WORK/data"
 
-step "Seeded bugs, with the Python references"
-EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-oracle --release --locked \
-    --test seeded_bugs -- --nocapture
+    step "LDBC Graphalytics test graphs against their reference outputs (downloads 10 kB)"
+    ldbc_unpack "$ROOT/target/release/everygraph-bench" "$WORK/data" "$WORK/ldbc" ldbc-test
+    "$ORACLE" ldbc --graphs "$WORK/ldbc" --expect "$ROOT/oracle/ldbc-expected.json"
+    EVERYGRAPH_LDBC_GRAPHS="$WORK/ldbc" cargo test -p everygraph-kernels --release --locked \
+        --test ldbc -- --nocapture
+fi
 
-step "Golden files (karate and the generated tier-1 datasets)"
-"$ORACLE" golden --dir "$ROOT/oracle/golden" --data-root "$WORK/data"
+if part planner; then
+    step "The planner's every choice against the in-memory run, and its smallest budgets (#45)"
+    cargo test -p everygraph-engine --release --locked --test planner -- --nocapture
 
-step "LDBC Graphalytics test graphs against their reference outputs (downloads 10 kB)"
-ldbc_unpack "$ROOT/target/release/everygraph-bench" "$WORK/data" "$WORK/ldbc" ldbc-test
-"$ORACLE" ldbc --graphs "$WORK/ldbc" --expect "$ROOT/oracle/ldbc-expected.json"
-EVERYGRAPH_LDBC_GRAPHS="$WORK/ldbc" cargo test -p everygraph-kernels --release --locked \
-    --test ldbc -- --nocapture
+    step "Seeded bugs, with the Python references"
+    EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-oracle --release --locked \
+        --test seeded_bugs -- --nocapture
+fi
 
 printf '\noracle CI suite passed in %d s\n' "$((SECONDS - START))"

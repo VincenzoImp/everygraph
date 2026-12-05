@@ -127,12 +127,18 @@ impl From<&str> for Column {
 /// How the source and target fields are read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IdType {
-    /// [`IdType::Integer`] if every source and target among the first lines is a
-    /// decimal integer, else [`IdType::String`].
+    /// From the sources and targets of the first lines: [`IdType::Integer`] if each
+    /// is a decimal integer below 2^64, else [`IdType::Signed`] if each is a decimal
+    /// integer that fits in an `i64`, else [`IdType::String`]. A column that mixes
+    /// negative integers with integers above `i64::MAX` is text: no 64-bit integer type
+    /// holds both ([`Layout::ids_note`]).
     #[default]
     Auto,
     /// Decimal integers below 2^64. A larger value is an invalid row, never wrapped.
     Integer,
+    /// Decimal integers from `i64::MIN` to `i64::MAX`, a negative one with a leading
+    /// `-`. A value outside is an invalid row.
+    Signed,
     /// Hexadecimal integers below 2^64, with or without a `0x` prefix. Wider
     /// hexadecimal keys (addresses, hashes) are read as [`IdType::String`]; the id
     /// dictionary recognizes and packs them.
@@ -260,11 +266,22 @@ pub struct Layout {
     pub kind: Option<usize>,
     /// Positions of the extra columns, in the order of [`Batch::extra`].
     pub extra: Vec<usize>,
-    /// [`IdType::Integer`], [`IdType::Hex`] or [`IdType::String`].
+    /// [`IdType::Integer`], [`IdType::Signed`], [`IdType::Hex`] or [`IdType::String`].
     pub ids: IdType,
+    /// Whether [`IdType::Auto`] chose [`IdType::String`] because the first lines mix
+    /// negative integers with integers above `i64::MAX`. The dictionary then keeps
+    /// every key as text, so that no key of either sign is an invalid row.
+    pub ids_mixed_sign: bool,
 }
 
 impl Layout {
+    /// Why the identifiers are read as they are, when the summary must say it.
+    #[must_use]
+    pub fn ids_note(&self) -> Option<&'static str> {
+        self.ids_mixed_sign
+            .then_some("negative and above 2^63 - 1: no 64-bit integer type holds both")
+    }
+
     /// The name of a column in messages: its header name, else `column N` (from 1).
     #[must_use]
     pub fn column_name(&self, index: usize) -> String {
@@ -329,10 +346,15 @@ pub enum ProblemKind {
     Empty,
     /// The field is not a decimal integer.
     NotAnInteger,
+    /// The field is a negative integer, in a column whose first lines gave
+    /// [`IdType::Integer`].
+    Negative,
     /// The field is not a hexadecimal integer.
     NotHex,
     /// The integer does not fit in 64 bits.
     TooLarge,
+    /// The integer does not fit in an `i64` ([`IdType::Signed`]).
+    OutsideI64,
     /// The field is not a number.
     NotANumber,
     /// The field is neither a number nor an ISO 8601 date or time.
@@ -386,8 +408,15 @@ impl fmt::Display for Problem {
             }
             ProblemKind::Empty => write!(f, "{column} is empty"),
             ProblemKind::NotAnInteger => write!(f, "{column} is not an integer"),
+            ProblemKind::Negative => write!(
+                f,
+                "{column} is negative, in a column read as unsigned integers from its first lines"
+            ),
             ProblemKind::NotHex => write!(f, "{column} is not a hexadecimal integer"),
             ProblemKind::TooLarge => write!(f, "{column} is larger than {}", u64::MAX),
+            ProblemKind::OutsideI64 => {
+                write!(f, "{column} is not between {} and {}", i64::MIN, i64::MAX)
+            }
             ProblemKind::NotANumber => write!(f, "{column} is not a number"),
             ProblemKind::NotATime => write!(f, "{column} is not a time"),
             ProblemKind::TimeOutOfRange => write!(f, "{column} is too far from 1970"),

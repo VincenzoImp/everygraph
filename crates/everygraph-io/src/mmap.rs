@@ -11,6 +11,7 @@ use everygraph_core::{AccessHint, ByteSource, ReadError};
 use memmap2::Mmap;
 
 use crate::claim::Claim;
+use crate::written::Written;
 use crate::{backend_error, check_bounds, sys};
 
 /// A file mapped read-only into memory, whole or one range of it: the engine's in-RAM
@@ -86,6 +87,10 @@ pub struct MmapSource {
     len: u64,
     /// For reads outside the map; `None` for a whole-file map.
     file: Option<File>,
+    /// A sealed spill file's count of bytes not yet on the drive, with its handle
+    /// ([`ScratchFile::seal`](crate::ScratchFile::seal)). Declared after the map: the
+    /// file's pages are not mapped any more when the count ends.
+    _written: Option<Written>,
     _claim: Claim,
 }
 
@@ -132,6 +137,14 @@ impl MmapSource {
         Self::map(file, Some(range), Some(file.try_clone()?))
     }
 
+    /// Maps the whole file that `written` counts, and keeps its count while it has one
+    /// ([`Written::seal`]).
+    pub(crate) fn sealed(written: Written) -> io::Result<Self> {
+        let mut source = Self::map(written.file(), None, None)?;
+        source._written = written.seal()?;
+        Ok(source)
+    }
+
     /// Maps `range`, or the whole file. The length is read and the range checked under
     /// the claim, so no sink of this process can shorten the file in between.
     fn map(file: &File, range: Option<Range<u64>>, keep: Option<File>) -> io::Result<Self> {
@@ -159,6 +172,7 @@ impl MmapSource {
             start: range.start,
             len,
             file: keep,
+            _written: None,
             _claim: claim,
         })
     }

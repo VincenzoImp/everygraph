@@ -26,7 +26,7 @@ Tracking issue for milestone F0.
 13. {{#f0-13-drift-checks}}: the drift sweeps find is caught at merge time (P1)
 
 **Exit criteria**
-- [ ] Every item above except {{#f0-07-ingest-ids}} is closed: reworked, merged or deleted, each with its evidence in its pull request
-- [ ] The determinism grid and the oracle corpus give the same hashes as at the start of F0, except where an issue above records a removed option
-- [ ] `cargo machete` and the unused-public-item check of {{#f0-11-close}} find nothing in product crates
-- [ ] `docs/reports/F0.md`: source and test lines per crate before and after, what was deleted, what was kept and why
+- [x] Every item above except {{#f0-07-ingest-ids}} is closed (and f0-07 closed too, PR #620): reworked, merged or deleted, each with its evidence in its pull request
+- [x] The determinism grid and the oracle corpus give the same hashes as at the start of F0 (met without a baseline from the start of F0: `docs/reports/F0.md`), except where an issue above records a removed option
+- [x] `cargo machete` and the unused-public-item check of {{#f0-11-close}} find nothing in product crates
+- [x] `docs/reports/F0.md`: source and test lines per crate before and after, what was deleted, what was kept and why

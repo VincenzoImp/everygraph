@@ -441,6 +441,17 @@ to one A/A run alarmed on 47% of unchanged cases).
   most δ therefore gives a verdict in at most 5% of runs, at any number of rounds. A pair
   whose rounds are too few for its level is *not comparable* and names the rounds it
   needs: at least 6 for one pair, 10 for 12 pairs.
+- **Pooled code layouts** (`--pool VAR`). The cases that differ only in `VAR` form one
+  pair, whose paired ratios are those of all of them (each ratio still pairs two cases
+  of the same value). The gate links each build in 4 code layouts (`VAR` = `layout`:
+  lld's `--shuffle-sections`, seeds 1 to 4) and pools them. A layout alone moves a case
+  steadily, in every round: in A/A runs on runners, the same source with its functions
+  in another order was 3.3% slower on R-MAT PageRank, interval [1.018, 1.044] (`gate.yml`
+  run 47530956445; also 47530958819 and 47530961979, and the true A/A 47530953759 with
+  no verdict). The same effect flagged web-google/wcc 1.030× and 1.017× slower on PRs
+  #590 and #592. Rounds cannot remove it: they only narrow the interval around the
+  layout's bias. Pooled, a verdict needs every layout beyond δ (Mytkowicz et al.,
+  "Producing wrong data without doing anything obviously wrong", ASPLOS'09).
 - The exit status is 1 when a pair is slower or not comparable.
 
 `tests/compare.rs` checks the rule on simulated runs with drift between rounds and
@@ -451,8 +462,9 @@ runs; a change of 5% found in at least 75% of pairs and of 10% in at least 99%.
 (`EVERYGRAPH_GATE_BASE`, default `origin/main`, built from `git archive`) against the
 working tree, through `everygraph-bench matrix cell` (the product's planner and
 `run::execute`), on 4 graphs (social, web, road, R-MAT) × PageRank, components and core
-numbers, 4 threads, 20 rounds. The `gate` workflow runs it on every pull request that
-changes a measured crate, on one free runner, with the two builds made in parallel jobs.
+numbers, 4 threads, 4 code layouts of each build × 5 rounds. The `gate` workflow runs it
+on every pull request that changes a measured crate, on one free runner, with the two
+builds made in parallel jobs.
 Only its verdicts are results; its times are not (REPORT § 8.3). With
 `EVERYGRAPH_GATE_BASE=HEAD` both builds are of one source: an A/A run.
 
@@ -466,7 +478,7 @@ checks the guarantees and records comparisons; there are no bars.
 python3 -I tools/matrix.py run calibration --limit 16G       # one subset on this machine
 python3 -I tools/matrix.py run runner --ingest --only web-google
 python3 -I tools/matrix.py laptop                            # build, fetch, ingest, run `runner`, report
-everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl]
+everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl] [--known bench/matrix.toml]
 ```
 
 **Subsets** (`matrix.toml`). `calibration` is what a constant or a rule is fitted on;
@@ -525,14 +537,18 @@ peak, the bytes read and their rate) and `process` (the peak and its kind, the O
 kills, the exit).
 
 **The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
-broken; `tools/matrix.py` passes that status on only with `--check`) reads rows of one machine or of several and prints:
+broken outside the known list; `tools/matrix.py` passes that status on only with
+`--check`) reads rows of one machine or of several and prints:
 
 - every cell with its status, regime, threads, budget, estimate, ledger peak, process
   peak and bytes read;
-- the broken guarantees: an OOM; a refusal whose smallest budget did not then run; two
-  result hashes for one graph and operation, across budgets, thread counts, regimes,
-  read modes and machines; a sweep that is not monotone; an anonymous (or, where only
-  that is known, total) peak above the budget;
+- the broken guarantees: an OOM; an exit that is neither a result nor a refusal, or a
+  signal; a refusal whose smallest budget did not then run; two result hashes for one
+  graph and operation, across budgets, thread counts, regimes, read modes and machines;
+  a sweep that is not monotone; an anonymous (or, where only that is known, total) peak
+  above the budget. With `--known bench/matrix.toml`, a guarantee broken on a cell of
+  the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
+  report; `tools/matrix.py` and `matrix.yml` pass it;
 - the regret of each cell: the chosen plan's median time over the best median of the
   plans at the same budget, with a 95% bootstrap interval; the largest step in time
   between neighbouring budgets of each series; the gap to the best known implementation

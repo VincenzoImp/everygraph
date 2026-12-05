@@ -189,13 +189,18 @@ pub(crate) fn plan(
     let root = graph::root();
     let (budget, from) = asked.memory.unwrap_or((root.limit(), Origin::Default));
     // The plan counts the process's part of the reserve, which the root holds already.
-    let room = root.limit().max(budget).saturating_sub(root.used())
-        + g.held()
-        + session.held_bytes()
-        + everygraph_core::PROCESS_RESERVE;
+    let room = root
+        .limit()
+        .max(budget)
+        .saturating_sub(root.used())
+        .saturating_add(g.held() + session.held_bytes() + everygraph_core::PROCESS_RESERVE);
+    // Without a figure of the platform's or a budget of the user's, the plan takes the
+    // smallest budget at which it is in memory.
+    let unbounded = asked.memory.is_none() && root.limit() == graph::UNBOUNDED;
     let request = Request {
-        memory: Some((budget.min(room), from)),
+        memory: (!unbounded).then_some((budget.min(room), from)),
         threads: asked.threads,
+        elsewhere: held_elsewhere(g, session),
         ..Request::default()
     };
     let request = session.request(&parts.lists(g), request);

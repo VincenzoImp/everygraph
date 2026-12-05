@@ -57,6 +57,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use everygraph_core::{Kept, Pages, Rounding};
 
+use crate::written;
+
 /// Blocks of this size or more are mapped on their own: 128 KiB, glibc's own mmap
 /// threshold before it rises. At 1 MiB the blocks between the two stayed in glibc's
 /// arenas, and the 500 M-key dictionary build held 1.08–1.10× its ledger against 0.95×
@@ -174,9 +176,11 @@ impl Shelf {
     }
 }
 
+/// The kept blocks, and the bytes written to files and not yet on the drive
+/// ([`written`]): both are memory the process holds beside its ledger and can give back.
 impl Kept for Shelf {
     fn bytes(&self) -> u64 {
-        self.bytes.load(Ordering::Relaxed)
+        self.bytes.load(Ordering::Relaxed) + written::unsynced()
     }
 
     fn give_back(&self, bytes: u64) {
@@ -186,6 +190,8 @@ impl Kept for Shelf {
             let block = {
                 let mut blocks = self.lock();
                 let Some((at, _)) = blocks.iter().enumerate().max_by_key(|(_, b)| b.len) else {
+                    // A writeback that fails here fails the next write of its file.
+                    let _ = written::give_back(bytes - given);
                     return;
                 };
                 blocks.swap_remove(at)
@@ -197,6 +203,14 @@ impl Kept for Shelf {
             unsafe { sys::unmap_block(block.start, block.len) };
             given += len;
         }
+    }
+
+    fn room(&self, bytes: u64) {
+        written::set_room(if bytes == u64::MAX {
+            bytes
+        } else {
+            bytes.saturating_sub(self.bytes.load(Ordering::Relaxed))
+        });
     }
 }
 

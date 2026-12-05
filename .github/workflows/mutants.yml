@@ -9,24 +9,16 @@
 #   the lines it changed, over up to four parallel shards, each boxed to 10 minutes. The
 #   missed ones appear as annotations on the changed lines and in the run's summary.
 # - By hand, for the milestone audit: every mutant of one crate, over N shards
-#   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`).
+#   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`). A failed
+#   run by hand opens an issue per failed job, or comments on the open one
+#   (.github/actions/report-failure).
 
 name: Mutants
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - "crates/everygraph-core/src/memory.rs"
-      - "crates/everygraph-core/src/memory/**"
-      - "crates/everygraph-format/src/**"
-      - "crates/everygraph-kernels/src/**"
-      - "crates/everygraph-engine/src/**"
-      - "crates/everygraph-ingest/src/**"
-      - "crates/everygraph-community/src/**"
-      - ".cargo/mutants.toml"
-      - "tools/mutants.sh"
-      - ".github/workflows/mutants.yml"
+  # On a pull request ci.yml calls it after ci-ok (`mutants` flag of
+  # .github/scripts/ci_changes.py), so that it never holds a runner a required job needs.
+  workflow_call:
   workflow_dispatch:
     inputs:
       package:
@@ -52,9 +44,10 @@ on:
 permissions:
   contents: read
 
+# Not `github.workflow`: called from ci.yml, that is ci.yml's name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: mutants-${{ github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -159,3 +152,20 @@ jobs:
           name: mutants-shard-${{ matrix.shard }}
           path: target/mutants/mutants.out/
           if-no-files-found: ignore
+
+  issue:
+    name: open or update an issue (failed run)
+    needs: [plan, shard]
+    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/report-failure

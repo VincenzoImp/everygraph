@@ -47,21 +47,42 @@ ORACLE = [
     "datasets/",
     "crates/everygraph-bench/src/datasets/",
 ]
-# The crates of the fuzz targets (ci.yml's 5-minute campaigns), with what they build on.
+# The crates whose parsers the fuzz targets reach (ci.yml's 5-minute campaigns). A
+# change in a crate they build on is left to the corpus replays and the nightly campaign.
 FUZZ_FORMAT = [
     "crates/everygraph-format/",
-    "crates/everygraph-community/",
-    "crates/everygraph-kernels/",
-    "crates/everygraph-map/",
-    "crates/everygraph-core/",
     "tools/fuzz.sh",
     "tools/fuzz-harness/",
 ]
 FUZZ_INGEST = [
     "crates/everygraph-ingest/",
-    "crates/everygraph-core/",
     "tools/fuzz.sh",
     "tools/fuzz-harness/",
+]
+# The advisory workflows ci.yml calls after its test jobs: the regression gate (the
+# crates it measures and its spec) and the mutation tests (tools/mutants.sh's scope).
+GATE = [
+    "bench/specs/gate.toml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/everygraph-bench/",
+    "crates/everygraph-core/",
+    "crates/everygraph-format/",
+    "crates/everygraph-ingest/",
+    "crates/everygraph-io/",
+    "crates/everygraph-kernels/",
+    "crates/everygraph-engine/",
+]
+MUTANTS = [
+    "crates/everygraph-core/src/memory.rs",
+    "crates/everygraph-core/src/memory/",
+    "crates/everygraph-format/src/",
+    "crates/everygraph-kernels/src/",
+    "crates/everygraph-engine/src/",
+    "crates/everygraph-ingest/src/",
+    "crates/everygraph-community/src/",
+    ".cargo/mutants.toml",
+    "tools/mutants.sh",
 ]
 # The crates whose code depends on the platform: the `platforms` job on macOS, Windows
 # and Linux aarch64.
@@ -74,7 +95,7 @@ PLATFORM = [
     # Its unit tests link without libpython, which only these platforms show.
     "crates/everygraph-py/",
 ]
-FLAGS = ("core", "oracle", "msrv", "fuzz_format", "fuzz_ingest", "platform", "full")
+FLAGS = ("core", "oracle", "msrv", "fuzz_format", "fuzz_ingest", "platform", "gate", "mutants", "full")
 # Any change here re-runs everything: a change to CI is checked by a full run.
 EVERYTHING = [".github/"]
 
@@ -165,6 +186,8 @@ def main():
                 "fuzz_format": touches(files, FUZZ_FORMAT),
                 "fuzz_ingest": touches(files, FUZZ_INGEST),
                 "platform": touches(files, PLATFORM),
+                "gate": touches(files, GATE),
+                "mutants": touches(files, MUTANTS),
                 "msrv": sorted(f for f in files if manifest(f)),
             }
             for k, hits in groups.items():

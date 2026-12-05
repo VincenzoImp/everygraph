@@ -491,21 +491,21 @@ impl Run<'_> {
     /// block (§ 5.4); a failure removes the scratch, unless the disk filled up and
     /// finished phases can be used once there is room (C-8).
     fn end(&self, e: WriteError) -> Failure {
-        if let WriteError::Build(BuildError::Stopped) = e {
-            let reason = stop::requested().unwrap_or(Reason::Interrupt);
-            let (during, fraction) = self.lines.running().unwrap_or(("checking", None));
-            let left = self.job.stop();
-            let stop = Stop {
-                args: self.args,
-                output: self.output,
-                job: self.job.id(),
-                style: self.style,
-            };
-            stop.block(reason, during, fraction, &left);
-            return Failure::stopped(reason.status());
-        }
         let full = native::disk_full(&e);
         let failure = match e {
+            WriteError::Build(BuildError::Stopped) | WriteError::Withdrawn => {
+                let reason = stop::requested().unwrap_or(Reason::Interrupt);
+                let (during, fraction) = self.lines.running().unwrap_or(("checking", None));
+                let left = self.job.stop();
+                let stop = Stop {
+                    args: self.args,
+                    output: self.output,
+                    job: self.job.id(),
+                    style: self.style,
+                };
+                stop.block(reason, during, fraction, &left);
+                return Failure::stopped(reason.status());
+            }
             WriteError::Build(e) => failure::build(
                 &self.args.input,
                 self.plan.budget,
@@ -513,9 +513,6 @@ impl Run<'_> {
                 e,
             ),
             WriteError::Io { path, error } => failure::io("write", &path, &error),
-            WriteError::Withdrawn => {
-                failure::internal("The graph was withdrawn before it was named.")
-            }
         };
         let left = self.job.fail(full);
         match &left.scratch {
@@ -555,7 +552,8 @@ impl Run<'_> {
             native::Output::File(output),
             provenance,
             &self.lines,
-            &|| true,
+            // A signal that came before the graph takes its name stops the run (C-2).
+            &|| stop::requested().is_none(),
         )?;
         let bytes = match written {
             native::Written::File(_, bytes) => bytes,

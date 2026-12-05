@@ -359,6 +359,9 @@ pub struct Known {
     /// The most anonymous bytes these phases can add to the control group's peak, which
     /// cannot be split by phase.
     pub bound: u64,
+    /// The most bytes the counting allocator can find beyond the ledger and the
+    /// reserve's part for the heap (`untracked`, `docs/ux-contract.md` P-21).
+    pub untracked: u64,
     /// Whether a budget below the declared minimum is refused only after the work has
     /// begun, instead of before it.
     pub refuses_late: bool,
@@ -366,41 +369,84 @@ pub struct Known {
     pub why: &'static str,
 }
 
-/// The known findings.
-pub const KNOWN: [Known; 1] = [Known {
-    op: Op::Ingest {
-        threads: THREADS,
-        directed: false,
-    },
-    // The first pass is the dictionary's read of the text: its phases, the time before
-    // its first reservation, and the blocks' digests, which are reserved just before it
-    // (`build/rows.rs`, `Fingerprints`). The dictionary alone is checked as
-    // `Op::Dictionary`. And the rounds read back from spill files, at a budget that spills.
-    phases: &[
-        "(before any reservation)",
-        "block digests",
-        "id dictionary",
-        "spill reader",
-    ],
-    // The blocks being read are reserved (`build/rows.rs`, `InFlight`); what the counting
-    // allocator still finds in these phases is about 1 MiB in each of three: before any
-    // reservation (the reader's buffer for the sample of the text), in the dictionary,
-    // and in the spill read-back (2^16 to 2^20 nodes; exploratory, the PR of issue #565).
-    bound: 4 << 20,
-    refuses_late: true,
-    why: "the build holds fixed buffers outside the ledger before its first reservation \
-          and in the dictionary, and while it reads spilled rounds back; a budget below \
-          the build's own estimate is refused only after the first pass \
-          (plan/issues/m3-28-ingest-first-pass.md)",
-}];
+/// The phases of an ingest that hold fixed buffers outside the ledger. The first pass is
+/// the dictionary's read of the text: its phases, the time before its first reservation,
+/// and the blocks' digests, which are reserved just before it (`build/rows.rs`,
+/// `Fingerprints`). The dictionary alone is checked as `Op::Dictionary`. And the rounds
+/// read back from spill files, at a budget that spills.
+const INGEST_PHASES: &[&str] = &[
+    "(before any reservation)",
+    "block digests",
+    "id dictionary",
+    "spill reader",
+];
 
-/// The known finding of `op`, if there is one.
+/// The blocks being read are reserved (`build/rows.rs`, `InFlight`); what the counting
+/// allocator still finds in the ingest's phases is about 1 MiB in each of three: before
+/// any reservation (the reader's buffer for the sample of the text), in the dictionary,
+/// and in the spill read-back (2^16 to 2^20 nodes; exploratory, the PR of issue #565).
+/// The same buffers are anonymous memory beyond the ledger's peak and heap the counting
+/// allocator finds beyond the ledger, so they bound both figures: at most 2.9 MiB beyond
+/// `reserve(4, 0, 0)` on `random` at 2^22 nodes in three nightly runs (CI runs
+/// 47523423506, 47529120248, 47535361279).
+const INGEST_BOUND: u64 = 4 << 20;
+
+/// What the 16-thread ingests hold beyond `reserve(16, 0, 0)`, as the counting allocator
+/// finds it, until `f1-20-ingest-many-threads-in-budget` (#574) finds and reserves it:
+/// at most 44.8 MiB in three nightly runs on the GitHub runners (the directed ingest on
+/// `sparse text ids`, CI run 47529120248; 25.6 MiB undirected), and the figure moves with
+/// the load. The worst seen and half of it again, rounded up.
+const WIDE_INGEST_UNTRACKED: u64 = 64 << 20;
+
+const INGEST_WHY: &str = "the build holds fixed buffers outside the ledger before its first \
+    reservation and in the dictionary, and while it reads spilled rounds back; a budget \
+    below the build's own estimate is refused only after the first pass \
+    (plan/issues/m3-28-ingest-first-pass.md)";
+
+const WIDE_INGEST_WHY: &str = "as every ingest (plan/issues/m3-28-ingest-first-pass.md), and \
+    on 16 threads heap that grows with the threads and that no reservation counts \
+    (#574, plan/issues/f1-20-ingest-many-threads-in-budget.md)";
+
+/// The known findings. The first entry covers every ingest that has no entry of its own.
+pub const KNOWN: [Known; 3] = [
+    Known {
+        op: Op::Ingest {
+            threads: THREADS,
+            directed: false,
+        },
+        phases: INGEST_PHASES,
+        bound: INGEST_BOUND,
+        untracked: INGEST_BOUND,
+        refuses_late: true,
+        why: INGEST_WHY,
+    },
+    Known {
+        op: WIDE_INGEST,
+        phases: INGEST_PHASES,
+        bound: INGEST_BOUND,
+        untracked: WIDE_INGEST_UNTRACKED,
+        refuses_late: true,
+        why: WIDE_INGEST_WHY,
+    },
+    Known {
+        op: DIRECTED_INGESTS[1],
+        phases: INGEST_PHASES,
+        bound: INGEST_BOUND,
+        untracked: WIDE_INGEST_UNTRACKED,
+        refuses_late: true,
+        why: WIDE_INGEST_WHY,
+    },
+];
+
+/// The known finding of `op`, if there is one: its own entry, or for an ingest the first
+/// ingest's.
 #[must_use]
 pub fn known(op: Op) -> Option<&'static Known> {
     let ingest = |op| matches!(op, Op::Ingest { .. });
     KNOWN
         .iter()
-        .find(|k| k.op == op || (ingest(k.op) && ingest(op)))
+        .find(|k| k.op == op)
+        .or_else(|| KNOWN.iter().find(|k| ingest(k.op) && ingest(op)))
 }
 
 /// Every operation, each kernel in both regimes.

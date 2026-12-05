@@ -8,14 +8,17 @@
 //! A scope's control group goes away with its last process, so the child reads its own:
 //! it samples `anon` of `memory.stat` while the operation runs (cgroup v2 keeps a peak
 //! of the total only, `memory.peak`, which counts the mapped graph file too), then
-//! prints a [`Record`]. The parent ([`run`]) starts it, reads the record, and sees a kill
-//! in the exit status.
+//! prints a [`Record`]. The parent ([`run`]) starts it in a slice of its own, which
+//! outlives the scope, and reads the record. A child killed before it prints one (by
+//! the kernel's OOM killer, in the scope or for the whole machine, or by a signal) still
+//! gets a record: the parent writes it from the exit status and `oom_kill` of the
+//! slice's `memory.events`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use everygraph_core::{Budget, Memory, untracked};
@@ -41,7 +44,8 @@ const MARK: &str = "memtest-record";
 /// What a child measured.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
-    /// `done`, `refused` or `failed`.
+    /// `done`, `refused` or `failed`, as the child printed it; `killed` (ended by a
+    /// signal) or `crashed` (ended without a record), as the parent wrote it.
     pub outcome: String,
     /// The ledger's anonymous peak.
     pub ledger_peak: u64,
@@ -62,6 +66,13 @@ pub struct Record {
     /// The most bytes the process's allocator held beyond the process's ledger
     /// (`everygraph_core::untracked`), as the allocator of the test binary counted them.
     pub untracked: u64,
+    /// The largest `file_dirty` + `file_writeback` of `memory.stat` sampled while it ran:
+    /// the bytes written and not yet on the drive, which the kernel cannot drop.
+    pub unsynced_peak: u64,
+    /// The most, sampled at the same moments, by which those bytes passed the process's
+    /// own count of them (`everygraph_io::unsynced`), which the root budget holds within
+    /// the room beside its ledger.
+    pub uncounted_peak: u64,
 }
 
 impl Record {
@@ -83,7 +94,8 @@ impl Record {
     fn line(&self) -> String {
         format!(
             "{MARK} outcome={} ledger_peak={} anon_before={} anon_peak={} memory_peak={} \
-             pagetables={} kernel={} shmem={} oom_kill={} untracked={}",
+             pagetables={} kernel={} shmem={} oom_kill={} untracked={} unsynced_peak={} \
+             uncounted_peak={}",
             self.outcome,
             self.ledger_peak,
             self.anon_before,
@@ -93,7 +105,9 @@ impl Record {
             self.kernel,
             self.shmem,
             self.oom_kill,
-            self.untracked
+            self.untracked,
+            self.unsynced_peak,
+            self.uncounted_peak
         )
     }
 
@@ -115,6 +129,8 @@ impl Record {
             shmem: n("shmem")?,
             oom_kill: n("oom_kill")?,
             untracked: n("untracked")?,
+            unsynced_peak: n("unsynced_peak")?,
+            uncounted_peak: n("uncounted_peak")?,
         })
     }
 }
@@ -160,20 +176,31 @@ pub fn available() -> bool {
 /// `budget` bytes (`None`: unlimited), in this test binary started again as test `test`
 /// inside a scope of `memory_max` bytes.
 ///
-/// # Errors
+/// Returns the child's record and, when it printed none, its exit status and output
+/// beside the record the parent wrote for it.
 ///
-/// The child was killed or printed no record: its output.
+/// # Panics
+///
+/// If `systemd-run` cannot be started: [`required`] checks that it works.
 pub fn run(
     test: &str,
     op: Op,
     input: &Path,
     budget: Option<u64>,
     memory_max: u64,
-) -> Result<Record, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+) -> (Record, Option<String>) {
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let exe = std::env::current_exe().expect("the test binary");
     let scratch = input.join("child-scratch");
+    // No `-` in the name: systemd makes a parent slice for each part before one.
+    let slice = format!(
+        "everygraph_memtest_{}_{}.slice",
+        std::process::id(),
+        RUNS.fetch_add(1, Relaxed)
+    );
     let out = Command::new("systemd-run")
         .args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(format!("--slice={slice}"))
         .arg("-p")
         .arg(format!("MemoryMax={memory_max}"))
         .args(["-p", "MemorySwapMax=0", "--"])
@@ -188,21 +215,62 @@ pub fn run(
             budget.map_or_else(|| "none".into(), |b| b.to_string()),
         )
         .output()
-        .map_err(|e| e.to_string())?;
+        .expect("systemd-run started");
+    let oom_kill = slice_oom_kills(&slice);
     let _ = std::fs::remove_dir_all(&scratch);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    stdout
+    match stdout
         .lines()
         .find_map(Record::parse)
         .filter(|_| out.status.success())
-        .ok_or_else(|| {
-            format!(
+    {
+        Some(record) => (record, None),
+        None => {
+            // `code` is `None` exactly when a signal ended the child.
+            let outcome = if out.status.code().is_none() {
+                "killed"
+            } else {
+                "crashed"
+            };
+            let record = Record {
+                outcome: outcome.into(),
+                oom_kill,
+                ..Record::default()
+            };
+            let output = format!(
                 "{} with budget {budget:?} under MemoryMax={memory_max}: {}; {stdout}{}",
                 op.name(),
                 out.status,
                 String::from_utf8_lossy(&out.stderr)
-            )
-        })
+            );
+            (record, Some(output))
+        }
+    }
+}
+
+/// `oom_kill` of the slice's `memory.events`, which counts the kills in the scope below
+/// it, for the scope's limit or for the whole machine; then the slice is stopped.
+fn slice_oom_kills(slice: &str) -> u64 {
+    let systemctl = |args: &[&str]| {
+        Command::new("systemctl")
+            .args(["--user"])
+            .args(args)
+            .arg(slice)
+            .output()
+    };
+    let group = systemctl(&["show", "--property=ControlGroup", "--value"])
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let kills = flat(
+        &Path::new("/sys/fs/cgroup")
+            .join(group.trim_start_matches('/'))
+            .join("memory.events"),
+    )
+    .get("oom_kill")
+    .copied()
+    .unwrap_or(0);
+    let _ = systemctl(&["stop"]);
+    kills
 }
 
 /// In the child, runs what the parent asked for and prints its [`Record`]; elsewhere
@@ -263,12 +331,21 @@ pub fn child() -> bool {
     // child is alone in its scope.
     let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);
+    let (unsynced_peak, uncounted_peak) = (AtomicU64::new(0), AtomicU64::new(0));
+    let sample_unsynced = || {
+        // The count first: it grows just after a write, and falls just after a writeback.
+        let counted = everygraph_io::unsynced();
+        let unsynced = unsynced(&group);
+        unsynced_peak.fetch_max(unsynced, Relaxed);
+        uncounted_peak.fetch_max(unsynced.saturating_sub(counted), Relaxed);
+    };
     let done = AtomicBool::new(false);
     let untracked = untracked::Measure::start();
     let result = std::thread::scope(|s| {
         s.spawn(|| {
             while !done.load(Relaxed) {
                 peak.fetch_max(rss_anon(), Relaxed);
+                sample_unsynced();
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
@@ -281,6 +358,7 @@ pub fn child() -> bool {
         Err(Failure::Budget(_)) => "refused",
         Err(Failure::Other(_)) => "failed",
     };
+    sample_unsynced();
     let stat = stat(&group);
     let get = |k: &str| stat.get(k).copied().unwrap_or(0);
     let events = flat(&group.join("memory.events"));
@@ -297,6 +375,8 @@ pub fn child() -> bool {
         untracked: untracked
             .peak()
             .expect("the test binary's allocator is `everygraph_io::Heap`"),
+        unsynced_peak: unsynced_peak.into_inner(),
+        uncounted_peak: uncounted_peak.into_inner(),
     };
     #[expect(clippy::print_stdout, reason = "the parent reads the record here")]
     {
@@ -306,6 +386,13 @@ pub fn child() -> bool {
         }
     }
     true
+}
+
+/// `file_dirty` + `file_writeback` of the group's `memory.stat`.
+fn unsynced(group: &Path) -> u64 {
+    let stat = stat(group);
+    let get = |k: &str| stat.get(k).copied().unwrap_or(0);
+    get("file_dirty") + get("file_writeback")
 }
 
 /// The control group of this process, from `/proc/self/cgroup` (cgroup v2).
@@ -369,6 +456,8 @@ mod tests {
             shmem: 7,
             oom_kill: 0,
             untracked: 8,
+            unsynced_peak: 9,
+            uncounted_peak: 10,
         };
         assert_eq!(Record::parse(&r.line()), Some(r.clone()));
         assert_eq!(r.gap(), 27);

@@ -31,24 +31,21 @@ session, replace what is no longer true.
 
 ## In flight
 
-F0 is complete (`docs/reports/F0.md`); its Fable retrospective is acted on (#615: issues
-f1-26 to f1-29 and f2-35, f0-07 to P0 in F1, f2-27 to F1, two new rules; #614 deleted the
-`frontier-counters` feature). Epic #405 closes when #606 merges. F1 is under way.
+F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on the local CI
+and the review, fix `main` forward, CI on `main` checks only the newest commit (#628).
 
-- PR #606 `f2-33-written-pages-bounded`: the nightly no-OOM fix. Tier 2 review had no
-  must-fix; its should-fixes (an unlimited root waited on every write, writeback under
-  the claim mutex, a second descriptor per file, an ADR sentence) are being fixed, then
-  the nightly sizes job runs on the branch (CLAUDE.md § 4) before merge;
-- PR #616 `f1-07-planner-v2`, slice 4 of #424 (graph statistics, `.stats` v2): Tier 2
-  found two must-fixes (the transpose reserved more than the plan; the Python container
-  reader did not read v2), being fixed;
-- #572 `f2-27-pr-ci-under-15-minutes`: in development (first F1 work);
-- #412 `f0-07-ingest-ids`: the time-boxed comparison of the dictionary with a sort-based
-  mapping, in development.
+Merged on 2026-12-05: #606 (written pages counted; nightly memtest with tracked
+exceptions for m3-28 and #574), #616 and #625 (planner slices 4 and 2; ADR 0031 step 2
+amended: M counts the page cache once, in memory only within M, threads kept,
+provisional), #620 (#412 decided: the dictionary stays, ADR 0008 amended; caps lifted),
+#622 (PR CI split for speed), #627 (zstd block bound), #614, #615.
 
-Next, in order and by file overlap: f1-26 (after f2-27: same CI files), f1-29 (after
-#616: verify.rs), f1-28 and f1-21 (after #606), then planner slices 2, 3, 5, 6, 7 and
-f1-08.
+- #424 slice 3 (default budget and memory query, Fable high), f1-06 measured rates,
+  f1-26 scheduled failures seen, f1-28 + f1-23 reservation tests, f1-21 stopped read and
+  flaky tests, m2-33 signed integer ids, f1-29 verifier tests: in development.
+
+Next: planner slices 5, 6, 7 (one owner at a time), f1-08 CLI from the registry, f1-25,
+f1-27, f1-30, f1-31, m2-18, m3-34.
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),

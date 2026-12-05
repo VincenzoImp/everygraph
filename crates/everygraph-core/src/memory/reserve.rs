@@ -10,7 +10,9 @@
 pub const PROCESS_RESERVE: u64 = 16 << 20;
 
 /// Each thread of a call: the touched pages of its stack, its kernel stack (16 KiB on
-/// Linux) and the heap it holds beyond the ledger. The heap part is a count
+/// Linux), one write of at most 256 KiB not yet on the drive beyond the room the ledger
+/// leaves (`everygraph_io::WRITE_PIECE`), and the heap it holds beyond the ledger. The
+/// heap part is a count
 /// ([`untracked`](crate::untracked)), which the no-OOM suite checks against
 /// `reserve(threads, 0, 0)`. The validation matrix checks the whole, with no kill and no
 /// anonymous peak above the budget, at 1 to 16 threads on one host and 1 to 4 threads on

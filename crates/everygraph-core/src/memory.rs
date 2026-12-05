@@ -119,15 +119,25 @@ pub struct Pages {
     kept: Option<&'static dyn Kept>,
 }
 
-/// The blocks an allocator keeps after they are freed, to give them out again without
-/// fresh page faults. A root [`Budget`] counts them as held: it gives some back before
-/// a reservation would take the ledger and the kept blocks together above its limit.
+/// Memory that the process holds beyond its ledger and can give back on demand: the
+/// blocks an allocator keeps after they are freed, to give them out again without fresh
+/// page faults, and the bytes written to files and not yet on the drive, which the
+/// kernel can drop once they are. A root [`Budget`] counts them as held: it gives some
+/// back before a reservation would take the ledger and them together above its limit,
+/// and it tells them the room its limit leaves beside the ledger ([`room`](Self::room)).
 pub trait Kept: Sync {
     /// Bytes kept now.
     fn bytes(&self) -> u64;
 
     /// Gives back to the system at least `bytes` of what is kept, or all of it.
     fn give_back(&self, bytes: u64);
+
+    /// The root's limit leaves `bytes` beside what its ledger holds: what is kept must
+    /// not grow above it. `u64::MAX` when the root has no limit. Called after each change
+    /// of the root's ledger.
+    fn room(&self, bytes: u64) {
+        let _ = bytes;
+    }
 }
 
 impl Pages {
@@ -174,6 +184,13 @@ impl Pages {
     pub fn give_back(&self, bytes: u64) {
         if let Some(kept) = self.kept {
             kept.give_back(bytes);
+        }
+    }
+
+    /// Tells what is kept that the limit leaves `bytes` beside the ledger ([`Kept::room`]).
+    pub fn room(&self, bytes: u64) {
+        if let Some(kept) = self.kept {
+            kept.room(bytes);
         }
     }
 

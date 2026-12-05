@@ -26,6 +26,14 @@
 //! unchanged cases). More rounds narrow the interval and find smaller changes above δ
 //! (`tests/compare.rs`). A pair with too few paired rounds for the simultaneous level
 //! is *not comparable*, and says how many rounds it needs.
+//!
+//! A pooled variable (`--pool VAR`) joins the pairs that differ only in it into one,
+//! whose paired ratios are those of all of them. The gate pools code layouts: the same
+//! source linked with its functions in another order can be 3% slower or faster on one
+//! case, steadily in every round (A/A runs of `gate.yml` 47530956445 and 47530961979 on
+//! runners), so a pair measured on one layout of each side judges the layouts, not the
+//! change (Mytkowicz et al., "Producing wrong data without doing anything obviously
+//! wrong", ASPLOS'09: randomize the setup).
 
 use std::fmt::Write as _;
 
@@ -42,6 +50,9 @@ pub struct CompareOptions {
     /// The matrix variable and its baseline value: the cases with `VAR = BASE` against
     /// the cases that differ from them only in `VAR`.
     pub by: (String, String),
+    /// A matrix variable whose values are pooled: the cases that differ only in it form
+    /// one pair, and each of its paired ratios pairs two cases of the same value.
+    pub pool: Option<String>,
     /// δ: a verdict reports a relative change beyond it.
     pub delta: f64,
 }
@@ -158,14 +169,60 @@ impl Comparison {
     }
 }
 
-/// A case and its baseline, from one run.
+/// Cases and their baselines, from one run: one, or one per value of the pooled
+/// variable.
 struct Pair<'r, 'a> {
-    base: &'r CaseRows<'a>,
-    other: &'r CaseRows<'a>,
+    parts: Vec<(&'r CaseRows<'a>, &'r CaseRows<'a>)>,
 }
 
-/// The pairs of one run by a matrix variable.
-fn pairs_by<'r, 'a>(run: &'r RunRows<'a>, var: &str, base: &str) -> Vec<Pair<'r, 'a>> {
+impl Pair<'_, '_> {
+    fn base(&self) -> &Row {
+        self.parts[0].0.first()
+    }
+
+    fn other(&self) -> &Row {
+        self.parts[0].1.first()
+    }
+}
+
+/// A case id without the `VAR=value` part of the pooled variable.
+fn pooled_id(row: &Row, pool: Option<&str>) -> String {
+    let Some(v) = pool.and_then(|p| row.vars.get(p).map(|v| format!("{p}={v}"))) else {
+        return row.case.clone();
+    };
+    row.case
+        .split('/')
+        .filter(|part| *part != v)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The pairs of one run by a matrix variable, pooled over `pool`.
+fn pairs_by<'r, 'a>(
+    run: &'r RunRows<'a>,
+    var: &str,
+    base: &str,
+    pool: Option<&str>,
+) -> Vec<Pair<'r, 'a>> {
+    let mut out: Vec<Pair<'r, 'a>> = Vec::new();
+    for (b, o) in partners(run, var, base) {
+        let id = pooled_id(o.first(), pool);
+        match out.iter_mut().find(|p| pooled_id(p.other(), pool) == id) {
+            Some(p) if pool.is_some() => p.parts.push((b, o)),
+            _ => out.push(Pair {
+                parts: vec![(b, o)],
+            }),
+        }
+    }
+    out
+}
+
+/// Each case with `var = base` and each case that differs from it only in `var`.
+fn partners<'r, 'a>(
+    run: &'r RunRows<'a>,
+    var: &str,
+    base: &str,
+) -> Vec<(&'r CaseRows<'a>, &'r CaseRows<'a>)> {
     let cases: Vec<&CaseRows<'a>> = run.cases().collect();
     let mut out = Vec::new();
     for b in cases
@@ -184,7 +241,7 @@ fn pairs_by<'r, 'a>(run: &'r RunRows<'a>, var: &str, base: &str) -> Vec<Pair<'r,
                     .iter()
                     .all(|(k, v)| k == var || fb.vars.get(k) == Some(v));
             if partner {
-                out.push(Pair { base: b, other: o });
+                out.push((*b, *o));
             }
         }
     }
@@ -192,7 +249,8 @@ fn pairs_by<'r, 'a>(run: &'r RunRows<'a>, var: &str, base: &str) -> Vec<Pair<'r,
 }
 
 /// The ratios `other / base` of the primary metric, one per round in which both sides
-/// counted. `Err` when the rows are not interleaved or a baseline value is not positive.
+/// counted, of every part of the pair. `Err` when the rows are not interleaved or a
+/// baseline value is not positive.
 fn paired_ratios(p: &Pair<'_, '_>, metric: &str) -> Result<Vec<f64>, String> {
     let by_round = |c: &CaseRows<'_>| -> Result<Vec<(u32, f64)>, String> {
         let mut v = Vec::new();
@@ -206,14 +264,16 @@ fn paired_ratios(p: &Pair<'_, '_>, metric: &str) -> Result<Vec<f64>, String> {
         }
         Ok(v)
     };
-    let (a, b) = (by_round(p.base)?, by_round(p.other)?);
     let mut ratios = Vec::new();
-    for (round, x) in &b {
-        if let Some((_, y)) = a.iter().find(|(r, _)| r == round) {
-            if *y <= 0.0 || *x <= 0.0 {
-                return Err(format!("a value of {metric} is not positive"));
+    for (base, other) in &p.parts {
+        let (a, b) = (by_round(base)?, by_round(other)?);
+        for (round, x) in &b {
+            if let Some((_, y)) = a.iter().find(|(r, _)| r == round) {
+                if *y <= 0.0 || *x <= 0.0 {
+                    return Err(format!("a value of {metric} is not positive"));
+                }
+                ratios.push(x / y);
             }
-            ratios.push(x / y);
         }
     }
     Ok(ratios)
@@ -225,7 +285,11 @@ fn paired_ratios(p: &Pair<'_, '_>, metric: &str) -> Result<Vec<f64>, String> {
 pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
     let (var, base) = &opts.by;
     let runs = group(rows);
-    let pairs: Vec<Pair<'_, '_>> = runs.iter().flat_map(|r| pairs_by(r, var, base)).collect();
+    let pool = opts.pool.as_deref();
+    let pairs: Vec<Pair<'_, '_>> = runs
+        .iter()
+        .flat_map(|r| pairs_by(r, var, base, pool))
+        .collect();
     let mut out = String::new();
     if pairs.is_empty() {
         let _ = writeln!(
@@ -238,9 +302,10 @@ pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
         };
     }
     let level = simultaneous_level(pairs.len());
+    let pooled = pool.map_or_else(String::new, |p| format!(", pooled over {p}"));
     let _ = writeln!(
         out,
-        "## Paired rounds within each run: {var} against {var}={base}\n"
+        "## Paired rounds within each run: {var} against {var}={base}{pooled}\n"
     );
     let _ = writeln!(
         out,
@@ -249,7 +314,7 @@ pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
         pairs.len(),
         opts.delta * 100.0
     );
-    if pairs.iter().any(|p| !p.other.first().official) {
+    if pairs.iter().any(|p| !p.other().official) {
         let _ = writeln!(
             out,
             "Exploratory rows: quote the ratios, never the times (CLAUDE.md § 3).\n"
@@ -262,8 +327,9 @@ pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
     let _ = writeln!(out, "|{}", "---|".repeat(8));
     let mut outcomes = Vec::new();
     for p in &pairs {
-        let f = p.other.first();
-        let metric = &p.base.first().primary;
+        let f = p.other();
+        let metric = &p.base().primary;
+        let (case, baseline) = (pooled_id(f, pool), pooled_id(p.base(), pool));
         let (rounds, judgement, verdict) = match paired_ratios(p, metric) {
             Err(why) => (0, None, Verdict::NotComparable(why)),
             Ok(ratios) => match judge(&ratios, level, opts.delta) {
@@ -286,18 +352,16 @@ pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
         );
         let _ = writeln!(
             out,
-            "| `{}` | `{}` | {} | {} | {metric} ({}) | {rounds} | {shown} | {} |",
-            f.case,
-            p.base.first().case,
-            p.other.conditions(),
+            "| `{case}` | `{baseline}` | {} | {} | {metric} ({}) | {rounds} | {shown} | {} |",
+            p.parts[0].1.conditions(),
             f.threads,
             f.level(metric)
                 .map_or_else(|| "level not recorded".into(), Level::label),
             verdict.label(),
         );
         outcomes.push(PairOutcome {
-            case: f.case.clone(),
-            baseline: p.base.first().case.clone(),
+            case,
+            baseline,
             rounds,
             judgement,
             verdict,
@@ -342,8 +406,60 @@ mod tests {
     fn opts() -> CompareOptions {
         CompareOptions {
             by: ("build".into(), "old".into()),
+            pool: None,
             delta: 0.02,
         }
+    }
+
+    /// One interleaved run over code layouts: `ab` with `build` and `layout`, where the
+    /// new build is slower than the old by `shift[layout]` in every round.
+    fn layouts(shift: &[f64], rounds: u32) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for (l, s) in shift.iter().enumerate() {
+            for (build, f) in [("old", 1.0), ("new", 1.0 + s)] {
+                for round in 1..=rounds {
+                    let noise = 1.0 + f64::from(round % 3) * 1e-4;
+                    let id = format!("ab/build={build}/layout={l}/t1");
+                    let mut r = sample_row(&id, round, f * noise);
+                    r.benchmark = "ab".into();
+                    r.vars.insert("build".into(), build.into());
+                    r.vars.insert("layout".into(), l.to_string());
+                    r.round = Some(round);
+                    rows.push(r);
+                }
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn a_pooled_pair_judges_the_change_not_one_layout() {
+        let pooled = CompareOptions {
+            pool: Some("layout".into()),
+            delta: 0.01,
+            ..opts()
+        };
+        // One layout of four 3% slower, as an A/A run on a runner gave: per layout, a
+        // verdict; pooled, none.
+        let rows = layouts(&[0.03, 0.0, -0.01, 0.005], 5);
+        let apart = compare(
+            &rows,
+            &CompareOptions {
+                delta: 0.01,
+                ..opts()
+            },
+        );
+        assert_eq!(apart.pairs.len(), 4);
+        assert!(!apart.passed(), "{}", apart.text);
+        let c = compare(&rows, &pooled);
+        assert_eq!(c.pairs.len(), 1, "{}", c.text);
+        assert_eq!(c.pairs[0].rounds, 20);
+        assert_eq!(c.pairs[0].verdict, Verdict::NoChange, "{}", c.text);
+        assert_eq!(c.pairs[0].case, "ab/build=new/t1");
+        assert!(c.text.contains("pooled over layout"), "{}", c.text);
+        // A change of 5% on every layout is found.
+        let c = compare(&layouts(&[0.06, 0.04, 0.05, 0.055], 5), &pooled);
+        assert_eq!(c.pairs[0].verdict, Verdict::Slower, "{}", c.text);
     }
 
     #[test]

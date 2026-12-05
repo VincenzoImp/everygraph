@@ -242,10 +242,13 @@ def _understood(path: pathlib.Path, seen: dict[str, Any], asked: dict[str, Any],
     if ignored:
         columns += f" · ignored: {', '.join(ignored)}" if len(ignored) <= 3 else f" · ignored: {len(ignored)} columns"
     compression = "" if seen["compression"] == "plain text" else f" · {seen['compression']}"
+    ids = _ID_KINDS.get(seen["ids"], seen["ids"])
+    if seen["ids_note"]:
+        ids += f" ({seen['ids_note']})"
     return "\n".join([
         f"{path.name} · {_text.size(seen['bytes'])}{compression}",
         "",
-        f"  ids       {_ID_KINDS.get(seen['ids'], seen['ids'])}",
+        f"  ids       {ids}",
         f"  edges     {direction}",
         f"            {repeated} · {loops}",
         f"  columns   {columns}",
