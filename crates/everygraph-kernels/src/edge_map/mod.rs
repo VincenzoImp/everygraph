@@ -126,8 +126,6 @@
 
 mod buckets;
 mod compressed;
-#[cfg(feature = "frontier-counters")]
-pub mod counters;
 mod frontier;
 mod node;
 mod source;
@@ -942,8 +940,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     }
 
     fn count(&self, work: Work) {
-        #[cfg(feature = "frontier-counters")]
-        counters::handed(work.entries);
         self.work[0].fetch_add(work.lists, Ordering::Relaxed);
         self.work[1].fetch_add(work.entries, Ordering::Relaxed);
     }
@@ -1203,8 +1199,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     *sum = acc;
                 }
                 self.count(work.add(Work { lists, entries }));
-                #[cfg(feature = "frontier-counters")]
-                counters::flush();
                 failed.map_or(Ok(()), Err)
             });
             give(&scratch, w);
@@ -1368,8 +1362,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let frontier = ids(frontier);
         let scratch = Mutex::new(Vec::new());
         let stop = Stop::default();
-        #[cfg(feature = "frontier-counters")]
-        let tasks = Mutex::new(Vec::new());
         // One call of the body with a worker's scratch and a slot's side reader, unless
         // a body broke; returns what the body read through `Lists::get`, and keeps its
         // error in `failed`.
@@ -1405,8 +1397,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     lists: nodes.len() as u64,
                     entries: 0,
                 };
-                #[cfg(feature = "frontier-counters")]
-                let mut tally = counters::Run::default();
                 self.source.lists(reader, nodes, |v, first_entry, list| {
                     // SAFETY: `v` is a node of the frontier (`Source`'s contract).
                     let node = unsafe { Node::new_unchecked(v) };
@@ -1420,22 +1410,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     let side_work = call(&mut acc, row, &mut w, side, &mut failed);
                     work.entries += list.len() as u64;
                     work = work.add(side_work);
-                    #[cfg(feature = "frontier-counters")]
-                    {
-                        tally.entries += list.len() as u64 + side_work.entries;
-                        tally.max_list = tally.max_list.max(list.len() as u64);
-                        tally.max_chain = tally.max_chain.max(side_work.entries);
-                        tally.side_lists += side_work.lists;
-                    }
                 })?;
-                #[cfg(feature = "frontier-counters")]
-                {
-                    tally.draws = counters::flush();
-                    tasks
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(tally);
-                }
                 failed.map_or(Ok((acc, work)), Err)
             });
             give(&scratch, w);
@@ -1452,17 +1427,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     first_entry,
                 };
                 let work = call(&mut acc, row, &mut w, side, &mut failed);
-                #[cfg(feature = "frontier-counters")]
-                tasks
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(counters::Run {
-                        entries: list.len() as u64 + work.entries,
-                        max_list: list.len() as u64,
-                        max_chain: work.entries,
-                        side_lists: work.lists,
-                        draws: counters::flush(),
-                    });
                 failed.map_or(Ok((acc, work)), Err)
             });
             give(&scratch, w);
@@ -1474,11 +1438,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         };
         let finish = |(acc, work): (A, Work)| {
             self.count(work);
-            #[cfg(feature = "frontier-counters")]
-            counters::call(
-                frontier.len(),
-                &tasks.lock().unwrap_or_else(PoisonError::into_inner)[..],
-            );
             acc
         };
         // A task per group, as `par::map_ranges` cuts the frontier: it cuts its group, and
@@ -1892,8 +1851,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     *sum = acc;
                 }
                 self.count(work);
-                #[cfg(feature = "frontier-counters")]
-                counters::flush();
                 failed.map_or(Ok(()), Err)
             })
         })

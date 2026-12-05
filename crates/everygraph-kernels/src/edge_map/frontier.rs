@@ -153,8 +153,6 @@ pub struct Traversal<'p, 'g, S: Source> {
     scout: u64,
     /// The out-entries of the nodes not yet pushed from (Beamer's `m_u`).
     unexplored: u64,
-    #[cfg(feature = "frontier-counters")]
-    steps: u64,
 }
 
 impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
@@ -179,8 +177,6 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
             len: 0,
             scout: 0,
             unexplored: out.source().entries(),
-            #[cfg(feature = "frontier-counters")]
-            steps: 0,
         })
     }
 
@@ -225,10 +221,6 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
         open: impl Fn(Node<'g>) -> bool + Sync,
         claim: impl Fn(Node<'g>) -> bool + Sync,
     ) -> Result<(), Error> {
-        #[cfg(feature = "frontier-counters")]
-        {
-            self.steps += 1;
-        }
         match (self.inn, self.pulled.as_mut()) {
             (Some(inn), Some(pulled)) if self.pulling || self.scout > self.unexplored / ALPHA => {
                 if !self.pulling {
@@ -244,8 +236,6 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                 let front = &*pulled;
                 let found = inn.scan_until((), &open, |found: &mut u64, (), _, row| {
                     let hit = row.list.iter().position(|&u| front.contains(u));
-                    #[cfg(feature = "frontier-counters")]
-                    super::counters::examined(hit.map_or(row.list.len(), |i| i + 1));
                     if hit.is_none() {
                         return ControlFlow::Continue(());
                     }
@@ -255,8 +245,6 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                     }
                     ControlFlow::Break(())
                 })?;
-                #[cfg(feature = "frontier-counters")]
-                super::counters::mark("frontier.pull", self.steps);
                 std::mem::swap(pulled, &mut self.frontier.next);
                 self.frontier.next.clear();
                 let shrunk = found < self.len && found <= u64::from(self.out.nodes()) / BETA;
@@ -273,11 +261,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                 let out = self.out;
                 self.unexplored = self.unexplored.saturating_sub(self.scout);
                 let next = &self.frontier.next;
-                #[cfg(feature = "frontier-counters")]
-                super::counters::tag("frontier.push", self.steps);
                 self.scout = out.frontier(self.frontier.nodes()?, |scout: &mut u64, row, _| {
-                    #[cfg(feature = "frontier-counters")]
-                    super::counters::examined(row.list.len());
                     for &v in row.list {
                         if open(v) && claim(v) {
                             next.insert(v);
@@ -285,8 +269,6 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                         }
                     }
                 })?;
-                #[cfg(feature = "frontier-counters")]
-                super::counters::mark("frontier.push", self.steps);
                 self.frontier.advance()?;
                 self.len = self.frontier.len() as u64;
             }
