@@ -53,7 +53,9 @@
 //! scratch counts as memory.
 //!
 //! **The rest of the machine:** [`physical_cores`], and [`storage`]: whether a directory
-//! is memory-backed and the bytes free there, as the planner reads them.
+//! is memory-backed and the bytes free there, as the planner reads them. [`ProcessClock`]:
+//! the wall time of a call and the process's processor time, which a run measures its
+//! rates with (`everygraph_core::Clock`).
 //!
 //! The `unsafe` blocks of the crate are in three private modules. `sys`: the memory map
 //! of a file and calls into the C library; the map is safe to offer under the
@@ -69,6 +71,7 @@ pub mod sink;
 pub mod table;
 
 mod claim;
+mod clock;
 mod file;
 mod file_range;
 mod heap;
@@ -83,6 +86,7 @@ use std::io;
 pub use everygraph_core::{AccessHint, ByteSource, MemorySource};
 use everygraph_core::{ReadError, SEGMENT_ALIGN};
 
+pub use clock::ProcessClock;
 pub use file::FileSource;
 pub use file_range::FileRange;
 pub use heap::Heap;

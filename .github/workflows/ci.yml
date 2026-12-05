@@ -788,6 +788,10 @@ jobs:
       # Windows, and gives the hashes recorded on Linux x86-64.
       - name: read modes
         run: cargo nextest run -p everygraph-determinism --test read_modes --locked
+      # A streamed run reads the bytes recorded on Linux x86-64 in each read mode, and
+      # times its reads and its processor time with the platform's clock.
+      - name: measured rates
+        run: cargo nextest run -p everygraph-engine --test measured --locked
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
       - name: wasm32 build (core, no default features)

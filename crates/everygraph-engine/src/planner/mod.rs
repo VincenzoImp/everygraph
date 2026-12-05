@@ -79,6 +79,7 @@
 
 mod cost;
 mod document;
+mod measured;
 
 use std::num::NonZeroUsize;
 
@@ -90,11 +91,13 @@ pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{
     Call, Counts, Needs, Rep, Shape, Stability, Times, Unsupported,
 };
+use everygraph_kernels::result::RunFacts;
 
 use cost::Supplies;
 pub use cost::{advice, default_budget};
 pub(crate) use document::count;
 pub use document::typed;
+pub use measured::duration;
 
 use crate::hints::Hints;
 use crate::represent;
@@ -581,6 +584,8 @@ pub struct Plan {
     stages: Vec<Stage>,
     phases: Vec<Phase>,
     refusal: Option<Refusal>,
+    /// The facts of the run that made the result the plan serves ([`Plan::with_measured`]).
+    measured: Option<RunFacts>,
 }
 
 /// Why a forced streamed regime cannot read the raw tier.
@@ -972,6 +977,7 @@ fn choose(
         stages,
         phases,
         refusal: None,
+        measured: None,
     }
 }
 
@@ -1202,6 +1208,17 @@ impl Plan {
     #[must_use]
     pub fn kept(&self) -> bool {
         self.graph.kept
+    }
+
+    /// The plan with `run`, the facts of the run that made the result it serves
+    /// (`run::kept`): its document and `explain` then say what that run measured
+    /// (`docs/ux-contract.md` P-20).
+    #[must_use]
+    pub fn with_measured(self, run: Option<RunFacts>) -> Self {
+        Self {
+            measured: run,
+            ..self
+        }
     }
 
     /// How the edge-map framework cuts and reads.

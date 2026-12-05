@@ -459,6 +459,7 @@ impl Shared {
         run_as: &Run,
         on_event: &Bound<'py, PyAny>,
     ) -> PyResult<(Option<Table>, Bound<'py, PyDict>)> {
+        let clock = everygraph_io::ProcessClock::start();
         let Run(memory, memory_from, threads, threads_from, dry_run) = run_as;
         let asked = Asked {
             memory: memory.map(|m| (m, kernels::origin(memory_from))),
@@ -504,7 +505,7 @@ impl Shared {
                 &parts,
                 &mut session,
                 (&budget, &memory),
-                events,
+                (events, &clock),
             );
             if out.is_ok() && !plan.kept() {
                 events.send(Event::End(last, 0));

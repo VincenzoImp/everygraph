@@ -522,22 +522,27 @@ pub struct RunFacts {
     pub untracked: Option<u64>,
     /// The passes over the lists its plan counted, at most.
     pub passes_counted: Option<u64>,
-    /// The passes it made.
+    /// The passes its kernel made: its scans of the lists.
     pub passes: Option<u64>,
-    /// The bytes it read.
+    /// The bytes its stream read, counted in the stream's own read path.
     pub bytes_read: Option<u64>,
-    /// The rates measured during the run, per second, in name order (`f1-06`).
-    pub rates: Vec<(String, f64)>,
+    /// The wall time, in nanoseconds, during which at least one reader of its stream
+    /// waited for a read: the read rate is `bytes_read` over it.
+    pub read_ns: Option<u64>,
+    /// Its fixed cost: the wall time, in nanoseconds, from the start of the call (its
+    /// graph's parts opened, its plan made) to its first phase.
+    pub fixed_ns: Option<u64>,
     /// Each change at a pass boundary, in order.
     pub adaptations: Vec<Adaptation>,
-    /// Its wall time, in nanoseconds.
+    /// Its wall time, in nanoseconds, from the start of the call to its end.
     pub wall_ns: Option<u64>,
-    /// Its CPU time over every thread, in nanoseconds.
+    /// The processor time of the process over every thread, in nanoseconds, from its
+    /// first phase to its end: the compute per byte is it over `bytes_read`.
     pub cpu_ns: Option<u64>,
 }
 
 /// The names under which [`RunFacts`] are recorded, which no fact of an entry takes.
-pub const RUN_FACTS: [&str; 12] = [
+pub const RUN_FACTS: [&str; 13] = [
     "regime",
     "read_mode",
     "resident_share",
@@ -546,7 +551,8 @@ pub const RUN_FACTS: [&str; 12] = [
     "memory",
     "passes",
     "bytes_read",
-    "rate",
+    "read_ns",
+    "fixed_ns",
     "adaptation",
     "wall_ns",
     "cpu_ns",
@@ -578,6 +584,24 @@ impl RunFacts {
             (_, 0) => None,
             _ => Some((actual as f64 - estimate as f64) / actual as f64),
         }
+    }
+
+    /// The read rate, in bytes per second: `bytes_read` over `read_ns`; `None` when
+    /// either was not measured or no time passed.
+    #[must_use]
+    #[expect(clippy::cast_precision_loss, reason = "a rate of a few digits")]
+    pub fn read_rate(&self) -> Option<f64> {
+        let (bytes, ns) = (self.bytes_read?, self.read_ns.filter(|&ns| ns > 0)?);
+        Some(bytes as f64 * 1e9 / ns as f64)
+    }
+
+    /// The compute per byte read, in processor seconds per GB (10^9 bytes): `cpu_ns`
+    /// over `bytes_read`; `None` when either was not measured or no byte was read.
+    #[must_use]
+    #[expect(clippy::cast_precision_loss, reason = "a rate of a few digits")]
+    pub fn compute_per_gb(&self) -> Option<f64> {
+        let (ns, bytes) = (self.cpu_ns?, self.bytes_read.filter(|&b| b > 0)?);
+        Some(ns as f64 / bytes as f64)
     }
 
     /// The facts as the parameters of a record, by name without the record's prefix.
@@ -618,9 +642,8 @@ impl RunFacts {
         );
         put("passes.made".into(), self.passes.map(|x| x.to_string()));
         put("bytes_read".into(), self.bytes_read.map(|x| x.to_string()));
-        for (name, rate) in &self.rates {
-            put(format!("rate.{name}"), Some(rate.to_string()));
-        }
+        put("read_ns".into(), self.read_ns.map(|x| x.to_string()));
+        put("fixed_ns".into(), self.fixed_ns.map(|x| x.to_string()));
         for (k, a) in self.adaptations.iter().enumerate() {
             put(format!("adaptation.{k}.pass"), Some(a.pass.to_string()));
             put(format!("adaptation.{k}.what"), Some(a.what.clone()));
@@ -648,15 +671,14 @@ impl RunFacts {
                 "passes.counted" => run.passes_counted = count(),
                 "passes.made" => run.passes = count(),
                 "bytes_read" => run.bytes_read = count(),
+                "read_ns" => run.read_ns = count(),
+                "fixed_ns" => run.fixed_ns = count(),
                 "wall_ns" => run.wall_ns = count(),
                 "cpu_ns" => run.cpu_ns = count(),
                 _ => {
                     if let Some(purpose) = k.strip_prefix("reserved.") {
                         run.reserved
                             .extend(count().map(|b| (purpose.to_owned(), b)));
-                    } else if let Some(name) = k.strip_prefix("rate.") {
-                        run.rates
-                            .extend(v.parse().ok().map(|r| (name.to_owned(), r)));
                     } else if let Some((i, field)) = k
                         .strip_prefix("adaptation.")
                         .and_then(|rest| rest.split_once('.'))

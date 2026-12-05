@@ -356,7 +356,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         let run_budget = Arc::new(budget(limit));
         let memory = Memory::from(Arc::clone(&run_budget));
         let started = Instant::now();
-        let output = run::execute(&plan, &lists, &memory, &mut Session::new(), &|_| {});
+        let output = run::execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}, None);
         seconds.push(started.elapsed().as_secs_f64());
         let output = match output {
             Ok(o) => o,

@@ -29,6 +29,15 @@ def test_out_writes_a_file_that_open_reads_back(tmp_path):
     assert pa.table(h.nodes())["node"].to_pylist() == pa.table(g.nodes())["node"].to_pylist()
     assert not list(tmp_path.glob(".everygraph-*")), "scratch is removed on success"
     assert not list(tmp_path.glob("*.partial"))
+    # What the build wrote, per edge and per phase, measured as it ran (ux-contract § 4.7).
+    written = g._info["written"]
+    phases = {p["phase"]: p for p in written["phases"]}
+    assert list(phases) == ["identifiers", "building"]
+    assert phases["building"]["bytes"] >= g.file.stat().st_size
+    assert written["bytes"] == sum(p["bytes"] for p in phases.values())
+    assert written["bytes_per_edge"] == pytest.approx(written["bytes"] / g.num_edges)
+    for p in phases.values():
+        assert p["bytes_per_second"] is None or p["bytes_per_second"] == pytest.approx(p["bytes"] / p["seconds"])
 
 
 def test_the_budget_gives_large_buffers_pages_of_their_own(tmp_path):

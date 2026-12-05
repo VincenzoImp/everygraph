@@ -84,6 +84,31 @@ def test_every_operation_runs_with_its_columns_facts_and_run(tmp_path):
             assert plan.to_dict()["operation"] == op["name"]
 
 
+def test_explain_after_a_run_shows_what_the_run_measured(tmp_path, validate):
+    # The plan of a result the file keeps carries the facts of the run that made it
+    # (docs/ux-contract.md P-20), read from the file by a graph opened again.
+    grid = nx.convert_node_labels_to_integers(nx.grid_2d_graph(30, 30))
+    path = write_edges(tmp_path / "grid.csv", list(grid.edges()))
+    g = eg.read(path, out=tmp_path / "grid.eg", progress=False)
+    for name in ("pagerank", "components"):
+        before = g.explain(name)
+        assert before.measured is None and before.to_dict()["measured"] is None
+        assert "measured" not in str(before) and "elapsed" not in str(before)
+        run = getattr(g, name)(progress=False).meta["run"]
+        assert run["passes"] >= 1 and 0 <= run["fixed_ns"] <= run["wall_ns"], run
+        after = eg.open(tmp_path / "grid.eg").explain(name)
+        validate(after.to_dict(), "urn:everygraph:schema:plan:1")
+        m = after.measured
+        assert m["passes"] == run["passes"]
+        # In memory nothing is read by a stream: no bytes, no read rate, no compute per byte.
+        assert (m["bytes_read"], m["read_bytes_per_second"], m["compute_seconds_per_gb"]) == (
+            run.get("bytes_read"), run.get("read_bytes_per_second"), run.get("compute_seconds_per_gb"))
+        assert m["fixed_seconds"] == run["fixed_ns"] / 1e9 and m["elapsed_seconds"] == run["wall_ns"] / 1e9
+        assert m["changes"] == []
+        lines = str(after).splitlines()
+        assert f"  measured {m['passes']} pass" in lines[-2] and lines[-1].startswith("  elapsed  "), lines
+
+
 def test_communities_runs_leiden_from_its_entry(tmp_path):
     cliques = nx.disjoint_union(nx.complete_graph(6), nx.complete_graph(5))
     cliques.add_edge(0, 6)

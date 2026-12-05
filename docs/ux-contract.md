@@ -371,9 +371,17 @@ listed in `measured.changes`.
   time model was off by up to 7.8× out of sample (REPORT § 1, item 1).*
 - **P-20** After a run, `explain` and the plan's `measured` part give: the passes made,
   the bytes read, the read rate and the compute time per byte the executor measured,
-  the elapsed time, and every change made at a pass boundary (a resident share raised,
-  a read mode switched) with the pass it took effect. These are what the run did on
-  this machine, not a forecast for another.
+  the fixed cost, the elapsed time, and every change made at a pass boundary (a
+  resident share raised, a read mode switched) with the pass it took effect. These are
+  what the run did on this machine, not a forecast for another. The read rate is the
+  bytes the stream read over the wall time during which at least one of its readers
+  waited for a read; the compute per byte is the processor time of the process, from
+  the first phase to the end, over the bytes read; the fixed cost is the wall time from
+  the start of the call (the graph opened, the plan made) to its first phase. A figure
+  that was not measured is null: a run in memory reads no bytes, so it has no read rate
+  and no compute per byte. The run's facts hold the counts they come from
+  (`meta.run.read_ns`, `cpu_ns`, `fixed_ns`, `bytes_read`), and nothing is kept
+  between runs.
 
 ### 3.4 Text form
 
@@ -987,13 +995,14 @@ result document of `docs/api-sketch.md` § 5.3:
       "additionalProperties": false,
       "required": [
         "passes", "bytes_read", "read_bytes_per_second",
-        "compute_seconds_per_gb", "elapsed_seconds", "changes"
+        "compute_seconds_per_gb", "fixed_seconds", "elapsed_seconds", "changes"
       ],
       "properties": {
-        "passes": {"$ref": "#/$defs/count"},
-        "bytes_read": {"$ref": "#/$defs/count"},
+        "passes": {"type": ["integer", "null"], "minimum": 0},
+        "bytes_read": {"type": ["integer", "null"], "minimum": 0},
         "read_bytes_per_second": {"type": ["number", "null"], "minimum": 0},
         "compute_seconds_per_gb": {"type": ["number", "null"], "minimum": 0},
+        "fixed_seconds": {"type": ["number", "null"], "minimum": 0},
         "elapsed_seconds": {"type": "number", "minimum": 0},
         "changes": {
           "type": "array",
@@ -1783,7 +1792,30 @@ The continued ingest of § 5.4, with `--json`:
       "additionalProperties": {"$ref": "#/$defs/count"}
     },
     "kept": {"type": "array", "items": {"type": "string"}},
-    "elapsed_seconds": {"type": "number", "minimum": 0}
+    "elapsed_seconds": {"type": "number", "minimum": 0},
+    "written": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes", "bytes_per_edge", "phases"],
+      "properties": {
+        "bytes": {"$ref": "#/$defs/count"},
+        "bytes_per_edge": {"type": ["number", "null"], "minimum": 0},
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["phase", "bytes", "seconds", "bytes_per_second"],
+            "properties": {
+              "phase": {"type": "string"},
+              "bytes": {"$ref": "#/$defs/count"},
+              "seconds": {"type": "number", "minimum": 0},
+              "bytes_per_second": {"type": ["number", "null"], "minimum": 0}
+            }
+          }
+        }
+      }
+    }
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0}
@@ -1794,7 +1826,12 @@ The continued ingest of § 5.4, with `--json`:
 `made.kind` is `graph` for a `.eg`, `map` for a `.egmap` (with `reveal` when it was
 written for sharing), `file` for anything `export` writes in another format. `kept` is
 empty when every phase ran; a graph that was up to date and only opened (§ 6.3) has
-every phase in it and the time of the opening.
+every phase in it and the time of the opening. `written`, for `ingest`, says what the
+build wrote and how fast, as measured when each phase ran: the bytes in all (the files
+each phase keeps, the dictionary and the graph, and what it spilled), the bytes per
+stored edge, and for each phase that wrote, its bytes, its seconds and its write rate,
+the one over the other (null when no time was measured). Nothing is kept between runs:
+the next ingest measures again.
 
 ---
 
@@ -2628,7 +2665,7 @@ on an idle machine (`CLAUDE.md` § 3).
 | P-22 | With a fake registry entry whose upper bound is far above its least memory, and a budget between the two: the run goes to its checkpoint and continues when the measured counts fit, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline and the graph file byte-identical (`verify --deep` passes). The same with each reservation of the run failed in turn, and with `.stats` that lie. A run at the budget the refusal names succeeds. | `f1-07-planner-v2` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
 | P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator` |
-| P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
+| P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give (`crates/everygraph-engine/tests/measured.rs`), and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-06-measured-rates`, `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |
 | G-21 | Property test on recorded streams: in every phase, the last two `running` events before the final one differ in `done`; a writing or checking phase emits `running` events with its own unit. | `f5-01-python-core`, `f1-08-cli-planner` |

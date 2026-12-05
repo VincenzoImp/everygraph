@@ -21,10 +21,12 @@
 //! does not hold are built from the out-lists when a call needs them.
 
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::par::{self, ThreadsError};
 use everygraph_core::{
-    AccessHint, ByteSink, ByteSource, Memory, MemoryError, NodeArray, ReadMode, ReadModes,
+    AccessHint, ByteSink, ByteSource, Clock, Memory, MemoryError, NodeArray, ReadError,
+    ReadMode, ReadModes,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::columns::{
@@ -34,7 +36,7 @@ use everygraph_format::container::{
     Container, ContainerError, FACTS, GraphIdentity, Provenance, ResultColumns, ResultKey, Section,
     Writer,
 };
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw};
+use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings};
 pub use everygraph_kernels::operation::Unsupported;
 pub use everygraph_kernels::operation::{Call, Lanes};
 use everygraph_kernels::operation::{DETERMINISTIC, Lists as Source, Rep, Shape};
@@ -279,7 +281,12 @@ impl Session {
 /// `begin` with each phase as it starts. It drops what the session holds first when the
 /// plan says so, or when it is of another graph; it keeps what the run builds in
 /// `session`. A result it computes carries the facts the plan knows (the regime, the
-/// threads, the estimate); its time and its budget's peak are the caller's to add.
+/// threads, the estimate), the passes its kernel made and the bytes its stream read;
+/// with `clock`, started when the call began, also the times of `docs/ux-contract.md`
+/// P-20: the fixed cost before the first phase, the wall time, the processor time from
+/// the first phase on, and the time its stream waited for reads. Counters are read once
+/// per phase and once per read of a stream, never per list. Its budget's peak is the
+/// caller's to add.
 ///
 /// # Errors
 ///
@@ -293,6 +300,7 @@ pub fn execute<S: ByteSource + Sync>(
     memory: &Memory,
     session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
+    clock: Option<&dyn Clock>,
 ) -> Result<Table, RunError> {
     let call = plan.call();
     if let Some(refusal) = plan.refusal() {
@@ -306,16 +314,33 @@ pub fn execute<S: ByteSource + Sync>(
             return stored(lists.file, call, lists.directed, nodes, memory)?
                 .ok_or_else(|| RunError::Refused(Box::new(planner::Refusal::not_kept(call))));
         }
-        let (output, reads) = compute(plan, lists, memory, session, begin)?;
+        let mut first = None;
+        let mut began = |p: &planner::Phase| {
+            if first.is_none() {
+                first = clock.map(|c| (c.now_ns(), c.cpu_ns()));
+            }
+            begin(p);
+        };
+        let ran = compute(plan, lists, memory, session, &mut began, clock)?;
         let shape = Shape {
             directed: lists.directed,
             in_lists: plan.in_lists().is_some(),
         };
-        let mut table = Table::new(call.result(shape), output, lists.index.nodes())?;
+        let mut table = Table::new(call.result(shape), ran.output, lists.index.nodes())?;
+        let end = clock.map(|c| (c.now_ns(), c.cpu_ns()));
+        let cpu = match (first, end) {
+            (Some((_, Some(a))), Some((_, Some(b)))) => Some(b.saturating_sub(a)),
+            _ => None,
+        };
         table.run = RunFacts {
             regime: Some(plan.regime()),
-            read_mode: Some(reads.mode),
-            bytes_read: reads.bytes,
+            read_mode: Some(ran.reads.mode),
+            bytes_read: ran.reads.bytes,
+            read_ns: ran.reads.ns,
+            passes: Some(ran.passes),
+            fixed_ns: first.map(|(wall, _)| wall),
+            wall_ns: end.map(|(wall, _)| wall),
+            cpu_ns: cpu,
             threads: u32::try_from(plan.threads().get()).ok(),
             estimate: Some(plan.peak_bytes()),
             ..RunFacts::default()
@@ -325,30 +350,129 @@ pub fn execute<S: ByteSource + Sync>(
     par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
 }
 
-/// How a run read its edges: the read mode its stream got, and the bytes it read; `None`
-/// when it read them in place.
+/// How a run read its edges: the read mode its stream got, the bytes it read, and the
+/// time it waited for reads by the caller's clock; `None` when it read them in place.
 struct Reads {
     mode: ReadMode,
     bytes: Option<u64>,
+    ns: Option<u64>,
 }
 
 /// In place, through a memory map or from memory.
 const IN_PLACE: Reads = Reads {
     mode: ReadMode::Mapped,
     bytes: None,
+    ns: None,
 };
+
+/// What [`compute`] gives: the kernel's output, how it read its edges, and the passes it
+/// made.
+struct Ran {
+    output: Output,
+    reads: Reads,
+    passes: u64,
+}
+
+/// A stream's data part whose reads `clock` times: the wall time during which at least
+/// one read is under way, so that readers that wait together count once.
+struct Timed<'a> {
+    data: &'a (dyn ByteSource + Sync),
+    clock: &'a dyn Clock,
+    busy: Mutex<Busy>,
+}
+
+/// The reads under way, when the first of them began, and the time so far with one or
+/// more under way.
+#[derive(Default)]
+struct Busy {
+    reading: u32,
+    since: u64,
+    ns: u64,
+}
+
+impl<'a> Timed<'a> {
+    fn new(data: &'a (dyn ByteSource + Sync), clock: &'a dyn Clock) -> Self {
+        Self {
+            data,
+            clock,
+            busy: Mutex::new(Busy::default()),
+        }
+    }
+
+    /// The wall time so far with a read under way.
+    fn ns(&self) -> u64 {
+        self.busy.lock().unwrap_or_else(PoisonError::into_inner).ns
+    }
+}
+
+impl ByteSource for Timed<'_> {
+    fn len(&self) -> u64 {
+        self.data.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        // The clock is read under the lock, so that each interval starts and ends in the
+        // order the reads do.
+        {
+            let mut b = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+            if b.reading == 0 {
+                b.since = self.clock.now_ns();
+            }
+            b.reading += 1;
+        }
+        let read = self.data.read_at(offset, buf);
+        let mut b = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        b.reading -= 1;
+        if b.reading == 0 {
+            b.ns += self.clock.now_ns().saturating_sub(b.since);
+        }
+        read
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.data.as_slice()
+    }
+
+    fn slice(&self, range: std::ops::Range<u64>) -> Option<&[u8]> {
+        self.data.slice(range)
+    }
+
+    fn advise(&self, range: std::ops::Range<u64>, hint: AccessHint) {
+        self.data.advise(range, hint);
+    }
+}
+
+/// Runs `call` on the lists `source` of a graph that is `directed` or not, with
+/// `weights` for its out-lists; also gives the passes it made.
+fn single<S: Source>(
+    call: &Call,
+    source: &S,
+    directed: bool,
+    weights: Option<&NodeArray<f64>>,
+    memory: &Memory,
+    settings: Settings,
+) -> Result<(Output, u64), RunError> {
+    Plan::with(source, memory, settings, |p| {
+        let lanes = Lanes::out(&p, directed)
+            .with_settings(settings)
+            .weighted([weights, None]);
+        Ok((run(call, &lanes, memory)?, p.scans()))
+    })
+}
 
 /// Runs the kernel of `plan` on its tier: the raw copy of the out-lists, built first if
 /// the plan builds it, or the compressed lists of `lists`, held in memory or streamed in
 /// the plan's read mode, with the in-lists and the projection from the file, the
-/// session, or built.
+/// session, or built. `begin` is called as each phase starts; a stream's reads are timed
+/// by `clock`.
 fn compute<S: ByteSource + Sync>(
     plan: &planner::Plan,
     lists: &Lists<'_, S>,
     memory: &Memory,
     session: &mut Session,
-    begin: &(dyn Fn(&planner::Phase) + Sync),
-) -> Result<(Output, Reads), RunError> {
+    begin: &mut dyn FnMut(&planner::Phase),
+    clock: Option<&dyn Clock>,
+) -> Result<Ran, RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
     let counted = plan.needs().reads(Rep::Events);
     let file_inn = lists.inn.filter(|_| plan.in_lists() == Some(Supply::File));
@@ -382,16 +506,12 @@ fn compute<S: ByteSource + Sync>(
         next(false);
         let source = session.raw.as_ref().ok_or(Error::Invalid("no raw copy"))?;
         let weights = edge_weights(counted, lists.events[0], memory)?;
-        let output = Plan::with(source, memory, settings, |p| {
-            run(
-                call,
-                &Lanes::out(&p, directed)
-                    .with_settings(settings)
-                    .weighted([weights.as_ref(), None]),
-                memory,
-            )
-        })?;
-        return Ok((output, IN_PLACE));
+        let (output, passes) = single(call, source, directed, weights.as_ref(), memory, settings)?;
+        return Ok(Ran {
+            output,
+            reads: IN_PLACE,
+            passes,
+        });
     }
     if plan.regime() == planner::Regime::Streamed {
         // The stream advises its own reads, by phase.
@@ -400,25 +520,27 @@ fn compute<S: ByteSource + Sync>(
             Some(part) if plan.read_mode() != ReadMode::Mapped => part.stream(plan.read_mode()),
             _ => (lists.data, ReadMode::Mapped),
         };
+        let timed = clock
+            .filter(|_| mode != ReadMode::Mapped)
+            .map(|c| Timed::new(data, c));
+        let data = timed.as_ref().map_or(data, |t| t as &(dyn ByteSource + Sync));
         let source = Compressed::streamed(lists.index, data, plan.window())?;
         let weights = edge_weights(counted, lists.events[0], memory)?;
-        let output = Plan::with(&source, memory, settings, |p| {
-            run(
-                call,
-                &Lanes::out(&p, directed)
-                    .with_settings(settings)
-                    .weighted([weights.as_ref(), None]),
-                memory,
-            )
-        })?;
+        let (output, passes) =
+            single(call, &source, directed, weights.as_ref(), memory, settings)?;
         let reads = match mode {
             ReadMode::Mapped => IN_PLACE,
             _ => Reads {
                 mode,
                 bytes: Some(source.bytes_read()),
+                ns: timed.as_ref().map(Timed::ns),
             },
         };
-        return Ok((output, reads));
+        return Ok(Ran {
+            output,
+            reads,
+            passes,
+        });
     }
     let out_lists = adjacency(lists.index, lists.data)?;
     if plan.in_lists() == Some(Supply::Build) {
@@ -452,13 +574,15 @@ fn compute<S: ByteSource + Sync>(
             .as_ref()
             .ok_or(Error::Invalid("no projection"))?;
         let both = Compressed::new(projection.adjacency()?);
-        let output = Plan::with(&both, memory, settings, |p| {
-            run(call, &Lanes::out(&p, false).with_settings(settings), memory)
-        })?;
-        return Ok((output, IN_PLACE));
+        let (output, passes) = single(call, &both, false, None, memory, settings)?;
+        return Ok(Ran {
+            output,
+            reads: IN_PLACE,
+            passes,
+        });
     }
     let out = Compressed::mapped(lists.index, lists.data)?;
-    let output = match &in_lists {
+    let (output, passes) = match &in_lists {
         Some(inn) => {
             next(true);
             let weights = [
@@ -469,37 +593,34 @@ fn compute<S: ByteSource + Sync>(
                 Some((index, data)) => Compressed::mapped(index, data)?,
                 None => Compressed::new(*inn),
             };
-            let mut output = Plan::with_pair(&out, &back, memory, settings, |o, i| {
-                let lanes = Lanes {
-                    inn: Some(&i),
-                    ..Lanes::out(&o, directed)
-                        .with_settings(settings)
-                        .weighted([weights[0].as_ref(), weights[1].as_ref()])
-                };
-                run(call, &lanes, memory)
-            })??;
+            let (mut output, passes) =
+                Plan::with_pair(&out, &back, memory, settings, |o, i| {
+                    let lanes = Lanes {
+                        inn: Some(&i),
+                        ..Lanes::out(&o, directed)
+                            .with_settings(settings)
+                            .weighted([weights[0].as_ref(), weights[1].as_ref()])
+                    };
+                    run(call, &lanes, memory).map(|output| (output, o.scans() + i.scans()))
+                })??;
             if plan.needs().reads(Rep::Degrees) {
                 let degrees = represent::projection_degrees(&out_lists, inn, memory)?;
                 output.columns.push((Rep::DEGREE, Column::U32(degrees)));
             }
-            output
+            (output, passes)
         }
         None => {
             next(true);
             let weights = edge_weights(counted, lists.events[0], memory)?;
-            Plan::with(&out, memory, settings, |p| {
-                run(
-                    call,
-                    &Lanes::out(&p, directed)
-                        .with_settings(settings)
-                        .weighted([weights.as_ref(), None]),
-                    memory,
-                )
-            })?
+            single(call, &out, directed, weights.as_ref(), memory, settings)?
         }
     };
     advise(AccessHint::Normal);
-    Ok((output, IN_PLACE))
+    Ok(Ran {
+        output,
+        reads: IN_PLACE,
+        passes,
+    })
 }
 
 /// The adjacency of `index` over `data`, held in memory.
@@ -716,8 +837,10 @@ fn stored_error(e: everygraph_format::columns::ColumnError) -> RunError {
     RunError::Stored(e.into())
 }
 
-/// Whether [`stored`] serves `call` on the graph of `file`, of `nodes` nodes and
-/// `directed` or not, without reading its values: what [`planner::Graph::kept`] must be.
+/// The facts of the run that made the result [`stored`] serves of `call` on the graph
+/// of `file`, of `nodes` nodes and `directed` or not, if it serves one, without reading
+/// its values: whether there is one is what [`planner::Graph::kept`] must be, and the facts are
+/// what [`planner::Plan::with_measured`] shows.
 ///
 /// # Errors
 ///
@@ -727,8 +850,8 @@ pub fn kept<S: ByteSource>(
     call: &Call,
     directed: bool,
     nodes: u32,
-) -> Result<bool, RunError> {
-    Ok(find(file, call, directed, nodes)?.is_some())
+) -> Result<Option<RunFacts>, RunError> {
+    Ok(find(file, call, directed, nodes)?.map(|found| RunFacts::recorded(found.facts())))
 }
 
 /// The kept result of `call` that [`stored`] serves: one of `nodes` rows when its
@@ -893,7 +1016,8 @@ fn write_column<'v, K: ByteSink>(
 }
 
 /// What the executor measured of a run, as `meta.run` of a result holds it: its absent
-/// facts left out, with the error of the memory estimate (`docs/ux-contract.md` P-9).
+/// facts left out, with the error of the memory estimate (`docs/ux-contract.md` P-9),
+/// the read rate and the compute per byte (P-20).
 pub fn run_json(run: &RunFacts) -> Value {
     let mut out = serde_json::Map::new();
     let mut put = |k: &str, v: Option<Value>| {
@@ -927,12 +1051,10 @@ pub fn run_json(run: &RunFacts) -> Value {
     put("passes_counted", run.passes_counted.map(Value::from));
     put("passes", run.passes.map(Value::from));
     put("bytes_read", run.bytes_read.map(Value::from));
-    let rates: serde_json::Map<String, Value> = run
-        .rates
-        .iter()
-        .map(|(n, r)| (n.clone(), (*r).into()))
-        .collect();
-    put("rates", (!run.rates.is_empty()).then(|| rates.into()));
+    put("read_ns", run.read_ns.map(Value::from));
+    put("read_bytes_per_second", run.read_rate().map(Value::from));
+    put("compute_seconds_per_gb", run.compute_per_gb().map(Value::from));
+    put("fixed_ns", run.fixed_ns.map(Value::from));
     let adaptations: Vec<Value> = run
         .adaptations
         .iter()

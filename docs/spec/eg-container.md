@@ -444,9 +444,10 @@ be read is listed as damaged, and the other results are listed still. `everygrap
   peak bytes of each purpose of its budget), `run.memory.estimate` and `run.memory.peak`
   (the plan's estimate and the budget's peak, from which the relative error of
   `docs/ux-contract.md` P-9 is computed), `run.passes.counted` and `run.passes.made`,
-  `run.bytes_read`, `run.rate.<name>` (per second), `run.adaptation.<n>.pass`, `.what`
-  and `.why` (the `n`-th change at a pass boundary, from 0), `run.wall_ns` and
-  `run.cpu_ns`. A fact that was not measured is absent, never 0; no fact holds a
+  `run.bytes_read`, `run.read_ns` (the wall time during which a read of the stream was
+  under way), `run.fixed_ns` (from the start of the call to its first phase),
+  `run.adaptation.<n>.pass`, `.what` and `.why` (the `n`-th change at a pass boundary,
+  from 0), `run.wall_ns` and `run.cpu_ns` (the processor time from the first phase on). A fact that was not measured is absent, never 0; no fact holds a
   predicted time. A reader that does not know a fact ignores it.
 
 **Typed values (kind 10).** A section of kind 10 holds the section of a result with parts

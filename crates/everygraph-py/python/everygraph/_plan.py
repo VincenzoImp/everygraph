@@ -50,6 +50,15 @@ class Plan:
         return types.MappingProxyType(self._doc["estimate"])
 
     @property
+    def measured(self) -> Mapping[str, object] | None:
+        """After a run, what the run that made the kept result measured on this machine
+        (`docs/ux-contract.md` P-20): `passes`, `bytes_read`, `read_bytes_per_second`,
+        `compute_seconds_per_gb`, `fixed_seconds`, `elapsed_seconds` and `changes`, each
+        `None` when it was not measured; `None` before a run."""
+        measured = self._doc.get("measured")
+        return None if measured is None else types.MappingProxyType(measured)
+
+    @property
     def refusal(self) -> Mapping[str, object] | None:
         """The error document of a plan that does not fit, else `None`."""
         refusal = self._doc["refusal"]

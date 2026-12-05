@@ -8,7 +8,9 @@
 
 mod job;
 
-pub use job::{Call, Disk, Found, Job, JobError, Left, Other, Restart, Spec, Store, others};
+pub use job::{
+    Call, Disk, Found, Job, JobError, Left, Other, Restart, Spec, Store, Wrote, others, written,
+};
 
 use std::collections::BTreeMap;
 use std::fs::File;

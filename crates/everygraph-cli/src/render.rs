@@ -233,25 +233,7 @@ pub(crate) fn rough_size(bytes: u64) -> String {
 }
 
 /// A duration: `ms` below 1 s, whole seconds below 1 min, then `M min S s`, `H h M min`.
-pub(crate) fn duration(seconds: f64) -> String {
-    if seconds < 1.0 {
-        let ms = seconds * 1000.0;
-        return if ms < 10.0 {
-            format!("{ms:.1} ms")
-        } else {
-            format!("{ms:.0} ms")
-        };
-    }
-    let whole = whole_seconds(seconds);
-    let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
-    match (h, m, s) {
-        (0, 0, s) => format!("{s} s"),
-        (0, m, 0) => format!("{m} min"),
-        (0, m, s) => format!("{m} min {s} s"),
-        (h, 0, _) => format!("{h} h"),
-        (h, m, _) => format!("{h} h {m} min"),
-    }
-}
+pub(crate) use everygraph_engine::planner::duration;
 
 /// An age, in its largest unit only: `6 min ago`, `3 days ago` (§ 2.6).
 pub(crate) fn age(seconds: u64) -> String {
@@ -293,16 +275,6 @@ pub(crate) fn timestamp(ns: i64) -> String {
     )
 }
 
-fn whole_seconds(seconds: f64) -> u64 {
-    // A duration is finite and far below 2^53 seconds.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "rounded"
-    )]
-    let whole = seconds.round().max(0.0) as u64;
-    whole
-}
 
 /// For ratios and sizes in text, where exactness is not asked.
 pub(crate) fn to_f64(x: u64) -> f64 {
@@ -422,10 +394,6 @@ mod tests {
         assert_eq!(rough_size(61_000_000_000), "61 GB");
         assert_eq!(rough_size(1_400_000_000_000), "1.4 TB");
         assert_eq!(rough_size(512), "512 B");
-        assert_eq!(duration(0.0013), "1.3 ms");
-        assert_eq!(duration(38.0), "38 s");
-        assert_eq!(duration(101.0), "1 min 41 s");
-        assert_eq!(duration(7500.0), "2 h 5 min");
         assert_eq!(age(6 * 60 + 5), "6 min ago");
         assert_eq!(age(3 * 86_400 + 7), "3 days ago");
         assert_eq!(age(86_400), "1 day ago");

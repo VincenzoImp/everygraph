@@ -7,12 +7,13 @@
 //! no `posix_fadvise`, no `F_NOCACHE`, no way to ask what the page cache holds, and no
 //! way to read what Windows can commit. Each `unsafe` block below is one call into the C
 //! library or the Windows API (or memmap2's `MmapOptions::map`, which is one `mmap`).
-//! The Unix calls pass no pointer, but for two: their arguments are a file descriptor
+//! The Unix calls pass no pointer, but for three: their arguments are a file descriptor
 //! this module borrows from a live `File`, and integers. `cachestat` also passes
-//! pointers to two local structures of the layout it is told, and `mincore` the address
-//! of a live raw map, whose bytes nothing reads, and a local array of a byte per page.
-//! The Windows calls of [`windows_memory`] pass a pointer to a local structure of the
-//! size they are told. Miri cannot run foreign calls, so these blocks are reached by the
+//! pointers to two local structures of the layout it is told, `mincore` the address
+//! of a live raw map, whose bytes nothing reads, and a local array of a byte per page,
+//! and `clock_gettime` a local `timespec`. The Windows calls of [`windows_memory`] pass
+//! a pointer to a local structure of the size they are told, and `GetProcessTimes`
+//! pointers to four local `FILETIME`s. Miri cannot run foreign calls, so these blocks are reached by the
 //! crate's tests natively (`tests/conformance.rs`, `tests/commit_limit.rs`), not under
 //! Miri.
 //!
@@ -580,6 +581,46 @@ pub(crate) fn create_temp(dir: &Path) -> io::Result<File> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
+    }
+}
+
+/// The processor time the process has used on all its threads, user and system, in
+/// nanoseconds; `None` where the platform does not say.
+pub(crate) fn process_cpu_ns() -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: a clock id and a live `timespec` to write.
+        if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &raw mut t) } != 0 {
+            return None;
+        }
+        let secs = u64::try_from(t.tv_sec).ok()?;
+        let nanos = u64::try_from(t.tv_nsec).ok()?;
+        secs.checked_mul(1_000_000_000)?.checked_add(nanos)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+        let mut times = [FILETIME::default(); 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: the pseudo handle of the calling process, and four live FILETIMEs.
+        let got = unsafe { GetProcessTimes(GetCurrentProcess(), created, exited, kernel, user) };
+        if got == 0 {
+            return None;
+        }
+        // In units of 100 ns.
+        let ticks =
+            |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+        (ticks(kernel) + ticks(user)).checked_mul(100)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
     }
 }
 
