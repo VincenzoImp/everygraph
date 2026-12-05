@@ -4476,8 +4476,8 @@ mod counting {
 
     const KEEP: Arg<kind::Choice> = Arg::new(&PARAMS, "keep");
 
-    /// The kept entries, 8 bytes each and 8 bytes a node.
-    pub(super) const KEPT: &str = "kept entries";
+    /// The kept entries, 8 bytes each and 8 bytes a node: a name too long for its column.
+    pub(super) const KEPT: &str = "kept entries, 8 bytes each and a node";
 
     static COLUMNS: [ColumnSpec; 1] =
         [ColumnSpec::new("kept", ColumnType::U64, "the entries kept")];
@@ -4519,6 +4519,16 @@ mod counting {
 
     pub(super) static COUNTING: Entry = entry("counting", |_, _| {
         work(Holder::upper(KEPT, Bytes::nodes(8).and_entries(8)).at_least(Bytes::nodes(8)))
+    });
+
+    /// As [`COUNTING`], with a table of 16 MiB for each thread: its budget for all the
+    /// threads is well above the one for one thread.
+    pub(super) static TALLYING: Entry = entry("tallying", |_, _| {
+        let kept = Holder::upper(KEPT, Bytes::nodes(8).and_entries(8)).at_least(Bytes::nodes(8));
+        let mut work = work(kept);
+        let tables = Holder::upper("tables", Bytes::ZERO.and_workers(1 << 24));
+        work.holders.push(tables);
+        work
     });
 
     pub(super) static GATHERING: Entry =
@@ -4563,8 +4573,9 @@ mod counting {
 
 /// The text of a plan decided after counting (`design/preview/explain.md` § 5): two
 /// `fits` lines, with what counting holds and what it counts, then the most after; the
-/// holder counted first with its range, and the stage with the range of the two; and at
-/// the checkpoint, the refusal of what the run counted, with one budget.
+/// holder counted first with its range, on a line of its own under a long name, and the
+/// stage with the range of the two, aligned alike in ASCII; and at the checkpoint, the
+/// refusal of what the run counted, with one budget on the threads it was forced to.
 #[test]
 fn a_plan_decided_after_counting_says_what_it_counts() {
     use counting::KEPT;
@@ -4595,12 +4606,23 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
             "    counting, at its peak                             37.0 MB … 239 MB
       graph indexes                                             1.0 MB
       counts                     1,048,576 × 8 bytes            8.4 MB
-      kept entries               counted first         8.4 MB … 143 MB
+      kept entries, 8 bytes each and a node
+                                 counted first         8.4 MB … 143 MB
       spare                      1,048,576 × 64 bytes        ≤ 67.1 MB
 "
         ),
         "{text}"
     );
+    // In ASCII, `<=` and `...` take the room of the padding: each figure ends where it
+    // does in Unicode.
+    let ascii = p.shown(planner::Surface::Python).ascii().to_string();
+    assert_eq!(ascii.lines().count(), lines.len());
+    for (a, u) in ascii.lines().zip(&lines) {
+        let swapped = u.replace('≤', "<=").replace('…', "...");
+        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(a.chars().count(), u.chars().count(), "{a}");
+        assert_eq!(words(a), words(&swapped), "{a}");
+    }
     // The run counts more than the budget holds: refused there, with what it counted.
     let refused = p.counted(&[(KEPT, 8 << 24)]);
     let r = refused.refusal().unwrap();
@@ -4620,6 +4642,50 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
             "--memory 300MB",
             "the smallest budget that works for this graph"
         )]
+    );
+}
+
+/// A run admitted to its checkpoint on one thread, refused there: the sentence says what
+/// it counted on its thread, and when the budget for all the threads the call takes
+/// rounds above the smallest, the refusal offers both (P-14), as before any work.
+#[test]
+fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
+    use counting::KEPT;
+
+    let op = counting::TALLYING.call([]).unwrap();
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let g = counted_graph(1 << 20, 1 << 24, 1000, false, false);
+    let alone = planner::plan(&op, &g, &machine(), &request(PLENTY, one)).unwrap();
+    let budget = alone.counting_bytes().midpoint(alone.peak_bytes());
+    let p = planner::plan(&op, &g, &machine(), &request(budget, Force::default())).unwrap();
+    assert_eq!(
+        (p.band(), p.threads()),
+        (planner::Band::Checkpoint, threads(1))
+    );
+    let refused = p.counted(&[(KEPT, 8 << 24)]);
+    assert_eq!(refused.threads(), threads(1));
+    let r = refused.refusal().unwrap();
+    assert_eq!(
+        r.why,
+        "tallying needs 247 MB, now counted exactly. The budget is 146 MB."
+    );
+    let ways: Vec<(&str, &str)> = r
+        .ways_forward
+        .iter()
+        .map(|w| (w.command.as_str(), w.note.as_str()))
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            (
+                "--memory 300MB",
+                "the smallest budget that works for this graph (1 thread)"
+            ),
+            ("--memory 600MB", "the budget for all 16 threads"),
+        ]
     );
 }
 

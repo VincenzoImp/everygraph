@@ -245,13 +245,9 @@ fn plan(op: &Call, index: &AdjacencyIndex, part: &dyn ReadModes, kept: bool) -> 
         };
         planner::plan(op, &graph, &machine(), &request).unwrap()
     };
-    let smallest = at(1)
-        .refusal()
-        .unwrap()
-        .shortfall
-        .as_ref()
-        .unwrap()
-        .needs_bytes;
+    let refused = at(1);
+    let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+    let smallest = shortfall.smallest_budget_bytes.unwrap();
     let plan = at(smallest);
     assert!(plan.refusal().is_none() && plan.window() as u64 * 4 <= index.data_bytes());
     plan

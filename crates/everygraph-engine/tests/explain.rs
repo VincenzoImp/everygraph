@@ -16,6 +16,7 @@ use everygraph_core::{Rounding, Storage, SystemMemory};
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Plan, Request, Surface};
 use everygraph_engine::run::{Call, RunFacts};
+use everygraph_kernels::operation::Value as Arg;
 use serde_json::Value;
 
 const GB: u64 = 1_000_000_000;
@@ -94,6 +95,19 @@ fn twitter() -> Graph {
 
 fn call(name: &str) -> Call {
     everygraph_engine::call(name, Vec::new()).unwrap()
+}
+
+/// The bytes of a budget as a way forward types it: `39MB`, `1.5GB`.
+fn typed_bytes(text: &str) -> u64 {
+    let number = text.trim_end_matches(char::is_alphabetic);
+    let unit: u64 = match &text[number.len()..] {
+        "kB" => 1_000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        other => panic!("a unit: {other}"),
+    };
+    let (whole, tenths) = number.split_once('.').unwrap_or((number, "0"));
+    whole.parse::<u64>().unwrap() * unit + tenths.parse::<u64>().unwrap() * unit / 10
 }
 
 /// The plan of `name` on `graph`, with the budget `memory` given, else the default.
@@ -317,6 +331,68 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
     assert_eq!(needs, [&Value::from(least), &Value::from(p.peak_bytes())]);
 }
 
+/// A way forward never names a budget this machine does not have: with 8 GB in all, the
+/// budget for all 16 threads of Leiden (11 GB) is left out, and the one-thread budget
+/// stays.
+#[test]
+fn a_refusal_leaves_out_a_budget_the_machine_does_not_have() {
+    let p = plan("communities", &orkut(), Some(8 * GB), Some(6 * GB));
+    let ways: Vec<(&str, &str)> = p
+        .refusal()
+        .unwrap()
+        .ways_forward
+        .iter()
+        .map(|w| (w.command.as_str(), w.note.as_str()))
+        .collect();
+    assert_eq!(
+        ways,
+        [("--memory 7GB", "the smallest budget that works (1 thread)")]
+    );
+}
+
+/// A Python way forward is a call that runs as it is written: a flag set against its
+/// default is spelled, also when it is set to false. `communities --fast` is
+/// `deterministic=False`, which needs less than the repeatable mode, so the way names it.
+#[test]
+fn a_way_forward_in_python_is_a_call_that_runs() {
+    let graph = file("random.eg", (20_000, 320_000, 60), 700_000, false);
+    let fast =
+        everygraph_engine::call("communities", [("deterministic", Arg::Bool(false))]).unwrap();
+    let at = |memory| {
+        let request = Request {
+            memory: Some((memory, Origin::Argument)),
+            ..Request::default()
+        };
+        planner::plan(&fast, &graph, &machine(None), &request).unwrap()
+    };
+    let refused = at(30 * MB);
+    let ways = &refused.refusal().unwrap().ways_forward;
+    assert!(!ways.is_empty());
+    for w in ways {
+        let (call, memory) = w.python.split_once("memory=\"").unwrap();
+        assert_eq!(call, "g.communities(deterministic=False, ", "{w:?}");
+        let p = at(typed_bytes(memory.trim_end_matches("\")")));
+        assert!(p.refusal().is_none(), "{w:?}: {p}");
+    }
+}
+
+/// The note on the figures of an experimental operation is there only where they are
+/// upper bounds, as on Leiden (§ 7): not on triangles, whose figures hold an exact count
+/// and a range (§ 5), nor on strong components, which hold pairs of no bound.
+#[test]
+fn only_figures_that_are_upper_bounds_say_so() {
+    let strong = everygraph_engine::call("components", [("strong", Arg::Bool(true))]).unwrap();
+    let request = Request::default();
+    for p in [
+        plan("triangles", &orkut(), None, None),
+        planner::plan(&strong, &twitter(), &machine(None), &request).unwrap(),
+    ] {
+        let text = p.to_string();
+        assert!(text.contains("\n  plan     "), "{text}");
+        assert!(!text.contains("\n  note "), "{text}");
+    }
+}
+
 /// § 6: after a run, the lines of what it measured, under the same plan.
 #[test]
 fn a_plan_after_a_run_shows_what_was_measured() {
@@ -337,8 +413,9 @@ fn a_plan_after_a_run_shows_what_was_measured() {
     );
 }
 
-/// § 7: an experimental operation says so with a note on its figures, and where its state
-/// grows with the entries or the threads, the `why` line points to the holders.
+/// § 7: an experimental operation whose entry declares each holder as an upper bound says
+/// so with a note on its figures, and where its state grows with the entries or the
+/// threads, the `why` line points to the holders.
 #[test]
 fn an_experimental_operation_says_its_figures_are_upper_bounds() {
     let p = plan("communities", &orkut(), None, None);

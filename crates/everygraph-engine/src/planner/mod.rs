@@ -366,6 +366,9 @@ pub struct Counted {
     /// The read window of the run's stream, which its readers keep; 0 when it does not
     /// stream.
     window: usize,
+    /// The threads the call takes when its plan fits: a refusal at the checkpoint offers
+    /// the budget for all of them beside the smallest (P-14).
+    all: NonZeroUsize,
 }
 
 /// A representation that a session holds, and so counts in every plan
@@ -454,6 +457,9 @@ pub struct Shortfall {
     /// The exact smallest budget that fits, on one thread (P-14), also when the machine
     /// has less; `None` when the plan has no bound.
     pub smallest_budget_bytes: Option<u64>,
+    /// Whether this machine has less memory in all than the least the plan needs, so
+    /// that no budget on it is enough.
+    pub beyond_machine: bool,
     /// The nodes of the arithmetic.
     pub nodes: u64,
     /// The bytes each node needs, rounded down: `nodes × bytes_each` is most of the
@@ -804,11 +810,8 @@ pub fn plan(
     request: &Request,
 ) -> Result<Plan, Box<Refusal>> {
     let memory = machine.memory;
-    let (cap, threads_from) = request.threads.unwrap_or((machine.cores, Origin::Default));
-    let first = request
-        .force
-        .threads
-        .unwrap_or_else(|| cost::threads(graph, cap));
+    let threads_from = request.threads.map_or(Origin::Default, |(_, from)| from);
+    let first = first_threads(graph, machine, request);
     let budget = match request.memory {
         Some((bytes, _)) => {
             if let Some(m) = memory.filter(|m| bytes > m.total()) {
@@ -875,15 +878,33 @@ pub fn plan(
         plan.refusal = Some(document::unsupported(call, refused));
     } else if plan.counting_bytes() > budget {
         // The refused plan is the one on the threads the call would take: its refusal
-        // names what that needs, and the smallest budget, on the fewest threads.
+        // names what that needs, and the smallest budget, on the fewest threads. At its
+        // checkpoint a run keeps its threads: the refused plan is the one it runs, and
+        // the budget for all the threads the call takes is the other way forward.
         let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
+        let full = request.counted.as_ref().map_or(full, |c| at(c.all));
         let refusal = document::refusal(&full, &plan, &on);
+        let shown = if request.counted.is_some() {
+            plan
+        } else {
+            full
+        };
         plan = Plan {
             refusal: Some(refusal),
-            ..full
+            ..shown
         };
     }
     Ok(plan)
+}
+
+/// The threads `call` takes when its plan fits: those forced, else as many as the graph
+/// gives work to, up to the cap the request or the machine sets.
+fn first_threads(graph: &Graph, machine: &Machine, request: &Request) -> NonZeroUsize {
+    let cap = request.threads.map_or(machine.cores, |(cap, _)| cap);
+    request
+        .force
+        .threads
+        .unwrap_or_else(|| cost::threads(graph, cap))
 }
 
 /// Where a run of a call that `needs` what it says on `graph` takes the in-lists and the

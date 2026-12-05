@@ -158,7 +158,8 @@ pub(crate) fn refused(r: &planner::Refusal, elsewhere: u64) -> Failure {
     match &r.shortfall {
         Some(s) => f
             .text("needs", &s.needs)
-            .count("on_disk", u64::from(s.on_disk)),
+            .count("on_disk", u64::from(s.on_disk))
+            .count("beyond_machine", u64::from(s.beyond_machine)),
         None => f,
     }
 }
