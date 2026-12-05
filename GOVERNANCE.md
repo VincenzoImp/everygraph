@@ -53,8 +53,7 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Code is licensed Apache-2.0 OR MIT; documentation and format specifications CC BY 4.0
 ([LICENSE-DOCS](LICENSE-DOCS)). Contributors keep their copyright and license their
-contribution under the same terms, certified by a Developer Certificate of Origin
-sign-off; there is no contributor licence agreement.
+contribution under the same terms; there is no contributor licence agreement.
 
 Two commitments follow, and are made here so they can be held against the project:
 

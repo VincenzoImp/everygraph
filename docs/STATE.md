@@ -6,8 +6,7 @@ session, replace what is no longer true.
 ## Where we are (2026-12-05)
 
 - **The repository** is public (`VincenzoImp/everygraph`). The board is
-  `users/VincenzoImp/projects/7`. Every commit is signed off; the DCO check runs on every
-  pull request. CI runs on GitHub-hosted runners only.
+  `users/VincenzoImp/projects/7`. CI runs on GitHub-hosted runners only.
 - **The direction** is the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`),
   which the owner approved on 2026-11-30: every graph and every machine (the validation
   matrix, ADR 0030); a planner that follows production practice (ADR 0031); no numeric
