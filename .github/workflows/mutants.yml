@@ -9,7 +9,9 @@
 #   the lines it changed, over up to four parallel shards, each boxed to 10 minutes. The
 #   missed ones appear as annotations on the changed lines and in the run's summary.
 # - By hand, for the milestone audit: every mutant of one crate, over N shards
-#   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`).
+#   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`). A failed
+#   run by hand opens an issue per failed job, or comments on the open one
+#   (.github/actions/report-failure).
 
 name: Mutants
 
@@ -150,3 +152,20 @@ jobs:
           name: mutants-shard-${{ matrix.shard }}
           path: target/mutants/mutants.out/
           if-no-files-found: ignore
+
+  issue:
+    name: open or update an issue (failed run)
+    needs: [plan, shard]
+    if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/report-failure

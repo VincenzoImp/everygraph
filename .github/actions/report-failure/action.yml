@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# A failed scheduled or hand-started run opens an issue, or comments on the open one
+# (issue #608). Every workflow that runs on a schedule or by hand calls it from a last
+# job, `issue`, with `if: failure()` and `issues: write` on that job only:
+#
+#   issue:
+#     needs: [...every other job...]
+#     if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+#     permissions: {contents: read, actions: read, issues: write}
+#     steps:
+#       - uses: actions/checkout@...
+#         with: {persist-credentials: false, sparse-checkout: .github/actions}
+#       - uses: ./.github/actions/report-failure
+#
+# One issue per failed job, titled "WORKFLOW: JOB failed" (and "on BRANCH" off main):
+# the first failure opens it, each later one comments on it. Closing the issue with the
+# fix lets the next failure open a new one.
+
+name: Report a failed run
+description: Opens or updates one issue for each failed job of this run.
+inputs:
+  details:
+    description: A Markdown file with the failing input (a fuzz crash, a no-OOM record, a matrix cell), added to each issue
+    required: false
+    default: ""
+  ignore:
+    description: Job names that only repeat other jobs' failures (an aggregate such as ci-ok), one per line
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DETAILS: ${{ inputs.details }}
+        IGNORE: ${{ inputs.ignore }}
+      run: |
+        set -euo pipefail
+        run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        file="${GITHUB_WORKFLOW_REF#*/*/}"
+        file="${file%@*}"
+        where=""
+        [ "$GITHUB_REF" = refs/heads/main ] || where=" on $GITHUB_REF_NAME"
+        extra=""
+        if [ -n "$DETAILS" ] && [ -s "$DETAILS" ]; then
+          extra="$(printf '\n\n%s' "$(head -c 50000 "$DETAILS")")"
+        fi
+        # The failed jobs of this attempt of the run, without the ignored ones.
+        gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+          --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [.name, .html_url] | @tsv' |
+          awk -F'\t' -v ignore="$IGNORE" 'BEGIN { n = split(ignore, a, "\n"); for (i = 1; i <= n; i++) skip[a[i]] = 1 } !($1 in skip)' \
+          > "$RUNNER_TEMP/failed.tsv"
+        if [ ! -s "$RUNNER_TEMP/failed.tsv" ]; then
+          printf 'run\t%s\n' "$run" > "$RUNNER_TEMP/failed.tsv"
+        fi
+        # The open issues this workflow opened, by title (the list is current; a search
+        # lags behind a new issue).
+        gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+          --jq '.[] | select(.pull_request == null) | [.number, .title] | @tsv' > "$RUNNER_TEMP/open.tsv"
+        while IFS=$'\t' read -r job url; do
+          title="$GITHUB_WORKFLOW: $job failed$where"
+          seen="on $GITHUB_SHA (event \`$GITHUB_EVENT_NAME\`, \`$GITHUB_REF_NAME\`): run $run, job [$job]($url)."
+          open="$(awk -F'\t' -v t="$title" '$2 == t { print $1; exit }' "$RUNNER_TEMP/open.tsv")"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Failed again $seen$extra" </dev/null
+            echo "commented on #$open: $title"
+          else
+            url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body "The run of \`$file\` failed $seen$extra
+
+        Find the cause before anything merges on top of it; close this issue with the fix. The next failure of this job comments here while the issue is open (\`.github/actions/report-failure\`)." </dev/null)"
+            echo "opened $url: $title"
+          fi
+        done < "$RUNNER_TEMP/failed.tsv"
