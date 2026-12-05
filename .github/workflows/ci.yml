@@ -49,15 +49,17 @@ permissions:
   contents: read
 
 concurrency:
-  # A new push to a pull request cancels the run it supersedes. Each push to main gets a
-  # group of its own: in a shared group GitHub cancels a pending run when a newer one queues.
-  # A label other than full-ci gets a group of its own, so that it cancels nothing.
+  # Only the newest commit of a branch is checked: a new push to a pull request or to main
+  # cancels the run it supersedes, and a pending run is replaced by the newer one. A
+  # scheduled or hand-started run, and a label other than full-ci, gets a group of its own,
+  # so that it cancels nothing and nothing cancels it.
   group: >-
     ${{ github.workflow }}-${{ github.ref }}${{
     github.event.action == 'labeled' && github.event.label.name != 'full-ci'
     && format('-label-{0}', github.run_id) || '' }}${{
-    github.event_name == 'push' && format('-{0}', github.sha) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always

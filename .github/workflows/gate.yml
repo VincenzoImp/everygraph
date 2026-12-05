@@ -39,8 +39,8 @@ permissions:
 # Not `github.workflow`: called from ci.yml, that is ci.yml's name, and the group would
 # be ci.yml's own.
 concurrency:
-  group: gate-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: gate-${{ github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
