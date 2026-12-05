@@ -1,7 +1,7 @@
 ---
 title: Public API stability checks before the first release
 milestone: F5 · Packages and v0.1 launch
-labels: type:infra, area:foundations, P0, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:M, later
 ---
 **Goal.** From 0.1 on, a change to a public name, signature, schema or result is seen in CI before it is released, and is either intended or reverted.
 

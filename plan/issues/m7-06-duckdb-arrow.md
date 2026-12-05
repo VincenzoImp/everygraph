@@ -1,7 +1,7 @@
 ---
 title: DuckDB and SQL access through Arrow
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:interop, P1, risk:medium, size:M, lab-evidence
+labels: type:feature, area:interop, P1, risk:medium, size:M, lab-evidence, later
 ---
 **Goal.** Graph results are first-class tables in DuckDB through Arrow, without a copy, and a written go/no-go decides a native extension.
 

@@ -1,7 +1,7 @@
 ---
 title: Build and reshape a network from tables: bipartite projection, attributes promoted to nodes
 milestone: 0.x · Analytics
-labels: type:feature, area:algorithms, P2, risk:medium, size:M
+labels: type:feature, area:algorithms, P2, risk:medium, size:M, later
 ---
 **Goal.** A user who holds tables, not an edge list, builds the network they mean: a one-mode projection of a bipartite graph (people linked through shared groups), and an attribute promoted to nodes (a column of the edge table becomes nodes of their own). Both run under the budget, with the same bits on every machine.
 

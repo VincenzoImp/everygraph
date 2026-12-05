@@ -1,7 +1,7 @@
 ---
 title: F4 epic: the map
 milestone: F4 · The map
-labels: type:epic, area:map, P0
+labels: type:epic, area:map, P0, later
 ---
 Tracking issue for milestone F4 (`docs/research/review-2026-12/REPORT.md` § 9.1, item 4).
 

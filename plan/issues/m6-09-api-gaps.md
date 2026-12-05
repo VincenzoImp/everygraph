@@ -1,7 +1,7 @@
 ---
 title: API gaps for v0.1 and the graph profile from the stats section
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:python, P1, risk:low, size:M
+labels: type:feature, area:python, P1, risk:low, size:M, later
 ---
 **Goal.** Each gap in the approved API gets a decided name, or a recorded decision not to offer it in 0.1. The graph profile, the one gap with real use and no building issue, is built.
 

@@ -1,7 +1,7 @@
 ---
 title: Name the source, target, weight and time columns of a file without a header by position
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:ingest, P2, risk:low, size:S
+labels: type:feature, area:ingest, P2, risk:low, size:S, later
 ---
 **Why.** `everygraph ingest --weight NAME --time NAME` and `eg.read(weight=, time=)` take a column name. A file without a header has no names: its columns are `column 1`, `column 2`, … in messages, and asking for `--time at` gives "it has no header, so there is no column named at". So the weight or time of a headerless edge list (SNAP's `CollegeMsg.txt`, `src dst unix_ts`) cannot be read without editing the file (found in PR #269). The text reader already takes a position (`text::Column::Index`); the public options do not.
 

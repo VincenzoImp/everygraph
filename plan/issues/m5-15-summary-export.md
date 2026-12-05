@@ -1,7 +1,7 @@
 ---
 title: Summary export: k-threshold merging, stripped provenance, a reconstruction test
 milestone: F4 · The map
-labels: type:feature, area:map, P0, risk:medium, size:M
+labels: type:feature, area:map, P0, risk:medium, size:M, later
 ---
 **Why.** `reveal=` is required when a map is written for sharing, with `"full"` or `"summary"` (`design/DECISIONS.md`, "What a shared map reveals"). The decision is right, but "summary" is not specified, and as the tile format stands it is not safe (`docs/research/sota-human-factors.md` § 3):
 - tiles hold individual nodes (id, degree, tree path) and per-node adjacency ({{#m5-02-tile-format}}); without ids that is still a naively anonymized topology, and naive anonymization fails — Narayanan and Shmatikov re-identified 30.8% of the mapped users of an anonymized Twitter graph from Flickr data, at 12.1% error (S&P'09);

@@ -1,7 +1,7 @@
 ---
 title: Node state on disk for PageRank and WCC when it does not fit the budget
 milestone: 0.x · Scale
-labels: type:feature, area:engine, P1, risk:high, size:L
+labels: type:feature, area:engine, P1, risk:high, size:L, later
 ---
 **Goal.** PageRank and WCC run when the per-node state itself exceeds the budget (for example Software Heritage, about 39 G nodes), with the same bits as in memory, instead of a refusal.
 

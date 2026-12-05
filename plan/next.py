@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Show which issues are ready to start: open, with every dependency closed.
 
-usage: plan/next.py [OWNER/REPO]        (default VincenzoImp/everygraph)
+usage: plan/next.py [OWNER/REPO] [--all]        (default VincenzoImp/everygraph)
 
 Dependencies are the issues referenced on a "**Depends on**" or "**Blocked by" line of
 plan/issues/<slug>.md. State comes from GitHub; numbers from plan/published.json.
-Output is grouped by milestone and ordered P0 → P2, then by file name.
+Output is grouped by milestone and ordered P0 → P2, then by file name. Issues labelled `later`
+are frozen until their milestone's close writes the next wave: only --all shows them.
 """
 import json, pathlib, re, subprocess, sys
 
-repo = sys.argv[1] if len(sys.argv) > 1 else "VincenzoImp/everygraph"
+args = [a for a in sys.argv[1:] if a != "--all"]
+show_all = "--all" in sys.argv
+repo = args[0] if args else "VincenzoImp/everygraph"
 here = pathlib.Path(__file__).parent
 numbers = json.loads((here / "published.json").read_text())
 raw = subprocess.run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "500",
@@ -27,7 +30,7 @@ for path in sorted((here / "issues").glob("*.md")):
     labels = [x.strip() for x in meta["labels"].split(",")]
     prio = next((p for p in ("P0", "P1", "P2") if p in labels), "P9")
     issues[path.stem] = dict(title=meta["title"], ms=meta["milestone"], deps=deps, prio=prio,
-                             epic="type:epic" in labels, n=numbers.get(path.stem))
+                             epic="type:epic" in labels, later="later" in labels, n=numbers.get(path.stem))
 
 
 def closed(slug):
@@ -36,12 +39,14 @@ def closed(slug):
 
 by_ms = {}
 for slug, i in issues.items():
-    if i["epic"] or i["n"] is None or closed(slug):
+    if i["epic"] or i["n"] is None or closed(slug) or (i["later"] and not show_all):
         continue
     waiting = sorted(d for d in i["deps"] if not closed(d))
     by_ms.setdefault(i["ms"], []).append((i["prio"], slug, i, waiting))
 
-print(f"{sum(len(v) for v in by_ms.values())} open issues (epics excluded), "
+later = sum(1 for s, i in issues.items() if i["later"] and i["n"] is not None and not closed(s))
+print(f"{sum(len(v) for v in by_ms.values())} open issues (epics excluded"
+      f"{'' if show_all else f', {later} later excluded'}), "
       f"{sum(1 for s in issues if closed(s))} closed\n")
 for ms in sorted(by_ms):
     ready = [x for x in sorted(by_ms[ms], key=lambda x: x[:2]) if not x[3]]
@@ -50,5 +55,5 @@ for ms in sorted(by_ms):
     for prio, slug, i, _ in ready:
         print(f"  READY   {prio} #{i['n']:<4} {slug}")
     for prio, slug, i, waiting in blocked:
-        print(f"  blocked {prio} #{i['n']:<4} {slug}  <- {', '.join('#%s' % issues[w]['n'] for w in waiting)}")
+        print(f"  blocked {prio} #{i['n']:<4} {slug}  <- {', '.join('#%s' % issues[w]['n'] if issues[w]['n'] else w for w in waiting)}")
     print()

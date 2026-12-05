@@ -1,7 +1,7 @@
 ---
 title: Non-visual navigation of the map hierarchy
 milestone: F4 · The map
-labels: type:feature, area:viewer, P1, risk:medium, size:M
+labels: type:feature, area:viewer, P1, risk:medium, size:M, later
 ---
 **Goal.** A keyboard and screen-reader user can reach and understand every region of the map through a navigable structure, with the table kept beside it, and the docs claim only what was checked.
 

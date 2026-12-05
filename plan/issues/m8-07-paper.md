@@ -1,7 +1,7 @@
 ---
 title: System paper
 milestone: 0.x · Project
-labels: type:docs, area:launch, P2, risk:medium, size:L
+labels: type:docs, area:launch, P2, risk:medium, size:L, later
 ---
 **Goal.** A peer-reviewed description of Everygraph with a reproducible artifact, so the project has a citable reference and its evaluation meets a reviewer's standard.
 

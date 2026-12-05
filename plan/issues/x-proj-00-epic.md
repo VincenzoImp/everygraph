@@ -1,7 +1,7 @@
 ---
 title: 0.x epic: the project around the code
 milestone: 0.x · Project
-labels: type:epic, area:launch, P1
+labels: type:epic, area:launch, P1, later
 ---
 Tracking issue for the later thread "Project".
 

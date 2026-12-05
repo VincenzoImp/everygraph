@@ -12,6 +12,7 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 - D-17: the CLI refuses PageRank and degrees on every graph with a weight column and has no `--no-weight` (`cli/src/run.rs`); `docs/api-sketch.md` § 2.4 defines `--weight NAME` / `--no-weight`, default weighted.
 - `design/DECISIONS.md` rows of 2026-11-26 ("`everygraph run` before the planner", "`smallest_budget_bytes: null` before the planner") describe the state this issue ends; the coordinator's row of 2026-11-30 names this issue as the one that brings the CLI to the planner.
 - GDAL derives command-line parsing, help and `--json-usage` from arguments declared once (r11 § 3.2).
+- From {{#f1-07-planner-v2}}, with its two criteria at the end of the list: the command-line half of the first criterion needs `everygraph run` to plan ({{#f1-08-cli-planner}}): today it opens the graph and runs without a plan, so its refusals come during the run. Through the engine (Python), every registry call runs at the smallest budget its refusal names (slice 1's evidence).
 - The CLI part of #247 that needs the planner is here. `map`, `open` and `doctor` stay in {{#m8-12-cli-rest}}; the query commands are exposed by {{#f2-07-expose-kernels}}; the out-of-core query path comes with {{#m7-02-shortest-paths}} in 0.2; `--events` is {{#v02-01-cli-events}}'s.
 
 **Design.** The CLI is a thin front end over the engine: parse (subcommands, options, help, completions and a JSON usage description derived from the registry listing of {{#f1-01-engine-registry}}), plan ({{#f1-07-planner-v2}}), show the plan or refusal (`docs/ux-contract.md` § 3), run, print the result ({{#f1-02-result-model}}). No per-operation code in the CLI. Threads default to physical cores. Weights follow `docs/api-sketch.md` § 2.4.
@@ -30,7 +31,9 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
 - [ ] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests)
 - [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests)
-- [ ] `--dry-run` and `explain` print the plan of {{#f1-07-planner-v2}}
+- [ ] `--dry-run` and `explain` print the plan of {{#f1-34-explain}}
+- [ ] A plan admitted by the command line is never refused during its run: today `everygraph run components` on usa-road-d-ny at `--memory 4MB` is accepted and then refused mid-run (found in the review of PR #551); a test runs every registry call at the smallest budget its plan names, through the CLI.
+- [ ] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy).
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 
@@ -38,7 +41,7 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 1. *Slice 1*: every operation of the registry runs from the CLI through plan and admit, by the path Python takes (`crates/everygraph-host`, one copy for both); the subcommands of `run` and `explain`, their options, the help and `everygraph --json-usage` are derived from the registry (`crates/everygraph-cli/src/operations.rs`); `--dry-run` and `explain` print the plan; D-16; the `weight` of § 2.4 as Python takes it; the hand-written list and `Compressed::mapped` are gone (`design/DECISIONS.md`, rows of 2026-12-05).
 
 *Left after slice 1:*
-- Criterion 1, `ingest --json` with its run facts, and criterion 3, `ingest --threads N`: the ingest plan of the CLI moves to the engine with slice 7 of {{#f1-07-planner-v2}}.
+- Criterion 1, `ingest --json` with its run facts, and criterion 3, `ingest --threads N`: the ingest plan of the CLI moves to the engine with {{#f1-35-ingest-planner}}.
 - Criterion 4, `degrees` with `weight` and a row selection: a change of the entry and of Python's `degrees`.
 - Criterion 7, the completions: no approved design says how they are asked for (a command, an option, a file installed); a preview or a row of `design/DECISIONS.md` comes first. The help and the JSON usage part is done (`operations::tests::a_new_entry_is_a_new_subcommand`).
 - Criterion 8, `docs/tools/check_api_sketch.py` against `--json-usage`: the docs check would need the built command.
@@ -50,6 +53,6 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - The Design's "the derived CLI prints every domain and type": the table, `printing_bytes` and `rows_total` assume one row per node, and `--out` still refuses a `bool` column (the table writer has no `bool` type).
 - The rows the command prints are counted in the plan as held for the whole call, though they are allocated after the run has freed its working memory: the right figure is what the graph holds plus the larger of the run's peak and its result with the rows. The planner has no stage after the run; it gets one, and the host counts the rows there. Until then the smallest budget is higher than it needs to be by up to the rows' bytes (8 B per node with `--top`, plus a batch), never lower.
 - On a terminal, `--top N` holds the text of all `N` rows to align them, outside the ledger; the plan counts one batch. A terminal shows few rows, so this is small unless `N` is large; the aligned form gets a bound on `N` or counts it.
-- The plan block before a long run (P-3), and `explain`'s text without parentheses, come with the text form of slice 6 of {{#f1-07-planner-v2}}.
+- The plan block before a long run (P-3), and `explain`'s text without parentheses, come with the text form of {{#f1-34-explain}}.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}, {{#f1-18-registry-shape}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-34-explain}}, {{#f1-18-registry-shape}}

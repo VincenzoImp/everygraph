@@ -1,7 +1,7 @@
 ---
 title: Server-class scale-up: many cores, NUMA, several drives, and the whole map pipeline
 milestone: 0.x · Scale
-labels: type:feature, area:engine, P1, risk:medium, size:L
+labels: type:feature, area:engine, P1, risk:medium, size:L, later
 ---
 **Goal.** Everygraph makes good use of a large machine (64–128 cores, several NUMA nodes, several drives), for the kernels, Leiden and the whole map pipeline, with the same bits as on a laptop. This issue owns NUMA placement and huge pages.
 

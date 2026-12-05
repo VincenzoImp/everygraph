@@ -1,7 +1,7 @@
 ---
 title: F3 performance pass: where deterministic Leiden spends its time, and the known gaps
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P1, risk:medium, size:L
+labels: type:feature, area:community, P1, risk:medium, size:L, later
 ---
 **Goal.** Find where the time of production Leiden goes, close the gaps that have a known cause, and record each remaining gap to the best known implementation with its cause and an issue.
 

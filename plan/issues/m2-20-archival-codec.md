@@ -1,7 +1,7 @@
 ---
 title: Compact tier for the adjacency: the coding chosen by the codec census
 milestone: Research
-labels: type:feature, area:format, P2, risk:medium, size:M
+labels: type:feature, area:format, P2, risk:medium, size:M, later
 ---
 **Scope** (`docs/research/sota-review-2026-11.md` S11). This issue builds the compact tier that the codec census of {{#m1-16-codec-0124}} chooses, and nothing else. The varint + zstd block codec once written here is dropped: on uk-2005 it reached 2.4 bits per entry at 44 µs per random list, against BV's 2.1 bits at 768 ns (FINDINGS § C, shared machine), so it is slower than BV at random access by 57× and not smaller. No codec is built before the census reports.
 

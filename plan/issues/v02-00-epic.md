@@ -1,7 +1,7 @@
 ---
 title: 0.2 epic: queries and the live map
 milestone: 0.2 · Queries and the live map
-labels: type:epic, area:query, P1
+labels: type:epic, area:query, P1, later
 ---
 Tracking issue for milestone 0.2.
 

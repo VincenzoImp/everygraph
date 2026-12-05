@@ -1,7 +1,7 @@
 ---
 title: Common neighbours search the longer list instead of decoding both
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:query, P2, risk:low, size:S
+labels: type:feature, area:query, P2, risk:low, size:S, later
 ---
 **Goal.** `common_neighbors(hub, small)` costs about the small list's length times a search in the hub's list.
 

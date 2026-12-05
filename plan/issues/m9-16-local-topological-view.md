@@ -1,7 +1,7 @@
 ---
 title: Local topological view: re-lay a selection by its own links inside the viewer
 milestone: 0.x · Interfaces
-labels: type:feature, area:viewer, P2, risk:medium, size:M
+labels: type:feature, area:viewer, P2, risk:medium, size:M, later
 ---
 **Goal.** A selection (an ego network, a path's neighbourhood, a set of regions) can be laid out by its own links in a side view, while the map stays the orientation.
 

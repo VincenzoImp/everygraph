@@ -1,7 +1,7 @@
 ---
 title: I/O-aware deterministic Leiden beyond the F3 schedule
 milestone: Research
-labels: type:experiment, area:community, P2, risk:high, size:L
+labels: type:experiment, area:community, P2, risk:high, size:L, later
 ---
 **Goal.** Find whether deterministic Leiden out of core can read the store about once per sweep, with bytes that fall smoothly with the budget, and keep in-RAM quality. This track may end with "not worth it".
 

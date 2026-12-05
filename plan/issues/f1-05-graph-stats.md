@@ -29,6 +29,6 @@ Each field in the specification names its reader (a registry formula, `explain`,
 - [ ] `verify --deep` recomputes every count from the adjacency and compares (a test with one damaged count)
 - [ ] The container fuzz target covers the section
 - [ ] A file without the section opens with the same degree counts as one with it (a test)
-- The planner and `explain` reading the counts, a file without the section planning the same, and entries per node in the planner's graph view moved to {{#f1-07-planner-v2}}: the planner had another owner when this issue was built.
+- The planner and `explain` reading the counts, a file without the section planning the same, and entries per node in the planner's graph view moved to {{#f1-07-planner-v2}}, now {{#f1-36-planner-v2-leftovers}}: the planner had another owner when this issue was built.
 - [ ] Tier-2 review (on-disk format)
 

@@ -1,7 +1,7 @@
 ---
 title: Research: a capped local ego view, and an alluvial comparison of partitions
 milestone: Research
-labels: type:experiment, area:viewer, P2, risk:medium, size:M
+labels: type:experiment, area:viewer, P2, risk:medium, size:M, later
 ---
 **Goal.** Decide, with a measurement, whether two more views are worth building: a local node-link view of a node's neighbourhood, capped in size, beside the map; and an alluvial diagram that compares two partitions (two levels, two seeds, two resolutions or two time windows). This track may end with "not worth it".
 

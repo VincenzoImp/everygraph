@@ -1,7 +1,7 @@
 ---
 title: Edges on the map: production implementation
 milestone: F4 · The map
-labels: type:feature, area:viewer, P0, risk:high, size:L, lab-evidence
+labels: type:feature, area:viewer, P0, risk:high, size:L, lab-evidence, later
 ---
 **Why.** Edges are the difference between a graph map and a bubble chart, and they are the weakest part of the lab prototype (fog inside giant communities; 90% of edge weight undrawn on orkut at the deepest zoom).
 

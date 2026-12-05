@@ -1,7 +1,7 @@
 ---
 title: Notes, flags and session history on the map, kept in a side file
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:viewer, P2, risk:low, size:M
+labels: type:feature, area:viewer, P2, risk:low, size:M, later
 ---
 **Goal.** An analyst can annotate what they find (a note on a node or a region, a flag), come back to it in a later session, and replay the views they visited, without changing the graph or the map file.
 

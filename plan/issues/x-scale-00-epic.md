@@ -1,7 +1,7 @@
 ---
 title: 0.x epic: scale to 10^11 edges on a workstation
 milestone: 0.x · Scale
-labels: type:epic, area:engine, P1
+labels: type:epic, area:engine, P1, later
 ---
 Tracking issue for the later thread "Scale".
 

@@ -1,7 +1,7 @@
 ---
 title: Freeze .egmap 1.0: the last decisions (adjacency encoding, colour rule, coordinate precision), then the spec frozen
 milestone: F4 · The map
-labels: type:spec, area:map, P0, risk:medium, size:M
+labels: type:spec, area:map, P0, risk:medium, size:M, later
 ---
 **Goal.** The items of the freeze checklist that wait on a measurement or a choice are decided, written into `docs/spec/egmap.md` and built in both readers; then the spec is marked 1.0 frozen. The items already decided in the spec text are built by {{#f4-03-egmap-code-to-spec}}. The release ({{#m8-08-release}}) depends on this issue.
 

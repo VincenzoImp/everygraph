@@ -1,7 +1,7 @@
 ---
 title: Distance index for out-of-core path queries
 milestone: Research
-labels: type:experiment, area:query, P2, risk:high, size:L
+labels: type:experiment, area:query, P2, risk:high, size:L, later
 ---
 **Goal.** Decide whether a compact distance index makes out-of-core shortest paths interactive within a memory budget. May end "not worth it" (REPORT § 9.5).
 

@@ -1,7 +1,7 @@
 ---
 title: Community quality protocol and references on six graph families
 milestone: F3 · Communities and hierarchy
-labels: type:infra, area:community, P0, risk:medium, size:M, lab-evidence
+labels: type:infra, area:community, P0, risk:medium, size:M, lab-evidence, later
 ---
 **Goal.** One routine measures the quality of our partitions and of the reference tools' partitions, on the same graphs, and records the comparison per release. A change of our deterministic output is never silent.
 

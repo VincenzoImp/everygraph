@@ -1,7 +1,7 @@
 ---
 title: Shortest paths between nodes
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:query, P0, risk:medium, size:M, lab-evidence
+labels: type:feature, area:query, P0, risk:medium, size:M, lab-evidence, later
 ---
 **Goal.** "How are these two connected?": one shortest path, all shortest paths (bounded) and k shortest paths between nodes, unweighted and weighted, with constraints, budgets and timeouts, and a documented choice among equal paths that does not depend on threads, regime or budget.
 

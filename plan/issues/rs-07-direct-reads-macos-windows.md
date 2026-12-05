@@ -1,7 +1,7 @@
 ---
 title: Direct reads on macOS and Windows, only with a measured gain
 milestone: Research
-labels: type:experiment, area:engine, P2, risk:medium, size:M
+labels: type:experiment, area:engine, P2, risk:medium, size:M, later
 ---
 **Goal.** Decide, by measurement, whether streamed runs on macOS and Windows should read with direct I/O instead of the buffered default. This track may end with "not worth it".
 

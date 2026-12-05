@@ -1,7 +1,7 @@
 ---
 title: Arrow interoperability in and out, and the structure as Arrow CSR
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:python, P0, risk:low, size:M, lab-evidence
+labels: type:feature, area:python, P0, risk:low, size:M, lab-evidence, later
 ---
 **Goal.** Results flow into Polars, pandas, pyarrow and DuckDB without a copy; Arrow tables from those tools are accepted as input; a graph lends its structure as Arrow CSR, inside the budget.
 

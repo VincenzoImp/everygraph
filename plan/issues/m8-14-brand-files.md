@@ -1,7 +1,7 @@
 ---
 title: Brand files: wordmark, lockups, app icon, social card, icon redraws
 milestone: F5 · Packages and v0.1 launch
-labels: type:feature, area:launch, P2, risk:low, size:S
+labels: type:feature, area:launch, P2, risk:low, size:S, later
 ---
 **Goal.** The brand files a launch needs, drawn from the approved mark and system.
 

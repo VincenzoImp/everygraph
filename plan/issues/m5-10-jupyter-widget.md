@@ -1,7 +1,7 @@
 ---
 title: Jupyter widget
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:viewer, P1, risk:low, size:S
+labels: type:feature, area:viewer, P1, risk:low, size:S, later
 ---
 **Why.** The primary persona lives in notebooks; a map one line away from the analysis is the shortest path to the "first map" metric.
 

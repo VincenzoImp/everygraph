@@ -1,7 +1,7 @@
 ---
 title: MCP server: let AI agents question a graph
 milestone: 0.x · Interfaces
-labels: type:feature, area:interop, P1, risk:medium, size:M
+labels: type:feature, area:interop, P1, risk:medium, size:M, later
 ---
 **Goal.** An AI agent can ask a graph questions and get exact numbers and a link to the place on the map, through a read-only server whose every call stays within declared limits.
 

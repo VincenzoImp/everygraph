@@ -1,7 +1,7 @@
 ---
 title: Past the memory-bandwidth ceiling: roofline first, then partition-centric PageRank with lane bits
 milestone: Research
-labels: type:experiment, area:engine, P2, risk:high, size:M, lab-evidence
+labels: type:experiment, area:engine, P2, risk:high, size:M, lab-evidence, later
 ---
 **Goal.** Know where PageRank on graphs whose state is far larger than the L3 cache loses its time, and whether a partition-centric layout recovers it with the same bits. The track may end "not worth it".
 

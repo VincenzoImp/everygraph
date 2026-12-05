@@ -1,7 +1,7 @@
 ---
 title: NetworkX backend package with a lazy graph subclass
 milestone: 0.x · Interfaces
-labels: type:feature, area:python, P2, risk:medium, size:L, lab-evidence
+labels: type:feature, area:python, P2, risk:medium, size:L, lab-evidence, later
 ---
 **Goal.** NetworkX users keep their call sites and get Everygraph's kernels where we implement the call, with NetworkX's exact semantics and exceptions, and a correct (slower) path where we do not.
 

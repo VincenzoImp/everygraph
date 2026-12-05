@@ -1,7 +1,7 @@
 ---
 title: Showcase 3: a blockchain transaction graph with public labels
 milestone: 0.2 · Queries and the live map
-labels: type:feature, area:launch, P1, risk:medium, size:L
+labels: type:feature, area:launch, P1, risk:medium, size:L, later
 ---
 **Goal.** A follow-the-money walkthrough on public data that exercises the hard inputs together: a directed multigraph with amounts, timestamps and 42-byte address ids, investigated in live mode.
 

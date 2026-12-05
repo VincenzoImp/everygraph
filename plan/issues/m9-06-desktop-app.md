@@ -1,7 +1,7 @@
 ---
 title: Desktop application
 milestone: 0.x · Interfaces
-labels: type:feature, area:viewer, P2, risk:low, size:L
+labels: type:feature, area:viewer, P2, risk:low, size:L, later
 ---
 **Goal.** Analysts who use neither a terminal nor Python go from a file to a shared map by double-click, with native file access and the out-of-core engine.
 

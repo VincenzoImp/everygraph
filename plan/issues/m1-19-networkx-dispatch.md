@@ -1,7 +1,7 @@
 ---
 title: NetworkX without conversion: a lazy nx.Graph subclass, measured on real scripts
 milestone: 0.x · Interfaces
-labels: type:experiment, area:python, P2, risk:low, size:S, lab-evidence
+labels: type:experiment, area:python, P2, risk:low, size:S, lab-evidence, later
 ---
 **Goal.** Know whether a NetworkX user can run an existing script on an Everygraph graph without paying the conversion to and from `nx.Graph`, and in which form. The answer decides the shape of the NetworkX backend ({{#m6-06-networkx-backend}}).
 

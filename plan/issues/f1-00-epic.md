@@ -13,7 +13,7 @@ Tracking issue for milestone F1.
 - First, CI and test evidence: {{#f2-27-pr-ci-under-15-minutes}} (the first F1 work), {{#f1-26-scheduled-failures-seen}}, {{#f1-27-pr-runs-what-it-can-break}}, {{#f1-28-reservations-against-counting-allocator}}, {{#f1-29-verifier-and-resume-checks-tested}}, {{#f1-31-gate-graphs-cached}}, {{#f1-32-releases-after-frees}}, {{#f1-33-nightly-no-oom-green}}
 - Engine: {{#f1-01-engine-registry}}, {{#f1-18-registry-shape}}, {{#f1-02-result-model}}, {{#m2-19-allocator-policy}}, {{#f1-19-ingest-untracked-memory}}
 - Scale and sources: {{#f1-03-node-array}}, {{#f1-04-source-seal}}
-- Planner: {{#f1-05-graph-stats}} (ready now), {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f2-29-tight-registry-bounds}} (kernel state of fixed capacity, in parallel)
+- Planner: {{#f1-05-graph-stats}} (ready now), {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}} (open: {{#f1-34-explain}}, {{#f1-35-ingest-planner}}, {{#f1-36-planner-v2-leftovers}}), {{#f2-29-tight-registry-bounds}} (kernel state of fixed capacity, in parallel)
 - Interfaces from the registry, side by side: {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}
 - Ingest: {{#f0-07-ingest-ids}} (P0, time-boxed; {{#m2-33-signed-integer-ids}} waits for it), {{#f1-30-ids-mutation-audit}}
 - Format decisions: {{#f1-15-eg-identity-and-results}}, {{#m1-17-chunked-hub-records}}, {{#m2-33-signed-integer-ids}}
