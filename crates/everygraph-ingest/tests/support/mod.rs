@@ -11,6 +11,7 @@ pub mod build;
 // Positioned reads through `FileExt`; its tests (heap_peak, retention) are Unix-only.
 #[cfg(unix)]
 pub mod dictionary;
+pub mod parquet;
 pub mod stores;
 
 /// The names in directory `dir`, sorted.

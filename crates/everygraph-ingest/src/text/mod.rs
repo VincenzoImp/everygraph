@@ -70,6 +70,8 @@ use std::ops::Range;
 
 use everygraph_core::{ByteSource, Pages, ReadError, par, widen};
 
+pub(crate) use decompress::{Frame, check_checksum, frame_end};
+pub(crate) use parse::truncate;
 pub use parse::{Ids, Strings};
 
 use crate::ids::Buf;
