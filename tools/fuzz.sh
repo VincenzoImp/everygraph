@@ -6,7 +6,9 @@
 #   tools/fuzz.sh list                    the targets, as CRATE/TARGET
 #   tools/fuzz.sh replay [TARGET...]      run each corpus once (seconds; every PR)
 #   tools/fuzz.sh run TARGET SECONDS      fuzz TARGET, adding what it finds to its corpus
-#   tools/fuzz.sh cmin TARGET             shrink TARGET's corpus to the inputs that matter
+#   tools/fuzz.sh merge TARGET            keep only the new inputs of TARGET's corpus (the
+#                                         files git does not track) that add coverage
+#                                         over the committed ones
 #   tools/fuzz.sh compare [TARGET...]     replay each corpus in a release build and in a
 #                                         build with overflow checks; the digests of
 #                                         every input must be equal (any toolchain)
@@ -136,10 +138,19 @@ case "${1:-}" in
         fi
         echo "the planted bug was found in $(($(date +%s) - start)) seconds"
         ;;
-    cmin)
-        [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh cmin TARGET" >&2; exit 2; }
+    merge)
+        [ $# -eq 2 ] || { echo "usage: tools/fuzz.sh merge TARGET" >&2; exit 2; }
+        corpus="$root/crates/$(crate_of "$2")/fuzz/corpus/$2"
+        new="$root/target/fuzz-new/$2"
+        rm -rf "$new" && mkdir -p "$new"
+        git -C "$corpus" ls-files --others -z . | (cd "$corpus" && xargs -0 -r mv -t "$new")
+        # libFuzzer's merge adds to the first directory the inputs of the others that
+        # reach coverage it does not have; without counters, coverage is the edges
+        # reached, not how often (with them, 102 of 126 inputs of a 30-second run were
+        # kept for one new edge).
         # shellcheck disable=SC2046
-        fuzz "$2" cmin "$2" "fuzz/corpus/$2" -- $(limits "$2")
+        fuzz "$2" run "$2" "fuzz/corpus/$2" "$new" -- -merge=1 -use_counters=0 $(limits "$2")
+        echo "$2: $(git -C "$corpus" ls-files --others . | wc -l) of $(find "$new" -type f | wc -l) new inputs add coverage"
         ;;
     *)
         sed -n '4,30p' "$0" | sed 's/^# \{0,1\}//'

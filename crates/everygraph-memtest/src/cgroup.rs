@@ -8,14 +8,17 @@
 //! A scope's control group goes away with its last process, so the child reads its own:
 //! it samples `anon` of `memory.stat` while the operation runs (cgroup v2 keeps a peak
 //! of the total only, `memory.peak`, which counts the mapped graph file too), then
-//! prints a [`Record`]. The parent ([`run`]) starts it, reads the record, and sees a kill
-//! in the exit status.
+//! prints a [`Record`]. The parent ([`run`]) starts it in a slice of its own, which
+//! outlives the scope, and reads the record. A child killed before it prints one (by
+//! the kernel's OOM killer, in the scope or for the whole machine, or by a signal) still
+//! gets a record: the parent writes it from the exit status and `oom_kill` of the
+//! slice's `memory.events`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use everygraph_core::{Budget, Memory, untracked};
@@ -41,7 +44,8 @@ const MARK: &str = "memtest-record";
 /// What a child measured.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
-    /// `done`, `refused` or `failed`.
+    /// `done`, `refused` or `failed`, as the child printed it; `killed` (ended by a
+    /// signal) or `crashed` (ended without a record), as the parent wrote it.
     pub outcome: String,
     /// The ledger's anonymous peak.
     pub ledger_peak: u64,
@@ -172,20 +176,31 @@ pub fn available() -> bool {
 /// `budget` bytes (`None`: unlimited), in this test binary started again as test `test`
 /// inside a scope of `memory_max` bytes.
 ///
-/// # Errors
+/// Returns the child's record and, when it printed none, its exit status and output
+/// beside the record the parent wrote for it.
 ///
-/// The child was killed or printed no record: its output.
+/// # Panics
+///
+/// If `systemd-run` cannot be started: [`required`] checks that it works.
 pub fn run(
     test: &str,
     op: Op,
     input: &Path,
     budget: Option<u64>,
     memory_max: u64,
-) -> Result<Record, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+) -> (Record, Option<String>) {
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let exe = std::env::current_exe().expect("the test binary");
     let scratch = input.join("child-scratch");
+    // No `-` in the name: systemd makes a parent slice for each part before one.
+    let slice = format!(
+        "everygraph_memtest_{}_{}.slice",
+        std::process::id(),
+        RUNS.fetch_add(1, Relaxed)
+    );
     let out = Command::new("systemd-run")
         .args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(format!("--slice={slice}"))
         .arg("-p")
         .arg(format!("MemoryMax={memory_max}"))
         .args(["-p", "MemorySwapMax=0", "--"])
@@ -200,21 +215,62 @@ pub fn run(
             budget.map_or_else(|| "none".into(), |b| b.to_string()),
         )
         .output()
-        .map_err(|e| e.to_string())?;
+        .expect("systemd-run started");
+    let oom_kill = slice_oom_kills(&slice);
     let _ = std::fs::remove_dir_all(&scratch);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    stdout
+    match stdout
         .lines()
         .find_map(Record::parse)
         .filter(|_| out.status.success())
-        .ok_or_else(|| {
-            format!(
+    {
+        Some(record) => (record, None),
+        None => {
+            // `code` is `None` exactly when a signal ended the child.
+            let outcome = if out.status.code().is_none() {
+                "killed"
+            } else {
+                "crashed"
+            };
+            let record = Record {
+                outcome: outcome.into(),
+                oom_kill,
+                ..Record::default()
+            };
+            let output = format!(
                 "{} with budget {budget:?} under MemoryMax={memory_max}: {}; {stdout}{}",
                 op.name(),
                 out.status,
                 String::from_utf8_lossy(&out.stderr)
-            )
-        })
+            );
+            (record, Some(output))
+        }
+    }
+}
+
+/// `oom_kill` of the slice's `memory.events`, which counts the kills in the scope below
+/// it, for the scope's limit or for the whole machine; then the slice is stopped.
+fn slice_oom_kills(slice: &str) -> u64 {
+    let systemctl = |args: &[&str]| {
+        Command::new("systemctl")
+            .args(["--user"])
+            .args(args)
+            .arg(slice)
+            .output()
+    };
+    let group = systemctl(&["show", "--property=ControlGroup", "--value"])
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let kills = flat(
+        &Path::new("/sys/fs/cgroup")
+            .join(group.trim_start_matches('/'))
+            .join("memory.events"),
+    )
+    .get("oom_kill")
+    .copied()
+    .unwrap_or(0);
+    let _ = systemctl(&["stop"]);
+    kills
 }
 
 /// In the child, runs what the parent asked for and prints its [`Record`]; elsewhere

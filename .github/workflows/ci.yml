@@ -800,6 +800,17 @@ jobs:
         env:
           EVERYGRAPH_MEMTEST_RECORDS: ${{ runner.temp }}/no-oom-records.txt
         run: cargo test --release -p everygraph-memtest --locked -- --ignored --test-threads 1 --nocapture
+      # Every run has a record, a killed one too (written by its parent); a run that
+      # failed has `verdict=fail`.
+      - name: Summary of the records
+        if: ${{ !cancelled() }}
+        run: |
+          records="$RUNNER_TEMP/no-oom-records.txt"
+          touch "$records"
+          {
+            echo "no-OOM, nightly sizes: $(grep -c . "$records") runs, $(grep -c ' verdict=fail ' "$records") failed"
+            grep ' verdict=fail ' "$records" | head -100 | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY" || true
       - name: Upload the records
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1027,6 +1038,12 @@ jobs:
     name: mutants
     needs: [lint, ci-ok]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.mutants == 'true' }}
+    # The most the called workflow's jobs may ask for: its `issue` job, which never runs on
+    # a pull request, asks for `issues: write`; the other jobs get `contents: read`.
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     uses: ./.github/workflows/mutants.yml
 
   # The one check a merge waits for: every job above passed or was not needed.
@@ -1040,3 +1057,37 @@ jobs:
       - name: A job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+
+  # A failed nightly or hand-started run opens an issue per failed job, or comments on the
+  # open one, with the failed no-OOM records (.github/actions/report-failure).
+  issue:
+    name: open or update an issue (failed run)
+    needs: [ci-ok]
+    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      # Only the details are lost if the records are missing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: no-oom-records
+          path: ${{ runner.temp }}/records
+      - name: The failed no-OOM records
+        run: |
+          failed="$(cat "$RUNNER_TEMP"/records/*/no-oom-records.txt 2>/dev/null | grep ' verdict=fail ' | head -50 || true)"
+          if [ -n "$failed" ]; then
+            printf 'Failed no-OOM records (all in the artifact `no-oom-records`):\n\n```\n%s\n```\n' "$failed" > "$RUNNER_TEMP/details.md"
+          fi
+      - uses: ./.github/actions/report-failure
+        with:
+          details: ${{ runner.temp }}/details.md
+          ignore: ci-ok

@@ -16,7 +16,7 @@ use everygraph_ingest::build::{
     SelfLoops, Silent, check,
 };
 use everygraph_ingest::hooks::BuildTuning;
-use everygraph_ingest::ids::{Dictionary, OwnedKey};
+use everygraph_ingest::ids::{ColumnType, Dictionary, OwnedKey};
 
 pub const SMALL: BuildTuning = BuildTuning {
     segment_bits: 12,
@@ -37,6 +37,7 @@ pub const SPILLING: BuildTuning = BuildTuning {
 /// events) in the out-adjacency and, when the file holds one, in the in-adjacency.
 pub struct Stored {
     pub keys: Vec<String>,
+    pub column: ColumnType,
     pub lists: Vec<Vec<(u32, u64)>>,
     pub in_lists: Option<Vec<Vec<(u32, u64)>>>,
     pub events_section: bool,
@@ -93,6 +94,7 @@ pub fn read_back(bytes: &[u8]) -> Stored {
     let keys = (0..checked.nodes)
         .map(|v| match dictionary.key(NodeId::new(v)).unwrap() {
             OwnedKey::UInt(k) => k.to_string(),
+            OwnedKey::Int(k) => k.to_string(),
             OwnedKey::Text(k) => k,
             other => panic!("keys come back as {other:?}"),
         })
@@ -100,6 +102,7 @@ pub fn read_back(bytes: &[u8]) -> Stored {
     let parameters = file.provenance(OUT_DATA).unwrap().unwrap().parameters;
     Stored {
         keys,
+        column: dictionary.column(),
         lists,
         in_lists,
         events_section,

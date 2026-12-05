@@ -93,6 +93,19 @@ report. *The node set does not change with an option that is about edges, and no
 identifier the user gave disappears without being counted.* Graph order (the order of
 `g.nodes()`, `docs/api-sketch.md` § 2.2) is #34's.
 
+**The identifier type of a text file.** A text file has no column types, so ingest
+chooses one from the sources and targets of the first 100 lines (`docs/api-sketch.md`
+§ 2.2, `design/DECISIONS.md`, "Negative integers as identifiers in a text file"):
+
+| The first lines hold | Type | The dictionary's column type and normalized key (`everygraph_ingest::ids`) |
+|---|---|---|
+| decimal integers, all below 2^64 | `uint64` | `UInt { bits: 64 }`; the value as 8 bytes, big-endian |
+| decimal integers, some negative, all in `int64` | `int64` | `Int { bits: 64 }`; the value with its sign bit flipped as 8 bytes, big-endian, so that the bytes sort as the values |
+| decimal integers, some negative and some above 2^63 − 1 | text | `Utf8`; the bytes of the text. The summary says why |
+| anything else | text | `Utf8`; the kind the dictionary detects (integers, hexadecimal, UUIDs, base58, …) |
+
+A value after the first lines that does not fit the chosen type is an invalid row (step 1).
+
 **Ids are never reused** (ADR 0003). A node id, once given, names the same identifier
 for the life of the file: through appends, merges and compaction. A node whose events
 were all retracted keeps its id and stays in the node set, with no edges. The same holds
