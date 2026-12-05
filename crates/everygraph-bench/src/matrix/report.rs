@@ -3,11 +3,13 @@
 //! `everygraph-bench matrix report`: the guarantees of every cell and the comparisons of
 //! ADR 0030, from the rows that `tools/matrix.py` writes, of one machine or of several.
 //!
-//! - **Guarantees**, each a [`Broken`] when it fails: no OOM; a refusal names a smallest
-//!   budget, and that budget then runs; one result hash per graph and operation across
-//!   budgets, thread counts, regimes, read modes and machines; the estimates of a sweep
-//!   monotone in the budget; the process's peak, as the operating system counts it, not
-//!   above the budget.
+//! - **Guarantees**, each a [`Broken`] when it fails: no OOM; a process runs or refuses
+//!   (no other exit status, no signal); a refusal names a smallest budget, and that
+//!   budget then runs; one result hash per graph and operation across budgets, thread
+//!   counts, regimes, read modes and machines; the estimates of a sweep monotone in the
+//!   budget; the process's peak, as the operating system counts it, not above the budget.
+//!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
+//!   the report.
 //! - **Comparisons**, recorded and never judged: the regret of the chosen plan (its
 //!   median time over the best median of the plans forced at the same budget, timed in
 //!   the same rounds), the steps in time between neighbouring budgets, and the gap to
@@ -18,12 +20,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::harness::extract::median;
 use crate::harness::row::Row;
 use crate::harness::stats::ratio_interval;
-use crate::harness::units::human_size;
+use crate::harness::units::{human_size, parse_size};
 
 /// A guarantee that a row or a set of rows breaks.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,6 +35,91 @@ pub struct Broken {
     pub guarantee: &'static str,
     /// The cell or cells, and what was seen.
     pub detail: String,
+    /// The issue of the [`Known`] entry that covers it.
+    pub known: Option<String>,
+}
+
+/// A guarantee known to break on some cells, for a cause an issue tracks: an entry of
+/// `[[known]]` in `bench/matrix.toml`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    /// The guarantee, as the report names it.
+    pub guarantee: String,
+    /// The machine's operating system, as `tools/matrix.py` records it (`darwin`).
+    pub os: String,
+    /// The graphs of the cells.
+    pub graphs: Vec<String>,
+    /// The operations of the cells.
+    pub ops: Vec<String>,
+    /// The largest budget it covers, in bytes.
+    pub budgets_up_to: u64,
+    /// The issue that holds the cause (`#573`).
+    pub issue: String,
+}
+
+impl Known {
+    /// The `[[known]]` entries of a matrix file.
+    ///
+    /// # Errors
+    ///
+    /// The text is not TOML, or an entry lacks a field or has a bad size.
+    pub fn parse(text: &str) -> Result<Vec<Self>, String> {
+        #[derive(Deserialize)]
+        struct File {
+            #[serde(default)]
+            known: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Entry {
+            guarantee: String,
+            os: String,
+            graphs: Vec<String>,
+            ops: Vec<String>,
+            budgets_up_to: String,
+            issue: String,
+            #[expect(dead_code, reason = "for the reader of the file")]
+            cause: String,
+        }
+        let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
+        file.known
+            .into_iter()
+            .map(|e| {
+                Ok(Self {
+                    budgets_up_to: parse_size(&e.budgets_up_to)?,
+                    guarantee: e.guarantee,
+                    os: e.os,
+                    graphs: e.graphs,
+                    ops: e.ops,
+                    issue: e.issue,
+                })
+            })
+            .collect()
+    }
+
+    fn covers(&self, guarantee: &str, r: &Value) -> bool {
+        let is =
+            |v: &Value, list: &[String]| v.as_str().is_some_and(|s| list.iter().any(|l| l == s));
+        self.guarantee == guarantee
+            && r["machine"]["os"].as_str() == Some(self.os.as_str())
+            && is(&r["matrix"]["graph"], &self.graphs)
+            && is(&r["matrix"]["op"], &self.ops)
+            && r["cell"]["budget_bytes"]
+                .as_u64()
+                .is_some_and(|b| b <= self.budgets_up_to)
+    }
+}
+
+/// A broken guarantee of row `r`, with the issue of the known entry that covers it.
+fn broken_on(known: &[Known], guarantee: &'static str, r: &Value, detail: String) -> Broken {
+    Broken {
+        guarantee,
+        detail,
+        known: known
+            .iter()
+            .find(|k| k.covers(guarantee, r))
+            .map(|k| k.issue.clone()),
+    }
 }
 
 /// The cell a row belongs to, without its role (chosen or forced) and round.
@@ -67,31 +155,42 @@ fn seconds(r: &Value) -> Option<f64> {
     (!all.is_empty()).then(|| median(&all))
 }
 
-/// The broken guarantees of `rows`, sorted.
+/// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
-pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
+pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
     let mut broken = BTreeSet::new();
     let cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     let mut hashes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for r in &cells {
         let key = cell_key(r);
         if killed(r) {
-            broken.insert(Broken {
-                guarantee: "no OOM",
-                detail: format!(
+            broken.insert(broken_on(
+                known,
+                "no OOM",
+                r,
+                format!(
                     "{key} {}: killed for memory",
                     r["role"].as_str().unwrap_or("")
                 ),
-            });
+            ));
         } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0) {
-            broken.insert(Broken {
-                guarantee: "runs or refuses",
-                detail: format!(
+            broken.insert(broken_on(
+                known,
+                "runs or refuses",
+                r,
+                format!(
                     "{key}: exit {} ({})",
                     r["process"]["exit_code"],
                     r["process"]["error"].as_str().unwrap_or("")
                 ),
-            });
+            ));
+        } else if let Some(signal) = r["process"]["signal"].as_i64() {
+            broken.insert(broken_on(
+                known,
+                "runs or refuses",
+                r,
+                format!("{key}: killed by signal {signal}"),
+            ));
         }
         // A smallest budget above the machine's memory names a larger machine (P-15): no
         // run on this one can show it.
@@ -113,13 +212,15 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
                 })
             };
             if !ran {
-                broken.insert(Broken {
-                    guarantee: "a refusal's smallest budget runs",
-                    detail: format!(
+                broken.insert(broken_on(
+                    known,
+                    "a refusal's smallest budget runs",
+                    r,
+                    format!(
                         "{key}: names {}, which did not run",
                         smallest.map_or_else(|| "no budget".into(), human_size)
                     ),
-                });
+                ));
             }
         }
         if let (Some(h), "ok") = (r["cell"]["hash"].as_str(), status(r)) {
@@ -147,14 +248,16 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
             (budget, peak, r["matrix"]["budget_bound"].as_bool())
         {
             if p > b {
-                broken.insert(Broken {
-                    guarantee: "the process within its budget",
-                    detail: format!(
+                broken.insert(broken_on(
+                    known,
+                    "the process within its budget",
+                    r,
+                    format!(
                         "{key}: {kind} {} over a budget of {}",
                         human_size(p),
                         human_size(b)
                     ),
-                });
+                ));
             }
         }
     }
@@ -166,6 +269,7 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
         broken.insert(Broken {
             guarantee: "the same bits",
             detail: format!("{what}: {}", cases.join("; ")),
+            known: None,
         });
     }
     for r in rows.iter().filter(|r| r["kind"] == "sweep") {
@@ -181,6 +285,7 @@ pub fn guarantees(rows: &[Value]) -> Vec<Broken> {
                     v["from"],
                     v["to"]
                 ),
+                known: None,
             });
         }
     }
@@ -378,10 +483,11 @@ fn opt_size(v: &Value) -> String {
     v.as_u64().map_or_else(|| "-".into(), human_size)
 }
 
-/// The report: per cell its outcome, peaks and guarantees; then the broken guarantees,
-/// the regret, step and gap tables, the default-budget cells and the slow-drive reads.
+/// The report: per cell its outcome, peaks and guarantees; then the broken guarantees
+/// (the known ones with their issue), the regret, step and gap tables, the default-budget
+/// cells and the slow-drive reads.
 #[must_use]
-pub fn text(rows: &[Value], references: &[Row]) -> String {
+pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     let mut out = String::new();
     let machines: BTreeSet<String> = rows
         .iter()
@@ -437,17 +543,22 @@ pub fn text(rows: &[Value], references: &[Row]) -> String {
             opt_size(&c["read"]["bytes"]),
         );
     }
-    let broken = guarantees(rows);
+    let broken = guarantees(rows, known);
     let _ = writeln!(out, "\n## Guarantees\n");
     let checked = rows.iter().filter(|r| r["kind"] == "cell").count();
     let sweeps = rows.iter().filter(|r| r["kind"] == "sweep").count();
     let _ = writeln!(
         out,
-        "{checked} cell rows and {sweeps} sweeps checked; {} broken.\n",
-        broken.len()
+        "{checked} cell rows and {sweeps} sweeps checked; {} broken, {} of them known.\n",
+        broken.len(),
+        broken.iter().filter(|b| b.known.is_some()).count()
     );
     for b in &broken {
-        let _ = writeln!(out, "- **{}**: {}", b.guarantee, b.detail);
+        let known = b
+            .known
+            .as_ref()
+            .map_or_else(String::new, |issue| format!(" (known: {issue})"));
+        let _ = writeln!(out, "- **{}**: {}{known}", b.guarantee, b.detail);
     }
     let _ = writeln!(
         out,
