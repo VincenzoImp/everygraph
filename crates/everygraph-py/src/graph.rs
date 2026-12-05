@@ -421,7 +421,10 @@ impl Shared {
         let mut note = |plan: &planner::Plan| {
             let document = plan.to_json();
             info.set_item("plan", &document)?;
-            info.set_item("plan_text", plan.to_string())?;
+            info.set_item(
+                "plan_text",
+                plan.shown(planner::Surface::Python).to_string(),
+            )?;
             // The user's progress function runs here: not the engine's fixed cost.
             clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
             PyResult::Ok(())

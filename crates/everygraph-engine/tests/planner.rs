@@ -889,7 +889,7 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                 planned(s, &op, smallest - 1, Force::default(), &mut Session::new());
             let r = plan.refusal().expect("refused");
             let named = plan.bounded().then_some(smallest);
-            assert_eq!(r.shortfall.unwrap().smallest_budget_bytes, named);
+            assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, named);
             assert!(
                 matches!(got, Err(RunError::Refused(_))) && peak == 0,
                 "{name}"
@@ -1312,7 +1312,7 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let pairs = &[everygraph_kernels::scc::PAIRS][..];
     assert_eq!(plan.unbounded(), Some(("pairs found", pairs)));
     let r = plan.refusal().unwrap();
-    assert_eq!(r.shortfall.unwrap().smallest_budget_bytes, None);
+    assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, None);
     assert_eq!(r.ways_forward.len(), 1);
     assert!(
         r.ways_forward[0]
@@ -1699,7 +1699,9 @@ fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
 }
 
 /// The planner takes fewer threads before it refuses, since each holds a reader of a
-/// hub's length (a star), and the refusal names the one-thread budget.
+/// hub's length (a star). The refused plan is the one on the threads it would choose:
+/// its refusal says what that needs, on how many threads, and offers two budgets, the
+/// one-thread budget and the budget for all those threads.
 #[test]
 fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
     let s = star(200_001);
@@ -1722,13 +1724,52 @@ fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
     let plan = ask(one);
     assert!(plan.fits() && plan.threads() == threads(1));
     let refused = ask(one - 1);
+    assert_eq!(refused.threads(), chosen);
+    let all = at(chosen.get());
+    assert_eq!(refused.peak_bytes(), all);
     let r = refused.refusal().unwrap();
-    assert_eq!(r.shortfall.unwrap().smallest_budget_bytes, Some(one));
+    let shortfall = r.shortfall.as_ref().unwrap();
+    assert_eq!(shortfall.smallest_budget_bytes, Some(one));
+    assert_eq!(shortfall.needs_bytes, all);
+    let on = format!(" on {chosen} threads: ");
     assert!(
-        r.ways_forward[0].note.ends_with("on 1 thread"),
-        "{:?}",
-        r.ways_forward
+        r.why.starts_with("kcore needs ") && r.why.contains(&on),
+        "{}",
+        r.why
     );
+    let ways: Vec<(&str, Option<u64>)> = r
+        .ways_forward
+        .iter()
+        .map(|w| (w.note.as_str(), w.needs_bytes))
+        .collect();
+    let every = format!("the budget for all {chosen} threads");
+    assert_eq!(
+        ways,
+        [
+            ("the smallest budget that works (1 thread)", Some(one)),
+            (every.as_str(), Some(all)),
+        ]
+    );
+    assert!(refused.to_string().ends_with(&format!(
+        "  Ways forward:\n    --memory {:<15} the smallest budget that works (1 thread)\n    \
+         --memory {:<15} {every}",
+        planner::typed(one),
+        planner::typed(all)
+    )));
+    // Both round to the same budget: one way, the smallest.
+    let forced = Force {
+        threads: Some(chosen),
+        ..Force::default()
+    };
+    let r = planner::plan(&op, &s.graph(), &machine(), &request(1, forced)).unwrap();
+    let notes: Vec<&str> = r
+        .refusal()
+        .unwrap()
+        .ways_forward
+        .iter()
+        .map(|w| w.note.as_str())
+        .collect();
+    assert_eq!(notes, ["the smallest budget that works"]);
 }
 
 #[test]
@@ -2140,7 +2181,7 @@ fn a_refusal_offers_only_what_works() {
     let p = planner::plan(&full, &s.graph(), &m, &request(10, Force::default())).unwrap();
     let r = p.refusal().unwrap();
     assert_eq!(
-        r.shortfall.unwrap().smallest_budget_bytes,
+        r.shortfall.as_ref().unwrap().smallest_budget_bytes,
         Some(p.peak_bytes())
     );
     assert!(
@@ -2278,11 +2319,22 @@ fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
         fits.to_string(),
         "\
 Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
-  fits     peak 18.9 MB of 1.1 GB budget
+  fits     peak 18.9 MB of 1.1 GB budget (--memory)
+  plan     in memory — the graph fits the memory budget
 
   1  keep per-node state              memory              248 B
   2  compute ranks                    memory            12.4 kB   at most 101 passes
   3  write the result                 disk                    —
+
+  stages
+    pagerank, at its peak                                      18.9 MB
+      graph indexes                                              136 B
+      strengths                  7 × 8 bytes                      56 B
+      ranks                      7 × 24 bytes                    168 B
+      node sets                                                   16 B
+      partial values                                             ≤ 8 B
+      read buffers               1 × 12.4 kB                 ≤ 12.4 kB
+      outside the ledger         reserve                       18.9 MB
 
   why      7 nodes × 35 bytes = 248 B of state
            the edges (20 B) fit the memory budget
@@ -2298,6 +2350,14 @@ Plan for components() on test.eg
   1  keep per-node state              memory              116 B
   2  join components                  edges from disk   12.4 kB   1 pass
   3  write the result                 disk                    —
+
+  stages
+    components, at its peak                                    18.9 MB
+      graph indexes                                              136 B
+      labels, sizes and numbers                                  108 B
+      partial values                                             ≤ 8 B
+      read buffers               1 × 12.4 kB                 ≤ 12.4 kB
+      outside the ledger         reserve                       18.9 MB
 
   why      7 nodes × 16 bytes = 116 B of state
            the edges (20 B) stay on disk and are read as needed
@@ -3000,6 +3060,7 @@ fn the_peak_is_the_largest_stage() {
         .refusal()
         .unwrap()
         .shortfall
+        .as_ref()
         .unwrap()
         .smallest_budget_bytes;
     assert_eq!(smallest, Some(refused.peak_bytes()));
@@ -3318,7 +3379,7 @@ fn the_estimate_is_monotone_in_the_budget() {
                         "{what}: threads fall"
                     );
                 }
-                if let Some(r) = p.refusal().and_then(|r| r.shortfall) {
+                if let Some(r) = p.refusal().and_then(|r| r.shortfall.as_ref()) {
                     let named = p.bounded().then_some(smallest);
                     assert_eq!(r.smallest_budget_bytes, named, "{name} {}", op.name());
                 }
@@ -4189,7 +4250,7 @@ proptest! {
             prop_assert!(plan(s).fits(), "{} at its smallest budget {s}", op.name());
             if s > 1 {
                 let below = plan(s - 1);
-                let r = below.refusal().and_then(|r| r.shortfall);
+                let r = below.refusal().and_then(|r| r.shortfall.as_ref());
                 prop_assert_eq!(r.map(|r| r.smallest_budget_bytes), Some(Some(s)));
             }
         }
@@ -4202,7 +4263,7 @@ proptest! {
             prop_assert!(!fitted || p.fits(), "{} fits, then not at {b}", op.name());
             fitted = p.fits();
             prop_assert!(!fitted || p.peak_bytes() <= b);
-            if let Some(r) = p.refusal().and_then(|r| r.shortfall) {
+            if let Some(r) = p.refusal().and_then(|r| r.shortfall.as_ref()) {
                 prop_assert_eq!(r.smallest_budget_bytes, named);
             }
             for stage in p.stages() {
@@ -4228,8 +4289,8 @@ proptest! {
     /// memory: a graph never written, or S ≤ M, where M = min(machine available, limit
     /// available) − the ledger's use elsewhere − the in-memory plan's peak; each figure
     /// counts the cached bytes once, so what the page cache holds does not decide alone. A streamed plan reads direct exactly when M of its own
-    /// peak is less than S and the page cache does not hold S. The thread count never
-    /// falls as the budget rises, so the switch to in memory keeps it.
+    /// peak is less than S and the page cache does not hold S. The thread count of a plan
+    /// that fits never falls as the budget rises, so the switch to in memory keeps it.
     #[test]
     fn the_obvious_choice_follows_the_page_cache_beside_the_run(
         g in counts(),
@@ -4266,9 +4327,12 @@ proptest! {
         let mut threads = NonZeroUsize::MIN;
         for b in budgets {
             let p = plan(b, Force::default());
+            if !p.fits() {
+                continue;
+            }
             prop_assert!(p.threads() >= threads, "{} at {b}: threads fell", op.name());
             threads = p.threads();
-            if !p.fits() || p.kept() || p.tier() != Tier::Compressed {
+            if p.kept() || p.tier() != Tier::Compressed {
                 continue;
             }
             prop_assert!(p.peak_bytes() <= b);
@@ -4436,7 +4500,7 @@ mod counting {
                 Needs::OUT
             })
         })
-        .checkpoint()
+        .checkpoint("the entries it keeps")
     }
 
     /// The work of a run that holds `kept` for the entries it keeps.
@@ -4495,6 +4559,68 @@ mod counting {
             Ok(Output::column("kept", Column::U64(counts)))
         }
     }
+}
+
+/// The text of a plan decided after counting (`design/preview/explain.md` § 5): two
+/// `fits` lines, with what counting holds and what it counts, then the most after; the
+/// holder counted first with its range, and the stage with the range of the two; and at
+/// the checkpoint, the refusal of what the run counted, with one budget.
+#[test]
+fn a_plan_decided_after_counting_says_what_it_counts() {
+    use counting::KEPT;
+
+    let op = counting::COUNTING.call([]).unwrap();
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let g = counted_graph(1 << 20, 1 << 24, 1000, false, false);
+    let plenty = planner::plan(&op, &g, &machine(), &request(PLENTY, one)).unwrap();
+    let budget = plenty.counting_bytes().midpoint(plenty.peak_bytes());
+    let p = planner::plan(&op, &g, &machine(), &request(budget, one)).unwrap();
+    assert_eq!(p.band(), planner::Band::Checkpoint);
+    let text = p.shown(planner::Surface::Python).to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[1..3],
+        [
+            "  fits     37.0 MB of 138 MB budget (memory=) to count the entries it keeps,",
+            "           then up to 239 MB: decided once they are counted",
+        ],
+        "{text}"
+    );
+    let stages = text.split_once("  stages\n").unwrap().1;
+    assert!(
+        stages.starts_with(
+            "    counting, at its peak                             37.0 MB … 239 MB
+      graph indexes                                             1.0 MB
+      counts                     1,048,576 × 8 bytes            8.4 MB
+      kept entries               counted first         8.4 MB … 143 MB
+      spare                      1,048,576 × 64 bytes        ≤ 67.1 MB
+"
+        ),
+        "{text}"
+    );
+    // The run counts more than the budget holds: refused there, with what it counted.
+    let refused = p.counted(&[(KEPT, 8 << 24)]);
+    let r = refused.refusal().unwrap();
+    assert_eq!(r.message, "Not enough memory to go on.");
+    assert_eq!(
+        r.why,
+        "counting needs 230 MB, now counted exactly. The budget is 138 MB."
+    );
+    let ways: Vec<(&str, &str)> = r
+        .ways_forward
+        .iter()
+        .map(|w| (w.command.as_str(), w.note.as_str()))
+        .collect();
+    assert_eq!(
+        ways,
+        [(
+            "--memory 300MB",
+            "the smallest budget that works for this graph"
+        )]
+    );
 }
 
 /// The ledger of a process that holds its own part of the reserve and `held` bytes for an
@@ -4676,7 +4802,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
         let own = held + PROCESS_RESERVE;
         let calls = entries
             .iter()
-            .filter(|e| e.checkpoint)
+            .filter(|e| e.checkpoint.is_some())
             .flat_map(|e| e.variants(s.nodes() / 2));
         for op in calls {
             let what = format!(
@@ -4716,7 +4842,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
             // The least above the budget: refused before any work.
             let refused = admitted(&s, &op, (least - 1, force), &root).err().unwrap();
             assert_eq!(refused.when, planner::When::Before, "{what}");
-            let named = refused.shortfall.unwrap().smallest_budget_bytes;
+            let named = refused.shortfall.as_ref().unwrap().smallest_budget_bytes;
             assert_eq!(named, Some(high), "{what}");
             assert!(!refused.to_json().contains("\"when\""), "{what}");
             unchanged(&what);
@@ -4738,7 +4864,11 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                     (doc["fits"].as_bool(), peak["high"].as_u64()),
                     (Some(true), Some(b))
                 );
-                assert!(run.plan.to_string().contains("decided after counting"));
+                assert!(
+                    run.plan
+                        .to_string()
+                        .contains("decided once they are counted")
+                );
                 match run.out {
                     Ok(bits) => {
                         assert_eq!(bits, expected, "{what} at {b}");
@@ -4763,7 +4893,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                         check_schema("error:1", &doc);
                         assert_eq!(doc["when"], "checkpoint");
                         assert_eq!(doc["changed"], false);
-                        let shortfall = r.shortfall.unwrap();
+                        let shortfall = r.shortfall.as_ref().unwrap();
                         assert_eq!(shortfall.budget_bytes, b);
                         let named = shortfall.smallest_budget_bytes.unwrap();
                         assert!(b < named && named <= high, "{what} at {b}: {named}");
@@ -4777,7 +4907,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                         let Err(RunError::Refused(again)) = below.out else {
                             panic!("{what}: ran below {named}");
                         };
-                        let again = again.shortfall.unwrap().smallest_budget_bytes;
+                        let again = again.shortfall.as_ref().unwrap().smallest_budget_bytes;
                         assert_eq!(again, Some(named), "{what}");
                         decided[1] += 1;
                     }
@@ -4834,7 +4964,10 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
 
             let refused = admitted(&s, &op, (least - 1, force), &root).err().unwrap();
             assert_eq!(refused.when, planner::When::Before, "{what}");
-            assert_eq!(refused.shortfall.unwrap().smallest_budget_bytes, None);
+            assert_eq!(
+                refused.shortfall.as_ref().unwrap().smallest_budget_bytes,
+                None
+            );
             for b in [least, least.midpoint(exact), exact - 1] {
                 let run = admitted(&s, &op, (b, force), &root).unwrap();
                 assert_eq!(run.plan.band(), planner::Band::Checkpoint, "{what} at {b}");
@@ -4843,7 +4976,7 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
                     panic!("{what}: ran at {b}, below {exact}");
                 };
                 assert_eq!(r.when, planner::When::Checkpoint, "{what} at {b}");
-                let named = r.shortfall.unwrap().smallest_budget_bytes;
+                let named = r.shortfall.as_ref().unwrap().smallest_budget_bytes;
                 assert_eq!(named, Some(exact), "{what} at {b}");
                 assert_eq!((run.left, root.used()), (0, baseline), "{what} at {b}");
             }
@@ -4966,7 +5099,7 @@ fn a_call_whose_memory_another_took_is_planned_again_in_what_is_left() {
     let peak = alone.peak_bytes();
     let smallest = plan(&request(1, Force::default()))
         .refusal()
-        .and_then(|r| r.shortfall)
+        .and_then(|r| r.shortfall.as_ref())
         .and_then(|s| s.smallest_budget_bytes)
         .unwrap();
     assert!(alone.threads().get() > 1 && smallest < peak);
@@ -4997,7 +5130,7 @@ fn a_call_whose_memory_another_took_is_planned_again_in_what_is_left() {
             Err(refused) => {
                 assert_eq!(left, smallest - 1, "refused with {left} left");
                 let refusal = refused.refusal().unwrap();
-                let shortfall = refusal.shortfall.unwrap();
+                let shortfall = refusal.shortfall.as_ref().unwrap();
                 assert_eq!(shortfall.budget_bytes, left);
                 assert_eq!(shortfall.smallest_budget_bytes, Some(smallest));
                 assert_eq!(refusal.when, planner::When::Before);
@@ -5210,7 +5343,7 @@ proptest! {
                             drop(used);
                             let named = admitted
                                 .err()
-                                .map(|p| p.refusal().and_then(|r| r.shortfall?.smallest_budget_bytes));
+                                .map(|p| p.refusal().and_then(|r| r.shortfall.as_ref()?.smallest_budget_bytes));
                             (i, found, named)
                         })
                     })

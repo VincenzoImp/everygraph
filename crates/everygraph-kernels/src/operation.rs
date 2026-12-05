@@ -982,6 +982,18 @@ impl Bytes {
             .saturating_add(self.fixed)
     }
 
+    /// Its value on a graph of `counts` as one count times the bytes of each, when it has
+    /// one term: per node, per entry or per worker, and nothing besides.
+    #[must_use]
+    pub fn term(&self, counts: &Counts) -> Option<(u64, u64)> {
+        match (self.per_node, self.per_entry, self.per_worker, self.fixed) {
+            (b, 0, 0, 0) if b > 0 => Some((u64::from(counts.nodes), b)),
+            (0, b, 0, 0) if b > 0 => Some((counts.entries, b)),
+            (0, 0, b, 0) if b > 0 => Some((counts.workers, b)),
+            _ => None,
+        }
+    }
+
     /// The most blocks of `from` bytes or more that these bytes are held in, on a graph of
     /// `counts`: the blocks a page backend rounds (`everygraph_core::Rounding`). An array
     /// sized by the nodes or the entries holds at least a byte per node or entry, so
@@ -1516,11 +1528,12 @@ pub struct Entry {
     pub needs: fn(&Args, bool) -> Result<Needs, Unsupported>,
     /// Its counted work on a graph of these counts.
     pub work: fn(&Args, &Counts) -> Work,
-    /// Whether its kernel has a [`Checkpoint`]: it counts first, holding only its exact
-    /// holders, and says what the others will hold before it reserves them. A call of
-    /// such an entry is admitted when its least memory fits, and decided at the
+    /// What its kernel counts before its [`Checkpoint`], in words for `explain` (`the
+    /// forward lists`); `None` when it has none. Such a kernel counts first, holding only
+    /// its exact holders, and says what the others will hold before it reserves them. A
+    /// call of such an entry is admitted when its least memory fits, and decided at the
     /// checkpoint.
-    pub checkpoint: bool,
+    pub checkpoint: Option<&'static str>,
     /// Its kernel.
     pub kernel: &'static dyn Run,
 }
@@ -1558,7 +1571,7 @@ impl Entry {
             returns,
             needs: |_, _| Ok(Needs::OUT),
             work,
-            checkpoint: false,
+            checkpoint: None,
             kernel,
         }
     }
@@ -1590,11 +1603,11 @@ impl Entry {
         Self { needs, ..self }
     }
 
-    /// The same, whose kernel has a [`Checkpoint`].
+    /// The same, whose kernel has a [`Checkpoint`] and counts `counts` before it.
     #[must_use]
-    pub const fn checkpoint(self) -> Self {
+    pub const fn checkpoint(self, counts: &'static str) -> Self {
         Self {
-            checkpoint: true,
+            checkpoint: Some(counts),
             ..self
         }
     }
