@@ -44,6 +44,7 @@
  "f1-29-verifier-and-resume-checks-tested": 611,
  "f1-30-ids-mutation-audit": 621,
  "f1-31-gate-graphs-cached": 626,
+ "f1-32-releases-after-frees": 645,
  "f2-00-epic": 433,
  "f2-01-read-mode-residency": 434,
  "f2-02-directed-streams": 435,
