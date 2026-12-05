@@ -472,7 +472,7 @@ fn write_quotient<G, K: ByteSink>(
     let events_bytes = events_bytes?;
     drop(held);
     data.finish()?;
-    let (index_bytes, _held) = index.finish(events_bytes.is_some())?;
+    let index_bytes = index.finish(events_bytes.is_some())?;
     let name = |suffix: &str| part(level, &format!("{QUOTIENT}.{suffix}"));
     let mut section =
         writer.begin_result_part(key, &name("index"), Kind::RESULT_ADJACENCY_INDEX)?;

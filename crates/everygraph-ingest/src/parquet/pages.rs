@@ -4,6 +4,8 @@
 //! walked once, before any value is decoded, to check every size against the chunk,
 //! the codec and the column ([`walk`]); then [`PageStream`] hands the pages, each
 //! decompressed into a buffer of exactly its declared size, to `parquet`'s decoders.
+//! A header read again to decode its page must fit what the walk found: a file
+//! rewritten under the reader is refused, not trusted.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use parquet::column::page::{Page, PageMetadata, PageReader};
 use parquet::errors::ParquetError as DecodeError;
 use ruzstd::decoding::StreamingDecoder;
 
-use super::check;
+use super::check::{self, Checked};
 use super::meta::{Chunk, Codec, Leaf, Physical};
 use super::thrift::{Input, Malformed};
 use super::{ParquetError, invalid, unsupported};
@@ -119,7 +121,9 @@ impl Header {
                         Ok::<_, Malformed>(())
                     })?;
                     h.def_levels = def as usize;
-                    h.levels = def as usize + rep as usize;
+                    h.levels = (def as usize)
+                        .checked_add(rep as usize)
+                        .ok_or(Malformed("a page's levels are larger than the page"))?;
                 }
                 _ => input.skip(t)?,
             }
@@ -154,18 +158,51 @@ fn count(v: i32) -> Result<u32, Malformed> {
     u32::try_from(v).map_err(|_| Malformed("a page header holds a negative count"))
 }
 
+/// The most bytes a zstd block makes per byte it stores: a block of 4 bytes (an RLE
+/// block) holds at most 128 KiB (RFC 8878 § 3.1.1.2). It is also the most work a page
+/// may ask per byte it stores: values, and bytes copied for `DELTA_BYTE_ARRAY`.
+pub(super) const MOST_PER_BYTE: u64 = 32 << 10;
+
+/// The longest page header read, as Arrow C++ bounds it (`kDefaultMaxPageHeaderSize`).
+const MAX_HEADER: u64 = 16 << 20;
+
 /// The most a page of `compressed` bytes can decompress to with `codec`. Snappy's
 /// densest element is a 3-byte copy of 64 bytes; DEFLATE's densest code expands 1032
-/// times (zlib's technical details, "Maximum compression factor"); a zstd block of 4
-/// bytes (an RLE block) holds at most 128 KiB (RFC 8878 § 3.1.1.2).
+/// times (zlib's technical details, "Maximum compression factor"); zstd
+/// [`MOST_PER_BYTE`].
 fn most_from(codec: Codec, compressed: usize) -> u64 {
     let c = widen(compressed);
     match codec {
         Codec::Uncompressed => c,
         Codec::Snappy => (c * 64).div_ceil(3),
         Codec::Gzip => c.saturating_mul(1032),
-        Codec::Zstd => c.saturating_mul(32 << 10),
+        Codec::Zstd => c.saturating_mul(MOST_PER_BYTE),
     }
+}
+
+/// The value encodings a chunk's data pages may use, as `parquet` keeps a decoder per
+/// encoding, each holding the last page it decoded (`ColumnValueDecoderImpl`):
+/// dictionary indices, `PLAIN`, `DELTA_BINARY_PACKED`, `DELTA_LENGTH_BYTE_ARRAY`,
+/// `DELTA_BYTE_ARRAY`, `BYTE_STREAM_SPLIT`.
+pub(super) const ENCODINGS: usize = 6;
+pub(super) const INDICES: usize = 0;
+pub(super) const PLAIN_VALUES: usize = 1;
+pub(super) const BINARY_PACKED: usize = 2;
+pub(super) const LENGTH_BYTE_ARRAY: usize = 3;
+pub(super) const BYTE_ARRAY: usize = 4;
+pub(super) const STREAM_SPLIT: usize = 5;
+
+/// The position of `encoding` among [`ENCODINGS`].
+const fn by_encoding(encoding: i32) -> Option<usize> {
+    Some(match encoding {
+        PLAIN_DICTIONARY | RLE_DICTIONARY => INDICES,
+        0 => PLAIN_VALUES,
+        5 => BINARY_PACKED,
+        6 => LENGTH_BYTE_ARRAY,
+        7 => BYTE_ARRAY,
+        9 => STREAM_SPLIT,
+        _ => return None,
+    })
 }
 
 /// What the walk over a chunk's pages found: the most each step of decoding holds.
@@ -179,17 +216,27 @@ pub(super) struct ChunkPlan {
     /// The dictionary page, decompressed, and its number of values.
     pub(super) dictionary: usize,
     pub(super) dictionary_values: usize,
-    /// The largest data page, decompressed.
-    pub(super) page: usize,
-    /// The most values of a data page.
-    pub(super) page_values: usize,
-    /// Lengths of a delta encoding that `parquet` decodes at once for a page: 0, 1
-    /// (`DELTA_LENGTH_BYTE_ARRAY`) or 2 (`DELTA_BYTE_ARRAY`) arrays of 4 bytes per value.
-    pub(super) delta_arrays: usize,
+    /// Per value encoding ([`ENCODINGS`]): the largest data page, decompressed, and the
+    /// most values of a data page; 0 for an encoding the chunk does not use.
+    pub(super) pages: [usize; ENCODINGS],
+    pub(super) values: [usize; ENCODINGS],
 }
 
-/// Reads the header at `at`, not past `end`, into `buf`: a few bytes first, then twice
-/// as many until it fits. `grow` is told of each new capacity of `buf` before it grows.
+impl ChunkPlan {
+    /// The largest data page, decompressed.
+    pub(super) fn page(&self) -> usize {
+        self.pages.into_iter().max().unwrap_or(0)
+    }
+
+    /// The most values of a data page.
+    pub(super) fn page_values(&self) -> usize {
+        self.values.into_iter().max().unwrap_or(0)
+    }
+}
+
+/// Reads the header at `at`, not past `end` nor longer than [`MAX_HEADER`], into
+/// `buf`: a few bytes first, then twice as many until it fits. `grow` is told of each
+/// new capacity of `buf` before it grows.
 fn read_header<S: ByteSource>(
     source: &S,
     at: u64,
@@ -197,7 +244,7 @@ fn read_header<S: ByteSource>(
     buf: &mut Vec<u8>,
     grow: &mut dyn FnMut(usize) -> Result<(), ParquetError>,
 ) -> Result<Header, ParquetError> {
-    let left = end - at;
+    let left = (end - at).min(MAX_HEADER);
     let mut want = 64.min(left);
     loop {
         let n = usize::try_from(want).map_err(|_| invalid("a page header is too large"))?;
@@ -209,6 +256,9 @@ fn read_header<S: ByteSource>(
         source.read_at(at, buf)?;
         if let Some(header) = Header::parse(buf)? {
             return Ok(header);
+        }
+        if want == left && left == MAX_HEADER {
+            return Err(invalid("a page header is longer than 16 MiB"));
         }
         if want == left {
             return Err(invalid("a page header runs past its column chunk"));
@@ -238,8 +288,9 @@ const RLE_DICTIONARY: i32 = 8;
 /// Walks the pages of `chunk` of `leaf` and checks, before anything is decoded or
 /// allocated from them: each page lies inside the chunk; its declared sizes are ones
 /// its codec can produce from its bytes; a dictionary comes first, alone, and holds no
-/// more values than its bytes; data pages hold the chunk's values exactly, in
-/// encodings the column's type allows. `grow` sees each new size of the header buffer.
+/// more values than its bytes; data pages hold the chunk's values exactly, at most
+/// [`MOST_PER_BYTE`] per byte they store, in encodings the column's type allows. `grow`
+/// sees each new size of the header buffer.
 pub(super) fn walk<S: ByteSource>(
     source: &S,
     chunk: Chunk,
@@ -295,6 +346,11 @@ pub(super) fn walk<S: ByteSource>(
                     ));
                 }
                 left -= values;
+                if values > MOST_PER_BYTE * widen(h.len + h.compressed) {
+                    return Err(invalid(
+                        "a data page declares more values than its bytes allow",
+                    ));
+                }
                 if h.kind == Kind::DataV2 && (h.nulls > h.values || h.rows != h.values) {
                     return Err(invalid("a data page's counts of nulls and rows do not fit"));
                 }
@@ -306,13 +362,7 @@ pub(super) fn walk<S: ByteSource>(
                         return Err(invalid("a data page refers to a missing dictionary"));
                     }
                     PLAIN_DICTIONARY | RLE_DICTIONARY => {}
-                    e if encoding_fits(e, leaf.physical) => {
-                        plan.delta_arrays = plan.delta_arrays.max(match e {
-                            6 => 1,
-                            7 => 2,
-                            _ => 0,
-                        });
-                    }
+                    e if encoding_fits(e, leaf.physical) => {}
                     e => {
                         return Err(match encoding_of(e) {
                             Some(e) => ParquetError::Unsupported(format!(
@@ -323,8 +373,9 @@ pub(super) fn walk<S: ByteSource>(
                         });
                     }
                 }
-                plan.page = plan.page.max(h.uncompressed);
-                plan.page_values = plan.page_values.max(h.values as usize);
+                let e = by_encoding(h.encoding).expect("an encoding checked above");
+                plan.pages[e] = plan.pages[e].max(h.uncompressed);
+                plan.values[e] = plan.values[e].max(h.values as usize);
             }
             Kind::Other => {}
         }
@@ -358,6 +409,10 @@ fn check_sizes(codec: Codec, h: &Header) -> Result<(), ParquetError> {
     Ok(())
 }
 
+fn changed() -> ParquetError {
+    invalid("a page header changed while the file was read")
+}
+
 /// A position among the pages of a column chunk whose headers [`walk`] checked.
 struct Cursor<S> {
     source: Arc<S>,
@@ -365,6 +420,8 @@ struct Cursor<S> {
     at: u64,
     /// Data values after the position.
     left: u64,
+    codec: Codec,
+    plan: ChunkPlan,
     /// Room for the most bytes a header needs ([`ChunkPlan::header`]).
     header: Vec<u8>,
 }
@@ -378,15 +435,21 @@ impl<S: ByteSource> Cursor<S> {
             end: chunk.end,
             at: chunk.start,
             left: chunk.values,
+            codec: chunk.codec,
+            plan: *plan,
             header,
         }
     }
 
-    /// The header of the next page that is not skipped, without moving past it.
+    /// The header of the next page that is not skipped, without moving past it. It
+    /// must fit what [`walk`] found of the chunk's pages.
     fn peek(&mut self) -> Result<Option<Header>, ParquetError> {
         loop {
             if self.left == 0 {
                 return Ok(None);
+            }
+            if self.at >= self.end {
+                return Err(changed());
             }
             let cap = self.header.capacity();
             let h = read_header(
@@ -394,14 +457,27 @@ impl<S: ByteSource> Cursor<S> {
                 self.at,
                 self.end,
                 &mut self.header,
-                &mut |n| {
-                    if n > cap {
-                        Err(invalid("a page header changed while it was read"))
-                    } else {
-                        Ok(())
-                    }
-                },
+                &mut |n| if n > cap { Err(changed()) } else { Ok(()) },
             )?;
+            let p = &self.plan;
+            let walked = match h.kind {
+                Kind::Dictionary => {
+                    h.uncompressed <= p.dictionary && h.values as usize == p.dictionary_values
+                }
+                Kind::Data | Kind::DataV2 => {
+                    by_encoding(h.encoding).is_some_and(|e| {
+                        h.uncompressed <= p.pages[e] && h.values as usize <= p.values[e]
+                    }) && u64::from(h.values) <= self.left
+                }
+                Kind::Other => true,
+            };
+            if !walked
+                || (self.codec != Codec::Uncompressed && h.compressed > p.compressed)
+                || widen(h.len + h.compressed) > self.end - self.at
+            {
+                return Err(changed());
+            }
+            check_sizes(self.codec, &h)?;
             if h.kind != Kind::Other {
                 return Ok(Some(h));
             }
@@ -450,9 +526,12 @@ pub(super) struct PageStream<S> {
     compressed: Buf<u8>,
     /// Values in the chunk's dictionary, once its page is read.
     dictionary: u32,
-    /// The bytes `parquet` copies the values of the current page into, for a page in
-    /// `DELTA_BYTE_ARRAY` ([`check::values`]): a step holds the values of one page.
-    copies: Reservation,
+    /// What `parquet` allocates for the current page beyond the plan
+    /// ([`PageStream::expansion`]): a step holds the values of one page.
+    expanded: Reservation,
+    /// The bytes of the bit widths that the decoder of `DELTA_BINARY_PACKED` keeps from
+    /// page to page.
+    widths: u64,
 }
 
 impl<S: ByteSource> PageStream<S> {
@@ -471,11 +550,13 @@ impl<S: ByteSource> PageStream<S> {
             pages,
             compressed: buffer(pages, plan.compressed)?,
             dictionary: 0,
-            copies: Reservation::empty(memory, "parquet decoded strings", MemoryKind::Anonymous),
+            expanded: Reservation::empty(memory, "parquet decoded strings", MemoryKind::Anonymous),
+            widths: 0,
         })
     }
 
-    fn page(&mut self) -> Result<Option<Page>, ParquetError> {
+    /// The next page that is not skipped, decompressed.
+    fn load(&mut self) -> Result<Option<(Header, Buf<u8>)>, ParquetError> {
         let Some(h) = self.cursor.peek()? else {
             return Ok(None);
         };
@@ -499,6 +580,97 @@ impl<S: ByteSource> PageStream<S> {
             out[..levels].copy_from_slice(&input[..levels]);
             decompress(codec, &input[levels..], &mut out[levels..])?;
         }
+        Ok(Some((h, out)))
+    }
+
+    /// The values present in the data page `h` of bytes `page`, checked against its
+    /// levels, and where they start.
+    fn present(&self, h: &Header, page: &[u8]) -> Result<(u32, usize), ParquetError> {
+        let (levels, start) = match h.kind {
+            Kind::DataV2 => (&page[h.levels - h.def_levels..h.levels], h.levels),
+            _ if self.leaf.optional => {
+                let end = rle_end(page)?;
+                (&page[4..end], end)
+            }
+            _ => (&page[..0], 0),
+        };
+        let present = if self.leaf.optional {
+            check::present(levels, h.values)?
+        } else {
+            h.values
+        };
+        if h.kind == Kind::DataV2 && present != h.values - h.nulls {
+            return Err(invalid("a page's levels do not match its count of nulls"));
+        }
+        Ok((present, start))
+    }
+
+    /// The bytes `parquet` allocates to decode the data page `h`, whose values are
+    /// `checked`, beyond the plan: the copies of `DELTA_BYTE_ARRAY` values, and the bit
+    /// widths of delta runs, in vectors that grow by doubling. Refuses copies of more
+    /// than [`MOST_PER_BYTE`] bytes per byte the page stores.
+    fn expansion(&mut self, h: &Header, checked: Checked) -> Result<u64, ParquetError> {
+        if checked.copies > MOST_PER_BYTE * widen(h.len + h.compressed) {
+            return Err(invalid("a page copies more bytes than its bytes allow"));
+        }
+        let widths = 2 * checked.miniblocks;
+        // The decoder of `DELTA_BINARY_PACKED` keeps its vector; the delta byte arrays
+        // decode their lengths when the page is set, with decoders they drop.
+        let passing = if by_encoding(h.encoding) == Some(BINARY_PACKED) {
+            self.widths = self.widths.max(widths);
+            0
+        } else {
+            widths
+        };
+        Ok(checked.copies + passing + self.widths)
+    }
+
+    /// Walks the chunk's pages as [`PageReader::get_next_page`] does, without decoding
+    /// their values, and returns the most bytes of strings a data page holds once
+    /// decoded and the most bytes `parquet` allocates for a page beyond the plan
+    /// ([`expansion`](Self::expansion)). The caller reserves the buffers of a page; the
+    /// lengths of a dictionary's values are reserved in `memory`.
+    pub(super) fn measure(mut self, memory: &Memory) -> Result<(u64, u64), ParquetError> {
+        let mut lengths: Vec<u32> = Vec::new();
+        let mut held = Reservation::empty(memory, "parquet dictionary", MemoryKind::Anonymous);
+        let (mut strings, mut expanded) = (0, 0);
+        while let Some((h, out)) = self.load()? {
+            if h.kind == Kind::Dictionary {
+                check::values(h.encoding, self.leaf.physical, &out, h.values)?;
+                self.dictionary = h.values;
+                if self.leaf.physical == Physical::ByteArray {
+                    held.try_grow(widen(h.values as usize * size_of::<u32>()))?;
+                    lengths.reserve_exact(h.values as usize);
+                    check::plain_strings(&out, h.values, |len| {
+                        lengths.push(u32::try_from(len).expect("a page is below 2^31 bytes"));
+                        Ok(())
+                    })?;
+                }
+                continue;
+            }
+            let (present, start) = self.present(&h, &out)?;
+            let values = &out[start..];
+            let bytes = if by_encoding(h.encoding) == Some(INDICES) {
+                check::indices(values, present, self.dictionary)?;
+                match self.leaf.physical {
+                    Physical::ByteArray => check::indexed_bytes(values, present, &lengths)?,
+                    Physical::Fixed(n) => u64::from(present) * widen(n),
+                    _ => 0,
+                }
+            } else {
+                let checked = check::values(h.encoding, self.leaf.physical, values, present)?;
+                expanded = expanded.max(self.expansion(&h, checked)?);
+                checked.bytes
+            };
+            strings = strings.max(bytes);
+        }
+        Ok((strings, expanded))
+    }
+
+    fn page(&mut self) -> Result<Option<Page>, ParquetError> {
+        let Some((h, out)) = self.load()? else {
+            return Ok(None);
+        };
         let page = match h.kind {
             Kind::Dictionary => {
                 check::values(h.encoding, self.leaf.physical, &out, h.values)?;
@@ -511,28 +683,16 @@ impl<S: ByteSource> PageStream<S> {
                 }
             }
             Kind::Data | Kind::DataV2 => {
-                let (levels, start) = match h.kind {
-                    Kind::DataV2 => (&out[h.levels - h.def_levels..h.levels], h.levels),
-                    _ if self.leaf.optional => {
-                        let end = rle_end(&out)?;
-                        (&out[4..end], end)
-                    }
-                    _ => (&out[..0], 0),
-                };
-                let present = if self.leaf.optional {
-                    check::present(levels, h.values)?
-                } else {
-                    h.values
-                };
-                if h.kind == Kind::DataV2 && present != h.values - h.nulls {
-                    return Err(invalid("a page's levels do not match its count of nulls"));
-                }
+                let (present, start) = self.present(&h, &out)?;
                 let values = &out[start..];
-                if matches!(h.encoding, PLAIN_DICTIONARY | RLE_DICTIONARY) {
+                if by_encoding(h.encoding) == Some(INDICES) {
                     check::indices(values, present, self.dictionary)?;
+                    self.expanded.try_resize(self.widths)?;
+                } else {
+                    let checked = check::values(h.encoding, self.leaf.physical, values, present)?;
+                    let expanded = self.expansion(&h, checked)?;
+                    self.expanded.try_resize(expanded)?;
                 }
-                let copies = check::values(h.encoding, self.leaf.physical, values, present)?;
-                self.copies.try_resize(copies)?;
                 let buf = Bytes::from_owner(out);
                 if h.kind == Kind::Data {
                     Page::DataPage {

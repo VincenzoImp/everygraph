@@ -738,7 +738,7 @@ fn a_window_past_4_gib_decodes_on_every_target() {
     let degree = append_record(1, [0, 2], &mut record).unwrap();
     builder.push(degree, record.len() as u64).unwrap();
     builder.push(0, 0).unwrap();
-    let (bytes, _held) = builder.finish(false).unwrap();
+    let bytes = builder.finish(false).unwrap();
     let index = AdjacencyIndex::parse(&bytes).unwrap();
     assert!(index.data_range(1..2).start > u64::from(u32::MAX));
     let (mut buf, mut batch) = (Vec::new(), Batch::default());

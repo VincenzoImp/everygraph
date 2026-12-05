@@ -15,19 +15,24 @@ use parquet::errors::ParquetError as DecodeError;
 use parquet::schema::types::{ColumnDescriptor, ColumnPath, Type};
 
 use super::meta::{Chunk, Leaf, Logical, Physical};
-use super::pages::{ChunkPlan, PageRows, PageStream};
+use super::pages::{ChunkPlan, PageRows, PageStream, STREAM_SPLIT};
 use super::{ParquetError, invalid};
 
 /// The bytes the buffers of a column of `leaf` hold, read `step` rows at a time, beside
-/// its pages: the values and levels of a step, the header of a page, and for a
-/// fixed-length column the bytes of a step's values, which `parquet` gathers in a
-/// buffer of its own from `BYTE_STREAM_SPLIT`.
-pub(super) const fn column_bytes(leaf: Leaf, step: usize, header: usize) -> usize {
+/// its pages, whose chunk `plan` describes: the values and levels of a step, the header
+/// of a page for each of its two cursors, and for a fixed-length column in
+/// `BYTE_STREAM_SPLIT` the bytes of a step's values, which `parquet` gathers in a
+/// buffer of its own.
+pub(super) fn column_bytes(leaf: Leaf, step: usize, plan: &ChunkPlan) -> u64 {
     let gathered = match leaf.physical {
-        Physical::Fixed(n) => n,
+        Physical::Fixed(n) if plan.values[STREAM_SPLIT] > 0 => widen(n),
         _ => 0,
     };
-    step * (value_bytes(leaf.physical) + gathered + if leaf.optional { 2 } else { 0 }) + header
+    let levels = if leaf.optional { 2 } else { 0 };
+    let row = widen(value_bytes(leaf.physical) + levels).saturating_add(gathered);
+    widen(step)
+        .saturating_mul(row)
+        .saturating_add(2 * widen(plan.header))
 }
 
 /// One value of a row.

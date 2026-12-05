@@ -33,7 +33,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
 
 /// Phases told apart: the purposes of all operations of the suite fit, and any further
 /// one shares the last phase, [`OTHER`].
@@ -60,8 +60,6 @@ static LAST: AtomicUsize = AtomicUsize::new(0);
 static NAMES: [OnceLock<&'static str>; PHASES] = [const { OnceLock::new() }; PHASES];
 static CLAIMED: AtomicUsize = AtomicUsize::new(1);
 static UNTRACKED: [AtomicUsize; PHASES] = [const { AtomicUsize::new(0) }; PHASES];
-/// Whether a release is compared with the heap ([`check_releases`]).
-static RELEASES: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
     /// (generation, phase) of the last reservation on this thread.
@@ -123,21 +121,12 @@ pub(crate) fn reserved(bytes: u64) {
 }
 
 /// Counts `bytes` of a reservation for `purpose` released. A release before the free
-/// of what it covered puts those bytes beyond the ledger at once: when
-/// [`check_releases`] is on, it is recorded in the phase of `purpose`.
+/// of what it covered puts those bytes beyond the ledger at once: it is recorded in the
+/// phase of `purpose`.
 pub(crate) fn released(purpose: &'static str, bytes: u64) {
     let bytes = signed(bytes);
     let beyond = BEYOND.fetch_add(bytes, Relaxed).saturating_add(bytes);
-    if RELEASES.load(Relaxed) {
-        record(phase_of(purpose), beyond);
-    }
-}
-
-/// Turns on or off the check of each release against the heap (module documentation);
-/// it is on at first. A suite whose operations still release some reservations before
-/// they free what these cover turns it off, until they are fixed.
-pub fn check_releases(on: bool) {
-    RELEASES.store(on, Relaxed);
+    record(phase_of(purpose), beyond);
 }
 
 fn signed(bytes: u64) -> isize {

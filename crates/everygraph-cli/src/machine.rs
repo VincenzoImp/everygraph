@@ -20,7 +20,7 @@ const MEMORY_FILE_SYSTEMS: [u64; 2] = [0x0102_1994, 0x8584_58f6];
 /// The budget when the system reports no memory figure, for the commands that do not
 /// plan through the engine yet: `ingest` (`f1-07-planner-v2`), `info` and `export`.
 /// `run` plans, and its default is then the smallest budget that fits.
-const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
+pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 
 /// The accountant of an operation under a budget of `bytes` on `threads` threads, with
 /// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`

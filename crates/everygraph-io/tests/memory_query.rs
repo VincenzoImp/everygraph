@@ -2,9 +2,9 @@
 
 //! The memory query on the machine the test runs on, and the default budget from it
 //! (`docs/ux-contract.md` P-11). CI runs it on Linux, macOS and Windows runners; the
-//! Windows job object with a memory limit is in `tests/commit_limit.rs`.
-
-#![forbid(unsafe_code)]
+//! Windows job objects with a memory limit are in `tests/commit_limit.rs` and
+//! `tests/job_memory_limit.rs`. On Windows the test reads the system's own figures
+//! with `unsafe` calls (CONTRIBUTING.md, "`unsafe`").
 
 use everygraph_core::MemoryProbe;
 use everygraph_io::SystemMemoryProbe;
@@ -79,7 +79,6 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
     target_os = "linux",
     target_os = "android",
     target_os = "macos",
-    target_os = "ios",
     windows
 )))]
 fn a_platform_without_a_memory_query_reports_no_figure() {
@@ -88,8 +87,11 @@ fn a_platform_without_a_memory_query_reports_no_figure() {
 }
 
 /// macOS: the figures are those the system's own tools print. `sysctl` gives the same
-/// physical memory. `vm_stat` gives the same pages (free, of files, purgeable), read a
-/// moment apart, so within an eighth of the machine's memory of the probes around it.
+/// physical memory. `vm_stat` prints the same sum of pages (free without the
+/// speculative ones, of files, purgeable), read a moment apart: so it lies between the
+/// probes taken before and after it, within 32 MiB for what `vm_stat` itself moves. A
+/// probe that kept the speculative pages or added the inactive ones would be off by
+/// more on a runner.
 #[test]
 #[cfg(target_os = "macos")]
 fn the_macos_figures_are_those_of_sysctl_and_vm_stat() {
@@ -125,9 +127,54 @@ fn the_macos_figures_are_those_of_sysctl_and_vm_stat() {
         before.machine_available.min(after.machine_available),
         before.machine_available.max(after.machine_available),
     );
-    let slack = total / 8;
+    let slack = 32 << 20;
     assert!(
         low.saturating_sub(slack) <= shown && shown <= high + slack,
         "vm_stat shows {shown} available, the probe {low} to {high}:\n{text}"
+    );
+}
+
+/// Windows: the figures are those of `GlobalMemoryStatusEx`, field by field (the
+/// physical memory available, not the commit charge left, is what the machine has
+/// available), read a moment apart: so each lies between the system's figures read
+/// before and after the probe, within 32 MiB for what moves meanwhile.
+#[test]
+#[cfg(windows)]
+fn the_windows_figures_are_those_of_global_memory_status() {
+    #[allow(unsafe_code)]
+    fn status() -> windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: u32::try_from(size_of::<MEMORYSTATUSEX>()).unwrap(),
+            ..MEMORYSTATUSEX::default()
+        };
+        // SAFETY: `status` is a live MEMORYSTATUSEX whose `dwLength` is its size.
+        let read = unsafe { GlobalMemoryStatusEx(&raw mut status) };
+        assert_ne!(read, 0, "{}", std::io::Error::last_os_error());
+        status
+    }
+    let before = status();
+    let memory = SystemMemoryProbe::new().probe().unwrap();
+    let after = status();
+    assert_eq!(memory.machine_total, before.ullTotalPhys);
+    let slack = 32 << 20;
+    let within =
+        |got: u64, a: u64, b: u64| a.min(b).saturating_sub(slack) <= got && got <= a.max(b) + slack;
+    assert!(
+        within(
+            memory.machine_available,
+            before.ullAvailPhys,
+            after.ullAvailPhys
+        ),
+        "{memory:?}, available physical memory {} to {}",
+        before.ullAvailPhys,
+        after.ullAvailPhys
+    );
+    let commit = memory.commit_available.unwrap();
+    assert!(
+        within(commit, before.ullAvailPageFile, after.ullAvailPageFile),
+        "{memory:?}, commit charge left {} to {}",
+        before.ullAvailPageFile,
+        after.ullAvailPageFile
     );
 }

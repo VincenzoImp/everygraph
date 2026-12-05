@@ -158,24 +158,33 @@ documents, nothing run):
 - **Default budget:** `min(share × limit, available − reserve)`.
   - *The limit* is the memory the process may use: the cgroup or job-object limit if
     one is set, else the physical memory. *The share* is four fifths, DuckDB's default.
-  - *Available* is the memory the process can take when the run starts: the least of
-    what the machine has available, what the limit leaves, and on Windows the commit
-    charge left, so that no allocation within the budget is refused by the system.
+  - *Available* is the memory the process can take when the default is taken: the
+    least of what the machine has available, what the limit leaves, and on Windows the
+    commit charge left, so that no allocation within the budget is refused by the system
+    at that time.
   - *The reserve* is that of the process and its threads, with nothing mapped and
     nothing held (`docs/ux-contract.md` P-21). The budget is the process's and every
     plan's peak holds its own reserve inside it; the reserve taken off here stays free
     beside the process, because the system's figure of what is available is an estimate.
-  - The share and the reserve are accepted only through the validation matrix
-    (ADR 0030): no cell runs out of memory at the default.
+  - The share and the reserve taken off what is available are placeholders, accepted
+    only through the validation matrix (ADR 0030, #426): no cell runs out of memory at
+    the default, and the default leaves the other processes enough.
   - *The figures* are queries of the operating system, not probes of the hardware.
     Linux: `MemTotal` and `MemAvailable`, and the limits of the process's control group
-    (cgroup v2 and v1, the tightest level; what a limit leaves is the limit less the
-    usage without the file pages). macOS: `hw.memsize`, and from `host_statistics64`
+    (cgroup v2 and v1, the tightest level; at a v2 level the tighter of `memory.max` and
+    `memory.high`, above which the kernel throttles the group; what a limit leaves is
+    the limit less the usage without the file pages; a cgroup file the process may not
+    read is skipped). macOS: `hw.memsize`, and from `host_statistics64`
     the free pages and the pages the system can drop at once (those of files and the
     purgeable ones), which is the physical memory less what Activity Monitor shows as
     used; macOS sets no limit on a process. Windows: `GlobalMemoryStatusEx` (physical
     memory in all and available, the commit charge left) and the limits of the process's
-    job object less what the process has committed.
+    innermost job object: a limit on each process less what the process has committed,
+    a limit on the whole job less the job's peak commit (`PeakJobMemoryUsed`; the
+    current commit of the job is not in the documented API, and its peak is never below
+    it, so a peak of a process that has ended lowers the default until the job ends). No
+    public call reads an outer job, so a limit set only there is not seen. Elsewhere
+    (iOS too) the system reports no figure.
   - *Where the system reports no figure* (wasm32, a platform with no memory query), the
     default is the smallest budget that fits the plan on its threads, and the plan says
     why. A process then has no limit of its own: no sum of budgets can be checked
@@ -383,10 +392,15 @@ removes that loss.
   configuration and keeps 300 MB beside a fraction of the heap. Polars sets no memory
   budget. None looks at what other programs hold when the run starts; the term
   `available − reserve` adds that.
-- The memory query on the GitHub runners (the `platforms` job of the pull request of
-  slice 3, `crates/everygraph-io/tests/memory_query.rs`): Linux x86-64 and arm64, macOS
-  and Windows state their figures, the default follows the rule on them, and on macOS
-  the figures are those of `sysctl` and `vm_stat`.
+- The memory query on the GitHub runners (`crates/everygraph-io/tests/memory_query.rs`,
+  the `platforms` job dispatched on `-p everygraph-core -p everygraph-io`, run
+  47552707595): on macOS 15 and Linux arm64 the system states its figures and the
+  default follows the rule on them, and on macOS the figures are those of `sysctl` and
+  `vm_stat`. On Windows that run failed in `tests/commit_limit.rs` on the test's own
+  rounding of the share (fixed after the review of slice 3), and the memory query did not
+  run: the Windows result is not observed yet. The `platforms` job of the pull request
+  of slice 3 stopped before the memory tests on all three systems, on a test of another
+  crate.
 
 Labels: all exploratory, on the cases each file names. No official run. The behaviour of
 macOS and Windows memory limits is from their documentation, not measured here.

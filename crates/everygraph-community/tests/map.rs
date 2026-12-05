@@ -1051,7 +1051,7 @@ impl Parts {
             weights.extend(l.iter().map(|e| e.1));
         }
         let (entries, events) = (weights.len() as u64, weights.iter().sum::<u64>());
-        let index = index.finish(events > entries).unwrap().0;
+        let index = index.finish(events > entries).unwrap().to_vec();
         let mut w = Writer::update(MemorySource::new(bytes.to_vec())).unwrap();
         w.add_result(key, &about(), &self.head).unwrap();
         w.add_result_part(key, "parent", self.parent.iter().copied())
