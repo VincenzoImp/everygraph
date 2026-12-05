@@ -8,7 +8,8 @@
 #
 # - Nightly: the mutants of the product-code lines that main changed since the last
 #   nightly run (24 hours back when there is none), over up to six shards, each boxed
-#   to 150 minutes. A missed mutant fails the job `missed`, so the issue job reports it.
+#   to 240 minutes (a busy day has more mutants than that: the summary says how many
+#   were not tested). A missed mutant fails the job `missed`; the issue job reports it.
 # - By hand, for the milestone audit: every mutant of one crate, over N shards
 #   (`gh workflow run mutants.yml -f package=everygraph-format -f shards=16`).
 # - A failed scheduled run, or one by hand on main, opens an issue per failed job, or
@@ -18,7 +19,7 @@ name: Mutants
 
 on:
   schedule:
-    # 23:07 UTC, so that the box ends before determinism.yml's nightly run.
+    # 23:07 UTC, so that the box ends before ci.yml's nightly run.
     - cron: "7 23 * * *"
   workflow_dispatch:
     inputs:
@@ -138,7 +139,7 @@ jobs:
           set +e
           if [ -n "$BASE" ]; then
             tools/mutants.sh diff "$BASE"
-            timeout -s INT -k 60 9000 tools/mutants.sh pr "$SHARD"
+            timeout -s INT -k 60 14400 tools/mutants.sh pr "$SHARD"
           else
             tools/mutants.sh crate "$PACKAGE" "$SHARD"
           fi
