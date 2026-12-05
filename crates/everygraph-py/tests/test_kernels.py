@@ -203,12 +203,30 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     assert str(e.value).splitlines()[-1] == "Nothing was changed."
     document = {**g.explain("pagerank", memory=64).refusal, "when": "checkpoint"}
     needs = f"needs {eg._text.size(document['smallest_budget_bytes'])}, now counted exactly"
-    fields = {"document": json.dumps(document), "needs": needs, "on_disk": 1}
+    fields = {"document": json.dumps(document), "needs": needs, "on_disk": 1, "beyond_machine": 0}
     counted = _errors.from_plan(fields, "pagerank", "this graph")
     validate(counted.to_dict(), "urn:everygraph:schema:error:1")
     assert counted.to_dict()["when"] == "checkpoint"
     assert counted.smallest_budget_bytes == document["smallest_budget_bytes"]
     assert " ".join(str(counted).split()).startswith(f"pagerank() cannot go on: it {needs}; the budget is 64 B.")
+
+
+def test_no_budget_on_the_machine_is_enough_when_the_engine_says_so(small):
+    """Whether no budget on this machine is enough is the engine's verdict, on the least
+    the plan needs: a plan without a bound has no smallest budget in its document, and
+    what it needs on all its threads may be more than the machine while the least is not."""
+    import json
+
+    from everygraph import _errors
+
+    _, path = small
+    g = eg.read(path, progress=False)
+    document = {**g.explain("pagerank", memory=64).refusal, "smallest_budget_bytes": None}
+    document["machine_memory_bytes"] = document["needs_bytes"] - 1
+    for beyond in (0, 1):
+        fields = {"document": json.dumps(document), "needs": "needs it", "on_disk": 0, "beyond_machine": beyond}
+        text = " ".join(str(_errors.from_plan(fields, "pagerank", "this graph")).split())
+        assert ("so no budget on it is enough" in text) == bool(beyond), text
 
 
 def directed_graphs():

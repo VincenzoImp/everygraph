@@ -175,14 +175,12 @@ def from_plan(fields: Mapping[str, Any], operation: str, where: str) -> Everygra
     common = {"ways_forward": _ways(document), "machine_memory_bytes": machine}
     if document["error"] == "InsufficientBudget":
         arithmetic = document["arithmetic"]
-        # The least it needs: the smallest budget, or without a bound what it needs.
-        least = document["smallest_budget_bytes"] or document["needs_bytes"]
         # At a checkpoint the run has counted what it needs (P-22).
         counted = document.get("when") == "checkpoint"
         lead = f"{operation}() cannot go on: it" if counted else f"{operation}()"
         message = f"{lead} {fields['needs']}; the budget is {_text.size(document['budget_bytes'])}."
         after = []
-        if machine is not None and least > machine:
+        if machine is not None and fields["beyond_machine"]:
             after.append(f"This machine has {_text.size(machine)} of memory in all, so no budget on it is enough.")
         if fields["on_disk"] and not counted:
             after.append("The edges stay on disk either way.")

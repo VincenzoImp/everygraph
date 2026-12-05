@@ -205,6 +205,7 @@ impl Plan {
             counted: Some(Counted {
                 holders: counted.iter().copied().collect(),
                 window: self.window,
+                all: super::first_threads(&self.graph, &self.machine, &self.request),
             }),
             force: Force {
                 regime: Some(self.regime),

@@ -121,9 +121,16 @@ fn advice_name(a: AccessHint) -> &'static str {
     }
 }
 
-/// Whether a call sets the flag `p` to `value`, against its default.
-fn sets(p: &Param, value: &Arg) -> bool {
-    p.ty == Type::Bool && *value == Arg::Bool(true) && p.default != Some(Literal::Bool(true))
+/// The keyword of a Python call that sets the flag `p` to `value`, against its default:
+/// `name=True`, or `name=False` for a flag on by default.
+fn sets(p: &Param, value: &Arg) -> Option<String> {
+    let on = p.default == Some(Literal::Bool(true));
+    match value {
+        Arg::Bool(b) if p.ty == Type::Bool && *b != on => {
+            Some(format!("{}={}", p.name, if *b { "True" } else { "False" }))
+        }
+        _ => None,
+    }
 }
 
 /// How the Python call of `call` starts, before its keywords: the parameters every call
@@ -136,8 +143,8 @@ fn python(call: &Call) -> String {
     for (p, value) in call.args().iter() {
         if p.default.is_none() {
             text.push_str(&format!("{}, ", p.name));
-        } else if sets(p, value) {
-            text.push_str(&format!("{}=True, ", p.name));
+        } else if let Some(set) = sets(p, value) {
+            text.push_str(&format!("{set}, "));
         }
     }
     text
@@ -249,8 +256,8 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
         }
         if p.default.is_none() {
             given.push(p.name.to_owned());
-        } else if sets(p, value) {
-            given.push(format!("{}=True", p.name));
+        } else {
+            given.extend(sets(p, value));
         }
     }
     let mut command = Vec::new();
@@ -309,20 +316,28 @@ fn times(h: &Holder) -> Option<String> {
 }
 
 /// P-13: the plan `full`, on the threads the call would take, does not fit its budget,
-/// nor does `least`, the same call on the fewest threads, or at its checkpoint on the
-/// threads it runs on. `on` plans another call as `least` was planned: a lighter value
-/// of a parameter is offered when its plan fits.
+/// nor does `least`, the same call on the fewest threads; or at its checkpoint, `least`,
+/// the plan of what the run counted on its threads, does not fit, and `full` is that
+/// plan on the threads the call would take. `on` plans another call as `least` was
+/// planned: a lighter value of a parameter is offered when its plan fits.
 pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> Refusal {
     let cost = &full.cost;
     let call = &full.call;
     let machine = full.machine.memory.map(|m| m.total());
-    let needs = full.peak_bytes();
+    let all = full.peak_bytes();
     let smallest = least.peak_bytes();
     let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     // Without a bound, the peak is the least the run needs, not a budget that works.
     // With one, it is the smallest budget that works, whether this machine has it or not.
     let known = least.bounded();
     let checkpoint = full.request.counted.is_some();
+    // At its checkpoint the run needs what it counted, on the threads it runs on.
+    let needs = if checkpoint { smallest } else { all };
+    let works = if checkpoint {
+        "the smallest budget that works for this graph"
+    } else {
+        "the smallest budget that works"
+    };
     let mut ways = Vec::new();
     if !known {
         ways.push(budget_way(
@@ -341,23 +356,14 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
             note: String::new(),
             needs_bytes: Some(smallest),
         });
-    } else if checkpoint {
-        ways.push(budget_way(
-            call,
-            smallest,
-            "the smallest budget that works for this graph",
-        ));
-    } else if typed(smallest) == typed(needs) {
-        ways.push(budget_way(call, smallest, "the smallest budget that works"));
+    } else if typed(smallest) == typed(all) {
+        ways.push(budget_way(call, smallest, works));
     } else {
-        let note = format!(
-            "the smallest budget that works ({})",
-            threads(least.threads.get())
-        );
+        let note = format!("{works} ({})", threads(least.threads.get()));
         ways.push(budget_way(call, smallest, &note));
-        if fits_machine(needs) {
+        if fits_machine(all) {
             let note = format!("the budget for all {}", threads(full.threads.get()));
-            ways.push(budget_way(call, needs, &note));
+            ways.push(budget_way(call, all, &note));
         }
     }
     for p in call.entry().params {
@@ -403,8 +409,9 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
         )
     };
     let mut why = format!("{} {words}.", call.name());
+    let beyond_machine = !fits_machine(smallest);
     match machine {
-        Some(m) if !fits_machine(smallest) => why.push_str(&format!(
+        Some(m) if beyond_machine => why.push_str(&format!(
             " The budget is {}, and this machine has {} of memory in all, so no budget \
              on it is enough.",
             size(full.budget),
@@ -432,6 +439,7 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
             on_disk,
             budget_bytes: full.budget,
             smallest_budget_bytes: known.then_some(smallest),
+            beyond_machine,
             nodes: cost.nodes,
             bytes_each,
         }),
@@ -551,6 +559,16 @@ impl Plan {
             .map(Holder::planned)
             .sum();
         self.graph.kept || 2 * grows <= self.cost.kernel_bytes()
+    }
+
+    /// Whether the figures of an experimental operation are upper bounds: each holder its
+    /// entry declares has a bound and no known least, so a run holds less, often far less
+    /// (`design/preview/explain.md` § 7).
+    fn upper_bounds(&self) -> bool {
+        let kernel = &self.cost.kernel;
+        self.call.entry().sheet.stability == Stability::Experimental
+            && !kernel.is_empty()
+            && kernel.iter().all(|h| h.least == 0 && h.most.is_some())
     }
 
     /// The stage of the peak: the largest, the first of those.
@@ -931,6 +949,7 @@ pub enum Surface {
 pub struct Shown<'a> {
     plan: &'a Plan,
     surface: Surface,
+    ascii: bool,
 }
 
 impl Plan {
@@ -941,6 +960,7 @@ impl Plan {
         Shown {
             plan: self,
             surface,
+            ascii: false,
         }
     }
 }
@@ -956,21 +976,6 @@ impl fmt::Display for Plan {
 /// ends at the second.
 const COUNT_AT: usize = 33;
 const FIGURE_END: usize = 70;
-
-/// A size from `low` to `high`, as a range (`1.3 GB … 8.1 GB`).
-fn range(low: u64, high: u64) -> String {
-    format!("{} … {}", size(low), size(high))
-}
-
-/// A holder's figure: exact, `≤` a bound with no known least, or a range. `None` without
-/// a bound.
-fn figure(h: &Holder) -> Option<String> {
-    Some(match h.most? {
-        most if most == h.least => size(most),
-        most if h.least == 0 => format!("≤ {}", size(most)),
-        most => range(h.least, most),
-    })
-}
 
 /// One row of the stages block: `name` from column `indent`, `count` from [`COUNT_AT`],
 /// `figure` up to [`FIGURE_END`]. A name too long for its column takes a line of its own
@@ -996,6 +1001,34 @@ fn row(
 }
 
 impl Shown<'_> {
+    /// The same text with `<=` and `...` in the figures of its stages, aligned as they
+    /// are, for a stream that is not Unicode (ux-contract § 2.3), whose writer turns the
+    /// other symbols.
+    #[must_use]
+    pub fn ascii(self) -> Self {
+        Self {
+            ascii: true,
+            ..self
+        }
+    }
+
+    /// A size from `low` to `high`, as a range (`1.3 GB … 8.1 GB`).
+    fn range(&self, low: u64, high: u64) -> String {
+        let to = if self.ascii { "..." } else { "…" };
+        format!("{} {to} {}", size(low), size(high))
+    }
+
+    /// A holder's figure: exact, `≤` a bound with no known least, or a range. `None`
+    /// without a bound.
+    fn figure(&self, h: &Holder) -> Option<String> {
+        let at_most = if self.ascii { "<=" } else { "≤" };
+        Some(match h.most? {
+            most if most == h.least => size(most),
+            most if h.least == 0 => format!("{at_most} {}", size(most)),
+            most => self.range(h.least, most),
+        })
+    }
+
     /// The `fits` line: the peak against the budget, with where the budget came from;
     /// for a plan decided after counting, what counting holds and the most after.
     fn fits(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1059,7 +1092,7 @@ impl Shown<'_> {
                 s.name.to_owned()
             };
             let total = if s.counting < s.bytes {
-                range(s.counting, s.bytes)
+                self.range(s.counting, s.bytes)
             } else {
                 size(s.bytes)
             };
@@ -1077,7 +1110,7 @@ impl Shown<'_> {
                 } else {
                     times(h)
                 };
-                let shown = figure(h).unwrap_or_default();
+                let shown = self.figure(h).unwrap_or_default();
                 row(f, 6, h.name, count.as_deref().unwrap_or(""), &shown)?;
             }
             let reserve = s.bytes - super::total(ledger.iter().map(Holder::planned));
@@ -1114,7 +1147,7 @@ impl fmt::Display for Shown<'_> {
                 regime_words(plan.regime),
                 plan.reason()
             )?;
-            if plan.call.entry().sheet.stability == Stability::Experimental {
+            if plan.upper_bounds() {
                 writeln!(
                     f,
                     "  note     experimental: these figures are upper bounds; a run holds far less"
