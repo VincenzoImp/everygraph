@@ -760,7 +760,11 @@ to it.
   (or `neighbor`, `parent`, `source`, `target` where a row is about another node or an
   edge). Its Arrow type is the type of the input column: an integer column gives
   integers of the same type, a text column gives text (`utf8`), a binary column gives
-  binary, and arrays given to `eg.from_edges` give their own type.
+  binary, and arrays given to `eg.from_edges` give their own type. A text file has no
+  column types: decimal integers give `uint64`, or `int64` when some are negative; a
+  column that mixes negative integers with integers above 2^63 − 1 gives text, and the
+  summary says why (`design/DECISIONS.md`, "Negative integers as identifiers in a text
+  file").
 - **Hexadecimal identifiers.** Text recognized as hexadecimal is stored as fixed-width
   bytes (#34) and comes back as text: **lowercase**, with `0x` when the input used a
   prefix (`0x` or `0X`) and with none otherwise. UUIDs come back lowercase, with hyphens.

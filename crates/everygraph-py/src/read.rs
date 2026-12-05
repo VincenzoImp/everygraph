@@ -205,8 +205,8 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
 
 /// What the first lines of the text edge list at `path` say, before any work (the
 /// summary of `docs/ux-contract.md` § 3.4): size, compression, header, the columns of
-/// the source, the target, the weight and the time, the kind of identifier, the direction and why, and the
-/// job's fingerprint.
+/// the source, the target, the weight and the time, the kind of identifier and the note
+/// that explains it, the direction and why, and the job's fingerprint.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
                     ids))]
@@ -238,6 +238,7 @@ pub(crate) fn inspect<'py>(
     for key in ["weight", "time"] {
         info.set_item(key, opened.parameters.get(key))?;
     }
+    info.set_item("ids_note", layout.ids_note())?;
     info.set_item("directed", opened.graph.directed)?;
     let from = match opened.from {
         DirectedFrom::Caller => "caller",

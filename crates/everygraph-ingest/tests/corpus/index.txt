@@ -27,7 +27,7 @@ transfers.csv:11  7 fields where the header has 5
 snap-crlf.txt:5  1 field where 2 are needed
 snap-crlf.txt:6  column 1 is larger than 18446744073709551615
 snap-crlf.txt:7  column 2 is not an integer
-snap-crlf.txt:10  column 1 is not an integer
+snap-crlf.txt:10  column 1 is negative, in a column read as unsigned integers from its first lines
 
 @ hex.tsv ids=hex
 hex.tsv:2  column 1 is not a hexadecimal integer
