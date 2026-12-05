@@ -314,8 +314,8 @@ fn a_block_writer_assembles_the_file_from_parallel_writes() {
             let writer = BlockWriter::create(&path, len as u64, direct).unwrap();
             assert_eq!(writer.len(), len as u64);
             assert_eq!(writer.is_empty(), len == 0);
-            if direct && cfg!(any(target_os = "linux", target_os = "macos")) {
-                assert!(writer.is_direct());
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
+                assert_eq!(writer.is_direct(), direct);
             }
             // `fallocate` really allocated the blocks: no silent fall-back to a sparse
             // `set_len` (the target directory is on a file system that supports it).
@@ -341,6 +341,9 @@ fn a_block_writer_assembles_the_file_from_parallel_writes() {
                 pieces.push(start..end);
                 start = end;
             }
+            if len > 2 << 20 {
+                pieces.truncate(1);
+            }
             std::thread::scope(|s| {
                 for t in 0..3 {
                     let (writer, pieces, bytes) = (&writer, &pieces, &bytes);
@@ -362,6 +365,13 @@ fn a_block_writer_assembles_the_file_from_parallel_writes() {
                     });
                 }
             });
+            // The largest file gets its tail in one write instead, from an unaligned buffer
+            // longer than a direct write copies at a time.
+            if len > 2 << 20 {
+                let mut shifted = vec![0; len + 1];
+                shifted[1..].copy_from_slice(&bytes);
+                writer.write_at(A as u64, &shifted[1 + A..]).unwrap();
+            }
             let file = writer.finish().unwrap();
             assert_eq!(file.metadata().unwrap().len(), len as u64);
             drop(file);
@@ -465,10 +475,10 @@ fn spill_logs_read_back_per_shard_and_leave_nothing_behind() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// A file is mapped and its slice borrowed, then this crate's sinks
-/// are pointed at it, under its own path and through a hard link. Each is refused
-/// before anything changes, so the borrowed bytes stay the same; once the map is gone,
-/// the same calls succeed. The other order is refused too: a file being written cannot
+/// A file is mapped and its slice borrowed, then this crate's sinks are pointed at it,
+/// under its own path and through a hard link. Each is refused before anything changes,
+/// so the borrowed bytes stay the same, while another file is written freely; once the
+/// map is gone, the same calls succeed. The other order is refused too: a file being written cannot
 /// be mapped.
 #[cfg(unix)]
 #[test]
@@ -485,6 +495,10 @@ fn sinks_refuse_a_mapped_file_and_maps_refuse_a_file_being_written() {
 
     let map = MmapSource::open(&path).unwrap();
     let bytes = map.as_slice().unwrap();
+    // Another file is not held by the map, and letting it go keeps the map's claim.
+    let other = dir.join("other");
+    FileSink::create(&other).unwrap().write_at(0, &[1]).unwrap();
+    drop(BlockWriter::create(&other, A as u64, false).unwrap());
     for target in [&path, &link] {
         for direct in [false, true] {
             let refused = BlockWriter::create(target, 2 * A as u64, direct).unwrap_err();

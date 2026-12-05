@@ -22,20 +22,17 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::sync::Mutex;
 
-use everygraph_core::{AlignedBuf, ByteSink, ByteSource, ReadError, SEGMENT_ALIGN, WriteError};
+use everygraph_core::{ByteSink, ByteSource, ReadError, SEGMENT_ALIGN, WriteError};
 
 use crate::claim::{Claim, Use};
 use crate::written::{WRITE_PIECE, Written};
-use crate::{FileSource, backend_error, check_bounds, sys};
+use crate::{Bounce, FileSource, backend_error, check_bounds, sys};
 
 /// The two header blocks of a container (`docs/spec/eg-container.md` § 2).
 const HEADER_BLOCKS: u64 = 8192;
 
 /// Buffer of an [`AppendSink`]: 1 MiB.
 const APPEND_BUFFER: usize = 1 << 20;
-
-/// Bounce buffer of a direct [`BlockWriter`] for blocks that are not aligned in memory.
-const BOUNCE: usize = 1 << 20;
 
 /// A file written front to back through a 1 MiB buffer. It counts what was written, so
 /// that a format writer can record offsets as it goes.
@@ -176,7 +173,8 @@ impl Write for AppendSink {
 /// extended to its length). Every write starts at a multiple of the block size and
 /// covers whole blocks, except the write that ends the file. In direct mode
 /// ([`create`](Self::create) with `direct`) blocks bypass the page cache; a block
-/// whose bytes are aligned in memory ([`AlignedBuf`]) goes to the device without a copy.
+/// whose bytes are aligned in memory ([`AlignedBuf`](everygraph_core::AlignedBuf))
+/// goes to the device without a copy.
 /// The rules are the same in both modes, so a caller can switch between them freely.
 ///
 /// Like [`AppendSink`], it refuses a file that a live [`MmapSource`](crate::MmapSource)
@@ -283,14 +281,10 @@ impl BlockWriter {
         if aligned_in_memory && data.len().is_multiple_of(SEGMENT_ALIGN) {
             return sys::write_all_at(&self.file, data, offset);
         }
-        // TODO(#416): up to 1 MiB allocated per call, outside the memory
-        // accountant.
         // Direct and not aligned in memory, or the last partial block: copy into an
         // aligned buffer, padding the last block with zeros (`finish` cuts it off).
-        let mut bounce =
-            AlignedBuf::try_zeroed(BOUNCE.min(data.len().next_multiple_of(SEGMENT_ALIGN)))
-                .map_err(io::Error::other)?;
-        let bounce = bounce.as_mut_slice();
+        let mut bounce = Bounce::new();
+        let bounce = &mut bounce.0[..];
         let mut at = offset;
         for piece in data.chunks(bounce.len()) {
             let padded = piece.len().next_multiple_of(SEGMENT_ALIGN);

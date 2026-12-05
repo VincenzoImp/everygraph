@@ -40,14 +40,6 @@ pub struct Interval {
     pub confidence: f64,
 }
 
-impl Interval {
-    /// Whether the interval reaches [`CONFIDENCE`].
-    #[must_use]
-    pub fn is_95(&self) -> bool {
-        self.confidence >= CONFIDENCE - 1e-12
-    }
-}
-
 /// `P(B <= k)` for `B ~ Binomial(n, 1/2)`, summed in log space so that large `n` does
 /// not underflow.
 fn binomial_half_cdf(n: usize, k: usize) -> f64 {

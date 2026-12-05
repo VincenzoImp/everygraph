@@ -275,7 +275,7 @@ fn drive_view<S: Source>(mut view: View<'_, S>, o: &[u64], t: &[u32]) -> [u64; 5
     let mask = drive(&view, o).unwrap();
     within_list_bytes(&view);
     view.materialize(&Memory::unlimited()).unwrap();
-    assert!(view.is_materialized());
+    assert!(view.materialized_bytes() > 0);
     assert_eq!(drive(&view, o).unwrap(), mask);
     within_list_bytes(&view);
     view.release();

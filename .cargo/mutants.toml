@@ -12,10 +12,12 @@ additional_cargo_args = ["--locked"]
 skip_calls_defaults = false
 
 # Arid: code whose mutants say nothing about results. Message text (`Display`, `Debug`)
-# and the build's progress output.
+# and the build's progress output. And code no test builds: the entry points of the
+# fuzz targets, compiled only by `cargo fuzz` (`cfg(fuzzing)`).
 exclude_re = [
     '<impl (std::|core::)?(fmt::)?(Display|Debug) for ',
     '<impl Progress for ',
     ' Progress::',
     ' Phase::name ',
+    ' fuzzing::',
 ]

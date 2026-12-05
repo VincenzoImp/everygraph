@@ -62,7 +62,7 @@ impl Strings {
     }
 
     /// Bytes held, with the room reserved.
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     fn heap_bytes(&self) -> usize {
         self.bytes.capacity() + self.ends.capacity() * size_of::<usize>()
     }
@@ -607,7 +607,7 @@ impl Plan {
 }
 
 /// Bytes `batch` holds, with the room reserved.
-#[cfg(test)]
+#[cfg(feature = "test-hooks")]
 pub(super) fn heap_bytes(batch: &Batch) -> u64 {
     let ids = |ids: &Ids| match ids {
         Ids::Integer(v) => v.capacity() * 8,

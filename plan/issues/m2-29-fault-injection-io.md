@@ -26,7 +26,7 @@ labels: type:infra, area:engine, P1, risk:low, size:S
 - [x] **A lost header write after an acknowledged flush** (r5 T17): today undetected; the test shows what the reader does, and the container specification states it
 - [x] **All pairs of pending writes** replayed in `crash_images`, and the double-crash test widened (10 of 11 mid-call bugs needed one replayed write, leblanc-2023-chipmunk)
 - [x] **Continuing after a failed sync:** Linux marks the failed pages clean and never writes them (rebello-2020-fsync); `Faulty::sync` must not treat data as durable after a later successful sync
-- [x] **An ALICE-style multi-file model** for `persist` and the resume manifests: built by {{#m2-13-preflight-resume}} (`crates/everygraph-ingest/src/native/crash_tests.rs`); `everygraph_io::faults::Faults` shares one count over several files
+- [x] **An ALICE-style multi-file model** for `persist` and the resume manifests: built by {{#m2-13-preflight-resume}} (`crates/everygraph-ingest/crates/everygraph-ingest/tests/crash.rs`); `everygraph_io::faults::Faults` shares one count over several files
 
 **Feeds.** {{#m2-13-preflight-resume}}, {{#m2-04-arrays-accountant}} (the k-th reservation failure of {{#m3-10-no-oom-ci}} is the same pattern for memory), #28, {{#m8-12-cli-rest}} (C-8).
 

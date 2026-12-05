@@ -4,10 +4,13 @@
 //! groups the input rows by pair itself: on every graph of the CI corpus, under every
 //! option, in memory and with spills. And the same bytes at 1, 4 and 16 threads.
 
+mod support;
+
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemorySource, par};
+use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemorySource, par, widen};
 use everygraph_format::columns::{Column, ColumnLayout, ColumnStats, SectionNames};
 use everygraph_format::container::{Container, Provenance};
 use everygraph_format::verify::{Depth, verify};
@@ -15,10 +18,13 @@ use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
 use everygraph_oracle::rng::SplitMix64;
 
-use super::tests::{FailingSink, SMALL, SPILLING, all_options, read_back};
-use super::*;
-use crate::ids::MemoryScratch;
-use crate::text::{Delimiter, Header, TextOptions};
+use everygraph_ingest::build::*;
+use everygraph_ingest::hooks::{
+    BUILD_TUNING, BuildTuning, add_tuned, build_tuned, open_with_chunk,
+};
+use everygraph_ingest::ids::MemoryScratch;
+use everygraph_ingest::text::{Delimiter, Header, TextOptions};
+use support::build::{FailingSink, SMALL, SPILLING, all_options, read_back};
 
 /// One input row: its ends, its weight and its time in seconds.
 #[derive(Clone, Copy, Debug)]
@@ -85,7 +91,7 @@ struct Case<'t> {
     weight: bool,
     time: bool,
     budget: u64,
-    tuning: &'t Tuning,
+    tuning: &'t BuildTuning,
     in_adjacency: bool,
 }
 
@@ -116,7 +122,7 @@ fn build_chunked<K: ByteSink + Sync>(
         time: case.time.then(|| 3.into()),
         ..TextOptions::default()
     };
-    let reader = TextReader::open_with_chunk(MemorySource::new(text), &options, chunk).unwrap();
+    let reader = open_with_chunk(MemorySource::new(text), &options, chunk).unwrap();
     let memory = Memory::from(Arc::new(Budget::new(case.budget)));
     let mut options = BuildOptions::new(case.graph, NonZeroUsize::new(4).unwrap());
     options.in_adjacency = case.in_adjacency;
@@ -384,7 +390,7 @@ fn check_case(name: &str, rows: &[Row], case: &Case<'_>) -> Report {
     report
 }
 
-fn cases(directed: bool, budget: u64, tuning: &Tuning) -> Vec<Case<'_>> {
+fn cases(directed: bool, budget: u64, tuning: &BuildTuning) -> Vec<Case<'_>> {
     let mut out = Vec::new();
     for graph in all_options(directed) {
         for (weight, time) in [(true, true), (true, false), (false, true), (false, false)] {
@@ -401,16 +407,25 @@ fn cases(directed: bool, budget: u64, tuning: &Tuning) -> Vec<Case<'_>> {
     out
 }
 
-/// Every graph of the CI corpus, every option, weight and time, in memory.
+/// Every graph of the CI corpus, every option, weight and time, in memory. Four
+/// threads share the graphs, one in four each.
 #[test]
 fn the_stored_columns_are_the_oracle_s() {
-    for (i, spec) in specs(Tier::Ci).into_iter().enumerate() {
-        let g = generate(&spec);
-        let rows = rows_of(&g.src, &g.dst, widen(i));
-        for case in cases(g.directed, 1 << 30, &SMALL) {
-            check_case(&g.name, &rows, &case);
+    let all: Vec<_> = specs(Tier::Ci).into_iter().enumerate().collect();
+    std::thread::scope(|s| {
+        for k in 0..4 {
+            let all = &all;
+            s.spawn(move || {
+                for (i, spec) in all.iter().skip(k).step_by(4) {
+                    let g = generate(spec);
+                    let rows = rows_of(&g.src, &g.dst, widen(*i));
+                    for case in cases(g.directed, 1 << 30, &SMALL) {
+                        check_case(&g.name, &rows, &case);
+                    }
+                }
+            });
         }
-    }
+    });
 }
 
 /// The same with tiny buckets and a budget that makes the larger graphs spill.
@@ -448,7 +463,7 @@ fn columns_do_not_depend_on_threads_or_budget() {
     for directed in [false, true] {
         for graph in all_options(directed) {
             let mut seen = Vec::new();
-            for (budget, tuning) in [(1 << 30, &TUNING), (4 << 20, &SPILLING)] {
+            for (budget, tuning) in [(1 << 30, &BUILD_TUNING), (4 << 20, &SPILLING)] {
                 let case = Case {
                     graph,
                     weight: true,
@@ -513,7 +528,7 @@ fn the_transposition_fits_a_budget_below_one_column() {
         build_chunked(case, &text, MemorySource::new(Vec::new()), 1 << 10)
             .map(|(sink, report)| (sink.into_inner(), report))
     };
-    let (reference, _) = build(&case(1 << 30, &TUNING)).unwrap();
+    let (reference, _) = build(&case(1 << 30, &BUILD_TUNING)).unwrap();
     let (bytes, report) = build(&case(budget, &SPILLING)).unwrap();
     assert_eq!(report.regime, Regime::OnDisk);
     assert!(bytes == reference, "the budget changed the bytes");
@@ -535,7 +550,7 @@ fn a_failed_write_of_a_column_leaves_no_graph() {
             weight: true,
             time: true,
             budget: 1 << 30,
-            tuning: &TUNING,
+            tuning: &BUILD_TUNING,
             in_adjacency: true,
         };
         let sink = |ok| FailingSink {
@@ -600,19 +615,12 @@ fn the_in_adjacency_added_later_has_the_columns_the_build_writes() {
                 .iter()
                 .any(|(n, _)| n.contains("/arrow/"))
         );
-        for (budget, tuning) in [(1 << 30, &TUNING), (3 << 20, &SPILLING)] {
+        for (budget, tuning) in [(1 << 30, &BUILD_TUNING), (3 << 20, &SPILLING)] {
             let memory = Memory::from(Arc::new(Budget::new(budget)));
             let threads = NonZeroUsize::new(4).unwrap();
             let sink = MemorySource::new(without.clone());
-            let (sink, added) = super::transpose::add_tuned(
-                sink,
-                &memory,
-                &MemoryScratch,
-                threads,
-                &Silent,
-                tuning,
-            )
-            .unwrap();
+            let (sink, added) =
+                add_tuned(sink, &memory, &MemoryScratch, threads, &Silent, tuning).unwrap();
             assert!(added);
             let bytes = sink.into_inner();
             assert_eq!(sections(&bytes), sections(&reference), "{duplicates:?}");

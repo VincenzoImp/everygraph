@@ -280,19 +280,6 @@ impl<'s, S: Source> View<'s, S> {
         self.nodes.as_ref().map_or(v, |s| s.parents()[ix(v.into())])
     }
 
-    /// The view's id of parent node `p`, if the view keeps it.
-    #[must_use]
-    pub fn view_id(&self, p: u32) -> Option<u32> {
-        match &self.nodes {
-            _ if p >= self.parent.nodes() => None,
-            None => Some(p),
-            Some(s) => {
-                let r = s.ranks();
-                r.has(p).then(|| r.rank(p))
-            }
-        }
-    }
-
     /// Whether `other` keeps the same parent nodes under the same ids: what the out-
     /// and the in-view that one kernel reads must share.
     #[must_use]
@@ -318,12 +305,6 @@ impl<'s, S: Source> View<'s, S> {
     #[must_use]
     pub fn materialized_bytes(&self) -> u64 {
         self.raw.as_ref().map_or(0, Raw::held)
-    }
-
-    /// Whether the view runs on its own lists.
-    #[must_use]
-    pub fn is_materialized(&self) -> bool {
-        self.raw.is_some()
     }
 
     /// Copies the view's lists into a [`Raw`] copy in `memory`: from then on the view

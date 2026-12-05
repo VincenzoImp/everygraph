@@ -81,8 +81,8 @@ mod written;
 
 use std::io;
 
-use everygraph_core::ReadError;
 pub use everygraph_core::{AccessHint, ByteSource, MemorySource};
+use everygraph_core::{ReadError, SEGMENT_ALIGN};
 
 pub use file::FileSource;
 pub use file_range::FileRange;
@@ -104,6 +104,24 @@ fn check_bounds(offset: u64, len: usize, source_len: u64) -> Result<(), ReadErro
             len,
             source_len,
         }),
+    }
+}
+
+/// Bytes of a [`Bounce`]: 64 KiB.
+const BOUNCE: usize = 64 << 10;
+
+/// An aligned buffer for the parts of a direct read or write that are not aligned
+/// ([`FileSource`], [`BlockWriter`]). It is on the stack of the thread that copies, and
+/// only while it copies, so it is not heap outside the memory ledger that grows with the
+/// threads (#416). A longer copy is cut into pieces of [`BOUNCE`] bytes.
+#[repr(C, align(4096))]
+struct Bounce([u8; BOUNCE]);
+
+const _: () = assert!(align_of::<Bounce>() == SEGMENT_ALIGN);
+
+impl Bounce {
+    const fn new() -> Self {
+        Self([0; BOUNCE])
     }
 }
 

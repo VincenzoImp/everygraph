@@ -258,12 +258,7 @@ fn check_on<S: Source>(
     );
     for (v, &p) in parents.iter().enumerate() {
         assert_eq!(view.parent_id(v as u32), p);
-        assert_eq!(view.view_id(p), Some(v as u32));
     }
-    for p in (0..g.n()).filter(|p| parents.binary_search(p).is_err()) {
-        assert_eq!(view.view_id(p), None);
-    }
-    assert_eq!(view.view_id(g.n()), None);
     let kept: Vec<u64> = expected.iter().flatten().map(|&(e, _)| e).collect();
     let in_window = |i: u64| {
         ask.window
@@ -291,10 +286,10 @@ fn check_on<S: Source>(
     assert_eq!(s.as_slice().unwrap(), &sums[..]);
     assert_eq!(lists(f.view()), want, "mask, {ask:?}");
     assert_eq!(f.hold(2, &memory).unwrap(), ViewForm::Materialized);
-    assert!(f.view().is_materialized());
+    assert!(f.view().materialized_bytes() > 0);
     assert_eq!(lists(f.view()), want, "materialized, {ask:?}");
     assert_eq!(f.hold(1, &memory).unwrap(), ViewForm::Mask);
-    assert!(!f.view().is_materialized());
+    assert_eq!(f.view().materialized_bytes(), 0);
 }
 
 fn ask(rng: &mut Rng, n: u32) -> Ask {

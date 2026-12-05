@@ -60,6 +60,7 @@ mod decompress;
 mod detect;
 mod parse;
 mod time;
+pub(crate) mod tuning;
 
 use std::alloc::Allocator;
 use std::fmt;
@@ -72,6 +73,7 @@ use everygraph_core::{ByteSource, Pages, ReadError, par, widen};
 pub use parse::{Ids, Strings};
 
 use crate::ids::Buf;
+use tuning::{TUNING, Tuning};
 
 /// How fields are separated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -498,36 +500,6 @@ impl From<ReadError> for TextError {
     }
 }
 
-/// Sizes that tests shrink to reach every boundary case with small inputs.
-#[derive(Clone, Copy, Debug)]
-struct Tuning {
-    /// Plain-text chunk; a multiple of the page size in production.
-    chunk: usize,
-    /// Read past the end of a chunk in steps of this many bytes.
-    step: usize,
-    /// Decompressed text is parsed this many bytes at a time.
-    window: usize,
-    /// Pieces of a window parsed in parallel.
-    piece: usize,
-    /// Longest valid line.
-    max_line: usize,
-    /// Most rows of a piece of a block ([`TextReader::read_block_into`]).
-    piece_rows: usize,
-    /// Compressed bytes of zstd frames decoded in parallel at once.
-    zstd_group: u64,
-}
-
-const TUNING: Tuning = Tuning {
-    chunk: 4 << 20,
-    step: 64 << 10,
-    window: 32 << 20,
-    piece: 4 << 20,
-    max_line: 1 << 20,
-    // With two 8-byte ids, the rows of a piece take 512 KiB.
-    piece_rows: 1 << 15,
-    zstd_group: 16 << 20,
-};
-
 /// Bytes looked at by [`TextReader::open`].
 const SAMPLE: usize = 64 << 10;
 
@@ -561,7 +533,11 @@ impl<S: ByteSource + Sync> TextReader<S> {
         Self::open_tuned(source, options, TUNING)
     }
 
-    fn open_tuned(source: S, options: &TextOptions, tuning: Tuning) -> Result<Self, TextError> {
+    pub(crate) fn open_tuned(
+        source: S,
+        options: &TextOptions,
+        tuning: Tuning,
+    ) -> Result<Self, TextError> {
         let compression = decompress::detect(&source)?;
         let mut sample = Vec::new();
         let complete = {
@@ -613,7 +589,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
         self.tuning.chunk
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     pub(crate) fn open_with_chunk(
         source: S,
         options: &TextOptions,
@@ -1006,6 +982,14 @@ pub struct BlockBuffers {
     part: parse::Partial,
 }
 
+#[cfg(feature = "test-hooks")]
+impl BlockBuffers {
+    /// Bytes held, with the room reserved: [`TextReader::block_memory`] at any time.
+    pub(crate) fn held(&self) -> u64 {
+        widen(self.text.capacity()) + parse::heap_bytes(&self.part.batch)
+    }
+}
+
 /// The rows of one block, piece by piece ([`TextReader::read_block_into`]).
 #[derive(Debug)]
 pub struct Pieces<'r, 'b> {
@@ -1174,6 +1158,3 @@ fn find(byte: u8, haystack: &[u8]) -> Option<usize> {
 fn rfind(byte: u8, haystack: &[u8]) -> Option<usize> {
     haystack.iter().rposition(|&b| b == byte)
 }
-
-#[cfg(test)]
-mod tests;

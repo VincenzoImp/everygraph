@@ -1,10 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Hostile indexes: each breaks one rule of `parse`, and each
-//! must be refused. The good index is built field by field, so that the header
-//! may disagree with the parts.
+//! Hostile indexes: each breaks one rule of `AdjacencyIndex::parse`, and each must be
+//! refused. The good index is built field by field, as `docs/spec/eg-adjacency.md`
+//! lays it out, with an Elias–Fano writer of its own, so that the header may disagree
+//! with the parts.
 
-use super::*;
+use everygraph_format::adjacency::{AdjacencyIndex, FormatError, encode};
+
+const MAGIC: [u8; 8] = *b"EGADJIDX";
+const VERSION: u32 = 1;
+const HEADER_BYTES: usize = 48;
+const FLAG_EVENTS: u32 = 1 << 1;
+
+fn pad8(n: usize) -> usize {
+    n.div_ceil(8) * 8
+}
+
+/// Appends the Elias–Fano form of `values` for `universe`: `l` low bits each (`l` the
+/// floor of `log2(universe / len)`, 0 below 2), then a one at `(x >> l) + i` for the
+/// `i`-th value, both in little-endian 64-bit words. A one whose position collides is
+/// lost, as hostile values may make it.
+fn write_elias_fano(values: &[u64], universe: u64, out: &mut Vec<u8>) {
+    let len = values.len() as u64;
+    let quotient = universe / len.max(1);
+    let l = if quotient < 2 { 0 } else { quotient.ilog2() };
+    let mut low = vec![0u64; usize::try_from((len * u64::from(l)).div_ceil(64)).unwrap()];
+    let mut high = vec![0u64; usize::try_from((len + (universe >> l)).div_ceil(64)).unwrap()];
+    for (i, &x) in values.iter().enumerate() {
+        for b in 0..l {
+            if (x >> b) & 1 == 1 {
+                let bit = i * l as usize + b as usize;
+                low[bit / 64] |= 1 << (bit % 64);
+            }
+        }
+        let h = usize::try_from(x >> l).unwrap() + i;
+        high[h / 64] |= 1 << (h % 64);
+    }
+    for w in low.iter().chain(&high) {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+}
 
 /// An index as fields; `bytes()` lays them out as the specification says.
 #[derive(Clone)]
@@ -55,8 +90,8 @@ impl Raw {
         out.resize(pad8(out.len()), 0);
         out.extend_from_slice(&self.codecs);
         out.resize(pad8(out.len()), 0);
-        EliasFano::with_universe(&self.byte_offsets, self.data_bytes).write(&mut out);
-        EliasFano::with_universe(&self.entry_offsets, self.entries).write(&mut out);
+        write_elias_fano(&self.byte_offsets, self.data_bytes, &mut out);
+        write_elias_fano(&self.entry_offsets, self.entries, &mut out);
         out
     }
 
@@ -73,7 +108,7 @@ fn refused(bytes: &[u8]) -> FormatError {
 
 #[test]
 fn the_good_index_is_what_the_encoder_writes() {
-    let encoded = super::super::encode(&[0, 4, 4, 8], &[1, 2, 3, 4, 0, 1, 3, 5]).unwrap();
+    let encoded = encode(&[0, 4, 4, 8], &[1, 2, 3, 4, 0, 1, 3, 5]).unwrap();
     assert_eq!(encoded.data.len(), 10);
     assert_eq!(good().bytes(), encoded.index);
     assert!(AdjacencyIndex::parse(&good().bytes()).is_ok());
@@ -97,7 +132,6 @@ fn hostile_headers_are_refused() {
     }
     let events = AdjacencyIndex::parse(&g.with(|r| r.flags = FLAG_EVENTS)).unwrap();
     assert!(events.has_events());
-    assert_eq!(events.write(), g.with(|r| r.flags = FLAG_EVENTS));
     let mut longer = b.clone();
     longer.extend_from_slice(&[0; 8]);
     assert!(matches!(refused(&longer), FormatError::Length { .. }));
@@ -175,6 +209,11 @@ fn hostile_offsets_are_refused() {
     let mut padding = b.clone();
     padding[high + 7] |= 1 << 7;
     invalid(padding);
+    // Padding of the low part: the byte offsets' low word (after the 8 bytes of block
+    // starts and the 8 of codecs) holds four 1-bit values; bit 63 is padding.
+    let mut low_padding = b.clone();
+    low_padding[HEADER_BYTES + 16 + 7] |= 1 << 7;
+    invalid(low_padding);
     // Values: not starting at 0, not ending at the total, decreasing (a low bit:
     // 5 then 4 keeps every high bit, so the ones count is right).
     invalid(g.with(|r| r.entry_offsets = vec![1, 4, 4, 8]));

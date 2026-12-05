@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::sync::Arc;
+//! Segmented vectors and columns against a `Vec` model, under budgets that refuse.
 
-use super::*;
-use crate::memory::{Budget, InsufficientBudget};
-use crate::test_support::Lcg;
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
 
-fn budget(limit: u64) -> (Arc<Budget>, Memory) {
-    let budget = Arc::new(Budget::new(limit));
-    let memory = Memory::from(Arc::clone(&budget));
-    (budget, memory)
-}
+use std::fmt;
+use std::num::NonZeroUsize;
+
+mod support;
+
+use everygraph_core::*;
+use support::{Lcg, budget};
 
 /// A vector of `len` copies of `value`.
 fn filled<T: Copy>(
@@ -25,23 +30,37 @@ fn filled<T: Copy>(
 }
 
 /// The invariants every operation must keep: the reservation is the capacity in
-/// bytes, segments but the last are full-sized, and the elements match `model`.
-fn check<T: Copy + PartialEq + fmt::Debug>(vec: &SegVec<T>, model: &[T]) {
-    let allocated: u64 = vec
-        .segments
-        .iter()
-        .map(|segment| SegVec::<T>::bytes_of(segment.capacity()))
-        .sum();
-    assert_eq!(vec.reserved_bytes(), allocated, "reserved = allocated");
-    assert_eq!(allocated, SegVec::<T>::bytes_of(vec.capacity()));
-    if let Some((_, full)) = vec.segments.split_last() {
-        assert!(full.iter().all(|s| s.capacity() == vec.segment_len()));
+/// bytes, every used segment but the last is full, and every accessor (by index,
+/// by slice, by segment, by iterator) sees the elements of `model`.
+fn check<T: Copy + PartialEq + fmt::Debug>(vec: &mut SegVec<T>, model: &[T]) {
+    let bytes = vec.capacity() as u64 * size_of::<T>() as u64;
+    assert_eq!(vec.reserved_bytes(), bytes, "reserved = capacity");
+    assert!(vec.capacity() >= vec.len());
+    let segments: Vec<&[T]> = vec.segments().collect();
+    if let Some((_, full)) = segments.split_last() {
+        assert!(full.iter().all(|s| s.len() == vec.segment_len()));
     }
-    assert!(vec.segments.iter().all(|s| s.capacity() > 0));
     assert_eq!(vec.len(), model.len());
     assert!(vec.iter().eq(model.iter()));
-    let segments: Vec<&[T]> = vec.segments().collect();
     assert_eq!(segments.concat(), model);
+    let one = (segments.len() <= 1).then_some(model);
+    assert_eq!(vec.as_slice(), one);
+    assert_eq!(vec.is_empty(), model.is_empty());
+    for (i, value) in model.iter().enumerate() {
+        assert_eq!(vec[i], *value, "index {i}");
+    }
+    for i in 0..=model.len() {
+        assert_eq!(vec.get(i), model.get(i), "get {i}");
+        assert_eq!(
+            vec.get_mut(i).copied(),
+            model.get(i).copied(),
+            "get_mut {i}"
+        );
+    }
+    assert_eq!(
+        vec.as_mut_slice().map(|s| s.to_vec()),
+        one.map(<[T]>::to_vec)
+    );
 }
 
 /// Random operations against a `Vec` model, under a budget tight enough that some
@@ -80,9 +99,10 @@ fn random_operations_keep_the_books_exact() {
                     }
                     6 => {
                         vec.shrink_to_fit();
+                        assert!(vec.capacity() <= model.len().next_multiple_of(vec.segment_len()));
                         Ok(())
                     }
-                    7 => vec.try_clone().map(|copy| check(&copy, &model)),
+                    7 => vec.try_clone().map(|mut copy| check(&mut copy, &model)),
                     _ => {
                         if let Some(i) = model.len().checked_sub(1).map(|n| rng.below(n + 1)) {
                             vec[i] = value;
@@ -95,7 +115,7 @@ fn random_operations_keep_the_books_exact() {
                     assert!(matches!(error, MemoryError::Budget(_)), "{error}");
                     assert_eq!(model, before, "a refused operation changes nothing");
                 }
-                check(&vec, &model);
+                check(&mut vec, &model);
                 assert_eq!(budget.used(), vec.reserved_bytes());
                 assert!(budget.peak() <= limit);
             }

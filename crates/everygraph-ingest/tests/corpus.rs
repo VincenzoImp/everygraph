@@ -7,14 +7,16 @@
 
 #![forbid(unsafe_code)]
 
+mod support;
+
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::MemorySource;
 use everygraph_ingest::text::{
     Batch, Column, Header, IdType, OnInvalid, TextError, TextOptions, TextReader, TimeUnit,
 };
+use support::gzip;
 
 fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus")
@@ -112,12 +114,6 @@ fn read(
     let reader = TextReader::open(MemorySource::new(bytes), options)?;
     let out = reader.read(|batch| batch)?;
     Ok((out.batches, out.summary))
-}
-
-fn gzip(bytes: &[u8]) -> Vec<u8> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(bytes).unwrap();
-    encoder.finish().unwrap()
 }
 
 fn zstd(bytes: &[u8]) -> Vec<u8> {

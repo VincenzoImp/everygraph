@@ -41,7 +41,6 @@ fn rank_intervals_have_their_binomial_confidence() {
     assert_eq!((i.low, i.high), (2.0, 9.0));
     let three = median_interval(&[3.0, 1.0, 2.0], 0.95).expect("values");
     assert_eq!((three.low, three.high, three.confidence), (1.0, 3.0, 0.75));
-    assert!(!three.is_95());
     // Large n: no underflow, and the interval narrows towards the middle.
     let many: Vec<f64> = (0..5000).map(f64::from).collect();
     let i = median_interval(&many, 0.95).expect("values");

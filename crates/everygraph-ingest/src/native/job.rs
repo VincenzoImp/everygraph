@@ -8,7 +8,7 @@
 //!
 //! A later run trusts the directory only through these steps, in this order, so that a
 //! crash at any moment leaves a state that the next run reads correctly. The model in
-//! `crash_tests` replays every crash state of every step, ALICE-style.
+//! `tests/crash.rs` replays every crash state of every step, ALICE-style.
 //!
 //! 1. A kept file is written and synced before a manifest names it.
 //! 2. The manifest is written to `manifest.json.tmp`, synced, and renamed over
@@ -1584,7 +1584,3 @@ fn still_named(file: &File, path: &Path) -> io::Result<bool> {
         Ok(true)
     }
 }
-
-#[cfg(test)]
-#[path = "crash_tests.rs"]
-mod crash_tests;

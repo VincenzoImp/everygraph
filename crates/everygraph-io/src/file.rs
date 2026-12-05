@@ -3,26 +3,21 @@
 //! [`FileSource`]: positional reads of a file, through the page cache (`pread`) or
 //! around it (direct I/O).
 
-use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-use everygraph_core::{AccessHint, AlignedBuf, ByteSource, ReadError, SEGMENT_ALIGN};
+use everygraph_core::{AccessHint, ByteSource, ReadError, SEGMENT_ALIGN};
 
-use crate::{backend_error, check_bounds, sys};
+use crate::{BOUNCE, Bounce, backend_error, check_bounds, sys};
 
 const ALIGN: u64 = SEGMENT_ALIGN as u64;
 
 /// Largest single direct read: 8 MiB, the lab's per-worker chunk. A longer read is
 /// issued as consecutive requests of this size.
 const REQUEST: usize = 8 << 20;
-
-/// Size of the per-thread bounce buffer for the parts of a direct read that are not
-/// aligned: 1 MiB.
-const BOUNCE: usize = 1 << 20;
 
 /// Bytes of direct reads one source lets be in flight at once: 32 MiB. A thread whose
 /// read would exceed it waits until enough reads have finished (one read always goes).
@@ -151,42 +146,28 @@ impl FileSource {
         if buf.is_empty() {
             return Ok(());
         }
-        BOUNCE_BUF.with_borrow_mut(|slot| {
-            if slot.is_none() {
-                *slot = Some(AlignedBuf::try_zeroed(BOUNCE).map_err(io::Error::other)?);
+        let mut bounce = Bounce::new();
+        let (mut buf, mut offset) = (buf, offset);
+        while !buf.is_empty() {
+            let start = offset / ALIGN * ALIGN;
+            let skip = usize::try_from(offset - start).unwrap_or(0);
+            let wanted = (skip + buf.len())
+                .next_multiple_of(SEGMENT_ALIGN)
+                .min(BOUNCE);
+            let got = {
+                let _slot = self.in_flight.enter(wanted as u64);
+                sys::read_up_to(&self.file, &mut bounce.0[..wanted], start)?
+            };
+            let n = got.saturating_sub(skip).min(buf.len());
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
             }
-            let bounce = slot
-                .as_mut()
-                .map(AlignedBuf::as_mut_slice)
-                .unwrap_or_default();
-            let (mut buf, mut offset) = (buf, offset);
-            while !buf.is_empty() {
-                let start = offset / ALIGN * ALIGN;
-                let skip = usize::try_from(offset - start).unwrap_or(0);
-                let wanted = (skip + buf.len())
-                    .next_multiple_of(SEGMENT_ALIGN)
-                    .min(BOUNCE);
-                let got = {
-                    let _slot = self.in_flight.enter(wanted as u64);
-                    sys::read_up_to(&self.file, &mut bounce[..wanted], start)?
-                };
-                let n = got.saturating_sub(skip).min(buf.len());
-                if n == 0 {
-                    return Err(io::ErrorKind::UnexpectedEof.into());
-                }
-                buf[..n].copy_from_slice(&bounce[skip..skip + n]);
-                buf = &mut buf[n..];
-                offset += n as u64;
-            }
-            Ok(())
-        })
+            buf[..n].copy_from_slice(&bounce.0[skip..skip + n]);
+            buf = &mut buf[n..];
+            offset += n as u64;
+        }
+        Ok(())
     }
-}
-
-// TODO(#416): 1 MiB per thread that ever bounced, kept until the thread
-// exits, outside the memory accountant.
-thread_local! {
-    static BOUNCE_BUF: RefCell<Option<AlignedBuf>> = const { RefCell::new(None) };
 }
 
 /// The bytes of direct reads in flight on one source, bounded by [`MAX_IN_FLIGHT`].

@@ -35,9 +35,10 @@ use everygraph_io::faults::{Faults, Faulty, FaultyWriter, Op, Plan};
 use everygraph_io::{FileSource, MmapSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
 
-#[path = "support/stores.rs"]
-mod stores;
-use stores::{Quick, Unsynced};
+mod support;
+
+use support::names;
+use support::stores::{Quick, Unsynced};
 
 /// The job's scratch, with every write and read of its files counted in one plan.
 struct FaultyScratch<'a> {
@@ -178,15 +179,6 @@ fn build(
         let _ = job.fail(false);
     }
     (outcome.map(drop), faults)
-}
-
-fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
 }
 
 /// The error's kind and, for an I/O error, what the system said.

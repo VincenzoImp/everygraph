@@ -27,7 +27,7 @@ use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
 use everygraph_oracle::projection::Projection;
 use proptest::prelude::*;
-use support::{MIRI, config};
+use support::{MIRI, config, csr};
 
 /// The counts of § 3.3, from the lists, written without the crate's code.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,14 +94,6 @@ fn naive(lists: &[Vec<u32>]) -> Naive {
 /// A binding of the sections a record was counted from; any value serves here.
 const BOUND: [u8; 32] = [7; 32];
 
-fn csr(lists: &[Vec<u32>]) -> (Vec<u64>, Vec<u32>) {
-    let mut offsets = vec![0u64];
-    for l in lists {
-        offsets.push(offsets.last().unwrap() + l.len() as u64);
-    }
-    (offsets, lists.concat())
-}
-
 /// The statistics as a writer computes them: the profile of the streaming encoder, the
 /// list counts list by list.
 fn written(lists: &[Vec<u32>]) -> AdjacencyStats {
@@ -114,6 +106,10 @@ fn written(lists: &[Vec<u32>]) -> AdjacencyStats {
         builder.push(d, record.len() as u64).unwrap();
         counts.add_list(v as u32, list.iter().copied());
     }
+    assert_eq!(
+        builder.entries(),
+        lists.iter().map(Vec::len).sum::<usize>() as u64
+    );
     AdjacencyStats::new(builder.profile(), counts)
 }
 
@@ -317,4 +313,12 @@ fn records_a_reader_cannot_use_read_as_absent() {
     longer.extend_from_slice(&[0xCD; 16]);
     assert_eq!(parse(&longer, &BOUND), Ok(None));
     assert_eq!(parse(&good, &[8; 32]), Ok(None));
+}
+
+/// The longest `.stats` section is that of a graph with the most ranges: 2^32 − 1
+/// nodes.
+#[test]
+fn the_longest_section_is_that_of_the_most_ranges() {
+    assert_eq!(AdjacencyStats::section_bytes(u32::MAX), MAX_SECTION_BYTES);
+    assert!((0..20).all(|k| AdjacencyStats::section_bytes(1 << k) <= MAX_SECTION_BYTES));
 }

@@ -405,7 +405,7 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
 /// The first block of the index of each block of out-lists the transposition reads,
 /// then the index's block count: runs of the index's blocks of at least `block_entries`
 /// entries, the last one shorter.
-pub(super) fn block_runs(index: &AdjacencyIndex, block_entries: u64) -> Vec<usize> {
+pub(crate) fn block_runs(index: &AdjacencyIndex, block_entries: u64) -> Vec<usize> {
     let entry = |b: usize| {
         let v = index.block_nodes(b).start;
         index.entry_offset(NodeId::new(v)).get()
@@ -653,7 +653,7 @@ where
     add_tuned(sink, memory, scratch, threads, progress, &TUNING)
 }
 
-pub(super) fn add_tuned<K, Sc>(
+pub(crate) fn add_tuned<K, Sc>(
     sink: K,
     memory: &Memory,
     scratch: &Sc,

@@ -54,6 +54,7 @@ step clippy-community-wasm cargo clippy -p everygraph-community --target wasm32-
 step clippy-map-wasm cargo clippy -p everygraph-map --target wasm32-unknown-unknown -- -D warnings
 step clippy-query-wasm cargo clippy -p everygraph-query --target wasm32-unknown-unknown -- -D warnings
 step deny cargo deny check
+step machete cargo machete crates tools bench/references
 step doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 step canary python3 tools/check_portability_canary.py
 step fuzz-replay tools/fuzz.sh replay
@@ -68,7 +69,7 @@ step nested-crates tools/check_nested_crates.sh
 if [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; then step msrv cargo +1.100 test --workspace --locked; fi
 if [ $miri = 1 ]; then
   step miri-core cargo +nightly miri test -p everygraph-core --no-default-features -- --skip full_size
-  step miri-format cargo +nightly miri test -p everygraph-format --test adjacency
+  step miri-format cargo +nightly miri test -p everygraph-format --test adjacency --test adjacency_index
   step tsan python3 tools/check_tsan.py
 fi
 [ $oracle = 1 ] && step oracle oracle/run-ci.sh

@@ -15,7 +15,10 @@ use std::alloc::Global;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use everygraph_core::{Budget, InsufficientBudget, Kept, Memory, MemoryKind, Pages, par};
+use everygraph_core::{
+    Budget, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages, ScratchPool,
+    ledger_within, par, reserve,
+};
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
 
@@ -77,6 +80,11 @@ fn a_claim_or_a_reservation_the_root_lacks_is_refused() {
     assert_eq!(root.used(), 700);
     let second = Arc::new(Budget::within(&root, 1_000, 100).unwrap());
     let memory = Memory::from(Arc::clone(&second));
+    assert_eq!(
+        memory.reserve("ranks", ANON, 301).unwrap_err(),
+        InsufficientBudget::new("ranks", 301, 300),
+        "what is left of the claim counts as available"
+    );
     let held = memory.reserve("ranks", ANON, 250).unwrap();
     assert_eq!(memory.available(), 50);
     assert_eq!(
@@ -194,4 +202,88 @@ fn the_root_report_balances_whatever_the_order_of_release() {
         "{:?}",
         report.purposes
     );
+}
+
+/// The ledger a budget leaves beside the reserve is the largest that fits, over budgets
+/// from below the reserve to far above it; the reserve grows with each of its terms.
+#[test]
+fn the_ledger_within_a_budget_is_the_largest_that_fits() {
+    assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
+    assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
+    assert_eq!(reserve(0, 512, 0), PROCESS_RESERVE + 1);
+    assert_eq!(reserve(0, 512, 1), PROCESS_RESERVE + 2);
+    // The largest inputs do not overflow; on 64-bit targets the thread term alone saturates.
+    let largest = reserve(usize::MAX, u64::MAX, u64::MAX);
+    assert!(largest >= u64::MAX / 512, "{largest}");
+    if usize::BITS == 64 {
+        assert_eq!(largest, u64::MAX);
+    }
+    for threads in [0, 1, 7] {
+        for mapped in [0, 1, 4_095, 1 << 30] {
+            let base = reserve(threads, mapped, 0);
+            for budget in [
+                0,
+                base - 1,
+                base,
+                base + 1,
+                base + 513,
+                base + 100_003,
+                1 << 40,
+            ] {
+                let ledger = ledger_within(budget, threads, mapped);
+                let largest = |l: u64| l + reserve(threads, mapped, l) <= budget;
+                assert!(
+                    budget < base || largest(ledger),
+                    "{budget} {threads} {mapped}"
+                );
+                assert!(
+                    !largest(ledger + 1),
+                    "{budget} {threads} {mapped}: {ledger} is not the largest"
+                );
+                if budget < base {
+                    assert_eq!(ledger, 0);
+                }
+            }
+        }
+    }
+}
+
+/// A user's budget raises the limit of the process's root, never lowers it.
+#[test]
+fn raising_a_limit_never_lowers_it() {
+    let root = Budget::new(1_000);
+    root.raise_to(500);
+    assert_eq!(root.limit(), 1_000);
+    root.raise_to(4_000);
+    assert_eq!(root.limit(), 4_000);
+}
+
+/// A reservation resized up or down holds exactly the size asked for.
+#[test]
+fn a_resized_reservation_holds_the_new_size() {
+    let budget = Arc::new(Budget::new(1_000));
+    let memory = Memory::from(Arc::clone(&budget));
+    let mut held = memory.reserve("ranks", ANON, 100).unwrap();
+    for bytes in [300, 300, 40, 0, 1_000] {
+        held.try_resize(bytes).unwrap();
+        assert_eq!((held.bytes(), budget.used()), (bytes, bytes));
+    }
+}
+
+/// A scratch pool reserves its buffers whole, and lends each one filled.
+#[test]
+fn a_scratch_pool_reserves_every_slot() {
+    for (slots, len) in [(3, 100), (1, 0)] {
+        let budget = Arc::new(Budget::new(10_000));
+        let memory = Memory::from(Arc::clone(&budget));
+        let pool = ScratchPool::try_new(&memory, "tables", slots, len, 7_u32).unwrap();
+        assert_eq!(
+            (pool.slots(), pool.len(), pool.is_empty()),
+            (slots, len, len == 0)
+        );
+        assert_eq!(budget.used(), (slots * len * 4) as u64);
+        assert_eq!(pool.reserved_bytes(), budget.used());
+        let seen = pool.with(|buffer| buffer.to_vec()).unwrap();
+        assert_eq!(seen, vec![7; len]);
+    }
 }
