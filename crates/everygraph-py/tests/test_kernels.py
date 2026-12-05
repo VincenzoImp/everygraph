@@ -163,7 +163,8 @@ def test_a_kernel_that_does_not_fit_is_refused_with_the_smallest_budget(small, v
     text = str(e.value)
     # All it needs comes first, never less than the budget; then the state, its arithmetic.
     assert doc["needs_bytes"] == smallest > doc["budget_bytes"]
-    assert text.startswith(f"pagerank() needs {eg._text.size(smallest)}: ")
+    # A small graph runs on one thread: what it needs is the smallest budget.
+    assert text.startswith(f"pagerank() needs {eg._text.size(smallest)} on 1 thread: ")
     assert f"for per-node state ({g.num_nodes:,} nodes × {doc['arithmetic']['bytes_each']} bytes)" in " ".join(text.split())
     flat = " ".join(text.split())
     assert "; the budget is 64 B. The edges stay on disk either way." in flat
@@ -201,11 +202,13 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)
     assert str(e.value).splitlines()[-1] == "Nothing was changed."
     document = {**g.explain("pagerank", memory=64).refusal, "when": "checkpoint"}
-    fields = {"document": json.dumps(document), "state_bytes": 8 * g.num_nodes, "what": "per-node state", "on_disk": 1}
+    needs = f"needs {eg._text.size(document['smallest_budget_bytes'])}, now counted exactly"
+    fields = {"document": json.dumps(document), "needs": needs, "on_disk": 1}
     counted = _errors.from_plan(fields, "pagerank", "this graph")
     validate(counted.to_dict(), "urn:everygraph:schema:error:1")
     assert counted.to_dict()["when"] == "checkpoint"
     assert counted.smallest_budget_bytes == document["smallest_budget_bytes"]
+    assert " ".join(str(counted).split()).startswith(f"pagerank() cannot go on: it {needs}; the budget is 64 B.")
 
 
 def directed_graphs():
@@ -339,19 +342,23 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     # The step table of `design/preview/api.md` and `notebook.html`, cell 3.
     lines = repr(plan).splitlines()
     assert lines[0] == "Plan for pagerank() on the graph — damping 0.85, max_iter 100, precision full, tol 0.000001"
-    assert lines[1].startswith("  fits     peak ") and lines[1].endswith(" of 1.0 GB budget")
-    assert lines[2] == "" and lines[3].startswith("  1  keep per-node state") and "memory" in lines[3]
+    # Where the budget came from, as Python takes it; the regime and its reason (P-6).
+    assert lines[1].startswith("  fits     peak ") and lines[1].endswith(" of 1.0 GB budget (memory=)")
+    assert lines[2] == "  plan     in memory — the graph fits the memory budget"
+    assert lines[3] == "" and lines[4].startswith("  1  keep per-node state") and "memory" in lines[4]
     # Work in passes over the edges (ux-contract P-8): the iterations bound them.
-    assert lines[4].startswith("  2  compute ranks") and lines[4].endswith("passes")
-    assert " at most 10" in lines[4]
-    assert lines[5] == ""
-    assert lines[6].startswith(f"  why      {g.num_nodes:,} nodes × ") and lines[6].endswith(" of state")
+    assert lines[5].startswith("  2  compute ranks") and lines[5].endswith("passes")
+    assert " at most 10" in lines[5]
+    assert lines[6:8] == ["", "  stages"] and lines[8].startswith("    pagerank, at its peak ")
+    why = next(line for line in lines if line.startswith("  why "))
+    assert why.startswith(f"  why      {g.num_nodes:,} nodes × ") and why.endswith(" of state")
     assert lines[-1].startswith("  threads  ")
     assert "seconds" not in plan.to_dict()["phases"][0] and "seconds" not in plan.estimate
     # A plan that does not fit is returned, not raised.
     small_budget = g.explain("pagerank", memory=64)
     assert not small_budget.fits and small_budget.refusal["error"] == "InsufficientBudget"
-    assert "Ways forward:" in repr(small_budget)
+    # Its ways forward are Python calls.
+    assert repr(small_budget).split("Ways forward:\n")[1].startswith('    g.pagerank(memory="')
     with pytest.raises(ValueError, match="operation"):
         g.explain("no_such_operation")
 

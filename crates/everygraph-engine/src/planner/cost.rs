@@ -52,6 +52,8 @@ pub(super) struct Cost {
     pub buffers: u64,
     /// The readers at once that `buffers` holds.
     pub readers: u64,
+    /// The bytes each reader holds, when `buffers` is the readers' alone; else 0.
+    pub per_reader: u64,
     /// The raw copy of the adjacency, decoded into the budget.
     pub raw: Holder,
     /// In-lists built from the out-lists, held beside the kernel's state.
@@ -178,6 +180,7 @@ impl Cost {
                 cost.data += file_inn.map_or(0, |i| i.data_bytes);
                 if needs.reads(Rep::Degrees) {
                     cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
+                    cost.per_reader = 0;
                     // The degrees in the projection: one array.
                     cost.pages += pages.most(1);
                 }
@@ -282,7 +285,7 @@ impl Cost {
         // lower bound of the plan of whatever it counts, so a refusal before any work
         // never refuses a run that would have fitted.
         let count = |name| counted?.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
-        let ahead = call.entry().checkpoint && counted.is_none();
+        let ahead = call.entry().checkpoint.is_some() && counted.is_none();
         let mut kernel: Vec<Holder> = work
             .holders
             .iter()
@@ -301,6 +304,7 @@ impl Cost {
             kernel,
             buffers: work.readers * workers * reader,
             readers: work.readers * workers * (1 + u64::from(inn.is_some())),
+            per_reader: reader,
             raw,
             inn: Holder::none(Rep::InLists),
             projection: Holder::none(Rep::Projection),
@@ -354,7 +358,8 @@ impl Cost {
     pub fn holders(&self) -> Vec<Holder> {
         let mut phase = self.kernel.clone();
         phase.extend([
-            Holder::upper("read buffers", self.buffers),
+            Holder::upper("read buffers", self.buffers)
+                .times(self.buffers / self.per_reader.max(1), self.per_reader),
             self.raw,
             self.inn,
             self.projection,
@@ -392,7 +397,8 @@ pub(super) fn streamed(
         .saturating_sub(fixed);
     let readers = usize::try_from(cost.readers).unwrap_or(usize::MAX);
     let window = reads.unwrap_or_else(|| Compressed::window_for(left, readers));
-    cost.buffers = cost.readers.saturating_mul(each(window));
+    cost.per_reader = each(window);
+    cost.buffers = cost.readers.saturating_mul(cost.per_reader);
     (cost, window)
 }
 
