@@ -33,7 +33,7 @@ pub struct BuildInput {
     pub python: String,
 }
 
-/// The plan of a build ([`build`]).
+/// The plan of a build ([`build()`]).
 #[derive(Clone, Debug)]
 pub struct BuildPlan {
     input: BuildInput,
@@ -138,29 +138,28 @@ fn holder(n: &Need) -> Holder {
     }
 }
 
-/// P-13: `full` does not fit its budget. A build has no bound before its input is read:
+/// P-13: `plan` does not fit its budget. A build has no bound before its input is read:
 /// the way forward is the least it needs.
-fn refusal(full: &BuildPlan) -> Refusal {
-    let machine = full.machine.memory.map(|m| m.total());
-    let needs = full.peak_bytes();
-    let smallest = needs;
-    let beyond_machine = machine.is_some_and(|m| smallest > m);
+fn refusal(plan: &BuildPlan) -> Refusal {
+    let machine = plan.machine.memory.map(|m| m.total());
+    let needs = plan.peak_bytes();
+    let beyond_machine = machine.is_some_and(|m| needs > m);
     let way = if beyond_machine {
-        let at_least = format!("a machine with at least {} of memory", typed(smallest));
+        let at_least = format!("a machine with at least {} of memory", typed(needs));
         Way {
             command: at_least.clone(),
             python: at_least,
             note: String::new(),
-            needs_bytes: Some(smallest),
+            needs_bytes: Some(needs),
         }
     } else {
         let note = format!(
             "the least it needs ({}); the {PER_NODE} need more, by the input",
-            in_threads(full.threads.get())
+            in_threads(plan.threads.get())
         );
-        budget_way(&full.input.python, smallest, &note)
+        budget_way(&plan.input.python, needs, &note)
     };
-    let parts = full
+    let parts = plan
         .stages
         .iter()
         .find(|s| s.bytes == needs)
@@ -168,17 +167,17 @@ fn refusal(full: &BuildPlan) -> Refusal {
     let words = format!(
         "needs {} on {}: {parts}",
         size(needs),
-        in_threads(full.threads.get())
+        in_threads(plan.threads.get())
     );
     let mut why = format!("{INGEST} {words}.");
     match machine {
         Some(m) if beyond_machine => why.push_str(&format!(
             " The budget is {}, and this machine has {} of memory in all, so no budget \
              on it is enough.",
-            size(full.budget),
+            size(plan.budget),
             size(m)
         )),
-        _ => why.push_str(&format!(" The budget is {}.", size(full.budget))),
+        _ => why.push_str(&format!(" The budget is {}.", size(plan.budget))),
     }
     Refusal {
         error: "InsufficientBudget",
@@ -189,7 +188,7 @@ fn refusal(full: &BuildPlan) -> Refusal {
             needs_bytes: needs,
             needs: words,
             on_disk: false,
-            budget_bytes: full.budget,
+            budget_bytes: plan.budget,
             smallest_budget_bytes: None,
             beyond_machine,
             nodes: 0,

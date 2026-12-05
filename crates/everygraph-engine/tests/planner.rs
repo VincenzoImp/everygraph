@@ -5592,7 +5592,7 @@ proptest! {
             for (h, n) in ledger.iter().zip(kept) {
                 prop_assert_eq!((h.name, h.least, h.most, h.elastic), (n.name, n.least, n.most, n.elastic));
             }
-            let planned: u64 = ledger.iter().map(|h| h.planned()).sum();
+            let planned: u64 = ledger.iter().map(planner::Holder::planned).sum();
             prop_assert_eq!(stage.bytes, planned + reserve(cores, 0, planned));
         }
         prop_assert!(!plan.bounded());
