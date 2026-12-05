@@ -297,12 +297,8 @@ fn the_prefix_index_reserves_what_it_holds() {
     let _measuring = MEASURING.lock().unwrap();
     everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
     let n = if cfg!(miri) { 300 } else { 300_000 };
-    let kinds: [(
-        &str,
-        ColumnType,
-        fn(u64, &mut Vec<u8>) -> Option<u64>,
-        &[u8],
-    ); 3] = [
+    type Make = fn(u64, &mut Vec<u8>) -> Option<u64>;
+    let kinds: [(&str, ColumnType, Make, &[u8]); 3] = [
         ("short", ColumnType::Utf8, short, b"u12"),
         (
             "url",
