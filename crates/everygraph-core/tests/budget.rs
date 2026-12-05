@@ -16,9 +16,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
-    Budget, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
-    Reservation, ScratchPool, ledger_within, par, reserve,
+    Budget, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages, ScratchPool,
+    ledger_within, par, reserve,
 };
+use everygraph_core::{MemoryAccountant, Reservation};
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
 

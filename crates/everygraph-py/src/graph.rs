@@ -486,8 +486,8 @@ impl Shared {
             return Ok((None, info));
         }
         // The call takes all its plan counts from the process's ledger at once, or is
-        // refused before any work. Nothing runs between its plan and its claim, so the
-        // `plan` event is of the plan that was admitted or refused.
+        // refused before any work. The `plan` event comes after: it is of the plan that
+        // was admitted or refused, also when another call took memory meanwhile.
         let grant = match plan.admit(root(), &mut session) {
             Ok(grant) => grant,
             Err(refused) => {

@@ -32,7 +32,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
@@ -4508,12 +4508,13 @@ fn process(limit: u64, held: u64) -> Arc<Budget> {
     root
 }
 
-/// The accountant of a run, which notes what the process's ledger holds when the run
-/// reserves its spare bytes, after its checkpoint.
+/// The accountant of a run. When the run first reserves the entries it keeps, which is
+/// after its checkpoint, it notes what the process's ledger holds, and another call
+/// takes all that the ledger has left: from there on only the run's claim pays.
 struct Watch {
     run: Arc<Budget>,
     root: Arc<Budget>,
-    seen: AtomicU64,
+    seen: Mutex<Option<(u64, everygraph_core::Reservation)>>,
 }
 
 impl MemoryAccountant for Watch {
@@ -4523,9 +4524,14 @@ impl MemoryAccountant for Watch {
         kind: MemoryKind,
         bytes: u64,
     ) -> Result<(), InsufficientBudget> {
-        if purpose == "spare" {
-            self.seen.store(self.root.used(), Ordering::Relaxed);
+        let mut seen = self.seen.lock().unwrap();
+        if purpose == counting::KEPT && seen.is_none() {
+            let (held, left) = (self.root.used(), self.root.limit() - self.root.used());
+            let others = Memory::from(Arc::clone(&self.root));
+            let other = others.reserve("a later call", MemoryKind::Anonymous, left);
+            *seen = Some((held, other.unwrap()));
         }
+        drop(seen);
         self.run.try_reserve(purpose, kind, bytes)
     }
 
@@ -4562,8 +4568,9 @@ struct Admitted {
 
 /// Plans `op` on `s` under `budget` with `force` inside `root`, admits it and runs it in
 /// its grant; the refusal of a plan that is not admitted. As its first phase begins,
-/// another call takes all that the ledger has left: an admitted call has its claim. When
-/// the call is over, the ledger holds for it what its session keeps.
+/// another call takes all that the ledger has left, and a later call does so again once
+/// the run has counted ([`Watch`]): an admitted call has its claim, and needs no more.
+/// When the call is over, the ledger holds for it what its session keeps.
 fn admitted(
     s: &Stored,
     op: &Call,
@@ -4594,7 +4601,7 @@ fn admitted(
     let watch = Arc::new(Watch {
         run: Arc::clone(grant.budget()),
         root: Arc::clone(root),
-        seen: AtomicU64::new(0),
+        seen: Mutex::new(None),
     });
     let memory = Memory::new(Arc::clone(&watch) as Arc<dyn MemoryAccountant>);
     let out = execute(grant.plan(), &lists, &memory, &mut session, &begin, None);
@@ -4602,9 +4609,8 @@ fn admitted(
     let out = out.map(|o| bits(&o));
     assert!(grant.peak() <= grant.plan().budget(), "{}", op.name());
     let other = other.into_inner().unwrap().map_or(0, |held| held.bytes());
-    let counted = Some(watch.seen.load(Ordering::Relaxed))
-        .filter(|&seen| seen > 0)
-        .map(|seen| seen - before - other);
+    let seen = watch.seen.lock().unwrap().take();
+    let counted = seen.map(|(held, _)| held - before - other);
     let plan = grant.plan().clone();
     drop((memory, grant));
     let left = root.used() - before;
