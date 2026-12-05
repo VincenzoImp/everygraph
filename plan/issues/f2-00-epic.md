@@ -17,9 +17,9 @@ Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1
 - Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-21-cgroup-monitor}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}
 - Identical results and correct results: {{#m3-11-determinism-ci}}, {{#m3-16-metamorphic-oracle}}, {{#f2-10-exactsum-cost}}
 - Measurement: {{#m3-12-perf-tracking}}, {{#m3-33-harness-iteration-level}}, {{#m7-08-query-performance}}
-- Ingest: {{#f2-06-ingest-product}} (P0: the `.eg` freeze waits for its measurement)
+- Ingest: {{#f0-07-ingest-ids}} (P0, the next ingest work; runs beside F1), {{#f2-06-ingest-product}} (P0: the `.eg` freeze waits for its measurement)
 - Packages and the pre-release: {{#m6-02-wheels}}, {{#f2-98-pre-release}}
-- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}
+- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}, {{#f2-35-node-array-one-allocation}}
 - Close: {{#f2-99-close}}
 
 **Exit criteria.** No numeric bars (REPORT § 8.2).

@@ -12,4 +12,4 @@ labels: type:feature, area:ingest, P2, risk:low, size:S
 **Acceptance criteria**
 - [ ] A fault-injection test fails each dictionary read in turn: an input read gives the input error, a scratch read gives `BuildError::Scratch`, and the store is left clean.
 
-**Depends on** {{#f1-10-defects}}
+**Depends on** {{#f1-10-defects}}, {{#f0-07-ingest-ids}} (this fix applies to whichever mapping ships)
