@@ -15,7 +15,7 @@
 //!   loop) is in no list: a loop is never a side of a triangle (§ 5).
 //! - **Intersection.** Each triangle `v < u < w` in rank is found once, from `v`: `w`
 //!   is in the forward list of `u`, and after `u` in that of `v`. The two are
-//!   intersected by merge, or by galloping through the longer one when one is [`SKEW`]
+//!   intersected by merge, or by galloping through the longer one when one is 32
 //!   times the other. Ranks, not ids, take 19% fewer instructions and 15% fewer cycles
 //!   on orkut at 16 threads (exploratory, `perf stat` on a loaded host, PR of #51).
 //! - **Counts per node.** The task of `v` counts its own triangles, and for each node of
