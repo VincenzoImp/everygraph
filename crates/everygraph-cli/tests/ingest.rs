@@ -126,7 +126,10 @@ fn ingest_writes_a_graph_and_says_so() {
     let per_edge = written["bytes_per_edge"].as_f64().unwrap();
     assert!((per_edge - bytes as f64 / edges as f64).abs() <= 1e-9 * per_edge);
     let phases = written["phases"].as_array().unwrap();
-    let names: Vec<&str> = phases.iter().map(|p| p["phase"].as_str().unwrap()).collect();
+    let names: Vec<&str> = phases
+        .iter()
+        .map(|p| p["phase"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["identifiers", "building"]);
     assert!(phases[1]["bytes"].as_u64().unwrap() >= document["made"]["bytes"].as_u64().unwrap());
     let total: u64 = phases.iter().map(|p| p["bytes"].as_u64().unwrap()).sum();

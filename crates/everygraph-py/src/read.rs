@@ -341,11 +341,7 @@ fn output_exists(out: &Path, held: Held) -> Fail {
 
 /// The graph of `ask`, and the build's report with what it wrote (`everygraph_ingest::native::written`;
 /// `None` for the cache).
-fn make(
-    ask: &Ask,
-    run: &Run,
-    events: &Events,
-) -> Result<(Shared, Option<(Report, String)>), Fail> {
+fn make(ask: &Ask, run: &Run, events: &Events) -> Result<(Shared, Option<(Report, String)>), Fail> {
     let input = &ask.path;
     let limit = run.memory;
     let opened = open_input(ask)?;

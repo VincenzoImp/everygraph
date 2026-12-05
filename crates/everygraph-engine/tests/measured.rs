@@ -148,7 +148,10 @@ fn graphs() -> Vec<(&'static str, Csr)> {
         (0..60_000).map(|_| {
             // The product of two uniform draws leans towards low ids.
             let (a, b) = (next() % u64::from(n), next() % u64::from(n));
-            ((a * b / u64::from(n)) as u32, (next() % u64::from(n)) as u32)
+            (
+                (a * b / u64::from(n)) as u32,
+                (next() % u64::from(n)) as u32,
+            )
         }),
     );
     let pieces = lists(
@@ -249,12 +252,7 @@ fn plan(op: &Call, index: &AdjacencyIndex, part: &dyn ReadModes, kept: bool) -> 
 
 /// Runs the plan of `op` on the graph of `file`, its data part streamed from `part`,
 /// timed by `clock`.
-fn streamed(
-    op: &Call,
-    file: &File<'_>,
-    part: &dyn ReadModes,
-    clock: &dyn Clock,
-) -> Table {
+fn streamed(op: &Call, file: &File<'_>, part: &dyn ReadModes, clock: &dyn Clock) -> Table {
     let index = index_of(file);
     let data = file.section("adjacency.out.data").unwrap();
     let plan = plan(op, &index, part, false);
@@ -269,7 +267,15 @@ fn streamed(
         directed: false,
     };
     let memory = Memory::unlimited();
-    execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}, Some(clock)).unwrap()
+    execute(
+        &plan,
+        &lists,
+        &memory,
+        &mut Session::new(),
+        &|_| {},
+        Some(clock),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -317,8 +323,15 @@ fn a_streamed_run_reports_what_it_counted_and_its_plan_shows_it() {
             let graph = file.graph_identity().unwrap();
             let copy = MemorySource::new(source.as_slice().unwrap().to_vec());
             let mut w = Writer::update(copy).unwrap();
-            run::store(&mut w, &op, (graph, false), &Provenance::default(), &table, &memory)
-                .unwrap();
+            run::store(
+                &mut w,
+                &op,
+                (graph, false),
+                &Provenance::default(),
+                &table,
+                &memory,
+            )
+            .unwrap();
             w.commit().unwrap();
             let source = w.into_sink();
             let file = Container::open(&source).unwrap();
@@ -342,10 +355,16 @@ fn a_streamed_run_reports_what_it_counted_and_its_plan_shows_it() {
                 .lines()
                 .find(|l| l.starts_with("  measured "))
                 .unwrap_or_else(|| panic!("{at}: {text}"));
-            assert!(measured.starts_with(&format!("  measured {passes} pass")), "{text}");
+            assert!(
+                measured.starts_with(&format!("  measured {passes} pass")),
+                "{text}"
+            );
             assert!(measured.contains(" read at ") && measured.ends_with(" core-s per GB"));
             assert!(text.contains("\n           core-s per GB: processor seconds"));
-            assert!(text.lines().last().unwrap().starts_with("  elapsed  "), "{text}");
+            assert!(
+                text.lines().last().unwrap().starts_with("  elapsed  "),
+                "{text}"
+            );
         }
     }
 }
@@ -415,8 +434,8 @@ fn a_stream_of_a_file_reads_the_same_bytes_on_every_platform() {
         let bytes = section(&file, "adjacency.out.data");
         let path = dir.join(format!("{name}-{}.data", std::process::id()));
         std::fs::write(&path, &bytes).unwrap();
-        let part = FileRange::new(&std::fs::File::open(&path).unwrap(), 0..bytes.len() as u64)
-            .unwrap();
+        let part =
+            FileRange::new(&std::fs::File::open(&path).unwrap(), 0..bytes.len() as u64).unwrap();
         let mut row = [0; 2];
         for (o, op) in operations().iter().enumerate() {
             let disk = Disk {

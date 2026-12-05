@@ -25,8 +25,8 @@ use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::par::{self, ThreadsError};
 use everygraph_core::{
-    AccessHint, ByteSink, ByteSource, Clock, Memory, MemoryError, NodeArray, ReadError,
-    ReadMode, ReadModes,
+    AccessHint, ByteSink, ByteSource, Clock, Memory, MemoryError, NodeArray, ReadError, ReadMode,
+    ReadModes,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::columns::{
@@ -523,11 +523,12 @@ fn compute<S: ByteSource + Sync>(
         let timed = clock
             .filter(|_| mode != ReadMode::Mapped)
             .map(|c| Timed::new(data, c));
-        let data = timed.as_ref().map_or(data, |t| t as &(dyn ByteSource + Sync));
+        let data = timed
+            .as_ref()
+            .map_or(data, |t| t as &(dyn ByteSource + Sync));
         let source = Compressed::streamed(lists.index, data, plan.window())?;
         let weights = edge_weights(counted, lists.events[0], memory)?;
-        let (output, passes) =
-            single(call, &source, directed, weights.as_ref(), memory, settings)?;
+        let (output, passes) = single(call, &source, directed, weights.as_ref(), memory, settings)?;
         let reads = match mode {
             ReadMode::Mapped => IN_PLACE,
             _ => Reads {
@@ -593,16 +594,15 @@ fn compute<S: ByteSource + Sync>(
                 Some((index, data)) => Compressed::mapped(index, data)?,
                 None => Compressed::new(*inn),
             };
-            let (mut output, passes) =
-                Plan::with_pair(&out, &back, memory, settings, |o, i| {
-                    let lanes = Lanes {
-                        inn: Some(&i),
-                        ..Lanes::out(&o, directed)
-                            .with_settings(settings)
-                            .weighted([weights[0].as_ref(), weights[1].as_ref()])
-                    };
-                    run(call, &lanes, memory).map(|output| (output, o.scans() + i.scans()))
-                })??;
+            let (mut output, passes) = Plan::with_pair(&out, &back, memory, settings, |o, i| {
+                let lanes = Lanes {
+                    inn: Some(&i),
+                    ..Lanes::out(&o, directed)
+                        .with_settings(settings)
+                        .weighted([weights[0].as_ref(), weights[1].as_ref()])
+                };
+                run(call, &lanes, memory).map(|output| (output, o.scans() + i.scans()))
+            })??;
             if plan.needs().reads(Rep::Degrees) {
                 let degrees = represent::projection_degrees(&out_lists, inn, memory)?;
                 output.columns.push((Rep::DEGREE, Column::U32(degrees)));
@@ -1053,7 +1053,10 @@ pub fn run_json(run: &RunFacts) -> Value {
     put("bytes_read", run.bytes_read.map(Value::from));
     put("read_ns", run.read_ns.map(Value::from));
     put("read_bytes_per_second", run.read_rate().map(Value::from));
-    put("compute_seconds_per_gb", run.compute_per_gb().map(Value::from));
+    put(
+        "compute_seconds_per_gb",
+        run.compute_per_gb().map(Value::from),
+    );
     put("fixed_ns", run.fixed_ns.map(Value::from));
     let adaptations: Vec<Value> = run
         .adaptations

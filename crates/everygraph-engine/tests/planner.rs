@@ -1656,7 +1656,11 @@ fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
     assert!(run::kept(&s.file, &op, false, s.nodes()).unwrap().is_none());
     s.file = graph_file(&s.out, Some((&op, &reference)));
     assert!(run::kept(&s.file, &op, false, s.nodes()).unwrap().is_some());
-    assert!(run::kept(&s.file, &kcore(), false, s.nodes()).unwrap().is_none());
+    assert!(
+        run::kept(&s.file, &kcore(), false, s.nodes())
+            .unwrap()
+            .is_none()
+    );
     let mut graph = s.graph();
     graph.kept = true;
     let heap = s.lists(false);

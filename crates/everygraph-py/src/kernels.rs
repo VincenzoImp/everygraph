@@ -24,10 +24,10 @@ use everygraph_core::{
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Origin, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
-use everygraph_io::ProcessClock;
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::graph::OpenError;
+use everygraph_io::ProcessClock;
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::{Domain, Fact, is_valid};
 

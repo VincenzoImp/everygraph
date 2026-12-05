@@ -608,14 +608,15 @@ pub(crate) fn process_cpu_ns() -> Option<u64> {
 
         let mut times = [FILETIME::default(); 4];
         let [created, exited, kernel, user] = &mut times;
-        // SAFETY: the pseudo handle of the calling process, and four live FILETIMEs.
-        let got = unsafe { GetProcessTimes(GetCurrentProcess(), created, exited, kernel, user) };
+        // SAFETY: no argument; the pseudo handle of the calling process needs no closing.
+        let process = unsafe { GetCurrentProcess() };
+        // SAFETY: a live process handle, and four live FILETIMEs to write.
+        let got = unsafe { GetProcessTimes(process, created, exited, kernel, user) };
         if got == 0 {
             return None;
         }
         // In units of 100 ns.
-        let ticks =
-            |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+        let ticks = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
         (ticks(kernel) + ticks(user)).checked_mul(100)
     }
     #[cfg(not(any(unix, windows)))]

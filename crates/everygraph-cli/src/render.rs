@@ -275,7 +275,6 @@ pub(crate) fn timestamp(ns: i64) -> String {
     )
 }
 
-
 /// For ratios and sizes in text, where exactness is not asked.
 pub(crate) fn to_f64(x: u64) -> f64 {
     #[expect(
