@@ -169,11 +169,11 @@ fn damaged(bytes: &[u8]) -> (Vec<u8>, ParquetOptions) {
     }
     group.close().expect("closed");
     let mut file = writer.into_inner().expect("a file");
-    for pair in bytes.get(68..).unwrap_or_default().chunks_exact(3) {
-        let at = usize::from(u16::from_le_bytes([pair[0], pair[1]]));
+    for &[low, high, value] in bytes.get(68..).unwrap_or_default().as_chunks::<3>().0 {
+        let at = usize::from(u16::from_le_bytes([low, high]));
         if !file.is_empty() {
             let len = file.len();
-            file[at % len] = pair[2];
+            file[at % len] = value;
         }
     }
     let options = ParquetOptions {
