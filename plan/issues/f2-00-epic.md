@@ -11,7 +11,7 @@ Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1
 
 **Issues**
 - Reads and residency, in this order (one owner of the compressed stream at a time): {{#f2-16-result-hints}}, {{#f2-11-pass-counts}}, {{#f1-13-ledger-reclaim}}, {{#f2-01-read-mode-residency}}, {{#f2-14-planner-adaptation}}, {{#f2-02-directed-streams}}, {{#m7-11-stream-list-part}}
-- Frontier kernels out of core: {{#f2-04-bfs-parents}}, {{#f2-15-frontier-out-of-core}}, {{#f2-03-streamed-kcore}}
+- Frontier kernels out of core: {{#f2-04-bfs-parents}}, {{#f2-40-frontier-per-level-cost}}, {{#f2-15-frontier-out-of-core}}, {{#f2-03-streamed-kcore}}
 - Kernels: {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#f2-05-kernel-gaps}}
 - Exposure: {{#f2-07-expose-kernels}}, {{#f2-39-one-declaration-per-operation}}
 - Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-21-cgroup-monitor}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}
