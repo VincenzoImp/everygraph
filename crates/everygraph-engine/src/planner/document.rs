@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use everygraph_kernels::operation::{Call, Literal, Rep, Times, Type, Unsupported, Value as Arg};
 use everygraph_kernels::result::regime_name;
 
-use super::{Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Shortfall, Supply, Tier, Way};
+use super::{
+    Estimate, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Supply, Tier, Way,
+};
 use crate::represent;
 
 /// For figures in text and in a document's floats.
@@ -562,8 +564,12 @@ impl Plan {
     /// P-6: the regime with its arithmetic.
     fn reason(&self) -> String {
         let ratio = self.ratio();
-        match self.regime {
-            Regime::InMemory => "the graph fits the memory budget".to_owned(),
+        match (self.regime, self.resident) {
+            (Regime::InMemory, Resident::Budget) => "the graph fits the memory budget".to_owned(),
+            (Regime::InMemory, Resident::Cached) => "the page cache holds the graph".to_owned(),
+            (Regime::InMemory, Resident::Kept(free)) => {
+                format!("the page cache can keep the graph: {} free", size(free))
+            }
             _ if ratio >= 1.0 => format!("the graph is {ratio:.1}× the memory budget"),
             _ => format!(
                 "the graph is {ratio:.1}× the memory budget, and the state leaves {} of it",
@@ -818,9 +824,15 @@ impl fmt::Display for Plan {
         )?;
         let edges = size(self.cost.data);
         match self.regime {
-            Regime::InMemory => {
-                writeln!(f, "           the edges ({edges}) fit the memory budget")?;
-            }
+            Regime::InMemory => match self.resident {
+                Resident::Budget => {
+                    writeln!(f, "           the edges ({edges}) fit the memory budget")?;
+                }
+                Resident::Cached | Resident::Kept(_) => writeln!(
+                    f,
+                    "           the edges ({edges}) are read from the page cache, beside the budget"
+                )?,
+            },
             Regime::Streamed => writeln!(
                 f,
                 "           the edges ({edges}) stay on disk and are read in passes, {} at a time",
