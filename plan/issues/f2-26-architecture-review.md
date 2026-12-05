@@ -9,6 +9,8 @@ labels: type:decision, area:foundations, P0, risk:medium, size:L
 
 **Why here.** The review comes after F1's exit ({{#f1-12-close}}: the registry, the planner, the CLI and Python derived from the registry) and before the two decisions that become expensive to change: the `.eg` format freeze ({{#m2-36-format-freeze}}) and the `.egmap` freeze ({{#f4-01-egmap-freeze}}). Both depend on this issue. Work that is needed in every direction (memory, correctness, the planner, the kernels) continues meanwhile.
 
+**Input.** {{#f2-35-node-array-one-allocation}}: whether `NodeArray` keeps one shape on every target is part of what this review checks before the formats freeze.
+
 **Design.** One research pass with an Opus high synthesis and a Fable medium coherence check, as `docs/research/review-2026-12/` was done. Production practice first: how DuckDB, Polars, Neo4j GDS, Kuzu, graph-tool, Graphistry, deck.gl, Vega-Lite and kepler.gl separate storage, views, layout and rendering. Each proposal is checked against the existing ADRs (0007 container, 0032 registry, the `.egmap` specification, the selection model) and the non-goals of `docs/DESIGN.md`.
 
 **Acceptance criteria**
@@ -19,4 +21,4 @@ labels: type:decision, area:foundations, P0, risk:medium, size:L
 - [ ] The planner's records are ready to freeze (design review of the planner, `docs/research/planner-review-2026-12/review.md` § 2.8): ingest writes the longest in-list and the in-data bytes into `.stats`; a kept result's record can carry declared and measured bytes per holder and the measured counts (levels, communities, quotient entries per level); the plan and refusal schema has its final holder shape `{least, most, elastic}` with no closed `kind` enum, and a refusal's `when`. Each is checked, or the missing one is an issue that {{#m2-36-format-freeze}} depends on.
 - [ ] A short report for the owner, in Italian, of what changes and what it costs.
 
-**Depends on** {{#f1-12-close}}
+**Depends on** {{#f1-12-close}}, {{#f1-29-verifier-and-resume-checks-tested}}
