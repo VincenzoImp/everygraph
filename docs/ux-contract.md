@@ -294,8 +294,9 @@ it, and what a control group's limit leaves is the limit less the group's usage 
 its file pages. So edges the page cache holds are in memory only when S ≤ M: beside a
 larger peak the run would evict them. Under a limit equal to the budget, M is what the
 budget leaves beside the plan. Where the platform reports no memory figure, the budget
-stands for that memory, and the default budget is the smallest at which the plan is in
-memory. The regime never changes the thread count.
+stands for that memory, and the default budget is the smallest that fits (P-11), which
+leaves the page cache none: at the default, edges that were written stay on disk. The
+regime never changes the thread count.
 
 `regime.read_mode` is how the operation reads the edges, chosen per run. `mapped`: in
 place, through the graph file's memory map or from memory; every regime but `streamed`
@@ -339,8 +340,9 @@ listed in `measured.changes`.
 - **P-6** The reason always carries its arithmetic: `the graph is 4.6× the memory
   budget`, `the graph fits the memory budget`, and for edges in memory beside the budget
   `the page cache can keep the graph: 12 GB free` (M) or `the page cache holds the
-  graph`. A choice of regime is never printed
-  without one. The ratio is `regime.working_bytes / budget.memory_bytes`, printed with
+  graph`. At the default budget of a system that reports no memory figure (P-11),
+  edges on disk have the reason `the system reports no memory figure`. A choice of
+  regime is never printed without one. The ratio is `regime.working_bytes / budget.memory_bytes`, printed with
   one decimal, where `working_bytes` is the graph as the operation must handle it:
   for an operation on a graph, the size of the edge data it reads (the map example
   below: 9.3 GB of edges against 8.0 GB, `1.2×`); for a build, the edge records the
@@ -382,9 +384,25 @@ listed in `measured.changes`.
   time model was off by up to 7.8× out of sample (REPORT § 1, item 1).*
 - **P-20** After a run, `explain` and the plan's `measured` part give: the passes made,
   the bytes read, the read rate and the compute time per byte the executor measured,
-  the elapsed time, and every change made at a pass boundary (a resident share raised,
-  a read mode switched) with the pass it took effect. These are what the run did on
-  this machine, not a forecast for another.
+  the fixed cost, the elapsed time, and every change made at a pass boundary (a
+  resident share raised, a read mode switched) with the pass it took effect. These are
+  what the run did on this machine, not a forecast for another. The read rate is the
+  bytes the stream read over the wall time during which at least one of its readers
+  waited for a read. The compute per byte is the processor time, user and system, of
+  the threads of the call's own pool, from the first phase to the end, over the bytes
+  read: other work in the process (another call, the host's own threads) is not
+  counted. Where the platform gives no processor time of a thread, it is null, never
+  the process's; a processor time of 0 is below the clock's resolution (Windows counts
+  it in ticks of about 15.6 ms), so no compute per byte is given for it. The call's
+  time starts once it holds its graph, so a wait for another call on the same graph is
+  not counted, and the user's progress function is left out of it. The fixed cost is
+  the wall time from then to the first phase: the graph's parts opened, the plan made,
+  the stream opened. The passes are the scans of the lists; a frontier step (a search,
+  k-core) is not a pass, so for a kernel that reads by frontiers the bytes read over
+  the passes are not the bytes of a pass. A figure that was not measured is null: a run
+  in memory reads no bytes, so it has no read rate and no compute per byte. The run's
+  facts hold the counts they come from (`meta.run.read_ns`, `cpu_ns`, `fixed_ns`,
+  `bytes_read`), and nothing is kept between runs.
 
 ### 3.4 Text form
 
@@ -419,11 +437,11 @@ Rules for the lines:
 | Line | Content, in order | Variants |
 |---|---|---|
 | headline | name · size · rows | `~1.83 B rows` when the count is sampled (a text file); for a graph: name · size · nodes · edges |
-| `ids` | kind of identifier (width) · distinct count | kinds: `integers`, `hex addresses (20 bytes)`, `text` |
+| `ids` | kind of identifier (width) · distinct count | kinds: `integers`, `hex addresses (20 bytes)`, `text`; `text (negative and above 2^63 - 1: no 64-bit integer type holds both)` for decimal integers that no 64-bit integer type holds together |
 | `edges` | direction · repeated edges · self-loops | repeated edges `duplicates kept as events`, `duplicates collapsed` or `duplicates summed`, for the options `duplicates="events"`, `"collapse"`, `"sum"` (#36); `self-loops dropped` or `self-loops kept`; `directed (from the column names)` or `undirected (the column names give no direction)` when the caller did not say; a second line, aligned with the first value, when one does not fit |
 | `columns` | each used column `name → role` · `ignored:` the rest | `a → source · b → target` first when they were detected rather than given; more than three ignored columns are counted: `ignored: 12 columns` |
 | `machine` | physical cores · memory installed (free) · free disk where scratch and output go | `(8.0 GB allowed by the container)` in place of the free figure when a limit is lower; a figure the platform does not report is left out, never shown as 0 |
-| `budget` | size `memory` (where it came from) | `(default)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`), `(eg.config)` for the process-wide default (origin `config`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap` |
+| `budget` | size `memory` (where it came from) | `(default)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`), `(eg.config)` for the process-wide default (origin `config`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap`; at the default of a system that reports no memory figure (P-11), the second line `the smallest that fits: the system reports no memory figure` |
 | `plan` | regime `—` reason | § 3.2 |
 | `needs` | `peak` memory · scratch, and `in` its root when that is not the default (`61 GB scratch in /data/tmp`) · `result` size; never a time (P-19) | `no scratch` when none; `result 1.7 GB in transfers.eg` when the result is stored inside the graph file |
 
@@ -431,15 +449,25 @@ Rules for the lines:
   file (N-1). Exact counts of what was dropped appear in the result block (§ 4.4).
 - **P-11** The default memory budget is the smaller of a share of the memory the
   process may use (the cgroup or job limit if set, else physical memory) and the memory
-  available when the run starts, minus a reserve for memory outside the engine's
-  ledger; on Windows it is also at most the commit charge available. The budget is the
-  process's: every graph and every call of the process share it. The share is a
-  *placeholder* that `f1-07-planner-v2` sets, accepted only if no cell of the
-  validation matrix runs out of memory at the default. So a default is never above what
-  is free now (P-17 concerns a budget the user gives).
-  Linux, macOS and Windows report these figures; on a platform that reports none, the
-  default is the smallest budget that fits, and the plan says why. The `budget` line always says where the figure came
-  from. This is the one setting a user may give; nothing else needs configuring.
+  the process can take when the run starts, less a reserve; on Windows it is also at
+  most the commit charge available. The budget is the process's: every graph and every
+  call of the process share it. So a default is never above what is free now (P-17
+  concerns a budget the user gives).
+  - *The share* is four fifths. It is a *placeholder*, accepted only if no cell of the
+    validation matrix runs out of memory at the default.
+  - *What the process can take* is the least of the machine's available memory, what a
+    limit leaves, and on Windows the commit charge left.
+  - *The reserve* is that of P-21 for the process and its threads, with nothing mapped
+    and nothing held: `16 MiB + t × 2 MiB`. It stays free beside the process, because
+    the system's figure of what is available is an estimate.
+  - Linux, macOS and Windows report these figures. On a system that reports none, the
+    default is the smallest budget that fits the plan on its threads, and the plan says
+    why on its `budget` line; a graph file's edges then stay on disk. A read, whose
+    smallest budget is not known before its input is read, has no default there and
+    asks for a budget (`eg.read`, until `f1-07-planner-v2` plans a build through the
+    engine; the command line keeps 8 GB until `f1-08-cli-planner`).
+  - The `budget` line always says where the figure came from. This is the one setting a
+    user may give; nothing else needs configuring.
 - **P-21** The budget bounds the process, and the ledger gets the budget less a
   **reserve** for the memory that no ledger counts. A plan's `peak` and its smallest
   budget include the reserve, so a run at its smallest budget fits under a hard limit
@@ -1007,13 +1035,14 @@ result document of `docs/api-sketch.md` § 5.3:
       "additionalProperties": false,
       "required": [
         "passes", "bytes_read", "read_bytes_per_second",
-        "compute_seconds_per_gb", "elapsed_seconds", "changes"
+        "compute_seconds_per_gb", "fixed_seconds", "elapsed_seconds", "changes"
       ],
       "properties": {
-        "passes": {"$ref": "#/$defs/count"},
-        "bytes_read": {"$ref": "#/$defs/count"},
+        "passes": {"type": ["integer", "null"], "minimum": 0},
+        "bytes_read": {"type": ["integer", "null"], "minimum": 0},
         "read_bytes_per_second": {"type": ["number", "null"], "minimum": 0},
         "compute_seconds_per_gb": {"type": ["number", "null"], "minimum": 0},
+        "fixed_seconds": {"type": ["number", "null"], "minimum": 0},
         "elapsed_seconds": {"type": "number", "minimum": 0},
         "changes": {
           "type": "array",
@@ -1803,7 +1832,30 @@ The continued ingest of § 5.4, with `--json`:
       "additionalProperties": {"$ref": "#/$defs/count"}
     },
     "kept": {"type": "array", "items": {"type": "string"}},
-    "elapsed_seconds": {"type": "number", "minimum": 0}
+    "elapsed_seconds": {"type": "number", "minimum": 0},
+    "written": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes", "bytes_per_edge", "phases"],
+      "properties": {
+        "bytes": {"$ref": "#/$defs/count"},
+        "bytes_per_edge": {"type": ["number", "null"], "minimum": 0},
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["phase", "bytes", "seconds", "bytes_per_second"],
+            "properties": {
+              "phase": {"type": "string"},
+              "bytes": {"$ref": "#/$defs/count"},
+              "seconds": {"type": "number", "minimum": 0},
+              "bytes_per_second": {"type": ["number", "null"], "minimum": 0}
+            }
+          }
+        }
+      }
+    }
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0}
@@ -1814,7 +1866,12 @@ The continued ingest of § 5.4, with `--json`:
 `made.kind` is `graph` for a `.eg`, `map` for a `.egmap` (with `reveal` when it was
 written for sharing), `file` for anything `export` writes in another format. `kept` is
 empty when every phase ran; a graph that was up to date and only opened (§ 6.3) has
-every phase in it and the time of the opening.
+every phase in it and the time of the opening. `written`, for `ingest`, says what the
+build wrote and how fast, as measured when each phase ran: the bytes in all (the files
+each phase keeps, the dictionary and the graph, and what it spilled), the bytes per
+stored edge, and for each phase that wrote, its bytes, its seconds and its write rate,
+the one over the other (null when no time was measured). Nothing is kept between runs:
+the next ingest measures again.
 
 ---
 
@@ -2646,9 +2703,9 @@ on an idle machine (`CLAUDE.md` § 3).
 | § 3.6, P-13 – P-15, M-5, G-15 – G-17 | **Schemas.** The plan, error, event, stop and file schemas, and the result schema of `docs/api-sketch.md` § 5.3, are kept as files beside the tests, identical to the ones in the two documents. Every plan, error, event, stop, file and result document produced in the test suite is validated against them, closed as they are; the examples in the two documents are validated by `docs/tools/check_schemas.py`. Every error class the code can raise or the command can report is in the enumeration of the error schema. A sequence check on recorded streams: `plan` first, exactly one final event, one final `phase` event per phase. A test that no refusal for `communities` offers anything but `--memory` or a phrase. | #45, #81, #98 |
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
 | P-22 | With a fake registry entry whose upper bound is far above its least memory, and a budget between the two: the run goes to its checkpoint and continues when the measured counts fit, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline and the graph file byte-identical (`verify --deep` passes). The same with each reservation of the run failed in turn, and with `.stats` that lie. A run at the budget the refusal names succeeds. | `f1-07-planner-v2` |
-| P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11; two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
+| P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11 (`crates/everygraph-core/tests/system_memory.rs`; `the_default_budget_follows_the_figures_or_is_the_smallest_that_fits` and `without_a_memory_figure_the_default_budget_is_the_smallest_that_fits`, `crates/everygraph-engine/tests/planner.rs`); on Linux, macOS and Windows runners the system states its figures and the default follows the rule on them, on Windows also inside a job object with a memory limit (`crates/everygraph-io/tests/memory_query.rs`, `commit_limit.rs`); two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
 | P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Written bytes not yet on the drive stay within the room beside the ledger on every write path (`crates/everygraph-io/tests/written.rs`), and the suite fails a run in which the kernel's `file_dirty + file_writeback` passes the process's count of them by more than a piece per thread and the counters' lag. The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator`, `f2-33-written-pages-bounded` |
-| P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give, and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-07-planner-v2`, `f5-01-python-core` |
+| P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give (`crates/everygraph-engine/tests/measured.rs`), and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-06-measured-rates`, `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | #81 |
 | G-21 | Property test on recorded streams: in every phase, the last two `running` events before the final one differ in `done`; a writing or checking phase emits `running` events with its own unit. | `f5-01-python-core`, `f1-08-cli-planner` |

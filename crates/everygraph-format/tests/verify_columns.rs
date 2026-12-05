@@ -7,11 +7,13 @@
 //! not fit (`multiplicity.max`, `edges`, `first` and `last`) are each found, behind
 //! valid section hashes.
 
-use everygraph_core::{ByteSource, Memory, MemorySource};
+use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::encode;
-use everygraph_format::columns::{ColumnSpec, ColumnType, SectionNames, write_column};
+use everygraph_format::columns::{
+    Bits, ColumnSpec, ColumnType, ColumnWriter, SectionNames, write_column,
+};
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
-use everygraph_format::verify::{Depth, verify};
+use everygraph_format::verify::{Depth, Report, verify};
 
 mod support;
 
@@ -133,11 +135,42 @@ enum Values {
     F64(Vec<f64>),
     U64(Vec<u64>),
     Time(Vec<i64>),
+    /// Times with nulls.
+    Times(Vec<Option<i64>>),
+    /// Values of a type of 8 bytes, in batches of the rows given.
+    Of(ColumnType, u64, Vec<i64>),
 }
 
-/// The directed adjacency of [`file`], 3 entries and no `.events` section, built as
-/// `params` say, with `columns` (scope, name, values).
+const TIME: ColumnType = ColumnType::Timestamp(everygraph_format::columns::TimeUnit::Microsecond);
+
+/// The problems of [`graphs`]'s file.
 fn graph(params: &[(&str, &str)], columns: &[(&str, &str, Values)]) -> Vec<String> {
+    graphs(params, columns, &[], &Memory::unlimited())
+        .problems
+        .into_iter()
+        .map(|p| p.what)
+        .collect()
+}
+
+/// The deep check under `memory` of the directed adjacency of [`file`], 3 entries and no
+/// `.events` section, built as `params` say, with `columns` (scope, name, values) and the
+/// sections `extra` (name, kind, bytes).
+fn graphs(
+    params: &[(&str, &str)],
+    columns: &[(&str, &str, Values)],
+    extra: &[(&str, Kind, &[u8])],
+    memory: &Memory,
+) -> Report {
+    let bytes = graph_file(params, columns, extra);
+    verify(&MemorySource::new(&bytes[..]), Depth::Deep, memory).unwrap()
+}
+
+/// The file [`graphs`] checks.
+fn graph_file(
+    params: &[(&str, &str)],
+    columns: &[(&str, &str, Values)],
+    extra: &[(&str, Kind, &[u8])],
+) -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
     let provenance = Provenance {
         operation: "ingest".into(),
@@ -164,22 +197,43 @@ fn graph(params: &[(&str, &str)], columns: &[(&str, &str, Values)]) -> Vec<Strin
                 write_column(&mut w, scope, &spec, &v[..], None).unwrap();
             }
             Values::Time(v) => {
-                let ty = ColumnType::Timestamp(everygraph_format::columns::TimeUnit::Microsecond);
-                let spec = ColumnSpec::new(name, ty, rows(v.len()));
+                let spec = ColumnSpec::new(name, TIME, rows(v.len()));
                 write_column(&mut w, scope, &spec, &v[..], None).unwrap();
+            }
+            Values::Of(ty, batch_rows, v) => {
+                let spec = ColumnSpec {
+                    batch_rows: *batch_rows,
+                    ..ColumnSpec::new(name, *ty, rows(v.len()))
+                };
+                write_column(&mut w, scope, &spec, &v[..], None).unwrap();
+            }
+            Values::Times(v) => {
+                let spec = ColumnSpec {
+                    nullable: true,
+                    ..ColumnSpec::new(name, TIME, rows(v.len()))
+                };
+                let valid = [v
+                    .iter()
+                    .enumerate()
+                    .fold(0_u8, |b, (i, x)| b | u8::from(x.is_some()) << i)];
+                let values: Vec<i64> = v.iter().map(|x| x.unwrap_or(0)).collect();
+                let mut c = ColumnWriter::begin(&mut w, scope, &spec, None).unwrap();
+                let bits = Bits {
+                    bytes: &valid,
+                    offset: 0,
+                    len: rows(v.len()),
+                };
+                c.write_batch(&[(&values[..]).into()], &[bits]).unwrap();
+                c.finish().unwrap();
             }
         }
     }
     seal(&mut w, "provenance/ingest", provenance);
+    for (name, kind, bytes) in extra {
+        w.add_section(name, *kind, bytes, None).unwrap();
+    }
     w.commit().unwrap();
-    let bytes = w.into_sink().into_inner();
-    let report = verify(
-        &MemorySource::new(&bytes[..]),
-        Depth::Deep,
-        &Memory::unlimited(),
-    )
-    .unwrap();
-    report.problems.into_iter().map(|p| p.what).collect()
+    w.into_sink().into_inner()
 }
 
 const PAIR: &str = "adjacency.out.pair";
@@ -442,4 +496,281 @@ fn a_decimal_beyond_its_precision_is_found() {
             );
         }
     }
+}
+
+/// What is derived from the events is checked only where the build derives it: `first`
+/// and `last` only under `duplicates="sum"` and only when both are stored, and only
+/// without nulls.
+#[test]
+fn first_and_last_are_checked_only_when_summed_and_both_stored() {
+    let later_first = || Values::Time(vec![5, 1, 3]);
+    let events = graph(
+        &[("duplicates", "events"), ("multiplicity.max", "1")],
+        &[
+            (PAIR, "first", later_first()),
+            (PAIR, "last", Values::Time(vec![5, 4, 2])),
+        ],
+    );
+    assert_eq!(events, Vec::<String>::new());
+    for column in ["first", "last"] {
+        let one = graph(
+            &[("duplicates", "sum"), ("multiplicity.max", "3")],
+            &[
+                (PAIR, "edges", Values::U64(vec![1, 3, 2])),
+                (PAIR, column, later_first()),
+            ],
+        );
+        assert_eq!(one, Vec::<String>::new(), "{column}");
+    }
+    let nulls = graph(
+        &[("duplicates", "sum"), ("multiplicity.max", "3")],
+        &[
+            (PAIR, "edges", Values::U64(vec![1, 3, 2])),
+            (PAIR, "first", Values::Times(vec![Some(5), None, Some(2)])),
+            (PAIR, "last", Values::Time(vec![5, 4, 2])),
+        ],
+    );
+    let refused = "invalid property column: first and last are not timestamps of the same \
+                   rows without nulls";
+    assert_eq!(nulls, [refused]);
+    // Other rows, another type, other batches: each alone is refused.
+    let ns = ColumnType::Timestamp(everygraph_format::columns::TimeUnit::Nanosecond);
+    let rows = TIME.default_batch_rows();
+    for first in [
+        Values::Time(vec![5, 1, 2, 0]),
+        Values::Of(ns, rows, vec![5, 1, 2]),
+        Values::Of(TIME, 2, vec![5, 1, 2]),
+    ] {
+        let found = graph(
+            &[("duplicates", "sum"), ("multiplicity.max", "3")],
+            &[
+                (PAIR, "edges", Values::U64(vec![1, 3, 2])),
+                (PAIR, "first", first),
+                (PAIR, "last", Values::Time(vec![5, 4, 2])),
+            ],
+        );
+        assert!(found.iter().any(|p| p == refused), "{found:?}");
+    }
+}
+
+/// `first` and `last` are read only when both layouts and the buffers of their times
+/// fit the budget, all held at once: the smallest budget at which nothing is left
+/// unchecked for want of memory is twice their two layouts plus the times of the rows
+/// read at a time, and just below it only they are left unchecked. A column of a few
+/// rows needs buffers of a few rows, not of a full read.
+#[test]
+fn first_and_last_need_room_for_both_layouts() {
+    let file = graph_file(
+        &[("duplicates", "sum"), ("multiplicity.max", "3")],
+        &[
+            (PAIR, "edges", Values::U64(vec![1, 3, 2])),
+            (PAIR, "first", Values::Time(vec![5, 1, 2])),
+            (PAIR, "last", Values::Time(vec![5, 4, 2])),
+        ],
+        &[],
+    );
+    let left = |budget: u64| -> Vec<String> {
+        let memory = Memory::from(std::sync::Arc::new(Budget::new(budget)));
+        verify(&MemorySource::new(&file[..]), Depth::Deep, &memory)
+            .unwrap()
+            .unchecked
+            .into_iter()
+            .filter(|u| u.contains("not enough memory"))
+            .collect()
+    };
+    let (mut lo, mut hi) = (0_u64, 1 << 30);
+    while lo < hi {
+        let mid = u64::midpoint(lo, hi);
+        if left(mid).is_empty() {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let container = Container::open(MemorySource::new(&file[..])).unwrap();
+    let layout = |column: &str| {
+        container
+            .get(&SectionNames::new(PAIR, column).layout)
+            .unwrap()
+            .len
+    };
+    // Both layouts, each read and parsed, then the times (8 bytes) of every row of
+    // the two columns: 3 rows, fewer than a check reads at a time.
+    let rows = 3;
+    assert_eq!(lo, 2 * (layout("first") + layout("last")) + 2 * rows * 8);
+    assert_eq!(
+        left(lo - 1),
+        [format!(
+            "{PAIR}: first and last (not enough memory for their layouts and buffers)"
+        )]
+    );
+}
+
+/// A column section's name is `<scope>/<role>/<column>`, neither part empty.
+#[test]
+fn a_column_section_needs_a_scope_and_a_name() {
+    for (name, role) in [
+        ("/arrow/x", "arrow"),
+        ("s/arrow/", "arrow"),
+        ("/layout/x", "layout"),
+    ] {
+        let kind = if role == "arrow" {
+            Kind::COLUMN
+        } else {
+            Kind::COLUMN_LAYOUT
+        };
+        let report = graphs(&[], &[], &[(name, kind, b"")], &Memory::unlimited());
+        let found: Vec<(Option<String>, String)> = report
+            .problems
+            .into_iter()
+            .map(|p| (p.section, p.what))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                Some(name.to_owned()),
+                format!("a column section whose name is not <scope>/{role}/<column>")
+            )],
+        );
+    }
+}
+
+/// The rows of a column of an adjacency whose lists are damaged cannot be checked: that
+/// is said, and is not a missing adjacency.
+#[test]
+fn the_rows_of_a_column_of_an_adjacency_not_checked_are_unchecked() {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    let e = encode(&[0, 2, 3, 3], &[1, 2, 2]).unwrap();
+    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+        .unwrap();
+    let mut data = e.data.clone();
+    data[0] ^= 0xff;
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &data, None)
+        .unwrap();
+    let spec = ColumnSpec::new("w", ColumnType::Float64, 3);
+    write_column(&mut w, PAIR, &spec, &[1.0, 2.0, 3.0][..], None).unwrap();
+    w.commit().unwrap();
+    let bytes = w.into_sink().into_inner();
+    let report = verify(
+        &MemorySource::new(&bytes[..]),
+        Depth::Deep,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    let column = format!("{PAIR}/arrow/w");
+    assert!(
+        report
+            .problems
+            .iter()
+            .all(|p| p.section.as_deref() != Some(&column)),
+        "{:?}",
+        report.problems
+    );
+    assert!(
+        report.unchecked.contains(&format!(
+            "{column}: its rows (its adjacency adjacency.out was not checked)"
+        )),
+        "{:?}",
+        report.unchecked
+    );
+}
+
+/// The first row whose first time is after its last is found wherever it is: in any
+/// batch, the last one short, and past the pieces the check reads at a time.
+#[test]
+fn a_first_time_after_the_last_is_found_in_every_batch_and_piece() {
+    const ROWS: u32 = 2 * (1 << 14) + 12_000;
+    // The star 0 → 1 … ROWS: one pair per row.
+    let targets: Vec<u32> = (1..=ROWS).collect();
+    let mut offsets = vec![0, u64::from(ROWS)];
+    offsets.extend(std::iter::repeat_n(u64::from(ROWS), ROWS as usize));
+    let e = encode(&offsets, &targets).unwrap();
+    let file = |later: Option<usize>| {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
+            .unwrap();
+        w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+            .unwrap();
+        let rows = u64::from(ROWS);
+        let spec = |name, ty| ColumnSpec {
+            batch_rows: 1 << 14,
+            ..ColumnSpec::new(name, ty, rows)
+        };
+        let edges = vec![1_u64; ROWS as usize];
+        let last: Vec<i64> = (0..i64::from(ROWS)).collect();
+        let mut first = last.clone();
+        if let Some(r) = later {
+            first[r] += 1;
+        }
+        write_column(
+            &mut w,
+            PAIR,
+            &spec("edges", ColumnType::UInt64),
+            &edges[..],
+            None,
+        )
+        .unwrap();
+        write_column(&mut w, PAIR, &spec("first", TIME), &first[..], None).unwrap();
+        write_column(&mut w, PAIR, &spec("last", TIME), &last[..], None).unwrap();
+        let provenance = Provenance {
+            operation: "ingest".into(),
+            parameters: [("duplicates", "sum"), ("multiplicity.max", "1")]
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..Provenance::default()
+        };
+        seal(&mut w, "provenance/ingest", provenance);
+        w.commit().unwrap();
+        let bytes = w.into_sink().into_inner();
+        verify(
+            &MemorySource::new(&bytes[..]),
+            Depth::Deep,
+            &Memory::unlimited(),
+        )
+        .unwrap()
+        .problems
+        .into_iter()
+        .map(|p| p.what)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(file(None), Vec::<String>::new());
+    for r in [
+        0,
+        8_191,
+        8_192,
+        16_383,
+        16_384,
+        24_576,
+        32_768,
+        ROWS as usize - 1,
+    ] {
+        assert_eq!(
+            file(Some(r)),
+            [format!("row {r}: the first time is after the last")],
+            "{r}"
+        );
+    }
+}
+
+/// A layout section is read only up to 16 MiB, and statistics only from a section of
+/// the statistics kind.
+#[test]
+fn a_layout_over_16_mib_or_statistics_of_another_kind_are_refused() {
+    let over = "invalid property column: a layout section over 16 MiB";
+    for (len, refused) in [((16 << 20) + 1, true), (16 << 20, false)] {
+        let mut sections = file(3);
+        let at = sections.iter().position(|s| s.0 == names().layout).unwrap();
+        sections[at].2 = vec![0; len];
+        let found = problems(&sections);
+        assert_eq!(found.iter().any(|p| p == over), refused, "{len}: {found:?}");
+        assert!(!found.is_empty(), "{len}");
+    }
+    let mut sections = file(3);
+    let at = sections.iter().position(|s| s.0 == names().stats).unwrap();
+    sections[at].1 = Kind::PRIVATE;
+    assert_eq!(
+        problems(&sections),
+        ["invalid property column: a numeric column without statistics"]
+    );
 }

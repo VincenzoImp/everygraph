@@ -22,7 +22,7 @@ use everygraph_ingest::build::*;
 use everygraph_ingest::hooks::{
     BUILD_TUNING, BuildTuning, add_tuned, build_tuned, open_with_chunk, transpose_block_runs,
 };
-use everygraph_ingest::ids::{KeyKind, MemoryScratch};
+use everygraph_ingest::ids::{ColumnType, KeyKind, MemoryScratch};
 use everygraph_ingest::text::{Delimiter, Header, IdType, TextError, TextOptions, TextReader};
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -336,6 +336,96 @@ fn the_ci_corpus_is_stored_the_same_with_spills() {
         }
     }
     assert!(spilled > 0, "no graph spilled");
+}
+
+/// Negative identifiers (m2-33): each CI graph with its ids shifted down, across zero
+/// and far below it, builds the graph of the unshifted ids in the same graph order,
+/// with the identifiers given back as `int64`; the files pass the deep check.
+#[test]
+fn shifted_negative_identifiers_build_the_same_graph() {
+    for spec in specs(Tier::Ci).into_iter().step_by(2) {
+        let g = generate(&spec);
+        for graph in all_options(g.directed) {
+            let run = Run {
+                ids: IdType::Auto,
+                ..Run::new(graph)
+            };
+            let (bytes, _) = run.bytes(&text_of(&g)).unwrap();
+            let unsigned = read_back(&bytes);
+            assert_eq!(unsigned.column, ColumnType::UInt { bits: 64 });
+            let Some(&first) = g.src.first() else {
+                continue;
+            };
+            // The first source becomes -1 (the type is detected from the first lines),
+            // then every id about -2^62.
+            for shift in [i64::from(first) + 1, i64::MAX / 2] {
+                let text: String = g
+                    .src
+                    .iter()
+                    .zip(&g.dst)
+                    .map(|(&u, &v)| format!("{}\t{}\n", i64::from(u) - shift, i64::from(v) - shift))
+                    .collect();
+                let (bytes, _) = run.bytes(text.as_bytes()).unwrap();
+                let verified = verify(
+                    &MemorySource::new(&bytes[..]),
+                    Depth::Deep,
+                    &Memory::unlimited(),
+                )
+                .unwrap();
+                assert!(
+                    verified.problems.is_empty(),
+                    "{}: {:?}",
+                    g.name,
+                    verified.problems
+                );
+                let signed = read_back(&bytes);
+                assert_eq!(signed.column, ColumnType::Int { bits: 64 });
+                let keys: Vec<String> = unsigned
+                    .keys
+                    .iter()
+                    .map(|k| (k.parse::<i64>().unwrap() - shift).to_string())
+                    .collect();
+                assert_eq!(signed.keys, keys, "{} {graph:?} shift {shift}", g.name);
+                assert_eq!(signed.lists, unsigned.lists, "{} {graph:?}", g.name);
+                assert_eq!(signed.in_lists, unsigned.in_lists, "{} {graph:?}", g.name);
+            }
+        }
+    }
+}
+
+/// The example of the issue: `-1 5`, `5 6` gives the `int64` nodes -1, 5, 6.
+#[test]
+fn a_negative_identifier_gives_int64_nodes() {
+    let run = Run {
+        ids: IdType::Auto,
+        ..Run::new(GraphOptions::default())
+    };
+    let (bytes, _) = run.bytes(b"-1\t5\n5\t6\n").unwrap();
+    let stored = read_back(&bytes);
+    assert_eq!(stored.column, ColumnType::Int { bits: 64 });
+    assert_eq!(stored.keys, ["-1", "5", "6"]);
+    assert_eq!(stored.parameters["ids"], "integer");
+}
+
+/// A column that mixes negative integers with integers above `i64::MAX` is read as
+/// text, every key of both signs: also when the negative ones are too few for the
+/// dictionary's own detection, which would take the column for unsigned integers.
+#[test]
+fn mixed_sign_identifiers_are_all_kept_as_text() {
+    let mut text = String::from("-5\t18446744073709551615\n");
+    for i in 0..300_u64 {
+        text.push_str(&format!("{}\t{}\n", u64::MAX - i, u64::MAX - i - 1));
+    }
+    let run = Run {
+        ids: IdType::Auto,
+        ..Run::new(GraphOptions::default())
+    };
+    let (bytes, _) = run.bytes(text.as_bytes()).unwrap();
+    let stored = read_back(&bytes);
+    assert_eq!(stored.keys.len(), 302);
+    assert_eq!(stored.column, ColumnType::Utf8);
+    assert_eq!(stored.keys[0], "-5");
+    assert_eq!(stored.parameters["ids"], "string");
 }
 
 /// A graph with loops, repeated pairs in both directions, and a few hubs; every id

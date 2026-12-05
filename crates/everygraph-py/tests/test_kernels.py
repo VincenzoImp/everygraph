@@ -323,7 +323,7 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert not small_budget.fits and small_budget.refusal["error"] == "InsufficientBudget"
     assert "Ways forward:" in repr(small_budget)
     with pytest.raises(ValueError, match="operation"):
-        g.explain("triangles")
+        g.explain("no_such_operation")
 
 
 def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate):
@@ -346,6 +346,31 @@ def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate
     source = pa.table(g.nodes())["node"][0].as_py()
     g.bfs(source, progress=False)
     assert g.bfs(source, progress=False).meta["cached"] is False
+
+
+def test_the_default_budget_follows_the_memory_the_system_states(tmp_path, monkeypatch):
+    """P-11: the default budget is at most the share of the memory the process may use and
+    what it can take now, and a call's default is within the process's. Where the system
+    reports no memory figure, a read asks for a budget and an open needs none."""
+    from everygraph import _graph
+
+    monkeypatch.delenv("EVERYGRAPH_MEMORY", raising=False)
+    path = write_edges(tmp_path / "e.csv", [(0, 1), (1, 2), (2, 0), (2, 3)])
+    total, free, default = eg._native.machine_memory()
+    assert 0 < default <= min(total * 4 // 5, free)
+    budget, origin = _graph._memory(None)
+    assert origin == "default" and 0 < budget <= total * 4 // 5
+    g = eg.read(path, out=tmp_path / "g.eg", progress=False)
+    planned = g.explain("kcore").to_dict()["budget"]
+    assert planned["memory_from"] == "default"
+    assert planned["memory_bytes"] <= eg._native.process_budget(None)
+
+    monkeypatch.setattr(_graph, "_machine", lambda: None)
+    with pytest.raises(ValueError, match="no memory figure") as refused:
+        eg.read(path, out=tmp_path / "h.eg", progress=False)
+    assert 'memory="SIZE"' in str(refused.value) and not (tmp_path / "h.eg").exists()
+    assert eg.read(path, out=tmp_path / "h.eg", memory="1GB", progress=False).num_nodes == 4
+    assert eg.open(tmp_path / "g.eg").kcore(progress=False).num_rows == 4
 
 
 def test_threads_and_memory_say_where_they_came_from(small, tmp_path, monkeypatch):
@@ -478,22 +503,29 @@ def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, vali
 
     _, path = small
     doc = eg.read(path, progress=False).explain("kcore", memory="2GB").to_dict()
-    # A platform that reports no memory and no free space (macOS, Windows): the keys
-    # are absent, never 0 (ux-contract § 3.6).
+    # A platform that reports no memory figure and no free space: the keys are absent,
+    # never 0 (ux-contract § 3.6).
     for key in ("memory_bytes", "memory_free_bytes"):
         doc["machine"].pop(key, None)
     doc["scratch"].pop("free_bytes", None)
     doc["output"].pop("free_bytes", None)
     doc["budget"]["above_free"] = False
     validate(doc, "urn:everygraph:schema:plan:1")
-    machine = _plan.block(doc).splitlines()[2]
-    assert machine == f"  machine   {doc['machine']['cores']} cores", machine
+    lines = _plan.block(doc).splitlines()
+    assert lines[2] == f"  machine   {doc['machine']['cores']} cores", lines[2]
+    assert lines[3:5] == ["  budget    2.0 GB memory (memory=)", lines[4]] and lines[4].startswith("  plan ")
+    # There the default budget is the smallest that fits, and its line says why (P-11).
+    doc["budget"]["memory_from"] = "default"
+    lines = _plan.block(doc).splitlines()
+    assert lines[3:5] == ["  budget    2.0 GB memory (default)",
+                          "            the smallest that fits: the system reports no memory figure"]
 
 
-def test_a_stop_prints_the_stop_block(capsys):
+def test_a_stop_prints_the_stop_block(capsys, tmp_path, monkeypatch):
     from everygraph._progress import Progress
 
-    p = Progress("ingest", ["reading", "identifiers"], "0" * 16, True)
+    phases = ["reading", "identifiers", "building", "checking"]
+    p = Progress("ingest", phases, "0" * 16, True)
     p("begin", "reading", None, 0.0, 0)
     p("end", "reading", 3, 1.0, 0)
     p("begin", "identifiers", None, 1.0, 0)
@@ -502,11 +534,32 @@ def test_a_stop_prints_the_stop_block(capsys):
     assert block == [
         "Stopped at your request, during identifiers.",
         "",
-        "  kept      reading",
+        "  kept      nothing",
         "  dropped   identifiers — that phase starts again from its beginning",
         "  written   nothing: there is no e.eg yet",
         "",
         "  continue:  run the same call again",
+    ]
+    # Stopped once `building` ended, before the graph took its name.
+    monkeypatch.chdir(tmp_path)
+    p = Progress("ingest", phases, "0" * 16, True)
+    for phase in phases[:3]:
+        p("begin", phase, None, 0.0, 0)
+        p("end", phase, 1, 1.0, 0)
+    real = tmp_path.resolve()  # the engine names canonical paths
+    scratch, partial = str(real / ".everygraph-7c1e"), str(real / "e.eg.partial")
+    p.left(phases[:3], scratch, 31_000_000_000, partial)
+    p.stopped("interrupt", "run the same call again", "nothing: there is no e.eg yet")
+    block = capsys.readouterr().err.splitlines()[-8:]
+    assert block == [
+        "Stopped at your request, during checking.",
+        "",
+        "  kept      reading, identifiers, building · 31.0 GB of scratch in .everygraph-7c1e",
+        "  dropped   checking — that phase starts again from its beginning",
+        "  written   nothing: there is no e.eg yet",
+        "",
+        "  continue:  run the same call again",
+        "  discard:   delete the directory .everygraph-7c1e and e.eg.partial",
     ]
 
 

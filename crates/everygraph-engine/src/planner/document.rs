@@ -18,7 +18,7 @@ use super::{
 use crate::represent;
 
 /// For figures in text and in a document's floats.
-fn to_f64(x: u64) -> f64 {
+pub(super) fn to_f64(x: u64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
         reason = "a printed figure of a few digits"
@@ -28,7 +28,7 @@ fn to_f64(x: u64) -> f64 {
 }
 
 /// A size in powers of 10, one decimal below 100 (§ 2.6).
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
     let (mut value, mut unit) = (to_f64(bytes), 0);
     while value >= 1000.0 && unit < UNITS.len() - 1 {
@@ -86,6 +86,10 @@ pub(crate) fn count(n: u64) -> String {
     }
     out
 }
+
+/// Why a default budget is the smallest that fits, and so leaves the edges of a graph
+/// file on disk (P-11).
+const NO_FIGURE: &str = "the system reports no memory figure";
 
 fn origin(o: Origin) -> &'static str {
     match o {
@@ -146,8 +150,9 @@ fn budget_way(call: &Call, bytes: u64, note: &str) -> Way {
     }
 }
 
-/// P-16: a budget above the machine's memory in all.
-pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory) -> Refusal {
+/// P-16: a budget above the machine's memory in all, asked for a call that would run on
+/// `threads` threads.
+pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory, threads: usize) -> Refusal {
     let free = memory.available();
     Refusal {
         error: "UsageError",
@@ -165,7 +170,7 @@ pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory) -> Refusa
             Way {
                 command: "leave out --memory".to_owned(),
                 python: "leave out memory=".to_owned(),
-                note: format!("the default, half of free RAM: {} now", size(free / 2)),
+                note: format!("the default: {} now", size(memory.default_budget(threads))),
                 needs_bytes: None,
             },
         ],
@@ -561,10 +566,19 @@ impl Plan {
         steps
     }
 
+    /// Whether the budget is the default of a machine that reports no memory figure: the
+    /// smallest that fits (P-11).
+    fn smallest_default(&self) -> bool {
+        self.budget_from == Origin::Default && self.machine.memory.is_none()
+    }
+
     /// P-6: the regime with its arithmetic.
     fn reason(&self) -> String {
         let ratio = self.ratio();
         match (self.regime, self.resident) {
+            (Regime::Streamed | Regime::Mapped, _) if self.smallest_default() => {
+                NO_FIGURE.to_owned()
+            }
             (Regime::InMemory, Resident::Budget) => "the graph fits the memory budget".to_owned(),
             (Regime::InMemory, Resident::Cached) => "the page cache holds the graph".to_owned(),
             (Regime::InMemory, Resident::Kept(free)) => {
@@ -755,6 +769,7 @@ impl Plan {
             "output": output,
             "fits": self.fits(),
             "refusal": self.refusal.as_ref().map(Refusal::document),
+            "measured": super::measured::document(self.measured.as_ref()),
         });
         if let Some(free) = free_disk {
             doc["scratch"]["free_bytes"] = json!(free);
@@ -843,6 +858,12 @@ impl fmt::Display for Plan {
                 "           the edges ({edges}) stay on disk and are read as needed"
             )?,
         }
+        if self.smallest_default() {
+            writeln!(
+                f,
+                "           the budget is the smallest that fits: {NO_FIGURE}"
+            )?;
+        }
         writeln!(f, "  reads    {} · {}", self.read_mode, self.read_reason())?;
         let advice: Vec<String> = self
             .phases
@@ -855,6 +876,7 @@ impl fmt::Display for Plan {
             self.threads,
             advice.join(", ")
         )?;
+        super::measured::lines(f, self.measured.as_ref())?;
         if let Some(r) = &self.refusal {
             write!(f, "\n\n  Ways forward:")?;
             for w in &r.ways_forward {

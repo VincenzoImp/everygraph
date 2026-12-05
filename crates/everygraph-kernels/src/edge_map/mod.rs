@@ -683,7 +683,7 @@ pub struct Plan<'s, 'g, S: Source> {
     lists: usize,
     prefetch: bool,
     alternate: bool,
-    /// Scans run so far, for [`Settings::alternate`].
+    /// Scans run so far: [`Plan::scans`], and [`Settings::alternate`].
     scans: AtomicU64,
     /// Readers that no task holds. A task takes one or makes one, and gives it back.
     pool: Mutex<Vec<Slot<S::Reader>>>,
@@ -939,6 +939,13 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         }
     }
 
+    /// The scans run so far: the passes over the lists, of every node or of those that
+    /// pass a filter. A frontier is not a scan.
+    #[must_use]
+    pub fn scans(&self) -> u64 {
+        self.scans.load(Ordering::Relaxed)
+    }
+
     fn count(&self, work: Work) {
         self.work[0].fetch_add(work.lists, Ordering::Relaxed);
         self.work[1].fetch_add(work.entries, Ordering::Relaxed);
@@ -1155,7 +1162,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     {
         let scratch = Mutex::new(Vec::new());
         let stop = Stop::default();
-        let backward = self.alternate && self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1;
+        let backward = self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1 && self.alternate;
         self.run(out, backward, |task, mut out, sums| {
             let mut w = take(&scratch, &init);
             let result = self.with_slot(|Slot { reader, side }| {
@@ -1791,7 +1798,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         O: Split,
         A: Reduce,
     {
-        let backward = self.alternate && self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1;
+        let backward = self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1 && self.alternate;
         self.run(out, backward, |task, mut out, sums| {
             self.with_slot(|Slot { reader, side }| {
                 self.source.begin_task(reader, task.clone());

@@ -760,7 +760,11 @@ to it.
   (or `neighbor`, `parent`, `source`, `target` where a row is about another node or an
   edge). Its Arrow type is the type of the input column: an integer column gives
   integers of the same type, a text column gives text (`utf8`), a binary column gives
-  binary, and arrays given to `eg.from_edges` give their own type.
+  binary, and arrays given to `eg.from_edges` give their own type. A text file has no
+  column types: decimal integers give `uint64`, or `int64` when some are negative; a
+  column that mixes negative integers with integers above 2^63 − 1 gives text, and the
+  summary says why (`design/DECISIONS.md`, "Negative integers as identifiers in a text
+  file").
 - **Hexadecimal identifiers.** Text recognized as hexadecimal is stored as fixed-width
   bytes (#34) and comes back as text: **lowercase**, with `0x` when the input used a
   prefix (`0x` or `0X`) and with none otherwise. UUIDs come back lowercase, with hyphens.
@@ -829,7 +833,7 @@ tables handed to other tools are plain values with no formatting.
 
 | Parameter | Command line | Type | Default | Taken by | Meaning |
 |---|---|---|---|---|---|
-| `memory` | `--memory SIZE` | size (§ 2.3) | the smaller of a share of the memory the process may use (the cgroup or job limit if set, else physical memory) and the memory available at run start, minus a reserve (`docs/ux-contract.md` P-11) | everything that is planned | The memory budget: the most memory the engine may own, shared by every graph and call of the process; a per-call value limits that call inside it. Memory the host program allocates itself is not the engine's. Pages of the graph file that the operating system maps from disk are not counted, because it can drop them at any moment. An operation whose per-node state cannot fit is refused before it starts (`InsufficientBudget`); an operation that starts stays inside the budget. A budget larger than the machine's memory in all is a `ValueError` (a usage error, exit status 2, on the command line); one larger than what is free now is honoured, and the plan says so (`docs/ux-contract.md` P-16, P-17). The budget changes how an operation runs, never its result (§ 2.11). |
+| `memory` | `--memory SIZE` | size (§ 2.3) | the smaller of four fifths of the memory the process may use (the cgroup or job limit if set, else physical memory) and the memory available at run start less a reserve; where the system reports no memory figure, the smallest budget that fits a call, and `eg.read` asks for one (`docs/ux-contract.md` P-11) | everything that is planned | The memory budget: the most memory the engine may own, shared by every graph and call of the process; a per-call value limits that call inside it. Memory the host program allocates itself is not the engine's. Pages of the graph file that the operating system maps from disk are not counted, because it can drop them at any moment. An operation whose per-node state cannot fit is refused before it starts (`InsufficientBudget`); an operation that starts stays inside the budget. A budget larger than the machine's memory in all is a `ValueError` (a usage error, exit status 2, on the command line); one larger than what is free now is honoured, and the plan says so (`docs/ux-contract.md` P-16, P-17). The budget changes how an operation runs, never its result (§ 2.11). |
 | `threads` | `--threads N` | `int` ≥ 1 | the physical cores the process may use | everything that is planned | The most worker threads to use. The planner may use fewer (a small input, a kernel that does not scale) and, only when `threads` is not given, may add the second hardware thread of each core for kernels that gain from it (`docs/DESIGN.md` D13). It never changes a deterministic result (§ 2.11). |
 | `temp_dir` | `--temp-dir DIR` | path | see the next column | everything that is planned | Where scratch goes (`design/DECISIONS.md`, "Where scratch goes"): the **scratch root**, the directory in which the job's hidden directory `.everygraph-ID` is created (`docs/ux-contract.md` § 1, § 5.3). `EVERYGRAPH_TEMP_DIR` gives it when the argument does not. When none is given, the scratch root is the directory of the output file; for an operation that writes no file, the directory of the graph file; for a graph held in memory, the system temporary directory, where scratch on a memory-backed file system counts against the memory budget. That is rule P-18 of `docs/ux-contract.md`, and it holds for any scratch root on `tmpfs`, which `/tmp` is on many systems. |
 | `deterministic` | `--deterministic` / `--fast` | `bool` | `True` | `communities`, `map` | `True`: the result is repeatable as § 2.11 promises. `False` is the faster mode: the result is as good on average but not repeatable. It is labelled `fast` wherever the result is printed or stored, and is never returned in place of a deterministic one. Every other operation is always deterministic and does not take the parameter. |
@@ -1152,7 +1156,7 @@ not only the same set of rows. Ties are broken by graph order (§ 2.2).
 | A null weight | Skipped in sums (a pair whose weights are all null weighs 0); a path does not use an edge whose cost is null. |
 | `direction=` on an undirected graph | Every value means the same: all neighbors. Not an error. |
 | `kcore()` or `triangles()` on a directed graph | Direction is ignored: each connected pair counts once; `meta["direction"]` is `"ignored"`. |
-| `communities(use_direction=True)` or `components(strong=True)` on an undirected graph | `Unsupported`: there is no direction to use. |
+| `communities(use_direction=True)`, `triangles(use_direction=True)` or `components(strong=True)` on an undirected graph | `Unsupported`: there is no direction to use. |
 | `g.window()` on a graph without a time column, or on a graph read with `duplicates="sum"` (the time of each event is gone) | `Unsupported` (`docs/spec/graph-semantics.md` § 7). |
 | A window whose start is after its end | `ValueError`. |
 | `path(a, a)` | Found, 0 hops, one node. |
@@ -1298,7 +1302,8 @@ class Graph:
     def components(self, *, strong: bool = False,
                    **run: Unpack[Run]) -> Table: ...
     def kcore(self, **run: Unpack[Run]) -> Table: ...
-    def triangles(self, **run: Unpack[Run]) -> Table: ...
+    def triangles(self, *, use_direction: bool = False,
+                  **run: Unpack[Run]) -> Table: ...
     def degrees(self, nodes: Nodes | None = None, *,
                 weight: bool | str = True,
                 **run: Unpack[Run]) -> Table: ...
@@ -1360,7 +1365,7 @@ file and returned from there the next time; on a view it is kept for the session
 | `pagerank()` | `node`, `pagerank` | Scores sum to 1. Stops when the sum of absolute changes between two iterations is below `tol` — not scaled by the number of nodes, unlike NetworkX — or after `max_iter` iterations; `meta` has `iterations` and `converged`, except for a result read back from the file, which does not record them yet (`f1-02-result-model`). `personalize`: restart at these nodes only; such a result is not kept in the file. `precision="low"`: 32-bit state, labelled, never chosen for you (§ 2.4). | #47 |
 | `components()` | `node`, `component` | Weakly connected components; `strong=True` for strongly connected ones (directed graphs only). Numbered from 0 by decreasing size (§ 2.12). `.sizes()` gives `component`, `nodes`; `meta["components"]` is their number. | #48 |
 | `kcore()` | `node`, `core` | The core number of each node, direction ignored (§ 2.13). `.sizes()` gives `core`, `nodes`; `meta["largest_core"]` is the largest core number. | #50 |
-| `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. | #51 |
+| `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. `use_direction=True` gives the clustering coefficient of LDBC Graphalytics instead (`node`, `clustering`): the arcs among a node's neighbours in either direction, over their ordered pairs; `Unsupported` on an undirected graph. | #51 |
 | `degrees(nodes=None)` | `node`, `in_degree`, `out_degree`, `degree`, `weighted` | For every node, or for the nodes given. Each counts **distinct neighbors**, however many edges join the pair (a pair is analysed once, `choices.md` A1): `in_degree` the nodes with an edge to it, `out_degree` the nodes it has an edge to, `degree` the nodes joined to it in either direction — so `degree` can be less than `in_degree + out_degree`. Undirected graphs have `degree` only. `weighted`, present when the graph has a weight: the sum of the weight (§ 2.4) over its pairs. On the whole graph they are made with the graph and cost nothing (#50); on a view they are the view's, computed by a planned pass. | #50, #90 |
 | `bfs(source)` | `node`, `distance`, `parent` | Hops from `source` to every node; null where unreachable. `max_hops` stops early. `parent`: § 2.12. `meta["hops"]` is the largest distance reached. Kept for the session only (§ 2.8). | #49 |
 | `top(by, n)` | `node`, the measure, `rank` | The `n` nodes with the highest value of a per-node measure: `"degree"`, `"in_degree"`, `"out_degree"`, `"weighted"`, `"pagerank"`, `"core"`, `"triangles"`, `"clustering"`. Computes the measure with default parameters if it is not stored. Ties and ranks: § 2.12. Same as `g.pagerank().top(n)` and so on. | #81 |
@@ -1904,7 +1909,8 @@ class Plan:
     estimate: Mapping[str, object]    # peak_memory_bytes, scratch_bytes,
                                       # output_bytes; never a time
     measured: Mapping[str, object] | None   # after a run: passes, bytes
-                                            # read, rates, changes
+                                            # read, rates, fixed cost,
+                                            # elapsed, changes
     refusal: Mapping[str, object] | None
 
     def to_dict(self) -> dict: ...    # the document of ux-contract § 3.6

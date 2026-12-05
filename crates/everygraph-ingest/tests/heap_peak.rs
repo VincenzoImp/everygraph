@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The heap a dictionary build uses, against the budget its accountant was given: the
-//! peak of the bytes the program holds from the allocator, above what it held before
-//! the build, must not exceed the budget. Spilled bytes go
-//! to files, so they are not on the heap. And the heap of the text reader on zstd
-//! frames that declare a large window (issue #191).
+//! The heap of the crate against what it reserves, as the counting allocator sees it.
+//! Every reservation of a build covers the heap it is for (issue #610): a sizing rule
+//! that says fewer bytes than its buffers hold shows as heap beyond the ledger. The
+//! heap a dictionary build uses stays within the budget its accountant was given
+//! (spilled bytes go to files, so they are not on the heap). And the heap of the text
+//! reader on zstd frames that declare a large window (issue #191).
 //!
 //! This measures the heap as the program asks for it; the allocator's own retention on
-//! top of it is in the reserve (`docs/ux-contract.md` P-21).
-//!
-//! Counting needs a global allocator, which needs `unsafe` (module `counting`,
-//! CONTRIBUTING.md, "`unsafe`"). The cases here are small enough for CI; the large
-//! sizes run with `cargo test --release -p everygraph-ingest --test heap_peak --
-//! --ignored`.
+//! top of it is in the reserve (`docs/ux-contract.md` P-21). The cases here are small
+//! enough for CI; the large sizes run with `cargo test --release -p everygraph-ingest
+//! --test heap_peak -- --ignored`.
 
 #![cfg(unix)]
 
@@ -30,88 +28,23 @@ use support::dictionary::{
     Files, Sealed, Synthetic, binary20, hex, short, sparse_int, splitmix, url,
 };
 
-mod counting {
-    //! A global allocator that passes everything to `System` and counts the bytes in
-    //! use and their peak. Safe code cannot replace the global allocator, hence the
-    //! module's `unsafe` (CONTRIBUTING.md, "`unsafe`").
-    #![allow(unsafe_code)]
+// The no-OOM suite's counting allocator and ledger, shared: a global allocator needs
+// `unsafe` (CONTRIBUTING.md, "`unsafe`"), checked under Miri in `everygraph-memtest`.
+#[path = "../../everygraph-memtest/src/counting.rs"]
+#[allow(
+    dead_code,
+    reason = "the no-OOM suite uses all of it, this binary a part"
+)]
+mod counting;
+#[path = "../../everygraph-memtest/src/ledger.rs"]
+#[allow(
+    dead_code,
+    reason = "the no-OOM suite uses all of it, this binary a part"
+)]
+mod ledger;
 
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static LIVE: AtomicUsize = AtomicUsize::new(0);
-    static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-    /// Bytes in use now.
-    pub fn live() -> usize {
-        LIVE.load(Ordering::Relaxed)
-    }
-
-    /// Starts a new peak from the bytes in use now, and returns them.
-    pub fn reset_peak() -> usize {
-        let now = live();
-        PEAK.store(now, Ordering::Relaxed);
-        now
-    }
-
-    /// The largest number of bytes in use since [`reset_peak`].
-    pub fn peak() -> usize {
-        PEAK.load(Ordering::Relaxed)
-    }
-
-    fn grew(bytes: usize) {
-        let now = LIVE.fetch_add(bytes, Ordering::Relaxed) + bytes;
-        PEAK.fetch_max(now, Ordering::Relaxed);
-    }
-
-    pub struct Counting;
-
-    // SAFETY: every block comes from `System` and goes back to it with the layout it
-    // was allocated with; the counters do not touch the blocks.
-    unsafe impl GlobalAlloc for Counting {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            // SAFETY: the caller's contract for `alloc` is passed on unchanged.
-            let p = unsafe { System.alloc(layout) };
-            if !p.is_null() {
-                grew(layout.size());
-            }
-            p
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            // SAFETY: as for `alloc`.
-            let p = unsafe { System.alloc_zeroed(layout) };
-            if !p.is_null() {
-                grew(layout.size());
-            }
-            p
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            // SAFETY: `ptr` was allocated by `System` with `layout` (every block of
-            // this allocator is).
-            unsafe { System.dealloc(ptr, layout) };
-        }
-
-        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            // The old and the new block may both exist while the data moves.
-            grew(new_size);
-            // SAFETY: `ptr` was allocated by `System` with `layout`, and the caller
-            // guarantees `new_size` is valid for it.
-            let p = unsafe { System.realloc(ptr, layout, new_size) };
-            if p.is_null() {
-                LIVE.fetch_sub(new_size, Ordering::Relaxed);
-            } else {
-                LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            }
-            p
-        }
-    }
-
-    #[global_allocator]
-    static GLOBAL: Counting = Counting;
-}
+#[global_allocator]
+static HEAP: counting::Counting = counting::Counting;
 
 /// Held while a test measures the peak: the tests of a binary share one allocator.
 static MEASURING: Mutex<()> = Mutex::new(());
@@ -144,7 +77,7 @@ fn measure(case: &Case) -> (u64, u64) {
     let options = BuildOptions::default()
         .with_order(case.order)
         .with_layout(case.layout);
-    let start = counting::reset_peak();
+    let start = counting::start();
     let built = build_dictionary(&source, &options, &ledger, &scratch).unwrap();
     let heap = counting::peak() - start;
     assert!(!built.dictionary.is_empty());
@@ -277,7 +210,7 @@ fn prefix_index_peaks(built: &Dictionary<'_, Sealed>, prefix: &[u8], budget: u64
     let dict = Dictionary::open(&ledger, |name| sections.get(name).copied()).unwrap();
     let opened = ledger.used();
     assert_eq!(ledger.peak(), opened, "opening reserves only what it keeps");
-    let start = counting::reset_peak();
+    let start = counting::start();
     let found = dict.prefix_search(prefix, 100).unwrap();
     let heap = counting::peak() - start;
     assert!(!found.is_empty());
@@ -367,7 +300,7 @@ fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
         stream: 2 * n,
         make: short,
     };
-    let start = counting::reset_peak();
+    let start = counting::start();
     let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
     let dict = built.dictionary;
     assert!(dict.len() > 1 << 26, "{} keys", dict.len());
@@ -401,7 +334,7 @@ fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
 
 /// Bytes the heap gained at its peak while `f` ran.
 fn peak_of(f: impl FnOnce()) -> usize {
-    let start = counting::reset_peak();
+    let start = counting::start();
     f();
     counting::peak() - start
 }
@@ -456,51 +389,6 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
 
-/// The statistics of an adjacency (`docs/spec/eg-adjacency.md` § 3.3), counted as the
-/// build counts them in the pass that writes the index: the heap they add stays within
-/// what the build reserves for them, `STATS_HEAP_BYTES`, whatever the node count.
-#[test]
-fn the_statistics_add_at_most_their_reservation() {
-    // Miri checks the counting allocator in `the_heap_stays_within_the_budget`.
-    if cfg!(miri) {
-        return;
-    }
-    use everygraph_core::Memory;
-    use everygraph_format::adjacency::{
-        AdjacencyStats, InLists, IndexBuilder, ListCounts, STATS_HEAP_BYTES,
-    };
-
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
-    for nodes in [1_000_u32, 70_000, 3_000_000] {
-        let _measuring = MEASURING.lock().unwrap();
-        let mut index = IndexBuilder::new(&Memory::unlimited(), nodes).unwrap();
-        let mut lists = ListCounts::default();
-        for v in 0..nodes {
-            let d = v % 7;
-            index.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
-            lists.add_list(v, 0..d);
-        }
-        let start = counting::reset_peak();
-        let in_lists = InLists {
-            data_bytes: index.data_bytes(),
-            max_degree: 6,
-        };
-        let bytes = AdjacencyStats::new(index.profile(), lists)
-            .with_in_lists(in_lists)
-            .to_bytes(&[0; 32]);
-        let heap = counting::peak() - start;
-        assert_eq!(bytes.len(), AdjacencyStats::section_bytes(nodes));
-        #[expect(clippy::print_stderr, reason = "the peak is the test's report")]
-        {
-            eprintln!("statistics of {nodes} nodes: heap peak {heap} B");
-        }
-        assert!(
-            heap <= STATS_HEAP_BYTES,
-            "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
-        );
-    }
-}
-
 /// The heap of whole builds, against their budget: a directed and an undirected random
 /// graph, built in memory. Printed, so that two revisions of the build can be compared
 /// (the peak change of the `.stats` sections, #422).
@@ -536,7 +424,7 @@ fn the_heap_of_a_build_stays_within_its_budget() {
             ..GraphOptions::default()
         };
         let options = BuildOptions::new(graph, std::num::NonZeroUsize::new(4).unwrap());
-        let start = counting::reset_peak();
+        let start = counting::start();
         let sink = MemorySource::new(Vec::with_capacity(16 << 20));
         let built = build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).unwrap();
         let (sink, _) = built.commit(Provenance::default()).unwrap();
@@ -553,5 +441,446 @@ fn the_heap_of_a_build_stays_within_its_budget() {
             widen(heap) <= budget,
             "heap {heap} above the budget {budget}"
         );
+    }
+}
+
+/// One build of [`every_reservation_of_a_build_covers_its_heap`].
+#[derive(Clone, Copy, Debug)]
+struct Build {
+    /// Text keys (`k17`) instead of integers.
+    text: bool,
+    /// Half the rows end at one of eight hubs.
+    hubs: bool,
+    /// A weight column, so that every item carries one.
+    weight: bool,
+    /// A time column after it.
+    time: bool,
+    directed: bool,
+    duplicates: everygraph_ingest::build::Duplicates,
+    threads: usize,
+    /// Items held in memory at most: below the items, the build spills.
+    resident_items: u64,
+    /// Out-list entries the transposition reads per block at least.
+    transpose_block: u64,
+    /// Whether the mapped rows may be kept between passes.
+    cache_rows: bool,
+}
+
+const NODES: u64 = 50_000;
+const ROWS: u64 = 400_000;
+
+/// The edge list of `build`: `ROWS` rows over `NODES` nodes, with repeated rows.
+fn edge_list(build: &Build) -> String {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for i in 0..ROWS {
+        let (a, b) = (splitmix(2 * i), splitmix(2 * i + 1));
+        let u = a % NODES;
+        let v = if build.hubs && b % 2 == 0 {
+            b % 8
+        } else {
+            b % NODES
+        };
+        let key = |x: u64| {
+            if build.text {
+                format!("k{x}")
+            } else {
+                x.to_string()
+            }
+        };
+        let _ = write!(text, "{} {}", key(u), key(v));
+        if build.weight {
+            let _ = write!(text, " {}", a % 100);
+        }
+        if build.time {
+            let _ = write!(text, " {}", 1_600_000_000 + b % 100_000);
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// Runs `build` under a ledger on a pool of its threads: returns the heap beyond the
+/// ledger by phase, and the purposes whose reservations the build's plan
+/// (`everygraph_ingest::build::estimate`) left out.
+fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<String>) {
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_format::container::Provenance;
+    use everygraph_format::verify::{Depth, verify};
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample, Silent, estimate};
+    use everygraph_ingest::hooks::{BUILD_TUNING, build_tuned};
+    use everygraph_ingest::ids::KeyKind;
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    let threads = std::num::NonZeroUsize::new(build.threads).unwrap();
+    let measured = everygraph_core::par::with_threads(threads, || {
+        warm_up(build.threads);
+        let scratch = Files::new(
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("heap-{}-reservations", std::process::id())),
+        );
+        let text_options = TextOptions {
+            weight: build.weight.then(|| 2.into()),
+            time: build.time.then(|| (2 + usize::from(build.weight)).into()),
+            ..TextOptions::default()
+        };
+        let reader = TextReader::open(MemorySource::new(text.as_bytes()), &text_options).unwrap();
+        let graph = GraphOptions {
+            directed: build.directed,
+            duplicates: build.duplicates,
+            ..GraphOptions::default()
+        };
+        let mut options = BuildOptions::new(graph, threads);
+        // The kind given: the sample that detects it is held before any reservation
+        // (plan/issues/m3-28-ingest-first-pass.md), and would hide the bytes sought here.
+        options.ids.kind = Some(if build.text {
+            KeyKind::Bytes
+        } else {
+            KeyKind::Integers
+        });
+        let tuning = everygraph_ingest::hooks::BuildTuning {
+            resident_items: build.resident_items,
+            transpose_block: build.transpose_block,
+            cache_rows: build.cache_rows,
+            ..BUILD_TUNING
+        };
+        let plan = estimate(&Sample::of(&reader).unwrap().unwrap(), &options, u64::MAX);
+        let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+        let memory = Memory::from(ledger.clone());
+        let sink = MemorySource::new(Vec::with_capacity(32 << 20));
+        counting::start();
+        let built =
+            build_tuned(&reader, &options, &memory, &scratch, sink, &Silent, &tuning).unwrap();
+        let (sink, _) = built.commit(Provenance::default()).unwrap();
+        let mut phases = counting::untracked_by_phase();
+        // The file, read back as `verify --deep` reads it.
+        let checking = Memory::from(std::sync::Arc::new(ledger::Ledger::new(
+            None,
+            Pages::HEAP,
+            None,
+        )));
+        counting::start();
+        let checked = verify(&sink, Depth::Deep, &checking).unwrap();
+        phases.extend(counting::untracked_by_phase());
+        assert!(checked.problems.is_empty(), "{checked:?}");
+        drop(sink);
+        let report = ledger.budget().report();
+        let peak = |purpose: &str| {
+            report
+                .purposes
+                .iter()
+                .find(|p| p.purpose == purpose)
+                .map_or(0, |p| p.peak)
+        };
+        let planned = ["text blocks in flight", "block digests"];
+        let unplanned =
+            (planned.iter().map(|p| peak(p)).sum::<u64>() > plan.smallest_budget).then(|| {
+                format!(
+                    "{planned:?} above the plan's smallest budget {}",
+                    plan.smallest_budget
+                )
+            });
+        (phases, unplanned.into_iter().collect())
+    });
+    measured.unwrap()
+}
+
+/// Has the threads of the current pool start, so that what they allocate once is not
+/// counted.
+fn warm_up(threads: usize) {
+    let begun = std::sync::atomic::AtomicUsize::new(0);
+    everygraph_core::par::for_each_range(threads, std::num::NonZeroUsize::MIN, |_| {
+        begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let start = std::time::Instant::now();
+        while begun.load(std::sync::atomic::Ordering::Relaxed) < threads
+            && start.elapsed() < std::time::Duration::from_secs(1)
+        {
+            std::thread::yield_now();
+        }
+    });
+}
+
+/// Every reservation of a build covers the heap it is for: in every phase, the heap the
+/// build holds beyond its ledger stays within [`UNRESERVED`], over builds that reach
+/// each sizing rule of the crate (text blocks, the dictionary, spills, the buckets, the
+/// columns of an edge, the transposition, the statistics, the events) and the sizes of
+/// the format's sections they hold; and so does `verify --deep` of the file built. A rule that reserves less than its buffer holds
+/// shows here, at the sizes below, as the buffer's bytes beyond the ledger.
+#[test]
+fn every_reservation_of_a_build_covers_its_heap() {
+    use everygraph_ingest::build::Duplicates::{Collapse, Events, Sum};
+
+    /// What a build may hold without a reservation: small vectors of the control flow
+    /// and of the file's metadata, at most 15 KiB in these builds (exploratory, #610).
+    const UNRESERVED: u64 = 32 << 10;
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let plain = Build {
+        text: false,
+        hubs: false,
+        weight: false,
+        time: false,
+        directed: false,
+        duplicates: Events,
+        threads: 4,
+        resident_items: u64::MAX,
+        transpose_block: 1 << 18,
+        cache_rows: true,
+    };
+    let builds = [
+        plain,
+        Build {
+            directed: true,
+            cache_rows: false,
+            ..plain
+        },
+        Build {
+            text: true,
+            directed: true,
+            threads: 2,
+            resident_items: ROWS / 5,
+            ..plain
+        },
+        Build {
+            hubs: true,
+            weight: true,
+            time: true,
+            duplicates: Sum,
+            threads: 1,
+            ..plain
+        },
+        Build {
+            time: true,
+            directed: true,
+            duplicates: Sum,
+            resident_items: ROWS / 4,
+            ..plain
+        },
+        Build {
+            weight: true,
+            directed: true,
+            resident_items: ROWS * 3 / 10,
+            cache_rows: false,
+            ..plain
+        },
+        Build {
+            hubs: true,
+            directed: true,
+            duplicates: Collapse,
+            transpose_block: 1 << 10,
+            threads: 3,
+            ..plain
+        },
+    ];
+    let mut failures = Vec::new();
+    for build in builds {
+        let text = edge_list(&build);
+        let (phases, unplanned) = untracked_heap(&build, &text);
+        #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
+        {
+            eprintln!("{build:?}: beyond the ledger by phase {phases:?}");
+        }
+        failures.extend(
+            phases
+                .iter()
+                .filter(|p| p.1 > UNRESERVED)
+                .map(|p| format!("{build:?}: {} B beyond the ledger in {:?}", p.1, p.0)),
+        );
+        failures.extend(unplanned.into_iter().map(|u| format!("{build:?}: {u}")));
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Parquet files whose headers declare sizes far above their length (issue #33): the
+/// reader refuses them before it allocates anything of the declared size.
+#[test]
+fn parquet_sizes_a_file_declares_are_not_allocated() {
+    use everygraph_core::{Memory, MemorySource};
+    use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::Column;
+    use support::parquet::Crafted;
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let file = Crafted::of(&(0..100).collect::<Vec<i64>>());
+    let mut hostile = vec![
+        Crafted {
+            dictionary: Some((vec![0; 16], i32::MAX)),
+            ..file.clone()
+        },
+        Crafted {
+            declared_groups: Some(1 << 40),
+            ..file.clone()
+        },
+    ];
+    for codec in [0, 1, 2, 6] {
+        hostile.push(Crafted {
+            codec,
+            declared_uncompressed: i32::MAX,
+            ..file.clone()
+        });
+    }
+    let options = ParquetOptions {
+        source: Some(Column::Index(0)),
+        target: Some(Column::Index(0)),
+        ..ParquetOptions::default()
+    };
+    for crafted in hostile {
+        let bytes = crafted.bytes();
+        let mut result = None;
+        let peak = peak_of(|| {
+            let opened =
+                ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited());
+            result = Some(matches!(opened, Err(ParquetError::InvalidInput(_))));
+        });
+        assert_eq!(result, Some(true), "{crafted:?}");
+        // Each declares 2 GiB or more; threads of the pool that first take part hold a
+        // little.
+        assert!(peak < 1 << 20, "{crafted:?}: {peak} bytes");
+    }
+}
+
+/// The heap of Parquet reads against their ledger, at every allocation: what the reader
+/// holds beyond what it reserved stays below a few kilobytes (the parallel facade's
+/// vectors, the counts it returns), for tables of strings and numbers, in every codec
+/// and both page versions, and for the files of production writers (`tests/parquet/`).
+#[test]
+fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
+    /// What a read may hold without a reservation: 2.4 KiB at most in these reads
+    /// (exploratory, #33).
+    const UNRESERVED: u64 = 8 << 10;
+
+    use std::path::Path;
+
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::parquet::{ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::{Batch, Column, OnInvalid};
+    use parquet::basic::Compression;
+    use support::parquet::{Ids, Table, TimeType, Writing, gzip};
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
+    let n = 50_000_u64;
+    let key = |i: u64| Some(format!("node-{}", splitmix(i) % 20_000).into_bytes());
+    let strings = Table {
+        ids: Ids::Strings(
+            (0..n).map(|i| key(2 * i)).collect(),
+            (0..n).map(|i| key(2 * i + 1)).collect(),
+        ),
+        weight: Some((0..n).map(|i| (i % 13 != 0).then_some(i as f64)).collect()),
+        time: Some((
+            TimeType::Nanos,
+            (0..n)
+                .map(|i| Some(i.cast_signed() * 1_000_000_007))
+                .collect(),
+        )),
+        kind: Some(
+            (0..n)
+                .map(|i| Some(vec![b'a' + (i % 3) as u8; 1 + (i % 50) as usize]))
+                .collect(),
+        ),
+        optional: true,
+    };
+    let numbers = Table {
+        ids: Ids::Int64(
+            (0..n)
+                .map(|i| Some((splitmix(i) % 1_000_000).cast_signed()))
+                .collect(),
+            (0..n).map(|i| Some(i.cast_signed())).collect(),
+        ),
+        weight: None,
+        time: None,
+        kind: None,
+        optional: false,
+    };
+    let mut files = Vec::new();
+    for (table, delta) in [
+        (&strings, false),
+        (&strings, true),
+        (&numbers, true),
+        (&numbers, false),
+    ] {
+        for (compression, v2, dictionary) in [
+            (Compression::UNCOMPRESSED, false, true),
+            (Compression::SNAPPY, true, false),
+            (gzip(), false, false),
+            (Compression::SNAPPY, false, true),
+        ] {
+            let writing = Writing {
+                compression,
+                v2,
+                dictionary,
+                delta,
+                split: true,
+                rows_per_page: 3000,
+                rows_per_group: 20_000,
+            };
+            let options = ParquetOptions {
+                weight: table.weight.as_ref().map(|_| Column::from("w")),
+                time: table.time.as_ref().map(|_| Column::from("t")),
+                kind: table.kind.as_ref().map(|_| Column::from("k")),
+                on_invalid: OnInvalid::Skip,
+                ..ParquetOptions::default()
+            };
+            files.push((
+                format!("{compression:?} v2 {v2} dictionary {dictionary} delta {delta}"),
+                table.write(&writing),
+                options,
+            ));
+        }
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
+    for name in [
+        "duckdb-zstd.parquet",
+        "polars-zstd.parquet",
+        "pyarrow-zstd-v2.parquet",
+        "duckdb-strings-v2.parquet",
+    ] {
+        let options = ParquetOptions {
+            source: Some(Column::from("src")),
+            target: Some(Column::from("dst")),
+            weight: Some(Column::from("w")),
+            time: Some(Column::from("t")),
+            kind: Some(Column::from("name")),
+            on_invalid: OnInvalid::Skip,
+            ..ParquetOptions::default()
+        };
+        files.push((
+            name.to_owned(),
+            std::fs::read(dir.join(name)).unwrap(),
+            options,
+        ));
+    }
+    for (name, bytes, options) in files {
+        let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+        let memory = Memory::from(ledger.clone());
+        let source = MemorySource::new(bytes);
+        counting::start();
+        let reader = ParquetReader::open(source, &options, &memory).unwrap();
+        let rows = reader.read(&memory, Batch::len).unwrap().summary.rows;
+        let phases = counting::untracked_by_phase();
+        #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+        {
+            eprintln!(
+                "{name}: {rows} rows, ledger peak {} B, beyond it {phases:?}",
+                ledger.budget().peak()
+            );
+        }
+        assert!(rows > 0);
+        assert!(
+            phases.iter().all(|p| p.1 <= UNRESERVED),
+            "{name}: beyond the ledger {phases:?}"
+        );
+        drop(reader);
+        assert_eq!(ledger.budget().used(), 0, "{name}");
     }
 }

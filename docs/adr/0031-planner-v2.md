@@ -11,7 +11,9 @@
   line and the Python module, and the reserve checked as a count. On 2026-12-05, by the
   review of PR 625 (slice 2 of #424): M counts the page cache once, a data part the page
   cache holds is in memory only when S ≤ M, and the regime keeps the thread count
-  (step 2).
+  (step 2). The same day, by slice 3 of #424: the share and the reserve of the default
+  budget, the figures it reads on each platform, and the default where the system
+  reports no memory figure (Decision, "Default budget"; step 2).
 
 ## Context
 
@@ -138,13 +140,37 @@ documents, nothing run):
   defence against an OOM. A call is admitted by one atomic grant from the ledger; there
   is no memory arbiter between calls. Reclaimable holders (a resident share, a raw copy)
   are dropped on demand.
-- **Default budget:** the smaller of a share of the memory the process may use (the
-  cgroup or job-object limit if set, else physical memory) and the memory available
-  when the run starts, minus a reserve for memory outside the ledger (#167). On Windows
-  it is also at most the commit charge available. The share and the reserve are accepted
-  only through the validation matrix (ADR 0030). Linux, macOS and Windows report these
-  figures; reading them is a query of the operating system, not a probe of the hardware.
-  The user may set a budget; nothing else is required.
+- **Default budget:** `min(share × limit, available − reserve)`.
+  - *The limit* is the memory the process may use: the cgroup or job-object limit if
+    one is set, else the physical memory. *The share* is four fifths, DuckDB's default.
+  - *Available* is the memory the process can take when the run starts: the least of
+    what the machine has available, what the limit leaves, and on Windows the commit
+    charge left, so that no allocation within the budget is refused by the system.
+  - *The reserve* is that of the process and its threads, with nothing mapped and
+    nothing held (`docs/ux-contract.md` P-21). The budget is the process's and every
+    plan's peak holds its own reserve inside it; the reserve taken off here stays free
+    beside the process, because the system's figure of what is available is an estimate.
+  - The share and the reserve are accepted only through the validation matrix
+    (ADR 0030): no cell runs out of memory at the default.
+  - *The figures* are queries of the operating system, not probes of the hardware.
+    Linux: `MemTotal` and `MemAvailable`, and the limits of the process's control group
+    (cgroup v2 and v1, the tightest level; what a limit leaves is the limit less the
+    usage without the file pages). macOS: `hw.memsize`, and from `host_statistics64`
+    the free pages and the pages the system can drop at once (those of files and the
+    purgeable ones), which is the physical memory less what Activity Monitor shows as
+    used; macOS sets no limit on a process. Windows: `GlobalMemoryStatusEx` (physical
+    memory in all and available, the commit charge left) and the limits of the process's
+    job object less what the process has committed.
+  - *Where the system reports no figure* (wasm32, a platform with no memory query), the
+    default is the smallest budget that fits the plan on its threads, and the plan says
+    why. A process then has no limit of its own: no sum of budgets can be checked
+    against a machine that states nothing. A build, whose smallest budget is not known
+    before its input is read, asks for a budget until ingest plans through the same
+    holders (`f1-07-planner-v2`).
+  - The Python module takes the process's default when the package first needs it;
+    admission in the engine (`f1-07-planner-v2`) bounds each call by what is available
+    when it starts.
+  - The user may set a budget; nothing else is required.
 - **Allocators.** Large blocks come from the page backend on every platform. The command
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
@@ -218,9 +244,10 @@ documents, nothing run):
      old rule "data within the room the budget leaves", so one formula serves both
      cases. Where the system reports no memory figure, the budget stands for that memory
      (M = budget − the ledger's use − the peak), and the default budget is the smallest
-     at which the plan is in memory. Mapped file pages are not holders: the system can
-     drop them, and the thrash refusal (#296) catches a page cache that shrinks under the
-     run.
+     that fits the plan, which leaves the page cache none: at the default a graph that
+     was written stays on disk, since nothing says that the machine can hold it. Mapped
+     file pages are not holders: the system can drop them, and the thrash refusal (#296)
+     catches a page cache that shrinks under the run.
    - *Streamed* otherwise. The read mode: **direct only when M < S and the page cache
      does not already hold the data part** (Linux asks with `cachestat`, or `mincore`
      where the kernel lacks it); buffered otherwise; buffered on macOS, Windows and file
@@ -319,6 +346,20 @@ removes that loss.
   so the system allocator serves only small blocks, and in the command line its
   thresholds never move.
 
+- The default budget in production systems (their documentation, read 2026-12-05,
+  nothing run): DuckDB's `memory_limit` is 80% of the physical memory, or of the cgroup
+  limit when one is set. The JVM's heap is at most a quarter of the physical memory or
+  of the container's limit (`MaxRAMPercentage`, with container support for cgroup v1
+  and v2). The .NET runtime's heap is at most 75% of a container's limit, read from
+  cgroups on Linux and from the job object on Windows. Spark takes fixed sizes from its
+  configuration and keeps 300 MB beside a fraction of the heap. Polars sets no memory
+  budget. None looks at what other programs hold when the run starts; the term
+  `available − reserve` adds that.
+- The memory query on the GitHub runners (the `platforms` job of the pull request of
+  slice 3, `crates/everygraph-io/tests/memory_query.rs`): Linux x86-64 and arm64, macOS
+  and Windows state their figures, the default follows the rule on them, and on macOS
+  the figures are those of `sysctl` and `vm_stat`.
+
 Labels: all exploratory, on the cases each file names. No official run. The behaviour of
 macOS and Windows memory limits is from their documentation, not measured here.
 
@@ -374,6 +415,9 @@ macOS and Windows memory limits is from their documentation, not measured here.
 - On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
   more than the reserve: the default share or the reserve on that platform changes, by
   an amendment, and promise 2 says what that platform guarantees.
+- A cell of the matrix runs out of memory or swaps at the default budget, or a default
+  run leaves other programs too little: the share falls, or the reserve taken off what
+  is available grows, by an amendment.
 
 ## Closed by
 

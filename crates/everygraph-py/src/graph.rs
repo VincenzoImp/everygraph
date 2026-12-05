@@ -21,8 +21,7 @@ use arrow_array::builder::{
 use arrow_schema::DataType;
 use everygraph_core::ByteSource;
 use everygraph_core::{
-    Budget, Memory, MemoryAccountant, MemoryKind, MemoryProbe, MemorySource, NodeId,
-    PROCESS_RESERVE,
+    Budget, Memory, MemoryAccountant, MemoryKind, MemorySource, NodeId, PROCESS_RESERVE,
 };
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
@@ -58,36 +57,37 @@ pub(crate) fn root() -> &'static Arc<Budget> {
         .expect("the package sets the process budget first")
 }
 
-/// The process budget where the platform reports no memory figure and the user gave
-/// none: no limit, and each call runs in the smallest budget at which its plan is in
-/// memory (P-11).
-pub(crate) const UNBOUNDED: u64 = u64::MAX;
+/// The limit of a ledger that has none. The process's ledger has none where the system
+/// reports no memory figure and the user gave no budget: no sum of budgets can then be
+/// checked against the machine, so each call takes the smallest budget that fits its
+/// plan, a graph that is opened holds its indexes only, and a build asks for a budget
+/// (P-11).
+pub(crate) const NO_LIMIT: u64 = u64::MAX;
 
 /// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which
-/// the package reads and passes), or the default (P-11), [`UNBOUNDED`] where the
-/// platform reports no memory figure. Returns it.
+/// the package reads and passes), or the default now (P-11, `crate::machine_memory`).
+/// Returns it, `None` when the process has none ([`NO_LIMIT`]).
 ///
 /// # Errors
 ///
 /// `InsufficientBudget` when it is less than the process's own part of the reserve:
 /// every call would be refused.
 #[pyfunction]
-pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<u64> {
+pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<Option<u64>> {
+    let limit = |root: &Budget| Some(root.limit()).filter(|&l| l != NO_LIMIT);
     if let Some(root) = ROOT.get() {
-        return Ok(root.limit());
+        return Ok(limit(root));
     }
-    let limit = bytes.unwrap_or_else(|| {
-        let memory = everygraph_io::ProcMemoryProbe::new().probe().ok();
-        planner::default_budget(memory).unwrap_or(UNBOUNDED)
-    });
-    let root = Budget::new(limit).with_pages(everygraph_io::PAGES);
+    let default = || crate::machine_memory().map(|(_, _, default)| default);
+    let bytes = bytes.or_else(default).unwrap_or(NO_LIMIT);
+    let root = Budget::new(bytes).with_pages(everygraph_io::PAGES);
     // Never released: the process holds it for as long as it runs.
     if let Err(refused) =
         root.try_reserve("the process itself", MemoryKind::Anonymous, PROCESS_RESERVE)
     {
-        return Err(error::budget(&refused, limit).into_err(py));
+        return Err(error::budget(&refused, bytes).into_err(py));
     }
-    Ok(ROOT.get_or_init(|| Arc::new(root)).limit())
+    Ok(limit(ROOT.get_or_init(|| Arc::new(root))))
 }
 
 /// A budget of `limit` bytes inside the process's ledger: a graph's, or a build's.
@@ -350,8 +350,8 @@ pub(crate) struct Graph(pub(crate) Arc<Shared>);
 
 /// Opens the graph file at `path` with a budget of `memory` bytes.
 #[pyfunction]
-pub(crate) fn open(py: Python<'_>, path: PathBuf, memory: u64) -> PyResult<Graph> {
-    let opened = py.detach(|| open_path(&path, budget(memory)));
+pub(crate) fn open(py: Python<'_>, path: PathBuf, memory: Option<u64>) -> PyResult<Graph> {
+    let opened = py.detach(|| open_path(&path, budget(memory.unwrap_or(NO_LIMIT))));
     opened
         .map(|s| Graph(Arc::new(s)))
         .map_err(|e| e.into_err(py))
@@ -470,15 +470,19 @@ impl Shared {
             memory: memory.map(|m| (m, kernels::origin(memory_from))),
             threads: threads.map(|t| (t, kernels::origin(threads_from))),
         };
-        let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
+        // The call's time starts once no other call holds the graph: the wait is not its
+        // own (P-20).
         let mut session = self.sessions.take(py);
+        let mut clock = everygraph_io::CallClock::start();
+        let parts = Parts::of(self, op).map_err(|e| e.into_err(py))?;
         let root = root();
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let document = plan.to_json();
         let info = PyDict::new(py);
         info.set_item("plan", &document)?;
         info.set_item("plan_text", plan.to_string())?;
-        on_event.call1(("plan", &document, None::<u64>, 0.0, 0))?;
+        // The user's progress function runs here: not the engine's fixed cost.
+        clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
         if *dry_run {
             return Ok((None, info));
         }
@@ -510,7 +514,7 @@ impl Shared {
                 &parts,
                 &mut session,
                 (&budget, &memory),
-                events,
+                (events, &clock),
             );
             if out.is_ok() && !plan.kept() {
                 events.send(Event::End(last, 0));

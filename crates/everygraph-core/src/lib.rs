@@ -16,6 +16,8 @@
 //!   writes, a length and a durability barrier. [`ReadMode`] says how a graph's edges
 //!   are read, and [`ReadModes`] is a part of a file that the engine streams in the read
 //!   mode of its plan.
+//! - [`Clock`]: the time of a call, which the caller gives the layers that cannot read a
+//!   clock; `everygraph-io` has the native one.
 //! - [`widen`], [`usize_of`] and [`le`]: the lossless integer conversions and the
 //!   little-endian field readers that every format parser uses.
 //! - [`par`]: the only place where work is split across threads. It runs on rayon with
@@ -77,6 +79,7 @@
 
 mod byte_sink;
 mod byte_source;
+mod clock;
 mod exact_sum;
 mod ids;
 pub mod le;
@@ -93,6 +96,7 @@ mod storage;
 
 pub use byte_sink::{ByteSink, WriteError};
 pub use byte_source::{AccessHint, ByteSource, MemorySource, ReadError};
+pub use clock::Clock;
 pub use exact_sum::ExactSum;
 pub use ids::{EdgeOffset, NodeId, NodeIdOverflow, OffsetOverflow};
 pub use memory::{

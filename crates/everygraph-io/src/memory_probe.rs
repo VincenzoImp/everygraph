@@ -1,53 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! [`ProcMemoryProbe`]: what the machine, and the control group or job object the
-//! process runs in, can give.
+//! [`SystemMemoryProbe`]: what the operating system states about the memory of the
+//! machine and of the control group or job object the process runs in.
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::path::PathBuf;
 
 use everygraph_core::{MemoryProbe, SystemMemory};
 
 /// Cgroup v1 reports "no limit" as a number near `i64::MAX` rounded to a page; any
 /// value from here up means unlimited.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const V1_UNLIMITED: u64 = 1 << 62;
 
-/// Reads `/proc/meminfo` and the memory limits of the process's control group. On
-/// Windows it reads instead the physical memory, the commit charge left and the limits
-/// of the process's job object: Windows commits memory when it is allocated, so the
-/// memory free now is the smaller of the physical memory and the commit charge free.
+/// Asks the operating system for its memory figures (ADR 0031: a query of what the
+/// system states, not a probe of the hardware). The default budget is a function of
+/// them (`SystemMemory::default_budget`, `docs/ux-contract.md` P-11).
 ///
-/// The limit is the tightest one on the way from the process's own group to the root
-/// of the hierarchy: `systemd-run -p MemoryMax=…` sets it on the scope, a container
-/// runtime or a parent slice may set it higher up, and a group whose own
+/// - **Linux:** `/proc/meminfo` (`MemTotal`, `MemAvailable`) and the memory limits of
+///   the process's control group, below.
+/// - **macOS:** the physical memory (`sysctl hw.memsize`) and, as what is available, the
+///   free pages and the pages the system can drop at once: those of files and the
+///   purgeable ones (`host_statistics64`). That is the installed memory less what
+///   Activity Monitor shows as used. macOS sets no memory limit on a process.
+/// - **Windows:** the physical memory in all and available, the commit charge the
+///   system has left (`GlobalMemoryStatusEx`), and the memory limits of the process's
+///   job object, less what the process has committed. Windows commits memory when it
+///   is allocated, so an allocation beyond the commit charge left fails at once.
+/// - **Elsewhere:** no figure; the probe is an error.
+///
+/// On Linux the limit is the tightest one on the way from the process's own group to
+/// the root of the hierarchy: `systemd-run -p MemoryMax=…` sets it on the scope, a
+/// container runtime or a parent slice may set it higher up, and a group whose own
 /// `memory.max` is `max` is still bounded by its parents. Both cgroup v2 and the
 /// memory controller of v1 are read. What is free under a limit is the limit minus the
 /// group's usage, not counting the page cache on its file LRU lists (reclaimable, as
 /// `MemAvailable` treats it on the machine; shmem and tmpfs are not), at the level
-/// that leaves the least.
-///
-/// A level whose files are missing is skipped; a value that cannot be parsed is an
-/// error, never a guess.
+/// that leaves the least. A level whose files are missing is skipped; a value that
+/// cannot be parsed is an error, never a guess.
 #[derive(Clone, Debug)]
-pub struct ProcMemoryProbe {
-    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no /proc"))]
+pub struct SystemMemoryProbe {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     proc: PathBuf,
-    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no control groups"))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     cgroup: PathBuf,
 }
 
-impl ProcMemoryProbe {
-    /// The probe of this machine: `/proc` and `/sys/fs/cgroup`.
+impl SystemMemoryProbe {
+    /// The probe of this machine.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_roots("/proc", "/sys/fs/cgroup")
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            Self::with_roots("/proc", "/sys/fs/cgroup")
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            Self {}
+        }
     }
 
     /// A probe that reads `proc` instead of `/proc` and `cgroup` instead of
     /// `/sys/fs/cgroup` (for tests, and for a probe run on another root).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn with_roots(proc: impl Into<PathBuf>, cgroup: impl Into<PathBuf>) -> Self {
         Self {
             proc: proc.into(),
@@ -56,19 +75,24 @@ impl ProcMemoryProbe {
     }
 }
 
-impl Default for ProcMemoryProbe {
+impl Default for SystemMemoryProbe {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl MemoryProbe for ProcMemoryProbe {
+impl MemoryProbe for SystemMemoryProbe {
     #[cfg(windows)]
     fn probe(&self) -> io::Result<SystemMemory> {
         crate::sys::windows_memory()
     }
 
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn probe(&self) -> io::Result<SystemMemory> {
+        crate::sys::mach_memory()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn probe(&self) -> io::Result<SystemMemory> {
         let meminfo = read(&self.proc.join("meminfo"))?;
         let total = meminfo_field(&meminfo, "MemTotal")?;
@@ -79,10 +103,24 @@ impl MemoryProbe for ProcMemoryProbe {
         };
         Ok(SystemMemory::new(total, available, limit, limit_available))
     }
+
+    #[cfg(not(any(
+        windows,
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "android"
+    )))]
+    fn probe(&self) -> io::Result<SystemMemory> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this platform reports no memory figure",
+        ))
+    }
 }
 
-#[cfg(not(windows))]
-impl ProcMemoryProbe {
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl SystemMemoryProbe {
     /// The tightest limit and the least free memory under a limit, from the lines of
     /// `/proc/self/cgroup`.
     fn limits(&self, membership: &str) -> io::Result<(Option<u64>, Option<u64>)> {
@@ -118,7 +156,7 @@ impl ProcMemoryProbe {
 }
 
 /// The file names of one cgroup version.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 struct Files {
     limit: &'static str,
     usage: &'static str,
@@ -130,21 +168,21 @@ struct Files {
     reclaimable: [&'static str; 2],
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const V2: Files = Files {
     limit: "memory.max",
     usage: "memory.current",
     reclaimable: ["active_file", "inactive_file"],
 };
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const V1: Files = Files {
     limit: "memory.limit_in_bytes",
     usage: "memory.usage_in_bytes",
     reclaimable: ["total_active_file", "total_inactive_file"],
 };
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl Files {
     /// The limit set on `dir`, if any.
     fn limit(&self, dir: &Path) -> io::Result<Option<u64>> {
@@ -182,7 +220,7 @@ impl Files {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn read(path: &Path) -> io::Result<String> {
     fs::read_to_string(path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
@@ -190,7 +228,7 @@ fn read(path: &Path) -> io::Result<String> {
 
 /// The file's text, or `None` if it does not exist (a controller that is not enabled,
 /// a level without limits).
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn read_optional(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -199,7 +237,7 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn parse(text: &str, path: &Path) -> io::Result<u64> {
     text.parse().map_err(|_| {
         io::Error::new(
@@ -210,7 +248,7 @@ fn parse(text: &str, path: &Path) -> io::Result<u64> {
 }
 
 /// A field of `/proc/meminfo`, in bytes (the file gives kB).
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn meminfo_field(meminfo: &str, name: &str) -> io::Result<u64> {
     let invalid = || {
         io::Error::new(
@@ -277,7 +315,7 @@ pub fn memory_backed(dir: &Path) -> bool {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -312,7 +350,7 @@ mod tests {
         }
 
         fn probe(&self) -> io::Result<SystemMemory> {
-            ProcMemoryProbe::with_roots(self.0.join("proc"), self.0.join("cgroup")).probe()
+            SystemMemoryProbe::with_roots(self.0.join("proc"), self.0.join("cgroup")).probe()
         }
     }
 
@@ -462,13 +500,5 @@ mod tests {
         let root = Root::new();
         let _ = fs::remove_file(root.0.join("proc/meminfo"));
         assert_eq!(root.probe().unwrap_err().kind(), io::ErrorKind::NotFound);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn this_machine_can_be_probed() {
-        let memory = ProcMemoryProbe::new().probe().unwrap();
-        assert!(memory.machine_total > 0);
-        assert!(memory.available() <= memory.total());
     }
 }

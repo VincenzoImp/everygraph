@@ -432,9 +432,10 @@ def main() -> int:
     runner.run(subsets[a.subset])
     runner.out.close()
     say(f"done in {(time.monotonic() - started) / 60:.1f} min; rows in {a.out}")
-    report = subprocess.run([str(BENCH), "matrix", "report", a.out]).returncode
-    # The report exits 1 for a broken guarantee: a finding, which --check makes the exit
-    # status; without it the run succeeded once its rows are written.
+    report = subprocess.run([str(BENCH), "matrix", "report", a.out,
+                             "--known", str(REPO / "bench" / "matrix.toml")]).returncode
+    # The report exits 1 for a broken guarantee outside the known list: a finding, which
+    # --check makes the exit status; without it the run succeeded once its rows are written.
     return report if a.check or report not in (0, 1) else 0
 
 

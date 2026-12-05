@@ -3,7 +3,7 @@
 //! The kernels of the crate through the correctness oracle: `PageRank` (weighted,
 //! directed, personalized, with kept loops) and eigenvector centrality (#47), BFS with
 //! its parents and SSSP (#49), weak components (#48), strong components (#223), core
-//! numbers and degrees (#50).
+//! numbers and degrees (#50), triangles, clustering and transitivity (#51).
 //! Each runs on the CI corpus under every configuration that must not change a result —
 //! 1, 3 and 8 threads,
 //! chunks of 64 and 65,536 entries, and four sources: raw arrays, the compressed format
@@ -50,6 +50,7 @@ use everygraph_kernels::pagerank::{self, Eigenvector, Graph, PageRank};
 use everygraph_kernels::scc::scc;
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
+use everygraph_kernels::triangles::triangles;
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::plugin::{
     Case, Config, KernelUnderTest, Options, Prepared, Regime, Storage, run,
@@ -155,7 +156,12 @@ enum Which {
 /// The out- and in-adjacency that `k` reads on the graph of `p`.
 fn adjacencies(k: &Kernel, p: &Projection) -> (Which, Which) {
     match k {
-        Kernel::CoreNumber | Kernel::Degree => (Which::Undirected, Which::Undirected),
+        Kernel::CoreNumber
+        | Kernel::Degree
+        | Kernel::Triangles
+        | Kernel::TriangleTotal
+        | Kernel::Clustering
+        | Kernel::Transitivity => (Which::Undirected, Which::Undirected),
         Kernel::Wcc if !p.directed => (Which::Undirected, Which::Undirected),
         Kernel::DegreeIn => (Which::In, Which::In),
         _ if !p.directed => (Which::Out, Which::Out),
@@ -285,6 +291,20 @@ fn run_kernel<S: Source>(
             Kernel::CoreNumber => kcore(&po, &memory)
                 .map_err(e)
                 .map(|c| Output::Ints(c.iter().map(|&c| Some(c.into())).collect())),
+            Kernel::Triangles
+            | Kernel::TriangleTotal
+            | Kernel::Clustering
+            | Kernel::Transitivity => {
+                let t = triangles(&po, &memory, settings).map_err(e)?;
+                Ok(match kernel {
+                    Kernel::Triangles => {
+                        Output::Ints(t.triangles.iter().map(|&x| Some(x)).collect())
+                    }
+                    Kernel::TriangleTotal => Output::Count(t.total),
+                    Kernel::Clustering => reals(t.clustering.as_slice().unwrap()),
+                    _ => Output::Real(t.transitivity),
+                })
+            }
             Kernel::Degree | Kernel::DegreeOut | Kernel::DegreeIn => {
                 let own = if *kernel == Kernel::Degree {
                     Loop::Twice
@@ -332,6 +352,10 @@ impl KernelUnderTest for Kernels {
                 | Kernel::Wcc
                 | Kernel::Scc
                 | Kernel::CoreNumber
+                | Kernel::Triangles
+                | Kernel::TriangleTotal
+                | Kernel::Clustering
+                | Kernel::Transitivity
                 | Kernel::Degree
                 | Kernel::DegreeOut
                 | Kernel::DegreeIn

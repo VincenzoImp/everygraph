@@ -31,21 +31,27 @@ session, replace what is no longer true.
 
 ## In flight
 
-F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on the local CI
-and the review, fix `main` forward, CI on `main` checks only the newest commit (#628).
+F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on
+`tools/ci_local.sh` and the review, without waiting for GitHub; fix `main` forward; CI on
+`main` checks only the newest commit (#628); at most about 6 agents compile at once on
+this host; a mutant run on GitHub takes at most 6 shards.
 
-Merged on 2026-12-05: #606 (written pages counted; nightly memtest with tracked
-exceptions for m3-28 and #574), #616 and #625 (planner slices 4 and 2; ADR 0031 step 2
-amended: M counts the page cache once, in memory only within M, threads kept,
-provisional), #620 (#412 decided: the dictionary stays, ADR 0008 amended; caps lifted),
-#622 (PR CI split for speed), #627 (zstd block bound), #614, #615.
+Merged on 2026-12-05: #606, #614, #615, #616, #620 (#412: the dictionary stays, ADR 0008
+amended), #622 (PR CI split), #625 (planner slice 2; ADR 0031 step 2 amended), #627,
+#628, #629 (verifier and resume tests), #630 (int64 identifiers), #634 (a failed
+scheduled run opens an issue; matrix known list), #636 (a stopped read keeps what its
+stop names; the two flaky tests made deterministic), #637 (reservations checked against
+the counting allocator; four under-reservations of format fixed; reviewed after merge).
 
-- #424 slice 3 (default budget and memory query, Fable high), f1-06 measured rates,
-  f1-26 scheduled failures seen, f1-28 + f1-23 reservation tests, f1-21 stopped read and
-  flaky tests, m2-33 signed integer ids, f1-29 verifier tests: in development.
+- PR #635 `f1-06-measured-rates`: review fixes in progress (clock after the session wait,
+  per-call CPU time, lock-free read timer);
+- #424 slice 3 merged (#639: the default budget is min(4/5 × limit, available − reserve) on Linux, macOS and Windows; ADR 0031 amended; the macOS query has only compiled: check run 47552707595); slice 5 (admission) in development, Fable high;
+- F2 beside F1: f2-04 + f2-05 (BFS parents, kernel gaps), f2-25 (buckets at 16 threads),
+  m3-08 (triangles), m2-06 (Parquet reader): in development.
 
 Next: planner slices 5, 6, 7 (one owner at a time), f1-08 CLI from the registry, f1-25,
-f1-27, f1-30, f1-31, m2-18, m3-34.
+f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
+of the new CI layout (#622) and the first nightly with the issue reporter (#634).
 
 Done since the plan was published (2026-12-01): the six sources became three (#406), one
 per-node array type (#407), the engine crate (#409) and the operation registry (#418),

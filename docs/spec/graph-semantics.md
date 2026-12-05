@@ -93,6 +93,19 @@ report. *The node set does not change with an option that is about edges, and no
 identifier the user gave disappears without being counted.* Graph order (the order of
 `g.nodes()`, `docs/api-sketch.md` § 2.2) is #34's.
 
+**The identifier type of a text file.** A text file has no column types, so ingest
+chooses one from the sources and targets of the first 100 lines (`docs/api-sketch.md`
+§ 2.2, `design/DECISIONS.md`, "Negative integers as identifiers in a text file"):
+
+| The first lines hold | Type | The dictionary's column type and normalized key (`everygraph_ingest::ids`) |
+|---|---|---|
+| decimal integers, all below 2^64 | `uint64` | `UInt { bits: 64 }`; the value as 8 bytes, big-endian |
+| decimal integers, some negative, all in `int64` | `int64` | `Int { bits: 64 }`; the value with its sign bit flipped as 8 bytes, big-endian, so that the bytes sort as the values |
+| decimal integers, some negative and some above 2^63 − 1 | text | `Utf8`; the bytes of the text. The summary says why |
+| anything else | text | `Utf8`; the kind the dictionary detects (integers, hexadecimal, UUIDs, base58, …) |
+
+A value after the first lines that does not fit the chosen type is an invalid row (step 1).
+
 **Ids are never reused** (ADR 0003). A node id, once given, names the same identifier
 for the life of the file: through appends, merges and compaction. A node whose events
 were all retracted keeps its id and stays in the node set, with no edges. The same holds
@@ -536,7 +549,7 @@ the stored edges. Columns:
 | `g.pagerank()` | Directed: out-edges. Undirected: both ways | `weight=True`: summed weight, or multiplicity (`edges` under `sum`, 1 under `collapse`); `weight=False`: 1 per pair | `A[v][v]` = 2w undirected, w directed (S1) | Zero weight: the pair counts nothing; a node with zero out-strength is dangling | Negative, NaN, ∞ weight: `InvalidInput` (3); personalize set empty: `ValueError` (2) |
 | `g.components()` | Weak: the undirected projection. `strong=True`: strongly connected components | No effect | No effect | Unweighted | `strong=True` on an undirected graph: `Unsupported` (2) |
 | `g.kcore()` | The undirected projection; `meta["direction"]` is `"ignored"` (Q3) | No effect | Ignored (S2) | Unweighted | none |
-| `g.triangles()` — `triangles`, `clustering`, `transitivity`, `triangles_total` | The undirected projection (Q4) | No effect | Ignored: not a triangle, not in `k'` (S3, S4) | Unweighted | none |
+| `g.triangles()` — `triangles`, `clustering`, `transitivity`, `triangles_total` | The undirected projection (Q4). `use_direction=True`: the clustering of LDBC Graphalytics, the arcs among the neighbours in either direction over `k'(k' − 1)` | No effect | Ignored: not a triangle, not in `k'` (S3, S4) | Unweighted | `use_direction=True` on an undirected graph: `Unsupported` (2) |
 | `g.bfs()` | `direction=`, default `"out"` (Q12). Undirected: every value means all neighbours | No effect | Never followed | Unweighted (hops) | Unknown source: `UnknownNode` (6) |
 | `g.top()` | As the measure it ranks | As the measure | As the measure | As the measure | As the measure |
 | `g.communities()` — modularity, CPM, `c.table()`, `c.modularity` | `use_direction=False` (default, A2): undirected projection, weights of both directions summed (Q9). `use_direction=True` (#58): Leicht–Newman | As PageRank. `internal_edges`, `external_edges` count stored edges (events; pairs under `collapse` and `sum`) | A pair inside its node's community: in `L(c)` once, `2w` in `S(c)`; in the quotient's loop (S5, S6); its events in `internal_edges` | Zero weight allowed; a graph whose total weight is 0 has modularity 0 (Q7) | Negative, NaN, ∞ weight: `InvalidInput` (3); `use_direction=True` on an undirected graph: `Unsupported` (2) |
@@ -570,7 +583,7 @@ the graph's kind), and at the first bad edge met on a view. Exit statuses are th
 |---|---|---|
 | A row that cannot be read; a weight column that is not numeric; an exact sum that overflows its type | `InvalidInput` | 3 |
 | A negative, NaN or infinite weight used by PageRank or communities, or as a path cost; a column whose total is not finite | `InvalidInput` | 3 |
-| `components(strong=True)` or `communities(use_direction=True)` on an undirected graph | `Unsupported` | 2 |
+| `components(strong=True)`, `communities(use_direction=True)` or `triangles(use_direction=True)` on an undirected graph | `Unsupported` | 2 |
 | `window()` on a graph without a time column, or read with `duplicates="sum"` | `Unsupported` | 2 |
 | `to_networkx()`, `to_igraph()` above `max_edges` | `Unsupported` | 2 |
 | A filter that does not parse | `InvalidExpression` | 2 |

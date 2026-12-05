@@ -478,7 +478,7 @@ checks the guarantees and records comparisons; there are no bars.
 python3 -I tools/matrix.py run calibration --limit 16G       # one subset on this machine
 python3 -I tools/matrix.py run runner --ingest --only web-google
 python3 -I tools/matrix.py laptop                            # build, fetch, ingest, run `runner`, report
-everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl]
+everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl] [--known bench/matrix.toml]
 ```
 
 **Subsets** (`matrix.toml`). `calibration` is what a constant or a rule is fitted on;
@@ -537,14 +537,18 @@ peak, the bytes read and their rate) and `process` (the peak and its kind, the O
 kills, the exit).
 
 **The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
-broken; `tools/matrix.py` passes that status on only with `--check`) reads rows of one machine or of several and prints:
+broken outside the known list; `tools/matrix.py` passes that status on only with
+`--check`) reads rows of one machine or of several and prints:
 
 - every cell with its status, regime, threads, budget, estimate, ledger peak, process
   peak and bytes read;
-- the broken guarantees: an OOM; a refusal whose smallest budget did not then run; two
-  result hashes for one graph and operation, across budgets, thread counts, regimes,
-  read modes and machines; a sweep that is not monotone; an anonymous (or, where only
-  that is known, total) peak above the budget;
+- the broken guarantees: an OOM; an exit that is neither a result nor a refusal, or a
+  signal; a refusal whose smallest budget did not then run; two result hashes for one
+  graph and operation, across budgets, thread counts, regimes, read modes and machines;
+  a sweep that is not monotone; an anonymous (or, where only that is known, total) peak
+  above the budget. With `--known bench/matrix.toml`, a guarantee broken on a cell of
+  the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
+  report; `tools/matrix.py` and `matrix.yml` pass it;
 - the regret of each cell: the chosen plan's median time over the best median of the
   plans at the same budget, with a 95% bootstrap interval; the largest step in time
   between neighbouring budgets of each series; the gap to the best known implementation

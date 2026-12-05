@@ -16,9 +16,9 @@
 //!   harness records the row as complete and the OOM counters stay meaningful).
 //!   Otherwise PageRank runs, and the accountant's peak is reported next to the
 //!   cgroup's anonymous peak that the harness measures. `--slack S` sets the budget to
-//!   the memory limit read by `everygraph_io::ProcMemoryProbe` minus `S` bytes, so that
+//!   the memory limit read by `everygraph_io::SystemMemoryProbe` minus `S` bytes, so that
 //!   a spec states the limit and the slack and the budget follows.
-//! - `probe`: prints what `ProcMemoryProbe` reads (no graph needed).
+//! - `probe`: prints what `SystemMemoryProbe` reads (no graph needed).
 //!
 //! Every layout computes the same ranks bit for bit (`checksum`): chunk boundaries and
 //! the order of each node's sum do not depend on the layout.
@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use everygraph_core::{Budget, Memory, MemoryError, MemoryKind, MemoryProbe, SegVec, par};
-use everygraph_io::ProcMemoryProbe;
+use everygraph_io::SystemMemoryProbe;
 
 const DAMPING: f32 = 0.85;
 const GRAIN: NonZeroUsize = NonZeroUsize::new(4096).unwrap();
@@ -370,8 +370,8 @@ fn args() -> Args {
 fn main() {
     let args = args();
     if args.mode == "probe" {
-        // What ProcMemoryProbe reads here (the review's live check of #154).
-        let m = ProcMemoryProbe::new().probe().expect("memory probe");
+        // What SystemMemoryProbe reads here (the review's live check of #154).
+        let m = SystemMemoryProbe::new().probe().expect("memory probe");
         println!(
             "{{\"machine_total\":{},\"machine_available\":{},\"limit\":{:?},\"limit_available\":{:?},\"total\":{},\"available\":{}}}",
             m.machine_total,
@@ -454,7 +454,7 @@ fn ab(args: &Args, n: usize, entries: usize) {
 }
 
 fn budget(args: &Args, n: usize, entries: usize) {
-    let system = ProcMemoryProbe::new().probe().expect("memory probe");
+    let system = SystemMemoryProbe::new().probe().expect("memory probe");
     let limit = system.total();
     let budget_bytes = match args.slack {
         Some(slack) => limit.saturating_sub(slack),

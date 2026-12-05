@@ -2,7 +2,7 @@
 
 //! The layout of an input, from its first bytes.
 
-use super::parse::{Field, decimal, is_skippable, split_fields};
+use super::parse::{Field, decimal, is_skippable, signed, split_fields};
 use super::{
     Column, Compression, Delimiter, Header, IdType, Layout, TextError, TextOptions, find, widen,
 };
@@ -122,9 +122,9 @@ pub(super) fn detect(
         .iter()
         .map(resolve)
         .collect::<Result<_, _>>()?;
-    let ids = match options.ids {
+    let (ids, ids_mixed_sign) = match options.ids {
         IdType::Auto => guess_ids(rows, byte, source, target),
-        given => given,
+        given => (given, false),
     };
     Ok(Found {
         layout: Layout {
@@ -138,6 +138,7 @@ pub(super) fn detect(
             kind,
             extra,
             ids,
+            ids_mixed_sign,
         },
         data_start: widen(data_start),
         lines_before,
@@ -222,21 +223,29 @@ fn default_pair(header: Option<&[String]>) -> (Column, Column) {
     (Column::Index(s), Column::Index(t))
 }
 
+/// The id type of the sources and targets of `rows`, and whether it is text because
+/// they mix negative integers with integers above `i64::MAX`.
 fn guess_ids(
     rows: &[(usize, &[u8])],
     delimiter: Option<u8>,
     source: usize,
     target: usize,
-) -> IdType {
-    let integers = rows.iter().all(|(_, line)| {
-        let fields = fields(line, delimiter);
-        [source, target]
-            .into_iter()
-            .all(|c| fields.get(c).is_none_or(|f| decimal(f.value(line)).is_ok()))
-    });
-    if integers {
-        IdType::Integer
+) -> (IdType, bool) {
+    let all = |fits: &dyn Fn(&[u8]) -> bool| {
+        rows.iter().all(|(_, line)| {
+            let fields = fields(line, delimiter);
+            [source, target]
+                .into_iter()
+                .all(|c| fields.get(c).is_none_or(|f| fits(f.value(line))))
+        })
+    };
+    let fits_u64 = |f: &[u8]| decimal(f).is_ok();
+    let fits_i64 = |f: &[u8]| signed(f).is_ok();
+    if all(&fits_u64) {
+        (IdType::Integer, false)
+    } else if all(&fits_i64) {
+        (IdType::Signed, false)
     } else {
-        IdType::String
+        (IdType::String, all(&|f| fits_u64(f) || fits_i64(f)))
     }
 }

@@ -358,6 +358,42 @@ struct KeptFile {
     hash: String,
 }
 
+/// What one phase of a job wrote, and how long it took ([`Job::wrote`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wrote {
+    /// The phase.
+    pub phase: Phase,
+    /// The bytes it wrote: the files it keeps and its spills.
+    pub bytes: u64,
+    /// The seconds it took, measured when it ran.
+    pub seconds: f64,
+}
+
+/// What an ingest wrote, as its report gives it (`docs/ux-contract.md` § 4.7, `written`):
+/// the bytes in all, the bytes per edge of the `edges` stored, and for each phase its
+/// bytes and its measured write rate, the bytes over the seconds it took; a rate or a
+/// share that cannot be computed is null.
+#[must_use]
+pub fn written(wrote: &[Wrote], edges: u64) -> Value {
+    #[expect(clippy::cast_precision_loss, reason = "a printed rate")]
+    let ratio = |bytes: u64, of: f64| (of > 0.0).then(|| bytes as f64 / of);
+    let total: u64 = wrote.iter().map(|w| w.bytes).sum();
+    #[expect(clippy::cast_precision_loss, reason = "a count of edges, for a ratio")]
+    let edges = edges as f64;
+    let phases: Vec<Value> = wrote
+        .iter()
+        .map(|w| {
+            json!({
+                "phase": w.phase.name(),
+                "bytes": w.bytes,
+                "seconds": w.seconds,
+                "bytes_per_second": ratio(w.bytes, w.seconds),
+            })
+        })
+        .collect();
+    json!({"bytes": total, "bytes_per_edge": ratio(total, edges), "phases": phases})
+}
+
 /// One finished phase in the manifest.
 #[derive(Clone, Debug, PartialEq)]
 struct Done {
@@ -952,6 +988,27 @@ impl<F: Store> Job<F> {
         let state = self.state();
         let done = state.manifest.done.iter().find(|d| d.phase == phase)?;
         Some(done.detail.clone())
+    }
+
+    /// What each finished phase wrote, in order, as its record says: the bytes of the
+    /// files it keeps (the dictionary, the plain copy, the graph) and of what it spilled,
+    /// and the seconds it took when it ran. A phase that wrote nothing is left out.
+    #[must_use]
+    pub fn wrote(&self) -> Vec<Wrote> {
+        self.state()
+            .manifest
+            .done
+            .iter()
+            .map(|d| {
+                let spilled = d.detail.get("spilled_bytes").and_then(Value::as_u64);
+                Wrote {
+                    phase: d.phase,
+                    bytes: d.files.iter().map(|f| f.bytes).sum::<u64>() + spilled.unwrap_or(0),
+                    seconds: d.elapsed_seconds,
+                }
+            })
+            .filter(|w| w.bytes > 0)
+            .collect()
     }
 
     /// The bytes the directory holds.

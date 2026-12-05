@@ -279,7 +279,7 @@ pub fn encode_events(
     let values = std::iter::once(0)
         .chain(offsets)
         .chain(std::iter::repeat(events));
-    let sequence = EliasFano::from_values(len, events, values).ok_or(oom.clone())?;
+    let sequence = EliasFano::unsampled(len, events, values).ok_or(oom.clone())?;
     let more = multiplicities.next().is_some();
     if more || !valid.get() || count.get() != entries || sum.get() != events {
         return Err(EncodeError::Offsets(

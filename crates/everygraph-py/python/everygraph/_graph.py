@@ -29,7 +29,9 @@ _READ_PHASES = ["reading", "identifiers", "building", "checking"]
 _MEASURES = ("degree", "in_degree", "out_degree", "pagerank", "core")
 
 
-def _machine() -> tuple[int, int] | None:
+def _machine() -> tuple[int, int, int] | None:
+    """The memory the process may use in all and can take now, and its default budget
+    (`docs/ux-contract.md` P-11); `None` where the system reports no memory figure."""
     return _native.machine_memory()
 
 
@@ -81,26 +83,42 @@ def _process() -> None:
         ) from None
 
 
-def _memory(value: Size | None, given: str = "memory=") -> tuple[int, str]:
+def _memory(value: Size | None, given: str = "memory=") -> tuple[int | None, str]:
     """The budget in bytes and where it came from: the argument, else
-    `EVERYGRAPH_MEMORY`, else half of the memory free now (`docs/api-sketch.md` § 2.4).
-    A budget larger than the machine is a `ValueError` (P-16)."""
+    `EVERYGRAPH_MEMORY`, else the default (`docs/ux-contract.md` P-11), which is `None`
+    where the system reports no memory figure. A budget larger than the machine is a
+    `ValueError` (P-16)."""
     _process()
     machine = _machine()
     origin = given
     if value is None:
         value, origin = os.environ.get("EVERYGRAPH_MEMORY"), "EVERYGRAPH_MEMORY"
     if value is None:
-        return (machine[1] // 2 if machine else 8 * 10**9), "default: half of free RAM"
+        return (machine[2] if machine else None), "default"
     budget = _text.parse_size(value)
     if machine is not None and budget > machine[0]:
-        total, free = machine
+        total, free, default = machine
         raise ValueError(_errors.text(
             "The memory budget is more than this machine has.",
             f"{given}{value!r} asks for {_text.size(budget)}; this machine has {_text.size(total)} of memory in all.",
             [_errors.Way(f"--memory {_text.typed(free)}", f'memory="{_text.typed(free)}"', "what is free now"),
-             _errors.Way("leave out --memory", "leave out memory=",
-                         f"the default, half of free RAM: {_text.size(free // 2)} now")],
+             _errors.Way("leave out --memory", "leave out memory=", f"the default: {_text.size(default)} now")],
+            "Nothing was changed.",
+        ))
+    return budget, origin
+
+
+def _build_memory(value: Size | None) -> tuple[int, str]:
+    """The budget of a build, as `_memory` gives it. A build has no default where the
+    system reports no memory figure: the smallest budget that fits it is not known
+    before its input is read, so it asks for one (P-11)."""
+    budget, origin = _memory(value)
+    if budget is None:
+        raise ValueError(_errors.text(
+            "This read needs a memory budget.",
+            "This machine reports no memory figure, so the read has no default budget.",
+            [_errors.Way("--memory SIZE", 'memory="SIZE"', "the budget of this read, for example 4GB"),
+             _errors.Way("EVERYGRAPH_MEMORY=SIZE", "EVERYGRAPH_MEMORY=SIZE", "the budget of the process")],
             "Nothing was changed.",
         ))
     return budget, origin
@@ -151,7 +169,7 @@ def read(
     `memory`, `threads` and `temp_dir` become the defaults of the graph's calls.
     """
     path = pathlib.Path(data)
-    budget, origin = _memory(memory)
+    budget, origin = _build_memory(memory)
     pool = _threads(threads)
     progress = _progress_arg(progress)
     for name, value, options in (
@@ -193,6 +211,8 @@ def read(
     except _native.NativeError as e:
         _errors.raise_native(e, "read", call, written=True, machine_memory=machine[0] if machine else None)
         raise
+    if "written" in info:
+        info["written"] = json.loads(info["written"])
     graph = Graph(native, memory=memory, threads=threads, temp_dir=temp_dir, info=info)
     if progress is True:
         took = _clock() - began
@@ -240,10 +260,13 @@ def _understood(path: pathlib.Path, seen: dict[str, Any], asked: dict[str, Any],
     if ignored:
         columns += f" · ignored: {', '.join(ignored)}" if len(ignored) <= 3 else f" · ignored: {len(ignored)} columns"
     compression = "" if seen["compression"] == "plain text" else f" · {seen['compression']}"
+    ids = _ID_KINDS.get(seen["ids"], seen["ids"])
+    if seen["ids_note"]:
+        ids += f" ({seen['ids_note']})"
     return "\n".join([
         f"{path.name} · {_text.size(seen['bytes'])}{compression}",
         "",
-        f"  ids       {_ID_KINDS.get(seen['ids'], seen['ids'])}",
+        f"  ids       {ids}",
         f"  edges     {direction}",
         f"            {repeated} · {loops}",
         f"  columns   {columns}",
