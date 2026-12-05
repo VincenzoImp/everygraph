@@ -747,3 +747,25 @@ fn a_first_time_after_the_last_is_found_in_every_batch_and_piece() {
         );
     }
 }
+
+/// A layout section is read only up to 16 MiB, and statistics only from a section of
+/// the statistics kind.
+#[test]
+fn a_layout_over_16_mib_or_statistics_of_another_kind_are_refused() {
+    let over = "invalid property column: a layout section over 16 MiB";
+    for (len, refused) in [((16 << 20) + 1, true), (16 << 20, false)] {
+        let mut sections = file(3);
+        let at = sections.iter().position(|s| s.0 == names().layout).unwrap();
+        sections[at].2 = vec![0; len];
+        let found = problems(&sections);
+        assert_eq!(found.iter().any(|p| p == over), refused, "{len}: {found:?}");
+        assert!(!found.is_empty(), "{len}");
+    }
+    let mut sections = file(3);
+    let at = sections.iter().position(|s| s.0 == names().stats).unwrap();
+    sections[at].1 = Kind::PRIVATE;
+    assert_eq!(
+        problems(&sections),
+        ["invalid property column: a numeric column without statistics"]
+    );
+}

@@ -795,3 +795,32 @@ fn a_stored_result_is_served_only_under_its_key_and_while_its_input_is_unchanged
     assert_eq!(stale.changed, [column]);
     assert!(deep(w.sink()).is_intact(), "{:?}", deep(w.sink()).problems);
 }
+
+/// Every section under a stored result is one of its columns: another one, whatever its
+/// name sorts beside, is found by `verify --deep`.
+#[test]
+fn a_section_under_a_result_that_is_not_its_column_is_found() {
+    let cols = [Col {
+        name: "x",
+        role: Role::Value,
+        nullable: false,
+        data: Data::U32((0..N).map(Some).collect()),
+    }];
+    for rest in ["", "arrow", "arrow/y", "layout/x/z", "zz"] {
+        let mut w = graph();
+        let k = described(&w, "op", Domain::Nodes, &cols);
+        write(&mut w, &k, &cols, &[]);
+        let name = format!("{}/{rest}", k.section_name().unwrap());
+        w.add_section(&name, Kind::PRIVATE, b"x", None).unwrap();
+        w.commit().unwrap();
+        let found: Vec<String> = deep(w.sink())
+            .problems
+            .into_iter()
+            .map(|p| p.what)
+            .collect();
+        assert!(
+            found.iter().any(|p| p.contains("not one of its columns")),
+            "{rest:?}: {found:?}"
+        );
+    }
+}
