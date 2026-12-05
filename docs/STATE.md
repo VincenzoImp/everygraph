@@ -32,7 +32,7 @@ session, replace what is no longer true.
 ## In flight
 
 F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on
-`tools/ci_local.sh` and the review, without waiting for GitHub; fix `main` forward; CI on
+`tools/gate.sh full` and the review, without waiting for GitHub; fix `main` forward; CI on
 `main` checks only the newest commit (#628); at most about 6 agents compile at once on
 this host; a mutant run on GitHub takes at most 6 shards.
 
@@ -59,18 +59,17 @@ Merged since: #635 (measured rates), #638 + #646 (triangles; Friendster count eq
 SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
 
 **The owner's process review (2026-12-05) is the plan of the process work:**
-`docs/research/process-review-2026-12/directive.md`. It overrides CLAUDE.md § 2 "Merging",
-§ 4 (`ci-ok` before a merge), § 5 (the DESIGN.md row in the same pull request), § 6
-(`ci_local.sh` before every push) and the `board.py` steps; each pull request of its § 3
-replaces the lines it makes false. Applied as a side lane beside the feature work, in
-the order of its § 4: `tools/gate.sh`, `tools/merge.sh`, `tools/promote.sh` and the
-versioned hooks first; then the workflow change (hosted CI on pushes to `main` only,
-nothing cancelled); then the branch `stable` at the last commit with a green full run.
-Until `merge.sh` exists the coordinator merges a batch by hand the same way: the heads
-squashed on the tip of `main` in the kept merge worktree (`/home/tux/graphlab/merge-wt`),
-`tools/ci_local.sh` on the result, then the merges in order. A full run by hand on
-`main` is in progress: 47560539853 (the last finished full run on `main` was 804ee04a,
-14:51 UTC). The sweep of 2026-12-05 is merged (#653).
+`docs/research/process-review-2026-12/directive.md`. Applied as a side lane, in the
+order of its § 4. Done: `tools/gate.sh`, `tools/merge.sh`, `tools/promote.sh` and the
+versioned hooks (#655; `core.hooksPath` is `tools/hooks` in the main checkout). Every
+product merge goes through `tools/merge.sh N…` (kept merge worktree
+`/home/tux/graphlab/merge-wt`); direct commits to `main` use `tools/merge.sh --lock --
+git push origin main`. In progress: the workflow pull request (hosted CI on pushes to
+`main` only, nothing cancelled; branch `ci-push-to-main-only`). Next: the branch
+`stable` at the last commit with a green full run, then C, D, E, F, G of the directive
+beside the feature work. Subagents use Opus only (no Fable: the owner, 2026-12-05).
+
+The sweep of 2026-12-05 is merged (#653).
 
 Red on `main` now, each with its owner: the planner test
 `a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges`
