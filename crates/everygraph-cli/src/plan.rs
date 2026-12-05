@@ -266,7 +266,7 @@ impl Plan {
         let from = if args.common.memory.is_some() {
             "--memory"
         } else {
-            "default: half of free RAM"
+            "default"
         };
         let _ = writeln!(
             out,

@@ -348,6 +348,31 @@ def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate
     assert g.bfs(source, progress=False).meta["cached"] is False
 
 
+def test_the_default_budget_follows_the_memory_the_system_states(tmp_path, monkeypatch):
+    """P-11: the default budget is at most the share of the memory the process may use and
+    what it can take now, and a call's default is within the process's. Where the system
+    reports no memory figure, a read asks for a budget and an open needs none."""
+    from everygraph import _graph
+
+    monkeypatch.delenv("EVERYGRAPH_MEMORY", raising=False)
+    path = write_edges(tmp_path / "e.csv", [(0, 1), (1, 2), (2, 0), (2, 3)])
+    total, free, default = eg._native.machine_memory()
+    assert 0 < default <= min(total * 4 // 5, free)
+    budget, origin = _graph._memory(None)
+    assert origin == "default" and 0 < budget <= total * 4 // 5
+    g = eg.read(path, out=tmp_path / "g.eg", progress=False)
+    planned = g.explain("kcore").to_dict()["budget"]
+    assert planned["memory_from"] == "default"
+    assert planned["memory_bytes"] <= eg._native.process_budget(None)
+
+    monkeypatch.setattr(_graph, "_machine", lambda: None)
+    with pytest.raises(ValueError, match="no memory figure") as refused:
+        eg.read(path, out=tmp_path / "h.eg", progress=False)
+    assert 'memory="SIZE"' in str(refused.value) and not (tmp_path / "h.eg").exists()
+    assert eg.read(path, out=tmp_path / "h.eg", memory="1GB", progress=False).num_nodes == 4
+    assert eg.open(tmp_path / "g.eg").kcore(progress=False).num_rows == 4
+
+
 def test_threads_and_memory_say_where_they_came_from(small, tmp_path, monkeypatch):
     _, path = small
     g = eg.read(path, out=tmp_path / "g.eg", progress=False)
@@ -478,16 +503,22 @@ def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, vali
 
     _, path = small
     doc = eg.read(path, progress=False).explain("kcore", memory="2GB").to_dict()
-    # A platform that reports no memory and no free space (macOS, Windows): the keys
-    # are absent, never 0 (ux-contract § 3.6).
+    # A platform that reports no memory figure and no free space: the keys are absent,
+    # never 0 (ux-contract § 3.6).
     for key in ("memory_bytes", "memory_free_bytes"):
         doc["machine"].pop(key, None)
     doc["scratch"].pop("free_bytes", None)
     doc["output"].pop("free_bytes", None)
     doc["budget"]["above_free"] = False
     validate(doc, "urn:everygraph:schema:plan:1")
-    machine = _plan.block(doc).splitlines()[2]
-    assert machine == f"  machine   {doc['machine']['cores']} cores", machine
+    lines = _plan.block(doc).splitlines()
+    assert lines[2] == f"  machine   {doc['machine']['cores']} cores", lines[2]
+    assert lines[3:5] == ["  budget    2.0 GB memory (memory=)", lines[4]] and lines[4].startswith("  plan ")
+    # There the default budget is the smallest that fits, and its line says why (P-11).
+    doc["budget"]["memory_from"] = "default"
+    lines = _plan.block(doc).splitlines()
+    assert lines[3:5] == ["  budget    2.0 GB memory (default)",
+                          "            the smallest that fits: the system reports no memory figure"]
 
 
 def test_a_stop_prints_the_stop_block(capsys):

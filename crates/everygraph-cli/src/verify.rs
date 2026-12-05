@@ -18,7 +18,7 @@ use everygraph_core::{InsufficientBudget, Memory, MemoryProbe, ReadError};
 use everygraph_format::container::Container;
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use everygraph_ingest::ids::{Dictionary, DictionaryError};
-use everygraph_io::{MmapSource, ProcMemoryProbe};
+use everygraph_io::{MmapSource, SystemMemoryProbe};
 use serde_json::{Value, json};
 
 use crate::failure::{self, Failure};
@@ -71,10 +71,10 @@ pub(crate) fn main(args: &Args) -> u8 {
 
 fn run(path: &Path, options: &Args) -> u8 {
     let shown = path.display().to_string();
-    // The structural check and the dictionary share half of the free memory.
-    let free = ProcMemoryProbe::new()
+    // The structural check and the dictionary share the default budget (P-11).
+    let free = SystemMemoryProbe::new()
         .probe()
-        .map_or(u64::MAX, |m| m.available() / 2);
+        .map_or(u64::MAX, |m| m.default_budget(1));
     let memory = machine::memory(free, NonZeroUsize::MIN, machine::file_bytes(path));
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))

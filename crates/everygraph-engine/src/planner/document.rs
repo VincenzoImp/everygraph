@@ -87,6 +87,10 @@ pub(crate) fn count(n: u64) -> String {
     out
 }
 
+/// Why a default budget is the smallest that fits, and so leaves the edges of a graph
+/// file on disk (P-11).
+const NO_FIGURE: &str = "the system reports no memory figure";
+
 fn origin(o: Origin) -> &'static str {
     match o {
         Origin::Argument => "argument",
@@ -146,8 +150,9 @@ fn budget_way(call: &Call, bytes: u64, note: &str) -> Way {
     }
 }
 
-/// P-16: a budget above the machine's memory in all.
-pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory) -> Refusal {
+/// P-16: a budget above the machine's memory in all, asked for a call that would run on
+/// `threads` threads.
+pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory, threads: usize) -> Refusal {
     let free = memory.available();
     Refusal {
         error: "UsageError",
@@ -165,7 +170,7 @@ pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory) -> Refusa
             Way {
                 command: "leave out --memory".to_owned(),
                 python: "leave out memory=".to_owned(),
-                note: format!("the default, half of free RAM: {} now", size(free / 2)),
+                note: format!("the default: {} now", size(memory.default_budget(threads))),
                 needs_bytes: None,
             },
         ],
@@ -561,10 +566,19 @@ impl Plan {
         steps
     }
 
+    /// Whether the budget is the default of a machine that reports no memory figure: the
+    /// smallest that fits (P-11).
+    fn smallest_default(&self) -> bool {
+        self.budget_from == Origin::Default && self.machine.memory.is_none()
+    }
+
     /// P-6: the regime with its arithmetic.
     fn reason(&self) -> String {
         let ratio = self.ratio();
         match (self.regime, self.resident) {
+            (Regime::Streamed | Regime::Mapped, _) if self.smallest_default() => {
+                NO_FIGURE.to_owned()
+            }
             (Regime::InMemory, Resident::Budget) => "the graph fits the memory budget".to_owned(),
             (Regime::InMemory, Resident::Cached) => "the page cache holds the graph".to_owned(),
             (Regime::InMemory, Resident::Kept(free)) => {
@@ -842,6 +856,12 @@ impl fmt::Display for Plan {
                 f,
                 "           the edges ({edges}) stay on disk and are read as needed"
             )?,
+        }
+        if self.smallest_default() {
+            writeln!(
+                f,
+                "           the budget is the smallest that fits: {NO_FIGURE}"
+            )?;
         }
         writeln!(f, "  reads    {} · {}", self.read_mode, self.read_reason())?;
         let advice: Vec<String> = self

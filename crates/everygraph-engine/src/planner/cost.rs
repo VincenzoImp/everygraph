@@ -21,7 +21,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding, SystemMemory};
+use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding};
 use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
@@ -396,12 +396,6 @@ pub(super) fn one_segment(graph: &Graph, needs: &Needs) -> bool {
 pub(super) fn raw_fits(graph: &Graph) -> bool {
     8 * (u64::from(graph.nodes) + 1) <= MAX_SEGMENT_BYTES
         && u64::from(graph.max_degree) <= Raw::PART_ENTRIES
-}
-
-/// Half of the memory free now (P-11); `None` where the platform reports no memory
-/// figure, for which a plan takes the smallest budget at which it is in memory.
-pub fn default_budget(memory: Option<SystemMemory>) -> Option<u64> {
-    memory.map(|m| m.available() / 2)
 }
 
 /// Threads for `graph`, at most `cap`: one per task of the framework's partition
