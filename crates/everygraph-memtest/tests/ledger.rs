@@ -36,12 +36,15 @@ fn a_block_is_compared_with_every_reservation_made_before_it() {
     drop((covered, held));
 
     // Writers on threads, in every order the schedule gives: each block is reserved
-    // before it is allocated and released after it is freed, so nothing is beyond.
-    let start = Barrier::new(THREADS + 1);
+    // before it is allocated and released after it is freed, so nothing is beyond. The
+    // measurement starts once every thread runs: a thread allocates as it starts, with
+    // no reservation, at a time the schedule decides.
+    let (running, measured) = (Barrier::new(THREADS + 1), Barrier::new(THREADS + 1));
     std::thread::scope(|scope| {
         for _ in 0..THREADS {
             scope.spawn(|| {
-                start.wait();
+                running.wait();
+                measured.wait();
                 for _ in 0..ROUNDS {
                     let held = a.reserve("block", MemoryKind::Anonymous, BLOCK as u64);
                     drop(std::hint::black_box(vec![0_u8; BLOCK]));
@@ -49,8 +52,9 @@ fn a_block_is_compared_with_every_reservation_made_before_it() {
                 }
             });
         }
+        running.wait();
         counting::start();
-        start.wait();
+        measured.wait();
     });
     assert_eq!(counting::untracked_by_phase(), []);
     assert_eq!(first.budget().used(), 0);

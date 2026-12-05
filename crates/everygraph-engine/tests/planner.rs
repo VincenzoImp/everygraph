@@ -209,7 +209,7 @@ fn counted(offsets: &[u64], targets: &[u32], counts: &[u64]) -> (Encoded, &'stat
         let degree = append_record(v as u32, list, &mut data).unwrap();
         builder.push(degree, (data.len() - before) as u64).unwrap();
     }
-    let (index, _) = builder.finish(true).unwrap();
+    let index = builder.finish(true).unwrap().to_vec();
     let total = counts.iter().sum();
     let events = encode_events(targets.len() as u64, total, counts.iter().copied()).unwrap();
     (

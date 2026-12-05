@@ -179,7 +179,7 @@ fn encode(lists: &Lists) -> (Vec<u8>, Vec<u8>, Option<Vec<u8>>) {
     let entries = ms.len() as u64;
     within("an index built", &phases, UNRESERVED);
     assert!(
-        widen(index.0.capacity())
+        widen(index.capacity())
             <= index_bytes_bound(u64::from(n), entries, data.len() as u64).unwrap(),
         "the index bytes above their bound"
     );
@@ -195,7 +195,7 @@ fn encode(lists: &Lists) -> (Vec<u8>, Vec<u8>, Option<Vec<u8>>) {
         );
         section
     });
-    (index.0, data, events)
+    (index.to_vec(), data, events)
 }
 
 fn widen(n: usize) -> u64 {

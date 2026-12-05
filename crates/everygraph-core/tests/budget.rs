@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
-    Budget, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages, ScratchPool,
-    ledger_within, par, reserve,
+    Budget, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
+    ScratchPool, ledger_within, par, reserve,
 };
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
@@ -355,6 +355,28 @@ fn raising_a_limit_never_lowers_it() {
 }
 
 /// A reservation resized up or down holds exactly the size asked for.
+/// A [`Held`] value is freed while its reservation still covers it: the ledger shows the
+/// bytes as free only after they are.
+#[test]
+fn a_held_value_is_freed_before_its_reservation_is_given_back() {
+    struct Value<'m>(&'m Memory, &'m AtomicU64);
+    impl Drop for Value<'_> {
+        fn drop(&mut self) {
+            self.1.store(self.0.available(), Ordering::Relaxed);
+        }
+    }
+    let memory = Memory::from(Arc::new(Budget::new(1_000)));
+    let available_at_free = AtomicU64::new(0);
+    let held = Held::new(
+        Value(&memory, &available_at_free),
+        memory.reserve("value", ANON, 600).unwrap(),
+    );
+    assert_eq!(memory.available(), 400);
+    drop(held);
+    assert_eq!(available_at_free.load(Ordering::Relaxed), 400);
+    assert_eq!(memory.available(), 1_000);
+}
+
 #[test]
 fn a_resized_reservation_holds_the_new_size() {
     let budget = Arc::new(Budget::new(1_000));

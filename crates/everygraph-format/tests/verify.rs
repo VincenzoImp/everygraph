@@ -586,10 +586,10 @@ fn add_with_events(w: &mut Writer<Mem>, name: &str, nodes: usize, arcs: &[(u32, 
     }
     let ms: Vec<u64> = lists.iter().flat_map(|l| l.values().copied()).collect();
     let repeated = ms.iter().any(|&m| m > 1);
-    let (index, _held) = index.finish(repeated).unwrap();
+    let index = index.finish(repeated).unwrap();
     let provenance = None;
     let kinds = [Kind::ADJACENCY_INDEX, Kind::ADJACENCY_DATA];
-    for (part, kind, bytes) in [("index", kinds[0], &index), ("data", kinds[1], &data)] {
+    for (part, kind, bytes) in [("index", kinds[0], &*index), ("data", kinds[1], &data)] {
         w.add_section(&format!("{name}.{part}"), kind, bytes, provenance)
             .unwrap();
     }
@@ -828,7 +828,7 @@ fn streamed(lists: &[Vec<u32>], events: bool) -> (Vec<u8>, Vec<u8>) {
             .push(degree.unwrap(), (data.len() - before) as u64)
             .unwrap();
     }
-    (index.finish(events).unwrap().0, data)
+    (index.finish(events).unwrap().to_vec(), data)
 }
 
 /// An adjacency with repeated pairs: index flag bit 1 and a `.events` section, both or
