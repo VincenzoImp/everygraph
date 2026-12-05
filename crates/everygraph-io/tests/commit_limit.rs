@@ -3,7 +3,8 @@
 //! Windows commits memory when it is allocated, not when it is touched (ADR 0002). An
 //! array larger than the commit charge left to the process is refused by the ledger
 //! before it is allocated, never by the operating system during a run: the probe reads
-//! the limit of the process's job object, and a budget within it refuses the array.
+//! the limit of the process's job object, and a budget within it refuses the array. The
+//! default budget (`docs/ux-contract.md` P-11) stays within what the job leaves.
 //!
 //! The test puts its own process in a job object with a memory limit, which needs
 //! `unsafe` calls of the Windows API (CONTRIBUTING.md, "`unsafe`"). Each test file is a
@@ -13,8 +14,8 @@
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryError, MemoryProbe, NodeArray};
-use everygraph_io::{PAGES, ProcMemoryProbe};
+use everygraph_core::{Budget, Memory, MemoryError, MemoryProbe, NodeArray, reserve};
+use everygraph_io::{PAGES, SystemMemoryProbe};
 
 mod job {
     //! A job object that limits the commit charge of this process. Safe code cannot
@@ -62,11 +63,20 @@ fn an_array_beyond_the_commit_limit_is_refused_by_the_ledger() {
     const LIMIT: usize = 512 << 20;
     job::limit_this_process(LIMIT);
 
-    let machine = ProcMemoryProbe::new().probe().unwrap();
+    let machine = SystemMemoryProbe::new().probe().unwrap();
     assert_eq!(machine.limit, Some(LIMIT as u64));
     let free = machine.available();
     assert!(
         free < LIMIT as u64 && free > LIMIT as u64 / 2,
+        "{machine:?}"
+    );
+
+    // The default budget is the share of the job's limit, or what the job leaves less
+    // the reserve when that is smaller: never the machine's memory.
+    let default = machine.default_budget(4);
+    assert_eq!(
+        default,
+        (LIMIT as u64 / 5 * 4).min(free - reserve(4, 0, 0)),
         "{machine:?}"
     );
 

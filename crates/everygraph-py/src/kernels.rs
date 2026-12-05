@@ -72,7 +72,7 @@ fn machine(dir: Option<&Path>) -> Machine {
     Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-        memory: everygraph_io::ProcMemoryProbe::new().probe().ok(),
+        memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
         storage: dir.and_then(everygraph_io::storage),
         pages: everygraph_io::PAGES.rounding(),
     }
@@ -194,9 +194,9 @@ pub(crate) fn plan(
         .max(budget)
         .saturating_sub(root.used())
         .saturating_add(g.held() + session.held_bytes() + everygraph_core::PROCESS_RESERVE);
-    // Without a figure of the platform's or a budget of the user's, the plan takes the
-    // smallest budget at which it is in memory.
-    let unbounded = asked.memory.is_none() && root.limit() == graph::UNBOUNDED;
+    // Without a figure of the system's or a budget of the user's, the plan takes the
+    // smallest budget that fits.
+    let unbounded = asked.memory.is_none() && root.limit() == graph::NO_LIMIT;
     let request = Request {
         memory: (!unbounded).then_some((budget.min(room), from)),
         threads: asked.threads,

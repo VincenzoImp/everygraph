@@ -553,9 +553,11 @@ fn first_and_last_are_checked_only_when_summed_and_both_stored() {
     }
 }
 
-/// `first` and `last` are read only when both layouts fit the budget, both held at once:
-/// the smallest budget at which nothing is left unchecked for want of memory is twice
-/// their two layouts, and just below it only they are left unchecked.
+/// `first` and `last` are read only when both layouts and the buffers of their times
+/// fit the budget, all held at once: the smallest budget at which nothing is left
+/// unchecked for want of memory is twice their two layouts plus the times of the rows
+/// read at a time, and just below it only they are left unchecked. A column of a few
+/// rows needs buffers of a few rows, not of a full read.
 #[test]
 fn first_and_last_need_room_for_both_layouts() {
     let file = graph_file(
@@ -592,11 +594,14 @@ fn first_and_last_need_room_for_both_layouts() {
             .unwrap()
             .len
     };
-    assert_eq!(lo, 2 * (layout("first") + layout("last")));
+    // Both layouts, each read and parsed, then the times (8 bytes) of every row of
+    // the two columns: 3 rows, fewer than a check reads at a time.
+    let rows = 3;
+    assert_eq!(lo, 2 * (layout("first") + layout("last")) + 2 * rows * 8);
     assert_eq!(
         left(lo - 1),
         [format!(
-            "{PAIR}: first and last (not enough memory for their layouts)"
+            "{PAIR}: first and last (not enough memory for their layouts and buffers)"
         )]
     );
 }

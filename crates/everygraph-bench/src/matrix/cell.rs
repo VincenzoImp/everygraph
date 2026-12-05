@@ -22,7 +22,7 @@ use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
 use everygraph_format::container::Container;
 use everygraph_ingest::graph::{Graph, Stats};
-use everygraph_io::{FileRange, FileSource, MmapSource, ProcMemoryProbe};
+use everygraph_io::{FileRange, FileSource, MmapSource, SystemMemoryProbe};
 use everygraph_kernels::operation::Value as Arg;
 use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
@@ -188,7 +188,7 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
     let machine = Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-        memory: ProcMemoryProbe::new().probe().ok(),
+        memory: SystemMemoryProbe::new().probe().ok(),
         storage: path.parent().and_then(everygraph_io::storage),
         pages: everygraph_io::PAGES.rounding(),
     };

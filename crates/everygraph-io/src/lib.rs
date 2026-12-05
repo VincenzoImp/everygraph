@@ -42,9 +42,10 @@
 //! **Tables:** with the feature `tables`, `table::TableWriter` writes a result table as
 //! Parquet, Arrow IPC, CSV or JSON.
 //!
-//! **Memory:** [`ProcMemoryProbe`], the Linux implementation of
-//! `everygraph_core::MemoryProbe`: physical memory and the limits of the process's
-//! control group. [`PAGES`], the page backend of `everygraph_core::Budget`: buffers of
+//! **Memory:** [`SystemMemoryProbe`], the implementation of
+//! `everygraph_core::MemoryProbe` on Linux, macOS and Windows: the physical memory,
+//! what is available now, the limits of the process's control group or job object, and
+//! on Windows the commit charge left. [`PAGES`], the page backend of `everygraph_core::Budget`: buffers of
 //! [`LARGE_BLOCK`] bytes or more are mapped on their own and unmapped when freed, so
 //! the process gives them back to the system. [`Heap`], the global allocator of the
 //! command line and of the Python module: it maps large blocks as `PAGES` does, and
@@ -92,7 +93,7 @@ pub use file::FileSource;
 pub use file_range::FileRange;
 pub use heap::Heap;
 pub use machine::{physical_cores, storage};
-pub use memory_probe::{ProcMemoryProbe, memory_backed};
+pub use memory_probe::{SystemMemoryProbe, memory_backed};
 pub use mmap::MmapSource;
 pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
 pub use sink::{AppendSink, BlockWriter, FileSink, ScratchFile, SpillLogs, persist};

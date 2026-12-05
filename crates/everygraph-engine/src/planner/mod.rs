@@ -20,7 +20,8 @@
 //!   was never written, or a data part the page cache can keep beside the run
 //!   (`page_cache`: M, what the operating system could give the page cache beside the
 //!   run, what it holds of the data part counted once, is at least the data bytes S).
-//!   Where the system reports no memory figure, the budget stands for that memory. The
+//!   Where the system reports no memory figure, the budget stands for that memory, and
+//!   the default budget is the smallest that fits, which leaves the page cache none. The
 //!   data part is read through the graph file's memory map, whose pages the budget never
 //!   counts (`docs/api-sketch.md` § 2.4). Otherwise an operation that scans is `streamed` when the stream's readers
 //!   fit: the edges are read in passes by positional reads (`Compressed::streamed`),
@@ -99,7 +100,7 @@ use everygraph_kernels::operation::{
 use everygraph_kernels::result::RunFacts;
 
 use cost::Supplies;
-pub use cost::{advice, default_budget};
+pub use cost::advice;
 pub(crate) use document::count;
 pub use document::typed;
 pub use measured::duration;
@@ -290,9 +291,9 @@ pub struct Force {
 /// What was asked, besides the operation.
 #[derive(Clone, Debug, Default)]
 pub struct Request {
-    /// The memory budget and where it came from; `None`: the default (P-11), half of
-    /// what is free, or where the platform reports no memory figure, the smallest budget
-    /// at which the plan on the threads it chooses is in memory.
+    /// The memory budget and where it came from; `None`: the default (P-11,
+    /// `SystemMemory::default_budget`), or where the platform reports no memory figure,
+    /// the smallest budget that fits the plan on the threads it chooses.
     pub memory: Option<(u64, Origin)>,
     /// The most threads and where that came from; `None`: the physical cores.
     pub threads: Option<(NonZeroUsize, Origin)>,
@@ -673,22 +674,18 @@ pub fn plan(
     let budget = match request.memory {
         Some((bytes, _)) => {
             if let Some(m) = memory.filter(|m| bytes > m.total()) {
-                return Err(Box::new(document::too_much(call, bytes, &m)));
+                return Err(Box::new(document::too_much(call, bytes, &m, first.get())));
             }
             bytes
         }
-        // Where the platform reports no memory figure, the budget stands for the memory
-        // the page cache could use, so the default is the smallest budget at which the
-        // plan on the threads it chooses is in memory (P-11): its peak with no limit, and
-        // a stored data part beside it and what the ledger holds elsewhere.
-        None => default_budget(memory).unwrap_or_else(|| {
-            let held = choose(call, graph, machine, request, u64::MAX, first);
-            let data = match (graph.stored, held.tier) {
-                (Some(_), Tier::Compressed) => held.cost.data.saturating_add(request.elsewhere),
-                _ => 0,
-            };
-            held.peak_bytes().saturating_add(data)
-        }),
+        // The default (P-11). Where the platform reports no memory figure, it is the
+        // smallest budget that fits the plan on the threads it chooses: the peak of the
+        // plan with no limit. The budget then stands for the memory the page cache could
+        // use and leaves it none, so a stored data part stays on disk.
+        None => memory.map_or_else(
+            || choose(call, graph, machine, request, u64::MAX, first).peak_bytes(),
+            |m| m.default_budget(first.get()),
+        ),
     };
     let budget_from = request.memory.map_or(Origin::Default, |(_, from)| from);
     let at = |threads| Plan {
@@ -1101,7 +1098,7 @@ fn read_mode(
 /// `MemAvailable`, Windows' available physical memory) and what a limit leaves. Each
 /// counts the page cache that the system can reclaim, the bytes of the data part it holds
 /// among them, exactly once: `MemAvailable` counts it, a control group's figure leaves its
-/// file pages out of the usage (`everygraph_io::ProcMemoryProbe`), and a job object's
+/// file pages out of the usage (`everygraph_io::SystemMemoryProbe`), and a job object's
 /// commit charge holds none. Pages charged to another control group are not counted,
 /// which can only choose a stream where the map would have fitted. Under a limit equal to
 /// the budget, M is what the budget leaves beside the plan.

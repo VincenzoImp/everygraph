@@ -50,13 +50,16 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// The machine's memory in all and free now, in bytes, or `None` where it cannot be read
-/// (`everygraph_io::ProcMemoryProbe`, Linux only).
+/// The memory the process may use in all and can take now, and the default budget of
+/// the process from them on its default threads (P-11, `SystemMemory::default_budget`),
+/// in bytes; `None` where the system reports no memory figure
+/// (`everygraph_io::SystemMemoryProbe`).
 #[pyfunction]
-fn machine_memory() -> Option<(u64, u64)> {
+fn machine_memory() -> Option<(u64, u64, u64)> {
     use everygraph_core::MemoryProbe;
-    let memory = everygraph_io::ProcMemoryProbe::new().probe().ok()?;
-    Some((memory.total(), memory.available()))
+    let memory = everygraph_io::SystemMemoryProbe::new().probe().ok()?;
+    let default = memory.default_budget(everygraph_io::physical_cores().get());
+    Some((memory.total(), memory.available(), default))
 }
 
 /// The 16 hexadecimal digits that name a job (`docs/ux-contract.md` G-19): the one

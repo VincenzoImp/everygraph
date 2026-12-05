@@ -45,7 +45,7 @@ the counting allocator; four under-reservations of format fixed; reviewed after 
 
 - PR #635 `f1-06-measured-rates`: review fixes in progress (clock after the session wait,
   per-call CPU time, lock-free read timer);
-- #424 slice 3 (default budget and memory query, Fable high): in development;
+- #424 slice 3 merged (#639: the default budget is min(4/5 × limit, available − reserve) on Linux, macOS and Windows; ADR 0031 amended; the macOS query has only compiled: check run 47552707595); slice 5 (admission) in development, Fable high;
 - F2 beside F1: f2-04 + f2-05 (BFS parents, kernel gaps), f2-25 (buckets at 16 threads),
   m3-08 (triangles), m2-06 (Parquet reader): in development.
 

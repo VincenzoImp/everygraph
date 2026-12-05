@@ -22,7 +22,7 @@
 //!   with the smallest budget, and the plan documents of `docs/ux-contract.md` § 3. The
 //!   cost of each kernel is its entry's counted work. It reads no file and starts no
 //!   thread: the caller probes the machine (`everygraph_io::physical_cores`, `storage`,
-//!   `ProcMemoryProbe`).
+//!   `SystemMemoryProbe`).
 //!
 //! The crate builds for wasm32, under the portability lists of the core and the
 //! allocation rule (`clippy.toml`), as the kernels do.

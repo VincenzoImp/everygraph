@@ -15,7 +15,7 @@ from . import _text
 _REGIMES = {"in_memory": "in memory", "mapped": "edges on disk, read as needed",
             "streamed": "edges on disk, read in passes"}
 _ORIGINS = {"argument": "memory=", "graph": "set when the graph was opened",
-            "environment": "EVERYGRAPH_MEMORY", "default": "default: half of free RAM"}
+            "environment": "EVERYGRAPH_MEMORY", "default": "default"}
 
 
 class Plan:
@@ -95,6 +95,8 @@ def block(doc: Mapping[str, Any]) -> str:
              f"  budget    {_text.size(b['memory_bytes'])} memory ({_ORIGINS[b['memory_from']]})"]
     if b["above_free"]:
         lines.append(f"            more than the {_text.size(m['memory_free_bytes'])} free now: the system may swap")
+    if b["memory_from"] == "default" and "memory_bytes" not in m:
+        lines.append("            the smallest that fits: the system reports no memory figure")
     lines.append(f"  plan      {_REGIMES[r['name']]} — {r['reason']}")
     peak = e["peak_memory_bytes"]["value"]
     output = e["output_bytes"]["value"]

@@ -1906,33 +1906,73 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
     assert_eq!(plan.regime(), Regime::InMemory, "{plan}");
 }
 
-/// Where the system reports no memory figure (macOS until it reads one, wasm32), the
-/// default budget is the smallest at which the plan is in memory: the budget stands for
-/// the memory the page cache could use, so a written graph is in memory, as a graph
-/// never written is, and the plan says that it fits the budget.
+/// Where the system reports no memory figure (wasm32, a platform with no memory query),
+/// the default budget is the smallest that fits the plan on its threads (P-11). The
+/// budget stands for the memory the page cache could use and leaves it none, so a
+/// written graph stays on disk, a graph never written is in memory, and the plan says
+/// why its budget is no larger.
 #[test]
-fn without_a_memory_figure_the_default_budget_holds_the_edges() {
+fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
     let s = path(200_000);
-    let data = s.out.index.data_bytes();
+    let why = "the system reports no memory figure";
     for op in [pagerank("full"), search(0, None, "out")] {
-        let plan = planner::plan(&op, &s.graph(), &machine(), &Request::default()).unwrap();
+        let plenty = planner::plan(
+            &op,
+            &s.graph(),
+            &machine(),
+            &request(PLENTY, Force::default()),
+        );
+        let plenty = plenty.unwrap();
+        // What the ledger holds for other calls changes nothing: no figure is read.
+        for elsewhere in [0, 1 << 30] {
+            let default = Request {
+                elsewhere,
+                ..Request::default()
+            };
+            let plan = planner::plan(&op, &s.graph(), &machine(), &default).unwrap();
+            assert!(plan.fits() && plan.regime() != Regime::InMemory, "{plan}");
+            assert_eq!(plan.threads(), plenty.threads(), "{plan}");
+            assert_eq!(plan.budget(), plan.peak_bytes(), "{plan}");
+            let text = plan.to_string();
+            let smallest = format!("the budget is the smallest that fits: {why}");
+            assert!(text.contains(&smallest), "{text}");
+            assert!(text.contains("stay on disk"), "{text}");
+            let doc = json(&plan.to_json());
+            check_schema("plan:1", &doc);
+            assert_eq!(doc["budget"]["memory_from"], "default", "{doc}");
+            assert_eq!(doc["regime"]["reason"], why, "{doc}");
+            assert!(doc["machine"].get("memory_bytes").is_none(), "{doc}");
+            // The smallest: a byte less does not fit on those threads.
+            let fixed = Force {
+                threads: Some(plan.threads()),
+                ..Force::default()
+            };
+            let below = request(plan.budget() - 1, fixed);
+            let below = planner::plan(&op, &s.graph(), &machine(), &below).unwrap();
+            assert!(!below.fits(), "{below}");
+        }
+        // The same graph, never written: in memory within the same kind of budget.
+        let unwritten = Graph {
+            stored: None,
+            ..s.graph()
+        };
+        let plan = planner::plan(&op, &unwritten, &machine(), &Request::default()).unwrap();
         assert!(plan.fits() && plan.regime() == Regime::InMemory, "{plan}");
-        let text = plan.to_string();
-        assert!(
-            text.contains(&format!("the edges ({}) fit the memory budget", "600 kB")),
-            "{text}"
-        );
-        assert!(!text.contains("on disk"), "{text}");
-        let doc = json(&plan.to_json());
+        assert_eq!(plan.budget(), plan.peak_bytes(), "{plan}");
         assert_eq!(
-            doc["regime"]["reason"], "the graph fits the memory budget",
-            "{doc}"
+            json(&plan.to_json())["regime"]["reason"],
+            "the graph fits the memory budget"
         );
-        // The smallest such budget: a byte less leaves the edges on disk.
-        let below = request(plan.budget() - 1, Force::default());
-        let below = planner::plan(&op, &s.graph(), &machine(), &below).unwrap();
-        assert_ne!(below.regime(), Regime::InMemory, "{below}");
-        assert_eq!(plan.budget(), plan.peak_bytes() + data, "{plan}");
+        assert!(plan.to_string().contains(why), "{plan}");
+        // A budget the caller gives stands for the memory, as before: the reason is the
+        // budget's arithmetic.
+        let given = planner::plan(
+            &op,
+            &s.graph(),
+            &machine(),
+            &request(PLENTY, Force::default()),
+        );
+        assert!(!given.unwrap().to_string().contains(why));
     }
 }
 
@@ -2002,9 +2042,42 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
         json(&plan.to_json())["budget"]["above_free"],
         Value::Bool(true)
     );
-    // The default is half of what is free (P-11).
-    let plan = planner::plan(&op, &s.graph(), &m, &Request::default()).unwrap();
-    assert_eq!(plan.budget(), 8_000_000_000);
+    // The default follows what is free, less the reserve of the process and the plan's
+    // threads (P-11): the share of the machine is more.
+    let default = planner::plan(&op, &s.graph(), &m, &Request::default()).unwrap();
+    assert_eq!(default.threads(), plan.threads());
+    assert_eq!(
+        default.budget(),
+        16_000_000_000 - reserve(plan.threads().get(), 0, 0)
+    );
+    assert_eq!(
+        json(&default.to_json())["budget"]["memory_from"],
+        Value::String("default".to_owned())
+    );
+    // On an idle machine it is the share of the memory the process may use: of the
+    // limit, when one is set.
+    for (limit, share) in [
+        (None, 51_200_000_000),
+        (Some(10_000_000_000), 8_000_000_000_u64),
+    ] {
+        m.memory = Some(SystemMemory::new(
+            64_000_000_000,
+            60_000_000_000,
+            limit,
+            limit,
+        ));
+        let idle = planner::plan(&op, &s.graph(), &m, &Request::default()).unwrap();
+        assert_eq!(idle.budget(), share);
+    }
+    // Windows: the commit charge left bounds it.
+    m.memory = Some(
+        SystemMemory::new(64_000_000_000, 60_000_000_000, None, None).with_commit(4_000_000_000),
+    );
+    let committed = planner::plan(&op, &s.graph(), &m, &Request::default()).unwrap();
+    assert_eq!(
+        committed.budget(),
+        4_000_000_000 - reserve(plan.threads().get(), 0, 0)
+    );
 }
 
 /// Memory and free space the platform does not report are absent from the plan, never 0
@@ -2305,7 +2378,7 @@ fn probed(dir: &std::path::Path) -> Machine {
     Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: hardware,
-        memory: everygraph_io::ProcMemoryProbe::new().probe().ok(),
+        memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
         storage: everygraph_io::storage(dir),
         pages: everygraph_io::PAGES.rounding(),
     }
@@ -4207,6 +4280,68 @@ proptest! {
             if p.regime() == Regime::Streamed {
                 let direct = free(p.peak_bytes()) < data && cached < data;
                 prop_assert_eq!(p.read_mode() == ReadMode::Direct, direct, "{}", p);
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// The default budget (P-11) on synthetic counts and machine figures. With figures it
+    /// is the rule of `SystemMemory::default_budget` on the threads the plan would take
+    /// with no limit. With none it is the smallest budget that fits on those threads: the
+    /// plan fits wherever the plan with no limit does and keeps its threads, a byte less
+    /// does not fit on them, a written graph with edges is never planned in memory, and
+    /// a graph never written is.
+    #[test]
+    fn the_default_budget_follows_the_figures_or_is_the_smallest_that_fits(
+        g in counts(),
+        pick in any::<prop::sample::Index>(),
+        figures in (1..=u64::MAX, any::<u64>(), prop::option::of(any::<u64>()), any::<u64>()),
+        commit in prop::option::of(any::<u64>()),
+        written in any::<bool>(),
+        elsewhere in 0..=1_u64 << 40,
+    ) {
+        let ops = operations(g.nodes);
+        let op = &ops[pick.index(ops.len())];
+        let g = Graph {
+            stored: written.then_some(planner::Stored { cached: Some(0), direct: Ok(()) }),
+            ..g
+        };
+        let plan = |m: &Machine, memory: Option<u64>, force| {
+            let request = Request {
+                memory: memory.map(|b| (b, Origin::Argument)),
+                elsewhere,
+                force,
+                ..Request::default()
+            };
+            planner::plan(op, &g, m, &request).unwrap()
+        };
+        let unlimited = plan(&machine(), Some(u64::MAX), Force::default());
+        let first = unlimited.threads();
+
+        let (total, available, limit, left) = figures;
+        let memory = SystemMemory::new(total, available % total, limit, limit.map(|l| left % l.max(1)));
+        let memory = commit.map_or(memory, |c| memory.with_commit(c));
+        let known = Machine { memory: Some(memory), ..machine() };
+        let p = plan(&known, None, Force::default());
+        prop_assert_eq!(p.budget(), memory.default_budget(first.get()), "{:?}", memory);
+        prop_assert!(p.budget() <= memory.available());
+        prop_assert!(p.threads() <= first);
+
+        let p = plan(&machine(), None, Force::default());
+        prop_assert_eq!(p.budget(), unlimited.peak_bytes());
+        prop_assert_eq!(p.threads(), first, "{}", p);
+        prop_assert_eq!(p.fits(), unlimited.fits(), "{}", p);
+        if p.fits() {
+            prop_assert!(p.peak_bytes() <= p.budget(), "{}", p);
+            let fixed = Force { threads: Some(first), ..Force::default() };
+            let below = plan(&machine(), Some(p.budget() - 1), fixed);
+            prop_assert!(!below.fits(), "{} fits a byte below its default: {}", op.name(), below);
+            let data = json(&p.to_json())["regime"]["working_bytes"].as_u64().unwrap();
+            if !p.kept() && p.tier() == Tier::Compressed {
+                prop_assert_eq!(p.regime() == Regime::InMemory, !written || data == 0, "{}", p);
             }
         }
     }

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::container::layout::small;
 use crate::container::{ColumnDigest, Container, Kind, RESULTS};
-use crate::identity::{ColumnHasher, HASH_BUFFER, digested_column};
+use crate::identity::{ColumnHasher, digested_column};
 use crate::verify::{AdjacencyFacts, Report};
 
 /// Rows read at a time: a multiple of 8, so that a piece of a bitmap is whole bytes.
@@ -24,13 +24,15 @@ const ROWS: u64 = 1 << 13;
 
 impl<S: ByteSource> Column<'_, S> {
     /// The most heap [`check_values`](Self::check_values) holds: the values and the
-    /// validity bits of [`ROWS`] rows, the digest's buffer, and one string of the
-    /// dictionary, at most its strings' bytes.
+    /// validity bits of [`ROWS`] rows, or of every row when there are fewer; 16 bytes
+    /// for the smallest blocks of these two buffers (8 bytes each); and one string of
+    /// the dictionary, at most its strings' bytes.
     #[must_use]
     pub(crate) fn check_bytes(&self) -> u64 {
         let layout = self.layout();
+        let rows = ROWS.min(layout.rows());
         let strings = layout.dictionary().map_or(0, |d| d.data.end - d.data.start);
-        ROWS * layout.ty().width().max(1) + ROWS / 8 + widen(HASH_BUFFER) + 16 + strings
+        (rows * layout.ty().width().max(1) + rows.div_ceil(8) + 16).saturating_add(strings)
     }
 
     /// Reads every value and checks what [`open`](Self::open) does not: floats are
@@ -423,11 +425,11 @@ fn first_after_last<S: ByteSource>(
     last: &SectionNames,
     memory: &Memory,
 ) -> Result<Option<Option<u64>>, ColumnError> {
-    // The two layouts, already checked below 16 MiB, each read and parsed, and the
-    // times of `ROWS` rows of each column.
+    // The two layouts, already checked below 16 MiB, each read and parsed; then the
+    // times of `ROWS` rows of each column, or of every row when there are fewer.
     let len = |names: &SectionNames| file.get(&names.layout).map_or(0, |e| e.len);
-    let bytes = (len(first) + len(last)).saturating_mul(2) + 2 * ROWS * 8;
-    let Ok(_held) = memory.reserve("verify", MemoryKind::Anonymous, bytes) else {
+    let bytes = len(first).saturating_add(len(last)).saturating_mul(2);
+    let Ok(mut held) = memory.reserve("verify", MemoryKind::Anonymous, bytes) else {
         return Ok(None);
     };
     let layout = |names: &SectionNames| -> Result<ColumnLayout, ColumnError> {
@@ -446,6 +448,9 @@ fn first_after_last<S: ByteSource>(
         return Err(ColumnError::Invalid(
             "first and last are not timestamps of the same rows without nulls",
         ));
+    }
+    if held.try_grow(2 * ROWS.min(a.rows()) * 8).is_err() {
+        return Ok(None);
     }
     let (sa, sb) = (file.section(&first.column)?, file.section(&last.column)?);
     let (mut x, mut y) = (Vec::new(), Vec::new());
