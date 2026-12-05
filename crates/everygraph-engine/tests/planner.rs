@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
+    MemorySource, NoDirect, Pages, ReadMode, Rounding, Storage, SystemMemory, par, reserve,
 };
 use everygraph_engine::planner::{
     self, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request, Stage, Tier,
@@ -367,7 +367,12 @@ impl Stored {
             Some(inn) => graph.with_in(&inn.index, &DegreeProfile::of(&inn.index)),
             None => graph,
         };
-        graph.stored = Some(planner::Stored::of(&self.out.part));
+        // The plan sees the data part cold, whatever the page cache holds of the test's
+        // file, so that it does not depend on the state of the machine.
+        graph.stored = Some(planner::Stored {
+            cached: Some(0),
+            ..planner::Stored::of(&self.out.part)
+        });
         // A caller opens the events in the graph's budget, twice their section.
         graph.held += self
             .events
@@ -1477,7 +1482,7 @@ fn small() -> Stored {
 }
 
 /// The raw copy is built only when a plan forces it; a later search of the whole graph
-/// reads the copy the session holds while it fits with its margin. Scans and a search
+/// reads the copy the session holds while its plan fits the budget. Scans and a search
 /// cut at a depth never read it.
 #[test]
 fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
@@ -1511,13 +1516,23 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
         let (plan, got, _) = planned(&s, &op, PLENTY, force, &mut session);
         assert!(got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds_raw());
     }
-    // A held copy that does not fit with its margin is not read.
-    let tight = planned(&s, &bfs, PLENTY, raw, &mut Session::new())
-        .0
-        .peak_bytes();
+    // A held copy is read exactly while the plan on it fits.
+    let on_copy = planned(&s, &bfs, PLENTY, raw, &mut session).0;
+    assert!(!on_copy.builds_raw());
+    let tight = on_copy.peak_bytes();
     let tier = |budget, session: &mut Session| planned(&s, &bfs, budget, force, session).0.tier();
-    assert_eq!(tier(tight * 10 / 9 + 1, &mut session), Tier::Raw);
-    assert_eq!(tier(tight, &mut session), Tier::Compressed);
+    assert_eq!(tier(tight, &mut session), Tier::Raw);
+    assert_eq!(tier(tight - 1, &mut session), Tier::Compressed);
+    // At that budget, on a graph whose arrays take many pages, each stage of the run on
+    // the copy reserves no more than the plan counts.
+    let s = path(200_000);
+    let mut session = Session::new();
+    planned(&s, &bfs, PLENTY, raw, &mut session).1.unwrap();
+    let tight = planned(&s, &bfs, PLENTY, raw, &mut session).0.peak_bytes();
+    let (plan, got, accountant) = planned_budget(&s, &bfs, tight, force, &mut session);
+    assert!(plan.tier() == Tier::Raw && !plan.builds_raw(), "{plan}");
+    assert_eq!(got.unwrap(), bits(&s.in_memory(&bfs).unwrap()));
+    check_stages(&plan, &accountant, s.graph().held, "bfs on a held copy");
 }
 
 /// A search builds the raw copy, then k-core runs in the same budget: the copy counts
@@ -1739,6 +1754,8 @@ fn advice_is_random_only_for_random_access_over_its_budget() {
     assert_eq!(advice(true, Regime::InMemory, 10, 9), AccessHint::WillNeed);
 }
 
+/// Where the system gives no memory figure, the budget stands for the memory the page
+/// cache could use: the edges are in memory when they fit beside the state.
 #[test]
 fn the_regime_follows_the_edges_beside_the_state() {
     let s = small();
@@ -1752,11 +1769,174 @@ fn the_regime_follows_the_edges_beside_the_state() {
     assert!(plan(state).fits() && !plan(state - 1).fits());
 }
 
+/// The obvious choice with the machine's figures (ADR 0031, step 2): in memory when the
+/// holders fit and the data part S is within M, the memory the operating system could give
+/// the page cache beside the run; otherwise a scan streams and a search reads the map as
+/// needed. M = min(machine available, limit available) − what the process's ledger holds
+/// elsewhere − the plan's peak, and each figure counts the page cache it can reclaim, the
+/// cached bytes of the data part among them, once. A data part the page cache holds but
+/// cannot keep beside the run's peak streams. A budget that leaves only a little of what
+/// is available, as the default of P-11 does, still plans in memory a cold graph that the
+/// page cache can keep. The threads are the same on both sides of the switch, and the plan
+/// says why.
+#[test]
+fn the_regime_follows_the_page_cache_beside_the_run() {
+    let s = path(200_000);
+    let (rank, bfs) = (pagerank("full"), search(0, None, "out"));
+    let data = s.out.index.data_bytes();
+    let in_memory = Force {
+        regime: Some(Regime::InMemory),
+        ..Force::default()
+    };
+    let held = |op| planner::plan(op, &s.graph(), &machine(), &request(PLENTY, in_memory)).unwrap();
+    let peak = |op| held(op).peak_bytes();
+    // The edges do not fit beside the state in the budget: only the page cache can
+    // keep them.
+    let budget = peak(&rank) + data - 1;
+    let plan_in =
+        |op, budget, available: u64, limit: Option<u64>, cached: Option<u64>, elsewhere| {
+            let memory = SystemMemory::new(1 << 40, available, limit.map(|_| 1 << 40), limit);
+            let machine = Machine {
+                memory: Some(memory),
+                ..machine()
+            };
+            let graph = Graph {
+                stored: cached.map(|cached| planner::Stored {
+                    cached: Some(cached),
+                    direct: Ok(()),
+                }),
+                ..s.graph()
+            };
+            let request = Request {
+                elsewhere,
+                ..request(budget, Force::default())
+            };
+            planner::plan(op, &graph, &machine, &request).unwrap()
+        };
+    let plan = |op, available, limit, cached, elsewhere| {
+        plan_in(op, budget, available, limit, cached, elsewhere)
+    };
+    let (p, threads) = (peak(&rank), plan(&rank, 0, None, Some(0), 0).threads());
+    assert!(threads.get() > 1);
+    let expect = |plan: Plan, regime, reason: &str| {
+        assert_eq!(plan.regime(), regime, "{plan}");
+        assert_eq!(plan.threads(), threads, "{plan}");
+        let doc = json(&plan.to_json());
+        assert!(
+            doc["regime"]["reason"].as_str().unwrap().ends_with(reason),
+            "{doc}"
+        );
+    };
+    let keeps = "the page cache can keep the graph: 600 kB free";
+    let fits = "the graph fits the memory budget";
+    assert_eq!(data, 599_998);
+    expect(
+        plan(&rank, p + data, None, Some(0), 0),
+        Regime::InMemory,
+        keeps,
+    );
+    expect(
+        plan(&rank, p + data - 1, None, Some(0), 0),
+        Regime::Streamed,
+        "of it",
+    );
+    expect(
+        plan(&rank, p + data + 7, None, Some(0), 8),
+        Regime::Streamed,
+        "of it",
+    );
+    // The available memory counts the cached bytes once: a data part the page cache
+    // holds is in memory only while it can keep it beside the run's peak.
+    expect(
+        plan(&rank, p + data, None, Some(data), 0),
+        Regime::InMemory,
+        "holds the graph",
+    );
+    expect(
+        plan(&rank, p + data - 1, None, Some(data), 0),
+        Regime::Streamed,
+        "of it",
+    );
+    // What a limit leaves counts the page cache charged to it as free, as the probe
+    // reports it (its usage less the file pages): the cached bytes are not added again.
+    // As under `MemoryMax=1G` with S = 600 MB of which 400 MB are cached in the group, a
+    // peak of 400 MB and 100 MB used besides: the limit leaves 900 MB, M = 500 MB < S.
+    let (cached, plenty) = (data * 2 / 3, 1 << 39);
+    let limited = |left, cached| plan(&rank, plenty, Some(left), Some(cached), 0);
+    expect(limited(p + data, cached), Regime::InMemory, keeps);
+    expect(limited(p + data - 1, cached), Regime::Streamed, "of it");
+    // A container whose limit leaves S beside a run it cannot keep S beside: the first
+    // call filled the page cache, charged to the limit; the second's peak would evict part
+    // of S on every pass, so it streams, buffered from what the page cache holds.
+    let second = limited(p + data - 1, data);
+    expect(second.clone(), Regime::Streamed, "of it");
+    assert_eq!(second.read_mode(), ReadMode::Buffered, "{second}");
+    expect(limited(p + data, data), Regime::InMemory, "holds the graph");
+    // A graph that was never written is in memory.
+    expect(plan(&rank, 0, None, None, 0), Regime::InMemory, fits);
+    // A search reads lists at random: it never streams by itself.
+    let search = |available| plan(&bfs, available, None, Some(0), 0).regime();
+    assert_eq!(search(peak(&bfs) + data), Regime::InMemory);
+    assert_eq!(search(peak(&bfs) + data - 1), Regime::Mapped);
+    // At the smallest budget the plan fits, the holders fit exactly and the plan is in
+    // memory.
+    let smallest = plan_in(&rank, p, plenty, None, Some(0), 0);
+    expect(smallest.clone(), Regime::InMemory, "550 GB free");
+    assert_eq!(smallest.peak_bytes(), p);
+    // The edges fit the budget beside the holders exactly when the ledger leaves their
+    // bytes; one byte less and only the page cache keeps them.
+    let ledger = p - held(&rank).reserve();
+    let edges_fit = ledger + data + reserve(threads.get(), s.graph().bytes, ledger + data);
+    let at = |b| plan_in(&rank, b, plenty, None, Some(0), 0);
+    assert_eq!(at(edges_fit).ledger(), ledger + data);
+    expect(at(edges_fit), Regime::InMemory, fits);
+    expect(at(edges_fit - 1), Regime::InMemory, "free");
+    // All that is available but a little for the budget, as P-11's default leaves it.
+    let available = 4 * (p + data);
+    let machine = Machine {
+        memory: Some(SystemMemory::new(1 << 40, available, None, None)),
+        ..machine()
+    };
+    let near_all = request(available - (1 << 20), Force::default());
+    let plan = planner::plan(&rank, &s.graph(), &machine, &near_all).unwrap();
+    assert_eq!(plan.regime(), Regime::InMemory, "{plan}");
+}
+
+/// Where the system reports no memory figure (macOS until it reads one, wasm32), the
+/// default budget is the smallest at which the plan is in memory: the budget stands for
+/// the memory the page cache could use, so a written graph is in memory, as a graph
+/// never written is, and the plan says that it fits the budget.
+#[test]
+fn without_a_memory_figure_the_default_budget_holds_the_edges() {
+    let s = path(200_000);
+    let data = s.out.index.data_bytes();
+    for op in [pagerank("full"), search(0, None, "out")] {
+        let plan = planner::plan(&op, &s.graph(), &machine(), &Request::default()).unwrap();
+        assert!(plan.fits() && plan.regime() == Regime::InMemory, "{plan}");
+        let text = plan.to_string();
+        assert!(
+            text.contains(&format!("the edges ({}) fit the memory budget", "600 kB")),
+            "{text}"
+        );
+        assert!(!text.contains("on disk"), "{text}");
+        let doc = json(&plan.to_json());
+        assert_eq!(
+            doc["regime"]["reason"], "the graph fits the memory budget",
+            "{doc}"
+        );
+        // The smallest such budget: a byte less leaves the edges on disk.
+        let below = request(plan.budget() - 1, Force::default());
+        let below = planner::plan(&op, &s.graph(), &machine(), &below).unwrap();
+        assert_ne!(below.regime(), Regime::InMemory, "{below}");
+        assert_eq!(plan.budget(), plan.peak_bytes() + data, "{plan}");
+    }
+}
+
 /// A graph whose compressed edges do not fit beside the state is streamed when the
 /// stream's readers do: the plan fits, gives the bits of the in-memory run, and the
 /// run reserves no more than the plan's peak. The edges of the path are not in the
-/// budget; only the windows are. Without a forced thread count the same budget is in
-/// memory on fewer threads, which the planner takes before the map.
+/// budget; only the windows are. Without a forced thread count the planner takes the
+/// most threads the plan fits on, and no fewer to hold the edges.
 #[test]
 fn edges_that_do_not_fit_are_streamed_within_the_planned_peak() {
     let s = path(200_000);
@@ -1781,7 +1961,7 @@ fn edges_that_do_not_fit_are_streamed_within_the_planned_peak() {
         plan.peak_bytes()
     );
     let free = planned(&s, &op, budget, Force::default(), &mut Session::new());
-    assert_ne!(free.0.regime(), Regime::Mapped, "{}", free.0);
+    assert_eq!(free.0.threads(), plan.threads(), "{}", free.0);
     assert!(free.0.fits() && free.2 <= free.0.peak_bytes());
     assert_eq!(free.1.unwrap(), reference);
 }
@@ -3459,10 +3639,12 @@ fn read_mode_of(plan: &Plan) -> (ReadMode, String) {
     (plan.read_mode(), reason)
 }
 
-/// A streamed plan reads direct only when what the page cache holds of the data part and
-/// the memory free beside the budget together are less than its bytes; it
-/// reads buffered otherwise, and where direct reads are not possible, saying why. A plan
-/// that does not stream a graph file reads in place.
+/// A streamed plan reads direct only when M, the memory the page cache could use beside
+/// the run (what the page cache holds of the data part counted once), is less than its
+/// bytes and the page cache does not hold them; it reads buffered otherwise, and where
+/// direct reads are not possible, saying why. A plan that does not stream a graph file
+/// reads in place. The machine's figures are given beside the plan's peak, which M
+/// leaves out with what the process's ledger holds for other calls.
 #[test]
 fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges() {
     let s = small();
@@ -3473,17 +3655,29 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         regime: Some(Regime::Streamed),
         ..Force::default()
     };
-    let read = |free: Option<u64>, stored: Option<planner::Stored>, force: Force| {
-        let machine = Machine {
-            memory: free.map(|f| SystemMemory::new(1 << 40, budget + f, None, None)),
-            ..machine()
-        };
+    // The plan's peak, which the machine's memory does not change.
+    let peak = |graph: &Graph, force| {
+        planner::plan(&op, graph, &machine(), &request(budget, force))
+            .unwrap()
+            .peak_bytes()
+    };
+    let read_beside = |free: Option<u64>, stored, force, elsewhere| {
         let graph = Graph {
             stored,
             ..s.graph()
         };
-        read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, force)).unwrap())
+        let peak = peak(&graph, force);
+        let machine = Machine {
+            memory: free.map(|f| SystemMemory::new(1 << 40, peak + elsewhere + f, None, None)),
+            ..machine()
+        };
+        let request = Request {
+            elsewhere,
+            ..request(budget, force)
+        };
+        read_mode_of(&planner::plan(&op, &graph, &machine, &request).unwrap())
     };
+    let read = |free, stored, force| read_beside(free, stored, force, 0);
     let disk = |cached| {
         Some(planner::Stored {
             cached,
@@ -3529,34 +3723,69 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(data - 1), disk(Some(1)), streamed).0,
         ReadMode::Direct
     );
-    // What a control group's limit leaves counts none of the cached bytes (its usage,
-    // `memory.current`, holds the page cache charged to it): they are added to it.
-    let limited = |left: u64, cached| {
-        let memory = SystemMemory::new(
-            1 << 40,
-            budget + (1 << 30),
-            Some(1 << 35),
-            Some(budget + left),
-        );
+    // What the process's ledger holds for other calls is not the page cache's.
+    assert_eq!(
+        read_beside(Some(data), disk(Some(0)), streamed, 1 << 20).0,
+        ReadMode::Buffered
+    );
+    let less = SystemMemory::new(1 << 40, peak(&s.graph(), streamed) + data, None, None);
+    let crowded = |elsewhere| {
+        let request = Request {
+            elsewhere,
+            ..request(budget, streamed)
+        };
         let machine = Machine {
-            memory: Some(memory),
+            memory: Some(less),
             ..machine()
         };
+        planner::plan(&op, &s.graph(), &machine, &request)
+            .unwrap()
+            .read_mode()
+    };
+    assert_eq!(crowded(0), ReadMode::Buffered);
+    assert_eq!(crowded(1), ReadMode::Direct);
+    // A one-pass operation follows the same rule as one of many passes.
+    let one_pass = |free: u64| {
+        let force = streamed;
+        let p = planner::plan(&degrees(), &s.graph(), &machine(), &request(budget, force))
+            .unwrap()
+            .peak_bytes();
+        let machine = Machine {
+            memory: Some(SystemMemory::new(1 << 40, p + free, None, None)),
+            ..machine()
+        };
+        planner::plan(&degrees(), &s.graph(), &machine, &request(budget, force))
+            .unwrap()
+            .read_mode()
+    };
+    assert_eq!(one_pass(data - 1), ReadMode::Direct);
+    assert_eq!(one_pass(data), ReadMode::Buffered);
+    // What a control group's limit leaves counts the page cache charged to it as free
+    // (the probe leaves the file pages out of `memory.current`), these bytes included:
+    // they count once, as in `MemAvailable`. A limit that leaves 6 GB cached and 1 GB more
+    // beside the run of a 10 GB data part reads direct.
+    let limited = |left: u64, cached| {
         let graph = Graph {
             stored: disk(Some(cached)),
             ..s.graph()
         };
+        let peak = peak(&graph, streamed);
+        let memory = SystemMemory::new(1 << 40, peak + (1 << 30), Some(1 << 35), Some(peak + left));
+        let machine = Machine {
+            memory: Some(memory),
+            ..machine()
+        };
         read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, streamed)).unwrap())
     };
     assert_eq!(
-        limited(one, six),
+        limited(six + one, six),
         (
             ReadMode::Direct,
             format!("the page cache cannot keep the edges: {} B free", six + one)
         )
     );
     assert_eq!(
-        limited(data - six, six),
+        limited(data, six),
         (
             ReadMode::Buffered,
             format!("the page cache holds {six} B of the edges")
@@ -3709,7 +3938,7 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
 /// A graph file opened as Python and the bench open it, its data part evicted first:
 /// reading the index through the map leaves a few pages of the data part in the page
 /// cache (the kernel's read-around), and they do not decide. With less memory free beside
-/// the budget than the data part, the plan reads direct; with enough, buffered; once the
+/// the run than the data part, the plan reads direct; with enough, buffered; once the
 /// whole data part is cached, buffered whatever is free.
 #[cfg(target_os = "linux")]
 #[test]
@@ -3751,10 +3980,6 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
     let op = pagerank("full");
     let budget = 1 << 30;
     let plan = |stored, free| {
-        let machine = Machine {
-            memory: Some(SystemMemory::new(1 << 40, budget + free, None, None)),
-            ..machine()
-        };
         let graph = Graph {
             stored: Some(stored),
             ..Graph::of(
@@ -3768,6 +3993,13 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
         let force = Force {
             regime: Some(Regime::Streamed),
             ..Force::default()
+        };
+        let peak = planner::plan(&op, &graph, &machine(), &request(budget, force))
+            .unwrap()
+            .peak_bytes();
+        let machine = Machine {
+            memory: Some(SystemMemory::new(1 << 40, peak + free, None, None)),
+            ..machine()
         };
         read_mode_of(&planner::plan(&op, &graph, &machine, &request(budget, force)).unwrap()).0
     };
@@ -3899,6 +4131,79 @@ proptest! {
             prop_assert_eq!(Some(p.peak_bytes()), stages.clone().map(|s| s.bytes).max());
             let high = stages.map(Stage::most).collect::<Option<Vec<u64>>>();
             prop_assert_eq!(p.high_bytes(), high.and_then(|h| h.into_iter().max()));
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// The obvious choice (ADR 0031, step 2) on synthetic counts and machine figures. A
+    /// plan that fits is in memory exactly when its holders fit and its data part S is in
+    /// memory: a graph never written, or S ≤ M, where M = min(machine available, limit
+    /// available) − the ledger's use elsewhere − the in-memory plan's peak; each figure
+    /// counts the cached bytes once, so what the page cache holds does not decide alone. A streamed plan reads direct exactly when M of its own
+    /// peak is less than S and the page cache does not hold S. The thread count never
+    /// falls as the budget rises, so the switch to in memory keeps it.
+    #[test]
+    fn the_obvious_choice_follows_the_page_cache_beside_the_run(
+        g in counts(),
+        pick in any::<prop::sample::Index>(),
+        steps in prop::collection::vec(0..4096_u64, 1..12),
+        figures in (0..4096_u64, prop::option::of(0..4096_u64), 0..=1024_u64, 0..64_u64),
+        written in any::<bool>(),
+    ) {
+        let ops = operations(g.nodes);
+        let op = &ops[pick.index(ops.len())];
+        let (available, left, share, elsewhere) = figures;
+        let unknown = planner::plan(op, &g, &machine(), &request(1, Force::default())).unwrap();
+        let scale = unknown.peak_bytes().max(1);
+        let unit = scale.saturating_add(g.data_bytes) / 2048;
+        let cached = g.data_bytes / 1024 * share;
+        let g = Graph {
+            stored: written.then_some(planner::Stored { cached: Some(cached), direct: Ok(()) }),
+            ..g
+        };
+        let left = left.map(|l| unit * l);
+        let memory = SystemMemory::new(u64::MAX, unit * available, left.map(|_| u64::MAX), left);
+        let m = Machine { memory: Some(memory), ..machine() };
+        let elsewhere = unit * elsewhere;
+        let free = |peak: u64| {
+            let room = left.map_or(memory.machine_available, |l| memory.machine_available.min(l));
+            room.saturating_sub(elsewhere.saturating_add(peak))
+        };
+        let plan = |b, force| {
+            let request = Request { elsewhere, ..request(b, force) };
+            planner::plan(op, &g, &m, &request).unwrap()
+        };
+        let mut budgets: Vec<u64> = steps.iter().map(|x| scale / 1024 * x + 1).collect();
+        budgets.sort_unstable();
+        let mut threads = NonZeroUsize::MIN;
+        for b in budgets {
+            let p = plan(b, Force::default());
+            prop_assert!(p.threads() >= threads, "{} at {b}: threads fell", op.name());
+            threads = p.threads();
+            if !p.fits() || p.kept() || p.tier() != Tier::Compressed {
+                continue;
+            }
+            prop_assert!(p.peak_bytes() <= b);
+            let data = json(&p.to_json())["regime"]["working_bytes"].as_u64().unwrap();
+            let held = Force {
+                regime: Some(Regime::InMemory),
+                threads: Some(p.threads()),
+                ..Force::default()
+            };
+            let held = plan(b, held).peak_bytes();
+            let resident = !written || data <= free(held);
+            prop_assert_eq!(
+                p.regime() == Regime::InMemory,
+                resident && held <= b,
+                "{} at {}: {}", op.name(), b, p
+            );
+            if p.regime() == Regime::Streamed {
+                let direct = free(p.peak_bytes()) < data && cached < data;
+                prop_assert_eq!(p.read_mode() == ReadMode::Direct, direct, "{}", p);
+            }
         }
     }
 }

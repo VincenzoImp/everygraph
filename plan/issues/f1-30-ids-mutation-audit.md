@@ -11,6 +11,7 @@ labels: type:infra, area:ingest, P1, risk:low, size:M
 
 **Acceptance criteria**
 - [ ] The `missed.txt` of `ids/` in the pull request; each survivor killed by a test or explained, and each reservation survivor says whether it reserves more or less
+- [ ] The prefix index checks its front-coded `data` against the segment limit before it reserves it, as it does for the spans and the arena (on 32-bit targets keys with no shared prefix can pass 1 GiB; final check of PR #620), and a debug assertion ties the sizing pass to the encoding pass
 - [ ] `ids/tests.rs` keeps only tests of private helpers; tests of public behaviour move to the crate's `tests/`
 
 **Depends on** {{#f0-07-ingest-ids}}

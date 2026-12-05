@@ -15,16 +15,19 @@
 //!   ways forward that exist (P-15): a larger budget, and a parameter's lighter value
 //!   that the entry declares (`PageRank`'s f32 state). A lighter value is offered,
 //!   never chosen (DESIGN D14).
-//! - **The regime** (DESIGN D11, ux-contract § 3.2): `in_memory` when the compressed
-//!   edges fit beside the state, through the graph file's memory map; `streamed` when
-//!   only the state does: the edges are read in passes by positional reads
-//!   (`Compressed::streamed`), each reader's window in the budget, so the process holds
-//!   the state, the index and the windows only. Fewer threads hold fewer readers, so a
-//!   graph whose edges do not fit on the threads first chosen is held or streamed on
-//!   fewer; `mapped` when the stream's readers do not fit beside the state on
-//!   any thread count: the edges are read from the map, whose pages the budget never
-//!   counts (`docs/api-sketch.md` § 2.4). A stream reads the out-lists only: an
-//!   operation that reads a directed graph's in-lists too is held or mapped.
+//! - **The regime** (DESIGN D11, ADR 0031 step 2, ux-contract § 3.2): `in_memory` when
+//!   every holder fits the budget and the graph's data part is in memory: a graph that
+//!   was never written, or a data part the page cache can keep beside the run
+//!   (`page_cache`: M, what the operating system could give the page cache beside the
+//!   run, what it holds of the data part counted once, is at least the data bytes S).
+//!   Where the system reports no memory figure, the budget stands for that memory. The
+//!   data part is read through the graph file's memory map, whose pages the budget never
+//!   counts (`docs/api-sketch.md` § 2.4). Otherwise an operation that scans is `streamed` when the stream's readers
+//!   fit: the edges are read in passes by positional reads (`Compressed::streamed`),
+//!   each reader's window in the budget. An operation that reads lists at random (a
+//!   frontier kernel), one that reads a directed graph's in-lists too, and a scan whose
+//!   readers do not fit are `mapped`: read as needed from the map. The regime never
+//!   changes the thread count.
 //! - **The representations a call needs** (`crate::represent`): the in-lists of a
 //!   directed graph whose file does not hold them, transposed in memory (`transposing`),
 //!   and the undirected projection, merged from both lists (`merging`), each as a phase
@@ -33,25 +36,27 @@
 //!   not fit beside drops it first.
 //! - **The decode tier** (ADR 0004, condition 5): a raw copy of the adjacency, decoded
 //!   into the budget, is built only when the caller forces it ([`Force::tier`]). A BFS
-//!   of the whole graph reads a copy the session already holds, when the copy and the
-//!   state fit together with a margin. The copy holds the out-lists only: a directed
-//!   graph with in-lists searches on the compressed lists, bottom-up steps included, and
-//!   an operation that reads the in-lists cannot be forced onto it. A copy the session
+//!   of the whole graph reads a copy the session already holds, when its plan on the
+//!   copy fits the budget. The copy holds the out-lists only: a directed graph with
+//!   in-lists searches on the compressed lists, bottom-up steps included, and an
+//!   operation that reads the in-lists cannot be forced onto it. A copy the session
 //!   holds counts in every later plan; a plan it does not fit beside drops it first.
 //! - **Threads** (DESIGN D13): the physical cores for the memory-bound kernels of this
-//!   crate, fewer for a small graph, at most what was asked, and fewer again when the
-//!   readers of more threads would not fit.
+//!   crate, fewer for a small graph, at most what was asked, and fewer again only when
+//!   the plan does not fit the budget on more. A scan whose stream does not fit on them
+//!   reads the map on them rather than streaming on fewer: provisional, from one A/B
+//!   (PR #625), until the validation matrix (f1-09) checks it.
 //! - **The form of a view** ([`view_form`]): a mask, or materialized when the work reads
 //!   its lists more than once and the copy fits (ADR 0010; provisional until #93's
 //!   crossover measurement). Either gives the same bits.
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
-//!   graph file's data part around the page cache (`direct`) only when the memory the
-//!   page cache could use for it beside the budget, the bytes it holds of it counted once,
-//!   is less than its bytes (`cache_room`); through the cache (`buffered`) otherwise, and
-//!   where the platform or the file system cannot read direct (`ReadModes::direct`). The
-//!   other regimes, and a graph in memory, read in place (`mapped`).
+//!   graph file's data part around the page cache (`direct`) only when M is less than its
+//!   bytes and the page cache does not hold them; through the cache (`buffered`)
+//!   otherwise, and where the platform or the file system cannot read direct
+//!   (`ReadModes::direct`). The other regimes, and a graph in memory, read in place
+//!   (`mapped`).
 //! - **Access advice per phase** (ADR 0029): `MADV_RANDOM` only for a random-access
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
@@ -282,12 +287,17 @@ pub struct Force {
 /// What was asked, besides the operation.
 #[derive(Clone, Debug, Default)]
 pub struct Request {
-    /// The memory budget and where it came from; `None`: half of what is free (P-11).
+    /// The memory budget and where it came from; `None`: the default (P-11), half of
+    /// what is free, or where the platform reports no memory figure, the smallest budget
+    /// at which the plan on the threads it chooses is in memory.
     pub memory: Option<(u64, Origin)>,
     /// The most threads and where that came from; `None`: the physical cores.
     pub threads: Option<(NonZeroUsize, Origin)>,
     /// The representations the session holds.
     pub held: Vec<Held>,
+    /// Bytes the process's ledger holds for other graphs and calls: the page cache
+    /// cannot use them (ADR 0031, step 2).
+    pub elsewhere: u64,
     /// Choices forced by the caller.
     pub force: Force,
 }
@@ -577,6 +587,7 @@ pub struct Plan {
     window: usize,
     read_mode: ReadMode,
     read_why: ReadWhy,
+    resident: Resident,
     cost: cost::Cost,
     stages: Vec<Stage>,
     phases: Vec<Phase>,
@@ -649,42 +660,45 @@ pub fn plan(
     request: &Request,
 ) -> Result<Plan, Box<Refusal>> {
     let memory = machine.memory;
-    let (budget, budget_from) = match request.memory {
-        Some((bytes, from)) => {
+    let (cap, threads_from) = request.threads.unwrap_or((machine.cores, Origin::Default));
+    let first = request
+        .force
+        .threads
+        .unwrap_or_else(|| cost::threads(graph, cap));
+    let budget = match request.memory {
+        Some((bytes, _)) => {
             if let Some(m) = memory.filter(|m| bytes > m.total()) {
                 return Err(Box::new(document::too_much(call, bytes, &m)));
             }
-            (bytes, from)
+            bytes
         }
-        None => (cost::default_budget(memory), Origin::Default),
+        // Where the platform reports no memory figure, the budget stands for the memory
+        // the page cache could use, so the default is the smallest budget at which the
+        // plan on the threads it chooses is in memory (P-11): its peak with no limit, and
+        // a stored data part beside it and what the ledger holds elsewhere.
+        None => default_budget(memory).unwrap_or_else(|| {
+            let held = choose(call, graph, machine, request, u64::MAX, first);
+            let data = match (graph.stored, held.tier) {
+                (Some(_), Tier::Compressed) => held.cost.data.saturating_add(request.elsewhere),
+                _ => 0,
+            };
+            held.peak_bytes().saturating_add(data)
+        }),
     };
-    let (cap, threads_from) = request.threads.unwrap_or((machine.cores, Origin::Default));
+    let budget_from = request.memory.map_or(Origin::Default, |(_, from)| from);
     let at = |threads| Plan {
         budget_from,
         threads_from,
         ..choose(call, graph, machine, request, budget, threads)
     };
-    let first = request
-        .force
-        .threads
-        .unwrap_or_else(|| cost::threads(graph, cap));
+    // Threads fall only when the plan does not fit on more: the regime never changes
+    // them, so they do not drop where the data part comes to fit the page cache.
     let mut plan = at(first);
     if request.force.threads.is_none() {
         let mut t = first.get();
         while plan.peak_bytes() > budget && t > 1 {
             t -= 1;
             plan = at(NonZeroUsize::new(t).unwrap_or(NonZeroUsize::MIN));
-        }
-        // Edges that do not fit are held or streamed on fewer threads rather than
-        // mapped: fewer threads hold fewer readers, and the readers and the windows are
-        // in the budget, where the map's pages are not.
-        if plan.regime == Regime::Mapped && request.force.regime.is_none() {
-            let fewer = (1..plan.threads.get())
-                .rev()
-                .filter_map(NonZeroUsize::new)
-                .map(&at)
-                .find(|p| p.regime != Regime::Mapped);
-            plan = fewer.unwrap_or(plan);
         }
     }
     let builds_in = plan.supplies.inn == Some(Supply::Build);
@@ -785,7 +799,7 @@ fn choose(
                 && supplies.inn.is_none()
                 && supplies.projection.is_none()
                 && cost::raw_fits(graph)
-                && cost::fits_with_margin(graph.held + raw.state() + raw.buffers, budget)
+                && graph.held + raw.state() + raw.buffers <= budget
             {
                 Tier::Raw
             } else {
@@ -866,25 +880,41 @@ fn choose(
             .unwrap_or(0)
     };
     let (stages, drops) = stages_of(&cost);
-
-    // The raw copy is in memory, and the kernel does not read the map.
     let room = budget.saturating_sub(ledger(&stages));
-    let streams = supplies.inn.is_none()
+    // The plan's peak, as `Stage::new` counts it, for the stages `stages` of a run.
+    let peak = |stages: &[(&'static str, Vec<Holder>)]| {
+        let ledger = ledger(stages);
+        ledger.saturating_add(everygraph_core::reserve(threads.get(), graph.bytes, ledger))
+    };
+    let cached = graph.stored.and_then(|s| s.cached).unwrap_or(0);
+    // M of the in-memory plan, or where the system reports no memory figure, what the
+    // budget leaves beside it and what the ledger holds elsewhere.
+    let beside = |stages: &[(&'static str, Vec<Holder>)]| {
+        page_cache(machine.memory, request.elsewhere, peak(stages))
+            .unwrap_or_else(|| whole.saturating_sub(request.elsewhere.saturating_add(peak(stages))))
+    };
+    // The data part is in memory: a graph that was never written, or a data part that the
+    // page cache can keep beside the run. M counts what the page cache holds of it once:
+    // a data part it holds but cannot keep beside the run's peak is evicted by the run. A
+    // raw copy is in memory.
+    let in_memory = tier == Tier::Raw || graph.stored.is_none() || cost.data <= beside(&stages);
+    let scans = supplies.inn.is_none()
         && supplies.projection.is_none()
         && call.entry().sheet.regimes.contains(&Regime::Streamed);
-    // The edges that do not fit are streamed, when the stream's readers fit; else read
-    // from the map, whose pages the budget does not count. The raw copy is in memory.
-    let stream = (tier == Tier::Compressed && streams).then(|| {
+    // A stream of the edges, when the run could read one: its readers' windows are in
+    // the budget.
+    let stream = (tier == Tier::Compressed && scans).then(|| {
         let (cost, window) = cost::streamed(cost.clone(), graph, budget);
         let stages = stages_of(&cost);
         (cost, window, stages)
     });
     let regime = request.force.regime.unwrap_or_else(|| {
-        if tier == Tier::Raw || cost.data <= room {
+        if in_memory && ledger(&stages) <= budget {
             Regime::InMemory
-        } else if stream
-            .as_ref()
-            .is_some_and(|(_, _, (stages, _))| ledger(stages) <= budget)
+        } else if cost.access == everygraph_kernels::operation::Access::Scan
+            && stream
+                .as_ref()
+                .is_some_and(|(_, _, (stages, _))| ledger(stages) <= budget)
         {
             Regime::Streamed
         } else {
@@ -906,7 +936,20 @@ fn choose(
             ..Settings::default()
         }
     };
-    let (read_mode, read_why) = read_mode(regime, graph, machine, whole, request.force.read_mode);
+    let resident = if regime != Regime::InMemory
+        || tier == Tier::Raw
+        || graph.stored.is_none()
+        || machine.memory.is_none()
+        || cost.data <= room
+    {
+        Resident::Budget
+    } else if cached >= cost.data {
+        Resident::Cached
+    } else {
+        Resident::Kept(beside(&stages))
+    };
+    let free = page_cache(machine.memory, request.elsewhere, peak(&stages));
+    let (read_mode, read_why) = read_mode(regime, graph, free, request.force.read_mode);
     let advice = request.force.advice.unwrap_or(match tier {
         Tier::Raw => AccessHint::Normal,
         Tier::Compressed => advice(false, regime, cost.data, room),
@@ -968,11 +1011,25 @@ fn choose(
         window,
         read_mode,
         read_why,
+        resident,
         cost,
         stages,
         phases,
         refusal: None,
     }
+}
+
+/// Where an in-memory plan finds its graph's data part in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Resident {
+    /// In the budget beside the holders, or in memory already: the raw copy, a graph that
+    /// was never written. Also where the system reports no memory figure, for which the
+    /// budget stands for that memory, and the value of the other regimes.
+    Budget,
+    /// The page cache holds it, and can keep it beside the run.
+    Cached,
+    /// The page cache can keep it: it could use this many bytes beside the run (M).
+    Kept(u64),
 }
 
 /// Why a plan reads its edges in its read mode.
@@ -987,9 +1044,9 @@ enum ReadWhy {
     /// The page cache holds this many bytes of the edges, and can keep the rest only with
     /// them.
     Cached(u64),
-    /// The page cache can keep the edges: it could use this many bytes beside the budget.
+    /// The page cache can keep the edges: it could use this many bytes beside the run.
     Fits(u64),
-    /// It cannot: it could use this many bytes beside the budget, what it holds of the
+    /// It cannot: it could use this many bytes beside the run, what it holds of the
     /// edges included.
     TooSmall(u64),
     /// The memory free is not known.
@@ -998,15 +1055,14 @@ enum ReadWhy {
     NoDirect(NoDirect),
 }
 
-/// The read mode of a plan in `regime` on `graph`, within a budget of `budget` bytes,
-/// and why (module documentation). Data the page cache holds, or can keep beside what it
-/// holds, is never read direct; a few pages it holds (the read-ahead of opening the
-/// file's index) do not decide, and no cached byte counts twice ([`cache_room`]).
+/// The read mode of a plan in `regime` on `graph`, when the page cache could use `free`
+/// bytes beside the run ([`page_cache`]), and why (module documentation). Data the page
+/// cache holds, or can keep beside what it holds, is never read direct; a few pages it
+/// holds (the read-ahead of opening the file's index) do not decide.
 fn read_mode(
     regime: Regime,
     graph: &Graph,
-    machine: &Machine,
-    budget: u64,
+    free: Option<u64>,
     forced: Option<ReadMode>,
 ) -> (ReadMode, ReadWhy) {
     let stored = match graph.stored {
@@ -1014,21 +1070,17 @@ fn read_mode(
         Some(_) => return (ReadMode::Mapped, ReadWhy::Map),
         None => return (ReadMode::Mapped, ReadWhy::Memory),
     };
-    let cached = stored.cached.unwrap_or(0).min(graph.data_bytes);
-    let chosen = match (forced, machine.memory) {
+    let data = graph.data_bytes;
+    let cached = stored.cached.unwrap_or(0).min(data);
+    let chosen = match (forced, free) {
         (Some(mode), _) => (mode, ReadWhy::Forced),
-        (None, None) if cached < graph.data_bytes => (ReadMode::Buffered, ReadWhy::Unknown),
-        (None, None) => (ReadMode::Buffered, ReadWhy::Cached(cached)),
-        (None, Some(m)) => {
-            let room = cache_room(&m, budget, cached);
-            if room < graph.data_bytes {
-                (ReadMode::Direct, ReadWhy::TooSmall(room))
-            } else if cached > 0 && room - cached < graph.data_bytes {
-                (ReadMode::Buffered, ReadWhy::Cached(cached))
-            } else {
-                (ReadMode::Buffered, ReadWhy::Fits(room))
-            }
+        _ if cached >= data => (ReadMode::Buffered, ReadWhy::Cached(cached)),
+        (None, None) => (ReadMode::Buffered, ReadWhy::Unknown),
+        (None, Some(free)) if free < data => (ReadMode::Direct, ReadWhy::TooSmall(free)),
+        (None, Some(free)) if cached > 0 && free - cached < data => {
+            (ReadMode::Buffered, ReadWhy::Cached(cached))
         }
+        (None, Some(free)) => (ReadMode::Buffered, ReadWhy::Fits(free)),
     };
     match (chosen, stored.direct) {
         ((ReadMode::Direct, _), Err(no)) => (ReadMode::Buffered, ReadWhy::NoDirect(no)),
@@ -1036,18 +1088,23 @@ fn read_mode(
     }
 }
 
-/// The memory the page cache could use for the data part beside a budget of `budget`
-/// bytes, the `cached` bytes it holds of it counted once. The machine's available memory
-/// (Linux `MemAvailable`, Windows' available physical memory) counts reclaimable page
-/// cache, these bytes included. What a limit leaves counts none of them: a control group's
-/// usage (`memory.current`) holds the page cache charged to it, and a job object's commit
-/// charge holds no page cache; so they are added to it.
-fn cache_room(m: &SystemMemory, budget: u64, cached: u64) -> u64 {
-    let machine = m.machine_available.saturating_sub(budget);
-    match m.limit_available {
-        Some(left) => machine.min(left.saturating_add(cached).saturating_sub(budget)),
-        None => machine,
-    }
+/// M of ADR 0031, step 2: the memory the operating system could give the page cache
+/// beside a run whose plan's peak is `peak`, while the process's ledger holds `elsewhere`
+/// for other calls; `None` when the system reports no memory figure. It is the memory
+/// available now ([`SystemMemory::available`]): the smaller of the machine's (Linux
+/// `MemAvailable`, Windows' available physical memory) and what a limit leaves. Each
+/// counts the page cache that the system can reclaim, the bytes of the data part it holds
+/// among them, exactly once: `MemAvailable` counts it, a control group's figure leaves its
+/// file pages out of the usage (`everygraph_io::ProcMemoryProbe`), and a job object's
+/// commit charge holds none. Pages charged to another control group are not counted,
+/// which can only choose a stream where the map would have fitted. Under a limit equal to
+/// the budget, M is what the budget leaves beside the plan.
+fn page_cache(memory: Option<SystemMemory>, elsewhere: u64, peak: u64) -> Option<u64> {
+    Some(
+        memory?
+            .available()
+            .saturating_sub(elsewhere.saturating_add(peak)),
+    )
 }
 
 /// The edge bytes the kernel of `cost` reads, as whole passes over the data parts it
@@ -1084,9 +1141,9 @@ pub fn materialized_bytes(nodes: u32, entries: u64) -> u64 {
 }
 
 /// The form of a view of `nodes` nodes and `entries` entries for work that reads every
-/// list `passes` times, with `room` bytes of the budget free: materialized when the work
-/// reads its lists more than once and the copy takes at most the raw tier's share of
-/// `room`; a mask otherwise.
+/// list `passes` times, with `room` bytes of the budget free beside the work: materialized
+/// when the work reads its lists more than once and the copy fits `room`; a mask
+/// otherwise.
 ///
 /// This rule is provisional (ADR 0010: the selectivity threshold is not ratified). In
 /// the lab the materialized view ran each `PageRank` iteration faster than the mask at
@@ -1095,7 +1152,7 @@ pub fn materialized_bytes(nodes: u32, entries: u64) -> u64 {
 /// and on memory. #93's crossover measurement replaces it.
 #[must_use]
 pub fn view_form(passes: u32, nodes: u32, entries: u64, room: u64) -> ViewForm {
-    if passes >= 2 && cost::fits_with_margin(materialized_bytes(nodes, entries), room) {
+    if passes >= 2 && materialized_bytes(nodes, entries) <= room {
         ViewForm::Materialized
     } else {
         ViewForm::Mask
