@@ -13,7 +13,8 @@ labels: type:feature, area:foundations, P2, risk:medium, size:S
 - NFS unstable pages are not named in the list of memory outside the ledger.
 - Two threads that write one file can pass the room by two pieces, not one.
 - No audit yet of callers that hold their own lock across a root's `try_reserve` (it now gives kept memory back after the claim lock).
-- The cap of sealed files that keep a handle (a quarter of the soft `RLIMIT_NOFILE`) has no test.
+- The cap of sealed files that keep a handle (a quarter of the soft `RLIMIT_NOFILE`) has no test. A sealed file keeps its slot and its handle until its map is dropped, even after a give-back wrote it back: a merge that holds 256 spill maps at a limit of 1024 makes every later seal wait for the drive (`io/src/written.rs` l. 219–228; speed only, the bound holds).
+- When a give-back holds the file at that moment, `into_file` duplicates the handle (`try_clone`); with no free file handle, `into_file` or `BlockWriter::finish` fails although the data is complete (`written.rs` l. 207).
 
 **Design.** Route the table export through the counted file writer. Fix the order in `within`. Make the room per root. Treat a non-seekable file as written through (no writeback, count released at once) and change the probe. Name NFS in ADR 0031's list. State the two-piece overshoot in the bound, or fix it if the fix is one lock. Audit the callers of a root's `try_reserve`. Test the cap with a lowered `RLIMIT_NOFILE` in a child process.
 
