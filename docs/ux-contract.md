@@ -138,6 +138,7 @@ forms are complete on their own.
 | `→` | `->` | Becomes; leads to. | +1 |
 | `…` | `...` | Something was shortened; a range. | +2 |
 | `×` | `x` | Times, in arithmetic. | 0 |
+| `≤` | `<=` | At most: a bound with no known least. | +1 |
 
 The command prints no box-drawing characters: its tables are aligned with spaces. The
 Python text forms of tables and paths (`docs/api-sketch.md` § 3) do use them, with these
@@ -583,23 +584,69 @@ transfers.eg · 9.3 GB · 212,418,907 nodes · 1,830,397,917 edges
   needs     peak 5.6 GB · 12 GB scratch · result 4.1 GB
 ```
 
-The plan of an operation on a graph, **asked for on its own** — `g.explain("communities")`
-or `dry_run=True` in Python, `--dry-run` on the command line — is the step-table form
-typeset in `notebook.html`. It is the same text on both surfaces, except that the
-command line writes the operation without parentheses and ends with the dry-run notice:
+The plan of an operation on a graph, **asked for on its own** — `g.explain("components")`
+or `dry_run=True` in Python, `explain` or `--dry-run` on the command line — is the
+step-table form typeset in `notebook.html` (`design/preview/explain.md`). It is the same
+text on both surfaces, except that the origin of the budget and the ways forward of a
+refusal are spelled as each interface takes them, and the command line ends with the
+dry-run notice:
 
 ```text
-Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
-  fits     peak 5.6 GB of 8.0 GB budget
+Plan for components() on transfers.eg
+  fits     peak 5.0 GB of 15.9 GB budget (default)
+  plan     in memory — the graph fits the memory budget
 
-  1  keep per-node state              memory            5.1 GB
-  2  move nodes between communities   edges from disk   0.5 GB   about 12 passes
-  3  merge communities and repeat     memory          < 0.4 GB   4 levels
-  4  write the result                 disk                   —
+  1  keep per-node state              memory             2.5 GB
+  …  the steps
 
-  why      212,418,907 nodes × 24 bytes = 5.1 GB of state
-           the edges (9.3 GB) stay on disk and are read each pass
-  reads    direct · the page cache cannot keep the edges: 1.2 GB free
+  stages
+    opening, at its peak                                        5.0 GB
+    components                                                  4.2 GB
+      graph indexes                                             1.3 GB
+      labels, sizes and numbers                                 2.5 GB
+      partial values                                          ≤ 415 kB
+      read buffers               16 × 16.2 MB                 ≤ 260 MB
+      page rounding                                          ≤ 61.4 kB
+      outside the ledger         reserve                       81.9 MB
+
+  why      212,418,907 nodes × 12 bytes = 2.5 GB of state
+           the edges (9.3 GB) fit the memory budget
+  reads    mapped · in place, through the graph file's memory map
+  threads  16 · reads: components warmed ahead
+```
+
+- `fits` gives the peak against the budget and where the budget came from: `(default)`,
+  `(memory=)` in Python, `(--memory)` on the command line. A refused plan says `no —
+  needs 238 MB, the budget is 100 MB` and has no `plan` line.
+- `plan` gives the regime and its reason, in the words of the plan block (§ 3.2, P-6).
+  An experimental operation adds `note     experimental: these figures are upper
+  bounds; a run holds far less`.
+- `stages` lists every stage of the run in order with its figure, and marks the largest
+  `at its peak`. Under each stage but the opening of the file are its holders, by the
+  names of the registry: the count behind a figure that is one count times a size
+  (`212,418,907 × 4 bytes`, `16 × 16.2 MB`), `≤` before a bound with no known least,
+  `least … most` for a range, and last the reserve of P-21, `outside the ledger ·
+  reserve`.
+- `why` gives the state as `nodes × bytes`, or where the state grows with the entries
+  or the threads, `2.5 GB of state, counted per holder above`.
+
+A plan decided after counting (P-22) says what counting holds and what it counts, then
+the most after; the holder counted first says so:
+
+```text
+  fits     2.1 GB of 7.0 GB budget (memory=) to count the forward lists,
+           then up to 9.0 GB: decided once they are counted
+  …
+  stages
+    opening                                                     580 MB
+    triangles, at its peak                             2.1 GB … 9.0 GB
+      graph indexes                                             525 MB
+      neighbours                 65,608,366 × 4 bytes           262 MB
+      forward lists and counters, then the result
+                                 counted first         1.3 GB … 8.1 GB
+      counts per list position   1 × 481 kB                   ≤ 481 kB
+      page rounding                                           ≤ 2.1 MB
+      outside the ledger         reserve                       57.0 MB
 ```
 
 The `reads` line gives the read mode and its reason (§ 3.2) and, for a streamed
@@ -649,21 +696,32 @@ its last line says that nothing happened to the user's files.
     and gives back every reservation it made, also what the run built to keep for
     later calls (in-lists, a raw copy);
   - has the text form of the refusals below, after the progress lines already printed
-    for the counting pass: the same headline, the same `Ways forward:`, and the last
-    line `Nothing was changed.` (`Nothing was written.` for an ingest). It adds nothing
-    to the look of a refusal.
+    for the counting pass: the headline `Not enough memory to go on.`, the sentence
+    `triangles needs 7.8 GB, now counted exactly. The budget is 7.0 GB.`, one way
+    forward, `the smallest budget that works for this graph`, and the last line
+    `Nothing was changed.` (`Nothing was written.` for an ingest).
 
   When a reservation past the budget happens anyway (statistics in the file that do
   not match the data, an operation with no bound), the ledger refuses it (P-7), and the
   run ends with the same document, `when` set to `checkpoint`, at that point.
 
-- **P-13** A refusal for memory states: the step; what it needs in all, and of that
-  its state and what the state is; the arithmetic (count × bytes each); the budget; what stays on disk regardless; the
-  smallest budget that would work; and every other way forward the engine knows.
+- **P-13** A refusal for memory states: the step; what it needs in all on the threads
+  it would take, and of that its state and what the state is, with the arithmetic
+  (count × bytes each), or where the state grows mostly with the entries or the threads,
+  its two largest holders with their counts; the budget; what stays on disk regardless;
+  the smallest budget that would work; and every other way forward the engine knows.
 - **P-14** The smallest budget is the per-node state plus the fixed buffers of the plan,
   rounded **up** to a value that can be typed: a multiple of 1 GB from 4 GB, of 0.5 GB
   from 1 GB, of 100 MB from 100 MB, and below 100 MB two significant digits (`2.9MB`).
-  The exact figure is in the machine-readable form.
+  The exact figure is in the machine-readable form. The smallest budget is the one of
+  a single thread; when the budget for all the threads the call would take rounds to
+  another value, the refusal names both (`design/preview/cli.md` § 2):
+
+```console
+  Ways forward:
+    --memory 200MB           the smallest budget that works (1 thread)
+    --memory 300MB           the budget for all 16 threads
+```
 - **P-15** A way forward is listed only if it would work: an option the operation does
   not have, or a lower-memory variant that does not exist for it, is not offered.
   Community detection has no lower-memory variant in 0.1 (`design/DECISIONS.md`, "A
@@ -676,9 +734,9 @@ its last line says that nothing happened to the user's files.
 $ everygraph run communities transfers.eg --memory 4GB
 ✗ Not enough memory for this step.
 
-  communities needs 5.6 GB: 5.1 GB for per-node state (212,418,907 nodes × 24
-  bytes), and 0.5 GB for buffers and the graph's indexes. The budget is 4.0 GB.
-  The edges stay on disk either way.
+  communities needs 5.6 GB on 16 threads: 5.1 GB for per-node state (212,418,907
+  nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes. The budget
+  is 4.0 GB. The edges stay on disk either way.
 
   Ways forward:
     --memory 6GB            the smallest budget that works
@@ -697,10 +755,10 @@ When no budget on this machine is enough (an invented graph of 2.6 B nodes: 2.6 
 $ everygraph run communities web.eg
 ✗ Not enough memory for this step.
 
-  communities needs 62.9 GB: 62.4 GB for per-node state (2,600,000,000 nodes ×
-  24 bytes), and 0.5 GB for buffers and the graph's indexes. The budget is
-  8.0 GB, and this machine has 61 GB of memory in all, so no budget on it is
-  enough. The edges stay on disk either way.
+  communities needs 62.9 GB on 16 threads: 62.4 GB for per-node state
+  (2,600,000,000 nodes × 24 bytes), and 0.5 GB for buffers and the graph's
+  indexes. The budget is 8.0 GB, and this machine has 61 GB of memory in all, so
+  no budget on it is enough. The edges stay on disk either way.
 
   Ways forward:
     a machine with at least 63 GB of memory
@@ -1239,7 +1297,7 @@ error schema:
   "schema": 1,
   "error": "InsufficientBudget",
   "message": "Not enough memory for this step.",
-  "why": "communities needs 5.6 GB: 5.1 GB for per-node state.",
+  "why": "communities needs 5.6 GB on 16 threads: 5.1 GB for per-node state.",
   "step": "communities",
   "needs_bytes": 5598053768,
   "budget_bytes": 4000000000,
@@ -2237,9 +2295,9 @@ Three patterns, and no others.
   text, so a log or a traceback carries everything:
 
 ```text
-InsufficientBudget: communities() needs 5.6 GB: 5.1 GB for per-node state
-(212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes;
-the budget is 4.0 GB.
+InsufficientBudget: communities() needs 5.6 GB on 16 threads: 5.1 GB for
+per-node state (212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the
+graph's indexes; the budget is 4.0 GB.
 The edges stay on disk either way.
 
   Ways forward:
@@ -2415,7 +2473,7 @@ where no budget on the machine is enough:
   "schema": 1,
   "error": "InsufficientBudget",
   "message": "Not enough memory for this step.",
-  "why": "communities needs 62.9 GB: 62.4 GB for per-node state.",
+  "why": "communities needs 62.9 GB on 16 threads: 62.4 GB for per-node state.",
   "step": "communities",
   "needs_bytes": 62900000000,
   "budget_bytes": 8000000000,

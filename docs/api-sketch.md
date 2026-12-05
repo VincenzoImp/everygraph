@@ -516,9 +516,9 @@ g.communities(memory="4GB")                 # or just try: it is refused first
 >>> g.communities(memory="4GB")
 Traceback (most recent call last):
   File "<stdin>", line 1, in <module>
-InsufficientBudget: communities() needs 5.6 GB: 5.1 GB for per-node state
-(212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes;
-the budget is 4.0 GB.
+InsufficientBudget: communities() needs 5.6 GB on 16 threads: 5.1 GB for
+per-node state (212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the
+graph's indexes; the budget is 4.0 GB.
 The edges stay on disk either way.
 
   Ways forward:
@@ -527,30 +527,17 @@ The edges stay on disk either way.
 Nothing was changed.
 ```
 
-With enough memory, `g.explain("communities")` shows how it would run:
-
-```text
->>> g.explain("communities")
-Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
-  fits     peak 5.6 GB of 8.0 GB budget
-
-  1  keep per-node state              memory            5.1 GB
-  2  move nodes between communities   edges from disk   0.5 GB   about 12 passes
-  3  merge communities and repeat     memory          < 0.4 GB   4 levels
-  4  write the result                 disk                   —
-
-  why      212,418,907 nodes × 24 bytes = 5.1 GB of state
-           the edges (9.3 GB) stay on disk and are read each pass
-  reads    direct · what to hold in memory is decided after pass 1
-```
+With enough memory, `g.explain("communities")` shows how it would run: the step table,
+every stage with its holders, the regime and the read mode with their reasons, and the
+counted passes (the text form of `docs/ux-contract.md` § 3.4).
 
 ```console
 $ everygraph run communities transfers.eg --memory 4GB
 ✗ Not enough memory for this step.
 
-  communities needs 5.6 GB: 5.1 GB for per-node state (212,418,907 nodes × 24
-  bytes), and 0.5 GB for buffers and the graph's indexes. The budget is 4.0 GB.
-  The edges stay on disk either way.
+  communities needs 5.6 GB on 16 threads: 5.1 GB for per-node state (212,418,907
+  nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes. The budget
+  is 4.0 GB. The edges stay on disk either way.
 
   Ways forward:
     --memory 6GB            the smallest budget that works

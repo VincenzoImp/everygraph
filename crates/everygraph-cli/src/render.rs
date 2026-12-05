@@ -136,6 +136,7 @@ impl Style {
             ("→", "->"),
             ("…", "..."),
             ("×", "x"),
+            ("≤", "<="),
         ]
         .into_iter()
         .fold(text.to_owned(), |t, (from, to)| t.replace(from, to))
