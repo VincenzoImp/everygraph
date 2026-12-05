@@ -59,15 +59,16 @@ Merged since: #635 (measured rates), #638 + #646 (triangles; Friendster count eq
 SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
 
 **The owner's process review (2026-12-05) is the plan of the process work:**
-`docs/research/process-review-2026-12/directive.md`. Applied as a side lane, in the
-order of its § 4. Done: `tools/gate.sh`, `tools/merge.sh`, `tools/promote.sh` and the
-versioned hooks (#655; `core.hooksPath` is `tools/hooks` in the main checkout). Every
-product merge goes through `tools/merge.sh N…` (kept merge worktree
-`/home/tux/graphlab/merge-wt`); direct commits to `main` use `tools/merge.sh --lock --
-git push origin main`. In progress: the workflow pull request (hosted CI on pushes to
-`main` only, nothing cancelled; branch `ci-push-to-main-only`). Next: the branch
-`stable` at the last commit with a green full run, then C, D, E, F, G of the directive
-beside the feature work. Subagents use Opus only (no Fable: the owner, 2026-12-05).
+`docs/research/process-review-2026-12/directive.md`. Done (its § 4 "today"): `tools/gate.sh`,
+`tools/merge.sh`, `tools/promote.sh` and the versioned hooks (#655; `core.hooksPath` is
+`tools/hooks`); hosted CI on pushes to `main` only, nothing cancelled, the paired gate on
+the push batch, mutants nightly, the 5-minute fuzz campaigns gone (#665); the branch
+`stable` at 804ee04a, the last commit with a green full push run (2026-12-05 14:51 UTC):
+`tools/promote.sh` (called first by `merge.sh`) moves it to the newest green push run.
+Every product merge goes through `tools/merge.sh N…`; direct commits to `main` use
+`tools/merge.sh --lock -- git push origin main`. The plan is in waves (#664): `later`
+issues are frozen, `plan/LATER.md` takes ideas. Next, beside the feature work: C, D, F,
+G of the directive. Subagents use Opus only (no Fable: the owner, 2026-12-05).
 
 The sweep of 2026-12-05 is merged (#653).
 
@@ -114,15 +115,6 @@ once the planner tests read `export/` (`f1-07`).
 
 ## Lessons that still change behaviour
 
-- **A checkpoint after every batch of merges.** With `main` checking only its newest
-  commit (#628) and merges every few minutes, no CI run of `main` completed for five
-  hours on 2026-12-05 (the last was 804ee04a at 14:51 UTC; 22 product pull requests
-  later, macOS, Windows, Miri and TSan had not run on the combined `main`). The rule:
-  after a batch of merges, and at least every three hours of development, stop merging
-  product code, dispatch a full run on `main` by hand (`gh workflow run ci.yml --ref
-  main`: a run by hand is not cancelled by a push and includes the nightly sizes), run
-  the workspace tests locally meanwhile, and merge again only when the run has been
-  read and each red job has a fix or an issue.
 - Review after merge finds real defects every time (nine in four reviews on
   2026-12-05): each finding gets a follow-up pull request or an issue the same hour, and
   a pull request that changes the bytes of a file on disk is reviewed before it merges.
