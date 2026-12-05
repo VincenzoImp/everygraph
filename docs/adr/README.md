@@ -104,7 +104,7 @@ A measurable condition.
 | [0028](0028-pairs-and-events.md) | Pairs in the adjacency, events beside it (amends 0009; rules for appends; identity chain and stable edge ids) | accepted, partly validated | #429, #111 |
 | [0029](0029-random-access-under-a-budget.md) | Random access under a budget: per-phase advice, not plain mmap (amends 0011, regime 2) | accepted, partly validated | #60 |
 | [0030](0030-validation-matrix.md) | Every graph, every machine: the validation matrix | accepted, partly validated | #417, #574, #566, #447, #451 |
-| [0031](0031-planner-v2.md) | The planner: exact memory, the obvious choice, adaptation from measured rates; what promise 2 bounds | accepted, partly validated | #53, #416, #296 |
+| [0031](0031-planner-v2.md) | The planner: exact memory, the obvious choice, adaptation from measured rates; what promise 2 bounds | accepted, partly validated | #53, `f2-33-written-pages-bounded`, #296 |
 | [0032](0032-operation-registry.md) | The operation registry and the engine crate | accepted, partly validated | #54 |
 | [0033](0033-result-model.md) | The result model | accepted, partly validated | #273 |
 | [0034](0034-per-node-array.md) | One per-node array type, with placement | accepted, partly validated | #114, #22 |
