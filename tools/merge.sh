@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The one way a pull request enters main: its head squashed on the tip of main in one
+# kept merge worktree, tools/gate.sh full on the result, then the merge on GitHub. Run by
+# the coordinator only, one run at a time (a lock file in the common git directory).
+#
+#   tools/merge.sh [--dry-run] N [N...]      merge pull requests N..., in this order
+#   tools/merge.sh --dry-run --head REF...   the same on local refs, with no GitHub call
+#   tools/merge.sh --lock -- COMMAND...      run COMMAND under the merge lock: the
+#                                            coordinator's direct commits to main
+#
+# In order: tools/promote.sh; fetch, and record the tip of origin/main; only open pull
+# requests of this repository by the repository's owner (the gate runs their code on this
+# host); in the worktree, reset to the tip, then `git merge --squash` and one commit per
+# pull request (one that does not apply is left out); the gate on the result. Green and
+# origin/main still at the tip: `gh pr merge --squash --match-head-commit` in the same
+# order, with the squash rule of docs/STATE.md (the title and the number; a body with only
+# the pull request's own closing keywords), then the tree of origin/main must be the
+# tested tree, or the script stops and runs the gate on origin/main. Red: a batch is
+# tested again as halves, so that only the failing pull requests stay out.
+#
+# EVERYGRAPH_MERGE_WT      the kept worktree (default /home/tux/graphlab/merge-wt)
+# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh full)
+# EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
+#
+# The gate runs under systemd-run with MemoryMax=16G. Logs go to
+# <common git dir>/everygraph-merge-logs/. The last line is one of
+#   merge: merged N... | merge: tested N... (dry run)    then any of
+#   red N log=PATH | conflict N... | refused N...
+#   merge: nothing | merge: busy | merge: moved | merge: mismatch ... log=PATH
+# Status 0 when every pull request asked for was merged (tested in a dry run).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+
+usage() { echo "usage: tools/merge.sh [--dry-run] N... | --dry-run --head REF... | --lock -- COMMAND..." >&2; exit 2; }
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+lockfile=$common/everygraph-merge.lock
+
+if [ -n "${EVERYGRAPH_MERGE_LOCKED:-}" ]; then
+  echo "merge: refused: already under the merge lock (a nested lock deadlocks)"; exit 2
+fi
+if [ "${1:-}" = --lock ]; then
+  if [ "${2:-}" != -- ] || [ $# -lt 3 ]; then usage; fi
+  shift 2
+  exec 9>>"$lockfile"
+  flock -w "${EVERYGRAPH_LOCK_WAIT:-3600}" 9 || { echo "lock: timeout"; exit 75; }
+  EVERYGRAPH_MERGE_LOCKED=1 "$@" 9>&-
+  exit
+fi
+
+dry=0 heads=0 numbers=0 items=()
+for a in "$@"; do
+  case $a in
+    --dry-run) dry=1 ;; --head) heads=1 ;;
+    -*) usage ;;
+    *) [[ $a =~ ^[0-9]+$ ]] && numbers=1; items+=("$a") ;;
+  esac
+done
+[ ${#items[@]} -gt 0 ] || usage
+if [ $heads = 1 ]; then
+  if [ $dry = 0 ] || [ $numbers = 1 ]; then usage; fi
+else
+  for a in "${items[@]}"; do [[ $a =~ ^[0-9]+$ ]] || usage; done
+fi
+
+exec 9>>"$lockfile"
+flock -n 9 || { echo "merge: busy"; exit 75; }
+
+wt=${EVERYGRAPH_MERGE_WT:-/home/tux/graphlab/merge-wt}
+read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh full}"
+scope=()
+command -v systemd-run >/dev/null && scope=(systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0)
+logs=$common/everygraph-merge-logs/$(date -u +%Y%m%dT%H%M%S)
+mkdir -p "$logs"
+say() { echo "[merge] $*" >&2; }
+
+tip=""
+# shellcheck disable=SC2317  # called by the trap
+cleanup() {
+  if [ -n "$tip" ] && [ -d "$wt" ]; then
+    git -C "$wt" checkout -q -f --detach "$(git rev-parse origin/main)" 2>/dev/null || true
+    git -C "$wt" clean -fdq 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+if [ $heads = 0 ]; then
+  dryflag=(); [ $dry = 0 ] || dryflag=(--dry-run)
+  tools/promote.sh "${dryflag[@]}" 9>&- || say "tools/promote.sh failed; merging goes on"
+fi
+git fetch -q origin main
+tip=$(git rev-parse origin/main)
+say "tip of origin/main: $tip"
+
+if [ ! -d "$wt" ]; then
+  git worktree add -q --detach "$wt" "$tip"
+elif [ "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)" != "$common" ]; then
+  echo "merge: refused: $wt is not a worktree of $root"; exit 2
+fi
+
+declare -A sha title body branch
+labels=() refused=() conflicts=() reds=() accepted=() applied=()
+declare -A redlog
+owner=""
+signoff="Signed-off-by: $(git config user.name) <$(git config user.email)>"
+for it in "${items[@]}"; do
+  if [ $heads = 1 ]; then
+    sha[$it]=$(git rev-parse --verify "$it^{commit}")
+    title[$it]=$(git log -1 --format=%s "${sha[$it]}")
+    body[$it]=$signoff
+    labels+=("$it"); continue
+  fi
+  [ -n "$owner" ] || owner=$(gh repo view --json owner -q .owner.login)
+  json=$(gh pr view "$it" --json author,headRepositoryOwner,isCrossRepository,state,baseRefName,headRefName,title,body) ||
+    { say "refused #$it: gh pr view failed"; refused+=("$it"); continue; }
+  why=$(jq -r --arg o "$owner" '
+    if .isCrossRepository then "from a fork"
+    elif .author.login != $o then "author \(.author.login) is not \($o)"
+    elif .headRepositoryOwner.login != $o then "head repository of \(.headRepositoryOwner.login)"
+    elif .state != "OPEN" then "state \(.state)"
+    elif .baseRefName != "main" then "base \(.baseRefName)"
+    else "" end' <<<"$json")
+  if [ -n "$why" ]; then say "refused #$it: $why"; refused+=("$it"); continue; fi
+  git -C "$wt" fetch -q origin "refs/pull/$it/head"
+  sha[$it]=$(git -C "$wt" rev-parse FETCH_HEAD)
+  say "#$it head ${sha[$it]}"
+  title[$it]="$(jq -r .title <<<"$json") (#$it)"
+  branch[$it]=$(jq -r .headRefName <<<"$json")
+  keywords=$(jq -r .body <<<"$json" |
+    grep -oiE '\b((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' | awk '!seen[tolower($0)]++' || true)
+  body[$it]="${keywords:+$keywords$'\n\n'}$signoff"
+  labels+=("$it")
+done
+
+# Reset the worktree to the tip and squash each of $@ on it, one commit each; `applied`
+# gets those that applied. A pull request that does not apply is a conflict.
+apply() {
+  git -C "$wt" checkout -q -f --detach "$tip"; git -C "$wt" clean -fdq
+  applied=()
+  local l
+  for l in "$@"; do
+    if git -C "$wt" merge -q --squash "${sha[$l]}" >/dev/null 2>&1; then
+      git -C "$wt" commit -q --no-verify --allow-empty -m "${title[$l]}" -m "${body[$l]}"
+      applied+=("$l")
+    else
+      git -C "$wt" reset -q --hard HEAD; git -C "$wt" clean -fdq
+      [[ " ${conflicts[*]} " == *" $l "* ]] || { say "conflict: $l does not apply"; conflicts+=("$l"); }
+    fi
+  done
+}
+
+runs=0 last_log="" tested_tree=""
+run_gate() {
+  runs=$((runs + 1))
+  last_log=$logs/gate-$runs.log
+  say "gate $runs on ${applied[*]:-the tip} (log $last_log)"
+  (cd "$wt" && EVERYGRAPH_MERGE_LOCKED=1 EVERYGRAPH_GATE_LOG=$last_log \
+    "${scope[@]}" "${gate[@]}") 9>&- </dev/null >"$last_log.out" 2>&1
+}
+
+# Add to `accepted` (green together, in order) as many of $@ as pass the gate with it.
+solve() {
+  [ $# -gt 0 ] || return 0
+  apply "${accepted[@]}" "$@"
+  local new=("${applied[@]:${#accepted[@]}}")
+  [ ${#new[@]} -gt 0 ] || return 0
+  if run_gate; then
+    say "green: ${applied[*]}"
+    accepted=("${applied[@]}"); tested_tree=$(git -C "$wt" rev-parse "HEAD^{tree}")
+    return 0
+  fi
+  if [ ${#new[@]} = 1 ]; then
+    say "red: ${new[0]}"; reds+=("${new[0]}"); redlog[${new[0]}]=$last_log; return 0
+  fi
+  local half=$(((${#new[@]} + 1) / 2))
+  solve "${new[@]:0:half}"
+  solve "${new[@]:half}"
+}
+solve "${labels[@]}"
+
+rest=""
+for l in "${reds[@]}"; do rest+=" red $l log=${redlog[$l]}"; done
+[ ${#conflicts[@]} = 0 ] || rest+=" conflict ${conflicts[*]}"
+[ ${#refused[@]} = 0 ] || rest+=" refused ${refused[*]}"
+status=0; [ -z "$rest" ] || status=1
+if [ ${#accepted[@]} = 0 ]; then echo "merge:${rest:- nothing}"; exit 1; fi
+if [ $dry = 1 ]; then echo "merge: tested ${accepted[*]}$rest"; exit $status; fi
+
+git fetch -q origin main
+if [ "$(git rev-parse origin/main)" != "$tip" ]; then
+  say "origin/main moved during the gate; nothing merged, run again"
+  echo "merge: moved"; exit 4
+fi
+apply "${accepted[@]}"
+[ "$(git -C "$wt" rev-parse "HEAD^{tree}")" = "$tested_tree" ] || { echo "merge: mismatch rebuilt tree"; exit 3; }
+
+merged=()
+for l in "${accepted[@]}"; do
+  ok=0
+  for _ in 1 2 3 4 5 6; do
+    if out=$(gh pr merge "$l" --squash --match-head-commit "${sha[$l]}" \
+      --subject "${title[$l]}" --body "${body[$l]}" 2>&1); then ok=1; break; fi
+    grep -q "Base branch was modified" <<<"$out" || break
+    sleep 5
+  done
+  if [ $ok = 0 ]; then say "gh pr merge $l failed: $out"; rest+=" unmerged $l"; status=1; break; fi
+  merged+=("$l")
+  for id in $(gh run list --branch "${branch[$l]}" -L 50 --json databaseId,status \
+    -q '.[] | select(.status != "completed") | .databaseId'); do
+    gh run cancel "$id" >/dev/null 2>&1 || true
+  done
+done
+[ ${#merged[@]} -gt 0 ] || { echo "merge: nothing$rest"; exit 1; }
+
+# The tree GitHub made must be the tree the gate tested, prefix by prefix.
+git fetch -q origin main
+expected=$(git -C "$wt" rev-parse "HEAD~$((${#accepted[@]} - ${#merged[@]}))^{tree}")
+if [ "$(git rev-parse "origin/main^{tree}")" != "$expected" ]; then
+  say "the tree of origin/main is not the tested tree; the gate runs on origin/main"
+  tip=$(git rev-parse origin/main); apply
+  verdict=green; run_gate || verdict=red
+  echo "merge: mismatch merged ${merged[*]} gate=$verdict log=$last_log"; exit 3
+fi
+echo "merge: merged ${merged[*]}$rest"
+exit $status

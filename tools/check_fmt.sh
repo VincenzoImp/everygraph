@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # rustfmt over the workspace and every crate outside it that CI formats: the lint job and
-# tools/ci_local.sh run this one list.
+# tools/gate.sh run this one list.
 #
 #   tools/check_fmt.sh
 set -euo pipefail

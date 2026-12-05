@@ -89,13 +89,13 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
 
 **Merging**
 
-- **Product code and specifications** (`crates/`, `docs/spec/`, CI, tools) always go
-  through a pull request, and merge by squash when CI is green and the review (§ 4) has
-  no open findings.
-- **Documents and the plan** merge right away, because waiting adds nothing:
-  `docs/STATE.md`, `plan/` (republished with `plan/publish.py`) and records of decisions
-  may be committed directly to `main`; other documents go through a pull request that
-  merges as soon as its own fast checks (`docs.yml`, the sign-off check) pass.
+- **All else reaches `main` by a pull request, and a pull request only by
+  `tools/merge.sh N…`,** run by the coordinator once the review (§ 4) has no open
+  findings: it squashes the heads on the tip of `main` in one kept merge worktree, runs
+  `tools/gate.sh full` on the result, and merges in order only when it is green.
+- **Documents and the plan** merge right away: `docs/STATE.md`, `plan/` (republished with
+  `plan/publish.py`) and records of decisions may be committed directly to `main`, pushed
+  under the merge lock (`tools/merge.sh --lock -- git push origin main`).
 
 ## 3. Evidence rules
 
@@ -150,13 +150,13 @@ Proportional to risk:
   before merge: `gh workflow run ci.yml --ref <branch>` (a run by hand includes the job
   "no-OOM, nightly sizes"), and the pull request links that run.
 
-Product code merges when the required check (`ci-ok`) is green, checked with `gh pr
-checks` immediately before `gh pr merge`. This is a development phase: be pragmatic. A
-red advisory check (the paired-round gate, the matrix, mutants, the fuzz campaign) does
-not block a merge when its cause is known and tracked in an issue; say so on the pull
-request. If `main` turns red, fix forward at once rather than hold other work. Do not
-spend hours on small details: a nit goes to a follow-up. After each merge, check the CI
-run of `main`. Tier 0 changes merge at once (§ 2).
+Code merges on local evidence, a green `tools/gate.sh full` of the merge result, and
+does not wait for hosted CI. Hosted CI still runs on pull requests and on `main` and
+checks what the gate cannot (macOS, Windows, aarch64, Miri, the oracle). This is a
+development phase: be pragmatic. A red advisory check with a known cause tracked in an
+issue does not block a merge. If `main` turns red, fix forward at once rather than hold
+other work. Do not spend hours on small details: a nit goes to a follow-up. After each
+merge, check the CI run of `main`. Tier 0 changes merge at once (§ 2).
 
 ## 5. Changing a decision
 
@@ -203,11 +203,9 @@ that were underspecified. The coordinator itself runs on the session's model.
   matrix): they open the pull request and the coordinator checks the results.
 - **Cache Rust builds.** A new worktree must not start from a cold build: use a compiler
   cache shared by all worktrees (`sccache` as `RUSTC_WRAPPER`), and keep the CI caches
-  working (CONTRIBUTING.md, "CI"). Before every push, an agent runs `tools/ci_local.sh`
-  (the same checks as CI, about 7 minutes here with the cache) and pushes only when it
-  passes: a red CI that the local script would have caught is a defect of the pull
-  request. The coordinator does the same after it merges `main` into a branch. The
-  pull-request CI stays under 15 minutes.
+  working (CONTRIBUTING.md, "CI"). An agent runs `tools/gate.sh fast` before every push
+  and `tools/gate.sh full` once, in its warm tree, before it opens its pull request: a
+  red merge that the gate would have caught is a defect of the pull request.
 - **The brief** gives the issue file path, the acceptance criteria, the model and effort,
   the memory limit (§ 7) and the rules of this file that apply.
 - Every agent works in its own git worktree, also when it only reads or writes
