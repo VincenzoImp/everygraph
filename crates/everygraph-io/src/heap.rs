@@ -2,6 +2,19 @@
 
 //! [`Heap`]: the global allocator of the command line and of the Python module, which
 //! counts what it holds.
+//!
+//! Why safe code is not enough: replacing the global allocator is an `unsafe impl
+//! GlobalAlloc`. Blocks of 128 KiB or more are mapped and unmapped through
+//! `src/pages.rs`; smaller blocks go to `System`, and their bytes are counted per
+//! thread. The `unsafe` blocks: `System.alloc`, `alloc_zeroed`, `dealloc` and `realloc`
+//! with the caller's arguments; the `mmap`, `munmap` and `mremap` of `src/pages.rs` for
+//! mapped blocks; the copy of a resize between the two kinds; the layout of a
+//! `realloc`; and the `unsafe impl` itself.
+//!
+//! Miri test: `cargo +nightly miri test -p everygraph-io --lib heap::` (the resizes
+//! across the threshold, called directly). `mremap` is left out under Miri and reached
+//! by `tests/heap.rs`, which installs `Heap` as the global allocator and checks its
+//! count against the blocks held on 8 threads.
 
 #![allow(unsafe_code)]
 

@@ -14,19 +14,6 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_drift  # noqa: E402
 
-CONTRIBUTING = """# Contributing
-
-## CI
-
-| Workflow | When | Jobs |
-|---|---|---|
-| `ci.yml` | always | lint |
-| `docs.yml` | always | check |
-
-## Crates
-"""
-
-
 class Repo:
     """A tiny repository: issue 5 closed, issues 7 and 8 open (8 is `b-open.md`)."""
 
@@ -36,9 +23,6 @@ class Repo:
         self.write("plan/closed.json", json.dumps([5]))
         self.write("plan/issues/a-done.md", "Was in `x.rs` l. 3.\n")
         self.write("plan/issues/b-open.md", "Open work.\n")
-        self.write("CONTRIBUTING.md", CONTRIBUTING)
-        self.write(".github/workflows/ci.yml", "jobs:\n")
-        self.write(".github/workflows/docs.yml", "jobs:\n")
         self.write("crates/a/src/x.rs", 'fn f() { g("#1"); }\n')
 
     def write(self, rel, text):
@@ -99,12 +83,23 @@ class Drift(unittest.TestCase):
         self.repo.write("plan/issues/b-open.md", "Ligra (`ligra.h` l. 236–271).\n")
         self.assertEqual(self.repo.errors(), [])
 
-    def test_ci_table_matches_the_workflows(self):
-        self.repo.write(".github/workflows/fuzz.yml", "jobs:\n")
-        self.assertFails("has 0 rows for .github/workflows/fuzz.yml")
-        (self.repo.root / ".github/workflows/fuzz.yml").unlink()
-        (self.repo.root / ".github/workflows/docs.yml").unlink()
-        self.assertFails("names docs.yml, which is not a file")
+    def test_an_unsafe_module_says_why_and_its_miri_test(self):
+        rel = "crates/a/src/raw.rs"
+        self.repo.write(rel, "//! Raw access.\n\n#![allow(unsafe_code)]\n")
+        self.assertFails(f"{rel}: allows `unsafe_code`; its module comment (//!) must say "
+                         f"why safe code is not enough")
+        self.assertFails("must say its Miri test")
+        self.repo.write(rel, "//! Raw access.\n//!\n//! Why safe code is not enough: speed.\n"
+                             "//!\n//! Miri test: `cargo miri test`.\n\n"
+                             "#![allow(unsafe_code)]\n")
+        self.assertEqual(self.repo.errors(), [])
+        self.assertEqual(check_drift.unsafe_modules(self.repo.root, [rel, "crates/a/src/x.rs"]),
+                         [rel])
+
+    def test_unsafe_named_in_a_comment_or_under_lab_is_not_a_module(self):
+        self.repo.write("crates/a/src/y.rs", "// no #![allow(unsafe_code)] here\n")
+        self.repo.write("lab/p/src/main.rs", "#![allow(unsafe_code)]\n")
+        self.assertEqual(self.repo.errors(), [])
 
 
 if __name__ == "__main__":

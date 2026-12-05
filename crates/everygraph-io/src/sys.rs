@@ -7,17 +7,33 @@
 //! no `posix_fadvise`, no `F_NOCACHE`, no way to ask what the page cache holds, and no
 //! way to read what memory macOS has free or Windows can commit. Each `unsafe` block
 //! below is one call into the C library, the Mach interface or the Windows API (or
-//! memmap2's `MmapOptions::map`, which is one `mmap`).
+//! memmap2's `MmapOptions::map`, which is one `mmap`). A map of a range of a file is
+//! sound under the invariant that no writer modifies the mapped bytes or truncates the
+//! file into them (`design/DECISIONS.md`, "Memory-mapped files are read through a safe
+//! constructor" and "Range maps of a graph file"); in the process, the sinks refuse
+//! every write that would reach a mapped range (`src/claim.rs`).
 //! The Unix calls pass no pointer, but for three: their arguments are a file descriptor
 //! this module borrows from a live `File`, and integers. `cachestat` also passes
 //! pointers to two local structures of the layout it is told, `mincore` the address
 //! of a live raw map, whose bytes nothing reads, and a local array of a byte per page,
 //! and `clock_gettime` a local `timespec`. The Windows calls of [`windows_memory`] and
 //! the macOS calls of [`mach_memory`] pass a pointer to a local structure of the size
-//! they are told, and `GetThreadTimes` pointers to four local `FILETIME`s. Miri cannot
-//! run foreign calls, so these blocks are reached by the crate's tests natively
-//! (`tests/conformance.rs`, `tests/commit_limit.rs`, `tests/job_memory_limit.rs`,
-//! `tests/memory_query.rs`), not under Miri.
+//! they are told, and `GetThreadTimes` pointers to four local `FILETIME`s.
+//!
+//! Miri test: none possible. Miri cannot run foreign calls or map files, nor model the
+//! real hazard of a map, a writer outside the process (accepted in the review of PR
+//! #151). The crate's tests reach every block natively instead: `tests/conformance.rs`
+//! (and that `fallocate` allocated the blocks on Linux); `tests/written.rs`
+//! (`sync_file_range`); `sys::tests::cached_bytes_follow_the_page_cache` (`cachestat`
+//! and `mincore` against a read and `POSIX_FADV_DONTNEED`);
+//! `sinks_refuse_a_mapped_file_and_maps_refuse_a_file_being_written` and
+//! `a_file_sink_writes_beside_a_range_map_and_never_into_it` (the guard);
+//! `tests/container.rs` (the lock across processes,
+//! `a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9`, and a range
+//! map against another process's commits); and, on the macOS and Windows runners of
+//! `ci.yml`'s platforms job, `tests/memory_query.rs` (the figures against `sysctl` and
+//! `vm_stat`, and against `GlobalMemoryStatusEx`), `tests/commit_limit.rs` and
+//! `tests/job_memory_limit.rs`.
 //!
 //! Platforms: Linux and Android bypass the page cache with `O_DIRECT`, macOS and iOS
 //! with `F_NOCACHE` (no `O_DIRECT` there), Windows with `FILE_FLAG_NO_BUFFERING`.

@@ -73,8 +73,7 @@ platforms, budgets and storage tiers, and a map built under the same budget.
 - **Crates only, not yet in the command line or Python:** Leiden communities and the
   map tree, SSSP, eigenvector centrality, multi-source BFS, k-hop, point queries and
   filtered views; the `.eg` graph file with compressed adjacency and property columns;
-  the `.egmap` map file format. [CONTRIBUTING.md, "Crates"](CONTRIBUTING.md#crates) says
-  what each crate owns.
+  the `.egmap` map file format. Each crate's docs (`src/lib.rs`) say what it owns.
 
 Measured results of these development builds, on one machine, are in the benchmark
 report, [bench/results/](bench/results/README.md), with the comparisons against GAP,

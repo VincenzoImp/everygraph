@@ -2,6 +2,11 @@
 
 //! Blocks of the page backend on both sides of the large-block threshold: zeroed, they
 //! hold what is written, and they are grown and shrunk across it.
+//!
+//! Why safe code is not enough: the page backend is an `Allocator`, whose blocks are raw
+//! pointers; reading and writing them, and giving them back, is `unsafe`.
+//!
+//! Miri test: `cargo +nightly miri test -p everygraph-io --test page_blocks`.
 
 #![allow(unsafe_code)]
 

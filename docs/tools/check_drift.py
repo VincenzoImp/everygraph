@@ -10,14 +10,16 @@ Checks:
      ("l. 85", "lines 3-4", "path.rs:447", "#L12"): line numbers go stale after a
      refactor, so cite the item (function, type, section) instead. A line of code
      outside the repository (a cited paper's code) may keep its number.
-  3. The CI table of CONTRIBUTING.md ("## CI") has one row per workflow file under
-     .github/workflows/, and each row names an existing file.
+  3. Every Rust file outside lab/ that allows `unsafe_code` says in its module comment
+     (`//!`) why safe code is not enough ("Why safe code is not enough" or "Why
+     `unsafe`") and which Miri test reaches its `unsafe` code ("Miri test", or why none
+     is possible). These files are the list of `unsafe` modules: --unsafe prints it.
 
 A finding that an open pull request fixes, in a file that pull request changes, is listed
 in WAITING with the pull request's number. An entry that no longer matches a finding
 fails, so the list empties as those pull requests merge.
 
-Usage: python3 docs/tools/check_drift.py [--root REPO] [--closes TEXT]
+Usage: python3 docs/tools/check_drift.py [--root REPO] [--closes TEXT] [--unsafe]
 Exit status 0 when every check passes, 1 otherwise.
 """
 
@@ -43,7 +45,9 @@ RANGE = r"\d+(?:\s?[-–]\s?\d+)?(?:,\s?\d+(?:\s?[-–]\s?\d+)?)*"
 LINE_CITE = re.compile(rf"\bl\.\s?{RANGE}|\b[Ll]ines?\s{RANGE}|(?<=[\w)])\.[A-Za-z]{{1,5}}:{RANGE}"
                        rf"|#L\d+")
 BACKTICK = re.compile(r"`([^`]+)`")
-WORKFLOW_ROW = re.compile(r"^\| `([^`]+\.ya?ml)` \|", re.M)
+ALLOW_UNSAFE = re.compile(r"#!?\[\s*(?:allow|expect)\s*\([^)]*\bunsafe_code\b")
+UNSAFE_REASON = re.compile(r"Why (?:safe code is not enough|`unsafe`)")
+MIRI_TEST = re.compile(r"\bMiri test\b")
 
 
 def tracked(root):
@@ -115,20 +119,34 @@ def check_issue_lines(root, files, published, closed):
     return out
 
 
-def check_ci_table(root):
-    text = (root / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    m = re.search(r"^## CI\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    rows = WORKFLOW_ROW.findall(m.group(1)) if m else []
-    wf = root / ".github" / "workflows"
-    files = sorted(p.name for p in wf.glob("*.y*ml"))
+def unsafe_modules(root, files):
+    """The tracked Rust files outside lab/ that allow `unsafe_code`."""
     out = []
-    for f in files:
-        if rows.count(f) != 1:
-            out.append(("CONTRIBUTING.md", 0, f, f"the CI table has {rows.count(f)} rows "
-                                                 f"for .github/workflows/{f}; it needs one"))
-    for r in sorted(set(rows) - set(files)):
-        out.append(("CONTRIBUTING.md", 0, r, f"the CI table names {r}, which is not a file "
-                                             f"under .github/workflows/"))
+    for rel in files:
+        if not rel.endswith(".rs") or rel.startswith("lab/"):
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        code = (line for line in text.splitlines() if not line.lstrip().startswith("//"))
+        if any(ALLOW_UNSAFE.search(line) for line in code):
+            out.append(rel)
+    return sorted(out)
+
+
+def check_unsafe(root, files):
+    out = []
+    for rel in unsafe_modules(root, files):
+        doc = "\n".join(line.lstrip()[3:] for line in
+                        (root / rel).read_text(encoding="utf-8").splitlines()
+                        if line.lstrip().startswith("//!"))
+        doc = " ".join(doc.split())
+        for pattern, what in ((UNSAFE_REASON, "why safe code is not enough"),
+                              (MIRI_TEST, "its Miri test")):
+            if not pattern.search(doc):
+                out.append((rel, 0, what, f"allows `unsafe_code`; its module comment (//!) "
+                                          f"must say {what} ('{pattern.pattern}')"))
     return out
 
 
@@ -137,7 +155,7 @@ def check(root, closes="", waiting=WAITING):
     published, closed, open_ = issue_sets(root, closes)
     findings = (check_code(root, files, closed, open_)
                 + check_issue_lines(root, files, published, closed)
-                + check_ci_table(root))
+                + check_unsafe(root, files))
     errors, used = [], set()
     for path, line, key, msg in findings:
         if (path, key) in waiting:
@@ -159,7 +177,12 @@ def main():
                     help="repository root (default: two levels above this script)")
     ap.add_argument("--closes", default="",
                     help="text whose 'Closes #N' issues count as closed (a pull request body)")
+    ap.add_argument("--unsafe", action="store_true",
+                    help="print the Rust files that allow `unsafe_code`, and nothing else")
     args = ap.parse_args()
+    if args.unsafe:
+        print("\n".join(unsafe_modules(args.root.resolve(), tracked(args.root.resolve()))))
+        return 0
     errors, summary = check(args.root.resolve(), args.closes)
     for e in errors:
         print(f"FAIL {e}")

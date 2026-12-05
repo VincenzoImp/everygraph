@@ -19,6 +19,13 @@
 //! Prints one JSON line: `load_seconds` (reading the arrays into the heap),
 //! `seconds_all`, `seconds` (the median) and `seconds_min`. `--dump` writes the last
 //! result: the root of every node (u32) or the ranks divided by n (f64).
+//!
+//! Why safe code is not enough: the reference is COST's own loop, with its unchecked
+//! indexing; safe indexing took 1.2–1.3 times as long (the comment above). This is a
+//! reference tool of the benchmarks, outside the product.
+//!
+//! Miri test: none. `bench/runners/run.py validate` checks its `--dump` against the
+//! engine's results.
 
 #![allow(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::cast_precision_loss)]
