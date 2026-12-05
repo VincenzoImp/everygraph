@@ -23,6 +23,8 @@ labels: type:experiment, area:ingest, P0, risk:medium, size:L
 
 The type rules of `kind.rs` (integers, hex, strings; `docs/spec/graph-semantics.md` § 2) do not change.
 
+**Result (2026-12-05).** The dictionary stays: the mapping by sorting wrote 82–111 bytes of scratch per edge against the dictionary's 22–58 and took longer in every interleaved pair (A/B means 0.53–0.73), and it cannot delete the stored dictionary that the `.eg` file holds (ADR 0008, amendment of 2026-12-05). The 1 GiB caps of `prefix.rs` and `table.rs` follow the segment rule. The mutation audit of `ids/` (1,874 mutants) moves to a new issue, proposed in the pull request; the per-worker tables' scratch (threads × distinct keys) goes to {{#x-scale-01-ingest-at-scale}}.
+
 **Acceptance criteria**
 - [ ] The production-loader reading, with code references, in the pull request
 - [ ] The comparison table (time ratio with interval, peaks, scratch bytes, lines), exploratory, from interleaved runs; the commands in the pull request

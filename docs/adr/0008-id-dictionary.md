@@ -42,15 +42,14 @@ From the identifier experiment (FINDINGS § F1; shared machine):
 - #34 builds the dictionary with a spilling dedupe; its results are below.
 - The ingest bottleneck for string-id inputs is the dedupe pass, not the lookup;
   `f2-06-ingest-product` measures it on Friendster-shaped inputs (it takes #25's scope).
-- The F0 rework (`docs/research/review-2026-12/REPORT.md` § 6.13) compares this mapping
-  (dictionary, minimal perfect hash, scratch files: about 5,000 lines) with a sort-based
-  mapping, as production loaders use. The simpler one that meets the scale path of
-  REPORT § 6.12 stays, by an amendment of this ADR.
+- A mapping by sorting was compared with this one and lost (amendment of 2026-12-05,
+  below): the dictionary stays.
 
 ## What would change our mind
 
-- A sort-based mapping is as fast on the validation matrix (ADR 0030) and simpler, or the
-  MPHF path cannot be built under the budget that a sort-based mapping needs.
+- A mapping by sorting that writes less scratch per edge than the dictionary and is as
+  fast on the validation matrix (ADR 0030); or the dictionary cannot be built under the
+  budget that a mapping by sorting needs.
 - String-id inputs with long shared prefixes turn out to dominate, and an FST built in
   parallel beats the MPHF plus key store on size by more than 2× at comparable build time.
 
@@ -127,6 +126,70 @@ Re-run (2026-11-26, idle, 16 threads, after the memory bounds of pull request 20
 build, 20-byte keys, 4 GiB budget, 5 GiB `MemoryMax`, finished in 76.4 s with
 24.3 bytes per key, an anonymous peak of 3.5 GiB and no OOM event. The third target
 holds, and #34 is closed.
+
+## Amendment (2026-12-05, #412): compared with a mapping by sorting; the dictionary stays
+
+The review of 2026-12 (REPORT § 6.13) asked whether a mapping by sorting, as some
+production loaders use, is simpler and meets the scale path (`x-scale-01-ingest-at-scale`:
+scratch within about 1–2× the output).
+
+**Production loaders.** The single-node loaders hash: DuckDB (radix-partitioned hash
+aggregate and hash join, spilling by partition) and Kùzu (`COPY` builds a primary-key hash
+index; relationship endpoints are looked up in it). Neo4j's `neo4j-admin import` sorts
+encoded ids in memory and finds each endpoint by binary search. Only Spark (GraphFrames)
+joins every endpoint by sorting, because its shuffle moves the rows anyway. The code
+references are in the pull request of #412.
+
+**The arm.** A lab arm (commit `207e87f2` of the pull request of #412, deleted after the
+measurement) maps by sorting: endpoints go to key-hash partitions as `[key | position]`;
+each partition is sorted by (key, position) and grouped (distinct keys, first
+positions); first positions are ranked by a distribution by position (the ids, first
+appearance); endpoint records `[position | key reference]` go to position buckets and
+are placed, which gives the ids in input order. It builds no stored dictionary.
+
+**Measurement** (exploratory: interleaved A/B in one process, 16 threads, load average
+12–57 from other work; Friendster-shaped input: sources in order, targets drawn with
+density ∝ 1/√x, 27.5 edges per node; the same ids in both arms, checked by a hash over
+every endpoint):
+
+| Keys, endpoints, budget | Time A/B (95 % interval, pairs) | Scratch written per edge, A / B | Ledger peak A / B (GiB) | Anonymous peak A / B (GiB) |
+|---|---|---|---|---|
+| hex (42 bytes), 500 M, 4 GiB | 0.70 ± 0.50 (3) | 34 / 82 | 4.0 / 1.4 | 3.3–4.0 / 1.5–1.7 |
+| hex, 500 M, 16 GiB | 0.65 ± 0.26 (3) | 22 / 82 | 10.2–10.4 / 5.3 | 7.3–8.1 / 5.3–5.5 |
+| URL-like, 500 M, 4 GiB | 0.56 ± 0.47 (3) | 49–51 / 110 | 4.0 / 1.1 | 3.4–4.2 / 1.3 |
+| URL-like, 500 M, 16 GiB | 0.70 ± 0.25 (3) | 31 / 110 | 10.5–10.9 / 4.1 | 8.8–9.5 / 4.2–4.4 |
+| hex, 3.6 B, 4 GiB | 0.73 ± 0.03 (2) | 45 / 82 | 4.0 / 1.5 | 3.9–4.0 / 1.6 |
+| URL-like, 3.6 B, 16 GiB | 0.53 ± 0.72 (2) | 58 / 111 | 16.0 / 4.3 | 14.6–14.7 / 4.6–4.8 |
+
+A builds the whole stored dictionary in that time; B only maps. Scratch read equals
+scratch written in B; in A every file is read at least once.
+
+**Why the dictionary stays.**
+
+- **Scratch.** B writes every endpoint with its key, then every endpoint with a key
+  reference: 82 bytes per edge for 20-byte normalized keys and 110–111 for URL-like keys,
+  at any budget and any repetition of keys. That term cannot shrink below the key bytes
+  of two endpoints per edge, and sorted runs of random keys compress little. A writes
+  per distinct key, not per endpoint: 22–58 bytes per edge here, because each worker's
+  table holds the keys it sees and is written to a run at the end (about threads ×
+  distinct keys). The requirement is about 6–12 bytes per edge on Friendster (its `.eg`
+  is 5.9 bytes per edge). Neither arm meets it today; A can, by partitioning keys over
+  the workers by hash before the tables (DuckDB's radix partitioning), which makes its
+  scratch about one record per distinct key (about 1.4 bytes per edge at this shape, an
+  estimate). That change is `x-scale-01-ingest-at-scale`'s.
+- **Lines.** The stored dictionary (the hash function, the key store, the slot-ordered
+  arrays: `mphf.rs`, `dict.rs`, phases B–D of `build.rs`) is part of the `.eg` file and of
+  the byte-identity promise, so B cannot delete it; B could replace only the distinct-key
+  tables (`table.rs`, the collector of `build.rs`, about 950 lines) and would add an
+  endpoint join in the build (289 lines in the lab, without memory accounting or failure
+  paths). It is not simpler.
+- **Time.** A was faster in every pair (pair ratios 0.36–0.84, means 0.53–0.73).
+
+Consequences: `ids/` is kept (6,447 source lines before, 6,448 after). Its 1 GiB caps now
+follow the segment rule of ADR 0002 (same pull request): the prefix index takes
+more than 2^26 keys (83 M text keys built and searched under a 6 GiB budget, heap peak
+within it). The per-worker tables' scratch (threads × distinct keys) goes to
+`x-scale-01-ingest-at-scale`.
 
 ## Rules for files built by appends (2026-11-25, ADR 0028; for #111, not built in 0.1)
 
