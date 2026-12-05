@@ -28,7 +28,9 @@ const OTHER_PURPOSES: &str = "(other purposes)";
 /// reservations is also a reservation of the root, so every call and every graph of a
 /// process shares the root's limit (ADR 0031, "Promise 2"). It can start with a claim on
 /// the root, which its reservations use first: a call that claims its plan when it
-/// starts cannot be refused later because another call took the memory meanwhile.
+/// starts cannot be refused later because another call took the memory meanwhile. A call
+/// that comes to know it needs less lowers its claim
+/// ([`trim_claim`](MemoryAccountant::trim_claim)), and other calls get the rest.
 ///
 /// # Panics
 ///
@@ -474,6 +476,18 @@ impl MemoryAccountant for Budget {
 
     fn pages(&self) -> Pages {
         self.pages
+    }
+
+    fn trim_claim(&self, bytes: u64) {
+        if let Some(link) = &self.root {
+            let mut claim = link.lock();
+            // What the budget has reserved of its claim stays claimed.
+            let over = claim.claimed.saturating_sub(bytes).min(claim.left);
+            claim.left -= over;
+            claim.claimed -= over;
+            link.root.unclaimed.fetch_sub(over, Ordering::Relaxed);
+            link.root.release(INSIDE, MemoryKind::Anonymous, over);
+        }
     }
 }
 

@@ -12,8 +12,9 @@
 //! The reservation is the whole of what the plan counts and the ledger does not hold
 //! yet: its peak when the plan runs ([`Band::Run`]), its budget when the plan is decided
 //! at its checkpoint ([`Band::Checkpoint`]), where what the run needs is not known
-//! before. Every caller admits through [`Plan::admit`], into a ledger made by
-//! [`process_ledger`]; none computes a claim.
+//! before. At its checkpoint the run lowers the reservation to the plan of what it
+//! counted, and the ledger has the rest for other calls. Every caller admits through
+//! [`Plan::admit`], into a ledger made by [`process_ledger`]; none computes a claim.
 
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ use everygraph_core::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
 };
 
-use super::{Band, Force, Plan, Refusal, Request, plan};
+use super::{Band, Counted, Force, Held, Plan, Request, plan};
 use crate::run::Session;
 
 /// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
@@ -91,32 +92,34 @@ impl Plan {
     ///
     /// When the ledger does not have the claim, another graph or call took it since the
     /// plan was made: the call is planned again in what the ledger had left, and that
-    /// plan is admitted, or is the refusal.
+    /// plan is admitted, or is refused.
+    ///
+    /// The session drops before the ledger reserves, and nothing holds the ledger
+    /// between the two: another call can take the bytes a drop gave back. The call is
+    /// then planned again like any other, and what its session dropped stays dropped,
+    /// also when that plan is refused: a later call builds it again.
     ///
     /// # Errors
     ///
-    /// The refusal of this plan, or of the plan in what the ledger has left: before any
-    /// work, with the smallest budget that fits.
-    pub fn admit(&self, root: &Arc<Budget>, session: &mut Session) -> Result<Grant, Box<Refusal>> {
+    /// The plan that is refused, before any work: this plan, or the plan of the same
+    /// call in what the ledger has left. Its [`refusal`](Plan::refusal) names the
+    /// smallest budget that fits, and its document is the plan document of the call.
+    pub fn admit(&self, root: &Arc<Budget>, session: &mut Session) -> Result<Grant, Box<Self>> {
         let mut plan = self.clone();
         // Each round plans in strictly less than the round before: it ends admitted, or
         // refused at the latest below the smallest budget of the call.
         loop {
-            if let Some(refusal) = plan.refusal() {
-                return Err(Box::new(refusal.clone()));
+            if plan.refusal.is_some() {
+                return Err(Box::new(plan));
             }
             if let Some((asked, _)) = plan.request.memory {
                 root.raise_to(asked);
             }
             session.drop_for(&plan);
-            let beside = plan.graph.held.saturating_add(session.held_bytes());
-            let held = beside.saturating_add(PROCESS_RESERVE);
-            let granted = match plan.band() {
-                Band::Checkpoint => plan.budget,
-                Band::Run | Band::Refused => plan.peak_bytes(),
-            };
+            let kept = session.held_bytes();
+            let beside = plan.graph.held.saturating_add(kept);
             let limit = plan.ledger().saturating_sub(beside);
-            match Budget::within(root, limit, granted.saturating_sub(held)) {
+            match Budget::within(root, limit, plan.claim(kept)) {
                 Ok(budget) => {
                     return Ok(Grant {
                         plan,
@@ -124,9 +127,46 @@ impl Plan {
                         beside,
                     });
                 }
-                Err(refused) => plan = plan.within(refused.available.saturating_add(held)),
+                Err(refused) => {
+                    let held = beside.saturating_add(PROCESS_RESERVE);
+                    plan = plan.within(refused.available.saturating_add(held));
+                }
             }
         }
+    }
+
+    /// What the run of this plan claims of the process's ledger while its session keeps
+    /// `kept` bytes: all that the plan counts and the ledger does not hold yet for the
+    /// open graph, the session and the process's part of the reserve. The plan's peak,
+    /// or its whole budget when it is decided at its checkpoint.
+    fn claim(&self, kept: u64) -> u64 {
+        let held = self
+            .graph
+            .held
+            .saturating_add(kept)
+            .saturating_add(PROCESS_RESERVE);
+        let granted = match self.band() {
+            Band::Checkpoint => self.budget,
+            Band::Run | Band::Refused => self.peak_bytes(),
+        };
+        granted.saturating_sub(held)
+    }
+
+    /// Lowers the claim of the run in `memory` to this plan, the plan of the run with
+    /// what it counted at its checkpoint, while its session keeps `kept` bytes beside
+    /// what the run built: the ledger gets the rest of the claim back at once, for other
+    /// calls. A plan with a holder of no bound left does not bound the run: its claim
+    /// stays whole.
+    pub(crate) fn trim(&self, memory: &Memory, kept: u64) {
+        if self.bounded() {
+            memory.accountant().trim_claim(self.claim(kept));
+        }
+    }
+
+    /// What the session keeps once it has dropped what this plan drops.
+    fn held(&self) -> Vec<Held> {
+        let kept = self.request.held.iter().filter(|h| !self.drops(h.rep));
+        kept.copied().collect()
     }
 
     /// The plan of the same call when the process's ledger can give it `room` bytes at
@@ -140,13 +180,7 @@ impl Plan {
                 .elsewhere
                 .saturating_add(was.saturating_sub(room)),
             room: Some(room.min(self.budget.saturating_sub(1))),
-            held: self
-                .request
-                .held
-                .iter()
-                .filter(|h| !self.drops(h.rep))
-                .copied()
-                .collect(),
+            held: self.held(),
             ..self.request.clone()
         };
         self.again(&request)
@@ -154,8 +188,10 @@ impl Plan {
 
     /// The same run at its checkpoint, where it has counted that each holder named in
     /// `counted` holds exactly these bytes: the same function plans it again, on the
-    /// threads and with the regime and the tier it runs with. It fits, or is the refusal
-    /// at the checkpoint, with the exact smallest budget.
+    /// threads and with the regime, the tier and the read window it runs with, and
+    /// beside all that its session keeps since it was admitted: a run under way drops
+    /// nothing. A count below a holder's least counts as its least. The plan fits, or is
+    /// the refusal at the checkpoint, with the exact smallest budget.
     #[must_use]
     #[expect(
         clippy::iter_cloned_collect,
@@ -165,7 +201,11 @@ impl Plan {
         let request = Request {
             memory: Some((self.budget, self.budget_from)),
             room: None,
-            counted: Some(counted.iter().copied().collect()),
+            held: self.held(),
+            counted: Some(Counted {
+                holders: counted.iter().copied().collect(),
+                window: self.window,
+            }),
             force: Force {
                 regime: Some(self.regime),
                 tier: Some(self.tier),
@@ -175,6 +215,12 @@ impl Plan {
             ..self.request.clone()
         };
         self.again(&request)
+    }
+
+    /// What the run counted at its checkpoint, when this is the plan of it
+    /// ([`Plan::counted`]).
+    pub(crate) fn counts(&self) -> Option<&[(&'static str, u64)]> {
+        Some(self.request.counted.as_ref()?.holders.as_slice())
     }
 
     /// The plan of the same call on the same graph and machine, as `request` asks.

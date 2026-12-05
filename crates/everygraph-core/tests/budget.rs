@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
-    Budget, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages, ScratchPool,
-    ledger_within, par, reserve,
+    Budget, InsufficientBudget, Kept, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
+    Reservation, ScratchPool, ledger_within, par, reserve,
 };
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
@@ -96,6 +96,147 @@ fn a_claim_or_a_reservation_the_root_lacks_is_refused() {
     assert_eq!(memory.available(), 750);
     drop(held);
     assert_eq!(root.used(), 100);
+}
+
+/// A claim that is lowered (`trim_claim`) keeps what it says, or what the call has
+/// reserved when that is more, and the root gets the rest at once. Against a model, over
+/// reservations, releases, trims, the end of a call and new calls in a fixed pseudo-random
+/// order:
+/// the root holds for each call the larger of its claim and what it reserved, and while
+/// another call holds all that the root has left, a reservation is granted exactly when
+/// the claim still pays it.
+#[test]
+fn a_trimmed_claim_keeps_what_it_says_and_the_root_gets_the_rest() {
+    const OWN: u64 = 30_000;
+    let root = Arc::new(Budget::new(100_000));
+    let others = Memory::from(Arc::clone(&root));
+    let mut calls: Vec<Arc<Budget>> = [0, 7_000, 20_000]
+        .iter()
+        .map(|&claim| Arc::new(Budget::within(&root, OWN, claim).unwrap()))
+        .collect();
+    let mut memories: Vec<Memory> = calls.iter().map(|c| Memory::from(Arc::clone(c))).collect();
+    // Per call: its claim, what it reserved, and whether it has ended.
+    let mut model = [(0_u64, 0_u64, false), (7_000, 0, false), (20_000, 0, false)];
+    let mut held: [Vec<(Reservation, u64)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut state = 1_u64;
+    let mut next = |below: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % below
+    };
+    let (mut paid, mut trimmed) = (0, 0);
+    for round in 0..20_000 {
+        let i = usize::try_from(next(3)).unwrap();
+        let (claim, used, ended) = model[i];
+        match next(8) {
+            0..=3 => {
+                let bytes = 1 + next(6_000);
+                // On odd rounds another call holds all that the root has left.
+                let alone = round % 2 == 0;
+                let other = (!alone).then(|| {
+                    let left = root.limit() - root.used();
+                    others.reserve("another call", ANON, left).unwrap()
+                });
+                let fits = used + bytes <= if alone { OWN } else { claim };
+                let got = memories[i].reserve("state", ANON, bytes);
+                assert_eq!(got.is_ok(), fits, "round {round}: {model:?}");
+                if let Ok(guard) = got {
+                    held[i].push((guard, bytes));
+                    model[i].1 += bytes;
+                    paid += usize::from(!alone);
+                }
+                drop(other);
+            }
+            4 | 5 if !held[i].is_empty() => {
+                let at = usize::try_from(next(held[i].len() as u64)).unwrap();
+                let used = used - held[i].swap_remove(at).1;
+                model[i].1 = used;
+                if ended {
+                    model[i].0 = claim.min(used);
+                }
+            }
+            6 => {
+                let to = next(25_000);
+                calls[i].trim_claim(to);
+                trimmed += usize::from(to.max(used) < claim);
+                model[i].0 = claim.min(to.max(used));
+            }
+            _ => match next(30) {
+                0 => {
+                    calls[i].settle();
+                    model[i] = (claim.min(used), used, true);
+                }
+                // The call is over, and another starts with a claim of its own.
+                1..=4 => {
+                    held[i].clear();
+                    let claim = next(25_000);
+                    calls[i] = Arc::new(Budget::within(&root, OWN, claim).unwrap());
+                    memories[i] = Memory::from(Arc::clone(&calls[i]));
+                    model[i] = (claim, 0, false);
+                }
+                _ => {}
+            },
+        }
+        let all: u64 = model.iter().map(|(claim, used, _)| claim.max(used)).sum();
+        assert_eq!(root.used(), all, "round {round}: {model:?}");
+    }
+    assert!(paid > 500 && trimmed > 100, "{paid} {trimmed}");
+    drop(held);
+    drop(memories);
+    drop(calls);
+    assert_eq!(root.used(), 0);
+}
+
+/// A claim lowered while the threads of its call reserve and release: they hold no more
+/// than the claim keeps, so none is refused, though another call takes every byte the
+/// root gets back.
+#[test]
+fn a_claim_trimmed_while_its_call_reserves_still_pays_what_it_keeps() {
+    const KEEP: u64 = 8_000;
+    let root = Arc::new(Budget::new(50_000));
+    let others = Memory::from(Arc::clone(&root));
+    let call = Arc::new(Budget::within(&root, 50_000, 40_000).unwrap());
+    let memory = Memory::from(Arc::clone(&call));
+    let taken = AtomicU64::new(0);
+    // Another call takes all that the root has left, unless a third takes it first.
+    let take = || {
+        let left = root.limit() - root.used();
+        if others
+            .accountant()
+            .try_reserve("another call", ANON, left)
+            .is_ok()
+        {
+            taken.fetch_add(left, Ordering::Relaxed);
+        }
+    };
+    par::for_each_range(8_000, std::num::NonZeroUsize::MIN, |range| {
+        for i in range {
+            let step = i as u64 / 2;
+            if i % 2 == 0 {
+                call.trim_claim(40_000 - 8 * step);
+                take();
+            } else {
+                // At most 100 bytes a thread: 80 threads hold no more than `KEEP`.
+                let a = memory.reserve("state", ANON, 1 + step % 50).unwrap();
+                let b = memory.reserve("more", ANON, 1 + step % 49).unwrap();
+                drop((a, b));
+            }
+        }
+    });
+    take();
+    assert_eq!(
+        root.used(),
+        50_000,
+        "the claim it keeps, and the other call"
+    );
+    assert_eq!(taken.load(Ordering::Relaxed), 50_000 - KEEP - 8);
+    others
+        .accountant()
+        .release("another call", ANON, taken.into_inner());
+    drop(memory);
+    drop(call);
+    assert_eq!(root.used(), 0);
 }
 
 /// File-backed memory passes to the root unlimited, as in any budget.

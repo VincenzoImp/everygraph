@@ -275,6 +275,14 @@ pub trait MemoryAccountant: Send + Sync {
     fn pages(&self) -> Pages {
         Pages::HEAP
     }
+
+    /// Lowers what the accountant has claimed of a larger ledger to `bytes`, or to what
+    /// it has reserved when that is more, and gives that ledger the rest at once
+    /// ([`Budget::within`]). A claim is never raised. An accountant with no claim does
+    /// nothing.
+    fn trim_claim(&self, bytes: u64) {
+        let _ = bytes;
+    }
 }
 
 /// A reservation was refused because it does not fit in what is left of the budget.
