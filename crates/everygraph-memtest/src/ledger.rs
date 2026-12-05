@@ -81,7 +81,7 @@ impl MemoryAccountant for Ledger {
         };
         match result {
             Ok(()) if kind == MemoryKind::Anonymous => {
-                counting::ledger(self.budget.used());
+                counting::reserved(bytes);
                 counting::enter(purpose);
             }
             Ok(()) => {}
@@ -94,7 +94,9 @@ impl MemoryAccountant for Ledger {
 
     fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
         self.budget.release(purpose, kind, bytes);
-        counting::ledger(self.budget.used());
+        if kind == MemoryKind::Anonymous {
+            counting::released(bytes);
+        }
     }
 
     fn available(&self) -> u64 {

@@ -1162,3 +1162,245 @@ fn a_damaged_block_of_an_older_commit_loses_no_generation() {
     assert_eq!((report.generation, report.lost_generation), (Some(3), None));
     assert_eq!(report.notes.len(), 1, "{:?}", report.notes);
 }
+
+/// Spec § 6: a provenance record whose hash holds is a problem of the deep check exactly
+/// when it does not decode, though no section refers to it. The records are every cut
+/// of a sound one and every copy of it with one byte changed.
+#[test]
+fn a_record_whose_hash_holds_is_a_problem_exactly_when_it_does_not_decode() {
+    let sound = {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        w.add_provenance("p", &built_with(UNDIRECTED)).unwrap();
+        w.commit().unwrap();
+        let file = Container::open(w.into_sink()).unwrap();
+        let mut bytes = vec![0; usize::try_from(file.get("p").unwrap().len).unwrap()];
+        file.section("p").unwrap().read_at(0, &mut bytes).unwrap();
+        bytes
+    };
+    let cuts = (0..=sound.len()).map(|n| sound[..n].to_vec());
+    let changed = (0..sound.len()).map(|i| {
+        let mut r = sound.clone();
+        r[i] ^= 0xff;
+        r
+    });
+    let mut seen = [0usize; 2];
+    for record in cuts.chain(changed) {
+        let file = with_record(&record);
+        let decodes = Container::open(MemorySource::new(&file[..]))
+            .unwrap()
+            .read_provenance("provenance/other")
+            .is_ok();
+        seen[usize::from(decodes)] += 1;
+        let found: Vec<Option<String>> = problems(&file).into_iter().map(|p| p.section).collect();
+        let expected = if decodes {
+            vec![]
+        } else {
+            vec![Some("provenance/other".to_owned())]
+        };
+        assert_eq!(found, expected, "{record:?}");
+        assert!(check(&file, Depth::Fast).is_intact());
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+}
+
+/// The sound graph of `triangle`, and a provenance record `record` that no section
+/// refers to, written with its own hash as a writer would never write it: as a private
+/// section whose kind is then made [`Kind::PROVENANCE`] in the table of contents.
+fn with_record(record: &[u8]) -> Vec<u8> {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    add_adjacency(&mut w, "adjacency.out", &triangle(), None);
+    seal(&mut w, "provenance/ingest", built_with(UNDIRECTED));
+    let entry = w
+        .add_section("provenance/other", Kind::PRIVATE, record, None)
+        .unwrap();
+    w.commit().unwrap();
+    let mut file = w.into_sink().into_inner();
+    // One commit: its header is block 0. An entry is a kind (u32), a codec (u16), two
+    // bytes of padding, then its offset (spec § 5).
+    let toc = |file: &[u8], at: usize| {
+        usize::try_from(u64::from_le_bytes(file[at..at + 8].try_into().unwrap())).unwrap()
+    };
+    let (at, len) = (toc(&file, 48), toc(&file, 56));
+    let offset = entry.offset.to_le_bytes();
+    let kind = (at..at + len - 16)
+        .find(|&i| {
+            file[i + 8..i + 16] == offset && file[i..i + 4] == Kind::PRIVATE.code().to_le_bytes()
+        })
+        .unwrap();
+    file[kind..kind + 4].copy_from_slice(&Kind::PROVENANCE.code().to_le_bytes());
+    let hash = *blake3::hash(&file[at..at + len]).as_bytes();
+    file[64..96].copy_from_slice(&hash);
+    let own = *blake3::hash(&file[..96]).as_bytes();
+    file[96..128].copy_from_slice(&own);
+    file
+}
+
+/// The names of adjacency sections against their kinds (spec § 5), for every kind that
+/// is a part of an adjacency, with and without its partner, under its own suffix and
+/// another; and a section of another kind named like a part. The problems the fast
+/// check finds on the section are exactly those the rules give.
+#[test]
+fn each_part_of_an_adjacency_is_named_for_its_kind_and_has_its_partner() {
+    use Kind as K;
+    let parts = [
+        (K::ADJACENCY_INDEX, ".index", (".data", K::ADJACENCY_DATA)),
+        (K::ADJACENCY_DATA, ".data", (".index", K::ADJACENCY_INDEX)),
+        (
+            K::ADJACENCY_EVENTS,
+            ".events",
+            (".index", K::ADJACENCY_INDEX),
+        ),
+        (K::ADJACENCY_STATS, ".stats", (".index", K::ADJACENCY_INDEX)),
+        (
+            K::RESULT_ADJACENCY_INDEX,
+            ".index",
+            (".data", K::RESULT_ADJACENCY_DATA),
+        ),
+        (
+            K::RESULT_ADJACENCY_DATA,
+            ".data",
+            (".index", K::RESULT_ADJACENCY_INDEX),
+        ),
+        (
+            K::RESULT_ADJACENCY_EVENTS,
+            ".events",
+            (".index", K::RESULT_ADJACENCY_INDEX),
+        ),
+    ];
+    let found = |sections: &[(&str, Kind)], name: &str| -> Vec<String> {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        for (s, kind) in sections {
+            w.add_section(s, *kind, b"", None).unwrap();
+        }
+        w.commit().unwrap();
+        check(&w.into_sink().into_inner(), Depth::Fast)
+            .problems
+            .into_iter()
+            .filter(|p| p.section.as_deref() == Some(name))
+            .map(|p| p.what)
+            .collect()
+    };
+    let other = Kind::new(0x8000_0002).unwrap();
+    for (kind, suffix, (partner, partner_kind)) in parts {
+        let name = format!("x{suffix}");
+        let with = found(
+            &[(&name, kind), (&format!("x{partner}"), partner_kind)],
+            &name,
+        );
+        assert!(with.is_empty(), "{kind:?} {name}: {with:?}");
+        // The partner of the wrong kind is no partner.
+        for partner_kind in [other, K::ADJACENCY_STATS] {
+            let wrong = found(
+                &[(&name, kind), (&format!("x{partner}"), partner_kind)],
+                &name,
+            );
+            assert_eq!(
+                wrong,
+                [format!("the adjacency has no x{partner} section")],
+                "{kind:?}"
+            );
+        }
+        let alone = found(&[(&name, kind)], &name);
+        assert_eq!(
+            alone,
+            [format!("the adjacency has no x{partner} section")],
+            "{kind:?}"
+        );
+        let misnamed = found(&[("x.part", kind)], "x.part");
+        assert_eq!(
+            misnamed,
+            [format!(
+                "an adjacency section whose name does not end in {suffix}"
+            )],
+            "{kind:?}"
+        );
+        let like = found(&[(&name, other)], &name);
+        let expected: &[&str] = match suffix {
+            ".events" => &["it is named like an events section but is not one"],
+            ".stats" => &["it is named like a statistics section but is not one"],
+            _ => &[],
+        };
+        assert_eq!(like, expected, "{name}");
+    }
+}
+
+/// Only the graph's own adjacency is hashed into the graph identity: another adjacency
+/// of the graph needs the memory of its structure only, as the same lists do as the
+/// adjacency of a result. The smallest budget that leaves nothing unchecked is the same.
+#[test]
+fn only_the_graph_adjacency_holds_the_buffers_of_the_identity() {
+    // A cycle of 3,000 nodes, both ways: symmetric, and many groups.
+    let n = 3_000_u32;
+    let lists: Vec<Vec<u32>> = (0..n)
+        .map(|v| {
+            let mut l = vec![(v + 1) % n, (v + n - 1) % n];
+            l.sort_unstable();
+            l
+        })
+        .collect();
+    let other = {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        add_adjacency(&mut w, "adjacency.out", &triangle(), None);
+        add_adjacency(&mut w, "other.out", &lists, None);
+        seal(&mut w, "provenance/ingest", built_with(UNDIRECTED));
+        w.commit().unwrap();
+        w.into_sink().into_inner()
+    };
+    let result = with_result_adjacency(&lists);
+    let smallest = |file: &[u8]| {
+        let left = |budget: u64| {
+            let memory = Memory::from(std::sync::Arc::new(everygraph_core::Budget::new(budget)));
+            verify(&MemorySource::new(file), Depth::Deep, &memory)
+                .unwrap()
+                .unchecked
+                .iter()
+                .any(|u| u.contains("not enough memory"))
+        };
+        let (mut lo, mut hi) = (0_u64, 1 << 30);
+        while lo < hi {
+            let mid = u64::midpoint(lo, hi);
+            if left(mid) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    assert!(check(&other, Depth::Deep).is_intact());
+    assert_eq!(smallest(&other), smallest(&result));
+}
+
+/// The rows of a column of an adjacency with repeated pairs: one per pair in its `.pair`
+/// scope, one per event in its `.event` scope.
+#[test]
+fn a_column_has_a_row_per_pair_or_per_event_of_its_adjacency() {
+    use everygraph_format::columns::{ColumnSpec, ColumnType, write_column};
+    // 3 pairs, 5 events.
+    let arcs = [(0, 1), (0, 1), (0, 2), (1, 2), (1, 2)];
+    let file = |pair_rows: u64, event_rows: u64| {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        add_with_events(&mut w, "adjacency.out", 3, &arcs);
+        for (scope, rows) in [
+            ("adjacency.out.pair", pair_rows),
+            ("adjacency.out.event", event_rows),
+        ] {
+            let values: Vec<f64> = (0..rows).map(|i| i as f64).collect();
+            let spec = ColumnSpec::new("w", ColumnType::Float64, rows);
+            write_column(&mut w, scope, &spec, &values[..], None).unwrap();
+        }
+        seal(
+            &mut w,
+            "provenance/ingest",
+            built_with(&[("directed", "true"), ("self_loops", "keep")]),
+        );
+        w.commit().unwrap();
+        problems(&w.into_sink().into_inner())
+            .into_iter()
+            .map(|p| p.what)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(file(3, 5), Vec::<String>::new());
+    assert_eq!(file(5, 5), ["5 rows, but its adjacency gives its scope 3"]);
+    assert_eq!(file(3, 3), ["3 rows, but its adjacency gives its scope 5"]);
+}

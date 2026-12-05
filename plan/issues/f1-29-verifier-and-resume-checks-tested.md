@@ -23,7 +23,7 @@ labels: type:infra, area:format, P1, risk:low, size:M
 
 **Acceptance criteria**
 - [ ] The three groups above: every mutant of `verify.rs` `check_records`/`check_names`/`check_adjacency`, `columns/check.rs`, `container/stored.rs` `find_columns`/`check_result` and `native/job.rs` `usable`/`file_hash`/`stopped_at` is caught (the `missed.txt` of the re-run).
-- [ ] A full mutant run of ingest (without `ids/`, which {{#f0-07-ingest-ids}} audits), its `missed.txt` in the pull request, each survivor killed or explained.
+- [ ] A full mutant run of ingest (without `ids/`, which {{#f1-30-ids-mutation-audit}} audits), its `missed.txt` in the pull request, each survivor killed or explained.
 - [ ] Each other item of the list above: killed by a test, or explained in the pull request.
 
 **Depends on** nothing.

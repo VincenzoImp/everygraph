@@ -4,7 +4,7 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of it")]
 
-use everygraph_core::{ByteSink, Memory};
+use everygraph_core::{ByteSink, ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::container::{Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_oracle::rng::SplitMix64;
@@ -59,5 +59,19 @@ pub fn seal<S: ByteSink + Sync>(w: &mut Writer<S>, name: &str, record: Provenanc
     w.add_provenance(name, &record).unwrap();
     for section in bare {
         w.set_provenance(&section, Some(name)).unwrap();
+    }
+}
+
+/// A source read only by copies, as a file being written is: a reader reads each part
+/// it needs into a buffer.
+pub struct Unmapped<'a>(pub &'a MemorySource<Vec<u8>>);
+
+impl ByteSource for Unmapped<'_> {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.0.read_at(offset, buf)
     }
 }
