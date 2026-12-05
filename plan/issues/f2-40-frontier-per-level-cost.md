@@ -1,7 +1,7 @@
 ---
 title: The frontier layer costs little per level on graphs of many small levels
 milestone: F2 · Engine on every machine
-labels: type:feature, area:engine, P1, risk:medium, size:M
+labels: type:feature, area:algorithms, P1, risk:medium, size:M
 ---
 **Goal.** BFS on a road graph is close to the best known implementation: the cost of one level does not dominate when levels are many and small.
 
