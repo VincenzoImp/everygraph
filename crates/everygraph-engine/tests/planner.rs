@@ -4382,7 +4382,8 @@ fn plans_do_not_saturate_at_the_largest_counts() {
 /// An operation whose kernel counts first, declared as a crate of algorithms declares
 /// one: it counts the entries it keeps (all, those of an even target, or those of target
 /// 0), says so at its checkpoint, and only then holds 8 bytes for each. Its entry bounds
-/// them by 8 bytes an entry, which keeping all reaches.
+/// them by 8 bytes an entry, which keeping all reaches. After the checkpoint it also
+/// holds 64 bytes a node that it does not count there: an upper bound to the end.
 mod counting {
     use everygraph_core::{Memory, NodeArray};
     use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
@@ -4414,6 +4415,7 @@ mod counting {
             holders: vec![
                 Holder::exact("counts", Bytes::nodes(8), &["counts"]),
                 Holder::upper("kept entries", Bytes::ZERO.and_entries(8)),
+                Holder::upper("spare", Bytes::nodes(64)),
             ],
             readers: 1,
             passes: vec![Pass::scan("entries", Times::exactly(1))],
@@ -4453,6 +4455,7 @@ mod counting {
                 .reached(&[("kept entries", 8 * kept)])
                 .map_err(|e| Error::Memory(e.into()))?;
             let _entries = NodeArray::try_from_fn(memory, "kept entries", kept as usize, |i| i)?;
+            let _spare = NodeArray::try_from_fn(memory, "spare", 8 * n, |i| i)?;
             Ok(Output::column("kept", Column::U64(counts)))
         }
     }
@@ -4469,11 +4472,13 @@ fn process(limit: u64, held: u64) -> Arc<Budget> {
     root
 }
 
-/// What a call left: the result's bits or the error of its run, the phases that began,
-/// and what the process's ledger held while the grant lived.
+/// What a call left: the result's bits or the error of its run, the estimate its run
+/// recorded, the phases that began, and what the process's ledger held while the grant
+/// lived.
 struct Admitted {
     plan: Plan,
     out: Result<Vec<u64>, RunError>,
+    estimate: Option<u64>,
     began: usize,
     claimed: u64,
 }
@@ -4498,11 +4503,14 @@ fn admitted(
         began.fetch_add(1, Ordering::Relaxed);
     };
     let memory = grant.memory();
-    let out = execute(grant.plan(), &lists, &memory, &mut session, &begin, None).map(|o| bits(&o));
+    let out = execute(grant.plan(), &lists, &memory, &mut session, &begin, None);
+    let estimate = out.as_ref().ok().and_then(|o| o.run.estimate);
+    let out = out.map(|o| bits(&o));
     assert!(grant.peak() <= grant.plan().budget(), "{}", op.name());
     Ok(Admitted {
         plan: grant.plan().clone(),
         out,
+        estimate,
         began: began.into_inner(),
         claimed,
     })
@@ -4514,8 +4522,8 @@ fn admitted(
 /// `high` runs; one below `least` is refused before any work, naming `high`; one in
 /// between runs to the checkpoint, and there
 /// continues, or is refused with `when: "checkpoint"` and the exact smallest budget S:
-/// every budget below S is refused there naming S, and S runs. A grant holds the whole
-/// budget until the run is decided. A refusal at either point leaves the ledger at what
+/// every budget below S is refused there naming S, and S runs, with S as the estimate
+/// its result records. A grant holds the whole budget until the run is decided. A refusal at either point leaves the ledger at what
 /// it held before the call, and the graph file byte for byte, which `verify --deep`
 /// accepts.
 #[test]
@@ -4564,7 +4572,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
             unchanged(&what);
 
             // In between: decided at the checkpoint, with the exact smallest budget.
-            let mut exact = None;
+            let (mut exact, mut smallest) = (None, None);
             let step = ((high - least) / 16).max(1);
             let mut budgets: Vec<u64> = (least..high).step_by(step as usize).collect();
             budgets.push(high - 1);
@@ -4589,6 +4597,10 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                             "{what}: ran at {b} below {exact:?}"
                         );
                         exact = exact.or(Some(b));
+                        // The estimate of a run that counted is the peak of what it counted.
+                        let counted = run.estimate.unwrap();
+                        assert!(counted <= b, "{what} at {b}: {counted}");
+                        assert!(smallest.is_none_or(|s| s == counted), "{what} at {b}");
                         decided[0] += 1;
                     }
                     Err(RunError::Refused(r)) => {
@@ -4601,6 +4613,8 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                         assert_eq!(shortfall.budget_bytes, b);
                         let named = shortfall.smallest_budget_bytes.unwrap();
                         assert!(b < named && named <= high, "{what} at {b}: {named}");
+                        assert!(smallest.is_none_or(|s| s == named), "{what} at {b}");
+                        smallest = Some(named);
                         assert!(exact.is_none(), "{what}: refused at {b} above {exact:?}");
                         // The budget it names runs, and one byte less does not.
                         let at = admitted(&s, &op, named, &root).unwrap();
@@ -4620,6 +4634,54 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
         }
     }
     assert!(decided[0] > 0 && decided[1] > 0, "{decided:?}");
+}
+
+/// The plan of a run that counted is the plan of the run as it runs: on its threads, in
+/// its regime and on its tier, also where the same call planned afresh with those counts
+/// would choose another regime or more threads. Here the page cache can keep the edges
+/// beside what the run counted, and not beside its upper bound: the run streams, and its
+/// plan at the checkpoint counts the stream.
+#[test]
+fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_and_tier() {
+    let op = counting::COUNTING.call([]).unwrap();
+    let ask = request(PLENTY, Force::default());
+    for (nodes, entries) in [(1000, 50_000), (1 << 20, 1 << 26)] {
+        let mut g = counted_graph(nodes, entries, 1000, false, false);
+        g.stored = Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        });
+        let in_memory = planner::plan(&op, &g, &machine(), &ask).unwrap();
+        assert_eq!(in_memory.regime(), Regime::InMemory);
+        let available = in_memory.peak_bytes() + g.data_bytes - 1;
+        let m = Machine {
+            memory: Some(SystemMemory::new(1 << 50, available, None, None)),
+            ..machine()
+        };
+        let p = planner::plan(&op, &g, &m, &ask).unwrap();
+        assert_eq!(p.regime(), Regime::Streamed, "{p}");
+        let counted = p.counted(&[("kept entries", 0)]);
+        assert_eq!(
+            (counted.threads(), counted.regime(), counted.tier()),
+            (p.threads(), p.regime(), p.tier())
+        );
+        assert!(counted.fits() && counted.peak_bytes() + 8 * entries <= p.peak_bytes());
+        assert_eq!(counted.counting_bytes(), counted.peak_bytes());
+        // A run admitted to its checkpoint took fewer threads to fit: it keeps them.
+        let one = Force {
+            threads: Some(threads(1)),
+            ..Force::default()
+        };
+        let high = planner::plan(&op, &g, &machine(), &request(PLENTY, one)).unwrap();
+        let below = request(high.peak_bytes() - 1, Force::default());
+        let p = planner::plan(&op, &g, &machine(), &below).unwrap();
+        assert_eq!(
+            (p.band(), p.threads().get()),
+            (planner::Band::Checkpoint, 1)
+        );
+        let counted = p.counted(&[("kept entries", 0)]);
+        assert!(counted.fits() && counted.threads() == p.threads());
+    }
 }
 
 /// A call whose memory another call took between its plan and its admission is planned
