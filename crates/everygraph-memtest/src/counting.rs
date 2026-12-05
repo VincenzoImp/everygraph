@@ -5,6 +5,13 @@
 //! bytes in use beyond what the ledger holds. A test binary installs it with
 //! `#[global_allocator] static HEAP: Counting = Counting;`.
 //!
+//! The bytes beyond the ledger are one counter, which every allocation and free and
+//! every reservation and release of a [`Ledger`](crate::ledger::Ledger) changes with one
+//! atomic operation: the figure after each change pairs the heap and the ledger at the
+//! same point, whatever the threads do. A copy of a ledger's total stored after each
+//! change could be overwritten by an older copy from another thread, and a heap figure
+//! read before a ledger figure missed the frees in between (issue #588).
+//!
 //! The counts are requested sizes, so they do not depend on the allocator underneath;
 //! what an allocator keeps after a free is measured by the control group
 //! ([`cgroup`](crate::cgroup)).
@@ -21,7 +28,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
 
 /// Phases told apart: the purposes of all operations of the suite fit, and any further
 /// one shares the last phase, [`OTHER`].
@@ -36,9 +43,10 @@ const OTHER: &str = "(other phases)";
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
-static BASE: AtomicUsize = AtomicUsize::new(0);
-/// Anonymous bytes the ledger of the measured run holds now.
-static LEDGER: AtomicUsize = AtomicUsize::new(0);
+/// Bytes in use less the anonymous bytes the ledgers hold.
+static BEYOND: AtomicIsize = AtomicIsize::new(0);
+/// [`BEYOND`] at [`start`].
+static BASE: AtomicIsize = AtomicIsize::new(0);
 /// Incremented by [`start`], so that the phase a thread kept from an earlier run is
 /// not used.
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
@@ -74,9 +82,8 @@ pub fn installed() -> bool {
 /// use now, which are returned.
 pub fn start() -> usize {
     let now = live();
-    BASE.store(now, Relaxed);
+    BASE.store(BEYOND.load(Relaxed), Relaxed);
     PEAK.store(now, Relaxed);
-    LEDGER.store(0, Relaxed);
     LAST.store(0, Relaxed);
     GENERATION.fetch_add(1, Relaxed);
     for max in &UNTRACKED {
@@ -103,9 +110,23 @@ pub fn untracked_by_phase() -> Vec<(&'static str, u64)> {
         .collect()
 }
 
-/// Records the ledger's anonymous bytes in use, after a reservation or a release.
-pub(crate) fn ledger(bytes: u64) {
-    LEDGER.store(usize::try_from(bytes).unwrap_or(usize::MAX), Relaxed);
+/// Counts `bytes` reserved, before they are allocated.
+pub(crate) fn reserved(bytes: u64) {
+    BEYOND.fetch_sub(signed(bytes), Relaxed);
+}
+
+/// Counts `bytes` released.
+pub(crate) fn released(bytes: u64) {
+    BEYOND.fetch_add(signed(bytes), Relaxed);
+}
+
+fn signed(bytes: u64) -> isize {
+    isize::try_from(bytes).unwrap_or(isize::MAX)
+}
+
+fn freed(bytes: usize) {
+    LIVE.fetch_sub(bytes, Relaxed);
+    BEYOND.fetch_sub(bytes.cast_signed(), Relaxed);
 }
 
 /// Makes `purpose` the phase of this thread, and the last phase.
@@ -134,10 +155,9 @@ fn phase_of(purpose: &'static str) -> usize {
 fn grew(bytes: usize) {
     let now = LIVE.fetch_add(bytes, Relaxed) + bytes;
     PEAK.fetch_max(now, Relaxed);
-    let beyond = now
-        .saturating_sub(BASE.load(Relaxed))
-        .saturating_sub(LEDGER.load(Relaxed));
-    if beyond > 0 {
+    let beyond =
+        BEYOND.fetch_add(bytes.cast_signed(), Relaxed) + bytes.cast_signed() - BASE.load(Relaxed);
+    if let Ok(beyond @ 1..) = usize::try_from(beyond) {
         let generation = GENERATION.load(Relaxed);
         let phase = TAG
             .try_with(Cell::get)
@@ -174,7 +194,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
+        freed(layout.size());
         // SAFETY: `ptr` was allocated by `System` with `layout` (every block of this
         // allocator is).
         unsafe { System.dealloc(ptr, layout) };
@@ -187,9 +207,9 @@ unsafe impl GlobalAlloc for Counting {
         // guarantees that `new_size` is valid for it.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if p.is_null() {
-            LIVE.fetch_sub(new_size, Relaxed);
+            freed(new_size);
         } else {
-            LIVE.fetch_sub(layout.size(), Relaxed);
+            freed(layout.size());
         }
         p
     }
