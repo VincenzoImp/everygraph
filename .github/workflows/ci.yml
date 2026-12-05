@@ -525,13 +525,19 @@ jobs:
   # scipy, the in-process references, the toy kernel, the seeded bugs and the golden files
   # that need no network. The oracle crate's other Rust tests run in the `test` jobs, so
   # the script skips them here. uv is pinned like every other tool; the Python
-  # interpreter and the packages are cached, written by main only.
+  # interpreter and the packages are cached, written by main only. Two parallel parts:
+  # the planner and the seeded bugs, and the rest (11.5 min median as one job, 16 at
+  # most, over the 20 pull-request runs before PR #622).
   oracle:
-    name: oracle
+    name: oracle (${{ matrix.part }})
     needs: lint
     if: needs.lint.outputs.oracle == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [corpus, planner]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -543,7 +549,7 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: oracle
+          key: oracle-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -555,6 +561,7 @@ jobs:
       - name: oracle/run-ci.sh
         env:
           ORACLE_SKIP_RUST_TESTS: "1"
+          ORACLE_PART: ${{ matrix.part }}
           # 2 workers × 2 GiB of address space each stay below the runner's memory, so an
           # oversized case becomes a recorded MemoryError, not an OOM kill.
           ORACLE_JOBS: "2"
