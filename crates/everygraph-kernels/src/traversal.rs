@@ -40,7 +40,10 @@ pub struct Hops {
     /// Hops from the source; [`UNREACHED`] where it is not reached.
     pub distance: NodeArray<u32>,
     /// With [`Bfs::parents`]: the smallest node one hop closer to the source with an
-    /// edge to the node; [`UNREACHED`] at the source and where it is not reached.
+    /// edge to the node; [`UNREACHED`] at the source and where it is not reached. A
+    /// bottom-up step takes the first such node of the node's in-list, so the in-lists
+    /// must be in increasing order, as those of every graph file are
+    /// (`docs/spec/eg-adjacency.md` § 1).
     pub parent: Option<NodeArray<u32>>,
 }
 
@@ -48,6 +51,11 @@ pub struct Hops {
 /// lists of `out`: a [`Traversal`], which pulls along `inn` (the in-lists of a directed
 /// graph, or `out` itself on an undirected one) when its frontier is large. Without
 /// `inn` every step pushes. The two plans share their brand ([`Plan::with_pair`]).
+///
+/// Parents are found during the search (GAP's design, with the rule of
+/// `docs/api-sketch.md` § 2.12): a top-down step keeps the smallest frontier node that
+/// reaches a node, by an atomic minimum; a bottom-up step stops at the first frontier
+/// node of the in-list.
 ///
 /// The state has a size that the node count alone sets, made before the search: the
 /// distances and the parents (4 bytes a node each), a frontier with room for every node
@@ -84,33 +92,34 @@ pub fn bfs<'g, S: Source>(
     };
     let mut walk = Traversal::new(out, inn, memory)?;
     let at = out.per_node(AtomicU32::from_mut_slice(one_segment_mut(&mut depth)?))?;
+    let up = match &mut parent {
+        Some(parent) => Some(out.per_node(AtomicU32::from_mut_slice(one_segment_mut(parent)?))?),
+        None => None,
+    };
     at[source].store(0, Relaxed);
     let max_hops = p.max_hops.unwrap_or(u32::MAX - 1);
     walk.start(&[source])?;
     let mut level = 0;
     while !walk.is_empty() && level < max_hops {
         level += 1;
+        // With parents, a node claimed in this step stays open, so that every frontier
+        // node with an edge to it offers itself, and the smallest stays: the parent does
+        // not depend on which claim landed first.
+        let open_from = if up.is_some() { level } else { UNREACHED };
         walk.step(
-            |v| at[v].load(Relaxed) == UNREACHED,
-            |v| {
-                at[v]
-                    .compare_exchange(UNREACHED, level, Relaxed, Relaxed)
-                    .is_ok()
-            },
-        )?;
-    }
-    if let Some(parent) = &mut parent {
-        let up = out.per_node(AtomicU32::from_mut_slice(one_segment_mut(parent)?))?;
-        out.scan(
-            (),
-            |u| at[u].load(Relaxed) < max_hops,
-            |(): &mut (), (), _, row, _| {
-                let d = at[row.node].load(Relaxed) + 1;
-                for &v in row.list {
-                    if at[v].load(Relaxed) == d {
-                        up[v].fetch_min(row.node.get(), Relaxed);
+            |v| at[v].load(Relaxed) >= open_from,
+            |v, u| {
+                // Without parents, `open` has just seen `v` unreached.
+                let won = (up.is_none() || at[v].load(Relaxed) == UNREACHED)
+                    && at[v]
+                        .compare_exchange(UNREACHED, level, Relaxed, Relaxed)
+                        .is_ok();
+                if let Some(up) = &up {
+                    if up[v].load(Relaxed) > u.get() {
+                        up[v].fetch_min(u.get(), Relaxed);
                     }
                 }
+                won
             },
         )?;
     }
