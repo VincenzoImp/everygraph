@@ -57,16 +57,8 @@ fn the_default_budget_is_the_smaller_of_the_share_and_what_is_available() {
 /// Over a grid of figures: the default is never above the share of what the process may
 /// use, leaves the reserve free under every figure of what is available, is no smaller
 /// than those two bounds make it (it equals one of them), and does not fall when a
-/// figure rises or the threads fall.
-#[test]
-fn the_default_budget_holds_its_bounds_on_every_figure() {
-    // Under Miri the grid of about 126,000 figures takes more than the job's 20 minutes;
-    // the ends and one middle value keep every comparison of the rule.
-    let sizes: &[u64] = if cfg!(miri) {
-        &[0, 17 << 20, GIB, u64::MAX]
-    } else {
-        &[0, 1, 17 << 20, 100 << 20, GIB, 7 * GIB, 64 * GIB, u64::MAX]
-    };
+/// figure rises or the threads fall. Returns how many figures it checked.
+fn holds_its_bounds_on(sizes: &[u64]) -> u32 {
     let options = |extra: &[u64]| -> Vec<Option<u64>> {
         std::iter::once(None)
             .chain(extra.iter().copied().map(Some))
@@ -124,5 +116,20 @@ fn the_default_budget_holds_its_bounds_on_every_figure() {
             }
         }
     }
-    assert!(checked > if cfg!(miri) { 5_000 } else { 100_000 });
+    checked
+}
+
+/// The ends and one middle value of each figure: every comparison of the rule, in a
+/// grid small enough for Miri (about 5,000 figures).
+#[test]
+fn the_default_budget_holds_its_bounds_on_every_figure() {
+    assert!(holds_its_bounds_on(&[0, 17 << 20, GIB, u64::MAX]) > 5_000);
+}
+
+/// Eight values of each figure (about 140,000 figures). The Miri jobs leave out tests
+/// named `full_size`: this grid takes Miri more than its 20 minutes.
+#[test]
+fn the_default_budget_holds_its_bounds_on_every_figure_full_size() {
+    let sizes = [0, 1, 17 << 20, 100 << 20, GIB, 7 * GIB, 64 * GIB, u64::MAX];
+    assert!(holds_its_bounds_on(&sizes) > 100_000);
 }
