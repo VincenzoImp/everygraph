@@ -15,7 +15,7 @@ Tracking issue for milestone F1.
 - Scale and sources: {{#f1-03-node-array}}, {{#f1-04-source-seal}}
 - Planner: {{#f1-05-graph-stats}} (ready now), {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f2-29-tight-registry-bounds}} (kernel state of fixed capacity, in parallel)
 - Interfaces from the registry, side by side: {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}
-- Ingest: {{#f0-07-ingest-ids}} (P0, time-boxed; {{#m2-33-signed-integer-ids}} waits for it)
+- Ingest: {{#f0-07-ingest-ids}} (P0, time-boxed; {{#m2-33-signed-integer-ids}} waits for it), {{#f1-30-ids-mutation-audit}}
 - Format decisions: {{#f1-15-eg-identity-and-results}}, {{#m1-17-chunked-hub-records}}, {{#m2-33-signed-integer-ids}}
 - Validation: {{#m1-10-graph-families}}, {{#f1-09-validation-matrix}}
 - Repairs and records: {{#f1-10-defects}}, {{#f1-11-plan-hygiene}}, {{#m2-18-portability-lint-shared}}, {{#m3-34-test-compile-weight}}
