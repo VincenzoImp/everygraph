@@ -303,6 +303,10 @@ struct RunArgs {
     /// δ of --compare-by: a verdict reports a relative change beyond it.
     #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare_by")]
     delta: f64,
+    /// Pool the pairs of --compare-by that differ only in this matrix variable into one
+    /// (the gate's code layouts).
+    #[arg(long, value_name = "VAR", requires = "compare_by")]
+    pool: Option<String>,
     #[command(flatten)]
     place: Where,
 }
@@ -351,6 +355,9 @@ struct ReportArgs {
     /// δ of --compare: a verdict reports a relative change beyond it.
     #[arg(long, value_name = "FRACTION", default_value_t = compare::DEFAULT_DELTA, requires = "compare")]
     delta: f64,
+    /// Pool the pairs of --compare that differ only in this matrix variable into one.
+    #[arg(long, value_name = "VAR", requires = "compare")]
+    pool: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -686,6 +693,7 @@ fn run_spec(registry: Registry, data: DataRoot, args: &RunArgs) -> Result<ExitCo
                         &rows,
                         &CompareOptions {
                             by: by.clone(),
+                            pool: args.pool.clone(),
                             delta: args.delta,
                         },
                     );
@@ -936,6 +944,7 @@ fn report_files(args: &ReportArgs) -> Result<ExitCode, String> {
             &rows,
             &CompareOptions {
                 by: by.clone(),
+                pool: args.pool.clone(),
                 delta: args.delta,
             },
         );

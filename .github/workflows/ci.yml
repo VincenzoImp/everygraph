@@ -81,6 +81,8 @@ jobs:
       fuzz_format: ${{ steps.changes.outputs.fuzz_format }}
       fuzz_ingest: ${{ steps.changes.outputs.fuzz_ingest }}
       platform: ${{ steps.changes.outputs.platform }}
+      gate: ${{ steps.changes.outputs.gate }}
+      mutants: ${{ steps.changes.outputs.mutants }}
       full: ${{ steps.changes.outputs.full }}
       test: ${{ steps.changes.outputs.test }}
     steps:
@@ -157,12 +159,25 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked
 
+  # Two archives built on two runners: the test binaries, two thirds of the build's time
+  # (PR run 47532008021), split by crate. Half a is the crates up to the command line;
+  # half b is the rest of the workspace, so that a new crate lands in it. rust-cache
+  # restores the dependencies; sccache serves the workspace crates that the change did
+  # not reach, which rust-cache never keeps. Both are written by main only.
   build:
-    name: build
+    name: build ${{ matrix.half }}
     needs: lint
     if: needs.lint.outputs.test == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [a, b]
+    env: &sccache
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,8 +187,14 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustc --version
+      # Before rust-cache, whose `cargo metadata` already calls the wrapper.
+      - &sccache-install
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.half }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
@@ -187,30 +208,69 @@ jobs:
       # compiles them, and the readers job runs the ones it needs.
       - name: nextest archive
         env:
-          EXCLUDE: ${{ needs.lint.outputs.oracle != 'true' && needs.lint.outputs.msrv != 'true' && '--exclude everygraph-oracle' || '' }}
-        run: cargo nextest archive --workspace $EXCLUDE --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
+          HALF: ${{ matrix.half }}
+          HALF_A: everygraph-core everygraph-io everygraph-format everygraph-ingest everygraph-map everygraph-cli everygraph-py everygraph-wasm
+          ORACLE: ${{ needs.lint.outputs.oracle == 'true' || needs.lint.outputs.msrv == 'true' }}
+        run: |
+          if [ "$HALF" = a ]; then
+            for c in $HALF_A; do set -- "$@" -p "$c"; done
+          else
+            set -- --workspace
+            for c in $HALF_A; do set -- "$@" --exclude "$c"; done
+            if [ "$ORACLE" != true ]; then set -- "$@" --exclude everygraph-oracle; fi
+          fi
+          cargo nextest archive "$@" --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tests
+          name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}/tests.tar.zst
           retention-days: 1
           compression-level: 0
+
+  # Beside build, so that the test jobs start as soon as the archive is uploaded.
+  doctests:
+    name: doc tests
+    needs: lint
+    if: needs.lint.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env: *sccache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - *sccache-install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Doc tests (nextest does not run them)
         run: cargo test --workspace --doc --locked
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
 
-  # The archive is unpacked where the build job built it, so that the paths compiled into
-  # the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold.
+  # Each archive is unpacked where its build job built it, so that the paths compiled
+  # into the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold. The tests of a minute
+  # or more (test group `long`, .config/nextest.toml) run in a job of their own, so that
+  # no hash partition gathers several of them.
   test:
-    name: test ${{ matrix.partition }}/4
+    name: test ${{ matrix.half }} ${{ matrix.part }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3, 4]
+        include:
+          - { half: a, part: 1/2 }
+          - { half: a, part: 2/2 }
+          - { half: b, part: 1/2 }
+          - { half: b, part: 2/2 }
+          - { half: b, part: long }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,14 +286,14 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         with:
-          name: tests
+          name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}
       - name: Download the test archive (retried once)
         if: steps.archive.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 4
         with:
-          name: tests
+          name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}
       # A small disk for the real ENOSPC test (crates/everygraph-io/tests/enospc.rs):
       # these runners refuse the unprivileged user namespace the test mounts one in.
@@ -242,11 +302,17 @@ jobs:
           sudo mkdir -p /mnt/eg-small-disk
           sudo mount -t tmpfs -o "size=256k,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/eg-small-disk
           echo "EVERYGRAPH_TEST_SMALL_DISK=/mnt/eg-small-disk" >> "$GITHUB_ENV"
+      # The long tests are all in half b; in half a, a partition runs any test.
       - name: nextest
-        run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst"
-          --workspace-remap . --extract-to . --extract-overwrite
-          --partition hash:${{ matrix.partition }}/4
+        env:
+          HALF: ${{ matrix.half }}
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = long ]; then set -- -E 'group(long)'
+          elif [ "$HALF" = b ]; then set -- -E 'not group(long)' --partition "hash:$PART"
+          else set -- --partition "hash:$PART"; fi
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" \
+            --workspace-remap . --extract-to . --extract-overwrite "$@"
 
   wasm:
     name: wasm32
@@ -324,7 +390,7 @@ jobs:
         run: python3 tools/check_container_python.py
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.11.28"
+          version: "0.13.13"
           enable-cache: true
           cache-dependency-glob: |
             tools/check_columns_python.py
@@ -461,13 +527,19 @@ jobs:
   # scipy, the in-process references, the toy kernel, the seeded bugs and the golden files
   # that need no network. The oracle crate's other Rust tests run in the `test` jobs, so
   # the script skips them here. uv is pinned like every other tool; the Python
-  # interpreter and the packages are cached, written by main only.
+  # interpreter and the packages are cached, written by main only. Two parallel parts:
+  # the planner and the seeded bugs, and the rest (11.5 min median as one job, 16 at
+  # most, over the 20 pull-request runs before PR #622).
   oracle:
-    name: oracle
+    name: oracle (${{ matrix.part }})
     needs: lint
     if: needs.lint.outputs.oracle == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [corpus, planner]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -479,11 +551,11 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: oracle
+          key: oracle-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.11.28"
+          version: "0.13.13"
           enable-cache: true
           cache-python: true
           cache-dependency-glob: oracle/uv.lock
@@ -491,6 +563,7 @@ jobs:
       - name: oracle/run-ci.sh
         env:
           ORACLE_SKIP_RUST_TESTS: "1"
+          ORACLE_PART: ${{ matrix.part }}
           # 2 workers × 2 GiB of address space each stay below the runner's memory, so an
           # oversized case becomes a recorded MemoryError, not an OOM kill.
           ORACLE_JOBS: "2"
@@ -556,8 +629,12 @@ jobs:
         include:
           - part: io
             title: "I/O, codec, ingest"
+          - part: fill
+            title: "NodeArray fill"
           - part: kernels
-            title: "edge map, memtest, TSan"
+            title: "edge map, memtest"
+          - part: tsan
+            title: "TSan"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -609,7 +686,7 @@ jobs:
         run: cargo "+$NIGHTLY" miri nextest run -p everygraph-ingest --test heap_peak --locked
       # The core's one `unsafe` block, the parallel fill of a `NodeArray`, on rayon.
       - name: Miri, the parallel fill of NodeArray (everygraph-core/src/node_array/fill.rs), Tree Borrows
-        if: matrix.part == 'kernels'
+        if: matrix.part == 'fill'
         env:
           MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
         run: cargo "+$NIGHTLY" miri nextest run -p everygraph-core --test node_array --locked
@@ -632,7 +709,7 @@ jobs:
         if: matrix.part == 'kernels'
         run: cargo "+$NIGHTLY" test -p everygraph-kernels --doc --locked
       - name: ThreadSanitizer (core tests, and a racy canary that must be caught)
-        if: ${{ !cancelled() && matrix.part == 'kernels' }}
+        if: matrix.part == 'tsan'
         run: python3 tools/check_tsan.py
 
   # The core under Miri. The core's only `unsafe` is in `node_array/fill.rs`, which the
@@ -748,9 +825,11 @@ jobs:
             || inputs.platform == 'linux-arm' && '["ubuntu-24.04-arm"]'
             || '["macos-15", "windows-2025", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
-    # Windows, the slowest: 3 min on the four crates with a warm cache; 21 to 40 min on
-    # the workspace (five pushes to main, 2026-11-27).
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 65 }}
+    # Windows, the slowest: on a pull request 14.4 min median and 19.6 at most over 16
+    # runs, with the read modes test that now has its own job (tools/ci_durations.py,
+    # 2026-12-05; PR run 47535222654 reached the 20-minute limit in that test), so 30
+    # (rule 4); 21 to 40 min on the workspace (five pushes to main, 2026-11-27).
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 65 }}
     defaults:
       run:
         shell: bash
@@ -779,19 +858,56 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       # The adjacency codec's tests run its SIMD decoder for the platform (NEON on
-      # arm64). nextest does not run doc tests, hence the second command.
+      # arm64). The read modes test runs in its own job. nextest does not run doc tests,
+      # hence the second command.
       - name: nextest
         run: |
-          cargo nextest run $PACKAGES --no-tests=warn --locked
+          cargo nextest run $PACKAGES -E 'not binary_id(everygraph-determinism::read_modes)' --no-tests=warn --locked
           cargo test $PACKAGES --doc --locked
-      # A stream of a graph file reads direct on Linux and buffered on macOS and
-      # Windows, and gives the hashes recorded on Linux x86-64.
-      - name: read modes
-        run: cargo nextest run -p everygraph-determinism --test read_modes --locked
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
       - name: wasm32 build (core, no default features)
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
+
+  # A stream of a graph file reads direct on Linux and buffered on macOS and Windows, and
+  # gives the hashes recorded on Linux x86-64 (everygraph-determinism's read modes test).
+  # Beside the platforms job: its crates build with other features than the platforms
+  # job's (3.7 min on Windows, PR run 47523331284).
+  read-modes:
+    name: read modes (${{ matrix.os }})
+    needs: lint
+    if: needs.lint.outputs.platform == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(
+            inputs.platform == 'macos' && '["macos-15"]'
+            || inputs.platform == 'windows' && '["windows-2025"]'
+            || inputs.platform == 'linux-arm' && '["ubuntu-24.04-arm"]'
+            || '["macos-15", "windows-2025", "ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: read modes
+        run: cargo nextest run -p everygraph-determinism --test read_modes --locked
 
   # Each fuzz target's committed corpus, once (CONTRIBUTING.md, "Fuzzing"). The longer
   # runs are in fuzz.yml.
@@ -862,12 +978,13 @@ jobs:
 
   # 5 minutes per target of a crate the pull request changed. Advisory, so not in ci-ok:
   # a crash it finds is a bug to fix before merging; a broken nightly toolchain is not.
+  # It starts after ci-ok, so that it never holds a runner that a required job waits for.
   fuzz-campaign:
     name: fuzz ${{ matrix.target }}, 5 min (advisory)
-    needs: [lint, fuzz-replay]
+    needs: [lint, ci-ok]
     if: >-
-      github.event_name == 'pull_request' && (needs.lint.outputs.fuzz_format == 'true'
-      || needs.lint.outputs.fuzz_ingest == 'true')
+      !cancelled() && github.event_name == 'pull_request'
+      && (needs.lint.outputs.fuzz_format == 'true' || needs.lint.outputs.fuzz_ingest == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -896,10 +1013,24 @@ jobs:
           path: crates/*/fuzz/artifacts/
           if-no-files-found: ignore
 
+  # The advisory workflows of a pull request, after ci-ok, so that they never hold a runner
+  # that a required job waits for (a pending job holds none).
+  gate:
+    name: gate
+    needs: [lint, ci-ok]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.gate == 'true' }}
+    uses: ./.github/workflows/gate.yml
+
+  mutants:
+    name: mutants
+    needs: [lint, ci-ok]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.mutants == 'true' }}
+    uses: ./.github/workflows/mutants.yml
+
   # The one check a merge waits for: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
-    needs: [lint, build, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, fuzz-replay, fuzz-release]
+    needs: [lint, build, doctests, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, read-modes, fuzz-replay, fuzz-release]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

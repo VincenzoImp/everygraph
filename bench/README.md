@@ -441,6 +441,17 @@ to one A/A run alarmed on 47% of unchanged cases).
   most δ therefore gives a verdict in at most 5% of runs, at any number of rounds. A pair
   whose rounds are too few for its level is *not comparable* and names the rounds it
   needs: at least 6 for one pair, 10 for 12 pairs.
+- **Pooled code layouts** (`--pool VAR`). The cases that differ only in `VAR` form one
+  pair, whose paired ratios are those of all of them (each ratio still pairs two cases
+  of the same value). The gate links each build in 4 code layouts (`VAR` = `layout`:
+  lld's `--shuffle-sections`, seeds 1 to 4) and pools them. A layout alone moves a case
+  steadily, in every round: in A/A runs on runners, the same source with its functions
+  in another order was 3.3% slower on R-MAT PageRank, interval [1.018, 1.044] (`gate.yml`
+  run 47530956445; also 47530958819 and 47530961979, and the true A/A 47530953759 with
+  no verdict). The same effect flagged web-google/wcc 1.030× and 1.017× slower on PRs
+  #590 and #592. Rounds cannot remove it: they only narrow the interval around the
+  layout's bias. Pooled, a verdict needs every layout beyond δ (Mytkowicz et al.,
+  "Producing wrong data without doing anything obviously wrong", ASPLOS'09).
 - The exit status is 1 when a pair is slower or not comparable.
 
 `tests/compare.rs` checks the rule on simulated runs with drift between rounds and
@@ -451,8 +462,9 @@ runs; a change of 5% found in at least 75% of pairs and of 10% in at least 99%.
 (`EVERYGRAPH_GATE_BASE`, default `origin/main`, built from `git archive`) against the
 working tree, through `everygraph-bench matrix cell` (the product's planner and
 `run::execute`), on 4 graphs (social, web, road, R-MAT) × PageRank, components and core
-numbers, 4 threads, 20 rounds. The `gate` workflow runs it on every pull request that
-changes a measured crate, on one free runner, with the two builds made in parallel jobs.
+numbers, 4 threads, 4 code layouts of each build × 5 rounds. The `gate` workflow runs it
+on every pull request that changes a measured crate, on one free runner, with the two
+builds made in parallel jobs.
 Only its verdicts are results; its times are not (REPORT § 8.3). With
 `EVERYGRAPH_GATE_BASE=HEAD` both builds are of one source: an A/A run.
 

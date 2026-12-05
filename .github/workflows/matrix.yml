@@ -40,8 +40,20 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # On a pull request the runners start 5 minutes after the push: a newer push within
+  # that time cancels this run before it has used them.
+  debounce:
+    name: wait for a newer push
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: sleep 300
+
   runner:
     name: runner subset (${{ matrix.os }})
+    needs: debounce
+    if: ${{ !cancelled() && needs.debounce.result != 'failure' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
