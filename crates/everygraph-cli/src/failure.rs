@@ -158,7 +158,8 @@ impl Failure {
             map.insert("why".into(), self.0.why.join("\n").into());
         }
         map.extend(self.0.keys.clone());
-        map.insert("ways_forward".into(), ways.into());
+        // A refusal of the engine brings its own, with the Python form of each.
+        map.entry("ways_forward").or_insert(ways.into());
         map.insert("changed".into(), false.into());
         doc
     }

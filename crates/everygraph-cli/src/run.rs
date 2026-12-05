@@ -1,227 +1,126 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `everygraph run NAME GRAPH` (`docs/api-sketch.md` § 5.1–5.3): a whole-graph
-//! algorithm. A result on the whole graph is looked up in the graph file before it is
-//! computed, and kept there after (§ 2.8), under the identity of the graph it was
-//! computed on; `bfs` is never kept. The table goes to standard output — aligned on a
-//! terminal, tab-separated when piped — or, with `--out`, to a file; with `--json`, the
-//! result document.
+//! `everygraph run NAME GRAPH` and `everygraph explain NAME GRAPH`
+//! (`docs/api-sketch.md` § 5.1–5.3): an operation of the registry on the whole graph,
+//! with the subcommands and options of `crate::operations`. Each call goes the way of
+//! Python's (`everygraph_host`): the graph is opened in the process's ledger, the call
+//! is planned by the engine, admitted with all its memory before any work, and carried
+//! out by `run::execute`, which serves a result kept in the graph file or computes it;
+//! a result computed on the whole graph is kept there after (§ 2.8). With `--dry-run`,
+//! and for `explain`, the plan is the result.
+//!
+//! The table goes to standard output — aligned on a terminal, tab-separated when
+//! piped — or, with `--out`, to a file; with `--json`, the result document.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
-use everygraph_core::{ByteSource, Memory, MemoryError, par, untracked};
+use clap::{ArgMatches, Command, FromArgMatches};
+use everygraph_core::{Budget, ByteSource, Memory, MemoryError, untracked};
 use everygraph_engine::CallError;
-use everygraph_engine::run::{self, Call, RunError, RunFacts, Table};
-use everygraph_format::container::{ContainerError, GraphIdentity, Provenance, Writer};
-use everygraph_ingest::graph::Graph;
-use everygraph_ingest::ids::Key;
-use everygraph_io::{FileSink, MmapSource};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings};
-use everygraph_kernels::operation::{ArgError, Regime, Shape, Value as Arg};
-use everygraph_kernels::pagerank::PageRank;
+use everygraph_engine::planner::{self, Origin, Plan, Refusal, Request};
+use everygraph_engine::run::{self, Call, RunError, Table};
+use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
+use everygraph_ingest::graph::OpenError;
+use everygraph_ingest::ids::{DictionaryError, Key};
+use everygraph_io::{CallClock, MmapSource};
+use everygraph_kernels::edge_map::Error;
+use everygraph_kernels::operation::{ArgError, Rep, Value as Arg};
+use everygraph_kernels::result::ColumnType;
 use serde_json::{Value, json};
 
-use crate::args::{self, Common};
+use crate::args::{Common, Planned};
 use crate::facts::{fact_json, facts_text, summary_json};
 use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
-use crate::machine::{self, Machine};
-use crate::progress::{self, Lines, now_ns};
+use crate::operations::{self, Asked, Verb, Weight};
+use crate::progress::{self, Lines};
 use crate::render::{Style, count, counted, size};
 use crate::table::{self, Nodes, Rows, SHOWN, Shown};
 
-const HELP: &str = "\
-Run a whole-graph algorithm.
-
-Usage
-  everygraph run NAME GRAPH [NODE] [OPTIONS]
-
-Names
-  pagerank              the PageRank of each node
-  components            the weakly connected component of each node, numbered
-                        from 0 by decreasing size
-  kcore                 the core number of each node
-  degrees               the edges at each node, a kept loop counted twice; on a
-                        directed graph, the edges out of it
-  bfs                   hops from NODE to every node
-
-Options
-  --top N               the N largest values, ranked (pagerank, kcore, degrees);
-                        the first N rows otherwise (default: 10 on a terminal)
-  --out FILE            write the whole result to FILE: .parquet, .arrow, .csv
-                        or .json
-  --overwrite           replace FILE if it is in the way
-  --memory SIZE         the memory budget, for example 8GB
-  --threads N           the most threads to use
-  --json                print the result document, with nothing around it
-  --progress plain      progress as one line per finished phase, never redrawn
-  -h, --help            this text
-
-Options of pagerank
-  --damping X           the probability of following an edge (default: 0.85)
-  --tol X               stop when the sum of changes is below X (default: 1e-6)
-  --max-iter N          iterations at most (default: 100)
-  --precision full|low  64-bit or 32-bit state (default: full)
-
-Options of bfs
-  --max-hops N          stop at this distance
-  --direction out|in|both
-                        the edges followed on a directed graph (default: out)
-
-Short forms: -o for --out, -m for --memory, -t for --threads.
-";
-
-/// Attempts to take the writer of a graph file that another process holds, with
-/// waits doubling from the first.
-const STORE_ATTEMPTS: u32 = 6;
-const FIRST_WAIT: Duration = Duration::from_millis(50);
-
-/// `everygraph run NAME …`.
-#[derive(Debug, clap::Args)]
-#[command(override_help = HELP)]
+/// What was asked of `run` or `explain`.
+#[derive(Debug)]
 pub(crate) struct Args {
-    #[command(subcommand)]
-    algorithm: Algorithm,
-}
-
-/// The names `run` takes.
-pub(crate) const NAMES: [&str; 5] = ["pagerank", "components", "kcore", "degrees", "bfs"];
-
-#[derive(Debug, clap::Subcommand)]
-#[command(override_help = HELP, allow_negative_numbers = true)]
-enum Algorithm {
-    #[command(override_help = HELP, allow_negative_numbers = true)]
-    Pagerank {
-        #[command(flatten)]
-        on: On,
-        #[arg(long, value_name = "X", value_parser = args::real,
-            default_value_t = PageRank::default().damping)]
-        damping: f64,
-        #[arg(long, value_name = "X", value_parser = args::real,
-            default_value_t = PageRank::default().tol)]
-        tol: f64,
-        #[arg(long, value_name = "N", value_parser = args::count,
-            default_value_t = PageRank::default().max_iter)]
-        max_iter: u32,
-        #[arg(long, value_enum, default_value = "full")]
-        precision: Bits,
-    },
-    #[command(override_help = HELP, allow_negative_numbers = true)]
-    Components {
-        #[command(flatten)]
-        on: On,
-    },
-    #[command(override_help = HELP, allow_negative_numbers = true)]
-    Kcore {
-        #[command(flatten)]
-        on: On,
-    },
-    #[command(override_help = HELP, allow_negative_numbers = true)]
-    Degrees {
-        #[command(flatten)]
-        on: On,
-    },
-    #[command(override_help = HELP, allow_negative_numbers = true)]
-    Bfs {
-        #[command(flatten)]
-        on: On,
-        #[arg(value_name = "NODE", allow_hyphen_values = true)]
-        node: String,
-        #[arg(long, value_name = "N", value_parser = args::count)]
-        max_hops: Option<u32>,
-        #[arg(long, value_enum, default_value = "out")]
-        direction: Direction,
-    },
-}
-
-/// What every algorithm takes.
-#[derive(Debug, clap::Args)]
-struct On {
-    #[arg(value_name = "GRAPH")]
+    verb: Verb,
+    asked: Asked,
     graph: PathBuf,
-    #[arg(long, value_name = "N", value_parser = args::rows)]
     top: Option<usize>,
-    #[command(flatten)]
+    dry_run: bool,
     common: Common,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-enum Bits {
-    Full,
-    Low,
+/// `everygraph run NAME …`.
+#[derive(Debug)]
+pub(crate) struct RunArgs(pub(crate) Args);
+
+/// `everygraph explain NAME …`.
+#[derive(Debug)]
+pub(crate) struct ExplainArgs(pub(crate) Args);
+
+/// The subcommands of `verb`, one per name of the registry.
+fn augment(cmd: Command, verb: Verb) -> Command {
+    let listing = everygraph_engine::listing();
+    cmd.override_help(operations::help(&listing, verb))
+        .subcommand_required(true)
+        .subcommands(operations::subcommands(&listing, verb))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-enum Direction {
-    Out,
-    In,
-    Both,
+/// What `matches` of `verb` ask.
+fn parse(matches: &ArgMatches, verb: Verb) -> Result<Args, clap::Error> {
+    let missing = || clap::Error::new(clap::error::ErrorKind::MissingSubcommand);
+    let (name, sub) = matches.subcommand().ok_or_else(missing)?;
+    let asked = operations::asked(&everygraph_engine::listing(), name, sub).ok_or_else(missing)?;
+    Ok(Args {
+        verb,
+        asked,
+        graph: sub
+            .get_one::<PathBuf>("graph")
+            .cloned()
+            .ok_or_else(missing)?,
+        top: sub.try_get_one::<usize>("top").ok().flatten().copied(),
+        dry_run: verb == Verb::Explain
+            || sub.try_get_one::<bool>("dry-run").ok().flatten() == Some(&true),
+        common: match verb {
+            Verb::Run => Common::from_arg_matches(sub)?,
+            Verb::Explain => Planned::from_arg_matches(sub)?.into(),
+        },
+    })
 }
+
+macro_rules! verb_args {
+    ($args:ty, $verb:expr) => {
+        impl FromArgMatches for $args {
+            fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+                parse(matches, $verb).map(Self)
+            }
+
+            fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+                *self = Self::from_arg_matches(matches)?;
+                Ok(())
+            }
+        }
+
+        impl clap::Args for $args {
+            fn augment_args(cmd: Command) -> Command {
+                augment(cmd, $verb)
+            }
+
+            fn augment_args_for_update(cmd: Command) -> Command {
+                augment(cmd, $verb)
+            }
+        }
+    };
+}
+
+verb_args!(RunArgs, Verb::Run);
+verb_args!(ExplainArgs, Verb::Explain);
 
 /// Runs the command; returns the exit status.
-pub(crate) fn main(args: Args) -> u8 {
-    let (name, given, on, node) = match args.algorithm {
-        Algorithm::Pagerank {
-            on,
-            damping,
-            tol,
-            max_iter,
-            precision,
-        } => {
-            let precision = match precision {
-                Bits::Full => "full",
-                Bits::Low => "low",
-            };
-            let given = vec![
-                ("damping", Arg::Real(damping)),
-                ("tol", Arg::Real(tol)),
-                ("max_iter", Arg::Count(max_iter)),
-                ("precision", Arg::Choice(precision)),
-            ];
-            ("pagerank", given, on, None)
-        }
-        Algorithm::Components { on } => ("components", Vec::new(), on, None),
-        Algorithm::Kcore { on } => ("kcore", Vec::new(), on, None),
-        Algorithm::Degrees { on } => ("degrees", Vec::new(), on, None),
-        Algorithm::Bfs {
-            on,
-            direction: Direction::In | Direction::Both,
-            ..
-        } => {
-            return unsupported(
-                "--direction in and both cannot be used yet.".into(),
-                "They need the in-adjacency, which no graph file holds yet.",
-            )
-            .report(on.common.json);
-        }
-        Algorithm::Bfs {
-            on, node, max_hops, ..
-        } => {
-            let given = vec![
-                ("source", Arg::Node(0)),
-                ("max_hops", max_hops.map_or(Arg::Unset, Arg::Count)),
-            ];
-            ("bfs", given, on, Some(node))
-        }
-    };
-    let call = match everygraph_engine::call(name, given) {
-        Ok(call) => call,
-        Err(CallError::Args(ArgError::Range { name, value, range })) => {
-            let value = match value {
-                Arg::Real(x) => x.to_string(),
-                Arg::Count(x) => x.to_string(),
-                other => format!("{other:?}"),
-            };
-            let option = name.replace('_', "-");
-            let what = format!("--{option} must be {range}, not {value}.");
-            return failure::usage(what, "run").report(on.common.json);
-        }
-        Err(e) => return failure::internal(&e.to_string()).report(on.common.json),
-    };
-    execute(call, &on, node.as_deref()).unwrap_or_else(|failure| failure.report(on.common.json))
+pub(crate) fn main(args: &Args) -> u8 {
+    execute(args).unwrap_or_else(|failure| failure.report(args.common.json))
 }
 
 /// The detail of the line of a phase that made `output`.
@@ -232,114 +131,126 @@ fn phase_detail(output: &Table) -> String {
 fn unsupported(what: String, why: &str) -> Failure {
     Failure::new("Unsupported", what, failure::USAGE)
         .why(vec![why.to_owned()])
-        .ways(vec![(
-            "everygraph run --help".into(),
-            "what this version can run".into(),
-        )])
         .on_existing_file()
 }
 
-fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call, from its graph to its output, in the order it happens"
+)]
+fn execute(args: &Args) -> Result<u8, Failure> {
     let started = Instant::now();
-    let started_at = now_ns();
-    let common = &on.common;
-    let machine = Machine::probe();
-    let budget = machine.budget(common)?;
-    let threads = machine.threads(common);
-    if let Some(out) = &common.out {
+    let started_at = everygraph_host::now_ns();
+    let common = &args.common;
+    if let (Some(out), false) = (&common.out, args.dry_run) {
         table::format_of(out)?;
         if out.exists() && !common.overwrite {
             return Err(failure::output_exists(out, is_graph(out)));
         }
     }
-    let (accountant, memory) = machine::budgeted(budget, threads, machine::file_bytes(&on.graph));
-    let graph = graph::open(&on.graph, &memory, budget)?;
-    // `--weight` defaults to the declared column (`docs/api-sketch.md` § 2.4), which no
-    // operation reads yet: the number of edges in its place would be another answer.
-    if let (Some(column), "pagerank" | "degrees") = (graph.weight(), op.name()) {
-        return Err(unsupported(
-            format!("{} cannot use the weight column {column} yet.", op.name()),
-            "The operations do not read weight columns yet.",
-        ));
-    }
-    let corrupt = |e: everygraph_ingest::ids::DictionaryError| failure::corrupt(&on.graph, &e);
-    let nodes = Nodes::new(graph.dictionary(&memory).map_err(corrupt)?);
-    if let Some(node) = node {
-        let source = Arg::Node(lookup(&nodes, node, &on.graph)?);
-        op = op
-            .with("source", source)
-            .map_err(|e| failure::internal(&e.to_string()))?;
-    }
-    let directed = graph.directed();
-    // The graph this run computes on: a file replaced meanwhile holds another one.
-    let identity = match graph.container().graph_identity() {
-        Ok(identity) => Some(identity),
-        Err(ContainerError::NoIdentity) => None,
-        Err(e) => return Err(failure::corrupt(&on.graph, &e)),
+    let machine = everygraph_host::machine(args.graph.parent());
+    // The process's ledger: the budget asked for, or the default now, or none where the
+    // system reports no memory figure (P-11).
+    let cores = common.threads.unwrap_or(machine.cores).get();
+    let process = common
+        .memory
+        .as_ref()
+        .map(|(bytes, _)| *bytes)
+        .or_else(|| machine.memory.map(|m| m.default_budget(cores)))
+        .unwrap_or(everygraph_host::NO_LIMIT);
+    let total = machine.memory.map(|m| m.total());
+    let root = planner::process_ledger(process, everygraph_io::PAGES)
+        .map_err(|refused| failure::memory("Everygraph", process, total, &refused))?;
+    let budget = Arc::new(
+        Budget::within(&root, root.limit(), 0)
+            .expect("a budget that claims nothing is never refused"),
+    );
+    let memory = Memory::from(Arc::clone(&budget));
+    // From before the graph is opened: what the plan counts of the open graph is
+    // measured too.
+    let untracked = untracked::Measure::start();
+    let file = graph::for_call(&args.graph, &memory, process)?;
+    let corrupt = |e: DictionaryError| failure::corrupt(&args.graph, &e);
+    let dictionary = file.graph().dictionary(&memory).map_err(|e| match e {
+        DictionaryError::Budget(refused) => {
+            failure::memory("Opening the identifiers", process, total, &refused).on_existing_file()
+        }
+        e => corrupt(e),
+    })?;
+    let nodes = Nodes::new(dictionary);
+    let op = call(&args.asked, &file, &nodes, &args.graph)?;
+    // What the rows hold while they are printed or written, once the run is done: the
+    // plan counts it.
+    let printing = table::printing_bytes(file.graph().nodes() as usize, args.top.is_some());
+    let mut session = run::Session::new();
+    let clock = CallClock::start();
+    let parts = Parts::of(&file, None, &op, &memory)
+        .map_err(|e| parts_failure(e, &args.graph, process))?
+        .one_call(&budget, printing);
+    let request = Request {
+        memory: common
+            .memory
+            .as_ref()
+            .map(|(bytes, _)| (*bytes, Origin::Argument)),
+        threads: common.threads.map(|t| (t, Origin::Argument)),
+        ..Request::default()
     };
-    let fail = |e| kernel_failure(e, &op, &on.graph, budget, machine.total());
+    let own = budget.used() + session.held_bytes();
+    let plan = parts
+        .plan(&op, &session, request, (&root, own), &machine)
+        .map_err(|e| match e {
+            PlanError::Run(e) => kernel_failure(e, &op, &args.graph, process, total),
+            PlanError::Refused(r) => refused(&r),
+        })?;
+    if args.dry_run {
+        return Ok(dry_run(&plan, args));
+    }
+    // The refusal is that of the refused plan, also when another call took memory since
+    // the plan was made.
+    let grant = plan
+        .admit(&root, &mut session)
+        .map_err(|p| refused(p.refusal().expect("a plan that was not admitted")))?;
+    let plan = grant.plan();
     let lines = Lines::new(Style::stderr().progress(common.plain()));
     let name = op.name();
     lines.start(name);
-    let cached =
-        run::stored(graph.container(), &op, directed, graph.nodes(), &memory).map_err(fail)?;
-    let is_cached = cached.is_some();
-    let output = match cached {
-        Some(output) => {
-            lines.seconds(name);
-            lines.kept(name, &phase_detail(&output));
-            output
-        }
-        None => {
-            let ran = Instant::now();
-            let untracked = untracked::Measure::start();
-            let mut output = par::with_threads(threads, || compute(&graph, &op, &memory))
-                .map_err(|e| failure::internal(&format!("Cannot start the threads: {e}.")))?
-                .map_err(fail)?;
-            output.run = RunFacts {
-                regime: Some(Regime::Mapped),
-                threads: u32::try_from(threads.get()).ok(),
-                wall_ns: u64::try_from(ran.elapsed().as_nanos()).ok(),
-                ..RunFacts::default()
-            };
-            output.run.measured(&accountant.report(), &untracked);
-            lines.done_if_long(name, &phase_detail(&output));
-            output
-        }
-    };
+    let mut output = run::execute(
+        plan,
+        &parts.lists(),
+        &grant.memory(),
+        &mut session,
+        &|_| {},
+        Some(&clock),
+    )
+    .map_err(|e| kernel_failure(e, &op, &args.graph, plan.budget(), total))?;
+    let cached = plan.kept();
     let mut stored_in = None;
-    if is_cached {
-        stored_in = Some(on.graph.display().to_string());
-    } else if op
-        .result(Shape {
-            directed,
-            in_lists: false,
-        })
-        .stored
-    {
-        let about = Provenance {
-            engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
-            started: started_at,
-            finished: now_ns(),
-            ..Provenance::default()
-        };
-        let graph = identity.map(|i| (i, directed));
-        match store(&on.graph, &op, graph, &about, &output, &memory) {
-            Ok(()) => stored_in = Some(on.graph.display().to_string()),
-            Err(why) => failure::warning(
-                &format!("The result could not be kept in {}.", on.graph.display()),
-                &why,
-                &[],
-                "It is in the output, and is computed again next time.",
-            ),
+    if cached {
+        lines.seconds(name);
+        lines.kept(name, &phase_detail(&output));
+        stored_in = Some(args.graph.display().to_string());
+    } else {
+        output.run.measured(&grant.budget().report(), &untracked);
+        lines.done_if_long(name, &phase_detail(&output));
+        if plan.stored() {
+            match everygraph_host::keep(&file, &op, &output, started_at, &grant.memory()) {
+                Ok(()) => stored_in = Some(args.graph.display().to_string()),
+                Err(why) => failure::warning(
+                    &format!("The result could not be kept in {}.", args.graph.display()),
+                    &why,
+                    &[],
+                    "It is in the output, and is computed again next time.",
+                ),
+            }
         }
     }
-    let shown = shown(&op, &output, graph.nodes(), on, &memory)?;
+    drop(grant);
+    let shown = shown(&output, args, &memory)?;
     if let Some(out) = &common.out {
         let bytes = table::write_result(out, &nodes, &memory, &output, &corrupt)?;
         stored_in = Some(out.display().to_string());
         if !common.json {
-            let rows = counted(u64::from(graph.nodes()), "row", "rows");
+            let rows = counted(u64::from(file.graph().nodes()), "row", "rows");
             progress::made(out, &[size(bytes), rows], started.elapsed().as_secs_f64());
         }
     }
@@ -347,14 +258,15 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
     if common.json {
         let done = Done {
             op: &op,
-            node,
+            asked: &args.asked,
             output: &output,
             shown: &shown,
             stored_in,
-            cached: is_cached,
-            directed,
+            cached,
+            directed: file.graph().directed(),
         };
-        println!("{}", done.document(on, &nodes, &memory, &corrupt)?);
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        done.write(args, &nodes, &memory, &mut out, &corrupt)?;
     } else if common.out.is_none() {
         if stdout.terminal {
             let facts = facts_text(&output, stdout);
@@ -366,11 +278,11 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
             text.push_str(&shown.aligned(&nodes, &memory, stdout, &corrupt)?);
             let _ = io::stdout().write_all(text.as_bytes());
             footer(
-                on,
-                &op,
+                &args.graph,
+                name,
                 &shown,
-                graph.nodes(),
-                is_cached,
+                file.graph().nodes(),
+                cached,
                 stored_in.is_some(),
             );
         } else {
@@ -379,6 +291,72 @@ fn execute(mut op: Call, on: &On, node: Option<&str>) -> Result<u8, Failure> {
         }
     }
     Ok(0)
+}
+
+/// The call `asked` names on the graph of `file`, at `path`, with its nodes resolved by
+/// `nodes` and the weight of § 2.4 by the column the graph declares.
+fn call<S: ByteSource>(
+    asked: &Asked,
+    file: &GraphFile<MmapSource>,
+    nodes: &Nodes<'_, S>,
+    path: &Path,
+) -> Result<Call, Failure> {
+    let mut given = asked.given.clone();
+    for (name, text) in &asked.nodes {
+        given.push((*name, Arg::Node(lookup(nodes, text, path)?)));
+    }
+    if let Some(weight) = &asked.weight {
+        // The operations do not read a weight column yet: the default with a declared
+        // column, and a column named, are refused rather than computed without it.
+        let column = match weight {
+            Weight::Column(name) => Some(name.as_str()),
+            Weight::Default => file.graph().weight(),
+            Weight::Pairs => None,
+        };
+        if let Some(column) = column {
+            return Err(unsupported(
+                format!("{} cannot use the weight column {column} yet.", asked.name),
+                "The operations do not read weight columns yet.",
+            )
+            .ways(vec![(
+                "--no-weight".into(),
+                "every connected pair counts 1".into(),
+            )]));
+        }
+        let pairs = if *weight == Weight::Pairs {
+            "pairs"
+        } else {
+            "edges"
+        };
+        given.push(("weight", Arg::Choice(pairs)));
+    }
+    everygraph_engine::call(asked.name, given).map_err(|e| match e {
+        CallError::Args(ArgError::Range { name, value, range }) => {
+            let value = match value {
+                Arg::Real(x) => x.to_string(),
+                Arg::Count(x) => x.to_string(),
+                Arg::Int(x) => x.to_string(),
+                other => format!("{other:?}"),
+            };
+            let option = name.replace('_', "-");
+            failure::usage(
+                format!("--{option} must be {range}, not {value}."),
+                &format!("run {}", asked.name),
+            )
+        }
+        CallError::Flags(a, b) => failure::usage(
+            format!(
+                "--{} cannot be used with --{}.",
+                a.replace('_', "-"),
+                b.replace('_', "-")
+            ),
+            &format!("run {}", asked.name),
+        ),
+        e => failure::usage(
+            format!("{} cannot take these options ({e}).", asked.name),
+            "run",
+        ),
+    })
 }
 
 /// The node `text` names, as the dictionary resolves it.
@@ -402,57 +380,67 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
     })
 }
 
-/// Runs `op` on the graph's out-lists.
-fn compute(graph: &Graph<MmapSource>, op: &Call, memory: &Memory) -> Result<Table, RunError> {
-    let data = graph
-        .data()
-        .map_err(|_| RunError::Kernel(Error::Invalid("the graph has no adjacency data")))?;
-    let source = Compressed::mapped(graph.index(), &data)?;
-    let output = Plan::with(&source, memory, Settings::default(), |plan| {
-        run::run(op, &run::Lanes::out(&plan, graph.directed()), memory)
-    })?;
-    let shape = Shape {
-        directed: graph.directed(),
-        in_lists: false,
+/// Prints the plan and what would happen, writes nothing, and returns the exit status
+/// (`docs/ux-contract.md` § 2.1: all of it on standard output; with `--json` the plan
+/// document there and the text on standard error). A plan that does not fit is
+/// followed by its refusal.
+fn dry_run(plan: &Plan, args: &Args) -> u8 {
+    let hint = match args.verb {
+        Verb::Run => "the same command without --dry-run",
+        Verb::Explain => "the same command with run in place of explain",
     };
-    Ok(Table::new(op.result(shape), output, graph.nodes())?)
+    let text = format!("{plan}\nDry run: nothing was written.\n  to run it: {hint}\n");
+    if args.common.json {
+        let _ = io::stderr().write_all(Style::stderr().symbols(&text).as_bytes());
+        let _ = writeln!(io::stdout(), "{}", plan.to_json());
+    } else {
+        let _ = io::stdout().write_all(Style::stdout().symbols(&text).as_bytes());
+    }
+    match plan.refusal() {
+        Some(r) => {
+            let failure = refused(r);
+            failure.print_text();
+            failure.status()
+        }
+        None => 0,
+    }
 }
 
-/// Commits `output` to the graph file as the result of `op` on the graph `graph` (its
-/// identity, and whether it is directed); the reason it could not. Another process that
-/// holds the file is waited for, a few seconds at most.
-fn store(
-    path: &Path,
-    op: &Call,
-    graph: Option<(GraphIdentity, bool)>,
-    about: &Provenance,
-    output: &Table,
-    memory: &Memory,
-) -> Result<(), String> {
-    let (identity, directed) = graph.ok_or_else(|| ContainerError::NoIdentity.to_string())?;
-    let mut wait = FIRST_WAIT;
-    let mut attempt = 1;
-    let sink = loop {
-        match FileSink::open(path) {
-            Err(e) if e.kind() == io::ErrorKind::ResourceBusy && attempt < STORE_ATTEMPTS => {
-                std::thread::sleep(wait);
-                wait *= 2;
-                attempt += 1;
-            }
-            other => break other.map_err(|e| failure::reason(&e))?,
-        }
+/// The failure of a plan's refusal, with its error document.
+fn refused(r: &Refusal) -> Failure {
+    let status = match r.error {
+        "InsufficientBudget" => failure::NO_MEMORY,
+        "UsageError" | "Unsupported" => failure::USAGE,
+        _ => failure::FAILED,
     };
-    let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
-    if writer.graph_identity().ok() != Some(identity) {
-        return Err(format!(
-            "{} was replaced by another graph while the result was computed.",
-            path.display()
-        ));
+    let mut failure = Failure::new(r.error, r.message.clone(), status)
+        .why(vec![r.why.clone()])
+        .ways(
+            r.ways_forward
+                .iter()
+                .map(|w| (w.command.clone(), w.note.clone()))
+                .collect(),
+        )
+        .on_existing_file();
+    if let Ok(Value::Object(document)) = serde_json::from_str::<Value>(&r.to_json()) {
+        for (key, value) in document {
+            if !matches!(key.as_str(), "schema" | "error" | "message" | "why") {
+                failure = failure.key(&key, value);
+            }
+        }
     }
-    run::store(&mut writer, op, (identity, directed), about, output, memory)
-        .map_err(|e| e.to_string())?;
-    writer.commit().map_err(|e| e.to_string())?;
-    Ok(())
+    failure
+}
+
+/// The failure of a part of the graph that a call reads.
+fn parts_failure(e: PartsError, path: &Path, budget: u64) -> Failure {
+    match e {
+        PartsError::Events(OpenError::Budget(refused)) => {
+            failure::memory("Opening the events", budget, None, &refused).on_existing_file()
+        }
+        PartsError::Events(other) => failure::corrupt(path, &other),
+        PartsError::Section(_, e) => graph::container_error(path, &e),
+    }
 }
 
 /// What a kernel's failure means for the person who ran it.
@@ -469,17 +457,11 @@ fn kernel_failure(
             &format!("{}: {why}.", op.name()),
         ),
         RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
-        RunError::Refused(r) => Failure::new(r.error, r.message, failure::NO_MEMORY)
-            .why(vec![r.why])
-            .ways(
-                r.ways_forward
-                    .into_iter()
-                    .map(|w| (w.command, w.note))
-                    .collect(),
-            )
-            .on_existing_file(),
+        RunError::Refused(r) => refused(&r),
         RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => {
-            failure::memory(op.name(), budget, machine, &refused).on_existing_file()
+            failure::memory(op.name(), budget, machine, &refused)
+                .key("when", "checkpoint")
+                .on_existing_file()
         }
         RunError::Kernel(Error::Argument(why)) => Failure::new(
             "UsageError",
@@ -494,22 +476,22 @@ fn kernel_failure(
 }
 
 /// The rows to show: the first `--top N` (10 on a terminal, every row when piped), or
-/// the `N` largest values of a measure.
-fn shown<'o>(
-    op: &Call,
-    output: &'o Table,
-    nodes: u32,
-    on: &On,
-    memory: &Memory,
-) -> Result<Shown<'o>, Failure> {
-    let rows = nodes as usize;
-    let piped = !Style::stdout().terminal && !on.common.json;
-    let n = on.top.unwrap_or(if piped { rows } else { SHOWN });
-    let ranked = matches!(op.name(), "pagerank" | "kcore" | "degrees");
-    let rows = match on.top {
-        Some(_) if ranked && output.columns().len() > 0 => Rows::Chosen(
+/// with `--top` the `N` largest values of the last column that is not of nodes, as
+/// Python's `top` (`docs/api-sketch.md` § 2.12).
+fn shown<'o>(output: &'o Table, args: &Args, memory: &Memory) -> Result<Shown<'o>, Failure> {
+    let rows = output.rows();
+    let piped = !Style::stdout().terminal && !args.common.json;
+    let n = args.top.unwrap_or(if piped { rows } else { SHOWN });
+    let by = output
+        .columns()
+        .enumerate()
+        .filter(|(_, (spec, _, _))| spec.ty != ColumnType::Node)
+        .map(|(i, _)| i)
+        .last();
+    let rows = match (args.top, by) {
+        (Some(_), Some(by)) => Rows::Chosen(
             output
-                .top(0, n, memory)
+                .top(by, n, memory)
                 .map_err(|e| failure::memory("--top", memory.available(), None, &e))?,
         ),
         _ => Rows::First(n.min(rows)),
@@ -522,7 +504,7 @@ fn shown<'o>(
 }
 
 /// The dim lines under a table on a terminal, on standard error (M-10, § 6.3).
-fn footer(on: &On, op: &Call, shown: &Shown<'_>, nodes: u32, cached: bool, stored: bool) {
+fn footer(graph: &Path, name: &str, shown: &Shown<'_>, nodes: u32, cached: bool, stored: bool) {
     let style = Style::stderr();
     let dot = style.dot();
     let mut text = format!(
@@ -530,14 +512,13 @@ fn footer(on: &On, op: &Call, shown: &Shown<'_>, nodes: u32, cached: bool, store
         count(shown.rows.len() as u64),
         counted(u64::from(nodes), "row", "rows")
     );
-    let export = format!("export with --out {}.parquet", op.name());
+    let export = format!("export with --out {name}.parquet");
     if stored {
-        let name = on
-            .graph
+        let file = graph
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let how = if cached { " (cached)" } else { "" };
-        text.push_str(&format!("\nfull result: {name}{how}{dot}{export}"));
+        text.push_str(&format!("\nfull result: {file}{how}{dot}{export}"));
     } else {
         text.push_str(&format!("\n{export}"));
     }
@@ -547,8 +528,7 @@ fn footer(on: &On, op: &Call, shown: &Shown<'_>, nodes: u32, cached: bool, store
 /// What a run did, for its document.
 struct Done<'a> {
     op: &'a Call,
-    /// The identifier `bfs` was given, as typed.
-    node: Option<&'a str>,
+    asked: &'a Asked,
     output: &'a Table,
     shown: &'a Shown<'a>,
     stored_in: Option<String>,
@@ -557,63 +537,96 @@ struct Done<'a> {
 }
 
 impl Done<'_> {
-    /// The parameters as the user gave them, with their types (§ 5.3).
+    /// The parameters as the user gave them, with their types (§ 5.3): a node as typed,
+    /// and the weight of § 2.4 as `true` or `false`.
     fn parameters(&self) -> Value {
-        let arg = |name| match self.op.args().value(name) {
-            Some(Arg::Real(x)) => json!(x),
-            Some(Arg::Count(x)) => json!(x),
-            Some(Arg::Choice(c)) => json!(c),
-            _ => Value::Null,
-        };
-        match self.op.name() {
-            "pagerank" => json!({
-                "damping": arg("damping"),
-                "tol": arg("tol"),
-                "max_iter": arg("max_iter"),
-                "precision": arg("precision"),
-            }),
-            "bfs" => json!({"source": self.node, "max_hops": arg("max_hops")}),
-            _ => json!({}),
+        let mut parameters = serde_json::Map::new();
+        for (p, value) in self.op.args().iter() {
+            let value = match value {
+                _ if operations::is_weight(p) => json!(*value == Arg::Choice("edges")),
+                Arg::Node(_) => json!(
+                    self.asked
+                        .nodes
+                        .iter()
+                        .find(|(name, _)| *name == p.name)
+                        .map(|(_, text)| text)
+                ),
+                Arg::Real(x) => json!(x),
+                Arg::Count(x) => json!(x),
+                Arg::Int(x) => json!(x),
+                Arg::Bool(b) => json!(b),
+                Arg::Choice(c) => json!(c),
+                Arg::Text(t) => json!(t),
+                Arg::Nodes(_) | Arg::Unset => Value::Null,
+            };
+            parameters.insert(p.name.to_owned(), value);
         }
+        Value::Object(parameters)
     }
 
-    /// The result document (`urn:everygraph:schema:result:1`, `docs/api-sketch.md`
-    /// § 5.3).
-    fn document<S: ByteSource>(
+    /// Writes the result document (`urn:everygraph:schema:result:1`,
+    /// `docs/api-sketch.md` § 5.3) to `out`, its keys in the schema's order and its rows
+    /// written a row at a time, never held whole.
+    fn write<S: ByteSource>(
         &self,
-        on: &On,
+        args: &Args,
         nodes: &Nodes<'_, S>,
         memory: &Memory,
-        corrupt: &dyn Fn(everygraph_ingest::ids::DictionaryError) -> Failure,
-    ) -> Result<Value, Failure> {
-        let rows = self.shown.json_rows(nodes, memory, corrupt)?;
-        let returned = rows.len();
+        out: &mut impl Write,
+        corrupt: &dyn Fn(DictionaryError) -> Failure,
+    ) -> Result<(), Failure> {
+        let args_of = self.op.args();
+        let weight = match args_of.value("weight") {
+            Some(Arg::Choice("edges")) => json!("edges"),
+            _ => Value::Null,
+        };
+        let projection = self
+            .op
+            .needs(self.directed)
+            .is_ok_and(|n| n.reads(Rep::Projection));
+        let direction = match args_of.value("direction") {
+            Some(Arg::Choice(d)) => json!(d),
+            _ if projection && self.directed => json!("ignored"),
+            _ => Value::Null,
+        };
         let mut meta = json!({
             "operation": self.op.name(),
             "parameters": self.parameters(),
-            "deterministic": true,
+            "deterministic": self.op.deterministic(),
             "version": self.op.entry().version,
-            "direction": if self.directed { "out" } else { "ignored" },
+            "weight": weight,
+            "direction": direction,
             "cached": self.cached,
         });
         for (fact, value) in self.output.facts() {
             meta[fact.name] = fact_json(value);
         }
         meta["run"] = run::run_json(&self.output.run);
-        Ok(json!({
+        let before = json!({
             "schema": 1,
             "result": self.op.name(),
-            "graph": on.graph.display().to_string(),
+            "graph": args.graph.display().to_string(),
             "view": null,
             "summary": summary_json(self.output),
             "columns": self.shown.names(),
-            "rows": rows,
-            "rows_returned": returned,
+        });
+        let after = json!({
+            "rows_returned": self.shown.rows.len(),
             "rows_total": nodes.dictionary().len(),
             "stored_in": self.stored_in,
             "cached": self.cached,
             "truncated": null,
             "meta": meta,
-        }))
+        });
+        // The keys of an object, without its braces.
+        let keys = |object: &Value| {
+            let text = object.to_string();
+            text[1..text.len() - 1].to_owned()
+        };
+        let head = format!("{{{},\"rows\":", keys(&before));
+        self.shown.json_rows(nodes, memory, (&head, out), corrupt)?;
+        let _ = writeln!(out, ",{}}}", keys(&after));
+        let _ = out.flush();
+        Ok(())
     }
 }

@@ -37,4 +37,22 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 
+**Slices** (`Part of #425`).
+1. *Slice 1*: every operation of the registry runs from the CLI through plan and admit, by the path Python takes (`crates/everygraph-host`, one copy for both); the subcommands of `run` and `explain`, their options, the help and `everygraph --json-usage` are derived from the registry (`crates/everygraph-cli/src/operations.rs`); `--dry-run` and `explain` print the plan; D-16; the `weight` of § 2.4 as Python takes it; the hand-written list and `Compressed::mapped` are gone (`design/DECISIONS.md`, rows of 2026-12-05).
+
+*Left after slice 1:*
+- Criterion 1, `ingest --json` with its run facts, and criterion 3, `ingest --threads N`: the ingest plan of the CLI moves to the engine with {{#f1-35-ingest-planner}}.
+- Criterion 4, `degrees` with `weight` and a row selection: a change of the entry and of Python's `degrees`.
+- Criterion 7, the completions: no approved design says how they are asked for (a command, an option, a file installed); a preview or a row of `design/DECISIONS.md` comes first. The help and the JSON usage part is done (`operations::tests::a_new_entry_is_a_new_subcommand`).
+- Criterion 8, `docs/tools/check_api_sketch.py` against `--json-usage`: the docs check would need the built command.
+- Criterion 9, the same bits and plan from the CLI and Python on each operation. The CLI's plan counts what the command holds beside the graph for the whole call (the dictionary's resident part, the rows it prints after the run), which a Python call does not count: the test compares the plans net of these, or Python counts its dictionary too.
+- Criterion 11, D-17: `pagerank` reading the weight column and `degrees`' `weighted` column need the operations to read weight columns; until then a weight column, declared or named, is `Unsupported` with the way forward `--no-weight`, as in Python.
+- `--personalize FILE` (a set of nodes from a file, `docs/api-sketch.md` § 5.2) is not on the command line.
+- `run communities --use-direction` (approved in `docs/api-sketch.md` § 5.2) is not on the command line: the `communities` entry does not declare it, and the CLI spells only what an entry declares (`design/DECISIONS.md`, row of 2026-12-01).
+- The 8 GB fallback where the system reports no memory figure (`machine::UNKNOWN_FREE_BUDGET`) still applies to `info`, `export` and `verify`, beside `ingest`: they plan through the engine once each has a plan. `export` is Python's `g.save`, "planned" in `docs/api-sketch.md` § 2.4.
+- The Design's "the derived CLI prints every domain and type": the table, `printing_bytes` and `rows_total` assume one row per node, and `--out` still refuses a `bool` column (the table writer has no `bool` type).
+- The rows the command prints are counted in the plan as held for the whole call, though they are allocated after the run has freed its working memory: the right figure is what the graph holds plus the larger of the run's peak and its result with the rows. The planner has no stage after the run; it gets one, and the host counts the rows there. Until then the smallest budget is higher than it needs to be by up to the rows' bytes (8 B per node with `--top`, plus a batch), never lower.
+- On a terminal, `--top N` holds the text of all `N` rows to align them, outside the ledger; the plan counts one batch. A terminal shows few rows, so this is small unless `N` is large; the aligned form gets a bound on `N` or counts it.
+- The plan block before a long run (P-3), and `explain`'s text without parentheses, come with the text form of {{#f1-34-explain}}.
+
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-34-explain}}, {{#f1-18-registry-shape}}

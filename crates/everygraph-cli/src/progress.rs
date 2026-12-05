@@ -6,7 +6,7 @@
 
 use std::io::{self, Write};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use everygraph_ingest::build::{Phase, Progress};
 
@@ -18,14 +18,6 @@ use crate::render::{Style, counted, duration};
 /// (P-3, `T_PLAN`; placeholder). Without an estimate, a phase that took this long
 /// prints its line.
 pub(crate) const LONG_SECONDS: f64 = 5.0;
-
-/// Now, in nanoseconds since 1970-01-01 UTC, as provenance records hold times.
-pub(crate) fn now_ns() -> Option<i64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_nanos()).ok())
-}
 
 /// The first line of the result block (G-11), on standard error: `✓`, the name of the
 /// file made, `facts`, and the time.

@@ -2,7 +2,8 @@
 
 //! The whole-graph algorithms of `docs/api-sketch.md` § 3.2, each planned by
 //! `everygraph_engine::planner::plan` and carried out by `run::execute` on the lists
-//! the file holds (`run` says which each reads), in the session of its graph.
+//! the file holds (`run` says which each reads), in the session of its graph, through
+//! `everygraph_host` as the command line does.
 //!
 //! The streamed regime reads the data part in the read mode of its plan, from the file
 //! the graph holds open (`everygraph_io::FileRange`); the other regimes read the memory
@@ -18,18 +19,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
-use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryError, MemoryProbe, ReadModes, Reservation, untracked,
-};
-use everygraph_engine::hints::Hints;
-use everygraph_engine::planner::{self, Machine, Origin, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
-use everygraph_format::adjacency::AdjacencyEvents;
-use everygraph_format::container::{Container, Provenance, Section, Writer};
+use everygraph_core::{Budget, Memory, MemoryError, untracked};
+use everygraph_engine::planner::{self, Origin, Request};
+use everygraph_engine::run::{self, Call, Column, RunError, Session, Table};
+use everygraph_format::container::Container;
+use everygraph_host::{Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_io::CallClock;
 use everygraph_kernels::edge_map::Error as KernelError;
-use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::{Domain, Fact, is_valid};
 
 use crate::error::{self, Failure};
@@ -67,97 +64,20 @@ pub(crate) fn origin(name: &str) -> Origin {
     }
 }
 
-/// What the machine has (P-2): the cores and the memory this process may use, and the
-/// storage of `dir`.
-fn machine(dir: Option<&Path>) -> Machine {
-    Machine {
-        cores: everygraph_io::physical_cores(),
-        hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-        memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
-        storage: dir.and_then(everygraph_io::storage),
-        pages: everygraph_io::PAGES.rounding(),
-    }
-}
-
-/// The events of an adjacency, opened, with the reservation that holds them.
-type Opened<'a> = (AdjacencyEvents<'a>, Reservation);
-
-/// The data parts of a graph's adjacencies, the file's results as they are now, and the
-/// events of the entries that an operation counts, opened in the graph's budget.
-pub(crate) struct Parts<'a> {
-    results: Option<Container<Bytes>>,
-    out: Section<'a, Bytes>,
-    inn: Option<Section<'a, Bytes>>,
-    events: [Option<Opened<'a>>; 2],
-}
-
-impl<'a> Parts<'a> {
-    /// The parts of `g` that `op` reads.
-    pub(crate) fn of(g: &'a Shared, op: &Call) -> Result<Self, Failure> {
-        let file = g.file();
-        let counted = op
-            .needs(file.directed())
-            .is_ok_and(|n| n.reads(Rep::Events));
-        let open = |events: Result<Option<Opened<'a>>, OpenError>| {
-            events.map_err(|e| match e {
-                OpenError::Budget(refused) => error::budget(&refused, g.budget_bytes()),
-                other => Failure::new("CorruptFile").text("why", other),
-            })
-        };
-        let corrupt = |name, e: &dyn std::fmt::Display| {
-            Failure::new("CorruptFile")
-                .text("section", name)
-                .text("why", e)
-        };
-        // A file replaced by another graph keeps no result of this one.
-        let results = g
-            .reread()
-            .and_then(|s| Container::open(Bytes::Read(s)).ok())
-            .filter(|c| {
-                matches!(
-                    (c.graph_identity(), file.container().graph_identity()),
-                    (Ok(a), Ok(b)) if a == b
-                )
-            });
-        Ok(Self {
-            results,
-            out: file.data().map_err(|e| corrupt("adjacency.out", &e))?,
-            inn: match file.in_index() {
-                Some(_) => Some(file.in_data().map_err(|e| corrupt("adjacency.in", &e))?),
-                None => None,
-            },
-            events: if counted {
-                [
-                    open(file.events(g.memory()))?,
-                    open(file.in_events(g.memory()))?,
-                ]
-            } else {
-                [None, None]
-            },
-        })
-    }
-
-    /// Bytes the graph's budget holds for the events.
-    fn held(&self) -> u64 {
-        self.events.iter().flatten().map(|(_, r)| r.bytes()).sum()
-    }
-
-    /// The lists of `g` as `run::execute` reads them.
-    pub(crate) fn lists(&'a self, g: &'a Shared) -> Lists<'a, Bytes> {
-        let file = g.file();
-        Lists {
-            file: self.results.as_ref().unwrap_or(file.container()),
-            index: file.index(),
-            data: &self.out,
-            stream: g.stream().map(|s| s as &dyn ReadModes),
-            inn: file
-                .in_index()
-                .zip(self.inn.as_ref())
-                .map(|(i, d)| (i, d as &(dyn ByteSource + Sync))),
-            events: [0, 1].map(|i| self.events[i].as_ref().map(|(e, _)| e)),
-            directed: file.directed(),
-        }
-    }
+/// The parts of `g` that `op` reads: its data parts, its events, and its file read
+/// again for the results committed since it was opened.
+pub(crate) fn parts<'a>(g: &'a Shared, op: &Call) -> Result<Parts<'a, Bytes>, Failure> {
+    let results = g
+        .opened()
+        .reread()
+        .and_then(|s| Container::open(Bytes::Read(s)).ok());
+    Parts::of(g.opened(), results, op, g.memory()).map_err(|e| match e {
+        PartsError::Events(OpenError::Budget(refused)) => error::budget(&refused, g.budget_bytes()),
+        PartsError::Events(other) => Failure::new("CorruptFile").text("why", other),
+        PartsError::Section(name, e) => Failure::new("CorruptFile")
+            .text("section", name)
+            .text("why", e),
+    })
 }
 
 /// The plan of `op` on `g` as `asked`, for `session`, the graph's session, with what
@@ -170,35 +90,24 @@ impl<'a> Parts<'a> {
 pub(crate) fn plan(
     g: &Shared,
     op: &Call,
-    parts: &Parts<'_>,
+    parts: &Parts<'_, Bytes>,
     session: &Session,
     asked: Asked,
 ) -> Result<planner::Plan, Failure> {
-    let file = g.file();
-    let mut facts = g.facts().clone();
-    facts.stored = g.stream().map(|s| planner::Stored::of(s));
-    facts.hints = Hints::of(parts.lists(g).file, file.directed(), file.nodes())
-        .map_err(|e| failure(op, RunError::Stored(e), 0))?;
-    facts.held += parts.held();
-    let results = parts.lists(g).file;
-    let kept =
-        run::kept(results, op, file.directed(), file.nodes()).map_err(|e| failure(op, e, 0))?;
-    facts.kept = kept.is_some();
-    // A call plans against what the process's ledger has left, beside what this graph
-    // and its session hold already, which the plan counts (ADR 0031, "Promise 2"). Its
-    // default is the system's now, within that.
+    // Its default budget is the system's now, within what the process's ledger has left.
     let request = Request {
         memory: asked.memory,
         threads: asked.threads,
         ..Request::default()
     };
-    let request = session
-        .request(&parts.lists(g), request)
-        .within(graph::root(), g.held() + session.held_bytes());
-    let dir = g.path().and_then(Path::parent);
-    planner::plan(op, &facts, &machine(dir), &request)
-        .map(|p| p.with_measured(kept))
-        .map_err(|r| Failure::new("UsageError").text("document", r.to_json()))
+    let own = g.held() + session.held_bytes();
+    let machine = everygraph_host::machine(g.path().and_then(Path::parent));
+    parts
+        .plan(op, session, request, (graph::root(), own), &machine)
+        .map_err(|e| match e {
+            PlanError::Run(e) => failure(op, e, 0),
+            PlanError::Refused(r) => Failure::new("UsageError").text("document", r.to_json()),
+        })
 }
 
 /// Bytes the process's ledger holds for other graphs and other calls than `g` and its
@@ -216,71 +125,27 @@ pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
 pub(crate) fn execute(
     g: &Shared,
     plan: &planner::Plan,
-    parts: &Parts<'_>,
+    parts: &Parts<'_, Bytes>,
     session: &mut Session,
     (budget, memory): (&Budget, &Memory),
     (events, clock): (&Events, &CallClock),
 ) -> Result<(Computed, Option<String>), Failure> {
-    let started = now();
+    let started = everygraph_host::now_ns();
     let untracked = untracked::Measure::start();
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
-    let lists = parts.lists(g);
+    let lists = parts.lists();
     let mut output =
         run::execute(plan, &lists, memory, session, &begin, Some(clock)).map_err(fail)?;
     if !plan.kept() {
         output.run.measured(&budget.report(), &untracked);
     }
-    let unkept = match g.path() {
-        Some(path) if plan.stored() && !plan.kept() => {
-            keep(g, path, op, &output, started, memory).err()
-        }
-        _ => None,
-    };
+    let unkept = (g.path().is_some() && plan.stored() && !plan.kept())
+        .then(|| everygraph_host::keep(g.opened(), op, &output, started, memory).err())
+        .flatten();
     let computed = computed(output, memory).map_err(fail)?;
     Ok((computed, unkept))
-}
-
-/// Nanoseconds since 1970-01-01 UTC, for provenance.
-fn now() -> Option<i64> {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    i64::try_from(since.as_nanos()).ok()
-}
-
-/// Commits `output`, the result of `op` on the graph of `g`, to its file at `path`,
-/// unless another process writes it or it holds another graph now; the reason it could
-/// not.
-fn keep(
-    g: &Shared,
-    path: &Path,
-    op: &Call,
-    output: &Table,
-    started: Option<i64>,
-    memory: &Memory,
-) -> Result<(), String> {
-    let sink = everygraph_io::FileSink::open(path).map_err(|e| e.to_string())?;
-    let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
-    let graph = g
-        .file()
-        .container()
-        .graph_identity()
-        .map_err(|e| e.to_string())?;
-    if writer.graph_identity().ok() != Some(graph) {
-        return Err(format!("{} holds another graph now", path.display()));
-    }
-    let about = Provenance {
-        engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
-        started,
-        finished: now(),
-        ..Provenance::default()
-    };
-    let directed = g.file().directed();
-    run::store(&mut writer, op, (graph, directed), &about, output, memory)
-        .map_err(|e| e.to_string())?;
-    writer.commit().map(drop).map_err(|e| e.to_string())
 }
 
 /// A plan's refusal: its error document, and for a budget the facts the package writes

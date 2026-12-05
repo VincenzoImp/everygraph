@@ -9,28 +9,20 @@ use std::path::Path;
 
 use everygraph_core::{Memory, ReadError};
 use everygraph_format::container::{Container, ContainerError};
+use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::{Graph, OpenError};
-use everygraph_io::{FileSource, MmapSource};
+use everygraph_io::MmapSource;
 
 use crate::failure::{self, Failure};
 use everygraph_ingest::native;
 
-/// The committed part of the file at `path`, mapped: the range a probe of its header
-/// and table of contents gives.
-fn map(path: &Path) -> Result<(Container<FileSource>, MmapSource), Failure> {
-    let io = |e: &std::io::Error| failure::io("read", path, e).on_existing_file();
-    if path.is_dir() {
-        let e = std::io::Error::new(std::io::ErrorKind::IsADirectory, "it is a directory");
-        return Err(io(&e));
-    }
-    let file = File::open(path).map_err(|e| io(&e))?;
-    let probe = file
-        .try_clone()
-        .and_then(FileSource::from_file)
-        .map_err(|e| io(&e))?;
-    let probe = Container::open(probe).map_err(|e| container_error(path, &e))?;
-    let map = MmapSource::from_file_range(&file, probe.stable_range()).map_err(|e| io(&e))?;
-    Ok((probe, map))
+/// The file at `path`, held open, and its committed part, mapped
+/// (`everygraph_host::map`).
+fn map(path: &Path) -> Result<(File, MmapSource), Failure> {
+    everygraph_host::map(path).map_err(|e| match e {
+        MapError::Io(e) => failure::io("read", path, &e).on_existing_file(),
+        MapError::Container(e) => container_error(path, &e),
+    })
 }
 
 /// The container of the file at `path`, on a map of its committed part.
@@ -39,10 +31,8 @@ fn map(path: &Path) -> Result<(Container<FileSource>, MmapSource), Failure> {
 ///
 /// `IoError` when the file cannot be read; `CorruptFile` when it is not a container.
 pub(crate) fn container(path: &Path) -> Result<Container<MmapSource>, Failure> {
-    let (probe, map) = map(path)?;
-    probe
-        .with_source(map)
-        .map_err(|e| container_error(path, &e))
+    let (_, map) = map(path)?;
+    Container::open(map).map_err(|e| container_error(path, &e))
 }
 
 /// The graph file at `path`, its index held under `memory`, a budget of `budget`.
@@ -57,7 +47,30 @@ pub(crate) fn open(
     budget: u64,
 ) -> Result<Graph<MmapSource>, Failure> {
     let (_, map) = map(path)?;
-    Graph::open(map, memory).map_err(|e| match e {
+    Graph::open(map, memory).map_err(|e| open_error(path, e, budget))
+}
+
+/// The graph file at `path`, opened for a call under `memory`, a budget of `budget`,
+/// with its statistics and the file held open for the streams of a plan.
+///
+/// # Errors
+///
+/// As [`open`].
+pub(crate) fn for_call(
+    path: &Path,
+    memory: &Memory,
+    budget: u64,
+) -> Result<GraphFile<MmapSource>, Failure> {
+    let (file, map) = map(path)?;
+    GraphFile::open(map, Some((path.to_path_buf(), file)), memory).map_err(|e| match e {
+        FileError::Open(e) => open_error(path, e, budget),
+        FileError::Io(e) => failure::io("read", path, &e).on_existing_file(),
+    })
+}
+
+/// The failure for a graph file that cannot be opened within a budget of `budget`.
+fn open_error(path: &Path, e: OpenError, budget: u64) -> Failure {
+    match e {
         OpenError::Read(e) => {
             failure::io("read", path, &std::io::Error::other(e.to_string())).on_existing_file()
         }
@@ -65,7 +78,7 @@ pub(crate) fn open(
             failure::memory("Opening the graph", budget, None, &e).on_existing_file()
         }
         other => failure::corrupt(path, &other),
-    })
+    }
 }
 
 /// The failure for a container that cannot be opened or read.

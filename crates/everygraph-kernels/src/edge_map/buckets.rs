@@ -13,6 +13,12 @@
 //! bucket, so it costs `O(log key)` moves, where Julienne's fixed window of buckets costs
 //! `O(key / b + b)`.
 //!
+//! When bucket 0 is empty, the lowest bucket `j` that holds a node is split in one pass:
+//! `base` becomes the least key of bucket `j`'s range, not the least key held, and each
+//! node of bucket `j` moves to the bucket below `j` that its key gives from there. So a
+//! move reads a key once. Where keys are dense, as SSSP's, the two agree; elsewhere the
+//! nodes of the least key take a few more splits to reach bucket 0, each a move down.
+//!
 //! A change of key is not applied when it is made. [`Buckets::decreased`] marks the node
 //! when its bucket changes; the marks are applied at the next [`peek`](Buckets::peek)
 //! or [`pop`](Buckets::pop). A node may then sit in several buckets at once: each copy
@@ -131,7 +137,8 @@ impl<'g> Buckets<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] if a key is below [`base`](Self::base).
+    /// [`Error::Invalid`] if a key is below [`base`](Self::base). The buckets may not be
+    /// used after an error: a split may have moved some nodes already.
     pub fn peek(
         &mut self,
         key: impl Fn(Node<'g>) -> Option<u32> + Sync,
@@ -159,41 +166,51 @@ impl<'g> Buckets<'g> {
                 return Err(BELOW);
             }
         }
+        // Bucket 0 was empty, so each node it gets in this call has its key read here.
+        let checked = !self.filled[0].load(Relaxed);
         loop {
             let Some(j) = self.filled.iter().position(|f| f.load(Relaxed)) else {
                 return Ok(None);
             };
             let base = self.base;
             if j == 0 {
-                let kept = self.open[0].retain(|v| key(v) == Some(base));
-                if kept > 0 {
+                if checked || self.open[0].retain(|v| key(v) == Some(base)) > 0 {
                     self.ready = true;
                     return Ok(Some(base));
                 }
                 self.filled[0].store(false, Relaxed);
                 continue;
             }
-            let held_here = |v| key(v).filter(|&k| k < base || bucket(k, base) == j);
+            // The least key bucket `j` may hold. Its keys agree with `least` from bit
+            // `j − 1` up, so each node moves to a bucket below `j`, and a key above
+            // bucket `j` is in the same bucket from `least` as from `base`. The filter
+            // `bucket(k, base) == j` is needed: a node popped and added again with a
+            // higher key leaves an old copy in a lower bucket, whose key is now above it.
+            let least = (base >> (j - 1) | 1) << (j - 1);
+            let below = AtomicBool::new(false);
             let (lower, rest) = self.open.split_at_mut(j);
-            match rest[0].least(held_here) {
-                Some(least) if least < base => return Err(BELOW),
-                Some(least) => {
-                    // The keys of bucket `j` agree with `least` from bit `j − 1` up, so
-                    // each node moves to a bucket below `j`.
-                    self.base = least;
-                    let filled = &self.filled;
-                    rest[0].retain(|v| {
-                        if let Some(k) = held_here(v) {
-                            let b = bucket(k, least);
-                            lower[b].insert(v);
-                            raise(&filled[b]);
-                        }
-                        false
-                    });
+            let filled = &self.filled;
+            rest[0].retain(|v| {
+                match key(v) {
+                    Some(k) if k < base => raise(&below),
+                    Some(k) if bucket(k, base) == j => {
+                        let b = bucket(k, least);
+                        lower[b].insert(v);
+                        raise(&filled[b]);
+                    }
+                    _ => {}
                 }
-                None => rest[0].clear(),
+                false
+            });
+            if below.load(Relaxed) {
+                return Err(BELOW);
             }
             self.filled[j].store(false, Relaxed);
+            // A bucket of copies out of date moves nothing: the smallest key stays the
+            // last one returned.
+            if self.filled[..j].iter().any(|f| f.load(Relaxed)) {
+                self.base = least;
+            }
         }
     }
 
@@ -298,7 +315,10 @@ mod tests {
                 }
                 let mut out = Frontier::new(&plan, &memory).unwrap();
                 let mut round = 0;
+                let mut last = 0;
                 while let Some(k) = b.pop(key, &mut out).unwrap() {
+                    assert_eq!(b.base(), k, "seed {seed}");
+                    last = k;
                     let expect: Vec<u32> =
                         want.iter().take_while(|e| e.0 == k).map(|e| e.1).collect();
                     let got: Vec<u32> = out.nodes().unwrap().iter().map(|v| v.get()).collect();
@@ -324,11 +344,14 @@ mod tests {
                     round += 1;
                 }
                 assert!(want.is_empty(), "{} nodes never popped", want.len());
+                // Only out-of-date copies were left: the smallest key did not move.
+                assert_eq!(b.base(), last, "seed {seed}");
             });
         }
     }
 
-    /// A node put back with the current key comes out again with that key.
+    /// A node put back with the current key comes out again with that key; one that
+    /// leaves bucket 0 between two peeks does not.
     #[test]
     fn a_node_inserted_at_the_base_comes_out_again() {
         let offsets = [0_u64; 5];
@@ -345,8 +368,11 @@ mod tests {
             assert_eq!(b.peek(key).unwrap(), Some(5));
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(5));
             b.insert(plan.node(0).unwrap());
-            assert_eq!(b.pop(key, &mut out).unwrap(), Some(5));
+            assert_eq!(b.peek(key).unwrap(), Some(5));
+            // Node 0 waits in bucket 0 and leaves without a mark; another mark makes the
+            // next peek read the buckets again, and bucket 0 with them.
             live.fetch_and(!1, Relaxed);
+            b.insert(plan.node(3).unwrap());
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(9));
             assert_eq!(out.len(), 2);
             live.fetch_and(!0b110, Relaxed);
@@ -354,6 +380,36 @@ mod tests {
             live.store(0, Relaxed);
             assert_eq!(b.pop(key, &mut out).unwrap(), None);
             assert!(out.is_empty());
+        });
+    }
+
+    /// A node added again after its pop, with a key above an old copy's, comes out with
+    /// its new key (review of PR #662: the split filter is needed).
+    #[test]
+    fn a_node_added_again_with_a_higher_key_leaves_its_old_copy() {
+        let offsets = [0_u64; 4];
+        let csr = Raw::new(&offsets, &[]).unwrap();
+        let memory = Memory::unlimited();
+        Plan::with(&csr, &memory, Settings::default(), |plan| {
+            let keys = [AtomicU32::new(8), AtomicU32::new(100), AtomicU32::new(1)];
+            let live = AtomicU32::new(0b111);
+            let key = |v: Node<'_>| {
+                (live.load(Relaxed) >> v.get() & 1 == 1).then(|| keys[v.index()].load(Relaxed))
+            };
+            let mut b = Buckets::new(&plan, &memory).unwrap();
+            plan.all_nodes().for_each(|v| b.insert(v));
+            let mut out = Frontier::new(&plan, &memory).unwrap();
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(1));
+            live.fetch_and(!0b100, Relaxed);
+            keys[0].store(2, Relaxed);
+            b.decreased(plan.node(0).unwrap(), 8, 2);
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(2));
+            // Node 0 is added again with 50; its copy of key 8 is still in bucket 4.
+            keys[0].store(50, Relaxed);
+            b.insert(plan.node(0).unwrap());
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(50));
+            live.fetch_and(!0b001, Relaxed);
+            assert_eq!(b.pop(key, &mut out).unwrap(), Some(100));
         });
     }
 }

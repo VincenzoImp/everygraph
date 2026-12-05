@@ -31,8 +31,6 @@ KEPT = {
     "renumber": "m2-24-bp-ordering",
     # A constant of the map file's specification (docs/spec/egmap.md § 3.1).
     "TILE_PX": "specification",
-    # The in-direction of `run` (`--direction in|both`, refused today) reads it.
-    "in_stats": "--direction in",
     # Only tests call these; f2-34-f0-close-leftovers (#612) deletes them or names
     # a caller.
     "unbounded": "follow-up of the F0 close",

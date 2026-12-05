@@ -672,19 +672,24 @@ fn weight_and_time_columns_are_stored() {
     }
     let out = run(&dir, &["verify", "--deep", "edges.eg"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    // The weight column is not read by the operations yet: those that would weigh the
-    // edges refuse, as the Python package does, rather than count the edges instead.
-    for name in ["pagerank", "degrees"] {
-        let out = run(&dir, &["run", name, "edges.eg"]);
-        assert_eq!(out.status.code(), Some(2), "{name}: {}", stderr(&out));
-        assert!(
-            stderr(&out).contains("weight column amount"),
-            "{}",
-            stderr(&out)
-        );
+    // The weight column is not read by the operations yet: one that takes a weight
+    // refuses it by default, as the Python package does, rather than count the edges
+    // instead, and runs with --no-weight; the others run.
+    let out = run(&dir, &["run", "pagerank", "edges.eg"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("weight column amount") && stderr(&out).contains("--no-weight"),
+        "{}",
+        stderr(&out)
+    );
+    for args in [
+        &["run", "pagerank", "edges.eg", "--no-weight"][..],
+        &["run", "degrees", "edges.eg"],
+        &["run", "components", "edges.eg"],
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
     }
-    let out = run(&dir, &["run", "components", "edges.eg"]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 /// A weight column named like a column that `--duplicates sum` stores is refused before
