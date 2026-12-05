@@ -33,8 +33,8 @@ KEPT = {
     "TILE_PX": "specification",
     # The in-direction of `run` (`--direction in|both`, refused today) reads it.
     "in_stats": "--direction in",
-    # Only tests call these; a follow-up of the F0 close (#416) deletes them or names a
-    # caller once the test audit (#415) has landed in the tests that use them.
+    # Only tests call these; f2-34-f0-close-leftovers (#612) deletes them or names
+    # a caller.
     "unbounded": "follow-up of the F0 close",
     "raw_bytes": "follow-up of the F0 close",
     "is_clean": "follow-up of the F0 close",
