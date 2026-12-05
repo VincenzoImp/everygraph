@@ -119,3 +119,20 @@ class Operations:
 
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """
+
+    def triangles(self, *, use_direction: bool = False, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+        """The triangles through each node and its clustering coefficient, direction ignored.
+
+        Columns: `node`, `triangles`, `clustering`.
+            triangles: the triangles through the node
+            clustering: the fraction of the pairs of the node's neighbours that are joined; 0 below two neighbours
+
+        `meta` has:
+            triangles_total: the triangles of the graph
+            transitivity: the fraction of the paths of two edges that a third edge closes
+
+        Parameters:
+            use_direction: the clustering coefficient of each node of a directed graph, by the arcs among its neighbours (LDBC Graphalytics)
+
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        """

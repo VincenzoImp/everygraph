@@ -38,12 +38,14 @@ struct Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Key {
     Int(u64),
+    Signed(i64),
     Bytes(Vec<u8>),
 }
 
 fn rows_of(batch: &Batch) -> Vec<Row> {
     let key = |ids: &Ids, i: usize| match ids {
         Ids::Integer(v) => Key::Int(v[i]),
+        Ids::Signed(v) => Key::Signed(v[i]),
         Ids::String(s) => Key::Bytes(s.get(i).unwrap().to_vec()),
     };
     (0..batch.len())
@@ -89,10 +91,7 @@ fn expected(table: &Table) -> (Vec<Row>, u64) {
     let mut invalid = 0;
     for i in 0..table.rows() {
         let ids = match &table.ids {
-            TableIds::Int64(s, d) => {
-                let key = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok()).map(Key::Int);
-                key(s[i]).zip(key(d[i]))
-            }
+            TableIds::Int64(s, d) => s[i].map(Key::Signed).zip(d[i].map(Key::Signed)),
             TableIds::UInt32(s, d) => {
                 let key = |v: Option<u32>| v.map(|v| Key::Int(u64::from(v)));
                 key(s[i]).zip(key(d[i]))
@@ -201,7 +200,8 @@ fn text_rows(table: &Table) -> (Vec<Row>, Summary) {
         kind: table.kind.as_ref().map(|_| Column::from("k")),
         ids: match table.ids {
             TableIds::Strings(..) => IdType::String,
-            _ => IdType::Integer,
+            TableIds::Int64(..) => IdType::Signed,
+            TableIds::UInt32(..) => IdType::Integer,
         },
         time_unit: TimeUnit::Microseconds,
         on_invalid: OnInvalid::Skip,
@@ -349,7 +349,7 @@ fn fixture_rows(strings: bool) -> (Vec<Row>, u64) {
             if strings {
                 Key::Bytes(format!("u{v}").into_bytes())
             } else {
-                Key::Int(v)
+                Key::Signed(i64::try_from(v).unwrap())
             }
         };
         rows.push(Row {

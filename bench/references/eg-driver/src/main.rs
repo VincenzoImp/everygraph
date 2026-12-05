@@ -7,13 +7,15 @@
 //! and a load that does not hold the graph twice.
 //!
 //! ```text
-//! eg-driver --graph DIR --kernel pr64|cc|kcore|bfs|sssp --threads T
+//! eg-driver --graph DIR --kernel pr64|cc|kcore|tc|bfs|sssp --threads T
 //!     [--reps R] [--sources FILE] [--dump FILE]
 //! ```
 //!
 //! - `pr64`: PageRank in f64, damping 0.85, 20 iterations, tol 0 (strength included);
 //! - `cc`: components with hybrid sampling (`edge_map_bench --kernel cc`);
 //! - `kcore`: core numbers (Liu et al. SIGMOD 2025);
+//! - `tc`: triangles per node, clustering and transitivity; the result is the per-node
+//!   counts, and `triangles` in the line their total, as GAP and GBBS print it;
 //! - `bfs`: direction-optimizing BFS with parents (the output of GAP's and GBBS's BFS),
 //!   from each source of the file;
 //! - `sssp`: Δ-stepping from each source, the bucket width of the data rule (computed
@@ -46,6 +48,7 @@ use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::pagerank::{Graph, PageRank, pagerank, strength};
 use everygraph_kernels::sssp::{Sssp, delta, sssp};
 use everygraph_kernels::traversal::{Bfs, bfs};
+use everygraph_kernels::triangles::triangles;
 
 /// Reads little-endian words in blocks, so the peak is the array and one block.
 fn read_words<const W: usize, T>(path: &Path, from: fn([u8; W]) -> T) -> Vec<T> {
@@ -141,6 +144,11 @@ fn whole<S: Source>(plan: &Plan<'_, '_, S>, kernel: &str, memory: &Memory) -> Ou
             Output::u32s(wcc(plan, memory, options).expect("wcc").iter().map(load))
         }
         "kcore" => Output::u32s(kcore(plan, memory).expect("kcore").iter().copied()),
+        "tc" => {
+            let t = triangles(plan, memory, Settings::default()).expect("triangles");
+            let words = t.triangles.iter().copied().collect();
+            Output { words, width: 8 }
+        }
         other => panic!("unknown --kernel {other}"),
     }
 }
@@ -242,11 +250,16 @@ fn main() {
     println!(
         "{{\"tool\": \"everygraph\", \"kernel\": \"{kernel}\", \"graph\": \"{}\", \"threads\": {threads}, \
          \"sources\": {}, \"load_seconds\": {load}, \"seconds\": {seconds}, \"seconds_min\": {}, \
-         \"seconds_all\": [{}], \"hash\": \"{:016x}\"}}",
+         \"seconds_all\": [{}], \"hash\": \"{:016x}\"{}}}",
         graph.file_name().unwrap_or_default().to_string_lossy(),
         sources.len(),
         sorted[0],
         all.join(", "),
-        out.hash()
+        out.hash(),
+        if kernel == "tc" {
+            format!(", \"triangles\": {}", out.words.iter().sum::<u64>() / 3)
+        } else {
+            String::new()
+        }
     );
 }

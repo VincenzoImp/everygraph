@@ -44,6 +44,9 @@ fn main() {
     let reader = ParquetReader::open(source, &options, &memory).expect("a Parquet file");
     let sum = |ids: &Ids| match ids {
         Ids::Integer(v) => v.iter().fold(0_u64, |s, &x| s.wrapping_add(x)),
+        Ids::Signed(v) => v
+            .iter()
+            .fold(0_u64, |s, &x| s.wrapping_add(x.cast_unsigned())),
         Ids::String(s) => s.iter().map(|b| b.len() as u64).sum(),
     };
     let mut seconds = Vec::new();

@@ -760,7 +760,11 @@ to it.
   (or `neighbor`, `parent`, `source`, `target` where a row is about another node or an
   edge). Its Arrow type is the type of the input column: an integer column gives
   integers of the same type, a text column gives text (`utf8`), a binary column gives
-  binary, and arrays given to `eg.from_edges` give their own type.
+  binary, and arrays given to `eg.from_edges` give their own type. A text file has no
+  column types: decimal integers give `uint64`, or `int64` when some are negative; a
+  column that mixes negative integers with integers above 2^63 − 1 gives text, and the
+  summary says why (`design/DECISIONS.md`, "Negative integers as identifiers in a text
+  file").
 - **Hexadecimal identifiers.** Text recognized as hexadecimal is stored as fixed-width
   bytes (#34) and comes back as text: **lowercase**, with `0x` when the input used a
   prefix (`0x` or `0X`) and with none otherwise. UUIDs come back lowercase, with hyphens.
@@ -1152,7 +1156,7 @@ not only the same set of rows. Ties are broken by graph order (§ 2.2).
 | A null weight | Skipped in sums (a pair whose weights are all null weighs 0); a path does not use an edge whose cost is null. |
 | `direction=` on an undirected graph | Every value means the same: all neighbors. Not an error. |
 | `kcore()` or `triangles()` on a directed graph | Direction is ignored: each connected pair counts once; `meta["direction"]` is `"ignored"`. |
-| `communities(use_direction=True)` or `components(strong=True)` on an undirected graph | `Unsupported`: there is no direction to use. |
+| `communities(use_direction=True)`, `triangles(use_direction=True)` or `components(strong=True)` on an undirected graph | `Unsupported`: there is no direction to use. |
 | `g.window()` on a graph without a time column, or on a graph read with `duplicates="sum"` (the time of each event is gone) | `Unsupported` (`docs/spec/graph-semantics.md` § 7). |
 | A window whose start is after its end | `ValueError`. |
 | `path(a, a)` | Found, 0 hops, one node. |
@@ -1298,7 +1302,8 @@ class Graph:
     def components(self, *, strong: bool = False,
                    **run: Unpack[Run]) -> Table: ...
     def kcore(self, **run: Unpack[Run]) -> Table: ...
-    def triangles(self, **run: Unpack[Run]) -> Table: ...
+    def triangles(self, *, use_direction: bool = False,
+                  **run: Unpack[Run]) -> Table: ...
     def degrees(self, nodes: Nodes | None = None, *,
                 weight: bool | str = True,
                 **run: Unpack[Run]) -> Table: ...
@@ -1360,7 +1365,7 @@ file and returned from there the next time; on a view it is kept for the session
 | `pagerank()` | `node`, `pagerank` | Scores sum to 1. Stops when the sum of absolute changes between two iterations is below `tol` — not scaled by the number of nodes, unlike NetworkX — or after `max_iter` iterations; `meta` has `iterations` and `converged`, except for a result read back from the file, which does not record them yet (`f1-02-result-model`). `personalize`: restart at these nodes only; such a result is not kept in the file. `precision="low"`: 32-bit state, labelled, never chosen for you (§ 2.4). | #47 |
 | `components()` | `node`, `component` | Weakly connected components; `strong=True` for strongly connected ones (directed graphs only). Numbered from 0 by decreasing size (§ 2.12). `.sizes()` gives `component`, `nodes`; `meta["components"]` is their number. | #48 |
 | `kcore()` | `node`, `core` | The core number of each node, direction ignored (§ 2.13). `.sizes()` gives `core`, `nodes`; `meta["largest_core"]` is the largest core number. | #50 |
-| `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. | #51 |
+| `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. `use_direction=True` gives the clustering coefficient of LDBC Graphalytics instead (`node`, `clustering`): the arcs among a node's neighbours in either direction, over their ordered pairs; `Unsupported` on an undirected graph. | #51 |
 | `degrees(nodes=None)` | `node`, `in_degree`, `out_degree`, `degree`, `weighted` | For every node, or for the nodes given. Each counts **distinct neighbors**, however many edges join the pair (a pair is analysed once, `choices.md` A1): `in_degree` the nodes with an edge to it, `out_degree` the nodes it has an edge to, `degree` the nodes joined to it in either direction — so `degree` can be less than `in_degree + out_degree`. Undirected graphs have `degree` only. `weighted`, present when the graph has a weight: the sum of the weight (§ 2.4) over its pairs. On the whole graph they are made with the graph and cost nothing (#50); on a view they are the view's, computed by a planned pass. | #50, #90 |
 | `bfs(source)` | `node`, `distance`, `parent` | Hops from `source` to every node; null where unreachable. `max_hops` stops early. `parent`: § 2.12. `meta["hops"]` is the largest distance reached. Kept for the session only (§ 2.8). | #49 |
 | `top(by, n)` | `node`, the measure, `rank` | The `n` nodes with the highest value of a per-node measure: `"degree"`, `"in_degree"`, `"out_degree"`, `"weighted"`, `"pagerank"`, `"core"`, `"triangles"`, `"clustering"`. Computes the measure with default parameters if it is not stored. Ties and ranks: § 2.12. Same as `g.pagerank().top(n)` and so on. | #81 |

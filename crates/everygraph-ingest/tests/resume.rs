@@ -14,7 +14,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use everygraph_core::{Budget, Memory, MemorySource};
 use everygraph_format::container::{Input, Provenance};
@@ -97,6 +97,53 @@ impl Progress for StopAt {
     }
 }
 
+/// A caller that takes events late, as the Python package does on its own thread: a
+/// stop it asks for in answer to its `k`-th phase event (a begin or an end) is seen
+/// only once the build settles.
+struct Late {
+    k: usize,
+    taken: AtomicUsize,
+    asked: AtomicBool,
+    seen: AtomicBool,
+}
+
+impl Late {
+    fn new(k: usize) -> Self {
+        Self {
+            k,
+            taken: AtomicUsize::new(0),
+            asked: AtomicBool::new(false),
+            seen: AtomicBool::new(false),
+        }
+    }
+
+    fn take(&self) {
+        if self.taken.fetch_add(1, Ordering::Relaxed) + 1 == self.k {
+            self.asked.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Progress for Late {
+    fn begin(&self, _: Phase, _: Option<u64>) {
+        self.take();
+    }
+
+    fn end(&self, _: Phase, _: u64) {
+        self.take();
+    }
+
+    fn stopped(&self) -> bool {
+        self.seen.load(Ordering::Relaxed)
+    }
+
+    fn settle(&self) {
+        if self.asked.load(Ordering::Relaxed) {
+            self.seen.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// What one run made, or why it did not; and the phases it found kept.
 type Ran = (Result<(Vec<u8>, Report), WriteError>, Option<Vec<Phase>>);
 
@@ -132,12 +179,15 @@ fn run_on<F: Store>(
         Output::File(&out),
         Provenance::default(),
         progress,
-        &|| true,
+        &|| !progress.stopped(),
     );
     match written {
         Ok((_, report, _)) => (Ok((std::fs::read(&out).unwrap(), report)), Some(kept)),
         Err(e) => {
-            if matches!(e, WriteError::Build(BuildError::Stopped)) {
+            if matches!(
+                e,
+                WriteError::Build(BuildError::Stopped) | WriteError::Withdrawn
+            ) {
                 let _ = job.stop();
             } else {
                 let _ = job.fail(false);
@@ -225,6 +275,46 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
             assert_eq!(names(&root), ["g.eg"], "{case}");
             std::fs::remove_file(root.join("g.eg")).unwrap();
         }
+    }
+}
+
+/// C-2, C-3 and G-18 for a caller that takes events late: a stop asked for at any
+/// phase event keeps exactly the phases that ended at or before it, the graph takes its
+/// name only when no stop was asked, and the same job then continues from what was kept
+/// to the bytes of an uninterrupted build.
+#[test]
+fn a_late_stop_at_any_event_keeps_the_phases_ended_before_it() {
+    let root = dir("late");
+    let (text, graph, budget) = (small(), GraphOptions::default(), (64 << 20, 2));
+    let (reference, _) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
+    let (reference, _) = reference.unwrap();
+    std::fs::remove_file(root.join("g.eg")).unwrap();
+    // Each phase sends a begin and an end: event `k` comes after `k / 2` ends.
+    for k in 1..=2 * PHASES.len() {
+        let (stopped, _) = run_on(Quick, &text, graph, &root, budget, &Late::new(k));
+        assert!(
+            matches!(
+                stopped,
+                Err(WriteError::Build(BuildError::Stopped) | WriteError::Withdrawn)
+            ),
+            "event {k}: {stopped:?}"
+        );
+        // `reading` alone keeps nothing, and `checking` is never kept.
+        let expected = match k / 2 {
+            0 | 1 => vec![],
+            ended => PHASES[..ended.min(3)].to_vec(),
+        };
+        let mut left = names(&root);
+        if !expected.is_empty() {
+            assert!(left.remove(0).starts_with(".everygraph-"), "event {k}");
+        }
+        let partial = expected.contains(&Phase::Building);
+        assert_eq!(left, ["g.eg.partial"][..usize::from(partial)], "event {k}");
+        let (again, kept) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
+        assert_eq!(kept, Some(expected), "event {k}");
+        assert!(again.unwrap().0 == reference, "event {k}: other bytes");
+        assert_eq!(names(&root), ["g.eg"], "event {k}");
+        std::fs::remove_file(root.join("g.eg")).unwrap();
     }
 }
 
@@ -411,6 +501,17 @@ fn each_check_of_r7_decides_what_is_kept() {
         assert!(names(&root).is_empty(), "{name}: {:?}", names(&root));
     }
 
+    // A layout that needs exactly the budget fits it.
+    let root = dir("r7-layout-fits");
+    stopped_in_building(&root);
+    edit(&root, &|m| {
+        m["phases"][1]["layout"]["memory_bytes"] = (1_u64 << 30).into();
+    });
+    let job = open(&root, &small(), 1 << 30).unwrap();
+    assert!(job.found().restarts.is_empty());
+    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    drop(job);
+
     // A damaged partial graph: `building` again, the dictionary kept.
     let root = dir("r7-partial");
     let (stopped, _) = run_on(
@@ -436,6 +537,136 @@ fn each_check_of_r7_decides_what_is_kept() {
     let job = open(&root, &small(), 1 << 30).unwrap();
     assert_eq!(job.found().restarts, [Restart::Missing(Phase::Building)]);
     assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    // The damaged partial graph is not used, so it is removed (C-3).
+    assert!(!partial.exists());
+}
+
+/// When the kept work stopped, as the next run and the list of other scratch give it:
+/// the stop the manifest records, else the end of its last phase, else its start.
+#[test]
+fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
+    let cases: [(serde_json::Value, [i64; 2], i64); 3] = [
+        (7_000.into(), [3_000, 2_000], 7_000),
+        (serde_json::Value::Null, [3_000, 2_000], 3_000),
+        (serde_json::Value::Null, [2_000, 3_000], 3_000),
+    ];
+    for (i, (stop, finished, expected)) in cases.into_iter().enumerate() {
+        let root = dir(&format!("stopped-at-{i}"));
+        stopped_in_building(&root);
+        let path = job_dir(&root).join("manifest.json");
+        let mut m: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        m["started"] = 1_000.into();
+        m["stopped"] = stop;
+        for (phase, at) in finished.into_iter().enumerate() {
+            assert_eq!(m["phases"][phase]["state"], "done");
+            m["phases"][phase]["finished"] = at.into();
+        }
+        std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+        let listed = others(&root, &root.join("none"));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].stopped, Some(expected), "{i}");
+        let job = Job::open_in(
+            Quick,
+            &root,
+            &spec(
+                &small(),
+                GraphOptions::default(),
+                &root.join("g.eg"),
+                1 << 30,
+                1,
+            ),
+            &StopAt::new(None),
+        )
+        .unwrap();
+        assert_eq!(job.found().stopped, Some(expected), "{i}");
+    }
+    // No phase done and no stop: its start.
+    let root = dir("stopped-at-start");
+    stopped_in_building(&root);
+    let path = job_dir(&root).join("manifest.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    m["started"] = 1_000.into();
+    m["stopped"] = serde_json::Value::Null;
+    m["phases"] = serde_json::json!([]);
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    assert_eq!(others(&root, &root.join("none"))[0].stopped, Some(1_000));
+}
+
+/// R-7, a kept file: it is used exactly when its length and XXH3-128 are those its
+/// manifest records, whatever its size about the 1 MiB pieces it is read in, and a
+/// change to any one byte, the last of a piece included, makes its checkpoint again.
+#[test]
+fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
+    let open = |root: &Path| {
+        Job::open_in(
+            Quick,
+            root,
+            &spec(
+                &small(),
+                GraphOptions::default(),
+                &root.join("g.eg"),
+                1 << 30,
+                1,
+            ),
+            &StopAt::new(None),
+        )
+        .unwrap()
+    };
+    const MIB: usize = 1 << 20;
+    for len in [1, MIB - 1, MIB, MIB + 1, 3 * MIB + 5] {
+        let root = dir(&format!("kept-hash-{len}"));
+        stopped_in_building(&root);
+        // `blocks` replaced by other bytes, and their length and hash recorded.
+        let mut bytes = vec![0_u8; len];
+        let mut x = len as u64;
+        for b in &mut bytes {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            *b = (x >> 56) as u8;
+        }
+        let blocks = job_dir(&root).join("blocks");
+        std::fs::write(&blocks, &bytes).unwrap();
+        let path = job_dir(&root).join("manifest.json");
+        let mut m: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let file = m["phases"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|p| p["files"].as_array_mut().into_iter().flatten())
+            .find(|f| f["name"] == "blocks")
+            .unwrap();
+        file["bytes"] = len.into();
+        file["hash"] = format!("{:032x}", xxhash_rust::xxh3::xxh3_128(&bytes)).into();
+        std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+        let job = open(&root);
+        assert_eq!(
+            job.found().kept,
+            [Phase::Reading, Phase::Identifiers],
+            "{len}"
+        );
+        assert!(job.found().restarts.is_empty(), "{len}");
+        let _ = job.stop();
+        let mut at = [0, len / 2, len - 1, MIB - 1, MIB, 3 * MIB];
+        at.sort_unstable();
+        for at in at.into_iter().filter(|&at| at < len) {
+            let mut damaged = bytes.clone();
+            damaged[at] ^= 1;
+            std::fs::write(&blocks, &damaged).unwrap();
+            let job = open(&root);
+            assert_eq!(
+                job.found().restarts,
+                [Restart::Missing(Phase::Reading)],
+                "{len} {at}"
+            );
+            assert!(job.found().kept.is_empty(), "{len} {at}");
+            drop(job);
+            // Each damage is tried on the job as it was.
+            stopped_in_building(&root);
+            std::fs::write(&blocks, &bytes).unwrap();
+            std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+        }
+    }
 }
 
 /// R-10 and R-9: other scratch with no live owner is listed and never removed, by any
@@ -888,6 +1119,43 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         std::fs::read(job_dir(&root).join("manifest.json")).unwrap(),
         manifest
     );
+
+    // Stopped in `checking`: the partial graph is kept beside the scratch, whose bytes
+    // are those of the files in it.
+    let root = dir("stop-checks-partial");
+    let (stopped, _) = run_on(
+        Quick,
+        &small(),
+        GraphOptions::default(),
+        &root,
+        (64 << 20, 1),
+        &StopAt::new(Some(Phase::Checking)),
+    );
+    assert!(matches!(
+        stopped,
+        Err(WriteError::Build(BuildError::Stopped))
+    ));
+    let here = Spec {
+        output: root.join("g.eg").display().to_string(),
+        ..spec.clone()
+    };
+    let stopped = Job::open_in(Quick, &root, &here, &StopAt::new(Some(Phase::Reading)));
+    let Err(JobError::Stopped(left)) = stopped else {
+        panic!("{stopped:?}")
+    };
+    // Compared as files: a run names it by its canonical path (`\\?\` on Windows).
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
+    assert_eq!(
+        left.partial.as_deref().map(canonical),
+        Some(canonical(&root.join("g.eg.partial")))
+    );
+    let scratch: u64 = names(&job_dir(&root))
+        .iter()
+        .filter(|n| !["lock", "manifest.json"].contains(&n.as_str()))
+        .map(|n| std::fs::metadata(job_dir(&root).join(n)).unwrap().len())
+        .sum();
+    assert!(scratch > 0);
+    assert_eq!(left.bytes, scratch);
 
     let root = dir("stop-copy");
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());

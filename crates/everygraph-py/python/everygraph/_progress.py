@@ -7,6 +7,7 @@ first and one `result`, `stopped` or `error` event last (G-16)."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -68,6 +69,9 @@ class Progress:
         self.peak = 0
         self.lines: list[str] = []
         self.shown = False
+        self.kept: list[str] = []
+        self.scratch: dict[str, Any] | None = None
+        self.partial: str | None = None
 
     def _head(self, kind: str) -> dict[str, Any]:
         return {"event": kind, "schema": 1, "job": self.job, "operation": self.operation, "t": max(self.t, 0.0)}
@@ -175,13 +179,30 @@ class Progress:
         self._send({**self._head("warning"), "code": code, "message": message, "why": why,
                     "ways_forward": [], "continuing": continuing})
 
+    def left(self, kept: list[str], scratch: str | None, scratch_bytes: int, partial: str | None) -> None:
+        """What a stopped job keeps for the same call (C-3): its finished phases, its
+        scratch directory and its bytes, and the partial graph; told before `stopped`."""
+        self.kept = kept
+        self.scratch = None if scratch is None else {"path": _shown(scratch), "bytes": scratch_bytes}
+        self.partial = None if partial is None else _shown(partial)
+
+    def _during(self) -> str:
+        """The phase a stop drops: the running one, else the one after the last that
+        ended."""
+        if self.current is not None:
+            return self.current
+        ended = [p for p in self.finished if p in self.phases]
+        if not ended:
+            return self.phases[0] if self.phases else self.operation
+        return self.phases[min(self.phases.index(ended[-1]) + 1, len(self.phases) - 1)]
+
     def stopped(self, reason: str, call: str, written: str) -> None:
         """The stop event (G-16, G-18) before what stopped the call propagates; with
         `progress=True`, the stop block of § 5.4, whose `written` line is `written`."""
-        during = self.current or (self.phases[0] if self.phases else self.operation)
+        during = self._during()
         if self.current is not None:
             self._send(self._event(self.current, "stopped", self.done.get(self.current, 0), None), quiet=True)
-        dropped = [p for p in self.phases if p in self.started and p not in self.finished]
+        discard = ([self.scratch["path"]] if self.scratch else []) + ([self.partial] if self.partial else [])
         self._send(
             {
                 **self._head("stopped"),
@@ -189,13 +210,13 @@ class Progress:
                     "reason": reason,
                     "during": during,
                     "fraction": None,
-                    "kept": [],
-                    "dropped": dropped,
-                    "scratch": None,
-                    "partial": None,
+                    "kept": self.kept,
+                    "dropped": [during],
+                    "scratch": self.scratch,
+                    "partial": self.partial,
                     "written": [],
                     "resume": {"python": call, "command": ""},
-                    "discard": [],
+                    "discard": discard,
                 },
             },
             quiet=True,
@@ -203,14 +224,20 @@ class Progress:
         if self.printing:
             first = ("Stopped at your request" if reason == "interrupt"
                      else "Stopped by an exception") + f", during {during}."
-            finished = ", ".join(self.finished) or "nothing"
-            print("\n".join([
+            kept = ", ".join(self.kept) or "nothing"
+            if self.scratch is not None:
+                kept += f" · {_text.size(self.scratch['bytes'])} of scratch in {self.scratch['path']}"
+            lines = [
                 first, "",
-                f"  kept      {finished}",
+                f"  kept      {kept}",
                 f"  dropped   {during} — that phase starts again from its beginning",
                 f"  written   {written}", "",
                 "  continue:  run the same call again",
-            ]), file=sys.stderr, flush=True)
+            ]
+            if discard:
+                what = [f"the directory {discard[0]}", *discard[1:]] if self.scratch else discard
+                lines.append(f"  discard:   delete {' and '.join(what)}")
+            print("\n".join(lines), file=sys.stderr, flush=True)
 
     def _send(self, event: dict[str, Any], quiet: bool = False) -> None:
         if self.sink is None:
@@ -236,3 +263,14 @@ class Progress:
             print("\n".join(self.lines), file=sys.stderr, flush=True)
             self.lines.clear()
         self.shown = True
+
+
+def _shown(path: str) -> str:
+    """`path` relative to the working directory when it is inside it, else absolute
+    (§ 5.4, `discard:`)."""
+    cwd = os.path.realpath(os.getcwd())
+    try:
+        inside = os.path.commonpath([cwd, path]) == cwd
+    except ValueError:  # another drive
+        inside = False
+    return os.path.relpath(path, cwd) if inside else path

@@ -37,8 +37,8 @@
 //! # Columns
 //!
 //! Only columns at the top of the schema, neither nested nor repeated, are read. Ids are
-//! integers (`INT32`, `INT64`, signed or unsigned) or bytes (`BYTE_ARRAY`,
-//! `FIXED_LEN_BYTE_ARRAY`); a negative id is an invalid row, as in a text file. A weight
+//! integers (`INT32`, `INT64`: signed ones give [`Ids::Signed`], unsigned ones
+//! [`Ids::Integer`]) or bytes (`BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY`). A weight
 //! is any integer or floating-point column, read as a 64-bit float. A time is a
 //! `TIMESTAMP` (milliseconds, microseconds or nanoseconds, the last truncated), a
 //! `DATE`, an `INT96` timestamp, or a number in [`ParquetOptions::time_unit`]. The type
@@ -126,7 +126,8 @@ pub struct ParquetLayout {
     pub kind: Option<usize>,
     /// Positions of the extra columns, in the order of [`Batch::extra`].
     pub extra: Vec<usize>,
-    /// [`IdType::Integer`] or [`IdType::String`], from the type of the id columns.
+    /// [`IdType::Integer`], [`IdType::Signed`] or [`IdType::String`], from the type of
+    /// the id columns.
     pub ids: IdType,
     /// Rows of the file, as its row groups declare them.
     pub rows: u64,
@@ -140,8 +141,6 @@ pub struct ParquetLayout {
 pub enum ProblemKind {
     /// The value is null.
     Null,
-    /// The id is a negative integer.
-    Negative,
     /// The time is too far from 1970 to be held in microseconds.
     TimeOutOfRange,
 }
@@ -163,7 +162,6 @@ impl fmt::Display for Problem {
         let column = &self.column;
         match self.kind {
             ProblemKind::Null => write!(f, "{column} is null"),
-            ProblemKind::Negative => write!(f, "{column} is negative"),
             ProblemKind::TimeOutOfRange => write!(f, "{column} is too far from 1970"),
         }
     }
@@ -320,8 +318,10 @@ const fn codec_bytes(codec: Codec, page: usize) -> usize {
 /// How an id column is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
-    /// An integer id.
-    Integer,
+    /// An unsigned integer id.
+    Unsigned,
+    /// A signed integer id.
+    Signed,
     /// An id of bytes.
     Bytes,
 }
@@ -648,7 +648,8 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     fn empty_batch(&self) -> Batch {
         let ids = || match self.plan.source.1 {
             Role::Bytes => Ids::String(Strings::default()),
-            _ => Ids::Integer(Vec::with_capacity(self.step)),
+            Role::Signed => Ids::Signed(Vec::with_capacity(self.step)),
+            Role::Unsigned => Ids::Integer(Vec::with_capacity(self.step)),
         };
         let p = &self.plan;
         Batch {
@@ -762,16 +763,15 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
 
 /// An id of a row.
 enum Id<'a> {
-    Integer(u64),
+    Unsigned(u64),
+    Signed(i64),
     Bytes(&'a [u8]),
 }
 
 fn id(cell: Option<Cell<'_>>) -> Result<Id<'_>, ProblemKind> {
     match cell.ok_or(ProblemKind::Null)? {
-        Cell::Int(v) => u64::try_from(v)
-            .map(Id::Integer)
-            .map_err(|_| ProblemKind::Negative),
-        Cell::Unsigned(v) => Ok(Id::Integer(v)),
+        Cell::Int(v) => Ok(Id::Signed(v)),
+        Cell::Unsigned(v) => Ok(Id::Unsigned(v)),
         Cell::Bytes(b) => Ok(Id::Bytes(b)),
         Cell::Float(_) | Cell::Int96(_) => unreachable!("refused at open"),
     }
@@ -779,7 +779,8 @@ fn id(cell: Option<Cell<'_>>) -> Result<Id<'_>, ProblemKind> {
 
 fn push_id(ids: &mut Ids, id: Id<'_>) {
     match (ids, id) {
-        (Ids::Integer(v), Id::Integer(x)) => v.push(x),
+        (Ids::Integer(v), Id::Unsigned(x)) => v.push(x),
+        (Ids::Signed(v), Id::Signed(x)) => v.push(x),
         (Ids::String(s), Id::Bytes(b)) => s.push_bytes(b),
         _ => unreachable!("both id columns have the same type"),
     }
@@ -939,8 +940,10 @@ fn select(
     let bytes = |l: Leaf| matches!(l.physical, Physical::ByteArray | Physical::Fixed(_));
     let id_role = |f: usize, what: &str| {
         let l = leaf(f, what)?;
-        if integer(l) {
-            Ok(Role::Integer)
+        if integer(l) && l.logical == Logical::Unsigned {
+            Ok(Role::Unsigned)
+        } else if integer(l) {
+            Ok(Role::Signed)
         } else if bytes(l) {
             Ok(Role::Bytes)
         } else {
@@ -1008,10 +1011,10 @@ fn select(
         time,
         kind,
         extra,
-        ids: if source_role == Role::Bytes {
-            IdType::String
-        } else {
-            IdType::Integer
+        ids: match source_role {
+            Role::Unsigned => IdType::Integer,
+            Role::Signed => IdType::Signed,
+            Role::Bytes => IdType::String,
         },
         rows: 0,
         row_groups: 0,

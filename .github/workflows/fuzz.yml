@@ -6,16 +6,20 @@
 # al., CCS'18), so these runs are never cited as one.
 #
 # Nightly and by hand:
-# - nightly: 1 hour per target; the grown corpus, shrunk with `cmin`, is uploaded as an
+# - nightly: 1 hour per target, then `tools/fuzz.sh merge`: of the new inputs, only those
+#   that add coverage over the committed corpus are kept; the corpus is uploaded as an
 #   artifact;
-# - corpus: the new entries of those corpora, committed on a branch `fuzz-corpus-RUN`,
-#   and a pull request from it when the repository lets workflows open one (Settings >
-#   Actions > General, "Allow GitHub Actions to create and approve pull requests");
-#   otherwise the run's summary names the branch to open it from;
+# - corpus: those new inputs, with the ones of earlier nights not yet on main, committed
+#   on one standing branch `fuzz-corpus` (replaced each night), and a pull request from
+#   it when none is open and the repository lets workflows open one (Settings > Actions >
+#   General, "Allow GitHub Actions to create and approve pull requests"); otherwise the
+#   run's summary names the branch. With nothing new, the branch is deleted;
 # - canary: `adjacency` built with a planted off-by-one, fuzzed from an empty corpus;
 #   the bug must be found, and the time it took goes into the run's summary. That time
 #   checks the harness; it is not evidence about the fuzzer;
 # - miri: the `adjacency` corpus under Miri, for the `unsafe` SIMD decoders.
+# - issue: a failed run opens an issue per failed job, or comments on the open one, with
+#   the inputs that crashed (.github/actions/report-failure).
 # The replay of every corpus, its release-build comparison and the 5-minute runs of a
 # pull request are in ci.yml.
 
@@ -59,10 +63,10 @@ jobs:
         run: |
           rustup toolchain install "$(cat tools/nightly-toolchain)" --profile minimal
           command -v cargo-fuzz || cargo install cargo-fuzz --version 0.13.2 --locked
-      - name: tools/fuzz.sh run ${{ matrix.target }} 3600, then cmin
+      - name: tools/fuzz.sh run ${{ matrix.target }} 3600, then merge
         run: |
           tools/fuzz.sh run "${{ matrix.target }}" 3600
-          tools/fuzz.sh cmin "${{ matrix.target }}"
+          tools/fuzz.sh merge "${{ matrix.target }}"
       - name: Upload what crashed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -70,15 +74,15 @@ jobs:
           name: fuzz-artifacts-${{ matrix.target }}
           path: crates/*/fuzz/artifacts/
           if-no-files-found: ignore
+      # Only after the merge: a failed run's new inputs were not checked for coverage.
       - name: Upload the corpus
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus-${{ matrix.target }}
           path: crates/*/fuzz/corpus/${{ matrix.target }}/
 
   corpus:
-    name: New corpus entries, on a branch
+    name: New corpus entries, on the standing branch
     needs: nightly
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
@@ -92,13 +96,17 @@ jobs:
         with:
           pattern: fuzz-corpus-*
           path: ${{ runner.temp }}/corpora
-      - name: Commit the new entries and open a pull request
+      - name: Commit the new entries on the branch fuzz-corpus
         env:
           GH_TOKEN: ${{ github.token }}
           CORPORA: ${{ runner.temp }}/corpora
-          BRANCH: fuzz-corpus-${{ github.run_id }}
+          BRANCH: fuzz-corpus
         run: |
           set -euo pipefail
+          # The entries of earlier nights that main does not have yet.
+          if git fetch -q origin "$BRANCH"; then
+            git checkout FETCH_HEAD -- crates/*/fuzz/corpus
+          fi
           # Each artifact holds CRATE/fuzz/corpus/TARGET (the path after the wildcard of
           # crates/*/...); file names are content hashes, so a new name is a new input.
           for artifact in "$CORPORA"/*/; do
@@ -109,17 +117,19 @@ jobs:
           git add crates/*/fuzz/corpus
           if git diff --cached --quiet; then
             echo "No new corpus entries." >> "$GITHUB_STEP_SUMMARY"
+            git push -q origin --delete "$BRANCH" 2>/dev/null || true
             exit 0
           fi
           bot="github-actions[bot]"
           email="41898282+github-actions[bot]@users.noreply.github.com"
           git -c user.name="$bot" -c user.email="$email" commit -q \
-            -m "Fuzz corpora: new entries of the nightly run ${{ github.run_id }}" \
+            -m "Fuzz corpora: new entries that add coverage, up to the nightly run ${{ github.run_id }}" \
             -m "Signed-off-by: $bot <$email>"
-          git push -q origin "HEAD:refs/heads/$BRANCH"
+          git push -q --force origin "HEAD:refs/heads/$BRANCH"
           echo "New corpus entries: $(git show --stat --format= HEAD | tail -1), on branch $BRANCH." >> "$GITHUB_STEP_SUMMARY"
-          if ! gh pr create --head "$BRANCH" --title "Fuzz corpora: new entries" \
-            --body "New entries of the nightly fuzz run ${{ github.run_id }} (issue #191). A pull request opened by a workflow starts no checks: close and reopen it to run them."; then
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ] &&
+            ! gh pr create --head "$BRANCH" --title "Fuzz corpora: new entries" \
+              --body "New entries of the nightly fuzz runs that add coverage over the committed corpus (issue #191). The workflow replaces this branch each night. A pull request opened by a workflow starts no checks: close and reopen it to run them."; then
             echo "Opening a pull request was refused; open one from $BRANCH." >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -172,3 +182,45 @@ jobs:
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: tools/fuzz.sh miri adjacency
+
+  issue:
+    name: open or update an issue (failed run)
+    needs: [nightly, corpus, canary, miri]
+    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      # Only the details are lost if no input crashed.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: fuzz-artifacts-*
+          path: ${{ runner.temp }}/crashed
+      # Each input as base64 when it is small, so that the issue keeps it after the
+      # artifact expires.
+      - name: The inputs that crashed
+        run: |
+          cd "$RUNNER_TEMP/crashed" 2>/dev/null || exit 0
+          find . -type f | sort | while read -r f; do
+            # ./fuzz-artifacts-TARGET/CRATE/fuzz/artifacts/TARGET/crash-HASH
+            path="crates/${f#./*/}"
+            crate="${path#crates/}"; crate="${crate%%/*}"
+            target="$(basename "$(dirname "$f")")"
+            echo "- \`$path\`, $(wc -c < "$f") bytes; reproduce with \`cd crates/$crate && cargo +\$(cat ../../tools/nightly-toolchain) fuzz run $target FILE\`"
+            if [ "$(wc -c < "$f")" -le 4096 ]; then
+              printf '  <details><summary>base64</summary>\n\n  ```\n%s\n  ```\n  </details>\n' "$(base64 -w 76 "$f" | sed 's/^/  /')"
+            fi
+          done > "$RUNNER_TEMP/details.md"
+          [ -s "$RUNNER_TEMP/details.md" ] && sed -i '1i Inputs that crashed (artifacts `fuzz-artifacts-TARGET` of the run):\n' "$RUNNER_TEMP/details.md"
+          true
+      - uses: ./.github/actions/report-failure
+        with:
+          details: ${{ runner.temp }}/details.md

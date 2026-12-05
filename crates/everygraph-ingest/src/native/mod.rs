@@ -402,9 +402,11 @@ impl<F: Store> Drop for Partial<'_, F> {
 /// is kept, each kept as it finishes. The graph is committed with `provenance`, read
 /// back and checked ([`build::check`], the phase `checking`), and put at `output`. A
 /// file is written as `PATH.partial` and renamed over `PATH` only once checked and only
-/// if `keep()` says so, asked just before; a failure or a withdrawal at any point leaves
-/// a file already at `PATH` as it was. What the build spills goes to `scratch`: the
-/// job's own, or in a test one that fails on purpose.
+/// if `keep()` says so, asked just before, once `progress` has taken every event
+/// ([`Progress::settle`]); a failure or a withdrawal at any point leaves a file already
+/// at `PATH` as it was. A phase whose end `progress` was sent is kept in `job`; a stop
+/// asked for at an event before that end keeps nothing of it. What the build spills
+/// goes to `scratch`: the job's own, or in a test one that fails on purpose.
 ///
 /// The caller ends the job when this fails: [`Job::stop`] for
 /// [`BuildError::Stopped`], [`Job::fail`] otherwise. On success the job's directory is
@@ -435,8 +437,13 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
         progress.begin(Phase::Checking, None);
         let checked = source()?;
         let sections = u64::try_from(checked.sections).unwrap_or(u64::MAX);
-        progress.end(Phase::Checking, sections);
+        build::finish(progress, Phase::Checking, sections)?;
         Ok::<_, WriteError>(checked)
+    };
+    // Asked once the caller has taken every event, the last one included.
+    let named = || {
+        progress.settle();
+        keep()
     };
     let keys = || -> Result<Keys<'_, F::Source>, WriteError> {
         if !job.kept(Phase::Identifiers) {
@@ -454,7 +461,7 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
             let (sink, report) = unfinished.commit(provenance)?;
             let bytes = sink.into_inner();
             let done = checked(&|| build::check(MemorySource::new(&bytes[..]), memory, progress))?;
-            if !keep() {
+            if !named() {
                 return Err(WriteError::Withdrawn);
             }
             job.succeed_in_memory();
@@ -487,7 +494,7 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
                 .map_err(io_error(&partial_path))?;
             let done = checked(&|| build::check(&written, memory, progress))?;
             drop(written);
-            if !keep() {
+            if !named() {
                 return Err(WriteError::Withdrawn);
             }
             job.succeed(&partial_path, path)?;

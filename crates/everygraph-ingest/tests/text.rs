@@ -25,6 +25,7 @@ type Row = (
 fn id_text(ids: &Ids, i: usize) -> String {
     match ids {
         Ids::Integer(v) => format!("#{}", v[i]),
+        Ids::Signed(v) => format!("#{}", v[i]),
         Ids::String(s) => String::from_utf8_lossy(s.get(i).unwrap()).into_owned(),
     }
 }
@@ -364,8 +365,12 @@ fn integer_ids_reject_overflow_instead_of_wrapping() {
         [
             (2, ProblemKind::TooLarge),
             (3, ProblemKind::NotAnInteger),
-            (4, ProblemKind::NotAnInteger)
+            (4, ProblemKind::Negative)
         ]
+    );
+    assert_eq!(
+        summary.problems[2].to_string(),
+        "column 1 is negative, in a column read as unsigned integers from its first lines"
     );
     assert_eq!(
         summary.problems[0].to_string(),
@@ -386,6 +391,81 @@ fn auto_ids_fall_back_to_strings() {
             .ids,
         IdType::String
     );
+}
+
+#[test]
+fn signed_ids_reject_values_outside_i64() {
+    let text = b"9223372036854775807 0\n9223372036854775808 0\n-9223372036854775808 -0\n\
+        -9223372036854775809 0\n- 0\n99999999999999999999 0\n";
+    let options = TextOptions {
+        ids: IdType::Signed,
+        ..TextOptions::default()
+    };
+    let (_, rows, summary) = read(text, &options);
+    let rows: Vec<_> = rows.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+    assert_eq!(
+        rows,
+        [
+            ("#9223372036854775807", "#0"),
+            ("#-9223372036854775808", "#0")
+        ]
+    );
+    let kinds: Vec<_> = summary.problems.iter().map(|p| (p.line, p.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (2, ProblemKind::OutsideI64),
+            (4, ProblemKind::OutsideI64),
+            (5, ProblemKind::NotAnInteger),
+            (6, ProblemKind::OutsideI64)
+        ]
+    );
+    assert_eq!(
+        summary.problems[0].to_string(),
+        "column 1 is not between -9223372036854775808 and 9223372036854775807"
+    );
+}
+
+/// A small unsigned value, one above `i64::MAX`, or a negative one.
+fn decimal_id() -> impl proptest::strategy::Strategy<Value = i128> {
+    proptest::prop_oneof![
+        0_i128..1000,
+        (1_i128 << 63)..(1_i128 << 64),
+        i128::from(i64::MIN)..0,
+    ]
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+    /// Auto detection of decimal identifiers: unsigned when none is negative, signed
+    /// when some are and all fit in an `i64`, text that says why when they mix negative
+    /// values with values above `i64::MAX`. Every row reads back as written.
+    #[test]
+    fn auto_ids_choose_the_integer_type_that_holds_every_value(
+        rows in proptest::collection::vec([decimal_id(), decimal_id()], 1..30)
+    ) {
+        let text: String = rows.iter().map(|r| format!("{},{}\n", r[0], r[1])).collect();
+        let (layout, read_rows, summary) = read(text.as_bytes(), &TextOptions::default());
+        let values = || rows.iter().flatten();
+        let negative = values().any(|&v| v < 0);
+        let above_i64 = values().any(|&v| v > i128::from(i64::MAX));
+        let (ids, mark) = match (negative, above_i64) {
+            (false, _) => (IdType::Integer, "#"),
+            (true, false) => (IdType::Signed, "#"),
+            (true, true) => (IdType::String, ""),
+        };
+        proptest::prop_assert_eq!(layout.ids, ids);
+        proptest::prop_assert_eq!(layout.ids_mixed_sign, negative && above_i64);
+        proptest::prop_assert_eq!(layout.ids_note().is_some(), negative && above_i64);
+        proptest::prop_assert_eq!(summary.invalid_rows, 0);
+        let expected: Vec<_> = rows
+            .iter()
+            .map(|r| (format!("{mark}{}", r[0]), format!("{mark}{}", r[1])))
+            .collect();
+        let got: Vec<_> = read_rows.into_iter().map(|r| (r.0, r.1)).collect();
+        proptest::prop_assert_eq!(got, expected);
+    }
 }
 
 #[test]
@@ -534,6 +614,8 @@ fn every_source_and_tuning_agree_on_generated_inputs() {
         ".5",
         "2024-01-02",
         "18446744073709551616",
+        "-9223372036854775809",
+        "-7",
         "aaaaaaaaaaaaaaaaaaaa",
     ];
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
@@ -561,12 +643,18 @@ fn every_source_and_tuning_agree_on_generated_inputs() {
         extra: vec![2.into()],
         ..TextOptions::default()
     };
-    for case in 0..120 {
+    let signed = TextOptions {
+        delimiter: Delimiter::Byte(b','),
+        header: Header::Absent,
+        ids: IdType::Signed,
+        ..TextOptions::default()
+    };
+    for case in 0..160 {
         let len = usize::try_from(next() % 60).unwrap();
         let text: String = (0..len)
             .map(|_| TOKENS[usize::try_from(next() % widen(TOKENS.len())).unwrap()])
             .collect();
-        let options = [&csv, &ws, &strings][case % 3];
+        let options = [&csv, &ws, &strings, &signed][case % 4];
         assert_same_everywhere(text.as_bytes(), options);
     }
 }
