@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! What the counting allocator compares a block with: every reservation made before it,
-//! by any ledger and on any thread (issue #588). One test only, as in `counting.rs`.
+//! by any ledger and on any thread (issue #588). One test, on the main thread, as in
+//! `counting.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -9,6 +10,7 @@ use std::sync::{Arc, Barrier};
 
 use everygraph_core::{Memory, MemoryKind, Pages};
 use everygraph_memtest::counting::{self, Counting};
+use everygraph_memtest::harness;
 use everygraph_memtest::ledger::Ledger;
 
 #[global_allocator]
@@ -18,7 +20,13 @@ const THREADS: usize = 8;
 const ROUNDS: usize = 20_000;
 const BLOCK: usize = 64 << 10;
 
-#[test]
+fn main() {
+    harness::main(
+        stringify!(a_block_is_compared_with_every_reservation_made_before_it),
+        a_block_is_compared_with_every_reservation_made_before_it,
+    );
+}
+
 fn a_block_is_compared_with_every_reservation_made_before_it() {
     assert!(counting::installed());
     let ledger = || Arc::new(Ledger::new(None, Pages::HEAP, None));
