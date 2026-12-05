@@ -759,6 +759,35 @@ proptest! {
 }
 
 /// The statistics sum of a `float64` column of `xs`.
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    /// What `verify --deep` reads of every value (`Column::check_values`) does not
+    /// depend on how the rows are cut: in batches of 2^15 rows, read 2^13 rows at a
+    /// time, a column gives the statistics computed here and the digest of the same
+    /// column in batches of 2^10.
+    #[test]
+    fn checked_values_do_not_depend_on_batches(
+        t in 0..TYPES.len(),
+        rows in 8_000usize..20_000,
+        nullable: bool,
+        seed: u64,
+    ) {
+        let ty = TYPES[t];
+        let checked = |batch_rows| {
+            let (case, read) = run_case(ty, rows, batch_rows, nullable, seed, false);
+            let column = Column::open(&read.layout, Mem::new(read.column)).unwrap();
+            let (stats, digest) = column.check_values().unwrap();
+            (case, stats.as_ref().map(key), digest)
+        };
+        let (case, stats, digest) = checked(1 << 15);
+        let (_, small_stats, small_digest) = checked(1 << 10);
+        prop_assert_eq!(stats, oracle(ty, &case).as_ref().map(key));
+        prop_assert_eq!(small_stats, stats);
+        prop_assert_eq!(small_digest, digest);
+    }
+}
+
 fn float_sum(xs: &[f64]) -> f64 {
     let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
     let spec = ColumnSpec::new("s", ColumnType::Float64, xs.len() as u64);
