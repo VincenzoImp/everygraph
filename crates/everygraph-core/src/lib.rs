@@ -124,3 +124,5 @@ pub const fn widen(value: usize) -> u64 {
 pub const fn usize_of(value: u32) -> usize {
     value as usize
 }
+
+// CI duration measurement for #572; never merged.
