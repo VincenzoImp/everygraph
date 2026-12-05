@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryAccountant, MemoryProbe, ReadModes, Reservation, untracked,
+    Budget, ByteSource, Memory, MemoryError, MemoryProbe, ReadModes, Reservation, untracked,
 };
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Origin, Request};
@@ -28,6 +28,7 @@ use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, Provenance, Section, Writer};
 use everygraph_ingest::graph::OpenError;
 use everygraph_io::CallClock;
+use everygraph_kernels::edge_map::Error as KernelError;
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::{Domain, Fact, is_valid};
 
@@ -184,50 +185,20 @@ pub(crate) fn plan(
         run::kept(results, op, file.directed(), file.nodes()).map_err(|e| failure(op, e, 0))?;
     facts.kept = kept.is_some();
     // A call plans against what the process's ledger has left, beside what this graph
-    // and its session hold already, which the plan counts (ADR 0031, "Promise 2").
-    // A budget asked for above the process's raises it once the plan fits.
-    let root = graph::root();
-    let (budget, from) = asked.memory.unwrap_or((root.limit(), Origin::Default));
-    // The plan counts the process's part of the reserve, which the root holds already.
-    let room = root
-        .limit()
-        .max(budget)
-        .saturating_sub(root.used())
-        .saturating_add(g.held() + session.held_bytes() + everygraph_core::PROCESS_RESERVE);
-    // Without a figure of the system's or a budget of the user's, the plan takes the
-    // smallest budget that fits.
-    let unbounded = asked.memory.is_none() && root.limit() == graph::NO_LIMIT;
+    // and its session hold already, which the plan counts (ADR 0031, "Promise 2"). Its
+    // default is the system's now, within that.
     let request = Request {
-        memory: (!unbounded).then_some((budget.min(room), from)),
+        memory: asked.memory,
         threads: asked.threads,
-        elsewhere: held_elsewhere(g, session),
         ..Request::default()
     };
-    let request = session.request(&parts.lists(g), request);
+    let request = session
+        .request(&parts.lists(g), request)
+        .within(graph::root(), g.held() + session.held_bytes());
     let dir = g.path().and_then(Path::parent);
     planner::plan(op, &facts, &machine(dir), &request)
         .map(|p| p.with_measured(kept))
         .map_err(|r| Failure::new("UsageError").text("document", r.to_json()))
-}
-
-/// The budget of the run of `plan` and its claim on the process's ledger: what the
-/// plan's ledger and its peak leave beside what the graph holds in its own budget and
-/// what `session` keeps beside the run. The limit leaves out the reserve, which no
-/// ledger counts. The claim keeps the call's part of it, its threads and page tables,
-/// so that the process's ledger holds it for the call; the process's own part is held
-/// once by the root ([`graph::root`]).
-pub(crate) fn budget_of(
-    g: &Shared,
-    plan: &planner::Plan,
-    parts: &Parts<'_>,
-    session: &Session,
-) -> (u64, u64) {
-    let beside = g.facts().held + parts.held() + session.held_beside(plan);
-    let limit = plan.ledger().saturating_sub(beside);
-    let claim = plan
-        .peak_bytes()
-        .saturating_sub(beside + everygraph_core::PROCESS_RESERVE);
-    (limit, claim)
 }
 
 /// Bytes the process's ledger holds for other graphs and other calls than `g` and its
@@ -328,24 +299,13 @@ pub(crate) fn refused(r: &planner::Refusal, elsewhere: u64) -> Failure {
     }
 }
 
-/// The refusal of a call whose plan fitted but whose `claim` the process's ledger no
-/// longer has: other calls took it meanwhile, and hold `elsewhere` bytes.
-pub(crate) fn claim_refused(plan: &planner::Plan, claim: u64, elsewhere: u64) -> Failure {
-    error::budget(
-        &everygraph_core::InsufficientBudget::new(
-            plan.call().name(),
-            claim,
-            graph::root().available(),
-        ),
-        plan.budget(),
-    )
-    .count("held_elsewhere_bytes", elsewhere)
-    .count("process_budget_bytes", graph::root().limit())
-}
-
-/// The failure of `op` within a budget of `budget` bytes.
+/// The failure of `op` within a budget of `budget` bytes. A reservation that the ledger
+/// refused during the run is a refusal at a checkpoint (`docs/ux-contract.md` P-22).
 fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
     match e {
+        RunError::Kernel(e @ KernelError::Memory(MemoryError::Budget(_))) => {
+            error::kernel(op.name(), e, budget).text("when", "checkpoint")
+        }
         RunError::Kernel(e) => error::kernel(op.name(), e, budget),
         RunError::Unsupported(why) => Failure::new("Unsupported")
             .text("operation", op.name())

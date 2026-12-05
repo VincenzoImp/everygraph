@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Admission (ADR 0031, "Promise 2" and step 1): what an admitted plan may hold is taken
+//! from the process's ledger in one reservation, before any work, as `DuckDB`'s buffer
+//! manager reserves memory for an operator and Spark's memory manager grants execution
+//! memory to a task. Two calls admitted at once cannot both get memory that only one can
+//! have, and a call that was admitted is not refused later because another call took its
+//! memory. There is no arbiter between calls: a call that the ledger cannot serve plans
+//! again against what the ledger has left, and runs on that plan or is refused before
+//! any work.
+//!
+//! The reservation is the whole of what the plan counts and the ledger does not hold
+//! yet: its peak when the plan runs ([`Band::Run`]), its budget when the plan is decided
+//! at its checkpoint ([`Band::Checkpoint`]), where what the run needs is not known
+//! before. Every caller admits through [`Plan::admit`], into a ledger made by
+//! [`process_ledger`]; none computes a claim.
+
+use std::sync::Arc;
+
+use everygraph_core::{
+    Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
+};
+
+use super::{Band, Force, Plan, Refusal, Request, plan};
+use crate::run::Session;
+
+/// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
+/// holds the process's own part of the reserve (`docs/ux-contract.md` P-21) once, for as
+/// long as the process runs: every plan counts that part, and no call claims it.
+///
+/// # Errors
+///
+/// [`InsufficientBudget`] when the budget is less than that part: every call would be
+/// refused.
+pub fn process_ledger(budget: u64, pages: Pages) -> Result<Arc<Budget>, InsufficientBudget> {
+    let root = Budget::new(budget).with_pages(pages);
+    root.try_reserve("the process itself", MemoryKind::Anonymous, PROCESS_RESERVE)?;
+    Ok(Arc::new(root))
+}
+
+/// What an admitted call holds of the process's ledger: the budget of its run, with its
+/// claim. Dropping it gives the ledger what is left of the claim; what the call still
+/// holds (its result, a representation its session keeps) stays reserved.
+#[derive(Debug)]
+pub struct Grant {
+    plan: Plan,
+    budget: Arc<Budget>,
+    beside: u64,
+}
+
+impl Grant {
+    /// The plan that was admitted: the plan asked for, or when another call took its
+    /// memory meanwhile, the plan of the same call in what the ledger had left.
+    #[must_use]
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    /// The budget of the run.
+    #[must_use]
+    pub fn budget(&self) -> &Arc<Budget> {
+        &self.budget
+    }
+
+    /// The accountant of the run.
+    #[must_use]
+    pub fn memory(&self) -> Memory {
+        Memory::from(Arc::clone(&self.budget))
+    }
+
+    /// The most the plan's holders held in the ledger so far: the peak of the run's
+    /// budget, and what the ledger held beside it for the open graph and the session.
+    #[must_use]
+    pub fn peak(&self) -> u64 {
+        self.budget.peak().saturating_add(self.beside)
+    }
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        self.budget.settle();
+    }
+}
+
+impl Plan {
+    /// Admits the run of this plan into `root`, the process's ledger, which already
+    /// holds the process's part of the reserve, the open graph's indexes and what
+    /// `session` keeps: reserves at once what the plan counts beyond those, after
+    /// `session` has dropped what the plan drops. A budget the caller asked for above
+    /// the ledger's limit raises the limit first (P-17).
+    ///
+    /// When the ledger does not have the claim, another graph or call took it since the
+    /// plan was made: the call is planned again in what the ledger had left, and that
+    /// plan is admitted, or is the refusal.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of this plan, or of the plan in what the ledger has left: before any
+    /// work, with the smallest budget that fits.
+    pub fn admit(&self, root: &Arc<Budget>, session: &mut Session) -> Result<Grant, Box<Refusal>> {
+        let mut plan = self.clone();
+        // Each round plans in strictly less than the round before: it ends admitted, or
+        // refused at the latest below the smallest budget of the call.
+        loop {
+            if let Some(refusal) = plan.refusal() {
+                return Err(Box::new(refusal.clone()));
+            }
+            if let Some((asked, _)) = plan.request.memory {
+                root.raise_to(asked);
+            }
+            session.drop_for(&plan);
+            let beside = plan.graph.held.saturating_add(session.held_bytes());
+            let held = beside.saturating_add(PROCESS_RESERVE);
+            let granted = match plan.band() {
+                Band::Checkpoint => plan.budget,
+                Band::Run | Band::Refused => plan.peak_bytes(),
+            };
+            let limit = plan.ledger().saturating_sub(beside);
+            match Budget::within(root, limit, granted.saturating_sub(held)) {
+                Ok(budget) => {
+                    return Ok(Grant {
+                        plan,
+                        budget: Arc::new(budget),
+                        beside,
+                    });
+                }
+                Err(refused) => plan = plan.within(refused.available.saturating_add(held)),
+            }
+        }
+    }
+
+    /// The plan of the same call when the process's ledger can give it `room` bytes at
+    /// most, and its session has dropped what this plan drops.
+    fn within(&self, room: u64) -> Self {
+        let was = self.request.room.unwrap_or(self.budget);
+        let request = Request {
+            // What the call lost, the others hold.
+            elsewhere: self
+                .request
+                .elsewhere
+                .saturating_add(was.saturating_sub(room)),
+            room: Some(room.min(self.budget.saturating_sub(1))),
+            held: self
+                .request
+                .held
+                .iter()
+                .filter(|h| !self.drops(h.rep))
+                .copied()
+                .collect(),
+            ..self.request.clone()
+        };
+        self.again(&request)
+    }
+
+    /// The same run at its checkpoint, where it has counted that each holder named in
+    /// `counted` holds exactly these bytes: the same function plans it again, on the
+    /// threads and with the regime and the tier it runs with. It fits, or is the refusal
+    /// at the checkpoint, with the exact smallest budget.
+    #[must_use]
+    #[expect(
+        clippy::iter_cloned_collect,
+        reason = "a name and a count for each holder the kernel counted: a handful"
+    )]
+    pub fn counted(&self, counted: &[(&'static str, u64)]) -> Self {
+        let request = Request {
+            memory: Some((self.budget, self.budget_from)),
+            room: None,
+            counted: Some(counted.iter().copied().collect()),
+            force: Force {
+                regime: Some(self.regime),
+                tier: Some(self.tier),
+                threads: Some(self.threads),
+                ..self.request.force
+            },
+            ..self.request.clone()
+        };
+        self.again(&request)
+    }
+
+    /// The plan of the same call on the same graph and machine, as `request` asks.
+    fn again(&self, request: &Request) -> Self {
+        // A budget above the machine was refused when this plan was made, and no
+        // request made here asks for more.
+        plan(&self.call, &self.graph, &self.machine, request)
+            .expect("a budget this plan already had")
+    }
+}
