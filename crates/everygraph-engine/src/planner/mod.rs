@@ -18,7 +18,7 @@
 //! - **The regime** (DESIGN D11, ADR 0031 step 2, ux-contract § 3.2): `in_memory` when
 //!   every holder fits the budget and the graph's data part is in memory: a graph that
 //!   was never written, a data part the page cache holds, or one it can keep beside the
-//!   run ([`page_cache`]: M, what the operating system could give the page cache beside
+//!   run (`page_cache`: M, what the operating system could give the page cache beside
 //!   the run, is at least the data bytes S). The data part is read through the graph
 //!   file's memory map, whose pages the budget never counts (`docs/api-sketch.md`
 //!   § 2.4). Otherwise an operation that scans is `streamed` when the stream's readers
