@@ -130,7 +130,7 @@ once the planner tests read `export/` (`f1-07`).
 
 - Windows-only failures reached `dev` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
 - Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
-- After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` and `docs/tools/check_adrs.py` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
+- Issue bodies cite items by name, not by line number, because lines move.
 - A window script that runs official suites back to back is refused from the second suite
   on: the first suite's own load trips the idle gate. Wait for the 1-minute load to fall
   between suites, and take `rc=$?` before any `$(…)` in the log line.

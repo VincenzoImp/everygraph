@@ -37,8 +37,7 @@ Section numbers are stable: issues and documents cite them as "CLAUDE.md § N".
 
 1. Read `docs/STATE.md`.
 2. Check reality against it: `git status`, `git log -5`, `gh pr list`, `gh run list -L 5`.
-3. Run `python3 plan/next.py` (issues whose dependencies are closed) and
-   `python3 plan/board.py sync` (board in line with GitHub).
+3. Run `python3 plan/next.py` (issues whose dependencies are closed).
 4. Only then pick work. If STATE.md and reality disagree, fix STATE.md first.
 
 Where truth lives; when two documents disagree, correct the one later in this list:
@@ -61,7 +60,6 @@ them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
   epic) one `risk:` and one `size:` label, in that order, then any other (`later` last).
   `plan/labels.json` says what each means. A title names the outcome, without a type or
   milestone prefix; only epics and milestone closes start with the milestone.
-- When an issue starts, mark it on the board (`python3 plan/board.py doing N`).
 
 **Pull requests**
 

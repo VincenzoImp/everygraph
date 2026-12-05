@@ -112,6 +112,6 @@ A measurable condition.
 `docs/tools/check_adrs.py` checks that this index, the ADR files and the decision table of
 `docs/DESIGN.md` agree, that each ADR has the required sections and a known status, that
 every cited issue exists in `plan/published.json` and every cited `lab/` path exists. It
-also fails when a closed issue (`plan/closed.json`, written by `plan/board.py sync`) is
-still cited in a "Closed by" or in a DESIGN.md status cell, and when a DESIGN.md status
-cell calls an accepted ADR proposed.
+also fails when a closed issue (`gh issue list --state closed`; skipped with a notice
+when `gh` is offline) is still cited in a "Closed by" or in a DESIGN.md status cell, and
+when a DESIGN.md status cell calls an accepted ADR proposed.

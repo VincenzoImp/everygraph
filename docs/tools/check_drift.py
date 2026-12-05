@@ -4,12 +4,14 @@
 Checks:
   1. Code under crates/, tools/ and bench/ names no closed issue: a `TODO(#N)` tag, a #N
      in a string literal or an `issues/N` link fails when N is closed and the same line
-     names no open issue. Closed issues are those of plan/closed.json (written by
-     `plan/board.py sync`) and those that --closes names ("Closes #N" in a pull request).
+     names no open issue. Closed issues are those GitHub lists as closed (`gh`) and
+     those that --closes names ("Closes #N" in a pull request).
   2. No open issue under plan/issues/ cites a line number of a file in the repository
      ("l. 85", "lines 3-4", "path.rs:447", "#L12"): line numbers go stale after a
      refactor, so cite the item (function, type, section) instead. A line of code
      outside the repository (a cited paper's code) may keep its number.
+  Checks 1 and 2 need the closed issues: when `gh` is offline or not logged in, they are
+  skipped with a notice.
   3. The CI table of CONTRIBUTING.md ("## CI") has one row per workflow file under
      .github/workflows/, and each row names an existing file.
 
@@ -27,6 +29,9 @@ import pathlib
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import check_adrs  # noqa: E402  (the closed issues, from GitHub)
 
 # (path, issue number or cited text) -> the open pull request that removes it.
 WAITING = {}
@@ -55,13 +60,13 @@ def tracked(root):
         return [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()]
 
 
-def issue_sets(root, closes):
+def issue_sets(root, closes, closed):
+    """The published issues, the closed ones (with those `closes` names) and the open ones;
+    the last two are None when `closed` is None."""
     published = json.loads((root / "plan" / "published.json").read_text())
-    closed_file = root / "plan" / "closed.json"
-    if not closed_file.exists():
-        raise SystemExit("plan/closed.json is missing: run `python3 plan/board.py sync`")
-    closed = set(json.loads(closed_file.read_text()))
-    closed |= {int(n) for n in CLOSING.findall(closes or "")}
+    if closed is None:
+        return published, None, None
+    closed = set(closed) | {int(n) for n in CLOSING.findall(closes or "")}
     open_ = {n for n in published.values() if n not in closed}
     return published, closed, open_
 
@@ -132,12 +137,16 @@ def check_ci_table(root):
     return out
 
 
-def check(root, closes="", waiting=WAITING):
+def check(root, closes="", waiting=WAITING, closed=None):
+    """Errors and a summary. `closed` is the set of closed issues; None asks GitHub."""
     files = tracked(root)
-    published, closed, open_ = issue_sets(root, closes)
-    findings = (check_code(root, files, closed, open_)
-                + check_issue_lines(root, files, published, closed)
-                + check_ci_table(root))
+    if closed is None:
+        closed = check_adrs.closed_issues(root)
+    published, closed, open_ = issue_sets(root, closes, closed)
+    findings = check_ci_table(root)
+    if closed is not None:
+        findings = (check_code(root, files, closed, open_)
+                    + check_issue_lines(root, files, published, closed) + findings)
     errors, used = [], set()
     for path, line, key, msg in findings:
         if (path, key) in waiting:
@@ -147,8 +156,9 @@ def check(root, closes="", waiting=WAITING):
     for path, key in sorted(waiting.keys() - used):
         errors.append(f"{path}: WAITING lists '{key}' (PR #{waiting[path, key]}), which is "
                       f"no longer found; remove the entry")
-    summary = (f"{len(open_)} open and {len(closed)} closed issues, "
-               f"{len(used)} findings waiting on open pull requests")
+    issues = (f"{len(open_)} open and {len(closed)} closed issues" if closed is not None
+              else "no issues (gh offline)")
+    summary = f"{issues}, {len(used)} findings waiting on open pull requests"
     return errors, summary
 
 
