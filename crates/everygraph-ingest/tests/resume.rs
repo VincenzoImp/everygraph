@@ -1053,7 +1053,12 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
     let Err(JobError::Stopped(left)) = stopped else {
         panic!("{stopped:?}")
     };
-    assert_eq!(left.partial, Some(root.join("g.eg.partial")));
+    // Compared as files: a run names it by its canonical path (`\\?\` on Windows).
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
+    assert_eq!(
+        left.partial.as_deref().map(canonical),
+        Some(canonical(&root.join("g.eg.partial")))
+    );
     let scratch: u64 = names(&job_dir(&root))
         .iter()
         .filter(|n| !["lock", "manifest.json"].contains(&n.as_str()))
