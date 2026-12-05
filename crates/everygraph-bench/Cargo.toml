@@ -49,6 +49,7 @@ regex-lite = "0.1"
 everygraph-core = { path = "../everygraph-core" }
 everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
+everygraph-host = { path = "../everygraph-host" }
 everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }

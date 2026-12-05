@@ -22,7 +22,6 @@ use std::fs::File;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, ReadModes, Reservation};
 use everygraph_format::adjacency::AdjacencyEvents;
@@ -40,11 +39,6 @@ use everygraph_engine::run::{self, Call, Lists, RunError, Session, Table};
 /// against the machine, so each call takes the smallest budget that fits its plan
 /// (`docs/ux-contract.md` P-11).
 pub const NO_LIMIT: u64 = u64::MAX;
-
-/// Attempts to take the writer of a graph file that another process holds, with waits
-/// doubling from the first.
-const KEEP_ATTEMPTS: u32 = 6;
-const FIRST_WAIT: Duration = Duration::from_millis(50);
 
 /// Why the file at a path could not be mapped.
 #[derive(Debug)]
@@ -377,12 +371,14 @@ pub enum PlanError {
 }
 
 /// Commits `output`, the result of `op` on the graph of `file`, computed from `started`
-/// on, to the file at its path, unless it holds another graph now; another process that
-/// writes it is waited for, a few seconds at most. The provenance names this engine.
+/// on, to the file at its path, unless it holds another graph now. The provenance names
+/// this engine.
 ///
 /// # Errors
 ///
-/// Why the result could not be kept, in words.
+/// Why the result could not be kept, in words. A file that another writer holds is
+/// refused at once, with what `FileSink::open` says of it: nothing waits
+/// (`design/DECISIONS.md`, "A second writer on a graph file is refused").
 pub fn keep<S: ByteSource + Sync>(
     file: &GraphFile<S>,
     op: &Call,
@@ -396,18 +392,7 @@ pub fn keep<S: ByteSource + Sync>(
         .container()
         .graph_identity()
         .map_err(|e| e.to_string())?;
-    let mut wait = FIRST_WAIT;
-    let mut attempt = 1;
-    let sink = loop {
-        match FileSink::open(path) {
-            Err(e) if e.kind() == io::ErrorKind::ResourceBusy && attempt < KEEP_ATTEMPTS => {
-                std::thread::sleep(wait);
-                wait *= 2;
-                attempt += 1;
-            }
-            other => break other.map_err(|e| e.to_string())?,
-        }
-    };
+    let sink = FileSink::open(path).map_err(|e| e.to_string())?;
     let mut writer = Writer::update(sink).map_err(|e| e.to_string())?;
     if writer.graph_identity().ok() != Some(graph) {
         return Err(format!(

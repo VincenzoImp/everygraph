@@ -180,7 +180,10 @@ pub(crate) fn subcommands(listing: &[Listed], verb: Verb) -> Vec<Command> {
                             .action(ArgAction::SetTrue),
                     );
             }
-            <args::Common as clap::Args>::augment_args(cmd)
+            match verb {
+                Verb::Run => <args::Common as clap::Args>::augment_args(cmd),
+                Verb::Explain => <args::Planned as clap::Args>::augment_args(cmd),
+            }
         })
         .collect()
 }
@@ -310,8 +313,8 @@ pub(crate) fn help(listing: &[Listed], verb: Verb) -> String {
         common.extend([
             (
                 "--top N",
-                "the N rows of the largest values in the last column, ranked \
-                 (default: the first 10 rows on a terminal)",
+                "the N rows of the largest values in the last column that is not of \
+                 nodes, ranked (default: the first 10 rows on a terminal)",
             ),
             ("--dry-run", "print the plan, and run and write nothing"),
             (

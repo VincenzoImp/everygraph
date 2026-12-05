@@ -460,6 +460,7 @@ dependencies = [
  "everygraph-core",
  "everygraph-engine",
  "everygraph-format",
+ "everygraph-host",
  "everygraph-ingest",
  "everygraph-io",
  "everygraph-kernels",

@@ -79,6 +79,29 @@ pub(crate) struct Common {
     pub(crate) progress: Progress,
 }
 
+/// The options of `explain`, which writes nothing and shows no progress: those of
+/// [`Common`] that change a plan, and `--json`.
+#[derive(Clone, Debug, clap::Args)]
+pub(crate) struct Planned {
+    #[arg(long, short = 'm', value_name = "SIZE", value_parser = memory)]
+    memory: Option<(u64, String)>,
+    #[arg(long, short = 't', value_name = "N", value_parser = threads)]
+    threads: Option<NonZeroUsize>,
+    #[arg(long)]
+    json: bool,
+}
+
+impl From<Planned> for Common {
+    fn from(p: Planned) -> Self {
+        Self {
+            memory: p.memory,
+            threads: p.threads,
+            json: p.json,
+            ..Self::default()
+        }
+    }
+}
+
 impl Common {
     /// `--progress=plain`.
     pub(crate) fn plain(&self) -> bool {
@@ -129,6 +152,10 @@ pub(crate) fn real(text: &str) -> Result<f64, String> {
 pub(crate) fn parse(args: &[OsString]) -> Result<Result<Command, u8>, Failure> {
     let all = std::iter::once(OsString::from("everygraph")).chain(args.iter().cloned());
     match Everygraph::try_parse_from(all) {
+        Ok(cli) if cli.json_usage && cli.command.is_some() => Err(usage(
+            "--json-usage cannot be used with a command.".into(),
+            "",
+        )),
         Ok(cli) if cli.json_usage => {
             let usage = operations::usage(&everygraph_engine::listing());
             let _ = writeln!(std::io::stdout(), "{usage}");
@@ -154,9 +181,11 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Result<Command, u8>, Failure> {
 
 /// The usage error of a `clap` error, in the words of the contract.
 fn from_clap(e: &clap::Error, args: &[OsString]) -> Failure {
+    // The words from the command on: the options of `everygraph` itself come first.
     let words: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
+        .skip_while(|w| w.starts_with('-'))
         .collect();
     let names: Vec<&str> = everygraph_engine::listing()
         .iter()
@@ -291,6 +320,22 @@ mod tests {
         assert_eq!(
             message(&["ingest", "a.txt", "--directed", "--undirected"]),
             "--directed cannot be used with --undirected."
+        );
+        // `explain` writes nothing and shows no progress.
+        for option in ["--out", "--overwrite", "--progress"] {
+            assert_eq!(
+                message(&["explain", "pagerank", "g.eg", option, "plain"]),
+                format!("Unknown option {option}.")
+            );
+        }
+        assert!(
+            message(&["--json-usage", "run"]).starts_with("run needs a NAME: "),
+            "{}",
+            message(&["--json-usage", "run"])
+        );
+        assert_eq!(
+            message(&["--json-usage", "run", "pagerank", "g.eg"]),
+            "--json-usage cannot be used with a command."
         );
     }
 

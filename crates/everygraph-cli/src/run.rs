@@ -24,14 +24,14 @@ use everygraph_engine::planner::{self, Origin, Plan, Refusal, Request};
 use everygraph_engine::run::{self, Call, RunError, Table};
 use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
-use everygraph_ingest::ids::Key;
+use everygraph_ingest::ids::{DictionaryError, Key};
 use everygraph_io::{CallClock, MmapSource};
 use everygraph_kernels::edge_map::Error;
 use everygraph_kernels::operation::{ArgError, Rep, Value as Arg};
 use everygraph_kernels::result::ColumnType;
 use serde_json::{Value, json};
 
-use crate::args::Common;
+use crate::args::{Common, Planned};
 use crate::facts::{fact_json, facts_text, summary_json};
 use crate::failure::{self, Failure};
 use crate::graph;
@@ -83,7 +83,10 @@ fn parse(matches: &ArgMatches, verb: Verb) -> Result<Args, clap::Error> {
         top: sub.try_get_one::<usize>("top").ok().flatten().copied(),
         dry_run: verb == Verb::Explain
             || sub.try_get_one::<bool>("dry-run").ok().flatten() == Some(&true),
-        common: Common::from_arg_matches(sub)?,
+        common: match verb {
+            Verb::Run => Common::from_arg_matches(sub)?,
+            Verb::Explain => Planned::from_arg_matches(sub)?.into(),
+        },
     })
 }
 
@@ -163,9 +166,18 @@ fn execute(args: &Args) -> Result<u8, Failure> {
             .expect("a budget that claims nothing is never refused"),
     );
     let memory = Memory::from(Arc::clone(&budget));
+    // From before the graph is opened: what the plan counts of the open graph is
+    // measured too.
+    let untracked = untracked::Measure::start();
     let file = graph::for_call(&args.graph, &memory, process)?;
-    let corrupt = |e: everygraph_ingest::ids::DictionaryError| failure::corrupt(&args.graph, &e);
-    let nodes = Nodes::new(file.graph().dictionary(&memory).map_err(corrupt)?);
+    let corrupt = |e: DictionaryError| failure::corrupt(&args.graph, &e);
+    let dictionary = file.graph().dictionary(&memory).map_err(|e| match e {
+        DictionaryError::Budget(refused) => {
+            failure::memory("Opening the identifiers", process, total, &refused).on_existing_file()
+        }
+        e => corrupt(e),
+    })?;
+    let nodes = Nodes::new(dictionary);
     let op = call(&args.asked, &file, &nodes, &args.graph)?;
     // What the rows hold while they are printed or written, once the run is done: the
     // plan counts it.
@@ -198,7 +210,6 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     let lines = Lines::new(Style::stderr().progress(common.plain()));
     let name = op.name();
     lines.start(name);
-    let untracked = untracked::Measure::start();
     let mut output = run::execute(
         plan,
         &parts.lists(),
@@ -250,8 +261,8 @@ fn execute(args: &Args) -> Result<u8, Failure> {
             cached,
             directed: file.graph().directed(),
         };
-        let document = done.document(args, &nodes, &memory, &corrupt)?;
-        let _ = writeln!(io::stdout(), "{document}");
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        done.write(args, &nodes, &memory, &mut out, &corrupt)?;
     } else if common.out.is_none() {
         if stdout.terminal {
             let facts = facts_text(&output, stdout);
@@ -549,17 +560,17 @@ impl Done<'_> {
         Value::Object(parameters)
     }
 
-    /// The result document (`urn:everygraph:schema:result:1`, `docs/api-sketch.md`
-    /// § 5.3).
-    fn document<S: ByteSource>(
+    /// Writes the result document (`urn:everygraph:schema:result:1`,
+    /// `docs/api-sketch.md` § 5.3) to `out`, its keys in the schema's order and its rows
+    /// written a row at a time, never held whole.
+    fn write<S: ByteSource>(
         &self,
         args: &Args,
         nodes: &Nodes<'_, S>,
         memory: &Memory,
-        corrupt: &dyn Fn(everygraph_ingest::ids::DictionaryError) -> Failure,
-    ) -> Result<Value, Failure> {
-        let rows = self.shown.json_rows(nodes, memory, corrupt)?;
-        let returned = rows.len();
+        out: &mut impl Write,
+        corrupt: &dyn Fn(DictionaryError) -> Failure,
+    ) -> Result<(), Failure> {
         let args_of = self.op.args();
         let weight = match args_of.value("weight") {
             Some(Arg::Choice("edges")) => json!("edges"),
@@ -587,20 +598,31 @@ impl Done<'_> {
             meta[fact.name] = fact_json(value);
         }
         meta["run"] = run::run_json(&self.output.run);
-        Ok(json!({
+        let before = json!({
             "schema": 1,
             "result": self.op.name(),
             "graph": args.graph.display().to_string(),
             "view": null,
             "summary": summary_json(self.output),
             "columns": self.shown.names(),
-            "rows": rows,
-            "rows_returned": returned,
+        });
+        let after = json!({
+            "rows_returned": self.shown.rows.len(),
             "rows_total": nodes.dictionary().len(),
             "stored_in": self.stored_in,
             "cached": self.cached,
             "truncated": null,
             "meta": meta,
-        }))
+        });
+        // The keys of an object, without its braces.
+        let keys = |object: &Value| {
+            let text = object.to_string();
+            text[1..text.len() - 1].to_owned()
+        };
+        let head = format!("{{{},\"rows\":", keys(&before));
+        self.shown.json_rows(nodes, memory, (&head, out), corrupt)?;
+        let _ = writeln!(out, ",{}}}", keys(&after));
+        let _ = out.flush();
+        Ok(())
     }
 }
