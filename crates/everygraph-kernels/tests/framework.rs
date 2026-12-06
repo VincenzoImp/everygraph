@@ -282,19 +282,26 @@ fn runs<'a>(s: &Stored, group: &'a [u32]) -> Vec<&'a [u32]> {
     runs
 }
 
-/// The probe's float sums and its early-stopping scan computed as documented: per block
-/// of `block` nodes in node order, then the blocks in order; per run of each group of
+/// The probe's float sums and its early-stopping scan computed as documented: per
+/// reduction block in node order, then the blocks in order; per run of each group of
 /// `FRONTIER_GRAIN` frontier nodes in order, then the groups in order; the pieces of a
 /// list, ending at `PREFIX`, then at four times the end before.
 fn reference(s: &Stored, block: u32) -> (u64, u64, u64) {
     let n = (s.offsets.len() - 1) as u32;
+    // A reduction block ends after `block` nodes, or after the node whose list takes it
+    // past the entries of `block` nodes of average degree.
+    let most = (s.offsets[n as usize] * u64::from(block)).div_ceil(u64::from(n.max(1)));
     let mut scanned = 0.0;
-    for b in (0..n).step_by(block as usize) {
+    let mut b = 0;
+    while b < n {
         let mut acc = 0.0;
-        for v in b..(b + block).min(n) {
+        let mut v = b;
+        while v < (b + block).min(n) && s.offsets[v as usize] - s.offsets[b as usize] <= most {
             acc += value(v, s.list(v));
+            v += 1;
         }
         scanned += acc;
+        b = v;
     }
     let frontier: Vec<u32> = (0..n).filter(|&v| in_frontier(v)).collect();
     let mut pushed = 0.0;

@@ -38,7 +38,7 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use crate::edge_map::{
-    Error, Plan, Raw, Settings, Source, all, blocks, ids, ix, one_segment, one_segment_mut,
+    Error, Plan, Raw, Settings, Source, all, ids, ix, one_segment, one_segment_mut,
 };
 
 mod entry;
@@ -197,14 +197,7 @@ fn orient<'s, 'g, S: Source>(
     let mut neighbours = NodeArray::try_from_fn(memory, "triangle neighbours", n, |_| 0_u32)?;
     let mut offsets = NodeArray::try_from_fn(memory, "forward offsets", n + 1, |_| 0_u64)?;
     // The chunks are the reduction blocks: their first nodes and the end.
-    let block = ix(out.block_nodes().into());
-    let cuts = NodeArray::try_from_fn(
-        memory,
-        "triangle chunks",
-        ix(blocks(out.nodes()).into()) + 1,
-        |i| u32::try_from(i * block).map_or(out.nodes(), |v| v.min(out.nodes())),
-    )?;
-    let cuts = one_segment(&cuts)?;
+    let cuts = out.block_starts();
     let read = Read {
         out,
         inn,

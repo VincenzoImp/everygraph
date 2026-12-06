@@ -17,7 +17,7 @@ fn unmapped(bytes: &[u8]) -> Faulty<MemorySource<&[u8]>> {
 }
 
 #[test]
-fn blocks_follow_the_node_count_only() {
+fn block_nodes_follow_the_node_count_only() {
     assert_eq!(block_nodes(0), MIN_BLOCK);
     assert_eq!(block_nodes(1000), MIN_BLOCK);
     assert_eq!(block_nodes(64 * 4096 + 1), 128);
@@ -25,35 +25,79 @@ fn blocks_follow_the_node_count_only() {
     assert_eq!(block_nodes(u32::MAX), MAX_BLOCK);
 }
 
-/// Tasks are whole blocks, in order, covering every node, whatever the chunk size.
+/// Each block ends after the most nodes of a block, or after the node whose list takes
+/// it past the entries of that many nodes of average degree, and not before; there are
+/// at most `blocks(n)`. Tasks are whole blocks, in order, covering every node, whatever
+/// the chunk size; a task of more than one block ends at the first block past its
+/// chunk. On lists of every length, hubs in a row among them, and without entries.
 #[test]
-fn tasks_are_whole_blocks_covering_the_graph() {
-    let n: u32 = 1000;
-    let offsets: Vec<u64> = (0..=u64::from(n))
-        .scan(0, |sum, v| {
-            let at = *sum;
-            *sum += v % 7;
-            Some(at)
-        })
-        .collect();
-    let targets: Vec<u32> = (0..offsets[ix(n.into())])
-        .map(|e| u32::try_from(e % 1000).unwrap())
-        .collect();
-    let csr = Raw::new(&offsets, &targets).unwrap();
-    for chunk in [1, 64, 1000, 1 << 16, u64::MAX] {
-        let settings = Settings {
-            chunk_entries: chunk,
-            ..Settings::default()
-        };
-        Plan::with(&csr, &Memory::unlimited(), settings, |plan| {
-            let mut at = 0;
-            for t in &plan.tasks {
-                assert_eq!(t.start, at);
-                assert!(t.end > t.start && (t.end % plan.block == 0 || t.end == n));
-                at = t.end;
-            }
-            assert_eq!(at, n, "chunk {chunk}");
+fn tasks_are_whole_blocks_cut_by_entries() {
+    for (n, hubs) in [
+        (0, 0),
+        (1, 0),
+        (1000, 0),
+        (1000, 40),
+        (5000, 300),
+        (70_000, 3),
+    ] {
+        let offsets: Vec<u64> = (0..=u64::from(n))
+            .scan(0, |sum, v| {
+                let at = *sum;
+                *sum += if v % 997 < hubs { 600 + v % 7 } else { v % 7 };
+                Some(at)
+            })
+            .collect();
+        let targets: Vec<u32> = (0..offsets[ix(n.into())])
+            .map(|e| u32::try_from(e % u64::from(n)).unwrap())
+            .collect();
+        let csr = Raw::new(&offsets, &targets).unwrap();
+        let expected = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
+            plan.blocks.clone()
         });
+        let b = ix(block_nodes(n).into());
+        let most = (offsets[ix(n.into())] * b as u64).div_ceil(u64::from(n.max(1)));
+        let entries = |v: u32| offsets[ix(v.into())];
+        assert!(
+            expected.len() - 1 <= ix(blocks(n).into()),
+            "n {n}: {}",
+            expected.len()
+        );
+        assert_eq!((expected[0], expected.last()), (0, Some(&n)));
+        for w in expected.windows(2) {
+            let (s, e) = (w[0], w[1]);
+            assert!(s < e && ix((e - s).into()) <= b, "n {n}: {s}..{e}");
+            assert!(
+                entries(e - 1) - entries(s) <= most,
+                "n {n}: {s}..{e} passed earlier"
+            );
+            if e < n && ix((e - s).into()) < b {
+                assert!(
+                    entries(e) - entries(s) > most,
+                    "n {n}: {s}..{e} ended early"
+                );
+            }
+        }
+        for chunk in [1, 64, 1000, 1 << 16, u64::MAX] {
+            let settings = Settings {
+                chunk_entries: chunk,
+                ..Settings::default()
+            };
+            Plan::with(&csr, &Memory::unlimited(), settings, |plan| {
+                assert_eq!(plan.blocks, expected, "n {n}");
+                assert_eq!(plan.tasks.first(), Some(&0));
+                assert_eq!(
+                    plan.tasks.last().map(|&b| ix(b.into())),
+                    Some(expected.len() - 1)
+                );
+                for t in plan.tasks.windows(2) {
+                    let (first, end) = (ix(t[0].into()), ix(t[1].into()));
+                    assert!(first < end);
+                    let at = |b: usize| entries(expected[b]);
+                    assert!(end - first == 1 || at(end - 1) - at(first) < chunk);
+                    assert!(end == expected.len() - 1 || at(end) - at(first) >= chunk);
+                }
+            });
+        }
     }
 }
 
