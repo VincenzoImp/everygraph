@@ -260,8 +260,11 @@ impl Cost {
         // Each driver call holds one partial value per reduction block; the planner counts
         // 8 bytes per block, a count or a float sum. SCC's accumulator is 16 bytes, so its
         // partial values are counted at half their size.
-        // `PageRank` keeps its exact sums per worker (`Plan::scan_keep`).
-        let mut partials = u64::from(blocks(graph.nodes)) * 8;
+        // `PageRank` keeps its exact sums per worker (`Plan::scan_keep`). Each plan, of the
+        // out-lists and of the in-lists, holds the start of each block (4 bytes) and the end.
+        let plans = 1 + u64::from(inn.is_some());
+        let mut partials =
+            u64::from(blocks(graph.nodes)) * 8 + plans * (u64::from(blocks(graph.nodes)) + 1) * 4;
         // A frontier driver holds, per group, its result, and for a group that waits for
         // the waves its index, its count of runs and where its runs start; per run, its
         // range, its end while it is cut and the index of a long list (`Plan::drive`,
