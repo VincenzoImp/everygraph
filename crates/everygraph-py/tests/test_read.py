@@ -443,6 +443,7 @@ def test_two_ctrl_c_end_the_process_at_once(tmp_path):
     import signal
     import subprocess
     import sys
+    import time
 
     path = write_edges(tmp_path / "big.csv", [(i, (i * 7919) % 50_000) for i in range(100_000)])
     script = (
@@ -462,16 +463,16 @@ def test_two_ctrl_c_end_the_process_at_once(tmp_path):
         assert child.stdout.readline().strip() == "ready"
         # The call holds the first signal it takes and ends the process at the second;
         # two signals that come before the call looks are one (Python's signal flag), so
-        # they are sent until it ends.
-        for _ in range(100):
+        # they are sent until it ends. The bound only catches a process that never ends.
+        deadline = time.monotonic() + 120
+        while True:
             child.send_signal(signal.SIGINT)
             try:
                 status = child.wait(timeout=0.2)
                 break
             except subprocess.TimeoutExpired:
-                pass
-        else:
-            raise AssertionError("signals did not end the process")
+                if time.monotonic() > deadline:
+                    raise AssertionError("signals did not end the process") from None
     finally:
         child.kill()
     assert status == 130

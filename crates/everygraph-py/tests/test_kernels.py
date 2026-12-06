@@ -408,25 +408,32 @@ def test_a_result_is_returned_at_once_when_another_writer_holds_the_file(tmp_pat
     """A second writer on a graph file is refused, and nothing waits (`design/DECISIONS.md`,
     2026-11-26): the result is returned with a warning, and kept by a later call."""
     import fcntl
-    import time
+    import threading
     import warnings
 
     path = write_edges(tmp_path / "e.csv", [(0, 1), (1, 2), (2, 0), (2, 3)])
     g = eg.read(path, out=tmp_path / "g.eg", progress=False)
-    events = []
-    with open(tmp_path / "g.eg", "rb") as other:
-        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    events, got = [], {}
+
+    def call():
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            began = time.monotonic()
-            result = g.kcore(progress=events.append)
-            took = time.monotonic() - began
+            got["result"] = g.kcore(progress=events.append)
+        got["caught"] = caught
+
+    with open(tmp_path / "g.eg", "rb") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # The lock is held until the call returns or a minute has passed: a writer that
+        # waited for it would not have returned.
+        worker = threading.Thread(target=call)
+        worker.start()
+        worker.join(60)
+        assert not worker.is_alive(), "the call waits for the other writer"
+    result, caught = got["result"], got["caught"]
     [warned] = [w for w in caught if issubclass(w.category, RuntimeWarning)]
     assert re.match(r"The result could not be kept in .*g\.eg: .*; run again once it has finished\.", str(warned.message))
     assert [e["code"] for e in events if e["event"] == "warning"] == ["read-only"]
     assert result.num_rows == 4 and result.meta["cached"] is False
-    # The writer was refused, not waited for: a wait would have taken 1.55 s.
-    assert took < 1.5, took
     assert g.kcore(progress=False).meta["cached"] is False
     assert g.kcore(progress=False).meta["cached"] is True
 

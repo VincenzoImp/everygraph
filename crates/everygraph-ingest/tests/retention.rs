@@ -155,14 +155,14 @@ fn one_build() {
 }
 
 /// Lets every thread of the pool run a task before the baseline is read, so that their
-/// stacks and allocator arenas are in it: each task waits until all have begun, or a
-/// second has passed.
+/// stacks and allocator arenas are in it: each task waits until all have begun. The
+/// bound of a minute only ends a pool that never starts all its threads.
 fn warm_up() {
     let begun = AtomicUsize::new(0);
     everygraph_core::par::for_each_range(THREADS, NonZeroUsize::MIN, |_| {
         begun.fetch_add(1, Ordering::Relaxed);
         let start = Instant::now();
-        while begun.load(Ordering::Relaxed) < THREADS && start.elapsed() < Duration::from_secs(1) {
+        while begun.load(Ordering::Relaxed) < THREADS && start.elapsed() < Duration::from_secs(60) {
             std::thread::yield_now();
         }
     });
