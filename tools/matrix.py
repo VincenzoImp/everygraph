@@ -135,11 +135,16 @@ def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = 
                 record.update(limit_bytes=limit, limit_kind="job object")
                 job.close()
         else:
+            sampler = MacFootprint(child.pid) if sys.platform == "darwin" else None
+            if sampler is not None:
+                footprint = sampler.finish()
             # wait4 reaps the child and returns its own resource usage, not its siblings'.
             _, status, usage = os.wait4(child.pid, 0)
             child.returncode = os.waitstatus_to_exitcode(status)
             scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
             record = {"peak_kind": "peak resident", "peak_bytes": usage.ru_maxrss * scale}
+            if sampler is not None:
+                record.update(footprint)
             if child.returncode < 0:
                 record["signal"] = -child.returncode
                 record["oom"] = child.returncode == -9
@@ -149,6 +154,70 @@ def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = 
         out.seek(0)
         err.seek(0)
         return finish(record, out.read(), err.read())
+
+
+class MacFootprint:
+    """The memory a macOS child holds of its own, read from outside it
+    (`proc_pid_rusage`, `RUSAGE_INFO_V4` of `sys/resource.h`). Its footprint
+    (`phys_footprint`) is what Apple counts as the process's memory: anonymous pages,
+    compressed or not, and none of the clean pages of mapped files, which the system can
+    drop. A thread samples the child every few milliseconds and keeps the sample of the
+    largest resident size, so that the record splits that peak; the lifetime peak of the
+    footprint is read once the child has ended."""
+
+    INTERVAL = 0.002
+    # u64 indexes after the 16-byte uuid of `struct rusage_info_v4`.
+    RESIDENT, FOOTPRINT, LIFETIME_MAX_FOOTPRINT = 6, 7, 28
+
+    def __init__(self, pid: int):
+        import ctypes
+        import threading
+
+        self.pid = pid
+        self.libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        self.buffer = (ctypes.c_uint64 * 64)()  # `rusage_info_v4` is 16 + 35 x 8 bytes
+        self.lifetime = 0
+        self.top = (0, 0)  # (resident, footprint) of the sample of the largest resident size
+        self.samples = 0
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.sample, daemon=True)
+        self.thread.start()
+
+    def read(self) -> tuple[int, int] | None:
+        import ctypes
+
+        if self.libc.proc_pid_rusage(self.pid, 4, ctypes.byref(self.buffer)) != 0:
+            return None
+        words = self.buffer[2:]  # the uuid's two words
+        self.lifetime = max(self.lifetime, words[self.LIFETIME_MAX_FOOTPRINT])
+        return words[self.RESIDENT], words[self.FOOTPRINT]
+
+    def sample(self) -> None:
+        while not self.done.wait(self.INTERVAL):
+            now = self.read()
+            if now is not None:
+                self.samples += 1
+                self.top = max(self.top, now)
+
+    def finish(self) -> dict:
+        """Waits for the child to end, without reaping it: until wait4 the ended child is
+        a zombie whose counts, its footprint's lifetime peak among them, can be read."""
+        import select
+
+        queue = select.kqueue()
+        try:
+            queue.control([select.kevent(self.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)],
+                          1, None)
+        except OSError:
+            pass  # it ended before the watch began
+        queue.close()
+        self.done.set()
+        self.thread.join()
+        after = self.read() is not None
+        resident, footprint = self.top
+        return {"footprint_peak_bytes": self.lifetime or None,
+                "footprint_read_after_exit": after,
+                "sampled": {"samples": self.samples, "resident_bytes": resident, "footprint_bytes": footprint}}
 
 
 class WindowsJob:
