@@ -150,4 +150,3 @@ fn child() {
     );
     std::hint::black_box((&live, &within, &beyond, &spill));
 }
-

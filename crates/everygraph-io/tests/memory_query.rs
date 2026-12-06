@@ -97,7 +97,10 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
     // Linux reads its peak from counters that may lag by a batch per processor, so the
     // peak is compared with the array, not with the peak read before.
     let after = everygraph_io::process_peak().unwrap();
-    assert!(after.bytes >= bytes, "{after:?} after {peak:?}, {bytes} freed");
+    assert!(
+        after.bytes >= bytes,
+        "{after:?} after {peak:?}, {bytes} freed"
+    );
     if let Some(anon) = everygraph_io::own_anon() {
         assert!(anon < bytes, "{anon} anonymous bytes, {bytes} freed");
     }
