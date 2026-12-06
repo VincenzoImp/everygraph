@@ -531,7 +531,10 @@ fn frontier_set_ends_empty_after_an_error() {
             }
         });
         assert!(matches!(got, Err(Error::Invalid("stop"))), "{got:?}");
-        assert!(plan.all_nodes().all(|v| !set.contains(v)), "the set ends empty");
+        assert!(
+            plan.all_nodes().all(|v| !set.contains(v)),
+            "the set ends empty"
+        );
     });
 }
 
