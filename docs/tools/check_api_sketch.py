@@ -33,6 +33,7 @@ import ast
 import glob
 import html
 import json
+import os
 import re
 import sys
 
@@ -146,7 +147,7 @@ def main(doc, usage=None):
              for m in json.load(open("plan/milestones.json", encoding="utf-8"))}
     milestone, by_slug = {}, {}
     for path in glob.glob("plan/issues/*.md"):
-        key = path.split("/")[-1][:-3]
+        key = os.path.basename(path)[:-3]
         m = re.search(r"^milestone: (.+?)\s*$", open(path, encoding="utf-8").read(),
                       re.M)
         if m:
