@@ -418,7 +418,7 @@ fn nothing_is_measured_without_a_run_or_a_clock() {
 /// the same run reads from memory, and reports every time it measures. Each pass reads
 /// the data part at most once and one window more, whatever the passes and the window.
 #[test]
-fn a_stream_of_a_file_reads_the_same_bytes_on_every_platform() {
+fn a_stream_of_a_file_reads_in_each_mode_what_memory_reads() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("measured");
     std::fs::create_dir_all(&dir).unwrap();
     for (name, (offsets, targets)) in graphs() {

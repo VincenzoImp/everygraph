@@ -9,11 +9,12 @@
 //! `tests/planner/checkpoints.rs`, beside the entry with a checkpoint.
 //!
 //! The goldens are plans of entries declared in the tests (`tests/declared`), whose
-//! holders are fixed: their text changes only when the planner or its text does. One
-//! figure of theirs is the edge-map framework's, not the entry's: the partial values, one
-//! per reduction block (`edge_map::blocks`); it is shown as `#`, and the totals hold it
-//! far below their rounding. The plans of the registry's own entries keep the
-//! words and the layout of the preview, whatever their figures (`shape`).
+//! holders are fixed: their text changes only when the planner or its text does. Some
+//! figures of theirs are the edge-map framework's, not the entry's: the partial values
+//! (`edge_map::blocks`), the readers' buffers (the kernels' batch and a stream's window)
+//! and every figure summed from them. `masked` shows those as `#` and keeps the words and
+//! the columns of the rest. The plans of the registry's own entries keep the words and the
+//! layout of the preview, whatever their figures (`shape`).
 
 #![forbid(unsafe_code)]
 
@@ -141,20 +142,186 @@ fn grouping() -> Call {
     declared::GROUPING.call([]).unwrap()
 }
 
-/// `text` with the figure of its partial values as `#`, where the figure ends: the
-/// framework's figure, not the entry's.
+/// `text` with the figures of the edge-map framework, not the entry's, as `#`: the
+/// partial values (one per reduction block), the readers' buffers (`cost::reader_bytes`:
+/// the batch, the window of a stream) and what is summed from them: the step that reads,
+/// the total of its stage, the peak when that stage is the peak, what a refusal needs and
+/// the budgets of its ways forward, the window, what the page cache keeps and the
+/// stage's reserve, which grows with its ledger. A figure in a column keeps the column: a
+/// right-aligned figure ends where it ended, and what follows a left-aligned one starts
+/// where it started. A way forward is its command and its note, two spaces apart: the
+/// column of the notes follows the longest command, so `notes_aligned` checks it. The
+/// rest is the entry's or the layout's.
 fn masked(text: &str) -> String {
-    let lines: Vec<String> = text
-        .lines()
-        .map(|l| match l.split_once('≤') {
-            Some((head, _)) if head.trim_start().starts_with("partial values") => {
-                let width = l.chars().count() - head.chars().count();
-                format!("{head}{:>width$}", "≤ #")
+    let lines: Vec<&str> = text.lines().collect();
+    let reader = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("read buffers"));
+    let total = reader.map(|i| figure(lines[i], after(lines[i], "≤ ").unwrap()));
+    let stage = reader.and_then(|i| {
+        lines[..i]
+            .iter()
+            .rposition(|l| l.starts_with("    ") && !l.starts_with("     "))
+    });
+    let at_peak = stage.is_some_and(|i| lines[i].contains("at its peak"));
+    let reserve = reader.and_then(|r| {
+        (r..lines.len()).find(|&i| lines[i].trim_start().starts_with("outside the ledger"))
+    });
+    let ways = lines.iter().position(|l| l.trim() == "Ways forward:");
+    let masked: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, &l)| {
+            let mut l = l.to_owned();
+            if Some(i) == reader {
+                l = blank(&l, after(&l, "× ").unwrap(), Keep::Left);
+                l = blank(&l, after(&l, "≤ ").unwrap(), Keep::Right);
+            } else if l.trim_start().starts_with("partial values") {
+                l = blank(&l, after(&l, "≤ ").unwrap(), Keep::Right);
+            } else if Some(i) == stage || Some(i) == reserve {
+                let at = l.rfind("  ").map(|b| l[..b + 2].chars().count()).unwrap();
+                l = blank(&l, at, Keep::Right);
+            } else if l.starts_with("  fits     peak ") && at_peak {
+                l = blank(&l, after(&l, "peak ").unwrap(), Keep::Prose);
+            } else if is_step(&l)
+                && let Some(t) = &total
+                && let Some(b) = l.find(&format!(" {t}"))
+            {
+                l = blank(&l, l[..=b].chars().count(), Keep::Right);
             }
-            _ => l.to_owned(),
+            if ways.is_some_and(|w| i > w)
+                && let Some((command, note)) = l.trim_start().split_once("  ")
+            {
+                l = format!("    {}  {}", typed(command), note.trim_start());
+            }
+            for anchor in [
+                "needs ",
+                "), and ",
+                ") and ",
+                "in passes, ",
+                "keep the edges: ",
+            ] {
+                if let Some(at) = after(&l, anchor) {
+                    l = blank(&l, at, Keep::Prose);
+                }
+            }
+            l
         })
         .collect();
-    lines.join("\n")
+    masked.join("\n")
+}
+
+/// The command or call of a way forward with the budget it types as `#`.
+fn typed(command: &str) -> String {
+    ["--memory ", "memory=\""]
+        .into_iter()
+        .find_map(|a| after(command, a))
+        .map_or(command.to_owned(), |at| blank(command, at, Keep::Prose))
+}
+
+/// Whether the notes of the ways forward of `text` start in one column: the layout
+/// that `masked` leaves out.
+fn notes_aligned(text: &str) -> bool {
+    let Some((_, ways)) = text.split_once("Ways forward:\n") else {
+        return false;
+    };
+    let starts: Vec<usize> = ways
+        .lines()
+        .map(|l| {
+            let command = l.trim_start().split("  ").next().unwrap();
+            let at = l.find(command).unwrap() + command.len();
+            at + l[at..].len() - l[at..].trim_start().len()
+        })
+        .collect();
+    starts.windows(2).all(|w| w[0] == w[1])
+}
+
+/// Where a figure shown as `#` keeps its place.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// Its last character, and a `≤` before it.
+    Right,
+    /// Where the text after the spaces that follow it starts.
+    Left,
+    /// No place: the line is prose.
+    Prose,
+}
+
+/// The char index in `line` just after the first `anchor`.
+fn after(line: &str, anchor: &str) -> Option<usize> {
+    line.find(anchor)
+        .map(|b| line[..b + anchor.len()].chars().count())
+}
+
+/// Whether `line` is a step of the plan: `  1  …`.
+fn is_step(line: &str) -> bool {
+    let c: Vec<char> = line.chars().take(5).collect();
+    c.len() == 5 && c[..2] == [' ', ' '] && c[2].is_ascii_digit() && c[3..] == [' ', ' ']
+}
+
+/// The figure of `line` that starts at char `at`: a number and its unit, the unit after a
+/// space or, in a typed budget, after no space.
+fn figure(line: &str, at: usize) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    chars[at..figure_end(&chars, at)].iter().collect()
+}
+
+fn figure_end(chars: &[char], at: usize) -> usize {
+    const UNITS: [&str; 6] = ["bytes", "TB", "GB", "MB", "kB", "B"];
+    let mut end = at;
+    while end < chars.len()
+        && (chars[end].is_ascii_digit() || chars[end] == ',' || chars[end] == '.')
+    {
+        end += 1;
+    }
+    if end == at {
+        return at;
+    }
+    let rest: String = chars[end..].iter().collect();
+    for skip in [" ", ""] {
+        if let Some(r) = rest.strip_prefix(skip)
+            && let Some(u) = UNITS.iter().find(|u| {
+                r.strip_prefix(**u)
+                    .is_some_and(|r| !r.starts_with(char::is_alphanumeric))
+            })
+        {
+            return end + skip.len() + u.len();
+        }
+    }
+    end
+}
+
+/// `line` with the figure that starts at char `at` as `#`, kept in its place as `keep`.
+fn blank(line: &str, at: usize, keep: Keep) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let end = figure_end(&chars, at);
+    if end == at {
+        return line.to_owned();
+    }
+    let head: String = chars[..at].iter().collect();
+    let tail: String = chars[end..].iter().collect();
+    match keep {
+        Keep::Prose => format!("{head}#{tail}"),
+        Keep::Right => {
+            let head = head.trim_end();
+            let (head, mark) = match head.strip_suffix('≤') {
+                Some(h) => (h.trim_end(), "≤ #"),
+                None => (head, "#"),
+            };
+            let width = end - head.chars().count();
+            format!("{head}{mark:>width$}{tail}")
+        }
+        Keep::Left => {
+            let glued = tail.split(char::is_whitespace).next().unwrap_or("");
+            let rest = tail[glued.len()..].trim_start();
+            let gap = if rest.is_empty() {
+                0
+            } else {
+                chars.len() - rest.chars().count() - at - 1 - glued.chars().count()
+            };
+            format!("{head}#{glued}{}{rest}", " ".repeat(gap))
+        }
+    }
 }
 
 /// The words of `text`, each figure (a number and its unit) as `#`, one space between
@@ -197,23 +364,23 @@ fn a_plan_in_memory_at_the_default_budget() {
         masked(&p.shown(Surface::Python).to_string()),
         "\
 Plan for ranking() on com-orkut.eg — damping 0.85, max_iter 100
-  fits     peak 172 MB of 39.9 GB budget (default)
+  fits     peak # of 39.9 GB budget (default)
   plan     in memory — the graph fits the memory budget
 
   1  keep per-node state              memory            98.5 MB
-  2  compute ranks                    memory             3.4 MB   at most 101 passes
+  2  compute ranks                    memory                  #   at most 101 passes
   3  write the result                 disk                    —
 
   stages
     opening                                                     122 MB
-    ranking, at its peak                                        172 MB
+    ranking, at its peak                                             #
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
       ranks                      3,072,441 × 24 bytes          73.7 MB
       partial values                                               ≤ #
-      read buffers               16 × 215 kB                  ≤ 3.4 MB
+      read buffers               16 × #                            ≤ #
       page rounding                                           ≤ 131 kB
-      outside the ledger         reserve                       51.6 MB
+      outside the ledger         reserve                             #
 
   why      3,072,441 nodes × 32 bytes = 98.5 MB of state
            the edges (481 MB) fit the memory budget
@@ -264,27 +431,27 @@ fn a_plan_that_streams_names_the_budget_as_each_interface_takes_it() {
         masked(&python),
         "\
 Plan for ranking() on com-orkut.eg — damping 0.85, max_iter 100
-  fits     peak 286 MB of 400 MB budget (memory=)
+  fits     peak # of 400 MB budget (memory=)
   plan     edges on disk, read in passes — the graph is 1.2× the memory budget
 
   1  keep per-node state              memory            98.5 MB
-  2  compute ranks                    edges from disk    117 MB   at most 101 passes
+  2  compute ranks                    edges from disk         #   at most 101 passes
   3  write the result                 disk                    —
 
   stages
     opening                                                     122 MB
-    ranking, at its peak                                        286 MB
+    ranking, at its peak                                             #
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
       ranks                      3,072,441 × 24 bytes          73.7 MB
       partial values                                               ≤ #
-      read buffers               16 × 7.3 MB                  ≤ 117 MB
+      read buffers               16 × #                            ≤ #
       page rounding                                           ≤ 131 kB
-      outside the ledger         reserve                       51.8 MB
+      outside the ledger         reserve                             #
 
   why      3,072,441 nodes × 32 bytes = 98.5 MB of state
-           the edges (481 MB) stay on disk and are read in passes, 7.0 MB at a time
-  reads    direct · the page cache cannot keep the edges: 114 MB free
+           the edges (481 MB) stay on disk and are read in passes, # at a time
+  reads    direct · the page cache cannot keep the edges: # free
   threads  16 · reads: ranking read in order"
     );
     let command = python.replace(" budget (memory=)", " budget (--memory)");
@@ -338,7 +505,7 @@ Plan for ranking() on twitter-2010.eg — damping 0.85, max_iter 100
 
   1  keep per-node state              memory             1.3 GB
   2  transpose the edges into memory  memory             6.8 GB   once, kept for later calls
-  3  compute ranks                    memory             2.9 GB   at most 101 passes
+  3  compute ranks                    memory                  #   at most 101 passes
   4  write the result                 disk                    —
 
   stages
@@ -347,15 +514,15 @@ Plan for ranking() on twitter-2010.eg — damping 0.85, max_iter 100
       graph indexes                                             250 MB
       edges turned around                                    ≤ 13.0 GB
       outside the ledger         reserve                       88.6 MB
-    ranking                                                    11.4 GB
+    ranking                                                          #
       graph indexes                                             250 MB
       strengths                  41,652,230 × 8 bytes           333 MB
       ranks                      41,652,230 × 24 bytes         1000 MB
       partial values                                               ≤ #
-      read buffers               16 × 179 MB                  ≤ 2.9 GB
+      read buffers               16 × #                            ≤ #
       edges turned around                                     ≤ 6.8 GB
       page rounding                                           ≤ 131 kB
-      outside the ledger         reserve                       84.7 MB
+      outside the ledger         reserve                             #
 
   why      41,652,230 nodes × 32 bytes = 1.3 GB of state
            the edges (5.8 GB) fit the memory budget
@@ -410,28 +577,28 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
     let r = p.refusal().unwrap();
     assert_eq!(r.message, "Not enough memory for this step.");
     assert_eq!(
-        r.why,
-        "ranking needs 172 MB on 16 threads: 98.5 MB for per-node state (3,072,441 nodes × \
-         32 bytes), and 73.5 MB for buffers and the graph's indexes. The budget is 100 MB. \
-         The edges stay on disk either way."
+        masked(&r.why),
+        "ranking needs # on 16 threads: 98.5 MB for per-node state (3,072,441 nodes × 32 \
+         bytes), and # for buffers and the graph's indexes. The budget is 100 MB. The edges \
+         stay on disk either way."
     );
-    let text = p.shown(Surface::Python).to_string();
+    let text = masked(&p.shown(Surface::Python).to_string());
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[1..3],
-        ["  fits     no — needs 172 MB, the budget is 100 MB", ""]
+        ["  fits     no — needs #, the budget is 100 MB", ""]
     );
     assert!(
         text.ends_with(
-            "  Ways forward:\n    g.ranking(memory=\"200MB\")     the smallest budget that works"
+            "  Ways forward:\n    g.ranking(memory=\"#\")  the smallest budget that works"
         ),
         "{text}"
     );
     assert!(
-        p.to_string().ends_with(
-            "  Ways forward:\n    --memory 200MB           the smallest budget that works"
-        )
+        masked(&p.to_string())
+            .ends_with("  Ways forward:\n    --memory #  the smallest budget that works")
     );
+    assert!(notes_aligned(&p.to_string()));
     let pagerank = plan("pagerank", &orkut(), Some(400 * MB), Some(100 * MB));
     let r = pagerank.refusal().unwrap();
     assert_eq!(r.message, "Not enough memory for this step.");
@@ -465,21 +632,24 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
     let p = plan_of(&grouping(), &orkut(), None, Some(5 * GB));
     let r = p.refusal().unwrap();
     assert_eq!(
-        r.why,
-        "grouping needs 9.2 GB on 16 threads: 5.6 GB for the quotient graphs (234,370,166 × 24 \
-         bytes), 3.2 GB for the group tables (16 × 200 MB) and 405 MB for the rest. The budget \
-         is 5.0 GB. The edges stay on disk either way."
+        masked(&r.why),
+        "grouping needs # on 16 threads: 5.6 GB for the quotient graphs (234,370,166 × 24 \
+         bytes), 3.2 GB for the group tables (16 × 200 MB) and # for the rest. The budget is \
+         5.0 GB. The edges stay on disk either way."
     );
-    assert!(p.to_string().ends_with(
+    assert!(masked(&p.to_string()).ends_with(
         "  Ways forward:
-    --memory 6GB             the smallest budget that works (1 thread)
-    --memory 10GB            the budget for all 16 threads"
+    --memory #  the smallest budget that works (1 thread)
+    --memory #  the budget for all 16 threads"
     ));
-    assert!(p.shown(Surface::Python).to_string().ends_with(
+    assert!(masked(&p.shown(Surface::Python).to_string()).ends_with(
         "  Ways forward:
-    g.grouping(memory=\"6GB\")      the smallest budget that works (1 thread)
-    g.grouping(memory=\"10GB\")     the budget for all 16 threads"
+    g.grouping(memory=\"#\")  the smallest budget that works (1 thread)
+    g.grouping(memory=\"#\")  the budget for all 16 threads"
     ));
+    for surface in [Surface::Command, Surface::Python] {
+        assert!(notes_aligned(&p.shown(surface).to_string()));
+    }
     let communities = plan("communities", &orkut(), None, Some(6 * GB));
     assert_eq!(
         shape(&communities.refusal().unwrap().why),
@@ -540,10 +710,14 @@ fn a_refusal_leaves_out_a_budget_the_machine_does_not_have() {
             .collect()
     };
     let p = plan_of(&grouping(), &orkut(), Some(8 * GB), Some(5 * GB));
+    let masked_ways: Vec<(String, String)> = ways(p)
+        .into_iter()
+        .map(|(command, note)| (typed(&command), note))
+        .collect();
     assert_eq!(
-        ways(p),
+        masked_ways,
         [(
-            "--memory 6GB".to_owned(),
+            "--memory #".to_owned(),
             "the smallest budget that works (1 thread)".to_owned()
         )]
     );
@@ -634,25 +808,25 @@ fn an_experimental_operation_says_its_figures_are_upper_bounds() {
         masked(&p.shown(Surface::Python).to_string()),
         "\
 Plan for grouping() on com-orkut.eg
-  fits     peak 9.2 GB of 39.9 GB budget (default)
+  fits     peak # of 39.9 GB budget (default)
   plan     in memory — the graph fits the memory budget
   note     experimental: these figures are upper bounds; a run holds far less
 
   1  keep per-node state              memory             9.1 GB
-  2  find groups                      memory             6.9 MB   at most 24 passes
+  2  find groups                      memory                  #   at most 24 passes
   3  write the result                 disk                    —
 
   stages
     opening                                                     122 MB
-    grouping, at its peak                                       9.2 GB
+    grouping, at its peak                                            #
       graph indexes                                            18.4 MB
       levels                     3,072,441 × 36 bytes         ≤ 111 MB
       quotient graphs            234,370,166 × 24 bytes       ≤ 5.6 GB
       group tables               16 × 200 MB                  ≤ 3.2 GB
       partial values                                               ≤ #
-      read buffers               32 × 215 kB                  ≤ 6.9 MB
+      read buffers               32 × #                            ≤ #
       page rounding                                           ≤ 200 MB
-      outside the ledger         reserve                       69.2 MB
+      outside the ledger         reserve                             #
 
   why      9.1 GB of state, counted per holder above
            the edges (481 MB) fit the memory budget

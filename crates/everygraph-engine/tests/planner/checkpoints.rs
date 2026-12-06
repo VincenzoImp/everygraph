@@ -23,19 +23,29 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     assert_eq!(p.band(), planner::Band::Checkpoint);
     let text = p.shown(planner::Surface::Python).to_string();
     let lines: Vec<&str> = text.lines().collect();
+    // What counting holds, the budget between it and the most, and the most hold the
+    // readers' buffers, the kernels' figure: they are `#`.
     assert_eq!(
-        lines[1..3],
+        lines[1..3].iter().map(|l| hidden(l)).collect::<Vec<_>>(),
         [
-            "  fits     37.0 MB of 138 MB budget (memory=) to count the entries it keeps,",
-            "           then up to 239 MB: decided once they are counted",
+            "  fits     # of # budget (memory=) to count the entries it keeps,",
+            "           then up to #: decided once they are counted",
         ],
         "{text}"
     );
-    let stages = text.split_once("  stages\n").unwrap().1;
+    let (header, stages) = text
+        .split_once("  stages\n")
+        .unwrap()
+        .1
+        .split_once('\n')
+        .unwrap();
+    assert_eq!(
+        hidden(header),
+        "    counting, at its peak                             # … #"
+    );
     assert!(
         stages.starts_with(
-            "    counting, at its peak                             37.0 MB … 239 MB
-      graph indexes                                             1.0 MB
+            "      graph indexes                                             1.0 MB
       counts                     1,048,576 × 8 bytes            8.4 MB
       kept entries, 8 bytes each and a node
                                  counted first         8.4 MB … 143 MB
@@ -59,21 +69,47 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     let r = refused.refusal().unwrap();
     assert_eq!(r.message, "Not enough memory to go on.");
     assert_eq!(
-        r.why,
-        "counting needs 230 MB, now counted exactly. The budget is 138 MB."
+        hidden(&r.why),
+        "counting needs #, now counted exactly. The budget is #."
     );
-    let ways: Vec<(&str, &str)> = r
+    let ways: Vec<(String, &str)> = r
         .ways_forward
         .iter()
-        .map(|w| (w.command.as_str(), w.note.as_str()))
+        .map(|w| (hidden(&w.command), w.note.as_str()))
         .collect();
     assert_eq!(
         ways,
         [(
-            "--memory 300MB",
+            "--memory #".to_owned(),
             "the smallest budget that works for this graph"
         )]
     );
+}
+
+/// `text` with each figure, a number and its unit, as `#`.
+fn hidden(text: &str) -> String {
+    const UNITS: [&str; 5] = ["TB", "GB", "MB", "kB", "B"];
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_digit() {
+            rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',' || c == '.');
+            let unit = [" ", ""].into_iter().find_map(|gap| {
+                let r = rest.strip_prefix(gap)?;
+                let u = UNITS.iter().find(|u| {
+                    r.strip_prefix(**u)
+                        .is_some_and(|r| !r.starts_with(char::is_alphanumeric))
+                })?;
+                Some(gap.len() + u.len())
+            });
+            rest = &rest[unit.unwrap_or(0)..];
+            out.push('#');
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// A run admitted to its checkpoint on one thread, refused there: the sentence says what

@@ -623,13 +623,93 @@ fn first_cut(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> (Op
     }
 }
 
+/// The stages of a build in which it holds the rows its counting pass maps: that pass,
+/// and the one after the cut that sends the items to their buckets.
+const MAPPING: [&str; 2] = ["counting", "filling"];
+
+/// Whether a build of `input` on `cores` threads within `budget` holds mapped rows in
+/// each stage of [`MAPPING`], as the plan of what `cut` counts says.
+fn keeps_rows(
+    input: &BuildInput,
+    cores: usize,
+    budget: u64,
+    cut: &everygraph_ingest::build::Cut<'_>,
+) -> [bool; 2] {
+    let m = Machine {
+        cores: threads(cores),
+        ..machine()
+    };
+    let plan = planner::build(input, &m, &request(budget, Force::default())).unwrap();
+    let counted = plan.counted(cut);
+    MAPPING.map(|name| {
+        counted
+            .stages()
+            .iter()
+            .filter(|s| s.name == name)
+            .any(|s| s.holders.iter().any(|h| h.name == "mapped rows"))
+    })
+}
+
+/// The build of `text` within `budget` ([`gated`]), and where it held mapped rows
+/// ([`keeps_rows`]), as its cut decided.
+fn gated_keeps(
+    text: &[u8],
+    block: usize,
+    input: &BuildInput,
+    cores: usize,
+    budget: u64,
+) -> (Built, Option<[bool; 2]>) {
+    let kept = Mutex::new(None);
+    let at_cut = |cut: &everygraph_ingest::build::Cut<'_>| {
+        *kept.lock().unwrap() = Some(keeps_rows(input, cores, budget, cut));
+    };
+    let built = gated_with(text, block, input, cores, budget, &at_cut);
+    (built, kept.into_inner().unwrap())
+}
+
+/// For each stage of [`MAPPING`], the least budget above `least` at which a build of
+/// `text` on `cores` threads holds mapped rows in it, as the plan of what a build within
+/// `least` counted says: the switches of the rule of the cut, searched up to 64 MiB
+/// above `least`.
+fn keeps_from(
+    text: &[u8],
+    block: usize,
+    input: &BuildInput,
+    cores: usize,
+    least: u64,
+) -> [Option<u64>; 2] {
+    let found = Mutex::new([None; 2]);
+    let at_cut = |cut: &everygraph_ingest::build::Cut<'_>| {
+        *found.lock().unwrap() = [0, 1].map(|stage| {
+            let keeps = |b| keeps_rows(input, cores, b, cut)[stage];
+            let (mut below, mut above) = (least, least + (64 << 20));
+            if keeps(below) || !keeps(above) {
+                return None;
+            }
+            while above - below > 1 {
+                let mid = below.midpoint(above);
+                if keeps(mid) {
+                    above = mid;
+                } else {
+                    below = mid;
+                }
+            }
+            Some(above)
+        });
+    };
+    gated_with(text, block, input, cores, least, &at_cut);
+    found.into_inner().unwrap()
+}
+
 /// Builds complete at the least they name and at every budget above it, where a rule of
 /// the cut binds (the inputs of the review of #704; each budget is counted from the
 /// least, so the test holds whatever the ingest's plan counts):
 /// - a larger budget never refuses what a smaller one completes: the rows the counting
-///   pass keeps mapped are kept past the cut only where the plan fits with them (text
-///   identifiers, directed, 4 threads, up to 2 MiB above the least; integers on 8
-///   threads, up to past the budget the refusal types, rounded up);
+///   pass keeps mapped are kept past the cut only where the plan fits with them. The
+///   build completes a byte below, at and a byte above each switch the plan derives:
+///   where the counting pass starts to keep the rows (between it and the next switch the
+///   cut gives them back), and where the cut starts to keep them too (text identifiers,
+///   directed, 4 threads; integers on 8 threads, also past the budget the refusal types);
 /// - the budget named on one thread completes on one thread: the dictionary's working
 ///   set at the cut is the room it was built in (text identifiers on 4 threads);
 /// - past its cut a build has room for the largest round it loads from its spill files,
@@ -647,24 +727,49 @@ fn builds_complete_at_every_budget_from_their_least() {
     let block = 2_860_849;
     let (text, mut input) = build_keys(165_279, 263_232, block, true, "n");
     input.options.in_adjacency = false;
-    let (named, reach) = first_cut(&text, block, &input, 4);
-    let least = named.map_or(reach, |n| n.needs);
-    for above in [0, 1, 1 << 14, 1 << 19, 1 << 20, 1 << 21] {
-        done(&text, block, &input, 4, least + above);
-    }
+    let switch = |text: &[u8], block, input: &BuildInput, cores| {
+        let (named, reach) = first_cut(text, block, input, cores);
+        let least = named.map_or(reach, |n| n.needs);
+        let [Some(counting), Some(cut)] = keeps_from(text, block, input, cores, least) else {
+            panic!("{cores} threads: rows kept from no budget above the least {least}");
+        };
+        assert!(
+            least < counting && counting <= cut,
+            "{least} {counting} {cut}"
+        );
+        let mut budgets = [
+            least,
+            counting - 1,
+            counting,
+            counting + 1,
+            cut - 1,
+            cut,
+            cut + 1,
+        ];
+        budgets.sort_unstable();
+        let mut budgets = budgets.to_vec();
+        budgets.dedup();
+        for budget in budgets {
+            let (built, kept) = gated_keeps(text, block, input, cores, budget);
+            assert!(
+                matches!(built, Built::Done(..)),
+                "{cores} threads at {budget}: {built:?}"
+            );
+            assert_eq!(
+                kept,
+                Some([budget >= counting, budget >= cut]),
+                "{cores} threads at {budget}: switches {counting}, {cut}"
+            );
+        }
+        least
+    };
+    switch(&text, block, &input, 4);
     let block = 1 << 20;
     let (text, input) = build_keys(270_000, 540_000, block, false, "");
-    let (named, reach) = first_cut(&text, block, &input, 8);
-    let least = named.map_or(reach, |n| n.needs);
+    let least = switch(&text, block, &input, 8);
     // The budget a refusal types is rounded up to two digits (P-14): past it.
     let typed = least.next_multiple_of(10_u64.pow(least.ilog10() - 1));
-    for budget in [
-        least,
-        least + 1,
-        least.midpoint(typed),
-        typed,
-        typed + (2 << 20),
-    ] {
+    for budget in [least.midpoint(typed), typed, typed + (2 << 20)] {
         done(&text, block, &input, 8, budget);
     }
 
