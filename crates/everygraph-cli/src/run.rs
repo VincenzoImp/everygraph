@@ -23,7 +23,7 @@ use everygraph_engine::CallError;
 use everygraph_engine::planner::{self, Origin, Plan, Refusal, Request};
 use everygraph_engine::run::{self, Call, RunError, Table};
 use everygraph_host::message;
-use everygraph_host::render::Surface;
+use everygraph_host::render::{Event, Surface};
 use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_ingest::ids::{DictionaryError, Key};
@@ -137,12 +137,6 @@ fn phase_detail(output: &Table) -> String {
     run::phase_detail(output.facts(), crate::render::stderr().dot())
 }
 
-fn unsupported(what: String, why: &str) -> Failure {
-    Failure::new("Unsupported", what, failure::USAGE)
-        .why(vec![why.to_owned()])
-        .on_existing_file()
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "one call, from its graph to its output, in the order it happens"
@@ -217,18 +211,34 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         .plan(&op, &session, request, (&root, own), &machine)
         .map_err(|e| match e {
             PlanError::Run(e) => kernel_failure(e, &op, &args.graph, process, total),
-            PlanError::Refused(r) => refused(&r),
+            PlanError::Refused(r) => refused(&r, &args.graph),
         })?;
     if args.dry_run {
         return Ok(dry_run(&plan, args));
     }
     // The refusal is that of the refused plan, also when another call took memory since
     // the plan was made.
-    let grant = plan
-        .admit(&root, &mut session)
-        .map_err(|p| refused(p.refusal().expect("a plan that was not admitted")))?;
+    let grant = plan.admit(&root, &mut session).map_err(|p| {
+        refused(
+            p.refusal().expect("a plan that was not admitted"),
+            &args.graph,
+        )
+    })?;
     let plan = grant.plan();
-    let lines = Lines::new(crate::render::stderr().progress(common.plain()));
+    // A long operation prints its plan block, and then its phase line (P-3).
+    let document: Value = serde_json::from_str(&plan.to_json()).unwrap_or_default();
+    let long = everygraph_host::render::long(&document);
+    let style = crate::render::stderr();
+    if long {
+        progress::print(
+            style,
+            Event::Plan {
+                document: &document,
+                long,
+            },
+        );
+    }
+    let lines = Lines::new(style.progress(common.plain()));
     let name = op.name();
     lines.start(name);
     let mut output = run::execute(
@@ -248,7 +258,11 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         stored_in = Some(args.graph.display().to_string());
     } else {
         output.run.measured(&grant.budget().report(), &untracked);
-        lines.done_if_long(name, &phase_detail(&output));
+        if long {
+            lines.done(name, &phase_detail(&output));
+        } else {
+            lines.done_if_long(name, &phase_detail(&output));
+        }
         if plan.stored() {
             match everygraph_host::keep(&file, &op, &output, started_at, &grant.memory()) {
                 Ok(()) => stored_in = Some(args.graph.display().to_string()),
@@ -330,14 +344,14 @@ fn call<S: ByteSource>(
             Weight::Pairs => None,
         };
         if let Some(column) = column {
-            return Err(unsupported(
-                format!("{} cannot use the weight column {column} yet.", asked.name),
-                "The operations do not read weight columns yet.",
-            )
-            .ways(vec![(
-                "--no-weight".into(),
-                "every connected pair counts 1".into(),
-            )]));
+            let message = message::weight_unsupported(
+                Surface::Command,
+                asked.name,
+                &path.display().to_string(),
+                column,
+                &message::Call::default(),
+            );
+            return Err(Failure::of(message, failure::USAGE).on_existing_file());
         }
         // On a graph with no repeated pair a pair counts 1 either way: the call reads no
         // events, as Python's does.
@@ -380,17 +394,8 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
         .lookup(Key::from(text))
         .map_err(|e| failure::corrupt(graph, &e))?;
     found.map(everygraph_core::NodeId::get).ok_or_else(|| {
-        Failure::new(
-            "UnknownNode",
-            format!("{text} is not in {}.", graph.display()),
-            failure::UNKNOWN_NODE,
-        )
-        .key("node", text)
-        .ways(vec![(
-            "check the identifier: it is matched as the input wrote it".into(),
-            String::new(),
-        )])
-        .on_existing_file()
+        let message = message::unknown_node(text, &graph.display().to_string(), None);
+        Failure::of(message, failure::UNKNOWN_NODE).on_existing_file()
     })
 }
 
@@ -421,7 +426,7 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     }
     match plan.refusal() {
         Some(r) => {
-            let failure = refused(r);
+            let failure = refused(r, &args.graph);
             failure.print_text();
             failure.status()
         }
@@ -429,9 +434,9 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     }
 }
 
-/// The failure of a plan's refusal, with its error document.
-fn refused(r: &Refusal) -> Failure {
-    failure::refused(r).on_existing_file()
+/// The failure of a plan's refusal on `graph`, with its error document.
+fn refused(r: &Refusal, graph: &Path) -> Failure {
+    failure::refused(r, graph).on_existing_file()
 }
 
 /// The failure of a part of the graph that a call reads.
@@ -454,12 +459,14 @@ fn kernel_failure(
     machine: Option<u64>,
 ) -> Failure {
     match e {
-        RunError::Unsupported(why) => unsupported(
-            format!("{} cannot be done on {}.", op.name(), graph.display()),
-            &format!("{}: {why}.", op.name()),
-        ),
+        RunError::Unsupported(why) => {
+            let graph = graph.display().to_string();
+            let message =
+                message::unsupported(Surface::Command, op.name(), &graph, why, Vec::new());
+            Failure::of(message, failure::USAGE).on_existing_file()
+        }
         RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
-        RunError::Refused(r) => refused(&r),
+        RunError::Refused(r) => refused(&r, graph),
         RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => {
             failure::memory(op.name(), budget, machine, &refused)
                 .key("when", "checkpoint")

@@ -14,11 +14,6 @@ from typing import Any
 
 from . import _native
 
-B_PLAN = 1_000_000_000
-"""An operation whose plan counts at least this many bytes of edges read is long: it
-prints its plan block and phase lines (`docs/ux-contract.md` § 1 and P-3; a
-placeholder)."""
-
 T_PLAN = 5.0
 """An operation that has run this long prints its phase lines, measured, when its plan
 did not already show it long (a placeholder)."""
@@ -39,8 +34,9 @@ _ESTIMATES = ("peak_memory_bytes", "scratch_bytes", "output_bytes")
 class Progress:
     """The receiver of the engine's events for one operation:
     `(kind, phase, value, t, peak)`, on the calling thread (G-15). A `plan` event
-    carries the plan document in place of the phase. Without `lines`, the caller prints
-    the phase lines itself."""
+    carries the plan document in place of the phase, and a read's `input` event the
+    headline and summary of its input, printed with `progress=True` and sent to no
+    progress function. Without `lines`, the caller prints the phase lines itself."""
 
     def __init__(
         self,
@@ -106,14 +102,14 @@ class Progress:
 
     def __call__(self, kind: str, phase: str, value: int | None, t: float, peak: int) -> None:
         self.t, self.peak = t, peak
-        if kind == "plan":
+        if kind == "input":
+            if self.printing:
+                print(phase, file=sys.stderr)
+        elif kind == "plan":
             self.plan = json.loads(phase)
             self.phases = [p["name"] for p in self.plan["phases"]] or self.phases
             self._send({**self._head("plan"), "plan": self.plan})
-            # A phase with no bound on its passes (a search) counts one pass over the edges.
-            once = self.plan["regime"]["working_bytes"]
-            work = sum(p["bytes_read"]["value"] if "bytes_read" in p else once for p in self.plan["phases"])
-            if self.printing and work >= B_PLAN:
+            if self.printing and _native.long(phase):
                 text = _native.plan_text(phase, True)
                 # A read printed its headline and summary, and the empty line after them.
                 print(text.lstrip("\n"), file=sys.stderr, flush=True)

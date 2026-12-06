@@ -111,9 +111,19 @@ const MODEL_LINE_BYTES: u64 = 15;
 pub fn sample<S: ByteSource + Sync>(
     reader: &TextReader<S>,
 ) -> Result<(build::Sample, bool), TextError> {
+    Ok(rows(reader, build::Sample::of(reader)?))
+}
+
+/// [`sample`] of `reader`, from the build's own `sampled` (`build::Sample::of`), so that
+/// the input is sampled once.
+#[must_use]
+pub fn rows<S: ByteSource + Sync>(
+    reader: &TextReader<S>,
+    sampled: Option<build::Sample>,
+) -> (build::Sample, bool) {
     let bytes = reader.source().len();
     let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
-    Ok(match build::Sample::of(reader)? {
+    match sampled {
         Some(sample) => {
             let exact = sample.blocks <= 1;
             (sample, exact)
@@ -123,7 +133,7 @@ pub fn sample<S: ByteSource + Sync>(
             let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
             (build::Sample::new(reader, rows, blocks), false)
         }
-    })
+    }
 }
 
 /// Nanoseconds since 1970-01-01 UTC, for provenance.

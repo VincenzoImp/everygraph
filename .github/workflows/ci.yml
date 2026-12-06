@@ -32,6 +32,7 @@ on:
       - "docs/ux-contract.md"
       - "docs/api-sketch.md"
       - "datasets/README.md"
+      - "docs/tools/**"
   schedule:
     # 03:41 UTC (off the hour, when scheduled runs are less often delayed).
     - cron: "41 3 * * *"

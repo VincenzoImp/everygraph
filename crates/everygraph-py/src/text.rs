@@ -34,6 +34,13 @@ pub(crate) fn plan_text(document: &str, long: bool) -> PyResult<String> {
     }]))
 }
 
+/// Whether the operation of the plan document `document` is long (P-3,
+/// `everygraph_host::render::long`): its plan block and phase lines are printed.
+#[pyfunction]
+pub(crate) fn long(document: &str) -> PyResult<bool> {
+    Ok(everygraph_host::render::long(&json(document)?))
+}
+
 /// The line of a phase that ended: done in `seconds`, or kept when `None` (§ 4.2).
 #[pyfunction]
 #[pyo3(signature = (name, detail, seconds))]
@@ -139,41 +146,55 @@ pub(crate) fn parse_size(text: &str) -> Option<u64> {
 }
 
 /// The error document of an engine error `class` with its `fields`
-/// (`NativeError(class, fields)`) from the catalogue the command line shares, for the
-/// call `call` of `operation` on a machine of `machine` bytes; `None` for a class the
-/// package words itself.
+/// (`NativeError(class, fields)`, `Refusal` for a plan's refusal) from the catalogue the
+/// command line shares, for the call `call` of `operation` on `graph` (the name the
+/// messages give it) on a machine of `machine` bytes.
 #[pyfunction]
-#[pyo3(signature = (class, fields, operation, call, machine))]
+#[pyo3(signature = (class, fields, operation, call, graph, machine))]
 pub(crate) fn message(
     class: &str,
     fields: &str,
     operation: &str,
     call: &str,
+    graph: &str,
     machine: Option<u64>,
-) -> PyResult<Option<String>> {
+) -> PyResult<String> {
     let f = json(fields)?;
     let text = |key: &str| f[key].as_str().unwrap_or_default().to_owned();
     let bytes = |key: &str| f[key].as_u64().unwrap_or(0);
     let call = Call(call.to_owned());
+    let held = f["held_elsewhere_bytes"]
+        .as_u64()
+        .map(|held| (held, bytes("process_budget_bytes")));
+    let subject = format!("{operation}()");
+    let shortfall = Shortfall {
+        subject: &subject,
+        step: &text("step"),
+        needs: bytes("needs_bytes"),
+        available: bytes("available_bytes"),
+        budget: bytes("budget_bytes"),
+        machine,
+        scratch_in_memory: !f["temp_dir"].is_null(),
+        held_elsewhere: held,
+        when: f["when"].as_str(),
+        default: None,
+    };
     let message = match (class, f["kind"].as_str()) {
-        ("InsufficientBudget", _) => {
-            let held = f["held_elsewhere_bytes"]
-                .as_u64()
-                .map(|held| (held, bytes("process_budget_bytes")));
-            let shortfall = Shortfall {
-                subject: operation,
-                step: &text("step"),
-                needs: bytes("needs_bytes"),
-                available: bytes("available_bytes"),
-                budget: bytes("budget_bytes"),
-                machine,
-                scratch_in_memory: !f["temp_dir"].is_null(),
+        ("Refusal", _) => {
+            let document = json(&text("document"))?;
+            let refused = catalogue::Refused {
+                document: &document,
+                needs: &text("needs"),
+                on_disk: bytes("on_disk") != 0,
+                beyond_machine: bytes("beyond_machine") != 0,
                 held_elsewhere: held,
-                when: f["when"].as_str(),
-                default: None,
+                operation,
+                graph,
             };
-            catalogue::budget(Surface::Python, &shortfall, &call)
+            catalogue::refused(Surface::Python, &refused)
         }
+        ("InsufficientBudget", Some("process")) => catalogue::process(Surface::Python, &shortfall),
+        ("InsufficientBudget", _) => catalogue::budget(Surface::Python, &shortfall, &call),
         ("CorruptFile", _) => {
             let path = f["path"].as_str().unwrap_or("the graph");
             catalogue::corrupt(path, &text("why"), f["section"].as_str())
@@ -209,9 +230,34 @@ pub(crate) fn message(
         ("InvalidInput", Some("clash")) => {
             catalogue::column_clash(&text("file"), &text("column"), &call)
         }
-        _ => return Ok(None),
+        ("InvalidInput", Some("short header")) => {
+            catalogue::short_header(&text("file"), &text("reason"), &text("column"))
+        }
+        ("InvalidInput", _) if f["column"].is_string() => catalogue::unknown_column(
+            &text("file"),
+            &text("reason"),
+            &text("column"),
+            f["header"].as_str(),
+        ),
+        ("InvalidInput", _) => catalogue::unreadable(&text("file"), &text("reason")),
+        ("Unsupported", Some("weight")) => {
+            catalogue::weight_unsupported(Surface::Python, operation, graph, &text("column"), &call)
+        }
+        ("Unsupported", _) => catalogue::unsupported(
+            Surface::Python,
+            operation,
+            graph,
+            &text("reason"),
+            Vec::new(),
+        ),
+        ("UnknownNode", _) => {
+            let of = f["given"].as_u64().map(|given| (bytes("unknown"), given));
+            catalogue::unknown_node(&text("node"), graph, of)
+        }
+        ("EverygraphError", Some("busy")) => catalogue::busy(),
+        _ => catalogue::internal(&text("message")),
     };
-    Ok(Some(message.document().to_string()))
+    Ok(message.document().to_string())
 }
 
 /// What the warning that a result could not be kept in `file`, for `why`, says, and what

@@ -90,20 +90,7 @@ def _process() -> None:
     try:
         _native.process_budget(budget)
     except _native.NativeError as e:
-        f = dict(e.args[1])
-        smallest, budget = f["needs_bytes"], f["budget_bytes"]
-        typed = _native.typed(smallest)
-        raise _errors.InsufficientBudget(
-            f"The process budget is {_native.size(budget)}, less than the {_native.size(smallest)} "
-            "that the process itself holds.",
-            why="The engine keeps this much for its own runtime, once, beside every call (P-21).",
-            ways_forward=[_errors.Way(f"EVERYGRAPH_MEMORY={typed}", f"EVERYGRAPH_MEMORY={typed}",
-                                      "the smallest process budget", smallest)],
-            step=f["step"],
-            needs_bytes=smallest,
-            budget_bytes=budget,
-            smallest_budget_bytes=smallest,
-        ) from None
+        _errors.raise_native(e, "process", "", machine_memory=machine[0] if machine else None)
 
 
 def _memory(value: Size | None) -> tuple[int | None, str]:
@@ -214,10 +201,8 @@ def read(
     # A read that fails before its input is understood has no job, and sends no event.
     events: Progress | None = None
     try:
-        job, summary = _native.inspect(str(path), **asked, summary=progress is True)
+        job = _native.inspect(str(path), **asked)
         events = Progress("ingest", _READ_PHASES, job, progress)
-        if progress is True:
-            print(summary, file=sys.stderr)
         began = _clock()
         with _stopping(events, "run the same call again", "nothing: no graph was made"):
             native, info = _native.read(
@@ -229,6 +214,7 @@ def read(
                 temp_dir=None if temp is None else str(temp),
                 temp_from=temp_from,
                 overwrite=overwrite,
+                summary=progress is True,
                 on_event=events,
             )
     except _native.NativeError as e:
@@ -236,7 +222,7 @@ def read(
         if e.args[0] == "Refusal":
             refused = _errors.from_plan(e.args[1], "read", str(path), written=True)
             if events is not None:
-                events.error(refused.to_dict())
+                events.error(_errors.to_dict(refused))
             raise refused from None
         try:
             _errors.raise_native(e, "read", call, written=True, machine_memory=machine[0] if machine else None)
@@ -392,7 +378,7 @@ class Graph(Operations):
         # that selects rows, and no weight column (`f1-08-cli-planner`). A weight changes
         # nothing of a count of distinct neighbors, so `meta` records none, as the
         # command's does.
-        self._no_weight(weight)
+        self._no_weight(weight, "degrees")
         ids = None if nodes is None else self._native.lookup(_keys(nodes, "degrees"))
         unknown = {} if ids is None else {"unknown": sum(i is None for i in ids)}
         return self._operation(LISTING["degrees"], {}, (memory, threads, dry_run, progress), rows=ids,
@@ -422,28 +408,26 @@ class Graph(Operations):
 
     # --- plumbing -----------------------------------------------------------
 
-    def _no_weight(self, weight: bool | str) -> None:
+    def _where(self) -> str:
+        """The graph as messages name it: its file's name, or `this graph`."""
+        return self.file.name if self.file else "this graph"
+
+    def _no_weight(self, weight: bool | str, operation: str) -> None:
         if not isinstance(weight, (bool, str)):
             raise TypeError("weight must be True, False or the name of a weight column")
         declared = self._native.weight_column
         if isinstance(weight, str) or (weight is True and declared is not None):
             name = weight if isinstance(weight, str) else declared
-            raise _errors.Unsupported(
-                f"weight={weight!r}: the weight column {name!r} cannot be used yet.",
-                ways_forward=[_errors.Way("--no-weight", "weight=False", "every connected pair counts 1")],
-                operation="weight", reason="the operations do not read weight columns yet",
-            )
+            raise _errors.native("Unsupported", {"kind": "weight", "column": name}, operation,
+                                 f"g.{operation}()", self._where())
 
     def _ids(self, nodes: Node | Iterable[Node], operation: str) -> list[int]:
         keys = _keys(nodes, operation)
         found = self._native.lookup(keys)
         unknown = [k for k, f in zip(keys, found, strict=True) if f is None]
         if unknown:
-            raise _errors.UnknownNode(
-                f"{unknown[0]!r} is not a node of this graph"
-                + (f" ({len(unknown):,} of the {len(keys):,} given are not)." if len(unknown) > 1 else "."),
-                node=str(unknown[0]),
-            )
+            fields = {"node": str(unknown[0]), "unknown": len(unknown), "given": len(keys)}
+            raise _errors.native("UnknownNode", fields, operation, f"g.{operation}()", self._where())
         return [f for f in found if f is not None]
 
     def _settings(self, memory: Size | None, threads: int | None, dry_run: bool,
@@ -527,7 +511,7 @@ class Graph(Operations):
         and range."""
         name, kind = param["name"], param["type"]
         if is_weight(param):
-            self._no_weight(value)
+            self._no_weight(value, operation)
             return value, "edges" if value is True and self._native.repeats else "pairs"
         if kind == "nodes":
             ids = None if value is None else self._ids(value, operation)
@@ -559,12 +543,8 @@ class Graph(Operations):
         if kind == "node":
             found = self._native.lookup([value])[0]
             if found is None:
-                raise _errors.UnknownNode(
-                    f"{value!r} is not a node of this graph.",
-                    ways_forward=[_errors.Way("check the identifier", "check the identifier",
-                                              "identifiers are matched exactly; hexadecimal in any case")],
-                    node=str(value),
-                )
+                raise _errors.native("UnknownNode", {"node": str(value)}, operation, f"g.{operation}()",
+                                     self._where())
             return value, found
         if not isinstance(value, str):
             raise TypeError(f"{name} must be the name of an edge column")
@@ -585,7 +565,7 @@ class Graph(Operations):
         graph = str(self.file) if self.file else f"memory:{self.num_nodes}:{self.num_edges}"
         job = _native.job_id([graph, operation, *(f"{k}={v!r}" for k, v in sorted(parameters.items()))])
         events = Progress(operation, [operation], job, progress, lines=False)
-        where = self.file.name if self.file else "this graph"
+        where = self._where()
         unchanged = f"nothing: {where} is unchanged" if self.file else "nothing: the graph is unchanged"
         began = _clock()
         try:
@@ -603,11 +583,11 @@ class Graph(Operations):
             else:
                 machine = _machine()
                 try:
-                    _errors.raise_native(e, operation, f"g.{operation}()",
+                    _errors.raise_native(e, operation, f"g.{operation}()", where=where,
                                          machine_memory=machine[0] if machine else None)
                 except _errors.EverygraphError as raised:
                     refused = raised
-            events.error(refused.to_dict())
+            events.error(_errors.to_dict(refused))
             raise refused from None
         took = _clock() - began
         plan = Plan(info.pop("plan"), info.pop("plan_text"))

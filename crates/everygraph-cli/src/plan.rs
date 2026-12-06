@@ -12,7 +12,7 @@ use everygraph_core::{ByteSource, Storage};
 use everygraph_engine::planner::{self, BuildInput, BuildPlan, BuildSite, Origin, Request};
 use everygraph_host::render::{Event, Input, Surface, render};
 use everygraph_ingest::build::{self, DirectedFrom, GraphOptions};
-use everygraph_ingest::text::{Compression, TextReader};
+use everygraph_ingest::text::TextReader;
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
@@ -20,18 +20,12 @@ use crate::ingest::Args;
 use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
 use crate::render::{Style, WIDTH};
 
-/// An ingest that reads at least this many bytes of text is long and prints its plan
-/// (`docs/ux-contract.md` § 1, `B_PLAN`, and P-3; a placeholder).
-const LONG_BYTES: u64 = 1_000_000_000;
-
 /// The plan of one ingest.
 pub(crate) struct Plan {
     pub(crate) build: BuildPlan,
     machine: Machine,
     /// The build's sample, and whether its count of rows is exact.
     sample: (build::Sample, bool),
-    /// Bytes of text the build reads: the counted work of P-3.
-    text_bytes: u64,
     directed: (bool, DirectedFrom),
     scratch_root: PathBuf,
     scratch: Option<Storage>,
@@ -79,16 +73,12 @@ impl Plan {
             threads: args.common.threads.map(|t| (t, Origin::Argument)),
             ..Request::default()
         };
-        let build = planner::build(&input, machine, &request).map_err(|r| failure::refused(&r))?;
-        let text_bytes = match reader.layout().compression {
-            Compression::None => reader.source().len(),
-            _ => reader.source().len() * everygraph_host::MODEL_COMPRESSION_RATIO,
-        };
+        let build = planner::build(&input, machine, &request)
+            .map_err(|r| failure::refused(&r, &args.input))?;
         Ok(Self {
             build,
             machine: Machine::from(machine),
             sample,
-            text_bytes,
             directed,
             scratch: everygraph_io::storage(scratch_root),
             scratch_root: scratch_root.to_path_buf(),
@@ -107,9 +97,11 @@ impl Plan {
         self.build.budget()
     }
 
-    /// Whether the plan block is printed without being asked (P-3).
-    pub(crate) fn long(&self) -> bool {
-        self.text_bytes >= LONG_BYTES
+    /// Whether the plan block is printed without being asked (P-3), as for every
+    /// operation (`everygraph_host::render::long`).
+    pub(crate) fn long(&self, args: &Args, reader: &TextReader<impl ByteSource + Sync>) -> bool {
+        let document = serde_json::from_str(&self.document(args, reader)).unwrap_or_default();
+        everygraph_host::render::long(&document)
     }
 
     /// The machine's memory in all, if known.
@@ -117,9 +109,10 @@ impl Plan {
         self.machine.total()
     }
 
-    /// The refusal of a budget below the least the build needs.
-    pub(crate) fn refusal(&self) -> Failure {
-        failure::refused(self.build.refusal().expect("a plan that does not fit"))
+    /// The refusal of a budget below the least the build needs, for `args`.
+    pub(crate) fn refusal(&self, args: &Args) -> Failure {
+        let refusal = self.build.refusal().expect("a plan that does not fit");
+        failure::refused(refusal, &args.input)
     }
 
     /// The headline, the summary and, with `block`, the plan block (§ 3.4).
