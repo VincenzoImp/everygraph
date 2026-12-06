@@ -43,12 +43,11 @@ the budget. `MADV_SEQUENTIAL` was not tested and is not part of this decision. T
 working set of each phase comes from the registry's counted work (ADR 0031, ADR 0032).
 
 **The explicit budgeted cache over `ByteSource`** (`BlockCache`: frames in memory
-reserved from the budget, CLOCK eviction, misses read with `pread`) is not the default.
-At equal memory it read more bytes than per-phase `MADV_RANDOM` ("The cache as built",
-below). It is kept only for a source where a measured comparison at equal memory shows it
-reads fewer bytes: sources that cannot be mapped (HTTP range requests, the browser) are
-the candidates. The F0 rework (REPORT § 6.13) wires it to such a product user or deletes
-it.
+reserved from the budget, CLOCK eviction, misses read with `pread`) is not used. At equal
+memory it read more bytes than per-phase `MADV_RANDOM` ("The cache as built", below), and
+the F0 rework found no product user for it, so #411 deleted it. A source that cannot be
+mapped (HTTP range requests, the browser) gets a cache again only with a new design and a
+measured comparison at equal memory that shows it reads fewer bytes.
 
 Neither the advice nor the cache changes a result (ADR 0014).
 
@@ -156,16 +155,15 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
 
 ## Consequences
 
-- **m2-23 (#178), the block cache,** is built, with asynchronous read-ahead of the next
-  blocks (a pool of `pread` threads). Its time against the same algorithm in RAM was
-  never measured on an idle machine; at equal memory it read more bytes than the advice.
-  No product path uses it (audit; REPORT § 6.13).
+- **m2-23 (#178), the block cache,** was built, with asynchronous read-ahead of the next
+  blocks (a pool of `pread` threads); at equal memory it read more bytes than the advice,
+  and no product path used it (audit; REPORT § 6.13). #411 deleted it; the last commit
+  that holds it is `1939e9c28c59c15d567c7aec87908f33dcba09ae`.
 - **Advice is chosen per phase.** The callers of `advise()` that m2-02 (#29) provided —
   the edge-map framework, out-of-core Leiden, the layout, the tile builder, point queries
   — take the advice from the plan for each phase. The planner (m3-02, #45) sets
   `MADV_RANDOM` only for a random-access phase whose working set exceeds its budget,
   resets `MADV_NORMAL` for scans, and never advises random when the working set fits.
-  Where the cache reads fewer bytes at equal memory, such a phase gets the cache instead.
 - **Access order is the bigger lever.** Every variant still reads the whole store once per
   sweep: about 62 GB, six reads of the 10.4 GB store for five sweeps and refinement. Only
   an order that reuses data across sweeps reads less: storage-order visits on relabelled
@@ -174,8 +172,7 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
   that work.
 - The documentation must not say "mmap under pressure" for random access. It says:
   random access under a budget smaller than its working set uses per-phase
-  `MADV_RANDOM`, or the block cache where a measured comparison at equal memory shows
-  that it reads fewer bytes, and costs a few reads of the data per pass.
+  `MADV_RANDOM`, and costs a few reads of the data per pass.
 - **Not to implement** (the review of 2026-11-26, [sota-review-2026-11.md](../research/sota-review-2026-11.md) (index in [docs/research/README.md](../research/README.md))): SPDK (it takes the drive from the kernel's
   driver and file system), and an io_uring runtime (Glommio, tokio-uring and the like).
   The read-ahead of #178 is a pool of `pread` threads; io_uring is at most an optional
