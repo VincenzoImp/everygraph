@@ -40,6 +40,7 @@ timeout = "5m"
 
 [vars]
 gate = "{work}/gate"
+graphs = "com-youtube web-google roadnet-ca synth-rmat-12"
 
 [[prepare]]
 name = "build-head"
@@ -78,22 +79,26 @@ done
 echo "$rev" > {gate}/base/revision
 """
 
+# The downloads stay in the data root, which gate.yml caches; a download that fails there
+# marks the gate as not run. The graph files are made in the work directory in every
+# run, by the head build, with bench/matrix.toml's ingest options: a graph file of the
+# data root could be of an older format.
+[[prepare]]
+name = "downloads"
+memory_limit = "1G"
+shell = "{gate}/head/layout-1/everygraph-bench --data {data} fetch {graphs}"
+
 [[prepare]]
 name = "graphs"
 memory_limit = "4G"
-# The graphs of the data root, linked into the work directory; a missing one is fetched
-# and ingested there first, with bench/matrix.toml's ingest options.
 shell = """
 set -e
 mkdir -p {gate}/graphs
-for g in com-youtube web-google roadnet-ca synth-rmat-12; do
-  if [ ! -s {data}/$g/$g.eg ]; then
-    {gate}/head/layout-1/everygraph-bench --data {data} fetch $g
-    f=$({gate}/head/layout-1/everygraph-bench --data {data} path $g | head -n 1)
-    case $g in web-google) o=--directed ;; roadnet-ca|synth-rmat-12) o="--duplicates collapse" ;; *) o= ;; esac
-    {gate}/head/everygraph ingest "$f" --out {data}/$g/$g.eg --progress plain $o
-  fi
-  ln -sf {data}/$g/$g.eg {gate}/graphs/$g.eg
+for g in {graphs}; do
+  f=$({gate}/head/layout-1/everygraph-bench --data {data} path $g | head -n 1)
+  case $g in web-google) o=--directed ;; roadnet-ca|synth-rmat-12) o="--duplicates collapse" ;; *) o= ;; esac
+  rm -f {gate}/graphs/$g.eg
+  {gate}/head/everygraph ingest "$f" --out {gate}/graphs/$g.eg --progress plain $o
 done
 """
 

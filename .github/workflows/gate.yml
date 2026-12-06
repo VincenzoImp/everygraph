@@ -119,18 +119,45 @@ jobs:
         with:
           name: gate-head
           path: bench/work/gate/head
-      # The graph files, made by the spec's `graphs` step when the cache has none.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The downloads of the spec's graphs (about 50 MB), keyed by the registry and the
+      # spec, so a change of the format or the ingest does not fetch them again: the
+      # graph files are made in each run. Saved only by a run that downloaded them all.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: downloads
         with:
           path: data
-          key: gate-data-${{ hashFiles('datasets/datasets.toml', 'bench/specs/gate.toml', 'crates/everygraph-format/src/**', 'crates/everygraph-ingest/src/**') }}
-      - name: everygraph-bench run gate
+          key: gate-downloads-${{ hashFiles('datasets/datasets.toml', 'bench/specs/gate.toml') }}
+      # A dataset server that is down is not a regression: when the spec's `downloads`
+      # step fails, the gate is not run, the summary says why, and the job passes. Any
+      # other failure, such as an ingest, fails the job.
+      - name: everygraph-bench run gate --prepare-only
+        id: graphs
         run: |
           chmod +x bench/work/gate/*/everygraph bench/work/gate/*/layout-*/everygraph-bench
-          mkdir -p data
           echo "base $(cat bench/work/gate/base/revision), head $(cat bench/work/gate/head/revision)" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          bench/work/gate/head/layout-1/everygraph-bench run gate --prepare-only --data data 2> prepare.err || status=$?
+          cat prepare.err >&2
+          if [ "$status" = 0 ]; then
+            cat bench/work/gate/prepare/downloads.log
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'prepare step downloads failed' prepare.err; then
+            echo "::warning::The gate was not run: its graphs could not be downloaded (the summary has the reason)"
+            printf '## Not run\n\nThe graphs could not be downloaded:\n\n```\n%s\n```\n' "$(sed -n '/prepare step downloads failed/,$p' prepare.err | tail -c 3000)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.graphs.outputs.ok == 'true' && steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: data
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+      - name: everygraph-bench run gate
+        if: steps.graphs.outputs.ok == 'true'
+        run: |
           set +e
-          bench/work/gate/head/layout-1/everygraph-bench run gate --interleave --seed "$GITHUB_RUN_ID" \
+          bench/work/gate/head/layout-1/everygraph-bench run gate --skip-prepare --interleave --seed "$GITHUB_RUN_ID" \
             --compare-by build=base --pool layout --data data --out gate.jsonl > gate.md
           status=$?
           awk '/^## Paired rounds/{p=1} p' gate.md >> "$GITHUB_STEP_SUMMARY"
