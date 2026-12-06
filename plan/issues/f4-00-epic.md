@@ -14,6 +14,7 @@ Tracking issue for milestone F4 (`docs/research/review-2026-12/REPORT.md` § 9.1
 - [ ] The build: {{#m5-01-layout}}, {{#m5-03-tile-builder}}, {{#m5-04-search-index}}, {{#m4-16-community-summary-stats}}. The Friendster map, end to end, builds under a budget below what the lab chain needed, with the same bytes at 1, 4 and 16 threads and at two budgets
 - [ ] The viewer: {{#m5-05-viewer-core}}, {{#m5-06-viewer-ux}}, {{#m5-07-edge-strategy}}, {{#m5-16-nonvisual-navigation}}, {{#m5-11-perf-accessibility}}
 - [ ] Honesty and sharing: {{#m5-12-honest-map}}, {{#m5-15-summary-export}}, {{#m5-09-static-export}}. The map of a 10^9-edge graph opens from a static URL
+- [ ] The entry points: {{#f4-04-map-entry-points}} (`everygraph map` and `open`, `g.map()`, `Map` and `Hierarchy`), which F4's issues run behind and its close dogfoods through
 - [ ] Milestone close: {{#f4-99-close}}
 
 **Not in F4** (moved to 0.2): live mode {{#m5-08-live-mode}}, the Jupyter widget {{#m5-10-jupyter-widget}}, attribute overlays and the time slider {{#m5-13-attribute-overlays}}. In 0.1, Python opens the map in the browser.

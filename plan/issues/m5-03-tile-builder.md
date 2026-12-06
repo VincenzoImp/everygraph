@@ -34,5 +34,6 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence, later
 - [ ] Tile sizes (median, max, gzip) recorded on lj and orkut against the spec's per-tile budget guard.
 - [ ] Friendster end to end (ingest → hierarchy → layout → tiles), cold, under a budget below the lab chain's need, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: time, peak and bytes read per phase recorded against the lab's rows above. Below the smallest feasible budget, refused with that budget named.
 - [ ] The X2, X3, X4 and X8 results in FINDINGS.
+- [ ] The builder writes the attribute layer that colour by attribute reads ({{#m5-06-viewer-ux}}): for a node property or a stored result named at build, `layers.<name>.node`, `layers.<name>.region` (count, sum, m2, min, max) and `layers.<name>.hist` (`docs/spec/egmap.md` § 5, {{#f4-01-egmap-freeze}} F4), so the 0.1 viewer does not wait for {{#m5-13-attribute-overlays}} (0.2). How the user names the layer (`map --layer`, `g.map(layers=…)`, or every stored result) is a visible choice: a preview and a `design/DECISIONS.md` row first (2026-12-06)
 
 **Depends on** {{#m5-01-layout}}, {{#m4-16-community-summary-stats}}, {{#f4-03-egmap-code-to-spec}}

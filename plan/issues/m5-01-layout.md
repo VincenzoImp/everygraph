@@ -27,6 +27,7 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence, later
 - [ ] Byte-identical coordinates at 1, 4 and 16 threads and at two budgets.
 - [ ] Friendster under a budget below the lab's need, cold, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: completes; time, peak and bytes read recorded against the lab's 405.1 s and 733 GB. Below the smallest feasible budget the build is refused with that budget named.
 - [ ] Thread scaling from 1 to 16 threads recorded on orkut (interleaved).
+- [ ] The layout draws the labelled regions of {{#m4-11-labelled-binning}} instead of deriving its own groups (moved from {{#m4-11-labelled-binning}}, 2026-12-06)
 
 **Depends on** {{#m4-07-map-hierarchy}}, {{#m4-11-labelled-binning}}, {{#f1-04-source-seal}}, {{#f4-03-egmap-code-to-spec}}
 

@@ -18,4 +18,4 @@ labels: type:infra, area:foundations, P0, risk:low, size:M, later
 - [ ] The simplification pass opened one pull request, and the coordinator found no unused or duplicated code after it.
 - [ ] The official result files exist and the report cites them.
 
-**Depends on** {{#f4-01-egmap-freeze}}, {{#f4-02-selection-model}}, {{#f4-03-egmap-code-to-spec}}, {{#m4-16-community-summary-stats}}, {{#m5-01-layout}}, {{#m5-03-tile-builder}}, {{#m5-04-search-index}}, {{#m5-05-viewer-core}}, {{#m5-06-viewer-ux}}, {{#m5-07-edge-strategy}}, {{#m5-09-static-export}}, {{#m5-11-perf-accessibility}}, {{#m5-12-honest-map}}, {{#m5-15-summary-export}}, {{#m5-16-nonvisual-navigation}}, {{#m5-17-coordinate-precision}}
+**Depends on** {{#f4-01-egmap-freeze}}, {{#f4-04-map-entry-points}}, {{#f4-02-selection-model}}, {{#f4-03-egmap-code-to-spec}}, {{#m4-16-community-summary-stats}}, {{#m5-01-layout}}, {{#m5-03-tile-builder}}, {{#m5-04-search-index}}, {{#m5-05-viewer-core}}, {{#m5-06-viewer-ux}}, {{#m5-07-edge-strategy}}, {{#m5-09-static-export}}, {{#m5-11-perf-accessibility}}, {{#m5-12-honest-map}}, {{#m5-15-summary-export}}, {{#m5-16-nonvisual-navigation}}, {{#m5-17-coordinate-precision}}

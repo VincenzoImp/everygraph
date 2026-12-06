@@ -24,6 +24,7 @@ labels: type:feature, area:community, P0, risk:medium, size:M, later
 - [ ] On a configuration-model graph every split is flagged weak; on planted nested SBM graphs the planted levels are not (test).
 - [ ] The flag and the per-level numbers are identical at 1, 4 and 16 threads and in and out of core.
 - [ ] `verify --deep` recomputes the stored numbers.
+- [ ] The flag and its numbers are stored per split, not only per level: for every region that has children, the description length with and without its split and the `weak` flag, as `design/DECISIONS.md` ("Weak splits on the map", 2026-11-30) has the panel show them; `docs/spec/eg-communities.md` gains the per-region fields (2026-12-06)
 
 **Depends on** {{#m4-07-map-hierarchy}}, {{#m1-10-graph-families}}
 

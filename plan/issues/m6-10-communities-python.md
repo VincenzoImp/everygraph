@@ -22,6 +22,7 @@ labels: type:feature, area:python, P0, risk:low, size:M, later
 - [ ] A test asserts that `c.table(level)` lends the stored buffers (buffer address) and reads no adjacency byte.
 - [ ] `g.subgraph(c[i])` and `c[i].subgraph()` have the community's nodes and internal edges (test).
 - [ ] Story 1 runs as written in a notebook test.
+- [ ] The rest of `docs/api-sketch.md` § 3.5: `len(c)` (the number of communities), `c.modularity`, `c.levels`, `c.meta` with the facts of the entry, `Community.nodes()` and `len(c[i])`, and the text form of § 3.5 (what and how, communities, modularity, disconnected communities, the level sizes, the largest, the median and the singletons, the weight, the direction note, the time) (2026-12-06)
 - [ ] The time to read a table of 1 M communities, cold and warm, is recorded in the PR beside reading the same columns with pyarrow from Parquet (exploratory).
 
 **Depends on** {{#f3-01-leiden-registry}}, {{#f2-07-expose-kernels}}

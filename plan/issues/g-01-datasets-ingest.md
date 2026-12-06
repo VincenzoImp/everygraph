@@ -21,5 +21,6 @@ labels: type:infra, area:bench, P1, risk:high, size:L, later
 - [ ] Each dataset built under a budget below its in-memory build size; `verify --deep` accepts each file; build rows in a result file under `bench/results/`.
 - [ ] graph500-30 built, or the failure recorded with its cause and an issue.
 - [ ] Bits per edge per dataset recorded, measured.
+- [ ] The build's scratch is bounded before graph500-30 runs: it stays within about 1–2× the size of the `.eg` it writes, with sorted runs written compressed (gap-coded, as webgraph-rs writes the batches of `ParSortPairs`). Today's 25–31 B written per edge (Friendster, m1-21) is about 0.5 TB for graph500-30's 17 B edges (arithmetic), more than this host can spare beside the input and the output. Scratch written per edge and its ratio to the output recorded on Friendster and graph500-30; a ratio above about 2 has its cause and an issue (moved from {{#x-scale-01-ingest-at-scale}}, 2026-12-06)
 
 **Depends on** {{#f1-03-node-array}}, {{#m2-32-large-sections}}, {{#f2-06-ingest-product}}

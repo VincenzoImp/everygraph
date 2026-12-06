@@ -10,10 +10,10 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 - Leiden's memory today is a hand estimate in no planner (`crates/everygraph-community/src/leiden.rs`); its peak grows with the thread count ({{#m4-19-leiden-thread-budget}}).
 
 **Design.** As Neo4j GDS does for every algorithm (`.estimate`, refuse if it does not fit; REPORT § 6.3 "Why"), the entry states its memory as formulas over the graph statistics (the `.stats` sections, {{#f1-05-graph-stats}}), never as machine constants.
-- Parameters, with defaults and the ones that enter the result key: `mode` (`deterministic` default, `fast`), `iterations`, `resolution`, `objective` (modularity, CPM, directed modularity), `weight` column, `seed`, `levels` (all, or one).
+- Parameters, with defaults and the ones that enter the result key, as `docs/api-sketch.md` § 2.4 and § 3.2 name them: `deterministic` (`True` by default; `--deterministic` / `--fast` on the command line; `False` is labelled `fast` wherever the result is printed or stored), `iterations`, `resolution`, `objective` (modularity, CPM, directed modularity), `weight` column, `seed`, `use_direction`, `levels` (all, or one). There is no `mode` parameter: the sketch's `deterministic` wins (2026-12-06).
 - Result schema ({{#f1-02-result-model}}): membership per level over the node domain; the community table per level (size, internal weight, volume, cut); modularity per level; `weight_scale`; the hierarchy artifact as stored today (`docs/spec/eg-communities.md`).
 - Counted work, per holder: level-0 state bytes per node (labels, volumes, the per-worker tables, which {{#m4-19-leiden-thread-budget}} makes independent of threads); the level-1 quotient as a bound (at most the level-0 entries; the planner learns the real size at the level boundary, {{#m4-04-ooc-leiden}}); sweeps as a maximum, with the real count reported by the executor (REPORT § 6.3 "Open").
-- Capability sheet: deterministic (mode `deterministic`), exact objective arithmetic (i64 fixed point, ADR text of {{#m4-02-weights-resolution}}), regimes in memory and streamed, stability tier `experimental` until {{#f3-99-close}}.
+- Capability sheet: deterministic (`deterministic=True`), exact objective arithmetic (i64 fixed point, ADR text of {{#m4-02-weights-resolution}}), regimes in memory and streamed, stability tier `experimental` until {{#f3-99-close}}.
 - The CLI command and its help, completions and JSON usage are derived from the entry; no per-operation code in `cli` or `py`.
 
 **Acceptance criteria**
@@ -25,6 +25,11 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 - [ ] The determinism grid ({{#m3-11-determinism-ci}}) picks up the entry: one hash at 1, 4 and 16 threads on every source.
 - [ ] `explain` for Leiden lists holders and bytes, the regime and the bounded sweeps; no seconds.
 - [ ] Stability of the map like for like (PR #687, FINDINGS § M1-05): with the same drop set, the lab Leiden of #225 against production Leiden, at T and at T+1; level T measured less stable than in #225 (lj 0.575 against 0.754, orkut 0.696 against 0.831, exploratory) and the levels below T less stable than T: each gap has its cause, or a fix
+- [ ] Leiden's plan is tight on the largest graphs: on Friendster the planner names 105 GB on 1 thread and 158 GB on 16 threads, against a measured reserved peak of 25.7 GB on 1 thread and 27.6 GB on 4 threads (`map_bench`, 2026-12-06, comment on #182). Each holder's `most` (quotient graphs 88.3 GB, community tables 16 × 3.5 GB, level state) within a small factor of what the run reserves, or the reason it cannot be
+- [ ] The printed and stored result follows `docs/api-sketch.md` § 3.5 and story 1: the summary facts (the number of communities, modularity, disconnected communities, the size of each level, the largest, the median and the singletons, the weight used, the `note` on ignored direction) in the text form and in `meta`; `everygraph run communities` prints the rows of `c.table()` (one row per community), not one row per node; `--deterministic` / `--fast` and the `fast` label (2026-12-06)
+- [ ] `use_direction=True` on a directed graph (`docs/api-sketch.md` § 3.2): the projection carries the weights of both arcs of a pair, and the parameter reaches the entry; `Unsupported` on an undirected graph (§ 2.13) (2026-12-06)
+- [ ] Stability of the map beyond lj and orkut: the like-for-like stability measurement of the box above on a web graph, a road graph and a weighted graph of the matrix, at T and T+1; each gap has its cause (2026-12-06)
+- [ ] Leiden's per-thread community tables do not make the memory grow with the threads beyond what the speed needs: on Friendster 4 threads reserve 27.6 GB and 16 threads pass 44 GiB (killed at `MemoryMax=44G`, 2026-12-06); the plan picks the threads that fit, and the tables are shared or bounded
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
 

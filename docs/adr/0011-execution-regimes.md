@@ -245,4 +245,4 @@ drives, a page cache shared with other programs.
 #60 (production out-of-core Leiden) for community detection; #296 (thrash refusal and
 the switch to direct streams); `f1-04-source-seal` for the read modes;
 `f2-01-read-mode-residency` and `f2-14-planner-adaptation` for the resident share;
-`f2-15-frontier-out-of-core` for frontier kernels; #429 and ADR 0030 for graphs beyond the four social ones.
+`f2-15-frontier-out-of-core` for frontier kernels; #525 and ADR 0030 for graphs beyond the four social ones.

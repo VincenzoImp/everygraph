@@ -19,7 +19,7 @@ labels: type:feature, area:algorithms, P1, risk:medium, size:S, lab-evidence
 **Acceptance criteria**
 - [ ] The road-graph gap is recorded with its cause and closed or filed: on europe-osm BFS took 4.9 s per source against GAP's 0.41 s (PR #529, exploratory, loaded machine).
 - [ ] Parents bit-identical to today's kernel on the oracle corpus, on orkut and on roadNet-CA, at 1, 3, 16 threads and on every source (determinism grid, {{#m3-11-determinism-ci}}).
-- [ ] An interleaved A/B against today's kernel and against GAP's BFS on orkut and roadNet-CA at 16 threads, time and entries examined, recorded in the pull request; the remaining gap to GAP has its cause written down.
+- [ ] An interleaved A/B against today's kernel and against GAP's BFS on orkut and roadNet-CA at 16 threads, time and entries examined, recorded in the pull request; the remaining gap to GAP has its cause written down. Not met when this issue closed: the A/B against GAP and the cause are an arm of {{#f2-05-kernel-gaps}} (2026-12-06).
 - [ ] The registry entry's counted work drops the third pass.
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f0-05-frontier-primitive}}

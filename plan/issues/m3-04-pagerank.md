@@ -29,3 +29,5 @@ labels: type:feature, area:algorithms, P0, risk:low, size:M, lab-evidence
 **Left after PR #220 (2026-11-26).** PR #220 built `everygraph_kernels::pagerank` (f32 and f64 state, weighted, personalized, eigenvector centrality); its description lists the evidence per box. Closed on 2026-11-26 on its tests and exploratory evidence (CLAUDE.md § 6). The time and the hashes come from the M3 milestone window (`everygraph-bench run kernels --official --data /home/tux/graphlab/data`). The out-of-core cost from interleaved rounds ({{#m3-19-harness-interleave}}) and the weighted run on a per-pair column against the unweighted kernel are {{#m3-22-performance-pass}}'s.
 
 **Depends on** {{#m3-01-edge-map}}, {{#m2-08-csr-build}}, {{#m2-10-property-columns}}
+
+Not met when this issue closed: the refusal of a negative, NaN or infinite weight with the text of `docs/ux-contract.md` § 6.1 is a box of {{#f1-08-cli-planner}} (2026-12-06).

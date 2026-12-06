@@ -26,7 +26,7 @@ git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
 cd "$tmp/repo"
 git config user.name test; git config user.email test@example.org
 mkdir -p tools/hooks
-cp "$src/tools/merge.sh" "$src/tools/promote.sh" tools/
+cp "$src/tools/merge.sh" "$src/tools/promote.sh" "$src/tools/green_tree.sh" tools/
 cp "$src/tools/hooks/pre-push" tools/hooks/
 printf 'one\ntwo\n' >base.txt
 git add -A; git commit -q -m base; git push -q origin dev
@@ -34,6 +34,8 @@ for b in a b bad d; do
   git switch -q -c "$b" dev; mkdir -p marker; echo "$b" >"marker/$b"
   git add -A; git commit -q -m "add $b"
 done
+git switch -q -c crate dev; mkdir -p crates/x; echo x >crates/x/lib.rs
+git add -A; git commit -q -m "add a crate file"
 for b in e f; do
   git switch -q -c "$b" dev; printf 'one\n%s\n' "$b" >base.txt; git commit -q -am "edit $b"
 done
@@ -61,6 +63,36 @@ expect "the merge worktree is left reset to origin/dev" \
 out=$(tools/merge.sh --dry-run --head e f 2>/dev/null || true)
 expect "a pull request that does not apply is left out" "merge: tested e conflict f" "$(last <<<"$out")"
 expect "one gate run when the batch is green" 1 "$(wc -l <"$runs")"
+
+# tools/green_tree.sh: the tree of a green gate run is reused, only with the flags needed.
+green=$(git rev-parse --git-common-dir)/everygraph-green-trees
+: >"$runs"
+tools/green_tree.sh record "$(git rev-parse "a^{tree}")" full
+expect "a branch not checked out records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
+git switch -q a
+echo dirty >>base.txt
+tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" full
+git checkout -q base.txt; echo new >untracked.txt
+expect "a dirty work tree has no tree to record" "" "$(tools/green_tree.sh tree)"
+tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" full
+expect "a dirty work tree records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
+rm untracked.txt
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" full
+git switch -q crate
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" full
+git switch -q dev
+out=$(tools/merge.sh --dry-run --head a 2>&1 || true)
+expect "a tree recorded green skips the gate" "merge: tested a, 0 gate runs, reused" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs, $(grep -o 'reused' <<<"$out")"
+out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
+expect "a tree green without +oracle does not satisfy a batch that changes a crate" \
+  "merge: tested crate, 1 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+git switch -q crate
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" full+miri+oracle
+git switch -q dev
+out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
+expect "a tree green with +oracle satisfies it (no second gate run)" "merge: tested crate, 1 gate runs" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 
 out=$(flock "$(git rev-parse --git-common-dir)/everygraph-merge.lock" tools/merge.sh --dry-run --head a 2>/dev/null || true)
 expect "a second run is refused while one holds the lock" "merge: busy" "$out"

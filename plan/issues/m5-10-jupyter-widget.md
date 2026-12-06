@@ -13,6 +13,7 @@ labels: type:feature, area:viewer, P1, risk:low, size:S, later
 - [ ] Works in JupyterLab, VS Code notebooks and Colab (where loopback servers are restricted — use the widget transport, not HTTP)
 - [ ] The widget and the cards take styles, fonts and icons from `@everygraph/style` (`design/system/`, {{#m5-14-design-system}}), and the cards' plain-text form reads its styles from `design/system/tokens.json`; no literal colour in the widget's stylesheets (`design/system/tools/lint_colours.py` passes)
 - [ ] Progress display for the build ({{#m0-12-ux-contract}})
+- [ ] `Table.on_map()` (`docs/api-sketch.md` § 3.4): shows the table's nodes on the graph's map as `g.map().highlight(t)` and returns the map, building it first after printing its plan; `Path.on_map()` draws a path and dims the rest (§ 3.7) (2026-12-06)
 - [ ] The cards of `docs/ux-contract.md` § 7, driven only by the events of § 4.6; interrupting the kernel ends the card in the stop block
 - [ ] The map's keyboard model (`design/DECISIONS.md`, "The map's keyboard model", 2026-11-25): Esc means "up a level" in the map and "command mode" in JupyterLab, so Esc at the top level, or a documented key, leaves the map's focus; the keyboard is never trapped (WCAG 2.1.2); `/ + - 0` act only while the map has focus
 

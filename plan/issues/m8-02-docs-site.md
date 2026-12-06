@@ -28,6 +28,8 @@ labels: type:docs, area:docs, P0, risk:low, size:M, later
 - [ ] The format specifications are complete enough that the Python readers `tools/eg_container.py` and the `.egmap` reader are written from them alone (as done for {{#m2-01-container-spec}} and {{#m5-02-tile-format}}).
 - [ ] The agent docs check runs in CI on demand and writes its counts to a result file; the docs never quote them as usability.
 - [ ] `lint_colours.py` passes.
+- [ ] The statements the ADRs require of the documentation are on the site: what out of core costs per kernel (ADR 0011: close to in RAM for compute-bound kernels, one read of the data per pass for drive-bound kernels unless data stays resident); what "deterministic" promises as ADR 0014's table says it (each property guaranteed, shown in the lab only, or not promised), and never more; random access under a budget smaller than its working set uses per-phase `MADV_RANDOM` and costs a few reads of the data per pass, never "mmap under pressure" (ADR 0029). A check lists each required statement and the page that holds it (2026-12-06)
+- [ ] Every landscape claim the site makes about other tools is checked again against its source at release time, and `docs/FINDINGS.md` § R (web research, no measurement) is updated: a claim that no longer holds is corrected or removed (2026-12-06)
 
 **Depends on** {{#f5-01-python-core}}, {{#m8-12-cli-rest}}
 
