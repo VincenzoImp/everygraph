@@ -129,7 +129,7 @@ Plan for components() on g.eg
     opening                                                    18.9 MB
     components, at its peak                                    18.9 MB
       graph indexes                                             2.3 kB
-      kept result                                            <= <paged>
+      kept result                                           <= <paged>
       outside the ledger         reserve                       18.9 MB
 
   why      8 nodes x 16 bytes = 128 B of state

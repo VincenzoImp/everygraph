@@ -1374,7 +1374,7 @@ fn masked(text: &str) -> String {
     out
 }
 
-/// `line` with the size of a kept result masked, the figure right-aligned as before.
+/// `line` with the size of a kept result masked, right-aligned where the figure ends.
 /// The plan counts the most that the pages of the result's arrays hold beyond their
 /// bytes (one page less one byte per array): 4 KiB pages on Linux x86-64, 16 KiB on
 /// macOS arm64, none on Windows, where the heap's rounding is not counted.
@@ -1389,10 +1389,17 @@ fn paged(line: &str) -> String {
     {
         return line.to_owned();
     }
+    // The bound's sign moves with the figure's width, so it goes into the mask.
     let rest = rest.trim_end();
-    let mask = "<paged>";
-    let pad = (line.chars().count() - rest.chars().count()).max(mask.len() + 1);
-    format!("{rest}{mask:>pad$}")
+    let (label, mask) = match ["<=", "≤"].iter().find(|s| rest.ends_with(**s)) {
+        Some(sign) => (
+            rest[..rest.len() - sign.len()].trim_end(),
+            format!("{sign} <paged>"),
+        ),
+        None => (rest, "<paged>".to_owned()),
+    };
+    let pad = (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1);
+    format!("{label}{mask:>pad$}")
 }
 
 /// Compares `md` with the stored transcripts `name`, which `EVERYGRAPH_BLESS=1`
