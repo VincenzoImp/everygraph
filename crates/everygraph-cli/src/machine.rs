@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
+use everygraph_core::{Budget, Memory, MemoryProbe, Storage, SystemMemory};
 use everygraph_io::SystemMemoryProbe;
 
 use crate::args::Common;
@@ -48,7 +48,6 @@ pub(crate) fn file_bytes(path: &Path) -> u64 {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Machine {
     pub(crate) cores: usize,
-    pub(crate) hardware_threads: usize,
     pub(crate) memory: Option<SystemMemory>,
 }
 
@@ -56,7 +55,6 @@ impl From<&everygraph_engine::planner::Machine> for Machine {
     fn from(m: &everygraph_engine::planner::Machine) -> Self {
         Self {
             cores: m.cores.get(),
-            hardware_threads: m.hardware_threads.get(),
             memory: m.memory,
         }
     }
@@ -64,10 +62,8 @@ impl From<&everygraph_engine::planner::Machine> for Machine {
 
 impl Machine {
     pub(crate) fn probe() -> Self {
-        let hardware_threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
         Self {
             cores: everygraph_io::physical_cores().get(),
-            hardware_threads,
             memory: SystemMemoryProbe::new().probe().ok(),
         }
     }
@@ -103,16 +99,9 @@ impl Machine {
     }
 }
 
-/// Free space of the file system that holds a directory, and whether it is held in
-/// memory.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Disk {
-    pub(crate) free: u64,
-    pub(crate) memory_backed: bool,
-}
-
-/// The disk of `dir`; `None` where it cannot be known.
-pub(crate) fn disk(dir: &Path) -> Option<Disk> {
+/// The storage of `dir`: the free space of the file system that holds it, and whether
+/// that is held in memory; `None` where it cannot be known.
+pub(crate) fn disk(dir: &Path) -> Option<Storage> {
     #[cfg(unix)]
     {
         let fs = rustix::fs::statvfs(dir).ok()?;
@@ -121,8 +110,8 @@ pub(crate) fn disk(dir: &Path) -> Option<Disk> {
             .is_ok_and(|s| MEMORY_FILE_SYSTEMS.contains(&u64::try_from(s.f_type).unwrap_or(0)));
         #[cfg(not(target_os = "linux"))]
         let memory_backed = false;
-        Some(Disk {
-            free: fs.f_bavail.saturating_mul(fs.f_frsize),
+        Some(Storage {
+            free_bytes: fs.f_bavail.saturating_mul(fs.f_frsize),
             memory_backed,
         })
     }
@@ -170,7 +159,6 @@ mod tests {
     fn the_default_threads_are_the_physical_cores() {
         let machine = Machine {
             cores: 4,
-            hardware_threads: 8,
             memory: None,
         };
         assert_eq!(machine.threads(&Common::default()).get(), 4);
@@ -189,7 +177,6 @@ mod tests {
         let memory = SystemMemory::new(64 << 30, 20 << 30, None, None);
         let machine = Machine {
             cores: 4,
-            hardware_threads: 8,
             memory: Some(memory),
         };
         let default = machine.budget(&Common::default()).unwrap();

@@ -2237,40 +2237,14 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
         ] {
             let plan = planner::plan(&op, &graph, &m, &request(budget, force)).unwrap();
             let doc = json(&plan.to_json());
-            check_schema("plan:1", &doc);
-            assert_eq!(doc["fits"], Value::Bool(plan.fits()));
-            // The holders of each stage add up to it, and the largest stage is the peak
-            // (§ 3.6).
-            let mut stages: BTreeMap<&str, (u64, Option<u64>)> = BTreeMap::new();
-            // Holders come stage by stage, and a stage's name is its own.
-            let mut order: Vec<&str> = doc["holders"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|h| h["stage"].as_str().unwrap())
-                .collect();
-            order.dedup();
-            let ran: Vec<&str> = plan.stages().iter().map(|s| s.name).collect();
-            assert_eq!(order, ran, "{doc}");
-            for h in doc["holders"].as_array().unwrap() {
-                let (least, most) = stages
-                    .entry(h["stage"].as_str().unwrap())
-                    .or_insert((0, Some(0)));
-                *least += h["least_bytes"].as_u64().unwrap();
-                *most = most.zip(h["most_bytes"].as_u64()).map(|(a, b)| a + b);
-            }
-            let peak = &doc["estimate"]["peak_memory_bytes"];
-            let low = stages.values().map(|s| s.0).max();
-            assert_eq!(low, peak["low"].as_u64(), "{doc}");
-            let high = stages.values().try_fold(0, |high, s| Some(high.max(s.1?)));
+            let high = holders_add_up(&doc, plan.stages(), plan.refusal(), plan.fits());
             assert_eq!(high, plan.high_bytes(), "{doc}");
             let value = plan.peak_bytes();
             let capped = high.unwrap_or(u64::MAX).min(budget).max(value);
-            assert_eq!(peak["high"], capped, "{doc}");
-            if let Some(r) = plan.refusal() {
-                check_schema("error:1", &json(&r.to_json()));
-                assert_eq!(doc["refusal"], json(&r.to_json()));
-            }
+            assert_eq!(
+                doc["estimate"]["peak_memory_bytes"]["high"], capped,
+                "{doc}"
+            );
             // The text form is the step table of `explain`.
             let text = plan.to_string();
             assert!(
@@ -2279,6 +2253,103 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
             );
         }
     }
+    // The plan of a build, admitted or refused before any work, on integer and text
+    // identifiers: its holders are its own, its basis is the sample's, and it reads no
+    // graph file.
+    for (directed, prefix, budget) in [
+        (false, "", 1 << 30),
+        (true, "n", 1 << 30),
+        (true, "", 40 << 20),
+        (false, "n", 1 << 20),
+    ] {
+        use everygraph_ingest::build::DirectedFrom;
+        use everygraph_ingest::hooks::open_with_chunk;
+        use everygraph_ingest::text::TextOptions;
+        let (text, input) = build_keys(5_000, 1_000, 4_096, directed, prefix);
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), 4_096).unwrap();
+        let site = planner::BuildSite {
+            python: "eg.read(\"e.txt\")",
+            command: "everygraph ingest e.txt",
+            input: std::path::Path::new("e.txt"),
+            input_bytes: text.len() as u64,
+            layout: reader.layout(),
+            directed_from: DirectedFrom::Caller,
+            scratch: std::path::Path::new("."),
+            scratch_from: Origin::Default,
+            scratch_storage: Some(Storage {
+                memory_backed: false,
+                free_bytes: 1 << 40,
+            }),
+            output: Some(std::path::Path::new("e.eg")),
+            output_storage: None,
+        };
+        let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+        let doc = json(&plan.to_json(&site));
+        // The per-node state has no bound before the input is read: the peak reaches at
+        // most the budget, or what the plan counts above it.
+        let high = holders_add_up(&doc, plan.stages(), plan.refusal(), plan.fits());
+        assert_eq!(high, None, "{doc}");
+        let peak = &doc["estimate"]["peak_memory_bytes"];
+        let value = peak["value"].as_u64().unwrap();
+        assert!(value >= peak["low"].as_u64().unwrap(), "{doc}");
+        assert_eq!(peak["high"], budget.max(value), "{doc}");
+        for e in ["peak_memory_bytes", "scratch_bytes", "output_bytes"] {
+            assert_eq!(doc["estimate"][e]["basis"], "sampled", "{doc}");
+        }
+        let regime = &doc["regime"];
+        assert!(regime["read_mode"].is_null() && regime["read_mode_reason"].is_null());
+        assert_eq!(regime["resident_share"], 0);
+        assert_eq!(doc["detected"]["edges"]["directed"], directed);
+        let kind = if prefix.is_empty() { "integer" } else { "text" };
+        assert_eq!(doc["detected"]["ids"]["kind"], kind);
+        assert_eq!(doc["fits"], budget == 1 << 30, "{doc}");
+    }
+}
+
+/// Checks the plan document `doc` of a plan of `stages`, refused as `refusal`, against
+/// the closed plan schema and § 3.6: holders come stage by stage, each stage's name its
+/// own; the least of the peak is its largest stage at the least; a refusal is the error
+/// document. Returns the largest stage at the most, `None` without a bound.
+fn holders_add_up(
+    doc: &Value,
+    stages: &[Stage],
+    refusal: Option<&Refusal>,
+    fits: bool,
+) -> Option<u64> {
+    check_schema("plan:1", doc);
+    assert_eq!(doc["fits"], Value::Bool(fits));
+    let mut sums: BTreeMap<&str, (u64, Option<u64>)> = BTreeMap::new();
+    let mut order: Vec<&str> = doc["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["stage"].as_str().unwrap())
+        .collect();
+    order.dedup();
+    let ran: Vec<&str> = stages.iter().map(|s| s.name).collect();
+    assert_eq!(order, ran, "{doc}");
+    for h in doc["holders"].as_array().unwrap() {
+        let (least, most) = sums
+            .entry(h["stage"].as_str().unwrap())
+            .or_insert((0, Some(0)));
+        *least += h["least_bytes"].as_u64().unwrap();
+        *most = most.zip(h["most_bytes"].as_u64()).map(|(a, b)| a + b);
+    }
+    let low = sums.values().map(|s| s.0).max();
+    assert_eq!(
+        low,
+        doc["estimate"]["peak_memory_bytes"]["low"].as_u64(),
+        "{doc}"
+    );
+    match refusal {
+        Some(r) => {
+            check_schema("error:1", &json(&r.to_json()));
+            assert_eq!(doc["refusal"], json(&r.to_json()));
+        }
+        None => assert!(doc["refusal"].is_null()),
+    }
+    sums.values().try_fold(0, |high, s| Some(high.max(s.1?)))
 }
 
 #[test]

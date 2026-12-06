@@ -363,7 +363,7 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
     assert!(!plan.to_string().contains("seconds") && plan["machine"].get("storage").is_none());
     let mut misspelt = plan.clone();
     misspelt["machine"]["memroy_bytes"] = 1.into();
-    assert!(schema::AHEAD_OF_CODE.contains(&"plan") || schema::check("plan", &misspelt).is_err());
+    assert!(schema::check("plan", &misspelt).is_err());
     assert_eq!(plan["fits"], true);
     assert!(plan["refusal"].is_null());
     assert_eq!(plan["input"]["rows"]["value"], 100.0 + 6.0);
@@ -397,6 +397,13 @@ fn a_compressed_input_gives_the_same_graph() {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     gz.write_all(text.as_bytes()).unwrap();
     std::fs::write(dir.join("packed.txt.gz"), gz.finish().unwrap()).unwrap();
+    // A compressed input is not sampled before its plain copy: its plan is a model's.
+    let out = run(&dir, &["ingest", "packed.txt.gz", "--dry-run", "--json"]);
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    schema::check("plan", &plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
+    assert_eq!(plan["input"]["compression"], "gzip");
+    assert_eq!(plan["input"]["rows"]["basis"], "model");
+    assert_eq!(plan["estimate"]["peak_memory_bytes"]["basis"], "model");
     for input in ["edges.txt", "packed.txt.gz"] {
         let out = run(&dir, &["ingest", input]);
         assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));

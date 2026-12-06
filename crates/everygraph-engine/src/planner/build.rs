@@ -11,23 +11,40 @@
 //! distinct identifiers and the items of each node, and it is planned again with them
 //! ([`BuildPlan::counted`]): it goes on, its claim lowered to the plan of what it
 //! counted, or it is refused there with the exact smallest budget ([`Checkpoint`]).
+//! Its plan document ([`BuildPlan::to_json`]) is the plan document of every call, with
+//! what [`BuildSite`] says of its input, its scratch and its output.
 
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE};
+use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE, Storage};
 use everygraph_format::adjacency::record_bound;
 use everygraph_ingest::build::{
-    self, BuildNeed, BuildNeeds, BuildOptions, Cut, MappedRows, Phase, Progress, Sample,
+    self, BuildNeed, BuildNeeds, BuildOptions, Cut, DirectedFrom, Duplicates, MappedRows, Phase,
+    Progress, Sample, SelfLoops,
 };
+use everygraph_ingest::text::{Compression, IdType, Layout};
+use serde_json::{Value, json};
 
 use super::document::{
-    budget_way, largest_parts, size, threads as in_threads, to_f64, too_much, typed,
+    budget_way, estimate, holders_json, largest_parts, machine_json, origin, size,
+    threads as in_threads, to_f64, too_much, typed,
 };
-use super::{Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total};
+use super::{
+    Estimate, Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total,
+};
 
 /// The name of a build: its plan's `operation` and its refusal's `step`.
 const INGEST: &str = "ingest";
+
+/// The phases of a build, in order (`docs/ux-contract.md` § 4.1).
+const PHASES: [Phase; 4] = [
+    Phase::Reading,
+    Phase::Identifiers,
+    Phase::Building,
+    Phase::Checking,
+];
 
 /// What a build reads, as the planner sees it.
 #[derive(Clone, Debug)]
@@ -39,6 +56,35 @@ pub struct BuildInput {
     /// How the Python call of the build starts, before the budget's keyword:
     /// `eg.read("edges.csv", `.
     pub python: String,
+}
+
+/// What the plan document of a build says beyond its plan (`docs/ux-contract.md` § 3.6):
+/// what was asked, what the first lines of the input say, and where the build puts its
+/// scratch and its graph.
+#[derive(Clone, Copy, Debug)]
+pub struct BuildSite<'a> {
+    /// The Python call that makes the same job: `eg.read("edges.csv", …)`.
+    pub python: &'a str,
+    /// The command that makes the same job: `everygraph ingest edges.csv …`.
+    pub command: &'a str,
+    /// The input, as it was named.
+    pub input: &'a Path,
+    /// Bytes of the input, as it is stored.
+    pub input_bytes: u64,
+    /// What the first lines of the input say.
+    pub layout: &'a Layout,
+    /// Where the direction of the graph came from.
+    pub directed_from: DirectedFrom,
+    /// The scratch root.
+    pub scratch: &'a Path,
+    /// Where the choice of the scratch root came from.
+    pub scratch_from: Origin,
+    /// The storage of the scratch root, if it could be read.
+    pub scratch_storage: Option<Storage>,
+    /// The graph file the build writes; `None` for a graph kept in memory.
+    pub output: Option<&'a Path>,
+    /// The storage of the graph file's directory, if it could be read.
+    pub output_storage: Option<Storage>,
 }
 
 /// The plan of a build ([`build()`]).
@@ -478,6 +524,34 @@ fn apart(a: u64, b: u64) -> (String, String) {
     (x, y)
 }
 
+/// Whether `sample` was read from the input. Rows with no identifier were not: they are
+/// a model's guess, of a compressed input before its plain copy is written.
+fn read(sample: &Sample) -> bool {
+    sample.distinct > 0 || sample.rows == 0
+}
+
+/// The rows of the input (P-7): exact when the sample is the whole input, else the
+/// sample's rows in every block, or a model's guess within a factor of two.
+fn rows(sample: &Sample) -> Value {
+    let value = to_f64(sample.rows);
+    let (low, high, basis) = match (read(sample), sample.blocks <= 1) {
+        (true, true) => (value, value, "exact"),
+        (true, false) => (value * 0.7, value * 1.3, "sampled"),
+        (false, _) => (value / 2.0, value * 2.0, "model"),
+    };
+    json!({"value": value, "low": low, "high": high, "basis": basis})
+}
+
+/// The distinct identifiers of the input (P-7): at least those of the sample, at most two
+/// a row, and as many in each block as in the sample.
+fn distinct(sample: &Sample) -> Value {
+    let low = to_f64(sample.distinct);
+    let high = to_f64(sample.rows.saturating_mul(2)).max(low);
+    let value = (low * to_f64(sample.blocks)).clamp(low, high);
+    let basis = if read(sample) { "sampled" } else { "model" };
+    json!({"value": value, "low": low, "high": high, "basis": basis})
+}
+
 /// A build's progress through its checkpoint (P-22): the events of the caller's
 /// progress, and at the cut the plan of the build with what it counted
 /// ([`BuildPlan::counted`]). When that plan fits, the build's claim on the process's
@@ -648,12 +722,6 @@ impl BuildPlan {
         self.stages.iter().all(|s| s.most().is_some())
     }
 
-    /// The bytes the build sorts: the most of its items.
-    #[must_use]
-    pub fn working_bytes(&self) -> u64 {
-        self.working
-    }
-
     /// The items it holds in memory: what the budget leaves beside the other holders of
     /// the stage that sorts them, by the build's rule
     /// ([`everygraph_ingest::build::resident_bytes`]).
@@ -680,36 +748,220 @@ impl BuildPlan {
     }
 
     /// Whether every item is held in memory: nothing is written but the output.
-    #[must_use]
-    pub fn in_memory(&self) -> bool {
+    fn in_memory(&self) -> bool {
         self.working <= self.resident()
     }
 
     /// The most the build reaches: its least, with the items it holds in memory, and at
     /// most the budget.
-    #[must_use]
-    pub fn reach_bytes(&self) -> u64 {
+    fn reach_bytes(&self) -> u64 {
         let held = self.working.min(self.resident());
         self.peak_bytes().saturating_add(held).min(self.budget)
     }
 
     /// The items it spills to scratch files.
-    #[must_use]
-    pub fn scratch_bytes(&self) -> u64 {
+    fn scratch_bytes(&self) -> u64 {
         self.working.saturating_sub(self.resident())
     }
 
-    /// The adjacency entries the build writes, as the sample gives them.
+    /// The regime, in the words of the `plan` line, with its reason (P-6): `build on
+    /// disk — the graph is 4.6× the memory budget`.
     #[must_use]
-    pub fn entries(&self) -> u64 {
-        self.entries
+    pub fn regime_text(&self) -> String {
+        let words = if self.in_memory() {
+            "build in memory"
+        } else {
+            "build on disk"
+        };
+        format!("{words} — {}", self.reason())
     }
 
-    /// The most the lists' records of the graph take (`record_bound`): a bound of the
-    /// output from the entries the sample gives.
+    /// Why the regime is what it is, with its arithmetic (P-6).
+    fn reason(&self) -> String {
+        let ratio = self.ratio();
+        if self.in_memory() {
+            format!("the graph fits the memory budget ({ratio:.1}×)")
+        } else {
+            format!("the graph is {ratio:.1}× the memory budget")
+        }
+    }
+
+    /// The bytes it sorts over the budget (P-6).
+    fn ratio(&self) -> f64 {
+        to_f64(self.working) / to_f64(self.budget.max(1))
+    }
+
+    /// Peak memory, scratch and output, each from the sample, or from a model's guess
+    /// where the input was not sampled (P-7, § 3.6). The peak is
+    /// at least the largest stage at its least, and is what the build is expected to
+    /// hold: its least, with the items it keeps in memory, within the budget, which its
+    /// claim is until the cut. Its high end is the budget, or the peak above it: the
+    /// per-node state has no bound before the input is read. The scratch is at most every
+    /// item; the output is between the entries' control bytes and a byte each and their
+    /// records' bound.
     #[must_use]
-    pub fn output_bytes(&self) -> u64 {
-        record_bound(self.entries)
+    pub fn estimates(&self) -> [Estimate; 3] {
+        let basis = if read(&self.input.sample) {
+            "sampled"
+        } else {
+            "model"
+        };
+        let low = self.stages.iter().map(Stage::least).max().unwrap_or(0);
+        let value = self.reach_bytes().max(low);
+        let peak = Estimate {
+            value,
+            low,
+            high: self.budget.max(value),
+            basis,
+        };
+        let scratch = Estimate {
+            value: self.scratch_bytes(),
+            low: 0,
+            high: self.working,
+            basis,
+        };
+        let entries = self.entries;
+        let bound = record_bound(entries);
+        let output = Estimate {
+            value: bound,
+            low: entries.saturating_add(entries.div_ceil(4)).min(bound),
+            high: bound,
+            basis,
+        };
+        [peak, scratch, output]
+    }
+
+    /// The plan document (`docs/ux-contract.md` § 3.6, `urn:everygraph:schema:plan:1`)
+    /// of the build, with what `site` says of it.
+    #[must_use]
+    pub fn to_json(&self, site: &BuildSite<'_>) -> String {
+        let layout = site.layout;
+        let graph = &self.input.options.graph;
+        let sample = &self.input.sample;
+        let regime = if self.in_memory() {
+            "in_memory"
+        } else {
+            "on_disk"
+        };
+        let parameters: serde_json::Map<String, Value> = build::parameters(graph, layout)
+            .into_iter()
+            .map(|(key, value)| {
+                let value = match value.as_str() {
+                    "true" => json!(true),
+                    "false" => json!(false),
+                    _ => json!(value),
+                };
+                (key, value)
+            })
+            .collect();
+        let columns: Vec<Value> = [
+            ("source", Some(layout.source)),
+            ("target", Some(layout.target)),
+            ("weight", layout.weight),
+            ("time", layout.time),
+        ]
+        .into_iter()
+        .filter_map(|(role, at)| Some(json!({"name": layout.column_name(at?), "role": role})))
+        .collect();
+        let phases: Vec<Value> = PHASES
+            .iter()
+            .map(|p| json!({"name": p.name(), "kept": false, "regime": regime}))
+            .collect();
+        let [peak, scratch, output] = self.estimates();
+        let memory = self.machine.memory;
+        let threads_from = self.request.threads.map_or(Origin::Default, |(_, o)| o);
+        let mut scratch_place = json!({
+            "path": site.scratch.display().to_string(),
+            "from": origin(site.scratch_from),
+            "memory_backed": site.scratch_storage.is_some_and(|s| s.memory_backed),
+        });
+        if let Some(s) = site.scratch_storage {
+            scratch_place["free_bytes"] = json!(s.free_bytes);
+        }
+        let mut output_place = json!({
+            "path": site.output.map(|p| p.display().to_string()),
+            "kind": "graph",
+        });
+        if let Some(s) = site.output_storage {
+            output_place["free_bytes"] = json!(s.free_bytes);
+        }
+        json!({
+            "schema": 1,
+            "operation": INGEST,
+            "parameters": parameters,
+            "call": {"python": site.python, "command": site.command},
+            "input": {
+                "path": site.input.display().to_string(),
+                "bytes": site.input_bytes,
+                "format": "text",
+                "compression": match layout.compression {
+                    Compression::None => "none",
+                    Compression::Gzip => "gzip",
+                    Compression::Zstd => "zstd",
+                },
+                "rows": rows(sample),
+            },
+            "graph": null,
+            "detected": {
+                "ids": {
+                    "kind": match layout.ids {
+                        IdType::String => "text",
+                        IdType::Hex => "hex",
+                        _ => "integer",
+                    },
+                    "distinct": distinct(sample),
+                },
+                "edges": {
+                    "directed": graph.directed,
+                    "directed_from": match site.directed_from {
+                        DirectedFrom::Caller => "caller",
+                        DirectedFrom::ColumnNames => "column names",
+                        DirectedFrom::Default => "default",
+                    },
+                    "duplicates": match graph.duplicates {
+                        Duplicates::Events => "kept as events",
+                        Duplicates::Collapse => "collapsed",
+                        Duplicates::Sum => "summed",
+                    },
+                    "self_loops": match graph.self_loops {
+                        SelfLoops::Drop => "dropped",
+                        SelfLoops::Keep => "kept",
+                    },
+                },
+                "columns": columns,
+            },
+            "machine": machine_json(&self.machine),
+            "budget": {
+                "memory_bytes": self.budget,
+                "memory_from": origin(self.budget_from),
+                "above_free": memory.is_some_and(|m| self.budget > m.available()),
+                "threads": self.threads.get(),
+                "threads_from": origin(threads_from),
+            },
+            "regime": {
+                "name": regime,
+                "reason": self.reason(),
+                "working_bytes": self.working,
+                "ratio": self.ratio(),
+                // A build writes its graph and reads no graph file.
+                "read_mode": null,
+                "read_mode_reason": null,
+                "resident_share": 0,
+            },
+            "holders": holders_json(&self.stages),
+            "measured": null,
+            "phases": phases,
+            "estimate": {
+                "peak_memory_bytes": estimate(peak),
+                "scratch_bytes": estimate(scratch),
+                "output_bytes": estimate(output),
+            },
+            "scratch": scratch_place,
+            "output": output_place,
+            "fits": self.fits(),
+            "refusal": self.refusal.as_ref().map(Refusal::document),
+        })
+        .to_string()
     }
 
     /// The same build at its cut, where it has counted what `cut` gives: planned again on

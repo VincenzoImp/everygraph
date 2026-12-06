@@ -178,7 +178,9 @@ def read(
         ("ids", ids, ("auto", "string")),
     ):
         _choice(name, value, options)
-    temp = temp_dir if temp_dir is not None else os.environ.get("EVERYGRAPH_TEMP_DIR")
+    temp, temp_from = temp_dir, "argument"
+    if temp is None:
+        temp, temp_from = os.environ.get("EVERYGRAPH_TEMP_DIR"), "environment"
     asked = {
         "out": None if out is None else str(out),
         "source": source,
@@ -192,6 +194,8 @@ def read(
     }
     machine = _machine()
     call = _caller("read", repr(str(data)))
+    # A read that fails before its input is understood has no job, and sends no event.
+    events: Progress | None = None
     try:
         seen = _native.inspect(str(path), **asked)
         events = Progress("ingest", _READ_PHASES, seen["job"], progress)
@@ -205,19 +209,35 @@ def read(
                 memory=budget,
                 threads=pool,
                 temp_dir=None if temp is None else str(temp),
+                temp_from=temp_from,
                 overwrite=overwrite,
                 on_event=events,
             )
     except _native.NativeError as e:
+        # One `error` event ends the events of a refused or failed read (G-16).
         if e.args[0] == "Refusal":
-            raise _errors.from_plan(e.args[1], "read", str(path), written=True) from None
-        _errors.raise_native(e, "read", call, written=True, machine_memory=machine[0] if machine else None)
+            refused = _errors.from_plan(e.args[1], "read", str(path), written=True)
+            if events is not None:
+                events.error(refused.to_dict())
+            raise refused from None
+        try:
+            _errors.raise_native(e, "read", call, written=True, machine_memory=machine[0] if machine else None)
+        except _errors.EverygraphError as raised:
+            if events is not None:
+                events.error(raised.to_dict())
+            raise
         raise
     if "written" in info:
         info["written"] = json.loads(info["written"])
     graph = Graph(native, memory=memory, threads=threads, temp_dir=temp_dir, info=info)
+    took = _clock() - began
+    if not info["cached"]:
+        output = {"path": str(graph.file) if graph.file else None, "kind": "graph",
+                  "bytes": graph._native.bytes if graph.file else None}
+        counts = {"nodes": graph.num_nodes, "edges": graph.num_edges, "rows": info["rows"], "merged": info["merged"]}
+        dropped = {"self_loops": info["dropped_self_loops"], "duplicates": info["dropped_duplicates"]}
+        events.result(output, counts, took, info["peak_memory_bytes"], dropped, info["spilled_bytes"])
     if progress is True:
-        took = _clock() - began
         if took >= T_PLAN:
             events.flush()
         print(graph._read_summary(path, took), file=sys.stderr)

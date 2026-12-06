@@ -254,7 +254,7 @@ pub(crate) fn inspect<'py>(
 /// `everygraph.read`, already checked by it. Returns the graph and what was read.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
-                    ids, memory, threads, temp_dir, overwrite, on_event))]
+                    ids, memory, threads, temp_dir, temp_from, overwrite, on_event))]
 #[expect(clippy::too_many_arguments, reason = "the keywords of eg.read")]
 pub(crate) fn read<'py>(
     py: Python<'py>,
@@ -271,6 +271,7 @@ pub(crate) fn read<'py>(
     memory: u64,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
+    temp_from: &str,
     overwrite: bool,
     on_event: Bound<'py, PyAny>,
 ) -> PyResult<(Graph, Bound<'py, PyDict>)> {
@@ -284,6 +285,7 @@ pub(crate) fn read<'py>(
         build: BuildPeak::default(),
         threads,
         temp_dir,
+        temp_from: crate::kernels::origin(temp_from),
         overwrite,
     };
     let untracked = everygraph_core::untracked::Measure::start();
@@ -336,6 +338,9 @@ struct Run {
     build: BuildPeak,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
+    /// Where `temp_dir` came from: the argument or `EVERYGRAPH_TEMP_DIR`; the default
+    /// when it is not given.
+    temp_from: Origin,
     overwrite: bool,
 }
 
@@ -454,6 +459,28 @@ fn make(
         budget_bytes: limit,
         threads: run.threads.get(),
     };
+    let mut options = BuildOptions::new(opened.graph, run.threads);
+    if opened.parameters["ids"] == "string" {
+        options.ids = options.ids.with_kind(KeyKind::Bytes);
+    }
+    let build = Build {
+        ask,
+        run,
+        options: &options,
+        opened: &opened,
+        root: &root,
+        events,
+        left,
+    };
+    let reader = &opened.reader;
+    // A plain input is planned, and its plan sent, before any work (G-16). A compressed
+    // one is sampled once its plain copy is written, which is part of `reading`.
+    let sample = Sample::of(reader).map_err(|e| error::text(input, e))?;
+    let admitted = match (&sample, &opened.target) {
+        (Some(sample), Target::File(out)) => Some(build.admit(sample, Output::File(out))?),
+        (Some(sample), _) => Some(build.admit(sample, Output::Memory)?),
+        (None, _) => None,
+    };
     let job = native::Job::open(&root, &spec, events).map_err(|e| match e {
         native::JobError::Busy(_) => Failure::new("EverygraphError")
             .text("message", "Another run of this job is in progress.")
@@ -468,42 +495,22 @@ fn make(
     for phase in &job.found().kept {
         events.send(Event::Kept(phase.name()));
     }
-    let memory = Memory::from(Arc::clone(&run.budget));
-    let mut options = BuildOptions::new(opened.graph, run.threads);
-    if opened.parameters["ids"] == "string" {
-        options.ids = options.ids.with_kind(KeyKind::Bytes);
-    }
-    let build = Build {
-        ask,
-        run,
-        options: &options,
-        job: &job,
-        events,
-        identity: &opened.identity,
-        left,
-    };
-    let reader = &opened.reader;
-    let (written, report) = match Sample::of(reader).map_err(|e| error::text(input, e))? {
-        Some(sample) => {
-            let target = match &opened.target {
-                Target::File(out) => Output::File(out),
-                _ => Output::Memory,
-            };
-            build.build(reader, &sample, target)?
-        }
+    let (written, report) = match admitted {
+        Some((admitted, target)) => build.write(&job, reader, admitted, target)?,
         None => {
             // A compressed input is first copied as plain text: part of `reading`.
             events.send(Event::Begin("reading", None));
             let plain = job
                 .plain(reader, &ask.text, events)
-                .map_err(|e| build.end(e))?;
+                .map_err(|e| build.end(&job, e))?;
             if events.stopped() {
-                return Err(build.end(WriteError::Build(BuildError::Stopped)));
+                return Err(build.end(&job, WriteError::Build(BuildError::Stopped)));
             }
             let plain_bytes = plain.source().len();
             // Scratch on a file system held in memory is memory (P-18). The plain size is
             // known only once the copy is written, so it is reserved then, before the build
             // allocates: the copy may pass the budget for as long as the decompression runs.
+            let memory = Memory::from(Arc::clone(&run.budget));
             let _copy = everygraph_io::memory_backed(&root)
                 .then(|| {
                     let purpose = "the plain copy of the input, in scratch held in memory";
@@ -524,7 +531,8 @@ fn make(
             let sample = Sample::of(&plain)
                 .map_err(|e| error::text(input, e))?
                 .unwrap_or_else(|| Sample::new(&plain, 0, 0));
-            build.build(&plain, &sample, target)?
+            let (admitted, target) = build.admit(&sample, target)?;
+            build.write(&job, &plain, admitted, target)?
         }
     };
     let wrote = native::written(&job.wrote(), report.edges).to_string();
@@ -541,22 +549,32 @@ struct Build<'a> {
     ask: &'a Ask,
     run: &'a Run,
     options: &'a BuildOptions,
-    job: &'a native::Job,
+    opened: &'a Opened,
+    /// The scratch root.
+    root: &'a Path,
     events: &'a Events,
-    identity: &'a Input,
     left: &'a Mutex<Option<Left>>,
 }
 
+/// A build admitted: its plan, the budget it took from the process's ledger, which it
+/// holds until it is dropped, and what the process held elsewhere before.
+struct Admitted<'a> {
+    plan: planner::BuildPlan,
+    budget: Arc<Budget>,
+    _peak: Holding<'a>,
+    elsewhere: u64,
+}
+
 impl Build<'_> {
-    /// Refuses, before any work, a budget below the least the build needs (its plan,
-    /// `planner::build`), else admits it and builds the graph of the plain text `reader`, sampled as `sample`, into
-    /// `target`. A file takes its name only if the call was not stopped.
-    fn build<S: ByteSource + Sync>(
+    /// Plans the build of the plain text sampled as `sample` into `target`
+    /// (`planner::build`) and takes its budget from the process's ledger, then sends its
+    /// plan document: the plan admitted, or the plan refused before any work, which is
+    /// then the error (`docs/ux-contract.md` G-16).
+    fn admit<'t>(
         &self,
-        reader: &TextReader<S>,
         sample: &Sample,
-        target: Output<'_>,
-    ) -> Result<(Written, Report), Fail> {
+        target: Output<'t>,
+    ) -> Result<(Admitted<'_>, Output<'t>), Fail> {
         let run = self.run;
         let input = BuildInput {
             sample: *sample,
@@ -571,33 +589,93 @@ impl Build<'_> {
         let plan = planner::build(&input, &everygraph_host::machine(None), &request)
             .map_err(|r| crate::kernels::refused(&r, 0))?;
         // The build takes its budget from the process's ledger in one reservation (ADR
-        // 0031, "Promise 2"), and gives back the rest of it when it ends.
+        // 0031, "Promise 2"), and gives back the rest of it when it ends. Other graphs and
+        // calls hold what the process's ledger holds beyond its reserve and the read's own
+        // budget (the plain copy of a compressed input in scratch held in memory).
         let elsewhere = graph::root()
             .used()
-            .saturating_sub(everygraph_core::PROCESS_RESERVE);
-        let (plan, budget) = plan.admit(graph::root()).map_err(|p| {
-            crate::kernels::refused(
-                p.refusal().expect("a plan that was not admitted"),
+            .saturating_sub(everygraph_core::PROCESS_RESERVE + run.budget.used());
+        let output = match target {
+            Output::File(out) => Some(out),
+            Output::Memory => None,
+        };
+        let site = planner::BuildSite {
+            python: &self.ask.call.python,
+            command: &self.ask.call.command,
+            input: &self.ask.path,
+            input_bytes: self.opened.identity.bytes,
+            layout: self.opened.reader.layout(),
+            directed_from: self.opened.from,
+            scratch: self.root,
+            scratch_from: if self.run.temp_dir.is_some() {
+                self.run.temp_from
+            } else {
+                Origin::Default
+            },
+            scratch_storage: everygraph_io::storage(self.root),
+            output,
+            output_storage: output
+                .and_then(Path::parent)
+                .map(|p| {
+                    if p.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        p
+                    }
+                })
+                .and_then(everygraph_io::storage),
+        };
+        let (plan, budget) = match plan.admit(graph::root()) {
+            Ok(admitted) => admitted,
+            Err(refused) => {
+                self.events.send(Event::Plan(refused.to_json(&site)));
+                let refusal = refused.refusal().expect("a plan that was not admitted");
+                return Err(crate::kernels::refused(refusal, elsewhere).into());
+            }
+        };
+        self.events.send(Event::Plan(plan.to_json(&site)));
+        let peak = run.build.hold(&budget);
+        Ok((
+            Admitted {
+                plan,
+                budget,
+                _peak: peak,
                 elsewhere,
-            )
-        })?;
-        let _peak = run.build.hold(&budget);
-        let memory = Memory::from(budget);
-        let options = plan.options();
+            },
+            target,
+        ))
+    }
+
+    /// Builds the graph of the plain text `reader` into `target` as `admitted` plans it,
+    /// in `job`. A file takes its name only if the call was not stopped.
+    fn write<S: ByteSource + Sync>(
+        &self,
+        job: &native::Job,
+        reader: &TextReader<S>,
+        admitted: Admitted<'_>,
+        target: Output<'_>,
+    ) -> Result<(Written, Report), Fail> {
+        let Admitted {
+            plan,
+            budget,
+            elsewhere,
+            ..
+        } = &admitted;
+        let memory = Memory::from(Arc::clone(budget));
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: everygraph_host::now_ns(),
-            inputs: vec![self.identity.clone()],
+            inputs: vec![self.opened.identity.clone()],
             ..Provenance::default()
         };
         let keep = || !self.events.stopped();
-        let checkpoint = planner::Checkpoint::new(&plan, &memory, self.events);
+        let checkpoint = planner::Checkpoint::new(plan, &memory, self.events);
         let built = native::write(
             reader,
-            options,
+            plan.options(),
             &memory,
-            self.job.scratch(),
-            self.job,
+            job.scratch(),
+            job,
             target,
             provenance,
             &checkpoint,
@@ -607,24 +685,24 @@ impl Build<'_> {
             .map(|(written, report, _)| (written, report))
             .map_err(|e| match checkpoint.refusal() {
                 Some(refusal) => {
-                    let _ = self.job.fail(false);
-                    crate::kernels::refused(refusal, elsewhere).into()
+                    let _ = job.fail(false);
+                    crate::kernels::refused(refusal, *elsewhere).into()
                 }
-                None => self.end(e),
+                None => self.end(job, e),
             })
     }
 
-    /// Ends the job after `e`: a stop keeps the finished phases for the same call
-    /// again; a failure keeps nothing.
-    fn end(&self, e: WriteError) -> Fail {
+    /// Ends `job` after `e`: a stop keeps the finished phases for the same call again; a
+    /// failure keeps nothing.
+    fn end(&self, job: &native::Job, e: WriteError) -> Fail {
         match e {
             WriteError::Withdrawn | WriteError::Build(BuildError::Stopped) => {
-                *self.left.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.job.stop());
+                *self.left.lock().unwrap_or_else(PoisonError::into_inner) = Some(job.stop());
                 stopped()
             }
             e => {
                 // A full disk keeps the finished phases for the same call (C-8).
-                let _ = self.job.fail(native::disk_full(&e));
+                let _ = job.fail(native::disk_full(&e));
                 error::write(&self.ask.path, self.run.memory, e)
             }
         }
