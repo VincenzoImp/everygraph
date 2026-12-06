@@ -24,6 +24,7 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 - [ ] The reserved peak of a run is at or below the entry's estimate on every oracle graph and on lj and orkut (test, peaks are load-independent counts).
 - [ ] The determinism grid ({{#m3-11-determinism-ci}}) picks up the entry: one hash at 1, 4 and 16 threads on every source.
 - [ ] `explain` for Leiden lists holders and bytes, the regime and the bounded sweeps; no seconds.
+- [ ] Stability of the map like for like (PR #687, FINDINGS § M1-05): with the same drop set, the lab Leiden of #225 against production Leiden, at T and at T+1; level T measured less stable than in #225 (lj 0.575 against 0.754, orkut 0.696 against 0.831, exploratory) and the levels below T less stable than T: each gap has its cause, or a fix
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
 

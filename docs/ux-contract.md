@@ -2777,7 +2777,7 @@ with it they need no real graph.
 
 **No test depends on wall time measured under load.** Tests in the suite use a fake
 clock or count work; figures in seconds are measured only by the benchmark harness (#4)
-on an idle machine (`CLAUDE.md` § 3).
+on an idle machine (`docs/WORKER.md` § 1).
 
 | Rules | Mechanical test | Owner |
 |---|---|---|

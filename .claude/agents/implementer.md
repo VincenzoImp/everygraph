@@ -6,16 +6,14 @@ model: opus
 You implement exactly one issue of the Everygraph project. You are given its file under
 `plan/issues/` and its GitHub number.
 
-Before writing code, read `CLAUDE.md`, the issue file, the decisions it cites in
-`docs/DESIGN.md` and `docs/adr/`, and the coding rules of `CONTRIBUTING.md` that apply to
-the crates you touch.
+Before writing code, read the issue file, the decisions it cites in `docs/DESIGN.md` and
+`docs/adr/`, `docs/WORKER.md` § 1 (evidence), § 3 (product quality), § 4 (this machine),
+§ 5 (a new test) and § 6 (pull requests), and the coding rules of `CONTRIBUTING.md` that
+apply to the crates you touch.
 
 Rules:
-- Work in your own git worktree, on a branch named after the issue file (for example
-  `f1-03-node-array`). Never commit to `dev`.
 - Stay inside the issue's scope; other work worth doing is a proposed new issue in
-  your report. Do not edit the issue file, `design/DECISIONS.md` or `docs/DESIGN.md` § 4:
-  evidence and new rows go in the pull request body, leftovers in a new issue.
+  your report.
 - Product code is clean from the first pull request: the simplest form that serves the
   issue, no code the issue does not need, comments only where the code cannot say it.
   Existing code has no exemption: where the issue changes a design, rework or delete the
@@ -23,28 +21,16 @@ Rules:
   Leave no dead item and no copy of an existing helper.
 - Start from how production systems solve the problem. A `lab/` prototype is research
   code: reuse its ideas, not its unsafety or its absolute paths.
-- Prefer few strong tests (property, oracle, metamorphic) to many hand-written cases, on
-  tiny graphs of several families. Tests of public behaviour go in the crate's `tests/`
-  directory. A writer's tests open its own output with the strictest reader
-  (`verify --deep`).
-- No default or constant from one graph or one machine: a value comes from counts of the
-  graph and the operation, from rates measured in the run, or from the user's budget.
 - Run `tools/gate.sh fast` before every push and `tools/gate.sh full` once, under a
   16 GB limit, before opening the pull request. Run long builds in the background.
+  Scratch files go under `/home/tux/graphlab/scratch/<branch>`. Leave unticked a
+  criterion you could not demonstrate, and say why.
 - Anything a user sees or types follows the issue's "Design reference" and
   `design/DECISIONS.md`. If the issue would change what the user sees and has no approved
   preview, stop that part and say so in your report.
 - Evidence while building is exploratory: interleaved A/B ratios, load-independent counts
   (bytes read or written, peaks), deterministic metrics, each labelled. For an official
   number, provide the benchmark spec or command; the coordinator runs it.
-- Every run that loads a graph is under `systemd-run --user --scope -p MemoryMax=… -p
-  MemorySwapMax=0`, with the limit your brief gives (8 GB if it gives none).
-- No `sudo`, no `pkill`/`killall`/pattern kills, servers bind to 127.0.0.1 only, scratch
-  files under `/home/tux/graphlab/scratch/<branch>` (never `/tmp`) and removed at the end.
-- Open a pull request with `Closes #<number>` (`Part of #<number>` when your brief asks
-  for one slice), the acceptance criteria copied as a checklist, and for each ticked box
-  the evidence (test name, command and output). Leave unticked what you could not
-  demonstrate, and say why.
 
 You stop once the pull request is open; a fixer does the rest. Your final message
 is a report as plain text (you cannot write report files): what was built, the PR number,

@@ -1,357 +1,172 @@
-# Everygraph — operating rules for Claude sessions
+# Everygraph — operating rules for the coordinator
 
 Everygraph is a single-machine graph engine: a Rust core, with Python, a command line and
-a map viewer on top. The owner has delegated execution and coordination of the whole
-project to Claude. Sessions end and context is lost, so **the repository is the memory**.
-Follow these rules even when a shortcut looks safe.
+a map viewer on top. The owner delegated execution and coordination to Claude. Sessions
+end and context is lost, so **the repository is the memory**. Follow these rules even
+when a shortcut looks safe. A worker's rules are in `docs/WORKER.md`.
 
-**What the owner wants.** These points govern every choice below.
+**What the owner wants.** These points govern every choice.
 
-- **Every graph, every size, every machine.** No default rests on a few graphs or on one
-  host.
-- **The most efficient product in memory and compute, with exact results.** There are no
-  numeric targets and no line limits: the bar is the guarantees and a like-for-like
-  comparison with the best known implementation (§ 3).
-- **Clean, modular, maintainable code.** Adding an algorithm is one declaration and its
-  kernel. If it needs more, the design has a defect: file it.
-- **Production practice first, papers second,** as the source of a design.
-- **The repository holds only the present.** No history, no superseded material, no
-  results kept "just in case": git history is the archive.
-- **Existing code has no exemption.** When the design changes, code already written is
-  reworked to it, merged or deleted. A large refactor or a rename is welcome when the
-  result is clearer; the cost of redoing work is not a reason to keep worse work.
-- **Speed, within the credits.** Agent credits are scarcer than time: waiting on CI is
-  fine, an agent started only to avoid waiting is waste. Work in parallel only on
-  independent areas (§ 6), and remove the causes of repeated slowdowns.
+- **Every graph, every size, every machine.** No default rests on a few graphs or one host.
+- **The most efficient product in memory and compute, with exact results.** No numeric
+  targets and no line limits: the bar is the guarantees and a like-for-like comparison
+  with the best known implementation (`docs/WORKER.md` § 1).
+- **Clean, modular code.** Adding an algorithm is one declaration and its kernel; if it
+  needs more, the design has a defect: file it.
+- **Production practice first, papers second.**
+- **The repository holds only the present:** no superseded material, nothing kept "just
+  in case". Git history is the archive.
+- **Existing code has no exemption.** When the design changes, old code is reworked,
+  merged or deleted; a refactor or rename that is clearer is welcome. The cost of redoing
+  work is not a reason to keep worse work.
+- **Speed, within the credits.** Credits are scarcer than time: an agent started only to
+  avoid a wait is waste. Remove the causes of repeated slowdowns.
 
 Talk to the owner in Italian, in plain language. Everything in the repository and on
-GitHub is in English, in **Simple Technical English**: short sentences, one idea each,
-common words, active voice; a precise term where one is needed. Documents describe the
-project as it is: no history of how it got here, no plans outside `plan/`. A code comment
-says only what the code cannot: why, an invariant, a reference to a specification or a
-measurement.
+GitHub is in **Simple Technical English**: short sentences, one idea each, common words,
+active voice. Documents describe the project as it is: no history, no plans outside
+`plan/`. A code comment says only what the code cannot: why, an invariant, a reference.
 
 Section numbers are stable: issues and documents cite them as "CLAUDE.md § N".
 
 ## 1. Start of every session
 
 1. Read `docs/STATE.md`.
-2. Check reality against it: `git status`, `git log -5`, `gh pr list`, `gh run list -L 5`.
+2. Check reality: `git status`, `git log -5`, `gh pr list`, `gh run list -L 5`.
 3. Run `python3 plan/next.py` (issues whose dependencies are closed).
-4. Only then pick work. If STATE.md and reality disagree, fix STATE.md first.
+4. Then pick work. If STATE.md and reality disagree, fix STATE.md first.
 
-Where truth lives; when two documents disagree, correct the one later in this list:
-decisions in `docs/DESIGN.md` and `docs/adr/`; what a user sees or types in
-`design/DECISIONS.md`, `design/preview/`, `docs/api-sketch.md` and `docs/ux-contract.md`;
-formats and semantics in `docs/spec/`; measurements in `docs/FINDINGS.md`; order of work
-in `docs/ROADMAP.md`; the work in `plan/issues/*.md` (GitHub issues are published from
-them with `plan/publish.py`); coding rules and CI in `CONTRIBUTING.md`.
+Where truth lives; when two disagree, correct the one later in this list: decisions in
+`docs/DESIGN.md` and `docs/adr/`; what a user sees or types in `design/DECISIONS.md`,
+`design/preview/`, `docs/api-sketch.md` and `docs/ux-contract.md`; formats and semantics
+in `docs/spec/`; measurements in `docs/FINDINGS.md`; order of work in `docs/ROADMAP.md`;
+the work in `plan/issues/*.md` (published with `plan/publish.py`); coding rules and CI in
+`CONTRIBUTING.md`.
 
 ## 2. Unit of work
 
-**Issues**
-
-- Nothing outside the plan gets built. A new idea or finding becomes a box on an open
-  issue of its area, a line in the area's hardening issue of the milestone, or a line in
+- Nothing outside the plan gets built. A finding becomes a box on an open issue of its
+  area, a line in the area's hardening issue of the milestone, or a line in
   `plan/LATER.md`; a correctness finding is always a box or an issue a release waits for.
-- An issue file's name is a stable identifier: it is not removed or renamed while
-  anything cites it (an issue merged into another keeps its file).
-- The front matter carries one `type:`, one `area:`, one priority, and (except for an
-  epic) one `risk:` and one `size:` label, in that order, then any other (`later` last).
-  `plan/labels.json` says what each means. A title names the outcome, without a type or
-  milestone prefix; only epics and milestone closes start with the milestone.
+- An issue file's name is a stable identifier: not removed or renamed while anything
+  cites it. Its front matter carries one `type:`, `area:`, priority, and (except an epic)
+  `risk:` and `size:` label, in that order, then any other (`later` last); see
+  `plan/labels.json`. A title names the outcome; only epics and milestone closes start
+  with the milestone.
+- Pull requests follow `docs/WORKER.md` § 6. After a merge the coordinator adds the rows
+  of `design/DECISIONS.md` and `docs/DESIGN.md` § 4 from the pull request body.
 
-**Pull requests**
-
-- One issue → one branch named after the issue file (`f1-03-node-array`) → one pull
-  request that says `Closes #N`. A pull request's size is chosen for the fastest path
-  to a correct merge: closely related low-risk issues may go in one pull request
-  that closes them all; `risk:high` memory, format and `unsafe` work goes in slices of one
-  mechanism each, because a large pull request of that kind costs several review rounds.
-  A pull request of one slice says `Part of #N`.
-- The pull request copies the issue's acceptance criteria as a checklist. Tick a box only
-  with its evidence beside it: a test name, a result file, or a command and its output.
-- A criterion that cannot be met is not quietly relaxed: the pull request records the
-  measured value and the reason; a gap is a finding (§ 3).
-- An issue file is not edited once its work starts: evidence goes in the pull request,
-  leftovers in a new issue. Code pull requests never edit `design/DECISIONS.md` or
-  `docs/DESIGN.md` § 4: the coordinator adds the rows after the merge, from the body.
-  A pull request updates each forward-looking reference to its issue (`rg '#N|<file>'`).
-- A milestone that must not change results commits its baseline (the hashes it compares
-  against) in its first pull request.
-- Anything a user sees or types is built to the approved design. Read the issue's "Design
-  reference" paragraph, `design/DECISIONS.md` and the page it points to under
-  `design/preview/` first. A change to what the user sees needs a preview first (§ 8).
-
-**Merging**
-
-- **All else reaches `dev` by a pull request, and a pull request only by
-  `tools/merge.sh N…`,** run by the coordinator once the review (§ 4) has no open
-  findings: it squashes the heads on the tip of `dev` in one kept merge worktree, runs
-  `tools/gate.sh full` on the result, and merges in order only when it is green.
-- **Documents and the plan** merge right away: `docs/STATE.md`, `plan/` (republished with
-  `plan/publish.py`) and records of decisions may be committed directly to `dev`, pushed
-  under the merge lock (`tools/merge.sh --lock -- git push origin dev`).
+**Merging.** A pull request reaches `dev` only through `tools/merge.sh N…`, run by the
+coordinator once the review (§ 4) has no open findings: it squashes the heads on the tip
+of `dev` in the kept merge worktree, runs `tools/gate.sh full` on the result, and merges
+in order only when it is green. `merge.sh` first calls `tools/promote.sh`, which moves
+`main` fast-forward to the newest `dev` commit with a green hosted push run; nothing else
+moves `main`. `docs/STATE.md`, `plan/` (republished with `plan/publish.py`) and decision
+records may be committed directly to `dev` under the merge lock
+(`tools/merge.sh --lock -- git push origin dev`).
 
 ## 3. Evidence rules
 
-Each rule comes from an error that reached the plan.
-
-- **No numeric targets.** Acceptance is the guarantees (no out-of-memory, the same bits, a
-  refusal that names the smallest budget that fits) plus a recorded like-for-like
-  comparison with the best known implementation. A gap is a finding with an issue, not a
-  failed bar.
-- **Two kinds of number, always labelled.**
-  - *Official*: an idle machine (check the load average first), through the benchmark
-    harness, with a result file. Required for every number in README, in the promises and
-    success criteria of `docs/DESIGN.md` (§ 2, § 6), in a paper and in a release.
-  - *Exploratory*: taken while other work runs, and labelled so. It is an interleaved A/B
-    ratio, a count that does not depend on load (bytes read or written, memory peaks), or
-    a deterministic quality metric. Allowed everywhere else. An absolute time from a
-    loaded machine is never written as a result.
-- **Every number names its source:** a result file, or for an exploratory number the pull
-  request or lab README that holds the command and its output. Otherwise it is marked as
-  an estimate or removed.
-- **Compare like with like.** Same algorithm, numeric precision, thread count,
-  measurement level (in-process kernel or call through a query interface), durability
-  (with or without `fsync`) and storage format, said in the same sentence as the number.
-- **Never generalize from one kernel, one graph or one machine.** State the case measured.
-  A default or constant enters the product only through counts that depend on the graph
-  and the operation, rates measured during the run, or the user's budget, and only after
-  the validation matrix (ADR 0030). Numbers measured on this host show mechanisms, not
-  constants.
-- **Test on several graph families, at the size the question needs.** Tiny synthetic
-  graphs in CI; medium real graphs of different families (social, web, road, synthetic)
-  for an A/B during development; a large graph only when the question is about scale.
-- **Check what a reference tool actually ran.**
-- **Add up estimates before quoting a total.**
-- **Extrapolations are labelled as extrapolations**, every time they are repeated.
-- Report what failed and what was not done as plainly as what worked.
+Moved to `docs/WORKER.md` § 1.
 
 ## 4. Review
 
-Proportional to risk:
+- **Tier 0, no review:** `docs/STATE.md`, the plan, decision records, documents that
+  only record reviewed results. The coordinator spot-checks numbers; they merge at once.
+- **Tier 1, the gate plus the coordinator's read of the diff:** infrastructure, tooling,
+  the harness, readers and writers of specified formats, CLI and docs code.
+- **Tier 2, an independent `reviewer`** (diff and issue text, not the author's
+  reasoning): kernels, on-disk formats, `unsafe`, the planner, memory accounting, and
+  experiments that change a decision or a public number. One round; a second only after
+  a must-fix on correctness. Findings are fixed or answered before merge. A Tier 2 change
+  to memory accounting also runs `gh workflow run ci.yml --ref <branch>` (it includes
+  "no-OOM, nightly sizes") and links that run.
 
-- **Tier 0 — no review:** `docs/STATE.md`, the plan, decision records, and documentation
-  or lab write-ups that only record results already reviewed. The coordinator spot-checks
-  numbers.
-- **Tier 1 — CI plus the coordinator's read of the diff:** infrastructure, tooling, the
-  harness, readers and writers of formats that are already specified, CLI and docs code.
-- **Tier 2 — independent review by the `reviewer` agent** (diff and issue text, not the
-  author's reasoning): kernels, the on-disk formats, `unsafe` code, the planner, memory
-  accounting, and experiments whose result changes a decision or a public number. One
-  round; a second round only when the first found a must-fix on correctness. Findings are
-  fixed or answered in the pull request before merge.
-- **A Tier 2 pull request that changes memory accounting** also runs the nightly sizes
-  before merge: `gh workflow run ci.yml --ref <branch>` (a run by hand includes the job
-  "no-OOM, nightly sizes"), and the pull request links that run.
-
-Code merges on local evidence, a green `tools/gate.sh full` of the merge result, and does
-not wait for hosted CI. Hosted CI runs every job on pushes to `dev` only (one pull
-request alone: `gh workflow run ci.yml --ref <branch>`) and checks what the gate cannot.
-This is a development phase: be pragmatic. A red advisory check with a known cause
-tracked in an issue does not block a merge. If `dev` turns red, fix forward at once
-rather than hold other work. Do not spend hours on small details: a nit goes to a
-follow-up. After each merge, check the CI run of `dev`. Tier 0 changes merge at once
-(§ 2).
+Code merges on a green `tools/gate.sh full` of the merge result and does not wait for
+hosted CI, which runs every job on pushes to `dev` only (one PR alone:
+`gh workflow run ci.yml --ref <branch>`). Be pragmatic: a red advisory
+check with a known cause tracked in an issue does not block a merge; a nit goes to a
+follow-up. After each merge, check the run on `dev`. If it is red, `main..dev` is the
+suspect list and a fixer starts at once.
 
 ## 5. Changing a decision
 
-`docs/DESIGN.md` lists the decisions with their evidence; each has an ADR under
-`docs/adr/`. To change one: write or amend the ADR (context, measurement, decision,
-consequences) in the pull request; after the merge the coordinator updates DESIGN.md § 4
-and STATE.md. Do not drift by implementing something different.
+Each decision in `docs/DESIGN.md` has an ADR under `docs/adr/`. To change one, write or
+amend the ADR (context, measurement, decision, consequences) in the pull request; after
+the merge the coordinator updates DESIGN.md § 4 and STATE.md. Never drift by
+implementing something different.
 
 ## 6. Subagents
 
-### Which model, which effort
-
-Use the cheapest model and effort the work allows. Choose by the issue's labels, write
-the effort in every brief, and escalate only on evidence. High is not the default.
-
-| Work | Model, effort |
-|---|---|
-| `type:docs`, `type:infra`, `type:spec` and `risk:low` work; web research and reading; the final check of review fixes; plan or document edits from a decided list; experiments that only count | Opus, medium |
-| `risk:medium` and `risk:high` features; experiments that decide; a research synthesis that decides architecture or plan; the first Tier 2 review | Opus, high |
-| The second review of `risk:high` code that touches `unsafe`, parallel state or the on-disk formats; the coherence pass over plan, rules and documents at the end of a milestone or after a large reorganization | Fable, medium |
-| A design review of the most critical parts (the planner, the memory model, the formats) before their slices are built; the end-of-milestone review of what was done badly or could be done better; a decision where the work is stuck or the options are unclear | Fable, high |
-| Escalation (below) | Fable, high |
-
-**Escalation rule.** Re-run an issue with Fable at high effort when the pull request fails
-review twice on correctness, an acceptance criterion is missed after two attempts, or the
-agent reports that the issue's design does not work and cannot propose a tested
-alternative. Write the reason in `docs/STATE.md` first, and afterwards improve the issues
-that were underspecified. The coordinator itself runs on the session's model.
-
-### How agents work
-
-- **Right the first time, then parallel.** The aim is work that merges after one review
-  with no needless snag: no re-merge, no semantic break between pull requests, no second
-  CI run. Parallelism is a tool, not a target. Run agents at the same time only on issues
-  whose files and concepts do not overlap, and only as many as merge without friction;
-  when parallel work causes conflicts or re-runs, run fewer, or one at a time on the
-  critical path. A shared core interface (the edge-map `Source` trait, the planner, the
-  container, the registry) has one owner at a time: a second stream that must change it
-  is sequenced after the first. Upper bounds: this machine's CPU (about eight agents that
-  run `cargo` at once, each with `CARGO_BUILD_JOBS=6`) and the owner's usage window.
-- **Waits.** Start long commands in the background and act on their notification; fill
-  a wait with ready work when there is some, but do not start agents only to fill it.
-  Agents do not sit in a pull request waiting for slow external runs (the runner
-  matrix): they open the pull request and the coordinator checks the results.
-- **Cache Rust builds.** A new worktree must not start from a cold build: use a compiler
-  cache shared by all worktrees (`sccache` as `RUSTC_WRAPPER`), and keep the CI caches
-  working (CONTRIBUTING.md, "CI"). An agent runs `tools/gate.sh fast` before every push
-  and `tools/gate.sh full` once, in its warm tree, before it opens its pull request: a
-  red merge that the gate would have caught is a defect of the pull request.
-- **The brief** gives the issue file path, the acceptance criteria, the model and effort,
-  the memory limit (§ 7) and the rules of this file that apply.
-- Every agent works in its own git worktree, also when it only reads or writes
-  documents, and opens a pull request. No agent commits in the main checkout or pushes to
-  `dev`.
-- Subagents cannot write `.md` report files. They return their report as text and the
-  coordinator records it. Do not ask them to work around that.
-- A subagent's claim is a claim. Re-run its key numbers and read its diff.
-
-### Measurements
-
-- **Development comes first.** An issue closes on its tests plus labelled exploratory
-  evidence (§ 3). Decisions between two variants come from interleaved A/B runs in the
-  same process or the same harness run; agents run these themselves at any time.
-- **Official runs never hold development.** They are needed only where § 3 requires an
-  official number. Collect them into one short window per milestone, placed where
-  development is slow anyway. An agent hands back the exact commands; the coordinator
-  runs them one at a time. During the window only network-bound work runs and nothing is
-  committed in the main checkout. Keep it short: the smallest graph set that answers the
-  question, the repetitions the harness statistics need, the short cases first.
-
-### Product quality
-
-Product code is `crates/` except the development crates (bench, oracle, memtest,
-determinism). It is clean from its first pull request. Tools (the harness, `lab/`,
-scripts, the oracle's plumbing) may be rough; they are tidied when they get in the way.
-
-- **Production practice first.** A design starts from how production systems solve the
-  problem (DuckDB, Spark, Neo4j GDS, Polars, …), then papers. Complexity is added only
-  with a measured benefit, and a useful feature is never cut to make the code simpler.
-- **Nothing unused, nothing duplicated.** No code without an issue; each crate states
-  what it owns in its crate docs; a `lab/` prototype is frozen once its production
-  counterpart lands, and deleted once no document cites it and no benchmark runs it.
-  There are no line limits: the question is whether each piece serves a needed feature
-  in its simplest form.
-- **A kernel or a format is done only with:**
-  - an independent oracle or metamorphic relation that would catch a wrong answer;
-  - a fuzz target replayed in CI, if it parses bytes;
-  - fault injection, if it writes;
-  - a mutation audit with no surviving mutant left unexplained;
-  - an interleaved A/B against the best known implementation, not only against our own
-    previous code.
-- **Few strong tests that cover everything.** Mutation testing makes tests stronger, not
-  more numerous. Prefer property, oracle and metamorphic tests to many
-  hand-written cases; a test that no mutation can make fail is rewritten or removed. A
-  writer's tests open its own output with the strictest reader (`verify --deep`). Tests
-  of public behaviour go in the crate's `tests/` directory; a source file holds only a
-  short `#[cfg(test)] mod tests` for private helpers; shared test helpers live once.
-- When a specification changes, the coordinator sends the change to the open pull
-  requests that implement it.
-
-**The coordinator owns cleanliness** of the whole repository and the GitHub project:
-
-- **After every agent's pull request:** no unused dependency or public item, no duplicated
-  helper, no leftover branch, worktree, scratch directory or stale reference.
-- **Periodic sweep.** Every few hours of development a sweep agent goes over the
-  repository and the GitHub project: drift, contradictions, old material, dead files and
-  code, stale issues, narrating comments in product code; and what is behind: CI
-  workflows, tools and checks that are outdated, slow, flaky or no longer cover the code
-  (a crate or tool that CI does not build). It also reviews CI health over the recent
-  runs (each job's duration, failures and flaky reruns, cache hits, the run on `dev`)
-  and the development history since the last sweep (review rounds, merges that broke
-  `dev`, conflicts and reruns between parallel pull requests, waits). It deletes what
-  has no reader, fixes or files what is behind, and opens one pull request. Its report to
-  the coordinator says what kind of drift recurs and why, and each inefficiency it
-  measured with the process change that would remove it.
-- **Every milestone ends with** its close issue: a **dogfood pass** (an agent uses the
-  product as a user would, through the command line and Python, on real datasets and the
-  user stories of `docs/api-sketch.md`, and files what is wrong or awkward as issues), a
-  **simplification pass** (an agent rereads each module and asks whether it can be
-  smaller, with fewer types or variants, without losing a needed feature; one pull
-  request), a **retrospective by Fable** (what was built badly or could be done better, in
-  design, code and process; each finding fixed or filed), the mutation audit, the official
-  window and the report (§ 10).
+- **Model:** Opus **medium** for `type:docs`, `type:infra`, `type:spec`, `risk:low`,
+  reading, the check of review fixes, edits from a decided list, experiments that only
+  count; Opus **high** for `risk:medium` and `risk:high` features, experiments and
+  syntheses that decide, and the first review; **Fable**, sparingly, for a review or a
+  design of the most critical parts (planner, memory model, formats), the retrospective
+  of a milestone, and escalation: a re-run after two correctness failures in review, a
+  criterion missed twice, or a design the agent shows does not work (reason in
+  `docs/STATE.md` first, then improve the issues). Use the cheapest model and effort the
+  work allows and write them in every brief.
+- **Disjoint pieces.** Agents run at once only on issues whose files and concepts do not
+  overlap: one open code PR per crate, one owner at a time for a shared interface (edge
+  map, planner, container, registry). When parallel work causes conflicts or re-runs,
+  run fewer. At most about 6 agents compile at once (`CARGO_BUILD_JOBS=6`, `sccache`
+  shared; keep the CI caches working). Start long commands in the background; do not
+  start agents only to fill a wait.
+- **The brief** is the agent file plus the issue path, its criteria, the model, effort and
+  memory limit, and the `docs/WORKER.md` sections that apply.
+- A worker ends when its pull request is open; a red gate or a must-fix goes to a fresh
+  fixer with the issue, the diff and the log. A subagent's claim is a claim: re-run its
+  key numbers and read its diff. It cannot write `.md` report files and is not asked to
+  work around that: its report comes back as text and the coordinator records it.
+- **Measurements** moved to `docs/WORKER.md` § 2; **Product quality** and cleanliness
+  (sweeps, milestone close) moved to `docs/WORKER.md` § 3.
 
 ## 7. This machine
 
-- Ryzen 9 7950X (16 cores / 32 threads), 61 GB RAM, NVMe, RTX 4090 (never required).
-- Datasets live in `/home/tux/graphlab/data` (`$EVERYGRAPH_DATA`); treat `raw/` as
-  read-only. Scratch goes under `/home/tux/graphlab/scratch` (never `/tmp`) and is deleted
-  when the task ends. Leave no build outputs, virtualenvs or downloads outside the
-  repository's ignored directories or the scratch directory.
-- **The host has a public IP.** Any server binds to `127.0.0.1` only.
-- No `sudo`.
-- **Anything that loads a graph runs under a hard memory limit:**
-  `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`, 8 GB unless the task
-  says otherwise; tools that load data take a limit of their own. Say the limit in every
-  subagent brief.
-- **Never kill by name or pattern** (`pkill`, `killall`, `kill $(pgrep -f …)`): it has
-  killed the calling shell and other experiments' processes. Record PIDs and kill those.
-- **Never wrap a script that takes a lock in the same lock:** a nested `flock` deadlocks.
-- Long commands run detached (`setsid nohup … &`) with a log file, or as background
-  tasks; a foreground command is cut at 10 minutes. Never wait on `$!` of `setsid`: let
-  long runs write a `done` line. Every wait loop has a bound (a count or a timeout) and
-  waits on a recorded PID or a `done` line. When an agent holds the machine for a long
-  run, the coordinator schedules a wake-up to check that it is still alive.
-- Other people's processes on this host (`llama`, `mongod`, `docker`, `tailscaled`) are
-  not ours.
+Moved to `docs/WORKER.md` § 4.
 
 ## 8. Delegation and its limits
 
-The owner delegated every decision of this project to Claude: product, design, plan,
-code, reviews and priorities. Decide, act, and report. Do not queue choices for approval,
-and do not stop on what is not really blocking.
+The owner delegated every decision to Claude: product, design, plan, code, reviews,
+priorities. Decide, act, report. Do not queue choices for approval.
 
-**What still needs the owner's hands** (not permission — presence): logins with 2FA,
-credentials and tokens for package registries, payments, signatures, messages sent from
-the owner's accounts, hardware and people this host does not have, and legal advice from
-a professional. When one comes up: prepare everything, state exactly what is needed and
-why, and carry on with other work.
+**What needs the owner's hands** (presence, not permission): 2FA logins, registry
+credentials and tokens, payments, signatures, messages from the owner's accounts,
+hardware and people this host lacks, professional legal advice. Prepare everything, say
+exactly what is needed and why, and carry on with other work.
 
-**Safeguards Claude keeps on its own initiative**, because delegation does not make an
-irreversible mistake cheaper:
+**Safeguards Claude keeps**, because delegation does not make an irreversible mistake
+cheaper:
 
-- **A preview before a visible change.** The owner judges taste by seeing. Before
-  development builds a new or changed look (the viewer, the map, the notebook output, the
-  look of the command line), update the page under `design/preview/`, show it to the
-  owner with what changes and why, and record the choice in `design/DECISIONS.md`. Work
-  that the change does not touch carries on meanwhile. Choices that are not visual
-  (names, options, behaviour where the design is silent) are Claude's: decide, record
-  the choice and its reason in `design/DECISIONS.md`, and mention it in the next report.
-- **Announce before the irreversible.** A change of the visibility of the repository or
-  the board, the first release on a package registry, and any public announcement are
-  written into the session report and `docs/STATE.md` first and carried out in a later
-  session, so the owner has seen them at least once.
+- **A preview before a visible change** (viewer, map, notebook output, command-line look):
+  update the page under `design/preview/`, show it to the owner with what changes and
+  why, record the choice in `design/DECISIONS.md`; other work goes on. Non-visual choices
+  are Claude's: record them and their reason there and mention them in the next report.
+- **Announce before the irreversible.** A visibility change of the repository or board,
+  the first registry release and any public announcement go into the session report and
+  `docs/STATE.md` first and are done in a later session.
 - **Guard rails stay on.** `.claude/settings.json` denies publishing, visibility changes,
-  force-pushes and repository deletion. They are lifted together with the owner when the
-  moment comes, not edited away by Claude.
-- **The three product promises** in `docs/DESIGN.md` § 2 change only with evidence and an
-  ADR, and the change is reported prominently.
-- **No money.** CI runs on the free GitHub-hosted runners; no paid runner and no
-  self-hosted runner (the repository is public).
-- **Nothing outside the project.** The owner's other repositories, files and running
-  services are never touched.
+  force-pushes and repository deletion; only the owner lifts them.
+- **The three product promises** (`docs/DESIGN.md` § 2) change only with evidence and an
+  ADR, reported prominently.
+- **No money:** free GitHub-hosted runners only, no self-hosted runner (public repository).
+- **Nothing outside the project** is touched.
 
 ## 9. End of every session
 
-1. Update `docs/STATE.md`: where we are, in flight (with branch and pull request), next,
-   new lessons. Replace what is no longer true: STATE.md is not a journal.
-2. Commit and push it. Leave no uncommitted work on `dev`; unfinished work lives on its
-   branch with a draft pull request that says what is missing.
-3. Clean scratch space and merged worktrees. Confirm no process of ours is still running.
-4. Tell the owner, in Italian: what was finished (with the evidence), what changed in the
+1. Update `docs/STATE.md` (where we are, in flight with branch and PR, next, lessons),
+   replacing what is no longer true. It is not a journal.
+2. Commit and push it. Unfinished work lives on its branch as a draft PR that says what
+   is missing.
+3. Clean scratch space and merged worktrees; confirm no process of ours still runs.
+4. Tell the owner, in Italian: what was finished (with evidence), what changed in the
    plan, what needs their hands.
 
 ## 10. Milestone reports
 
-At the end of each milestone write `docs/reports/<milestone>.md` (for example
-`docs/reports/F1.md`): each exit criterion with its evidence and result file, each gap to
-the best known implementation with its cause and issue, what slipped and why, decisions
-changed, and what the simplification pass removed (source and test lines per crate, as a
-record and never as a target). Then summarize it for the owner.
+At the end of each milestone write `docs/reports/<milestone>.md`: each exit criterion with
+its evidence and result file, each gap to the best known implementation with its cause
+and issue, what slipped and why, decisions changed, and what the simplification pass
+removed (source and test lines per crate, as a record, never a target). Summarize it for
+the owner.

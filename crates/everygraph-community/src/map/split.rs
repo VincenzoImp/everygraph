@@ -3,8 +3,9 @@
 //! Below the partition: every region of more than `leaf` nodes split again by Leiden on
 //! its own induced subgraph, round after round, until none is left to split.
 //!
-//! Each region is solved alone, so its split is a function of the region: the order of
-//! the work cannot change it. Regions of fewer than [`ALONE`] entries are solved several
+//! Each region is solved alone, with the run's seed and a resolution taken from the
+//! region, so its split is a function of its subgraph: neither its id nor the order of
+//! the work can change it. Regions of fewer than [`ALONE`] entries are solved several
 //! at a time, one per thread; a larger region is solved by all threads, alone. When the
 //! budget refuses a small region while others run, the regions from it on are solved
 //! again one at a time, so a budget that a run on one thread fits is never refused on
@@ -25,7 +26,7 @@ use everygraph_kernels::edge_map::{Error, NodeList, Plan, Raw, Settings, Source}
 use super::{Kind, Tree};
 use crate::aggregate::{Members, Parts, ix};
 use crate::array::{GRAIN, Whole, array, offsets};
-use crate::{Options, leiden};
+use crate::{Objective, Options, leiden};
 
 /// Entries (the sum of the members' degrees) from which a region is solved alone: its
 /// subgraph and Leiden state are then tens of megabytes or more.
@@ -164,20 +165,31 @@ impl Region<'_> {
         local: &[u32],
     ) -> Result<Option<Found>, Error> {
         let (offsets, targets) = self.induced(plan, memory, leaf, local)?;
+        let k = self.members.len();
+        let loops = (0..k)
+            .map(|i| {
+                let row = &targets.whole()[ix(offsets[i])..ix(offsets[i + 1])];
+                row.iter().filter(|&&t| t as usize == i).count() as u64
+            })
+            .sum::<u64>();
         // Leiden makes each node of a region with no edge between two of its nodes a
         // community of its own; such a region stays a leaf.
-        let paired = (0..self.members.len()).any(|i| {
-            let row = &targets.whole()[ix(offsets[i])..ix(offsets[i + 1])];
-            row.iter().any(|&t| t as usize != i)
-        });
-        if !paired {
+        if offsets[k] == loops {
             return Ok(None);
+        }
+        let mut options = *options;
+        if options.objective == Objective::Cpm {
+            // 2L / (k(k − 1)): a list holds a pair in both directions and a kept loop
+            // once, so 2L is the entries plus the loops.
+            #[allow(clippy::cast_precision_loss)]
+            let density = (offsets[k] + loops) as f64 / (k as f64 * (k as f64 - 1.0));
+            options.resolution = density;
         }
         let found = leiden(
             &Raw::new(offsets.whole(), targets.whole())?,
             memory,
             settings,
-            options,
+            &options,
         )?;
         Ok((found.count > 1).then_some(Found {
             membership: found.membership,
