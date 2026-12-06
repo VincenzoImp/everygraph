@@ -2323,7 +2323,8 @@ Nothing was changed.
 
 - **M-4** In a notebook the error is a card with the explanation first and the traceback
   folded beneath it (`notebook.html`, cell 7 and "The error card with the traceback
-  unfolded"); each way forward has a copy button.
+  unfolded"); each way forward has a copy button. The card is 0.2's (§ 7); in 0.1 the
+  error prints in its text form.
 - **M-5** With `--json` the error is one document on standard output. This is the only
   definition of an error or a refusal: the plan's `refusal` (§ 3.6), the `error` event
   (§ 4.6) and `to_dict()` of every Python exception are this document. Its key names
@@ -2640,10 +2641,10 @@ to go further. The point queries that can be cut short are `neighbors`, `khop`, 
   raise. Python's own formatting puts `FILE:LINE: TruncatedWarning: ` before the text,
   which therefore carries no `!` and no "cut short:" prefix of its own. The result's
   text form says it too, in its footer: `cut short at limit=10,000, in hop 2`
-  (`docs/api-sketch.md` § 2.5). In a notebook the result's card carries the "Cut
-  short." note of `notebook.html` cell 8 — the same sentence and the call to go
-  further — and the warning is issued as well, so a loop or a script that never
-  displays the result still hears of it.
+  (`docs/api-sketch.md` § 2.5). In a notebook (from 0.2, with the cards of § 7) the
+  result's card carries the "Cut short." note of `notebook.html` cell 8 — the same
+  sentence and the call to go further — and the warning is issued as well, so a loop or a
+  script that never displays the result still hears of it.
 
 ```text
 >>> near = g.khop("0x28c6…1d60", k=2, limit=10_000)
@@ -2683,8 +2684,9 @@ error. The warning has no last line of what happens now: the query has finished.
   `"truncated"` in the JSON document (`docs/api-sketch.md` § 2.5).
 
 Stable codes of the warnings of an operation in 0.1 (the `code` of the `warning` event):
-`slow-gzip`, `read-only` (a result could not be stored in the graph file and is kept
-for the session only) and `old-scratch` (R-10). A result cut short is not one of them:
+`slow-gzip`, `read-only` (a result could not be stored in the graph file: it is returned
+and computed again next time; from 0.2 it is kept for the session) and `old-scratch`
+(R-10). A result cut short is not one of them:
 point queries take no `progress=`, so they have no event stream; the mark is on the
 result (`truncated`) and the warning is Python's (M-12). A direction
 that was guessed is not a warning: the `edges` line of the summary states it (§ 3.4),
@@ -2750,8 +2752,10 @@ From `SPEC.md`, "Words", as rules that can be checked:
 ## 7. Notebook specifics
 
 The notebook is not a fourth design: each card is the text form with the same facts in
-the same order (`notebook.html`, "Rules for outputs" and "Text equivalents"). What this
-contract requires of #76:
+the same order (`notebook.html`, "Rules for outputs" and "Text equivalents"). The cards
+come with the notebook widget in 0.2 (#76); in 0.1 a notebook shows the piped text form
+of every output, and the rules below that name a card (M-4, M-12) apply from 0.2. What
+this contract requires of #76:
 
 - one card per operation, driven only by the events of § 4.6;
 - cards follow the notebook's theme, never the operating system's;
@@ -2782,9 +2786,9 @@ on an idle machine (`docs/WORKER.md` § 1).
 | Rules | Mechanical test | Owner |
 |---|---|---|
 | S-1, S-2, G-20 | Run each command with standard output and standard error captured separately. With `--json`, standard output parses as exactly one JSON document in every outcome — a result (the file document for `ingest`, `map` and `export`, the result document for `run` and `query`), a plan, an error (a usage error included), and a stop: SIGINT and SIGTERM sent during a run give the stop document, valid against its schema, with exit status 130 and 143. Without `--json` and piped, standard output is the result in its piped form — a tab-separated table with a header, the lines of a result's summary or of `info`, a dry run's plan — or empty. Standard error never contains a result row; the summary of an input is on standard error and the summary of communities on standard output. | #98 |
-| S-3, M-12 | A Python test with `progress=False` asserts nothing is written to either stream; with `progress=f`, that `f` received events and nothing was written. A `khop` stopped at its limit, inside `warnings.catch_warnings(record=True)`, records exactly one `eg.TruncatedWarning` attributed to the calling line, and the result's text form ends with the `cut short at limit=` footer; with `simplefilter("ignore", eg.TruncatedWarning)` nothing is written; with `"error"` it raises. In the widget's tests (#76) the result's card carries the "Cut short." note. | #81 |
-| S-4, P-4 | Every command runs to completion with standard input closed. The message catalogue contains no question mark at the end of a line. | #98 |
-| S-6 – S-9, W-1 – W-6, G-14 | **Golden transcripts.** Recorded event streams (one JSON object per line) are rendered for each surface in four renderings (`colour`, `plain`, `ascii`, `piped`) at widths 80 and 60 and compared with stored files, colour instructions included. A checker asserts for every golden file: no line over 80 columns; no redrawn line over 78; the `ascii` and `piped` files are pure ASCII; the `plain` file has no escape sequence; the `colour` file uses only the six instructions of S-7. | #98, #81 |
+| S-3, M-12 | A Python test with `progress=False` asserts nothing is written to either stream; with `progress=f`, that `f` received events and nothing was written. A `khop` stopped at its limit, inside `warnings.catch_warnings(record=True)`, records exactly one `eg.TruncatedWarning` attributed to the calling line, and the result's text form ends with the `cut short at limit=` footer; with `simplefilter("ignore", eg.TruncatedWarning)` nothing is written; with `"error"` it raises. In the widget's tests (#76) the result's card carries the "Cut short." note. | #440 |
+| S-4, P-4 | Every command runs to completion with standard input closed. The message catalogue contains no question mark at the end of a line. | #467 |
+| S-6 – S-9, W-1 – W-6, G-14 | **Golden transcripts.** Recorded event streams (one JSON object per line) are rendered for each surface in four renderings (`colour`, `plain`, `ascii`, `piped`) at widths 80 and 60 and compared with stored files, colour instructions included. A checker asserts for every golden file: no line over 80 columns; no redrawn line over 78; the `ascii` and `piped` files are pure ASCII; the `plain` file has no escape sequence; the `colour` file uses only the six instructions of S-7. | #467 |
 | §§ 2.5, 2.6, N-1, N-2 | Unit tests of the formatters on a table of inputs and expected strings (every example in § 2.6 is a row). A property test: a value with basis `sampled` or `model` never renders without `~` or "about". | #98 |
 | P-1, P-5, P-16 – P-18 | With the scratch and output directories on a file system that records writes, a refused operation performs none. Fault injection: each of the three checks of P-5 fails in turn and the matching refusal is produced. With a fake probe: a budget above the machine's memory is a usage error with exit status 2 before any plan; a budget above the free memory runs and its plan has the second `budget` line; a scratch root reported as `tmpfs` adds the scratch's upper bound to the memory check and, when that fails, the refusal's ways forward start with `--temp-dir`; a smallest budget above the machine's memory gives a refusal with no `--memory` way, and `smallest_budget_bytes` still names it. | #40, #45 |
 | P-2 | Planning an ingest reads no more than the sample: counted through the I/O layer's read counters (#29). | #40 |
@@ -2806,14 +2810,14 @@ on an idle machine (`docs/WORKER.md` § 1).
 | C-4, C-5, C-7 | An instrumented run counts the work done between two cancellation checks and asserts it never exceeds the bounds of C-4; two SIGINTs 10 ms apart leave the conditions of C-1 true; exit statuses are 130 and 143. The 2 s bound is measured by the harness on the tier-1 datasets on an idle machine, not asserted in the suite. | #98, #4 |
 | R-4 – R-7, R-10 | Unit tests of the fingerprint: changing `--memory`, `--threads`, `progress`, the input's bytes or a phase's algorithm version does not change it; changing any other parameter, the input's path or the output path does. Table-driven tests of R-7, one per row, each asserting the line printed and, for a changed input, that the old directory is gone. A scratch root holding a directory of another fingerprint with no live owner — another command's stopped job included — gives the `old-scratch` warning and leaves the directory in place. | #40 |
 | M-1 – M-4, M-6 – M-10, § 6.3 | Golden transcripts of every worked example in § 6, on each surface. The corpus of malformed inputs (#32) produces `file:line` locations that are checked against the corpus's own index. | #32, #98, #81 |
-| § 6.4, M-11 | A table-driven test: each exception class raised inside the command, and each usage error, yields its exit status. A query stopped at its limit exits with 0 and has a non-null `"truncated"` in its `--json` document. | #98 |
+| § 6.4, M-11 | A table-driven test: each exception class raised inside the command, and each usage error, yields its exit status. A query stopped at its limit exits with 0 and has a non-null `"truncated"` in its `--json` document. | #467 |
 | G-3, G-4, G-11 – G-13 | Golden transcripts of: a run that continues (a `kept` phase); `map` when communities exist already; a result block with and without `dropped:`, with `duplicates` under `"collapse"` and with `merged:` under `"sum"`, whose counts add up to the rows read; a graph kept in memory; an operation that returns a table (no result block). Every `✓` line ends with a duration. In the `colour` files a bar contains no instruction other than faint. A check on the registry of hints: no operation has more than two. | #98, #81 |
 | C-8, C-9, R-9 | **Clean-up tests.** After a successful run the scratch root holds no `.everygraph-*` directory. With a failure injected in each phase in turn (invalid row, disk full), the scratch is gone, or holds exactly the finished phases when the error's last line says they were kept. A scratch directory with an old modification time is still there after an unrelated run. | #40 |
-| S-5 | The same command under two locales (`LANG=C.UTF-8`, `LANG=it_IT.UTF-8`) prints identical bytes. | #98 |
+| S-5 | The same command under two locales (`LANG=C.UTF-8`, `LANG=it_IT.UTF-8`) prints identical bytes. | #467 |
 | S-10 | A long command run in a pseudo-terminal with `TERM=dumb`, and again with `--progress=plain`, writes progress on standard error with no carriage return, no cursor movement and no bar: one line per finished phase, as in the piped rendering. | #98 |
-| T-7, T-8 | A vocabulary lint over the catalogue and over the public names: "budget" never appears in an entry about nodes or seconds, "limit" never in one about memory, "groups" never appears; a user's noun reaches a message only through the one function that derives it; no public name contains one. | #98, #81 |
+| T-7, T-8 | A vocabulary lint over the catalogue and over the public names: "budget" never appears in an entry about nodes or seconds, "limit" never in one about memory, "groups" never appears; a user's noun reaches a message only through the one function that derives it; no public name contains one. | #467 |
 | T-1, T-6 | Not mechanical. Every new or changed catalogue entry appears in a golden file, so it is visible in the diff and is read against these two rules in review. | reviewer |
-| T-2 – T-5 | A lint over the message catalogue: forbidden words, exclamation marks, a full stop at the end of each sentence, every error entry has at least one way forward. | #98 |
+| T-2 – T-5 | A lint over the message catalogue: forbidden words, exclamation marks, a full stop at the end of each sentence, every error entry has at least one way forward. | #467 |
 | this document | `python3 docs/tools/check_transcripts.py docs/ux-contract.md`: every code block within 80 columns; the ASCII rendering of every transcript pure ASCII and within 80; redrawn lines within 78; the JSON blocks parse; every numbered rule is cited in this table; and each ASCII, piped and narrow block of § 4.5 equals the rendering the checker computes from the Unicode blocks it is marked as derived from. `docs/tools/check_schemas.py docs/ux-contract.md` (and `docs/api-sketch.md`): the five schemas of this document and the result and verify schemas of the sketch are valid, the cross-references between them resolve, every example validates, and negative controls (a missing key, an unknown error class, a misspelt key, a `way` without `python`, an `OutputExists` without `holds`, a file document, a result document and a verify report with a misspelt key) are rejected. | #13 |
 
 ---

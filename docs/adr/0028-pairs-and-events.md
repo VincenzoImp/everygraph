@@ -215,6 +215,6 @@ format, and the earlier measurement that still carries D9.
 
 ## Closed by
 
-#429 (the temporal and multigraph graphs of the validation matrix) and
-`f2-06-ingest-product` measure the cost of the `.events` section in the build; #111 builds
+`f2-06-ingest-product` measures the cost of the `.events` section in the build; #94 measures
+a window through it on a temporal multigraph of the validation matrix; #111 builds
 segments with S1–S8.

@@ -73,5 +73,5 @@ memory, and the planner rule is written from it.
 
 ## Closed by
 
-#93 (filtered views), which also adds the planner rule for views. #93's scope includes the measurement
-above (`plan/issues/m7-04-views.md`).
+#713 (the measurement above and the planner rule written from it, before views ship in 0.1;
+`plan/issues/f2-42-planner-evidence.md`). #93 builds saved views and views that skip work.

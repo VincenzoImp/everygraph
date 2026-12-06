@@ -58,8 +58,9 @@ story · 7 Gaps · 8 Non-goals for 0.1 · 9 Decided here.
 ## 1. Ten user stories
 
 Each story is the same task twice — Python, then the command line — with what is
-printed. The stories are the acceptance test of #81 ("the ten user stories run as
-written") and the outline of the tutorials (#88). Identifiers written like
+printed. Their 0.1 steps are the acceptance test of 0.1 (#467, `f5-04-v01-acceptance`:
+"the ten user stories run their 0.1 steps as written"); the steps marked 0.2 below run
+in the tutorials (#88), which the stories also outline. Identifiers written like
 `0x28c6…1d60` are shortened here; calls and commands take them in full.
 
 Two example data sets are used throughout:
@@ -294,7 +295,8 @@ the same "cut short" message on standard error, in its command-line form.
 Issues: #90 (point queries, `limit`, `timeout`, `truncated`), #91 (paths, hop limit,
 avoid-set, alternatives, the choice among equal paths), #38 (in-edges for directed
 paths), #92 (the same queries with the graph on disk), #50 (degrees stored at ingest, for
-`top("degree")` and the footer's total).
+`top("degree")` and the footer's total). In 0.1: the neighbours and the k-hop ball;
+`g.path()`, `Path` and `query path` are 0.2 (#91, #81).
 
 ### Story 4 — The graph between two dates
 
@@ -345,6 +347,8 @@ It prints the plan block, the `communities` phase line and the same summary.
 
 Issues: #93 (views: filter, compose, mask or materialize, counts), #94 (time windows),
 #37 (the columns a filter reads), #45 (the planner picks how the view is held), #57.
+In 0.1: views by filter (`g.filter`, `--edges`, `--nodes`; #440); `g.window()` and
+`--window` are 0.2 (#94, #81).
 
 ### Story 5 — A map, and sharing it
 
@@ -413,6 +417,9 @@ for this computer; a map written for sharing always says what it reveals, becaus
 Issues: #57 and #60 (communities, also with the edges on disk), #63 (the hierarchy the
 map needs), #67 (layout), #68 and #69 (tiles), #75 (export and what it reveals), #74
 (`open`), #76 (the notebook widget, selection and highlight), #78 (the caption).
+In 0.1 a notebook shows the text form and `m.show()` opens the viewer; `m.highlight()`
+and `m.selection` need the widget and are 0.2 (#76). A selection made in Python with
+`m.select(...)` is 0.1.
 
 ### Story 6 — A result joined with my own table
 
@@ -456,7 +463,8 @@ all 212,418,907 rows (`--out pagerank.parquet` without `--top`) is long: it prin
 plan block, the `pagerank` phase as `kept` and a `writing` phase before the `✓` line.
 
 Issues: #83 (zero-copy export, tested by buffer address), #95 (DuckDB reads the tables),
-#47, #57.
+#47, #57. In 0.1: the zero-copy export and the Polars join (#83); DuckDB reading the
+tables by variable name is 0.2 (#95).
 
 ### Story 7 — Handing a piece of the graph to NetworkX
 
@@ -858,7 +866,7 @@ in the documentation.
 | Attribute | `.truncated` is `True` |
 | Detail | `meta["truncated"]`: `by` (`"limit"` or `"timeout"`), `limit` (its value), `rows` returned, `where` it stopped (`"hop 2"`), `timeout_seconds` for a cut by time, and `total` only when it is known without further work (a stored degree, story 3) |
 | Printed with the table | in the footer: `cut short at limit=10,000, in hop 2` |
-| Printed when it happens | in Python, a warning of category `eg.TruncatedWarning` through Python's `warnings` module, so a script can silence it or turn it into an error (`warnings.simplefilter("error", eg.TruncatedWarning)`); in a notebook, the same warning, and the result's card carries the approved "Cut short." note of `notebook.html` cell 8; on the command line, the "cut short" warning on standard error (`docs/ux-contract.md` § 6.2, M-12) |
+| Printed when it happens | in Python, a warning of category `eg.TruncatedWarning` through Python's `warnings` module, so a script can silence it or turn it into an error (`warnings.simplefilter("error", eg.TruncatedWarning)`); in a notebook, the same warning, and (from 0.2, with the notebook's cards) the result's card carries the approved "Cut short." note of `notebook.html` cell 8; on the command line, the "cut short" warning on standard error (`docs/ux-contract.md` § 6.2, M-12) |
 | In `--json` and in Arrow | `"truncated": {…}` in the document; the same object in the schema metadata of the Arrow stream, so it survives into Parquet |
 | Exit status | 0 |
 | Repeatable | when cut by `limit`, yes (§ 2.12 says which rows are kept); when cut by `timeout`, no (§ 2.11) |
@@ -987,7 +995,7 @@ The exact text of a refusal, as an example of the pattern, is in story 8.
 |---|---|---|
 | The graph | `NAME.eg` beside the input (`NAME` as in § 2.7), when `eg.read` is given a file of at least 100 MB † or `out=` is given; otherwise in memory, spilled to a hidden `.eg` in scratch above 100 MB † (#84) | until deleted |
 | Results on the whole graph of a file: PageRank, components, core numbers, triangles, degrees (made with the graph), communities with their levels, the map's hierarchy and layout | inside the graph file, as sections appended and committed with a record of the parameters that produced them (#39; `docs/adr/0027-single-file-builds.md`, `docs/spec/eg-container.md` § 8) | until the result is replaced (`compact` then reclaims its bytes) or the file is deleted |
-| Results on a view, and `bfs()` from a node | for the session only: held by the process, in memory or in its scratch when large, and found again by any call that asks for them | until the process ends; kept only when written out (`t.write`, `--out`) |
+| Results on a view, and `bfs()` from a node | in 0.1, nowhere: returned, and computed again by the next call. From 0.2 (`m6-01-python-api`), for the session: held by the process, in memory or in its scratch when large, and found again by any call that asks for them | 0.1: kept only when written out (`t.write`, `--out`); 0.2: until the process ends |
 | Results on a graph in memory | in memory | while the graph object lives |
 | The counts and degrees of a view | with the view object | while it lives |
 | The working map | `NAME.egmap` beside the graph; for a view or a graph in memory, in scratch until exported | until deleted |
@@ -996,8 +1004,9 @@ The exact text of a refusal, as an example of the pattern, is in story 8.
 
 - Results on views are not written into the graph file, so that views made on the fly —
   a window, `g.subgraph(g.khop(…))` — never make it grow (#39: "large temporary
-  results should not bloat the graph file"). `bfs()` is kept for the session too: it is
-  one table per source node. `g.top()` derives from the stored measure.
+  results should not bloat the graph file"). `bfs()` is not stored either: it is one table
+  per source node. Keeping both for the session is 0.2's (`m6-01-python-api`). `g.top()`
+  derives from the stored measure.
 - A result is looked up before it is computed. The key is the graph's content (its
   identity, `docs/spec/eg-container.md` § 6), the view's definition, the algorithm and
   its version, every parameter that can change the result, `seed`, `precision`, and
@@ -1006,8 +1015,9 @@ The exact text of a refusal, as an example of the pattern, is in story 8.
 - A hit is not silent: the phase is shown as `kept`, `meta["cached"]` is `True`, and the
   command prints `full result: transfers.eg (cached)`.
 - There is no hidden cache directory in a home folder (`api.md` Choice 1).
-- If the graph file cannot be written (a read-only medium), results are kept for the
-  session and a warning says so once (`read-only`, `docs/ux-contract.md` § 6.2).
+- If the graph file cannot be written (a read-only medium), a result is returned and not
+  kept, and a warning says so (`read-only`, `docs/ux-contract.md` § 6.2); keeping it for
+  the session is 0.2's (`m6-01-python-api`).
 
 **Approximate results** (decided 2026-11-25, `design/DECISIONS.md`, "Approximate
 results"). No operation in 0.1 is approximate; when the sampled methods of #52 arrive,
@@ -1347,8 +1357,8 @@ The values of `limit`, `timeout`, `max_edges`, `tol`, `max_iter` and `iterations
 **The whole graph.** Each of these is planned, prints its plan and one progress line
 when long, is deterministic (§ 2.11), and returns one row per node of the graph or
 view, in graph order (§ 2.12). On the whole graph of a file the result is stored in the
-file and returned from there the next time; on a view it is kept for the session only
-(§ 2.8).
+file and returned from there the next time; on a view it is not stored, and from 0.2 it
+is kept for the session (§ 2.8).
 
 | Method | Returns (columns) | Notes | Implemented by |
 |---|---|---|---|
@@ -1357,7 +1367,7 @@ file and returned from there the next time; on a view it is kept for the session
 | `kcore()` | `node`, `core` | The core number of each node, direction ignored (§ 2.13). `.sizes()` gives `core`, `nodes`; `meta["largest_core"]` is the largest core number. | #50 |
 | `triangles()` | `node`, `triangles`, `clustering` | Triangles through each node and its local clustering coefficient. `meta` has `triangles_total` and `transitivity`. Direction is ignored. `use_direction=True` gives the clustering coefficient of LDBC Graphalytics instead (`node`, `clustering`): the arcs among a node's neighbours in either direction, over their ordered pairs; `Unsupported` on an undirected graph. | #51 |
 | `degrees(nodes=None)` | `node`, `in_degree`, `out_degree`, `degree`, `weighted` | For every node, or for the nodes given. Each counts **distinct neighbors**, however many edges join the pair (a pair is analysed once, `choices.md` A1): `in_degree` the nodes with an edge to it, `out_degree` the nodes it has an edge to, `degree` the nodes joined to it in either direction — so `degree` can be less than `in_degree + out_degree`. Undirected graphs have `degree` only. `weighted`, present when the graph has a weight: the sum of the weight (§ 2.4) over its pairs. On the whole graph they are made with the graph and cost nothing (#50); on a view they are the view's, computed by a planned pass. | #50, #90 |
-| `bfs(source)` | `node`, `distance`, `parent` | Hops from `source` to every node; null where unreachable. `max_hops` stops early. `parent`: § 2.12. `meta["hops"]` is the largest distance reached. Kept for the session only (§ 2.8). | #49 |
+| `bfs(source)` | `node`, `distance`, `parent` | Hops from `source` to every node; null where unreachable. `max_hops` stops early. `parent`: § 2.12. `meta["hops"]` is the largest distance reached. Not stored; kept for the session from 0.2 (§ 2.8). | #49 |
 | `top(by, n)` | `node`, the measure, `rank` | The `n` nodes with the highest value of a per-node measure: `"degree"`, `"in_degree"`, `"out_degree"`, `"weighted"`, `"pagerank"`, `"core"`, `"triangles"`, `"clustering"`. Computes the measure with default parameters if it is not stored. Ties and ranks: § 2.12. Same as `g.pagerank().top(n)` and so on. | #81 |
 | `communities()` | a `Communities` (§ 3.5) | `method`: `"leiden"`, the only method in 0.1; the parameter is where other methods will go. `resolution`: larger gives more, smaller communities. `objective`: `"modularity"` or `"cpm"` (#58). `iterations`: 1 by default, as #57 specifies, to be confirmed by #57's measurements (`design/DECISIONS.md`, "Default number of Leiden iterations"). `weight`: § 2.4; the summary says which was used. `use_direction=False`: direction is ignored when finding communities, and the result says so (`choices.md` A2); `True` uses it (#58), and is `Unsupported` on an undirected graph. | #57, #58, #60, #62 |
 | `map()` | a `Map` (§ 3.8) | Does everything that is missing — communities, hierarchy, layout, tiles — after printing the plan, and writes the working map `NAME.egmap` beside the graph (a view's or a graph in memory's is kept in scratch until exported). `communities=`: draw these instead of the default ones. | #63, #67, #69, #76 |
@@ -1434,7 +1444,7 @@ class View(Graph):
 | `g.filter(edges="value > 10")` | The edges for which the expression is true, and the nodes that still have an edge. A node left without a kept edge is not in the view, so no result on the view has a row for it. | The expression language is below. | #93, #37 |
 | `g.filter(nodes="in_degree > 100")` | The nodes for which it is true, and the edges with both ends among them. | Names available in 0.1: the graph's node columns, and `in_degree`, `out_degree`, `degree` — the degrees of the graph or view the filter is applied to. | #93 |
 | `g.window(start, end)` | The edges whose time is from `start` to `end`, both included, and the nodes that still have an edge. | Times as in § 2.3: a date means its whole day. Either bound may be `None`. Needs a time column and a graph not read with `duplicates="sum"`, else `Unsupported` (§ 2.13). | #94 |
-| `g.subgraph(nodes)` | The given nodes and the edges with both ends among them. | Accepts any node set (§ 2.2): `g.subgraph(c[0])`, `g.subgraph(m.selection)`, `g.subgraph(g.khop(a, k=2))`. | #87, #93 |
+| `g.subgraph(nodes)` | The given nodes and the edges with both ends among them. | Accepts any node set (§ 2.2): `g.subgraph(c[0])`, `g.subgraph(m.selection)`, `g.subgraph(g.khop(a, k=2))`. | #440; #87 |
 | `a & b` | The edges both keep, and the nodes both keep; when either filters edges, only those of these nodes that still have an edge. | Both must be views of the same graph, and each part keeps its meaning on that graph. A chain (`g.window(…).filter(…)`) applies each part to the view before it. `a & b` is the chain with its node filters first, `g.filter(nodes=…).filter(edges=…)`; in the other order the node filter keeps its nodes that the edge filter left with edges leading outside it only, without edges. A node filter on degrees reads the degrees of the view it is applied to. | #93 |
 
 **Views, subgraphs and selections.** These words have one meaning each (§ 3.8, the
@@ -2930,11 +2940,11 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `g.explain()` | #45 | 8 |
 | `g.neighbors()` | #90, #92 | 3 |
 | `g.khop()` | #90, #92 | 3, 7 |
-| `g.path()` | #91, #38, #92 | 3 |
+| `g.path()` (0.2) | #91, #38, #92 | 3 |
 | `g.has_edge()`, `g.common_neighbors()`, `g.edges_between()` ‡ | #90 | — |
 | `g.filter()`, its `edges=` and `nodes=` | #93, #37 | 4 |
-| `g.window()` | #94, #93 | 4 |
-| `g.subgraph()` | #87, #93, #62 | 7 |
+| `g.window()` (0.2) | #94, #93 | 4 |
+| `g.subgraph()` | #440; #87, #62 | 7 |
 | `g.to_networkx()` ‡ | #85, #87 | 7 |
 | `g.to_igraph()`, `g.to_scipy()` ‡ | #85 | — |
 
@@ -2966,7 +2976,7 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `p.on_map()` | #76 | — |
 | `Map`, displaying it | #76, #71, #78 | 5 |
 | `m.export()` | #75 | 5 |
-| `m.highlight()` | #76 | 5 |
+| `m.highlight()` (0.2) | #76 | 5 |
 | `m.show()` ‡ | `m8-12-cli-rest` | — |
 | `m.selection`, `Selection.clauses`, `Selection.nodes()`, `Selection.save()`, `Clause` | #76 | 5 |
 | `m.select()`, `m.region()`, `m.interval()` with `start=` and `end=`, `m.match()`, `m.where()`, `m.saved()` | `f5-01-python-core`, #76 | 5 |
@@ -3036,7 +3046,7 @@ The Rust names of § 4 map crate by crate: `everygraph-core` #2, #31, #44, #45;
 `everygraph-io` #29; `everygraph-format` #28, #39, #41; `everygraph-ingest` #32–#36,
 #40, #84; `everygraph-kernels` #44–#51; `everygraph-community` #57, #58, #60, #62, #63;
 `everygraph-query` #90–#94; `everygraph-map` #63, #67–#69, #75. The stories exercise
-them through Python (#81) and the command (#98).
+them through Python and the command; #467 runs their 0.1 steps.
 
 Every story maps to the open issues that make it work, by the milestone each issue is
 in (`plan/milestones.json`). Issues already built are not listed. An issue not yet
@@ -3044,16 +3054,16 @@ published is named by its file:
 
 | Story | F1 | F2 | F3 | F4 | F5 | 0.2 |
 |---|---|---|---|---|---|---|
-| 1 A file to communities | `f1-01-engine-registry`, `f1-14-python-from-registry` | | `f3-01-leiden-registry` | | `f5-01-python-core`, #83, #84 | #81 |
-| 2 Larger than memory | `f1-07-planner-v2` | #33, #40, #53, `f2-01-read-mode-residency` | | | `f5-01-python-core` | #81 |
-| 3 Neighbors and a path | | `f2-07-expose-kernels` | | | | #81, #91, #92 |
-| 4 Between two dates | | `f2-07-expose-kernels` | | | | #81, #93, #94 |
-| 5 Map and share | | | #60, #63 | #67, #69, #75, #78 | #247 | #74, #76 |
-| 6 Joined with my table | | | | | #83 | #95 |
-| 7 A piece to NetworkX | | | | | #85 | #87, #93 |
-| 8 Does not fit | `f1-07-planner-v2` | #53 | #60 | | `f5-01-python-core` | #81 |
-| 9 Interrupted, resumed | | #40 | | | `f5-01-python-core` | #81 |
-| 10 From arrays | | #51 | | | #83, #84 | |
+| 1 A file to communities | `f1-01-engine-registry`, `f1-14-python-from-registry` | | `f3-01-leiden-registry` | | `f5-01-python-core`, #83, #84, #467 | |
+| 2 Larger than memory | `f1-07-planner-v2` | #33, #40, #53, `f2-01-read-mode-residency` | | | `f5-01-python-core`, #467 | |
+| 3 Neighbors and a path | | `f2-07-expose-kernels` | | | #467 | #81, #91, #92 |
+| 4 Between two dates | | `f2-07-expose-kernels` | | | #467 | #81, #93, #94 |
+| 5 Map and share | | | #60, #63 | #67, #69, #75, #78 | #247, #467 | #74, #76 |
+| 6 Joined with my table | | | | | #83, #467 | #95 |
+| 7 A piece to NetworkX | | `f2-07-expose-kernels` | | | #85, #467 | #87, #93 |
+| 8 Does not fit | `f1-07-planner-v2` | #53 | #60 | | `f5-01-python-core`, #467 | |
+| 9 Interrupted, resumed | | #40 | | | `f5-01-python-core`, #467 | |
+| 10 From arrays | | #51 | | | #83, #84, #467 | |
 
 ---
 
@@ -3173,7 +3183,8 @@ approved preview says so, with its reason.
    only the nodes that still have an edge; filtering nodes keeps the edges between them
    (DECISIONS, "Nodes in a view"). A window is closed at both ends and a date means its
    whole day (DECISIONS, "Time windows"). A view's counts are computed on first use,
-   never by printing it; results on a view live for the session. *Communities of one
+   never by printing it; results on a view are not stored in the file (kept for the
+   session from 0.2, § 2.8). *Communities of one
    month should not report two hundred million isolated nodes; a view that "costs
    nothing to make" must not cost a pass to print; ad-hoc views must not grow the file.*
 8. **The map file.** `g.map()` writes the working map `NAME.egmap` beside the graph,

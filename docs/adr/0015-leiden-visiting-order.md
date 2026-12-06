@@ -63,7 +63,7 @@ All idle, 16 threads, async mode unless noted (FINDINGS § B2 and "Idle-machine 
 
 ## What would change our mind
 
-- On the graph families of the validation matrix (#429), block-permuted order does not beat id order in modularity by
+- On the graph families of the validation matrix (#455), block-permuted order does not beat id order in modularity by
   more than the spread from seed to seed, or its time costs more than its quality gains
   against the best references (#61).
 - Three iterations fall below the best reference on a family by more than the spread
@@ -236,4 +236,4 @@ core do not follow the model.
 
 ## Closed by
 
-#429 (graph families beyond social networks), #259 (default number of iterations, measured on production Leiden).
+#455 (block-permuted against id order on the graph families beyond social networks), #259 (default number of iterations, measured on production Leiden).
