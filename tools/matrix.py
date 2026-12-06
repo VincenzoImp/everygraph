@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mmap
 import os
 import platform
 import random
@@ -122,6 +123,10 @@ def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = 
     with open(work / "out", "w+b") as out, open(work / "err", "w+b") as err:
         child = subprocess.Popen(argv, stdout=out, stderr=err)
         if os.name == "nt":
+            if limit is not None:
+                # Windows rounds a job's limit down to a page; rounding up keeps it at the
+                # budget, which the planner refuses to exceed (P-16), as on Linux.
+                limit = -(-limit // mmap.PAGESIZE) * mmap.PAGESIZE
             job = windows_job(child, limit) if limit is not None else None
             child.wait(timeout=timeout)
             record = {"peak_kind": "peak commit", "peak_bytes": windows_peak_commit(child),
