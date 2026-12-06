@@ -650,12 +650,28 @@ impl<'g> NodeSet<'g> {
         .fold(zero, &add)
     }
 
+    /// The most that [`drain_tasks`](Self::drain_tasks) reserves on a set of `nodes`
+    /// nodes, in tasks of `per_task` marked words, with values of `value` bytes. The
+    /// `w = ceil(nodes / 64)` words make at most `t = ceil(w / per_task)` tasks. A piece
+    /// starts at the first marked word, at each word of level 0 of the marks after it
+    /// (`ceil(w / 64)` words in all) and at each task after the first: `ceil(w / 64) +
+    /// t - 1` pieces at most.
+    pub(crate) fn task_bytes(nodes: u32, per_task: NonZeroUsize, value: usize) -> u64 {
+        let words = u64::from(nodes).div_ceil(64);
+        let tasks = words.div_ceil(per_task.get() as u64);
+        let pieces = (words.div_ceil(64) + tasks).saturating_sub(1);
+        let (piece, task) = (size_of::<(usize, u64)>(), size_of::<usize>() + value);
+        pieces * piece as u64 + tasks * task as u64
+    }
+
     /// Empties the set in tasks, each of `per_task` of its marked words but the last, and
     /// adds up their values in task order with `add`; `None` if the set is empty. The set
     /// holds at most `most` nodes. `task` takes the nodes of one task, in increasing
     /// order. One task runs on the calling thread, without a walk that cuts the set when
-    /// `most` is at most `per_task`; more run in parallel, and are then reserved against `memory`: a piece and
-    /// a value per task, and a piece per word of level 0 of the marks that a task holds.
+    /// `most` is at most `per_task`. More run in parallel, and are then reserved against
+    /// `memory` under "node set tasks": a start and a value per task, and a piece per word
+    /// of level 0 of the marks and task that holds bits of it
+    /// ([`task_bytes`](Self::task_bytes) at most).
     ///
     /// # Errors
     ///
@@ -1111,6 +1127,52 @@ mod tests {
         assert_eq!((held, tasks), (listed, listed.div_ceil(100)));
         marks.clear();
         assert_eq!(marks.sparse(|_| 1), Some(0));
+    }
+
+    /// What `drain_tasks` reserves is at most `task_bytes`, at 1, 4 and 32 words a task:
+    /// on sets of every node (the most tasks), of every other word, and of nodes 451
+    /// apart (task starts inside words of level 0). A full set of 64 words at one
+    /// word a task reaches it. Each task takes its nodes, and they add up to the set.
+    #[test]
+    #[cfg_attr(miri, ignore = "sets of thousands of words")]
+    fn tasks_reserve_at_most_their_bound() {
+        use std::sync::Arc;
+
+        use everygraph_core::Budget;
+
+        for n in [4096, 3 * 4096 + 100, 1 << 18] {
+            for per_task in [1, 4, 32].map(|k| NonZeroUsize::new(k).unwrap()) {
+                for step in [1, 128, 64 * 7 + 3] {
+                    let budget = Arc::new(Budget::new(u64::MAX));
+                    let memory = Memory::from(Arc::clone(&budget));
+                    let mut set = NodeSet::empty(&memory, n).unwrap();
+                    // SAFETY: ids below `n`.
+                    let nodes: Vec<Node<'_>> = unsafe { node_range(0..n) }.step_by(step).collect();
+                    let most = nodes.iter().map(|&v| u64::from(set.insert(v))).sum();
+                    let count = |t: Taker<'_, '_>| {
+                        let mut k = 0;
+                        t.for_each(|_| k += 1);
+                        k
+                    };
+                    let got = set.drain_tasks(&memory, per_task, most, count, |a, b| a + b);
+                    assert_eq!(got.unwrap(), Some(most));
+                    assert!(nodes.iter().all(|&v| !set.contains(v)));
+                    let peak: u64 = budget
+                        .report()
+                        .purposes
+                        .iter()
+                        .filter(|u| u.purpose == "node set tasks")
+                        .map(|u| u.peak)
+                        .sum();
+                    let bound = NodeSet::task_bytes(n, per_task, size_of::<u64>());
+                    let case = format!("{n} nodes, {per_task} a task, step {step}");
+                    assert!(peak <= bound, "{case}: {peak} > {bound}");
+                    if (n, per_task.get(), step) == (4096, 1, 1) {
+                        assert_eq!(peak, bound, "{case}");
+                    }
+                }
+            }
+        }
     }
 
     /// Draining and clearing leave no mark on any level, so a set refilled in every

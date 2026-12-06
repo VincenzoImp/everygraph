@@ -15,7 +15,7 @@ use std::ops::ControlFlow;
 
 use everygraph_core::Memory;
 
-use super::{Error, Node, NodeList, NodeSet, Plan, Source};
+use super::{Error, Node, NodeList, NodeSet, Plan, Source, frontier_set_bytes};
 
 /// The nodes of one round of a frontier kernel, and the set that collects the next
 /// round's. Made by [`Frontier::new`], empty. A round holds each node at most once, so
@@ -118,6 +118,15 @@ const ALPHA: u64 = 15;
 /// the lab's 18).
 const BETA: u64 = 18;
 
+/// The sum of a push step: the out-entries of the nodes it claims, and their number.
+type Push = (u64, u64);
+
+/// The most that a step of a [`Traversal`] reserves besides its two sets, on a graph of
+/// `nodes` nodes: the tasks of a push step (`Plan::frontier_set`).
+pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
+    frontier_set_bytes::<Push>(nodes)
+}
+
 /// A traversal by rounds whose steps go in the direction the frontier favours (Beamer,
 /// Asanović and Patterson, SC'12, with the thresholds of the GAP Benchmark Suite):
 ///
@@ -139,7 +148,8 @@ const BETA: u64 = 18;
 ///
 /// The frontier is a node set, and so is the next one: a push step reads the frontier
 /// straight from its set (`Plan::frontier_set`), and a pull step asks it whether a node
-/// is in it. So no step lists a set on the calling thread.
+/// is in it. So no step lists the set's nodes on the calling thread; the task cut of a
+/// push step walks the marks there, and so does a pull step's `clear` of a sparse set.
 #[derive(Debug)]
 pub struct Traversal<'p, 'g, S: Source> {
     out: &'p Plan<'p, 'g, S>,
@@ -183,11 +193,12 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
         })
     }
 
-    /// Makes `nodes` the frontier. The kernel has claimed them.
+    /// Makes `nodes` the frontier, and empties the next round's set, which a step that
+    /// failed may have left part full. The kernel has claimed them.
     pub fn start(&mut self, nodes: &[Node<'g>]) {
         self.pulling = false;
-        let now = &mut self.sets[usize::from(self.flip)];
-        now.clear();
+        self.sets.iter_mut().for_each(NodeSet::clear);
+        let now = &self.sets[usize::from(self.flip)];
         for &v in nodes {
             now.insert(v);
         }
@@ -236,8 +247,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                     let Some(&u) = row.list.iter().find(|&&u| front.contains(u)) else {
                         return ControlFlow::Continue(());
                     };
-                    if claim(row.node, u) {
-                        next.insert(row.node);
+                    if claim(row.node, u) && next.insert(row.node) {
                         *found += 1;
                     }
                     ControlFlow::Break(())
@@ -256,10 +266,9 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
             _ => {
                 let next = &*next;
                 let (scout, found) =
-                    out.frontier_set(now, len, |(scout, found): &mut (u64, u64), row, _| {
+                    out.frontier_set(now, len, |(scout, found): &mut Push, row, _| {
                         for &v in row.list {
-                            if open(v) && claim(v, row.node) {
-                                next.insert(v);
+                            if open(v) && claim(v, row.node) && next.insert(v) {
                                 *scout += u64::from(out.degree(v));
                                 *found += 1;
                             }

@@ -61,7 +61,8 @@ pub struct Hops {
 ///
 /// The state has a size that the node count alone sets, made before the search: the
 /// distances and the parents (4 bytes a node each) and two node sets, the frontier and
-/// the next nodes. The result is the distances and the parents themselves.
+/// the next nodes. A top-down step holds its tasks besides, for the length of the step.
+/// The result is the distances and the parents themselves.
 ///
 /// # Errors
 ///

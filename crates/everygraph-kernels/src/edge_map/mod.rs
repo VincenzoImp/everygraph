@@ -166,6 +166,7 @@ use everygraph_format::adjacency::{DecodeError, FormatError};
 
 pub use buckets::Buckets;
 pub use compressed::{Compressed, CompressedReader};
+pub(crate) use frontier::traversal_tasks;
 pub use frontier::{Frontier, Traversal};
 pub use node::{Node, NodeCells, NodeList, NodeSet, PerNode, ids};
 pub use source::{Raw, Source};
@@ -179,8 +180,19 @@ pub const FRONTIER_GRAIN: usize = GRAIN.get();
 const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
 
 /// Marked words of a node set per task of [`Plan::frontier_set`]. A road graph's
-/// frontier holds a few nodes a word, so a task reads a few hundred lists at most.
+/// frontier holds a few nodes a word, so a task reads a few hundred lists at most. A
+/// task holds a start, a value and its pieces, reserved, so fewer words a task hold more
+/// memory ([`frontier_set_bytes`]). The value is provisional: one round of BFS on roadNet-CA at
+/// 16 threads on a loaded host (PR #697: 16 and 32 close, 8 and 64 slower). #525
+/// validates it on the matrix (road, social and web graphs at 1 and 16 threads;
+/// instructions and cycles per level).
 const SET_WORDS: NonZeroUsize = NonZeroUsize::new(32).expect("non-zero");
+
+/// The most that [`Plan::frontier_set`] reserves for its tasks over a set of the `nodes`
+/// nodes of a graph, with a sum of type `A`.
+pub(crate) fn frontier_set_bytes<A>(nodes: u32) -> u64 {
+    NodeSet::task_bytes(nodes, SET_WORDS, size_of::<Result<A, Error>>())
+}
 
 /// The group of [`Plan::frontier_set`] over a set of at most this many nodes: no larger,
 /// so that a level of a few nodes fills a buffer of a few nodes.
@@ -1332,8 +1344,8 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     ///
     /// # Errors
     ///
-    /// As [`scan_with`](Self::scan_with), or the tasks do not fit in the budget. The set
-    /// is empty after either.
+    /// As [`scan_with`](Self::scan_with): the set is then empty. Or the tasks do not fit
+    /// in the budget ([`frontier_set_bytes`] at most): the set is then unchanged.
     pub(crate) fn frontier_set<A, F>(
         &self,
         set: &mut NodeSet<'g>,
@@ -1363,8 +1375,9 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     }
 
     /// Reads the lists of the nodes of `task`, in groups of `N`
-    /// ([`frontier_set`](Self::frontier_set)). A body's error stops the reading, not the
-    /// taking: the task's words end empty.
+    /// ([`frontier_set`](Self::frontier_set)). A body's error stops its task's reading,
+    /// not the taking: the task's words end empty. The other tasks still read all their
+    /// lists, and `frontier_set` returns the first error in task order.
     fn task_lists<const N: usize, A, F>(
         &self,
         task: Taker<'_, 'g>,

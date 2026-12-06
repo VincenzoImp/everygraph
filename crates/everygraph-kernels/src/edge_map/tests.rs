@@ -462,7 +462,8 @@ fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, driver: Drive
 
 /// The values of `frontier_with` add in frontier order, also in a group of more than
 /// one run, whatever the threads and the source; so do those of `frontier_set` over a
-/// set of the same nodes, in many tasks or in one.
+/// set of the same nodes: in many tasks, in one task of a set of more nodes than words a
+/// task (a dense run of 24 words, cut by a walk), and in one task of few nodes.
 #[test]
 #[cfg_attr(
     miri,
@@ -475,39 +476,26 @@ fn frontier_adds_runs_in_order() {
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let list = |v: usize| &targets[ix(offsets[v])..ix(offsets[v + 1])];
-    let frontier: Vec<u32> = (0..n).filter(|v| v % 3 != 1).collect();
-    let want = frontier.iter().fold(Seq::ZERO, |sum, &v| {
-        let v = ix(v.into());
-        sum.add(Seq::of(value(offsets[v], list(v))))
-    });
     let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let few: Vec<u32> = frontier
-        .iter()
-        .copied()
-        .filter(|v| v % 9_000 == 0)
-        .collect();
-    let want_few = few.iter().fold(Seq::ZERO, |sum, &v| {
-        let v = ix(v.into());
-        sum.add(Seq::of(value(offsets[v], list(v))))
-    });
-    for threads in [1, 3, 8] {
-        for driver in [Driver::Whole, Driver::Set] {
-            assert_eq!(
-                pushed(&csr, &frontier, threads, driver),
-                want,
-                "csr, {threads}, {driver:?}"
-            );
-            assert_eq!(
-                pushed(&heap, &frontier, threads, driver),
-                want,
-                "compressed, {threads}, {driver:?}"
-            );
-            assert_eq!(
-                pushed(&csr, &few, threads, driver),
-                want_few,
-                "few, {driver:?}"
-            );
+    let many: Vec<u32> = (0..n).filter(|v| v % 3 != 1).collect();
+    let run: Vec<u32> = (6400..6400 + 24 * 64).collect();
+    let few: Vec<u32> = many.iter().copied().filter(|v| v % 9_000 == 0).collect();
+    for (name, frontier) in [("many", &many), ("run", &run), ("few", &few)] {
+        let want = frontier.iter().fold(Seq::ZERO, |sum, &v| {
+            let v = ix(v.into());
+            sum.add(Seq::of(value(offsets[v], list(v))))
+        });
+        for threads in [1, 3, 8] {
+            for driver in [Driver::Whole, Driver::Set] {
+                let case = format!("{name}, {threads}, {driver:?}");
+                assert_eq!(pushed(&csr, frontier, threads, driver), want, "csr, {case}");
+                assert_eq!(
+                    pushed(&heap, frontier, threads, driver),
+                    want,
+                    "compressed, {case}"
+                );
+            }
         }
     }
 }
