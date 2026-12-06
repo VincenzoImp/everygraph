@@ -140,8 +140,8 @@ impl Plan {
         let rows = (self.sample.0.rows, self.sample.1);
         let bytes = reader.source().len();
         let input = Input::of(name, bytes, reader.layout(), rows, &graph, self.directed.1);
-        let document: Value = serde_json::from_str(&self.document(args, reader))
-            .expect("the plan document is JSON");
+        let document: Value =
+            serde_json::from_str(&self.document(args, reader)).expect("the plan document is JSON");
         let mut events = vec![Event::Input(&input)];
         if block {
             events.push(Event::Plan {

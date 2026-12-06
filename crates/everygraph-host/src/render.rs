@@ -189,7 +189,9 @@ pub fn render(events: &[Event<'_>], surface: Surface, style: Style, width: usize
     for event in events {
         match *event {
             Event::Input(input) => input_text(&mut out, input, style),
-            Event::Plan { document, long } => plan_text(&mut out, document, long, surface, style),
+            Event::Plan { document, long } => {
+                plan_text(&mut out, document, long, surface, style, width);
+            }
             Event::Phase {
                 name,
                 detail,
@@ -272,7 +274,14 @@ fn input_text(out: &mut String, input: &Input, style: Style) {
 
 /// The headline of an operation on a graph and, when it is long, the plan block
 /// (§ 3.4): `machine`, `budget`, `plan`, `needs`.
-fn plan_text(out: &mut String, doc: &Value, long: bool, surface: Surface, style: Style) {
+fn plan_text(
+    out: &mut String,
+    doc: &Value,
+    long: bool,
+    surface: Surface,
+    style: Style,
+    width: usize,
+) {
     let dot = style.dot();
     let bytes = |v: &Value| v.as_u64().unwrap_or(0);
     let graph = &doc["graph"];
@@ -364,7 +373,9 @@ fn plan_text(out: &mut String, doc: &Value, long: bool, surface: Surface, style:
     };
     let reason = regime["reason"].as_str().unwrap_or_default();
     let plan = style.symbols(&format!("{words} — {reason}"));
-    let _ = writeln!(out, "  {}      {plan}", style.dim("plan"));
+    // Broken under its value (W-1); the label is coloured after the width is counted.
+    let lines = wrap("  plan      ", 12, &plan, width);
+    let _ = writeln!(out, "  {}{}", style.dim("plan"), &lines[6..]);
     let estimate = |key: &str| bytes(&doc["estimate"][key]["value"]);
     let scratch = match estimate("scratch_bytes") {
         0 => "no scratch".to_owned(),
@@ -488,11 +499,7 @@ fn error_text(
             for line in why.into_iter().flat_map(str::lines) {
                 let body = line.trim_start_matches(' ');
                 let indent = line.len() - body.len();
-                let _ = writeln!(
-                    text,
-                    "{}",
-                    wrap(&" ".repeat(indent), indent, body, width)
-                );
+                let _ = writeln!(text, "{}", wrap(&" ".repeat(indent), indent, body, width));
             }
         }
     }

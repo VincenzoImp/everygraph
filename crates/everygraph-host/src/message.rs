@@ -194,7 +194,11 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
     let mut ways = Vec::new();
     if s.scratch_in_memory {
         let note = "scratch on a disk, not in memory";
-        ways.push(Way::new("--temp-dir DIR", &call.with("temp_dir=\"DIR\""), note));
+        ways.push(Way::new(
+            "--temp-dir DIR",
+            &call.with("temp_dir=\"DIR\""),
+            note,
+        ));
     }
     if s.machine.is_none_or(|m| at_least <= m) {
         let budget = typed(at_least);
@@ -205,18 +209,26 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
         let phrase = format!("a machine with at least {} of memory", rough_size(at_least));
         ways.push(Way::phrase(&phrase, ""));
     }
-    let held = s.held_elsewhere.filter(|&(held, _)| held > 0).map(|(held, process)| {
-        format!(
-            "Other graphs and calls of this process hold {} of its budget of {}.",
-            size(held),
-            size(process)
-        )
-    });
+    let held = s
+        .held_elsewhere
+        .filter(|&(held, _)| held > 0)
+        .map(|(held, process)| {
+            format!(
+                "Other graphs and calls of this process hold {} of its budget of {}.",
+                size(held),
+                size(process)
+            )
+        });
     let (headline, why) = match surface {
         Surface::Command => (
             "Not enough memory for this step.".to_owned(),
             [
-                Some(format!("{} needs {} for {}.", s.subject, size(s.needs), s.step)),
+                Some(format!(
+                    "{} needs {} for {}.",
+                    s.subject,
+                    size(s.needs),
+                    s.step
+                )),
                 Some(format!(
                     "The budget is {}, and {} of it was left.",
                     size(s.budget),
@@ -241,7 +253,13 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
                     s.step,
                     size(s.budget)
                 ),
-                vec![[Some(left), held].into_iter().flatten().collect::<Vec<_>>().join(" ")],
+                vec![
+                    [Some(left), held]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ],
             )
         }
     };
@@ -261,25 +279,34 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
 /// A budget larger than the machine's memory in all (P-16), given as `given`
 /// (`--memory 80GB`, `memory='80GB'`): a usage error before any plan.
 #[must_use]
-pub fn budget_above_machine(given: &str, bytes: u64, total: u64, free: u64, default: u64) -> Message {
-    Message::new("UsageError", "The memory budget is more than this machine has.")
-        .why(vec![format!(
-            "{given} asks for {}; this machine has {} of memory in all.",
-            size(bytes),
-            rough_size(total)
-        )])
-        .ways(vec![
-            Way::new(
-                &format!("--memory {}", typed(free)),
-                &format!("memory=\"{}\"", typed(free)),
-                "what is free now",
-            ),
-            Way::new(
-                "leave out --memory",
-                "leave out memory=",
-                &format!("the default: {} now", size(default)),
-            ),
-        ])
+pub fn budget_above_machine(
+    given: &str,
+    bytes: u64,
+    total: u64,
+    free: u64,
+    default: u64,
+) -> Message {
+    Message::new(
+        "UsageError",
+        "The memory budget is more than this machine has.",
+    )
+    .why(vec![format!(
+        "{given} asks for {}; this machine has {} of memory in all.",
+        size(bytes),
+        rough_size(total)
+    )])
+    .ways(vec![
+        Way::new(
+            &format!("--memory {}", typed(free)),
+            &format!("memory=\"{}\"", typed(free)),
+            "what is free now",
+        ),
+        Way::new(
+            "leave out --memory",
+            "leave out memory=",
+            &format!("the default: {} now", size(default)),
+        ),
+    ])
 }
 
 /// A file in the way of an output (M-5): a graph file (`ours`), or another file.
@@ -294,7 +321,11 @@ pub fn output_exists(path: &str, ours: bool, call: &Call) -> Message {
         .key("path", path)
         .key("holds", key)
         .ways(vec![
-            Way::new("--out NEW", &call.with("out=\"NEW\""), "write it under another name"),
+            Way::new(
+                "--out NEW",
+                &call.with("out=\"NEW\""),
+                "write it under another name",
+            ),
             Way::new("--overwrite", &call.with("overwrite=True"), "replace it"),
         ])
 }
@@ -350,7 +381,10 @@ pub fn invalid_rows(file: &str, problems: &[Problem], invalid: u64, lines: u64) 
         count(invalid)
     ));
     let (what, fix) = match invalid {
-        1 => ("1 line is not a valid row".to_owned(), "correct that line".to_owned()),
+        1 => (
+            "1 line is not a valid row".to_owned(),
+            "correct that line".to_owned(),
+        ),
         n => (
             format!("{n} lines are not valid rows"),
             format!("correct those {} lines", count(n)),
@@ -374,12 +408,11 @@ pub fn invalid_rows(file: &str, problems: &[Problem], invalid: u64, lines: u64) 
 /// An input that changed while it was read.
 #[must_use]
 pub fn changed(file: &str) -> Message {
-    Message::new("InvalidInput", format!("{file} changed while it was read."))
-        .ways(vec![Way::new(
-            "run the same command again once the file is complete",
-            "run the same call again once the file is complete",
-            "",
-        )])
+    Message::new("InvalidInput", format!("{file} changed while it was read.")).ways(vec![Way::new(
+        "run the same command again once the file is complete",
+        "run the same call again once the file is complete",
+        "",
+    )])
 }
 
 /// Identifiers that do not fit the kind of the others: the first `examples`, of
@@ -390,7 +423,10 @@ pub fn invalid_keys(file: &str, examples: &[String], count: u64, call: &Call) ->
         .iter()
         .map(|k| format!("{k} does not fit the kind of the other identifiers"))
         .collect();
-    why.push(format!("{} in all.", counted(count, "identifier", "identifiers")));
+    why.push(format!(
+        "{} in all.",
+        counted(count, "identifier", "identifiers")
+    ));
     Message::new(
         "InvalidInput",
         format!("Cannot read {file}: some identifiers do not fit their column."),

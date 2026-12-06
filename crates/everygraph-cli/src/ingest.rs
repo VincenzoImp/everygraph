@@ -239,7 +239,11 @@ fn run(args: &Args) -> Result<u8, Failure> {
             "Continuing the run stopped {}: the file has not changed since.",
             age(since)
         );
-        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line, WIDTH));
+        let _ = writeln!(
+            io::stderr(),
+            "{headline}\n{}\n",
+            wrap("  ", 2, &line, WIDTH)
+        );
     }
 
     let run = Run {
@@ -396,7 +400,12 @@ fn old_scratch_text(others: &[Other], style: Style) -> String {
         let why = match &other.call {
             Some(call) => format!(
                 "{}\n\n{}",
-                wrap("  ", 2, &format!("It is {name}, from: {}", call.command), WIDTH),
+                wrap(
+                    "  ",
+                    2,
+                    &format!("It is {name}, from: {}", call.command),
+                    WIDTH
+                ),
                 wrap(
                     "  ",
                     2,
@@ -411,8 +420,8 @@ fn old_scratch_text(others: &[Other], style: Style) -> String {
                 "  ",
                 2,
                 &format!("It is {name}. To free the space, delete the directory {name}"),
-                    WIDTH,
-                ),
+                WIDTH,
+            ),
         };
         text.push_str(&format!("{why}\n\n  Continuing with this run.\n\n"));
     }

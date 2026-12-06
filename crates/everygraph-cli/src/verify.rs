@@ -17,8 +17,8 @@ use everygraph_community::hierarchy;
 use everygraph_core::{InsufficientBudget, Memory, MemoryProbe, ReadError};
 use everygraph_format::container::Container;
 use everygraph_format::verify::{Depth, Problem, Report, verify};
-use everygraph_ingest::ids::{Dictionary, DictionaryError};
 use everygraph_host::message::Way;
+use everygraph_ingest::ids::{Dictionary, DictionaryError};
 use everygraph_io::{MmapSource, SystemMemoryProbe};
 use serde_json::{Value, json};
 
@@ -118,7 +118,10 @@ fn run(path: &Path, options: &Args) -> u8 {
     if options.json {
         println!("{}", document(&shown, options.deep, &report));
     } else {
-        print!("{}", text(&shown, options.deep, &report, crate::render::stdout()));
+        print!(
+            "{}",
+            text(&shown, options.deep, &report, crate::render::stdout())
+        );
     }
     let lost = options.strict && report.lost_generation.is_some();
     if report.is_intact() && !lost {
@@ -251,7 +254,12 @@ fn text(path: &str, deep: bool, report: &Report, style: Style) -> String {
             let _ = writeln!(
                 t,
                 "{}",
-                wrap(&format!("  {}", label("unchecked")), 12, &printable(what), WIDTH)
+                wrap(
+                    &format!("  {}", label("unchecked")),
+                    12,
+                    &printable(what),
+                    WIDTH
+                )
             );
         }
         for note in &report.notes {

@@ -115,14 +115,7 @@ def _memory(value: Size | None, given: str = "memory=") -> tuple[int | None, str
         return (machine[2] if machine else None), "default"
     budget = _parse_size(value)
     if machine is not None and budget > machine[0]:
-        total, free, default = machine
-        raise ValueError(_errors.text(
-            "The memory budget is more than this machine has.",
-            f"{given}{value!r} asks for {_native.size(budget)}; this machine has {_native.size(total)} of memory in all.",
-            [_errors.Way(f"--memory {_native.typed(free)}", f'memory="{_native.typed(free)}"', "what is free now"),
-             _errors.Way("leave out --memory", "leave out memory=", f"the default: {_native.size(default)} now")],
-            False,
-        ))
+        raise _errors.usage(json.loads(_native.budget_above_machine(f"{given}{value!r}", budget, *machine)))
     return budget, origin
 
 
@@ -211,7 +204,7 @@ def read(
         "ids": ids,
     }
     machine = _machine()
-    call = _caller("read", repr(str(data)))
+    call = f"eg.read({str(data)!r})"
     # A read that fails before its input is understood has no job, and sends no event.
     events: Progress | None = None
     try:
@@ -300,7 +293,7 @@ def open(  # noqa: A001 - the approved name (docs/api-sketch.md § 3.1)
         _threads(threads)
         native = _native.open(pathlib.Path(path), _memory(memory)[0])
     except _native.NativeError as e:
-        _errors.raise_native(e, "open", _caller("open", repr(str(path))))
+        _errors.raise_native(e, "open", f"eg.open({str(path)!r})")
         raise
     return Graph(native, memory=memory, threads=threads, temp_dir=temp_dir)
 
@@ -312,10 +305,6 @@ def _keys(nodes: Node | Iterable[Node], operation: str) -> list[Any]:
     if hasattr(nodes, "__arrow_c_stream__") or hasattr(nodes, "columns"):
         raise TypeError(f"{operation}: give the nodes as identifiers; tables come with #93")
     return list(nodes)
-
-
-def _caller(function: str, first: str) -> Callable[[str], str]:
-    return lambda kw: f"eg.{function}({first}, {kw})"
 
 
 class Graph(Operations):
@@ -599,7 +588,7 @@ class Graph(Operations):
             else:
                 machine = _machine()
                 try:
-                    _errors.raise_native(e, operation, lambda kw: f"g.{operation}({kw})",
+                    _errors.raise_native(e, operation, f"g.{operation}()",
                                          machine_memory=machine[0] if machine else None)
                 except _errors.EverygraphError as raised:
                     refused = raised
@@ -616,8 +605,7 @@ class Graph(Operations):
         detail = info.pop("detail")
         info["run"] = json.loads(info["run"])
         if unkept is not None:
-            message = f"The result could not be kept in {where}: {unkept}."
-            continuing = "It is returned, and is computed again next time."
+            message, continuing = _native.unkept(where, unkept)
             events.warning("read-only", message, unkept, continuing)
             warnings.warn(_native.warning_text(message, unkept, continuing), RuntimeWarning, stacklevel=3)
         meta = self._meta(operation, parameters, took, peak, cached=cached, plan=plan.to_dict(), **info, **more)

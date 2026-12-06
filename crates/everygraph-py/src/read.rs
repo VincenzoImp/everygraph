@@ -240,7 +240,10 @@ pub(crate) fn inspect(
         &opened.graph,
         opened.from,
     );
-    Ok((opened.job, crate::text::python(&[render::Event::Input(&input)])))
+    Ok((
+        opened.job,
+        crate::text::python(&[render::Event::Input(&input)]),
+    ))
 }
 
 /// Reads the text edge list at `path`; the arguments are those of the package's

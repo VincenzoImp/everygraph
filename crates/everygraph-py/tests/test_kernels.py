@@ -197,7 +197,7 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     step = {"step": "pairs found", "needs_bytes": 4096, "available_bytes": 1024, "budget_bytes": 1 << 20}
     with pytest.raises(eg.InsufficientBudget) as e:
         _errors.raise_native(_native.NativeError("InsufficientBudget", {**step, "when": "checkpoint"}),
-                             "components", lambda kw: f"g.components({kw})")
+                             "components", "g.components()")
     doc = e.value.to_dict()
     validate(doc, "urn:everygraph:schema:error:1")
     assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)

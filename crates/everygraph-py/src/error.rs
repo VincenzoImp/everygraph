@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Errors of the engine, as `NativeError(class, fields)`: the class of
-//! `docs/api-sketch.md` § 2.7 and the facts its message is made from. The Python
-//! package writes the message (`everygraph/_errors.py`). Errors of the operating system
+//! `docs/api-sketch.md` § 2.7 and the facts its message is made from. The message comes
+//! from the catalogue the command line shares (`text::message`), or for the classes it
+//! does not hold, from the package (`everygraph/_errors.py`). Errors of the operating system
 //! are raised as Python's own `OSError` subclasses, by their kind
 //! (`docs/api-sketch.md` § 2.7).
 
@@ -29,6 +30,7 @@ pyo3::create_exception!(
 /// One field of an error.
 pub(crate) enum Value {
     Text(String),
+    Texts(Vec<String>),
     Count(u64),
     /// Invalid rows: file, line, problem, column, excerpt (the `problems` of
     /// `docs/ux-contract.md` § 6.1).
@@ -76,6 +78,7 @@ impl Failure {
         for (key, value) in self.fields {
             match value {
                 Value::Text(t) => fields.set_item(key, t)?,
+                Value::Texts(t) => fields.set_item(key, t)?,
                 Value::Count(c) => fields.set_item(key, c)?,
                 Value::Problems(rows) => {
                     let rows = rows
@@ -181,6 +184,7 @@ pub(crate) fn text(input: &Path, e: TextError) -> Fail {
                 })
                 .collect();
             Failure::new("InvalidInput")
+                .text("kind", "rows")
                 .text("file", file)
                 .with("problems", Value::Problems(problems))
                 .count("invalid_rows", summary.invalid_rows)
@@ -230,19 +234,15 @@ fn build(input: &Path, budget_bytes: u64, e: BuildError) -> Fail {
         BuildError::Budget(refused) => budget(&refused, budget_bytes).into(),
         BuildError::Memory(e) => memory(e, budget_bytes).into(),
         BuildError::InputChanged => Failure::new("InvalidInput")
+            .text("kind", "changed")
             .text("file", input.display())
-            .text("reason", "it changed while it was read")
             .into(),
         BuildError::InvalidKeys(keys) => Failure::new("InvalidInput")
+            .text("kind", "keys")
             .text("file", input.display())
-            .text("reason", "some identifiers do not fit their column")
-            .text(
+            .with(
                 "examples",
-                keys.first
-                    .iter()
-                    .map(|k| k.key.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                Value::Texts(keys.first.iter().map(|k| k.key.clone()).collect()),
             )
             .count("invalid_rows", keys.count)
             .into(),
@@ -250,11 +250,9 @@ fn build(input: &Path, budget_bytes: u64, e: BuildError) -> Fail {
             Fail::Os(e, "the scratch files".into())
         }
         BuildError::ColumnClash(name) => Failure::new("InvalidInput")
+            .text("kind", "clash")
             .text("file", input.display())
-            .text(
-                "reason",
-                format!("two stored columns would be named {name}"),
-            )
+            .text("column", name)
             .into(),
         BuildError::Format(e) => Failure::new("CorruptFile").text("why", e).into(),
         BuildError::Container(e) => Failure::new("CorruptFile").text("why", e).into(),

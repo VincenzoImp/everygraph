@@ -4,7 +4,7 @@
 //! line shares (`everygraph_host::render`, `docs/ux-contract.md` H-0), in the Python
 //! surface and the `plain` rendering, and the sizes the package reads and writes.
 
-use everygraph_host::message::{Left, Way};
+use everygraph_host::message::{self as catalogue, Call, Left, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Made, Surface, render};
 use everygraph_host::text::{self, Style};
 use pyo3::exceptions::PyValueError;
@@ -60,7 +60,11 @@ pub(crate) fn stop_text(stopped: &str, written: &str) -> PyResult<String> {
 #[pyfunction]
 pub(crate) fn error_text(document: &str, written: bool) -> PyResult<String> {
     let document = json(document)?;
-    let left = if written { Left::Written } else { Left::Changed };
+    let left = if written {
+        Left::Written
+    } else {
+        Left::Changed
+    };
     let text = python(&[Event::Error {
         document: &document,
         left: &left,
@@ -132,4 +136,101 @@ pub(crate) fn duration(seconds: f64) -> String {
 #[pyfunction]
 pub(crate) fn parse_size(text: &str) -> Option<u64> {
     text::parse_size(text)
+}
+
+/// The error document of an engine error `class` with its `fields`
+/// (`NativeError(class, fields)`) from the catalogue the command line shares, for the
+/// call `call` of `operation` on a machine of `machine` bytes; `None` for a class the
+/// package words itself.
+#[pyfunction]
+#[pyo3(signature = (class, fields, operation, call, machine))]
+pub(crate) fn message(
+    class: &str,
+    fields: &str,
+    operation: &str,
+    call: &str,
+    machine: Option<u64>,
+) -> PyResult<Option<String>> {
+    let f = json(fields)?;
+    let text = |key: &str| f[key].as_str().unwrap_or_default().to_owned();
+    let bytes = |key: &str| f[key].as_u64().unwrap_or(0);
+    let call = Call(call.to_owned());
+    let message = match (class, f["kind"].as_str()) {
+        ("InsufficientBudget", _) => {
+            let held = f["held_elsewhere_bytes"]
+                .as_u64()
+                .map(|held| (held, bytes("process_budget_bytes")));
+            let shortfall = Shortfall {
+                subject: operation,
+                step: &text("step"),
+                needs: bytes("needs_bytes"),
+                available: bytes("available_bytes"),
+                budget: bytes("budget_bytes"),
+                machine,
+                scratch_in_memory: !f["temp_dir"].is_null(),
+                held_elsewhere: held,
+                when: f["when"].as_str(),
+            };
+            catalogue::budget(Surface::Python, &shortfall, &call)
+        }
+        ("CorruptFile", _) => {
+            let path = f["path"].as_str().unwrap_or("the graph");
+            catalogue::corrupt(path, &text("why"), f["section"].as_str())
+        }
+        ("OutputExists", _) => {
+            catalogue::output_exists(&text("path"), text("holds") == "other graph", &call)
+        }
+        ("InvalidInput", Some("rows")) => {
+            let problems: Vec<Problem> = f["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| Problem {
+                    line: p["line"].as_u64().unwrap_or(0),
+                    problem: p["problem"].as_str().unwrap_or_default().to_owned(),
+                    column: p["column"].as_str().map(str::to_owned),
+                    excerpt: p["excerpt"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect();
+            let (invalid, lines) = (bytes("invalid_rows"), bytes("rows_checked"));
+            catalogue::invalid_rows(&text("file"), &problems, invalid, lines)
+        }
+        ("InvalidInput", Some("changed")) => catalogue::changed(&text("file")),
+        ("InvalidInput", Some("keys")) => {
+            let examples: Vec<String> = f["examples"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|k| k.as_str().map(str::to_owned))
+                .collect();
+            catalogue::invalid_keys(&text("file"), &examples, bytes("invalid_rows"), &call)
+        }
+        ("InvalidInput", Some("clash")) => {
+            catalogue::column_clash(&text("file"), &text("column"), &call)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(message.document().to_string()))
+}
+
+/// What the warning that a result could not be kept in `file`, for `why`, says, and what
+/// happens now (§ 6.2).
+#[pyfunction]
+pub(crate) fn unkept(file: &str, why: &str) -> (String, &'static str) {
+    catalogue::unkept(Surface::Python, file, why)
+}
+
+/// The error document of a budget of `bytes`, given as `given`, above the machine's
+/// `total` (P-16), with what is `free` now and the `default` budget.
+#[pyfunction]
+pub(crate) fn budget_above_machine(
+    given: &str,
+    bytes: u64,
+    total: u64,
+    free: u64,
+    default: u64,
+) -> String {
+    catalogue::budget_above_machine(given, bytes, total, free, default)
+        .document()
+        .to_string()
 }

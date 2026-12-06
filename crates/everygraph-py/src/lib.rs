@@ -55,6 +55,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(text::error_text, m)?)?;
     m.add_function(wrap_pyfunction!(text::warning_text, m)?)?;
     m.add_function(wrap_pyfunction!(text::made_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::message, m)?)?;
+    m.add_function(wrap_pyfunction!(text::unkept, m)?)?;
+    m.add_function(wrap_pyfunction!(text::budget_above_machine, m)?)?;
     m.add_function(wrap_pyfunction!(text::counted, m)?)?;
     m.add_function(wrap_pyfunction!(text::size, m)?)?;
     m.add_function(wrap_pyfunction!(text::typed, m)?)?;

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from . import _native
@@ -122,6 +122,9 @@ class CorruptFile(EverygraphError):
     cannot read."""
 
 
+_CLASSES = {cls.__name__: cls for cls in (EverygraphError, InsufficientBudget, InvalidInput, CorruptFile, OutputExists)}
+
+
 class TruncatedWarning(UserWarning):
     """A result was cut short by its `limit` or its `timeout` (`docs/api-sketch.md`
     § 2.5)."""
@@ -202,95 +205,46 @@ def usage(document: Mapping[str, Any]) -> ValueError:
     return ValueError(text(document["message"], document["why"], _ways(document), False))
 
 
+_KNOWN = {"schema", "error", "message", "why", "arithmetic", "ways_forward", "changed", "kept", "machine_memory_bytes"}
+
+
+def from_document(document: Mapping[str, Any], *, written: bool, machine_memory: int | None) -> EverygraphError:
+    """The exception of an error document (`docs/ux-contract.md` M-5)."""
+    cls = _CLASSES[document["error"]]
+    particular = {k: v for k, v in document.items() if k not in _KNOWN}
+    return cls(document["message"], why=document.get("why"), arithmetic=document.get("arithmetic"),
+               ways_forward=_ways(document), written=written, machine_memory_bytes=machine_memory, **particular)
+
+
 def raise_native(
     error: BaseException,
     operation: str,
-    call: Callable[[str], str],
+    call: str,
     *,
     written: bool = False,
     machine_memory: int | None = None,
 ) -> None:
-    """Raises the exception of a `NativeError(class, fields)` from `operation`; `call`
-    gives the Python call of a way forward from its arguments (`memory="6GB"`)."""
+    """Raises the exception of a `NativeError(class, fields)` from `operation`, whose
+    ways forward are `call` with an argument changed (`g.pagerank()`)."""
     cls, fields = error.args
     f = dict(fields)
     common = {"written": written, "machine_memory_bytes": machine_memory}
     if cls == "UsageError":
         raise usage(json.loads(f["document"])) from None
-    if cls == "InsufficientBudget":
-        budget = f["budget_bytes"]
-        # The budget that holds the refused step; the smallest budget for the whole call
-        # (`smallest_budget_bytes`, M-5) does not follow from one refused step: unknown.
-        step = budget - f["available_bytes"] + f["needs_bytes"]
-        ways = []
-        if "temp_dir" in f:
-            ways.append(Way("--temp-dir DIR", call('temp_dir="DIR"'), "scratch on a disk, not in memory"))
-        if machine_memory is None or step <= machine_memory:
-            kw = f'memory="{_native.typed(step)}"'
-            ways.append(Way(f"--memory {_native.typed(step)}", call(kw), "a budget that holds this step", step))
-        else:
-            phrase = f"a machine with at least {_native.size(step)} of memory"
-            ways.append(Way(phrase, phrase))
-        if f.get("threads", 1) > 1:
-            ways.append(Way("--threads 1", call("threads=1"), "fewer blocks in flight need less memory"))
-        raise InsufficientBudget(
-            f"{operation}() needs {_native.size(f['needs_bytes'])} for {f['step']}; "
-            f"the budget is {_native.size(budget)}.",
-            why=" ".join(filter(None, [
-                f"{_native.size(f['available_bytes'])} of the budget was left when it was asked for.",
-                held_elsewhere(f),
-            ])),
-            ways_forward=ways,
-            step=f["step"],
-            needs_bytes=f["needs_bytes"],
-            budget_bytes=budget,
-            smallest_budget_bytes=None,
-            **_when(f),
-            **common,
-        ) from None
+    document = _native.message(cls, json.dumps(f), operation, call, machine_memory)
+    if document is not None:
+        # A file in the way of a read is left as it was: nothing was changed.
+        raise from_document(json.loads(document), written=written and cls != "OutputExists",
+                            machine_memory=machine_memory) from None
     if cls == "InvalidInput":
-        problems = f.get("problems", [])
-        if problems:
-            n = f["invalid_rows"]
-            what = f"{_native.counted(n, 'line is', 'lines are')} not valid rows"
-            why = "\n".join(f"{p['file']}:{p['line']}: {p['problem']}\n  {p['excerpt']}" for p in problems)
-            fix = "correct that line" if n == 1 else f"correct those {_native.counted(n, 'line', 'lines')}"
-            ways = [Way(f"{fix}, then run the same command again", f"{fix}, then run the same call again")]
-            extra = {"problems": problems, "invalid_rows": n, "rows_checked": f["rows_checked"]}
-        elif "column" in f:
-            what = f["reason"]
+        what = f["reason"]
+        if "column" in f:
             why = f"The header has: {f['header']}." if "header" in f else None
             ways = [Way("name a column the header has", "name a column the header has")]
             extra = {"column": f["column"]}
         else:
-            what = f["reason"]
-            why = f.get("examples") and f"For example: {f['examples']}."
-            ways = []
-            if "examples" in f:
-                ways = [Way("--ids string", call('ids="string"'), "read every identifier as text")]
-            extra = {"column": "source and target"}
+            why, ways, extra = None, [], {}
         raise InvalidInput(f"Cannot read {f['file']}: {what}.", why=why, ways_forward=ways, **extra, **common) from None
-    if cls == "CorruptFile":
-        path = f.get("path", "the graph")
-        raise CorruptFile(
-            f"{path} is damaged: {f['why']}.",
-            ways_forward=[Way(f"everygraph verify {path}", f"everygraph verify {path}", "list every problem")],
-            path=path,
-            section=f.get("section"),
-            **common,
-        ) from None
-    if cls == "OutputExists":
-        holds = "another graph" if f["holds"] == "other graph" else "a file that Everygraph did not write"
-        raise OutputExists(
-            f"{f['path']} exists and holds {holds}.",
-            ways_forward=[
-                Way("--out NEW.eg", call('out="NEW.eg"'), "write the graph under another name"),
-                Way("--overwrite", call("overwrite=True"), "replace it"),
-            ],
-            path=f["path"],
-            holds=f["holds"],
-            **{**common, "written": False},
-        ) from None
     if cls == "Unsupported":
         raise Unsupported(
             f"{f['operation']}() is not available here: {f['reason']}.",

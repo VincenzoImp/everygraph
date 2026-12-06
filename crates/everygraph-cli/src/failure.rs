@@ -192,7 +192,10 @@ pub(crate) fn corrupt(path: &Path, what: &dyn std::fmt::Display) -> Failure {
 /// is a graph file.
 pub(crate) fn output_exists(output: &Path, ours: bool) -> Failure {
     let path = output.display().to_string();
-    Failure::of(message::output_exists(&path, ours, &Call::default()), FAILED)
+    Failure::of(
+        message::output_exists(&path, ours, &Call::default()),
+        FAILED,
+    )
 }
 
 /// An input that changed while it was read.
@@ -257,7 +260,10 @@ pub(crate) fn build(input: &Path, budget: u64, machine: Option<u64>, e: BuildErr
         BuildError::ScratchRead(e) => io("read", Path::new("the scratch files"), &e),
         BuildError::ColumnClash(name) => {
             let file = input.display().to_string();
-            Failure::of(message::column_clash(&file, &name, &Call::default()), INVALID)
+            Failure::of(
+                message::column_clash(&file, &name, &Call::default()),
+                INVALID,
+            )
         }
         other => internal(&format!("The build failed: {other}.")),
     }
