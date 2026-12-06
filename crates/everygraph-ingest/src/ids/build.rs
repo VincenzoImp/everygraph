@@ -1193,7 +1193,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
     }
 
     /// What the read found of the distinct keys: their count and lengths, exact from
-    /// the bitmap of integer keys, else from the sketch ([`KeySketch::distinct`]), and the
+    /// the bitmap of integer keys, else a bound from a sketch of the keys read, and the
     /// form the dictionary takes.
     #[must_use]
     pub fn collected(&self) -> Collected {
