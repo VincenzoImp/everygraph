@@ -528,10 +528,10 @@ together). The free runners are machine shapes of their own (`.github/workflows/
 `--slack`, 0 by default) through `everygraph-bench measure`, as the harness runs a
 repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, and its
 OOM kills. Elsewhere the run measures the child itself: on macOS its peak resident
-memory (`wait4`) and its footprint (`proc_pid_rusage`: the lifetime peak, read once the
-child has ended, and the footprint at the sample of the largest resident memory, sampled
-every 2 ms); on Windows its peak commit charge (`GetProcessMemoryInfo`). On
-Windows each process runs in a job object whose limit on the commit charge of all its
+memory (`wait4`) and the lifetime peak of its footprint (`proc_pid_rusage`, read once the
+child has ended and before it is reaped); on Windows its peak commit charge
+(`GetProcessMemoryInfo`). On Windows each process starts suspended and runs only once it
+is in a job object whose limit on the commit charge of all its
 processes (`JOB_OBJECT_LIMIT_JOB_MEMORY`) is its budget plus `--slack`: the system refuses
 an allocation beyond it, as the kernel does beyond `MemoryMax`, and such a cell exits with
 an error, a broken guarantee. A default cell's holder and its cell share one job, as

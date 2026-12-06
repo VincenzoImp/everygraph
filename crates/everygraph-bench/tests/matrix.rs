@@ -360,7 +360,8 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[3]["process"]["peak_bytes"] = json!(201)),
         ["the process within its budget"]
     );
-    // On macOS the budget bounds the footprint, not the resident pages of the mapped file.
+    // On macOS the budget bounds the footprint, not the resident pages of the mapped file;
+    // the footprint can exceed the resident peak when pages are compressed.
     let footprint = |resident: u64, footprint: u64| {
         move |r: &mut Vec<Value>| {
             r[3]["process"]["peak_bytes"] = json!(resident);
@@ -369,7 +370,7 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     };
     assert_eq!(broken(&footprint(300, 200)), Vec::<&str>::new());
     assert_eq!(
-        broken(&footprint(201, 201)),
+        broken(&footprint(150, 201)),
         ["the process within its budget"]
     );
     // Where the parent measured no peak, the peak the process wrote in its record.
