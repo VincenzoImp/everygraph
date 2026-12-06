@@ -72,6 +72,9 @@ class Progress:
         self.kept: list[str] = []
         self.scratch: dict[str, Any] | None = None
         self.partial: str | None = None
+        # An `error` event ended the events: an exception that leaves the call after it
+        # is not a stop (G-16).
+        self.failed = False
 
     def _head(self, kind: str) -> dict[str, Any]:
         return {"event": kind, "schema": 1, "job": self.job, "operation": self.operation, "t": max(self.t, 0.0)}
@@ -110,7 +113,8 @@ class Progress:
             # A phase with no bound on its passes (a search) counts one pass over the edges.
             once = self.plan["regime"]["working_bytes"]
             work = sum(p["bytes_read"]["value"] if "bytes_read" in p else once for p in self.plan["phases"])
-            if self.printing and work >= B_PLAN:
+            # The plan block of § 3.4 is of an operation on a graph; a read prints its own.
+            if self.printing and self.plan["graph"] is not None and work >= B_PLAN:
                 print(_plan.block(self.plan), file=sys.stderr, flush=True)
                 self.shown = True
         elif kind == "begin":
@@ -142,10 +146,10 @@ class Progress:
         self._line(phase, elapsed, self._detail(phase, made))
 
     def result(self, output: dict[str, Any], counts: dict[str, int], took: float, peak: int,
-               dropped: dict[str, int] | None = None) -> None:
+               dropped: dict[str, int] | None = None, scratch: int = 0) -> None:
         """The `result` event (G-16): what was made, and the actual figures next to the
         plan's estimates (P-9)."""
-        actual = {"peak_memory_bytes": peak, "scratch_bytes": 0,
+        actual = {"peak_memory_bytes": peak, "scratch_bytes": scratch,
                   "output_bytes": output.get("bytes") or 0}
         estimate = (self.plan or {}).get("estimate", {})
         errors = {}
@@ -161,7 +165,7 @@ class Progress:
             "dropped": dropped or {},
             "elapsed_seconds": took,
             "peak_memory_bytes": peak,
-            "scratch_bytes": 0,
+            "scratch_bytes": scratch,
             "estimate_error": errors,
             "next": [],
         })
@@ -169,6 +173,7 @@ class Progress:
     def error(self, document: dict[str, Any]) -> None:
         """The `error` event (G-16), with the error document of § 6.1, after the final
         state of a phase that was running (G-17)."""
+        self.failed = True
         if self.current is not None:
             self._send(self._event(self.current, "stopped", self.done.get(self.current, 0), None), quiet=True)
             self.current = None
@@ -199,6 +204,8 @@ class Progress:
     def stopped(self, reason: str, call: str, written: str) -> None:
         """The stop event (G-16, G-18) before what stopped the call propagates; with
         `progress=True`, the stop block of § 5.4, whose `written` line is `written`."""
+        if self.failed:
+            return
         during = self._during()
         if self.current is not None:
             self._send(self._event(self.current, "stopped", self.done.get(self.current, 0), None), quiet=True)

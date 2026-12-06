@@ -5,29 +5,48 @@
 //! the build's own (`everygraph_ingest::build::needs`), from a sample of the input: their
 //! basis is `sampled`. The per-node state and the identifier dictionary have no bound
 //! before the input is read, so a build is never [bounded](BuildPlan::bounded) before
-//! it: it is refused before any work when what it holds until its cut does not fit, and
-//! an admitted build takes its whole budget, which its elastic holders (the dictionary,
-//! the items) use. Its cut is its checkpoint (P-22): there it has counted the input's
-//! distinct identifiers and the items of each node, and it is planned again with them
-//! ([`BuildPlan::counted`]): it goes on, its claim lowered to the plan of what it
-//! counted, or it is refused there with the exact smallest budget ([`Checkpoint`]).
+//! it. Their least is that of the sample's distinct identifiers, which are no more than
+//! the input's: a build is refused before any work when a stage at its least does not
+//! fit, since its cut would refuse it, and an admitted build takes its whole budget,
+//! which its elastic holders (the dictionary, the items) use. Its cut is its checkpoint
+//! (P-22): there it has counted the input's distinct identifiers and the items of each
+//! node, and it is planned again with them ([`BuildPlan::counted`]): it goes on, its
+//! claim lowered to the plan of what it counted, or it is refused there with the exact
+//! smallest budget ([`Checkpoint`]).
+//! Its plan document ([`BuildPlan::to_json`]) is the plan document of every call, with
+//! what [`BuildSite`] says of its input, its scratch and its output.
 
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE};
+use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE, Storage};
 use everygraph_format::adjacency::record_bound;
 use everygraph_ingest::build::{
-    self, BuildNeed, BuildNeeds, BuildOptions, Cut, MappedRows, Phase, Progress, Sample,
+    self, BuildNeed, BuildNeeds, BuildOptions, Cut, DirectedFrom, Duplicates, MappedRows, Phase,
+    Progress, Sample, SelfLoops,
 };
+use everygraph_ingest::text::{Compression, IdType, Layout};
+use serde_json::{Value, json};
 
 use super::document::{
-    budget_way, largest_parts, size, threads as in_threads, to_f64, too_much, typed,
+    budget_way, estimate, holders_json, largest_parts, machine_json, origin, size,
+    threads as in_threads, to_f64, too_much, typed,
 };
-use super::{Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total};
+use super::{
+    Estimate, Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total,
+};
 
 /// The name of a build: its plan's `operation` and its refusal's `step`.
 const INGEST: &str = "ingest";
+
+/// The phases of a build, in order (`docs/ux-contract.md` § 4.1).
+const PHASES: [Phase; 4] = [
+    Phase::Reading,
+    Phase::Identifiers,
+    Phase::Building,
+    Phase::Checking,
+];
 
 /// What a build reads, as the planner sees it.
 #[derive(Clone, Debug)]
@@ -41,6 +60,38 @@ pub struct BuildInput {
     pub python: String,
 }
 
+/// What the plan document of a build says beyond its plan (`docs/ux-contract.md` § 3.6):
+/// what was asked, what the first lines of the input say, and where the build puts its
+/// scratch and its graph.
+#[derive(Clone, Copy, Debug)]
+pub struct BuildSite<'a> {
+    /// The Python call that makes the same job: `eg.read("edges.csv", …)`.
+    pub python: &'a str,
+    /// The command that makes the same job: `everygraph ingest edges.csv …`.
+    pub command: &'a str,
+    /// The input, as it was named.
+    pub input: &'a Path,
+    /// Bytes of the input, as it is stored.
+    pub input_bytes: u64,
+    /// What the first lines of the input say.
+    pub layout: &'a Layout,
+    /// The phases the job kept from a stopped run, which this run does not do again
+    /// (P-12).
+    pub kept: &'a [Phase],
+    /// Where the direction of the graph came from.
+    pub directed_from: DirectedFrom,
+    /// The scratch root.
+    pub scratch: &'a Path,
+    /// Where the choice of the scratch root came from.
+    pub scratch_from: Origin,
+    /// The storage of the scratch root, if it could be read.
+    pub scratch_storage: Option<Storage>,
+    /// The graph file the build writes; `None` for a graph kept in memory.
+    pub output: Option<&'a Path>,
+    /// The storage of the graph file's directory, if it could be read.
+    pub output_storage: Option<Storage>,
+}
+
 /// The plan of a build ([`build()`]).
 #[derive(Clone, Debug)]
 pub struct BuildPlan {
@@ -52,8 +103,6 @@ pub struct BuildPlan {
     budget_from: Origin,
     threads: NonZeroUsize,
     stages: Vec<Stage>,
-    /// The most of the stages the build holds until its cut.
-    to_cut: u64,
     working: u64,
     entries: u64,
     /// What the build does at its cut with the rows it kept mapped.
@@ -62,8 +111,8 @@ pub struct BuildPlan {
 }
 
 /// Plans the build of `input` (module documentation) on the threads asked, or the
-/// physical cores. A plan whose stages until the cut do not fit at their least is
-/// refused, naming the least of the whole build and its least on one thread (P-14). It
+/// physical cores. A plan whose stages do not fit at their least is refused, naming the
+/// least of the whole build and its least on one thread (P-14). It
 /// keeps its threads: before its cut the least is not a budget that is known to work, so
 /// fewer threads are chosen only once the cut decides the build (`f1-08-cli-planner`);
 /// the refusal offers them.
@@ -95,7 +144,7 @@ pub fn build(
     };
     let budget = request.room.map_or(budget, |room| budget.min(room));
     let mut plan = choose(input, machine, request, budget, first);
-    if plan.to_cut > budget {
+    if plan.peak_bytes() > budget {
         let all = least(input, machine, request, first);
         let one = least(input, machine, request, NonZeroUsize::MIN);
         plan.refusal = Some(refusal(&plan, &all, &one));
@@ -103,50 +152,22 @@ pub fn build(
     Ok(plan)
 }
 
-/// The plan of `input` on `threads` threads at the least it needs: its holders at the
-/// least budget, at which those that the build takes from what the budget leaves (the
-/// mapped rows) are held only if that budget leaves room for them.
+/// The plan of `input` on `threads` threads at the least it needs, the smallest budget
+/// it is admitted in: its holders with no mapped rows, which no budget below it keeps.
 fn least(
     input: &BuildInput,
     machine: &Machine,
     request: &Request,
     threads: NonZeroUsize,
 ) -> BuildPlan {
-    let mut plan = choose(input, machine, request, 0, threads);
-    // A holder taken at one budget is taken at every larger one: two rounds settle.
-    for _ in 0..2 {
-        let again = choose(input, machine, request, plan.peak_bytes(), threads);
-        if again.peak_bytes() == plan.peak_bytes() {
-            break;
-        }
-        plan = again;
-    }
-    let budget = plan.peak_bytes();
-    BuildPlan { budget, ..plan }
+    let peak = choose(input, machine, request, 0, threads).peak_bytes();
+    choose(input, machine, request, peak, threads)
 }
 
-/// The smallest budget in which `input` on `threads` threads is admitted before any work:
-/// where what it holds until its cut fits.
-fn admitted(
-    input: &BuildInput,
-    machine: &Machine,
-    request: &Request,
-    threads: NonZeroUsize,
-) -> u64 {
-    let fits = |budget| choose(input, machine, request, budget, threads).to_cut <= budget;
-    let (mut low, mut high) = (0, least(input, machine, request, threads).budget);
-    while high - low > 1 {
-        let mid = low + (high - low) / 2;
-        if fits(mid) {
-            high = mid;
-        } else {
-            low = mid;
-        }
-    }
-    high
-}
-
-/// The plan of `input` on `threads` threads within `budget`, before the refusal.
+/// The plan of `input` on `threads` threads within `budget`, before the refusal. The
+/// rows the counting pass maps are kept past the cut only where the plan fits with them
+/// ([`MappedRows`]); else the plan gives them back, and in a ledger of 0 the build keeps
+/// none.
 fn choose(
     input: &BuildInput,
     machine: &Machine,
@@ -155,7 +176,12 @@ fn choose(
     threads: NonZeroUsize,
 ) -> BuildPlan {
     let needs = |options: &BuildOptions, ledger| build::needs(&input.sample, options, ledger);
-    planned(input, machine, request, budget, threads, &needs)
+    let kept = planned(input, machine, request, budget, threads, &needs);
+    if kept.peak_bytes() <= budget {
+        return kept;
+    }
+    let given_back = |options: &BuildOptions, _| build::needs(&input.sample, options, 0);
+    planned(input, machine, request, budget, threads, &given_back)
 }
 
 /// The plan of `input` on `threads` threads within `budget` with the holders `needs`
@@ -183,13 +209,6 @@ fn planned(
             Stage::new(s.name, holders, threads.get(), 0)
         })
         .collect();
-    let to_cut = stages
-        .iter()
-        .zip(&needs.stages)
-        .filter(|(_, s)| s.before_cut)
-        .map(|(stage, _)| stage.bytes)
-        .max()
-        .unwrap_or(0);
     BuildPlan {
         input: BuildInput {
             options,
@@ -201,7 +220,6 @@ fn planned(
         budget_from: request.memory.map_or(Origin::Default, |(_, from)| from),
         threads,
         stages,
-        to_cut,
         working: needs.working_bytes,
         entries: needs.entries,
         rows: MappedRows::Keep,
@@ -478,6 +496,43 @@ fn apart(a: u64, b: u64) -> (String, String) {
     (x, y)
 }
 
+/// Whether `sample` was read from the input. Rows with no identifier were not: they are
+/// a model's guess, of a compressed input before its plain copy is written.
+fn read(sample: &Sample) -> bool {
+    sample.distinct > 0 || sample.rows == 0
+}
+
+/// The end of a range that nothing bounds: an estimate's `low` and `high` are numbers
+/// (§ 3.6), so a figure of an input that was not read claims no more than 0 and this.
+const NO_BOUND: u64 = u64::MAX;
+
+/// The rows of the input (P-7): exact when the sample is the whole input, else the
+/// sample's rows in every block; of an input not read, the model's figure with no range.
+fn rows(sample: &Sample) -> Value {
+    let value = to_f64(sample.rows);
+    match (read(sample), sample.blocks <= 1) {
+        (true, true) => json!({"value": value, "low": value, "high": value, "basis": "exact"}),
+        (true, false) => {
+            json!({"value": value, "low": value * 0.7, "high": value * 1.3, "basis": "sampled"})
+        }
+        (false, _) => json!({"value": value, "low": 0, "high": NO_BOUND, "basis": "model"}),
+    }
+}
+
+/// The distinct identifiers of the input (P-7): at least those of the sample, at most two
+/// a row, and as many in each block as in the sample; of an input not read, one a row of
+/// the model's figure, with no range.
+fn distinct(sample: &Sample) -> Value {
+    if !read(sample) {
+        let value = to_f64(sample.rows);
+        return json!({"value": value, "low": 0, "high": NO_BOUND, "basis": "model"});
+    }
+    let low = to_f64(sample.distinct);
+    let high = to_f64(sample.rows.saturating_mul(2)).max(low);
+    let value = (low * to_f64(sample.blocks)).clamp(low, high);
+    json!({"value": value, "low": low, "high": high, "basis": "sampled"})
+}
+
 /// A build's progress through its checkpoint (P-22): the events of the caller's
 /// progress, and at the cut the plan of the build with what it counted
 /// ([`BuildPlan::counted`]). When that plan fits, the build's claim on the process's
@@ -648,12 +703,6 @@ impl BuildPlan {
         self.stages.iter().all(|s| s.most().is_some())
     }
 
-    /// The bytes the build sorts: the most of its items.
-    #[must_use]
-    pub fn working_bytes(&self) -> u64 {
-        self.working
-    }
-
     /// The items it holds in memory: what the budget leaves beside the other holders of
     /// the stage that sorts them, by the build's rule
     /// ([`everygraph_ingest::build::resident_bytes`]).
@@ -680,36 +729,218 @@ impl BuildPlan {
     }
 
     /// Whether every item is held in memory: nothing is written but the output.
-    #[must_use]
-    pub fn in_memory(&self) -> bool {
+    fn in_memory(&self) -> bool {
         self.working <= self.resident()
     }
 
-    /// The most the build reaches: its least, with the items it holds in memory, and at
-    /// most the budget.
-    #[must_use]
-    pub fn reach_bytes(&self) -> u64 {
-        let held = self.working.min(self.resident());
-        self.peak_bytes().saturating_add(held).min(self.budget)
-    }
-
     /// The items it spills to scratch files.
-    #[must_use]
-    pub fn scratch_bytes(&self) -> u64 {
+    fn scratch_bytes(&self) -> u64 {
         self.working.saturating_sub(self.resident())
     }
 
-    /// The adjacency entries the build writes, as the sample gives them.
+    /// The regime, in the words of the `plan` line, with its reason (P-6): `build on
+    /// disk — the graph is 4.6× the memory budget`.
     #[must_use]
-    pub fn entries(&self) -> u64 {
-        self.entries
+    pub fn regime_text(&self) -> String {
+        let words = if self.in_memory() {
+            "build in memory"
+        } else {
+            "build on disk"
+        };
+        format!("{words} — {}", self.reason())
     }
 
-    /// The most the lists' records of the graph take (`record_bound`): a bound of the
-    /// output from the entries the sample gives.
+    /// Why the regime is what it is, with its arithmetic (P-6).
+    fn reason(&self) -> String {
+        let ratio = self.ratio();
+        if self.in_memory() {
+            format!("the graph fits the memory budget ({ratio:.1}×)")
+        } else {
+            format!("the graph is {ratio:.1}× the memory budget")
+        }
+    }
+
+    /// The bytes it sorts over the budget (P-6).
+    fn ratio(&self) -> f64 {
+        to_f64(self.working) / to_f64(self.budget.max(1))
+    }
+
+    /// Peak memory, scratch and output, each from the sample, or from a model's guess
+    /// where the input was not sampled (P-7, § 3.6). The peak is at least the largest
+    /// stage at its least. An admitted build is decided at its cut, as a call admitted to
+    /// its checkpoint: until then it holds its budget, which the ledger keeps it within,
+    /// so the budget is its value and its high end. A refused plan's value is the least it
+    /// needs, its high end that or the budget. The scratch is at most every item; the
+    /// output is between the entries' control bytes and a byte each and their records'
+    /// bound. Of an input not read, the scratch and the output claim no range.
     #[must_use]
-    pub fn output_bytes(&self) -> u64 {
-        record_bound(self.entries)
+    pub fn estimates(&self) -> [Estimate; 3] {
+        let read = read(&self.input.sample);
+        let basis = if read { "sampled" } else { "model" };
+        let low = self.stages.iter().map(Stage::least).max().unwrap_or(0);
+        let (value, high) = if self.fits() {
+            (self.budget, self.budget)
+        } else {
+            (self.peak_bytes(), self.peak_bytes().max(self.budget))
+        };
+        let peak = Estimate {
+            value,
+            low,
+            high,
+            basis,
+        };
+        let scratch = Estimate {
+            value: self.scratch_bytes(),
+            low: 0,
+            high: if read { self.working } else { NO_BOUND },
+            basis,
+        };
+        let entries = self.entries;
+        let bound = record_bound(entries);
+        let output = Estimate {
+            value: bound,
+            low: if read {
+                entries.saturating_add(entries.div_ceil(4)).min(bound)
+            } else {
+                0
+            },
+            high: if read { bound } else { NO_BOUND },
+            basis,
+        };
+        [peak, scratch, output]
+    }
+
+    /// The plan document (`docs/ux-contract.md` § 3.6, `urn:everygraph:schema:plan:1`)
+    /// of the build, with what `site` says of it.
+    #[must_use]
+    pub fn to_json(&self, site: &BuildSite<'_>) -> String {
+        let layout = site.layout;
+        let graph = &self.input.options.graph;
+        let sample = &self.input.sample;
+        let regime = if self.in_memory() {
+            "in_memory"
+        } else {
+            "on_disk"
+        };
+        let parameters: serde_json::Map<String, Value> = build::parameters(graph, layout)
+            .into_iter()
+            .map(|(key, value)| {
+                let value = match value.as_str() {
+                    "true" => json!(true),
+                    "false" => json!(false),
+                    _ => json!(value),
+                };
+                (key, value)
+            })
+            .collect();
+        let columns: Vec<Value> = [
+            ("source", Some(layout.source)),
+            ("target", Some(layout.target)),
+            ("weight", layout.weight),
+            ("time", layout.time),
+        ]
+        .into_iter()
+        .filter_map(|(role, at)| Some(json!({"name": layout.column_name(at?), "role": role})))
+        .collect();
+        let phases: Vec<Value> = PHASES
+            .iter()
+            .map(|p| json!({"name": p.name(), "kept": site.kept.contains(p), "regime": regime}))
+            .collect();
+        let [peak, scratch, output] = self.estimates();
+        let memory = self.machine.memory;
+        let threads_from = self.request.threads.map_or(Origin::Default, |(_, o)| o);
+        let mut scratch_place = json!({
+            "path": site.scratch.display().to_string(),
+            "from": origin(site.scratch_from),
+            "memory_backed": site.scratch_storage.is_some_and(|s| s.memory_backed),
+        });
+        if let Some(s) = site.scratch_storage {
+            scratch_place["free_bytes"] = json!(s.free_bytes);
+        }
+        let mut output_place = json!({
+            "path": site.output.map(|p| p.display().to_string()),
+            "kind": "graph",
+        });
+        if let Some(s) = site.output_storage {
+            output_place["free_bytes"] = json!(s.free_bytes);
+        }
+        json!({
+            "schema": 1,
+            "operation": INGEST,
+            "parameters": parameters,
+            "call": {"python": site.python, "command": site.command},
+            "input": {
+                "path": site.input.display().to_string(),
+                "bytes": site.input_bytes,
+                "format": "text",
+                "compression": match layout.compression {
+                    Compression::None => "none",
+                    Compression::Gzip => "gzip",
+                    Compression::Zstd => "zstd",
+                },
+                "rows": rows(sample),
+            },
+            "graph": null,
+            "detected": {
+                "ids": {
+                    "kind": match layout.ids {
+                        IdType::String => "text",
+                        IdType::Hex => "hex",
+                        _ => "integer",
+                    },
+                    "distinct": distinct(sample),
+                },
+                "edges": {
+                    "directed": graph.directed,
+                    "directed_from": match site.directed_from {
+                        DirectedFrom::Caller => "caller",
+                        DirectedFrom::ColumnNames => "column names",
+                        DirectedFrom::Default => "default",
+                    },
+                    "duplicates": match graph.duplicates {
+                        Duplicates::Events => "kept as events",
+                        Duplicates::Collapse => "collapsed",
+                        Duplicates::Sum => "summed",
+                    },
+                    "self_loops": match graph.self_loops {
+                        SelfLoops::Drop => "dropped",
+                        SelfLoops::Keep => "kept",
+                    },
+                },
+                "columns": columns,
+            },
+            "machine": machine_json(&self.machine),
+            "budget": {
+                "memory_bytes": self.budget,
+                "memory_from": origin(self.budget_from),
+                "above_free": memory.is_some_and(|m| self.budget > m.available()),
+                "threads": self.threads.get(),
+                "threads_from": origin(threads_from),
+            },
+            "regime": {
+                "name": regime,
+                "reason": self.reason(),
+                "working_bytes": self.working,
+                "ratio": self.ratio(),
+                // A build writes its graph and reads no graph file.
+                "read_mode": null,
+                "read_mode_reason": null,
+                "resident_share": 0,
+            },
+            "holders": holders_json(&self.stages),
+            "measured": null,
+            "phases": phases,
+            "estimate": {
+                "peak_memory_bytes": estimate(peak),
+                "scratch_bytes": estimate(scratch),
+                "output_bytes": estimate(output),
+            },
+            "scratch": scratch_place,
+            "output": output_place,
+            "fits": self.fits(),
+            "refusal": self.refusal.as_ref().map(Refusal::document),
+        })
+        .to_string()
     }
 
     /// The same build at its cut, where it has counted what `cut` gives: planned again on
@@ -726,7 +957,6 @@ impl BuildPlan {
                 let needs =
                     |options: &BuildOptions, ledger| cut.needs(options.threads.get(), ledger, rows);
                 let mut plan = planned(input, machine, request, budget, threads, &needs);
-                plan.to_cut = plan.peak_bytes();
                 plan.rows = rows;
                 plan
             };
@@ -744,7 +974,7 @@ impl BuildPlan {
             let one = match self.threads {
                 NonZeroUsize::MIN => all.clone(),
                 _ => {
-                    let first = admitted(input, machine, request, NonZeroUsize::MIN);
+                    let first = least(input, machine, request, NonZeroUsize::MIN).budget;
                     smallest(first.saturating_sub(1), &|b| plan_at(NonZeroUsize::MIN, b))
                 }
             };

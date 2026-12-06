@@ -461,7 +461,7 @@ fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &Plan, output: &P
     let refusal = (!plan.fits()).then(|| plan.refusal());
     if args.common.json {
         let _ = io::stderr().write_all(text.as_bytes());
-        let document = plan.document(args, reader, refusal.as_ref());
+        let document = plan.document(args, reader);
         let _ = writeln!(io::stdout(), "{document}");
     } else {
         let _ = io::stdout().write_all(text.as_bytes());

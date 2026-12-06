@@ -15,8 +15,8 @@ use everygraph_kernels::operation::{
 use everygraph_kernels::result::regime_name;
 
 use super::{
-    Band, Estimate, Holder, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Stage,
-    Supply, Tier, Way, When,
+    Band, Estimate, Holder, Machine, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall,
+    Stage, Supply, Tier, Way, When,
 };
 use crate::represent;
 
@@ -94,7 +94,7 @@ pub(crate) fn count(n: u64) -> String {
 /// file on disk (P-11).
 const NO_FIGURE: &str = "the system reports no memory figure";
 
-fn origin(o: Origin) -> &'static str {
+pub(super) fn origin(o: Origin) -> &'static str {
     match o {
         Origin::Argument => "argument",
         Origin::Graph => "graph",
@@ -497,7 +497,7 @@ impl Refusal {
         self.document().to_string()
     }
 
-    fn document(&self) -> Value {
+    pub(super) fn document(&self) -> Value {
         let mut doc = json!({
             "schema": 1,
             "error": self.error,
@@ -546,8 +546,42 @@ impl Refusal {
     }
 }
 
-fn estimate(e: Estimate) -> Value {
+pub(super) fn estimate(e: Estimate) -> Value {
     json!({"value": e.value, "low": e.low, "high": e.high, "basis": e.basis})
+}
+
+/// The `machine` object of a plan document. A value the platform does not report is
+/// absent, never 0 (§ 3.6).
+pub(super) fn machine_json(m: &Machine) -> Value {
+    let mut machine = json!({
+        "cores": m.cores.get(),
+        "hardware_threads": m.hardware_threads.get(),
+    });
+    if let Some(x) = m.memory {
+        machine["memory_bytes"] = json!(x.total());
+        machine["memory_free_bytes"] = json!(x.available());
+    }
+    machine["memory_limit_bytes"] = json!(m.memory.and_then(|x| x.limit));
+    machine
+}
+
+/// The `holders` of a plan document: each holder of each stage, stage by stage.
+pub(super) fn holders_json(stages: &[Stage]) -> Value {
+    stages
+        .iter()
+        .flat_map(|s| {
+            s.holders.iter().map(|h| {
+                json!({
+                    "name": h.name,
+                    "stage": s.name,
+                    "least_bytes": h.least,
+                    "most_bytes": h.most,
+                    "elastic": h.elastic,
+                    "reclaimable": h.reclaimable,
+                })
+            })
+        })
+        .collect()
 }
 
 fn bytes(b: u64, basis: &str) -> Value {
@@ -827,22 +861,6 @@ impl Plan {
             .into_iter()
             .map(|s| json!({"step": s.what, "where": s.place, "memory_bytes": s.memory, "work": s.work}))
             .collect();
-        let holders: Vec<Value> = self
-            .stages
-            .iter()
-            .flat_map(|s| {
-                s.holders.iter().map(|h| {
-                    json!({
-                        "name": h.name,
-                        "stage": s.name,
-                        "least_bytes": h.least,
-                        "most_bytes": h.most,
-                        "elastic": h.elastic,
-                        "reclaimable": h.reclaimable,
-                    })
-                })
-            })
-            .collect();
         let phases: Vec<Value> = self
             .phases
             .iter()
@@ -874,16 +892,6 @@ impl Plan {
             .as_deref()
             .and_then(|p| p.rsplit_once(['/', '\\']))
             .map_or(".", |(dir, _)| if dir.is_empty() { "/" } else { dir });
-        // A value the platform does not report is absent, never 0 (§ 3.6).
-        let mut machine = json!({
-            "cores": m.cores.get(),
-            "hardware_threads": m.hardware_threads.get(),
-        });
-        if let Some(x) = memory {
-            machine["memory_bytes"] = json!(x.total());
-            machine["memory_free_bytes"] = json!(x.available());
-        }
-        machine["memory_limit_bytes"] = json!(memory.and_then(|x| x.limit));
         let mut doc = json!({
             "schema": 1,
             "operation": self.call.name(),
@@ -905,7 +913,7 @@ impl Plan {
                 },
             },
             "detected": null,
-            "machine": machine,
+            "machine": machine_json(m),
             "budget": {
                 "memory_bytes": self.budget,
                 "memory_from": origin(self.budget_from),
@@ -923,7 +931,7 @@ impl Plan {
                 // A resident share is chosen at a pass boundary (`f2-14-planner-adaptation`).
                 "resident_share": 0,
             },
-            "holders": holders,
+            "holders": holders_json(&self.stages),
             "steps": steps,
             "phases": phases,
             "estimate": {

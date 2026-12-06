@@ -246,13 +246,25 @@ def test_a_missing_column_is_invalid_input(tmp_path, validate):
     validate(e.value.to_dict(), "urn:everygraph:schema:error:1")
 
 
-def test_system_errors_keep_their_class(tmp_path):
+def test_system_errors_keep_their_class(tmp_path, validate):
     import os
 
     path = write_edges(tmp_path / "e.csv", [(1, 2)])
     eg.read(path, out=tmp_path / "e.eg", progress=False)
     if os.geteuid() == 0:
         pytest.skip("root reads any file")
+    # A scratch directory that cannot be written fails the read once it is planned: the
+    # plan first, then the `error` event of the IoError document, not a stop (G-16).
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    events = []
+    with pytest.raises(PermissionError):
+        eg.read(path, out=tmp_path / "other.eg", temp_dir=locked, progress=events.append)
+    for event in events:
+        validate(event, "urn:everygraph:schema:event:1")
+    assert [event["event"] for event in events] == ["plan", "error"]
+    assert events[1]["error"]["error"] == "IoError" and str(locked) in events[1]["error"]["path"]
+    locked.rmdir()
     for locked in (path, tmp_path / "e.eg"):
         locked.chmod(0)
     with pytest.raises(PermissionError):
@@ -263,14 +275,24 @@ def test_system_errors_keep_their_class(tmp_path):
         eg.read(tmp_path, progress=False)
 
 
-def test_the_budget_refuses_before_any_work(tmp_path):
+def test_the_budget_refuses_before_any_work(tmp_path, validate):
     path = write_edges(tmp_path / "e.csv", [(i, i + 1) for i in range(1000)])
+    events = []
     with pytest.raises(eg.InsufficientBudget) as e:
-        eg.read(path, out=tmp_path / "e.eg", memory="1MB", progress=False)
+        eg.read(path, out=tmp_path / "e.eg", memory="1MB", progress=events.append)
     assert e.value.budget_bytes == 10**6
     # The build's estimate is not the exact smallest budget.
     assert e.value.smallest_budget_bytes is None
     assert not (tmp_path / "e.eg").exists()
+    # The plan refused, then the refusal (G-16), of the same figures.
+    for event in events:
+        validate(event, "urn:everygraph:schema:event:1")
+    assert [event["event"] for event in events] == ["plan", "error"]
+    plan, error = events[0]["plan"], events[1]["error"]
+    assert plan["operation"] == "ingest" and plan["fits"] is False
+    assert error == e.value.to_dict()
+    for key in ("needs_bytes", "budget_bytes", "smallest_budget_bytes"):
+        assert plan["refusal"][key] == error[key]
     # The least on one thread first, then on all the threads when the two round apart
     # (P-14). Each way reaches the build's cut, where it completes, or is refused with
     # the exact smallest budget (P-22), which works.
@@ -327,13 +349,68 @@ def test_a_stopped_call_ends_its_events_with_a_stop(tmp_path, validate):
 def test_progress_events_follow_the_event_schema(tmp_path, validate):
     path = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 50) for i in range(1, 200)])
     events = []
-    eg.read(path, out=tmp_path / "e.eg", progress=events.append)
+    g = eg.read(path, out=tmp_path / "e.eg", progress=events.append)
     assert events, "the build reports its phases"
     for event in events:
         validate(event, "urn:everygraph:schema:event:1")
-    finals = [e["name"] for e in events if e["state"] == "done"]
+    finals = [e["name"] for e in events if e.get("state") == "done"]
     assert finals == ["reading", "identifiers", "building", "checking"]
     assert len({e["job"] for e in events}) == 1
+    # The plan admitted first, with the build's own holders; the result last (G-16).
+    assert (events[0]["event"], events[-1]["event"]) == ("plan", "result")
+    plan = events[0]["plan"]
+    assert [p["name"] for p in plan["phases"]] == finals
+    assert {h["stage"] for h in plan["holders"]} == {"identifiers", "counting", "filling", "writing"}
+    assert plan["input"]["rows"] == {"value": 199, "low": 199, "high": 199, "basis": "exact"}
+    assert plan["output"]["path"] == str(tmp_path / "e.eg") and plan["fits"] is True
+    result = events[-1]
+    assert result["output"] == {"path": str(g.file), "kind": "graph", "bytes": g.file.stat().st_size}
+    assert (result["counts"]["nodes"], result["counts"]["edges"]) == (g.num_nodes, g.num_edges)
+
+
+def test_a_read_refused_at_its_cut_ends_its_events_with_the_refusal(tmp_path, validate):
+    """P-22, G-16: a budget that admits a read, and cannot hold what the read counted at its
+    cut, ends its events with the refusal at the checkpoint: the exact smallest budget of an
+    undirected graph, which works, and none for a directed one, whose in-adjacency is
+    counted once its out-adjacency is written."""
+    rows = [(i, i + 1_000_000) for i in range(250_000)]
+    for directed in (False, True):
+        path = write_edges(tmp_path / f"directed-{directed}.csv", rows)
+
+        def read(memory):
+            events = []
+            try:
+                eg.read(path, directed=directed, memory=memory, threads=1, progress=events.append)
+            except eg.InsufficientBudget as e:
+                return e, events
+            return None, events
+
+        # Refused before any work below the least admitted, and complete from the smallest
+        # budget that works: between the two, refused at the cut.
+        refused, _ = read(10**6)
+        low, budget = 10**6, refused.ways_forward[-1].needs_bytes
+        high = budget
+        while True:
+            refused, events = read(budget)
+            if refused is not None and refused.when == "checkpoint":
+                break
+            if refused is None:
+                high = budget
+            else:
+                low = budget
+            assert high - low > 1, "no budget reaches the cut and is refused there"
+            budget = (low + high) // 2
+        for event in events:
+            validate(event, "urn:everygraph:schema:event:1")
+        assert (events[0]["event"], events[-1]["event"]) == ("plan", "error")
+        assert events[0]["plan"]["fits"] is True
+        error = events[-1]["error"]
+        assert error == refused.to_dict() and error["when"] == "checkpoint"
+        if directed:
+            assert error["smallest_budget_bytes"] is None
+        else:
+            assert error["smallest_budget_bytes"] == error["needs_bytes"] > budget
+            assert read(error["smallest_budget_bytes"])[0] is None
 
 
 def test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file(tmp_path):
@@ -439,9 +516,10 @@ def test_a_read_stopped_at_any_event_leaves_only_what_its_stop_names(tmp_path, v
         try:
             eg.read(path, out=out, directed=True, overwrite=True, progress=stop_at)
         except RuntimeError:
+            # Raised at the result event, the last, the read has ended (G-16).
+            if events[-1]["event"] == "result":
+                break
             stops += 1
-        else:
-            break
         for event in events:
             validate(event, "urn:everygraph:schema:event:1")
         stop = events[-1]["stopped"]
@@ -456,6 +534,9 @@ def test_a_read_stopped_at_any_event_leaves_only_what_its_stop_names(tmp_path, v
         events.clear()
         eg.read(path, out=out, directed=True, overwrite=True, progress=events.append)
         assert [e["name"] for e in events if e.get("state") == "kept"] == kept, f"event {stops}"
+        # The plan the run is admitted with comes first, and names the phases it keeps
+        # (G-16, P-12).
+        assert [p["name"] for p in events[0]["plan"]["phases"] if p["kept"]] == kept, f"event {stops}"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["e.csv", "e.eg"], f"event {stops}"
         out.write_bytes(before)
     assert stops >= 8, "a begin and an end of each phase"
