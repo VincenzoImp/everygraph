@@ -15,6 +15,7 @@
 
 use std::io::Write as _;
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -366,19 +367,38 @@ fn probe_pairs(n: usize) -> Vec<Vec<(usize, usize)>> {
     pairs.chunks(LANES).map(<[_]>::to_vec).collect()
 }
 
-/// The specified tree of a sum over cuts of `cut` consecutive values: a left fold from
-/// +0.0 inside each cut, then a left fold of the cuts' sums from +0.0
+/// The specified tree of a sum over blocks of consecutive values: a left fold from +0.0
+/// inside each block, then a left fold of the blocks' sums from +0.0
 /// (`everygraph_kernels::edge_map`, "Reduction blocks"; `par::map_ranges`).
-fn specified(pairs: &[(usize, usize)], n: usize, cut: usize) -> Lanes {
+fn specified(pairs: &[(usize, usize)], blocks: impl IntoIterator<Item = Range<usize>>) -> Lanes {
     let mut total = Lanes::ZERO;
-    for start in (0..n).step_by(cut) {
+    for block in blocks {
         let mut acc = Lanes::ZERO;
-        for v in start..(start + cut).min(n) {
+        for v in block {
             add_probe(&mut acc, pairs, v);
         }
         total = total.add(acc);
     }
     total
+}
+
+/// The reduction blocks of the edge-map framework: a block ends after `block` nodes, or
+/// after the node whose list takes it past the entries of four times `block` nodes of
+/// average degree.
+fn reduction_blocks(offsets: &[u64], block: usize) -> Vec<Range<usize>> {
+    let n = offsets.len() - 1;
+    let most = (offsets[n] * 4 * block as u64).div_ceil(n.max(1) as u64);
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < n {
+        let mut end = start;
+        while end < (start + block).min(n) && offsets[end] - offsets[start] <= most {
+            end += 1;
+        }
+        out.push(start..end);
+        start = end;
+    }
+    out
 }
 
 fn bits(l: &Lanes) -> Vec<u64> {
@@ -390,9 +410,12 @@ fn bits(l: &Lanes) -> Vec<u64> {
 /// `par::map_ranges` is the specified one at every thread count, chunking and source.
 #[test]
 fn order_probes_reveal_the_specified_summation_tree() {
-    let n = if full() { 1000 } else { 300 };
-    let path = Lists::undirected(n as u32, (0..n as u32 - 1).map(|v| (v, v + 1, 1.0)));
-    let g = Stored::new(path, &dir());
+    let n = 1000;
+    // A path and a hub, node 100 adjacent to every node: the hub's block ends early.
+    let pairs = (0..n as u32 - 1)
+        .map(|v| (v, v + 1, 1.0))
+        .chain((0..n as u32).filter(|&v| v != 100).map(|v| (100, v, 1.0)));
+    let g = Stored::new(Lists::undirected(n as u32, pairs), &dir());
     let lanes = probe_pairs(n);
     let configs: Vec<Config> = if full() {
         grid(0)
@@ -403,7 +426,8 @@ fn order_probes_reveal_the_specified_summation_tree() {
         let wrong = on(c.threads, || {
             with_source!(g.source(c.kind), |s| {
                 Plan::with(&s, &Memory::unlimited(), c.settings(), |plan| {
-                    let cut = plan.block_nodes() as usize;
+                    let blocks = reduction_blocks(&g.lists.offsets, plan.block_nodes() as usize);
+                    assert!(blocks.iter().any(|b| b.contains(&100) && b.end == 101));
                     lanes
                         .iter()
                         .filter(|pairs| {
@@ -412,7 +436,7 @@ fn order_probes_reveal_the_specified_summation_tree() {
                                     add_probe(acc, pairs, row.node.index());
                                 })
                                 .unwrap();
-                            bits(&sum) != bits(&specified(pairs, n, cut))
+                            bits(&sum) != bits(&specified(pairs, blocks.iter().cloned()))
                         })
                         .count()
                 })
@@ -435,7 +459,11 @@ fn order_probes_reveal_the_specified_summation_tree() {
                             acc
                         });
                         let sum = parts.into_iter().fold(Lanes::ZERO, Lanes::add);
-                        bits(&sum) != bits(&specified(pairs, n, grain))
+                        bits(&sum)
+                            != bits(&specified(
+                                pairs,
+                                (0..n).step_by(grain).map(|s| s..(s + grain).min(n)),
+                            ))
                     })
                     .count()
             });

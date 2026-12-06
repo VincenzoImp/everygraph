@@ -65,12 +65,14 @@
 //! `&mut A`. The result does not depend on the thread count, the chunk size, the batch
 //! size or the source (DESIGN D14):
 //!
-//! - **Reduction blocks.** The nodes are cut into fixed blocks of [`Plan::block_nodes`]
-//!   nodes, a function of the node count alone. One worker adds the values of one block
-//!   in node order, from [`Reduce::ZERO`]. The calling thread then adds the blocks'
-//!   values in block order. A parallel task holds whole blocks (about
-//!   [`Settings::chunk_entries`] entries). So no reduction follows a task, a batch or a
-//!   thread.
+//! - **Reduction blocks.** The nodes are cut into fixed blocks of at most
+//!   [`Plan::block_nodes`] nodes, which end early past the entries of four times that
+//!   many nodes of average degree: a function of the graph's offsets alone, the same for every source.
+//!   One worker adds the values of one block in node order, from [`Reduce::ZERO`]. The
+//!   calling thread then adds the blocks' values in block order. A parallel task holds
+//!   whole blocks (about [`Settings::chunk_entries`] entries). So no reduction follows a
+//!   task, a batch or a thread, and a block of hubs is no longer than its share of the
+//!   entries and one list (GBBS and Ligra cut their tasks by edges too).
 //! - **Frontiers.** [`Plan::frontier`] cuts the frontier into groups of
 //!   [`FRONTIER_GRAIN`] nodes, and each group into runs of about [`RUN_ENTRIES`] entries
 //!   by the degrees of its nodes. `Plan::frontier_set` cuts a set into tasks of
@@ -234,12 +236,17 @@ pub const PREFIX: usize = 16;
 /// what it read.
 const GROWTH: usize = 4;
 
-/// Fewest nodes in a reduction block.
+/// Fewest nodes in a full reduction block.
 const MIN_BLOCK: u32 = 64;
 /// Most nodes in a reduction block.
 const MAX_BLOCK: u32 = 4096;
-/// About this many blocks per graph, between the two bounds.
+/// About this many full blocks per graph, between the two bounds.
 const BLOCKS: u32 = 4096;
+/// A reduction block ends early past the entries of this many full blocks of nodes of
+/// average degree. Higher ends fewer blocks early: each block costs offset reads, a seek
+/// of the source and a partial value. 4 keeps a block of hubs short on the graphs
+/// measured (#531).
+const HUB_BLOCKS: u32 = 4;
 
 /// Entries of the long lists that `Plan::push_set` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
@@ -725,8 +732,11 @@ pub struct Plan<'s, 'g, S: Source> {
     source: &'s S,
     brand: Brand<'g>,
     block: u32,
-    /// Parallel tasks: whole blocks, in order, covering every node.
-    tasks: Vec<Range<u32>>,
+    /// The most entries of a reduction block before its last list.
+    block_entries: u64,
+    /// The first node and the first reduction block of each parallel task, in order,
+    /// then the node count and the block count: a task holds whole blocks.
+    tasks: Vec<(u32, u32)>,
     batch: usize,
     /// Lists per call of a reader, at most: a block, or a frontier run.
     lists: usize,
@@ -746,23 +756,73 @@ impl<S: Source> fmt::Debug for Plan<'_, '_, S> {
         f.debug_struct("Plan")
             .field("nodes", &self.source.nodes())
             .field("block", &self.block)
-            .field("tasks", &self.tasks.len())
+            .field("tasks", &(self.tasks.len() - 1))
             .field("batch", &self.batch)
             .finish_non_exhaustive()
     }
 }
 
-/// Nodes per reduction block of a graph of `n` nodes: about [`BLOCKS`] blocks, a power
-/// of two between [`MIN_BLOCK`] and [`MAX_BLOCK`].
-fn block_nodes(n: u32) -> u32 {
+/// The most nodes in a reduction block of a graph of `n` nodes: about 4096 blocks of
+/// that many, a power of two between 64 and 4096.
+#[must_use]
+pub fn block_nodes(n: u32) -> u32 {
     n.div_ceil(BLOCKS)
         .next_power_of_two()
         .clamp(MIN_BLOCK, MAX_BLOCK)
 }
 
-/// The reduction blocks of a graph of `n` nodes.
-pub(crate) fn blocks(n: u32) -> u32 {
-    n.div_ceil(block_nodes(n))
+/// The most reduction blocks of a graph of `n` nodes, `⌈n / b⌉ + ⌈n / 4b⌉ − 1` for blocks
+/// of at most `b` nodes ([`block_nodes`]), so at most `1.25 · ⌈n / b⌉`. Besides the last,
+/// a block ends after `b` nodes, at most `⌊(n − 1) / b⌋` such blocks, or past
+/// `4 · b · m / n` of the `m` entries, fewer than `n / 4b` such blocks. A driver call
+/// holds one partial value per block.
+#[must_use]
+pub fn blocks(n: u32) -> u32 {
+    let b = block_nodes(n);
+    (n.div_ceil(b) + n.div_ceil(HUB_BLOCKS * b)).saturating_sub(1)
+}
+
+/// The most entries of a reduction block of `source` before its last list: those of
+/// [`HUB_BLOCKS`] times [`block_nodes`] nodes of average degree.
+fn block_entries(source: &impl Source) -> u64 {
+    let n = source.nodes();
+    let entries =
+        u128::from(source.entries()) * u128::from(block_nodes(n)) * u128::from(HUB_BLOCKS);
+    u64::try_from(entries.div_ceil(u128::from(n.max(1)))).unwrap_or(u64::MAX)
+}
+
+/// The end of the reduction block of `source` that starts at node `start`, whose list
+/// starts at entry `at`, and the entry the end's list starts at. The block ends after
+/// `block` nodes, or after the node whose list takes it past `most` entries, whichever
+/// comes first. So a block of nodes of average degree holds them all, and a block of
+/// hubs ends early. Counts of the index only: the blocks are the same for every source
+/// of the graph.
+fn block_end(source: &impl Source, block: u32, most: u64, start: u32, at: u64) -> (u32, u64) {
+    let cap = start.saturating_add(block).min(source.nodes());
+    let limit = at.saturating_add(most);
+    let to = source.entry_offset(cap);
+    if to <= limit {
+        return (cap, to);
+    }
+    // The first node after `start` whose list starts past `limit`, by bisection: offsets
+    // do not fall.
+    let (mut lo, mut hi) = (start + 1, cap);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if source.entry_offset(mid) > limit {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    (
+        lo,
+        if lo == cap {
+            to
+        } else {
+            source.entry_offset(lo)
+        },
+    )
 }
 
 /// Takes a value from `pool`, or makes one.
@@ -935,24 +995,26 @@ impl<'s, S: Source> Plan<'s, '_, S> {
 impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     fn new(source: &'s S, memory: &Memory, settings: Settings) -> Self {
         let n = source.nodes();
-        let block = block_nodes(n);
+        let (block, most) = (block_nodes(n), block_entries(source));
         let mut tasks = Vec::new();
-        let mut start = 0;
+        let (mut start, mut at, mut count) = (0, source.entry_offset(0), 0);
         while start < n {
-            let limit = source
-                .entry_offset(start)
-                .saturating_add(settings.chunk_entries.max(1));
-            let mut end = start.saturating_add(block).min(n);
-            while end < n && source.entry_offset(end) < limit {
-                end = end.saturating_add(block).min(n);
+            tasks.push((start, count));
+            let limit = at.saturating_add(settings.chunk_entries.max(1));
+            loop {
+                (start, at) = block_end(source, block, most, start, at);
+                count += 1;
+                if start == n || at >= limit {
+                    break;
+                }
             }
-            tasks.push(start..end);
-            start = end;
         }
+        tasks.push((n, count));
         Self {
             source,
             brand: Brand::default(),
             block,
+            block_entries: most,
             tasks,
             batch: settings.batch_entries.max(1),
             lists: ix(block.into()).max(FRONTIER_GRAIN),
@@ -977,10 +1039,15 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         self.source.nodes()
     }
 
-    /// Nodes per reduction block, a function of the node count alone.
+    /// The most nodes in a reduction block, a function of the node count alone.
     #[must_use]
     pub fn block_nodes(&self) -> u32 {
         self.block
+    }
+
+    /// The number of reduction blocks.
+    pub(crate) fn block_count(&self) -> u32 {
+        self.tasks.last().map_or(0, |t| t.1)
     }
 
     /// What the drivers and [`Lists::get`] handed to bodies so far (module
@@ -1110,9 +1177,9 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         O: Split,
         A: Reduce,
     {
-        let blocks = ix(self.nodes().div_ceil(self.block).into());
-        // An accumulator can be large (two `ExactSum`s are 1.2 KB), and below 2^18
-        // nodes a block is 64 of them.
+        let blocks = ix(self.block_count().into());
+        // An accumulator can be large (two `ExactSum`s are 1.2 KB), and a block holds at
+        // most 64 nodes below 2^18 nodes, with at most `blocks(n)` blocks.
         let _held = self.memory.reserve(
             "edge-map partial values",
             MemoryKind::Anonymous,
@@ -1121,11 +1188,11 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let mut partials: Vec<A> = (0..blocks).map(|_| A::ZERO).collect();
         let mut pieces = Vec::new();
         let (mut out, mut rest) = (out, partials.as_mut_slice());
-        for r in &self.tasks {
+        for t in self.tasks.windows(2) {
+            let r = t[0].0..t[1].0;
             let (mine, others) = out.split_at(ix((r.end - r.start).into()));
-            let sums = ix((r.end - r.start).div_ceil(self.block).into());
-            let (sums, more) = rest.split_at_mut(sums);
-            pieces.push((r.clone(), Some(mine), sums, Ok(())));
+            let (sums, more) = rest.split_at_mut(ix((t[1].1 - t[0].1).into()));
+            pieces.push((r, Some(mine), sums, Ok(())));
             (out, rest) = (others, more);
         }
         if backward {
@@ -2064,12 +2131,22 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         })
     }
 
-    /// The reduction blocks of `task`.
-    fn blocks(&self, task: Range<u32>) -> impl Iterator<Item = Range<u32>> + use<S> {
-        let block = self.block;
-        (task.start..task.end)
-            .step_by(ix(block.into()))
-            .map(move |s| s..s.saturating_add(block).min(task.end))
+    /// The reduction blocks of `nodes`, which start and end at blocks: all of them for
+    /// all the nodes. Found again on each call: a list of them would be memory that grows
+    /// with the graph.
+    pub(crate) fn blocks(
+        &self,
+        nodes: Range<u32>,
+    ) -> impl Iterator<Item = Range<u32>> + use<'s, S> {
+        let (source, block, most) = (self.source, self.block, self.block_entries);
+        let (mut start, mut at) = (nodes.start, source.entry_offset(nodes.start));
+        std::iter::from_fn(move || {
+            (start < nodes.end).then(|| {
+                let b = start;
+                (start, at) = block_end(source, block, most, start, at);
+                b..start
+            })
+        })
     }
 }
 

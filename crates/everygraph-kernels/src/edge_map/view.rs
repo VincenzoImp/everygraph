@@ -13,8 +13,8 @@
 //! Both forms hand the kernels the same lists: the view's nodes are numbered densely in
 //! parent order, each list keeps its parent order, and the first entry of a list counts
 //! the view's entries before it. So a kernel sees one graph whichever form runs, and the
-//! reduction blocks, which the framework cuts by node count, are the same blocks: a
-//! deterministic kernel gives the same bits either way (DESIGN D14).
+//! reduction blocks, which the framework cuts by node count and entry offsets, are the
+//! same blocks: a deterministic kernel gives the same bits either way (DESIGN D14).
 
 use std::fmt;
 use std::num::NonZeroUsize;
