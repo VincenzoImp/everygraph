@@ -100,14 +100,19 @@ impl Counted {
 /// Buffers of the spill files, the multiplicities, the column files and the
 /// statistics, held whatever the input, for items `T` and `columns` stored columns.
 pub(super) fn fixed_bytes<T: Item>(threads: usize, tuning: &Tuning, columns: usize) -> u64 {
+    spill_buffers::<T>(threads, tuning) + list_buffers(columns)
+}
+
+/// The buffers of [`fixed_bytes`] held while the items are read: each thread's batch of
+/// spilled items, and the write buffers of eight spill files.
+pub(super) fn spill_buffers<T: Item>(threads: usize, tuning: &Tuning) -> u64 {
     widen(threads) * widen(tuning.spill_batch) * widen(size_of::<(u32, T)>())
         + 8 * fill::SPILL_BUFFER
-        + list_buffers(columns)
 }
 
 /// The buffers of [`fixed_bytes`] still held after the items are read: the
 /// multiplicities, the column files, the statistics, and the reader of a spill file.
-fn list_buffers(columns: usize) -> u64 {
+pub(super) fn list_buffers(columns: usize) -> u64 {
     widen(super::finish::MULTIPLICITY_BUFFER)
         + widen(columns * columns::COLUMN_BUFFER)
         + widen(STATS_HEAP_BYTES)

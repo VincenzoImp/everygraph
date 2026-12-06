@@ -121,6 +121,12 @@ impl<'a> DenseBits<'a> {
     }
 
     /// Number of words [`DenseBits::into_words`] allocates (at most).
+    /// The words of the segments up to the one of `max`: [`word_len`](Self::word_len)
+    /// when `max` is the largest key set.
+    pub(crate) fn words_through(max: u32) -> usize {
+        (index(u64::from(max >> SEGMENT_BITS)) + 1) * SEGMENT_WORDS
+    }
+
     pub(crate) fn word_len(&self) -> usize {
         self.segments
             .iter()

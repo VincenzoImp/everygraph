@@ -869,11 +869,12 @@ fn direction_is_inferred_from_the_column_names() {
 /// least of its largest stage, the items it sorts, and those it spills, as the engine's
 /// plan of a build counts them (`everygraph_engine::planner::BuildPlan`).
 fn planned(sample: &Sample, options: &BuildOptions, budget: u64) -> (u64, u64, u64) {
-    let needs = needs(sample, options);
-    let least = |stage: &Stage| stage.needs.iter().map(|n| n.least).sum::<u64>();
+    let needs = needs(sample, options, budget);
+    let least = |stage: &BuildStage| stage.needs.iter().map(|n| n.least).sum::<u64>();
     let smallest = needs.stages.iter().map(least).max().unwrap();
-    let building = needs.stages.iter().find(|s| s.name == "building").unwrap();
-    let others = building.needs.iter().filter(|n| n.name != ITEMS);
+    let sorting = |s: &&BuildStage| s.needs.iter().any(|n| n.name == ITEMS);
+    let filling = needs.stages.iter().find(sorting).unwrap();
+    let others = filling.needs.iter().filter(|n| n.name != ITEMS);
     let room = budget.saturating_sub(others.map(|n| n.least).sum());
     let scratch = needs.working_bytes.saturating_sub(resident_bytes(room));
     (smallest, needs.working_bytes, scratch)
@@ -910,8 +911,8 @@ fn the_needs_spill_no_sooner_than_the_build() {
     };
     let mut without = options(directed(Duplicates::Events), 1);
     without.in_adjacency = false;
-    let with = needs(&sample, &options(directed(Duplicates::Events), 1));
-    assert_eq!(with.entries, 2 * needs(&sample, &without).entries);
+    let with = needs(&sample, &options(directed(Duplicates::Events), 1), 1 << 30);
+    assert_eq!(with.entries, 2 * needs(&sample, &without, 1 << 30).entries);
     let twice = input(800_000);
     let graphs = [
         undirected,

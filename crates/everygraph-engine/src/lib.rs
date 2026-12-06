@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The engine: whole-graph operations by name, and the planner that decides how each
-//! runs. It sits above the crates of algorithms (`everygraph-kernels` and
-//! `everygraph-community`), and the command line and Python reach every operation
-//! through it.
+//! runs and how a text edge list is built into a graph. It sits above the crates of
+//! algorithms (`everygraph-kernels` and `everygraph-community`) and of the build
+//! (`everygraph-ingest`, whose holders it plans), and the command line and Python reach
+//! every operation and every build through it.
 //!
 //! What lives here:
 //!
@@ -20,7 +21,9 @@
 //! - [`planner`]: how each call runs within its memory budget (regime, decode tier,
 //!   threads, access advice, the representations to build), its estimate, its refusal
 //!   with the smallest budget, and the plan documents of `docs/ux-contract.md` § 3. The
-//!   cost of each kernel is its entry's counted work. It reads no file and starts no
+//!   cost of each kernel is its entry's counted work. [`planner::build`] plans a build
+//!   through the same stages and holders, from the holders the build declares
+//!   (`everygraph_ingest::build::needs`), and admits it. It reads no file and starts no
 //!   thread: the caller probes the machine (`everygraph_io::physical_cores`, `storage`,
 //!   `SystemMemoryProbe`).
 //!

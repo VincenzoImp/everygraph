@@ -544,7 +544,7 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
             cache_rows: build.cache_rows,
             ..BUILD_TUNING
         };
-        let needs = needs(&Sample::of(&reader).unwrap().unwrap(), &options);
+        let needs = needs(&Sample::of(&reader).unwrap().unwrap(), &options, u64::MAX);
         // The least of the plan: its largest stage, each holder at its least.
         let least = needs
             .stages

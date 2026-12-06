@@ -9,7 +9,7 @@ use everygraph_core::le::{array, u32_at, u64_at};
 use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
 
 use super::build::for_each_record_chunk;
-use super::dense::RankBitmap;
+use super::dense::{DenseBits, RankBitmap};
 use super::hash::{KeyHash, index};
 use super::kind::{
     ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
@@ -401,6 +401,25 @@ impl<S> std::fmt::Debug for Dictionary<'_, S> {
             .field("order", &self.header.order)
             .field("layout", &self.header.layout)
             .finish_non_exhaustive()
+    }
+}
+
+/// The least a dictionary holds in memory while it lives ([`Dictionary::resident_bytes`]),
+/// when it has at least `keys` keys, the largest of them `largest` if they are integers
+/// from 0, and no other keys if `all`. A hash function of `keys` keys holds at least one
+/// part of them; a rank bitmap spans the largest key, and is chosen by the dense rule
+/// only if the keys are integers.
+pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 {
+    let hashed = Part::bytes_for(u32::try_from(keys).unwrap_or(u32::MAX)) + 4;
+    let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
+        return hashed;
+    };
+    // The rank bitmap is reserved as a copy of the segments of the bits (`build_dense`).
+    let dense = RankBitmap::bytes(DenseBits::words_through(max));
+    match (all, super::build::dense_enough(keys, Some(max))) {
+        (true, true) => dense,
+        (true, false) => hashed,
+        (false, _) => dense.min(hashed),
     }
 }
 

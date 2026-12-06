@@ -281,15 +281,20 @@ pub(crate) fn read<'py>(
     let run_on = Run {
         memory,
         budget: Arc::clone(&budget),
+        build: BuildPeak::default(),
         threads,
         temp_dir,
         overwrite,
     };
     let untracked = everygraph_core::untracked::Measure::start();
     let left = Mutex::new(None);
-    let made = run(py, threads, &budget, &on_event, |events| {
-        make(&ask, &run_on, events, &left)
-    });
+    let made = run(
+        py,
+        threads,
+        || run_on.peak(),
+        &on_event,
+        |events| make(&ask, &run_on, events, &left),
+    );
     let made = made.inspect_err(|_| {
         // A stop: the package's stop event and block name what it left (C-3).
         if let Some(left) = left.lock().unwrap_or_else(PoisonError::into_inner).take() {
@@ -315,19 +320,65 @@ pub(crate) fn read<'py>(
             info.set_item(key, value)?;
         }
     }
-    info.set_item("peak_memory_bytes", budget.peak())?;
+    info.set_item("peak_memory_bytes", run_on.peak())?;
     info.set_item("untracked_peak_bytes", untracked.peak())?;
     Ok((Graph(Arc::new(graph)), info))
 }
 
 /// How the build runs: these never change the graph.
 struct Run {
-    /// The budget asked for; the build's ledger is `budget`, this less the reserve.
+    /// The budget asked for; the read's ledger is `budget`, this less the reserve.
     memory: u64,
+    /// What the read holds beside the build: the plain copy of a compressed input in
+    /// scratch held in memory, and the graph it opens.
     budget: Arc<Budget>,
+    /// The build's own budget, which its admission takes from the process's ledger.
+    build: BuildPeak,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
     overwrite: bool,
+}
+
+impl Run {
+    /// The most bytes the read's budget or the build's has held.
+    fn peak(&self) -> u64 {
+        self.budget.peak().max(self.build.peak())
+    }
+}
+
+/// The peak of the build's budget: read from the budget while the build holds it, and
+/// kept once the build gives it back. The budget is never held beyond the build, so its
+/// claim on the process's ledger ends with the build.
+#[derive(Default)]
+struct BuildPeak(Mutex<(Option<Arc<Budget>>, u64)>);
+
+impl BuildPeak {
+    /// Reads the peak of `budget` until the guard it returns is dropped.
+    fn hold(&self, budget: &Arc<Budget>) -> Holding<'_> {
+        self.lock().0 = Some(Arc::clone(budget));
+        Holding(self)
+    }
+
+    fn peak(&self) -> u64 {
+        let (budget, kept) = &*self.lock();
+        budget.as_ref().map_or(*kept, |b| b.peak().max(*kept))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Option<Arc<Budget>>, u64)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Keeps the peak of the build's budget and lets the budget go.
+struct Holding<'a>(&'a BuildPeak);
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let (budget, kept) = &mut *self.0.lock();
+        if let Some(b) = budget.take() {
+            *kept = (*kept).max(b.peak());
+        }
+    }
 }
 
 /// The error that a stopped call carries: never shown, since the call raises what
@@ -530,6 +581,7 @@ impl Build<'_> {
                 elsewhere,
             )
         })?;
+        let _peak = run.build.hold(&budget);
         let memory = Memory::from(budget);
         let options = plan.options();
         let provenance = Provenance {

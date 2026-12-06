@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use everygraph_core::{Budget, PROCESS_RESERVE};
 use everygraph_format::adjacency::record_bound;
-use everygraph_ingest::build::{self, BuildOptions, Need, PER_NODE, Sample};
+use everygraph_ingest::build::{self, BuildNeed, BuildOptions, Sample};
 
 use super::document::{budget_way, largest_parts, size, threads as in_threads, too_much, typed};
 use super::{Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total};
@@ -50,10 +50,10 @@ pub struct BuildPlan {
 }
 
 /// Plans the build of `input` (module documentation) on the threads asked, or the
-/// physical cores. A plan whose least does not fit is refused, naming that least. It
-/// keeps its threads: below its cut a build on fewer threads can still need more than
-/// its least, so fewer threads are chosen only once the cut decides the build
-/// (`f1-08-cli-planner`).
+/// physical cores. A plan whose least does not fit is refused, naming that least and the
+/// least on one thread (P-14). It keeps its threads: before its cut the least is not a
+/// budget that is known to work, so fewer threads are chosen only once the cut decides
+/// the build (`f1-08-cli-planner`); the refusal offers them.
 ///
 /// # Errors
 ///
@@ -76,15 +76,40 @@ pub fn build(
         (Some((bytes, _)), _) => bytes,
         (None, Some(m)) => m.default_budget(first.get()),
         // Where the system reports no memory figure, the default is the least the build
-        // needs on its threads.
-        (None, None) => choose(input, machine, request, u64::MAX, first).peak_bytes(),
+        // needs on its threads. The command line asks for its own default there until
+        // the cut decides the build (`f1-08-cli-planner`).
+        (None, None) => least(input, machine, request, first).peak_bytes(),
     };
     let budget = request.room.map_or(budget, |room| budget.min(room));
     let mut plan = choose(input, machine, request, budget, first);
     if plan.peak_bytes() > budget {
-        plan.refusal = Some(refusal(&plan));
+        let all = least(input, machine, request, first);
+        let one = least(input, machine, request, NonZeroUsize::MIN);
+        plan.refusal = Some(refusal(&plan, &all, &one));
     }
     Ok(plan)
+}
+
+/// The plan of `input` on `threads` threads at the least it needs: its holders at the
+/// least budget, at which those that the build takes from what the budget leaves (the
+/// mapped rows) are held only if that budget leaves room for them.
+fn least(
+    input: &BuildInput,
+    machine: &Machine,
+    request: &Request,
+    threads: NonZeroUsize,
+) -> BuildPlan {
+    let mut plan = choose(input, machine, request, 0, threads);
+    // A holder taken at one budget is taken at every larger one: two rounds settle.
+    for _ in 0..2 {
+        let again = choose(input, machine, request, plan.peak_bytes(), threads);
+        if again.peak_bytes() == plan.peak_bytes() {
+            break;
+        }
+        plan = again;
+    }
+    let budget = plan.peak_bytes();
+    BuildPlan { budget, ..plan }
 }
 
 /// The plan of `input` on `threads` threads within `budget`, before the refusal.
@@ -97,12 +122,15 @@ fn choose(
 ) -> BuildPlan {
     let mut options = input.options;
     options.threads = threads;
-    let needs = build::needs(&input.sample, &options);
+    let ledger = everygraph_core::ledger_within(budget, threads.get(), 0);
+    let needs = build::needs(&input.sample, &options, ledger);
     let stages = needs
         .stages
         .iter()
         .map(|s| {
-            let holders = s.needs.iter().map(holder).collect();
+            let mut holders: Vec<Holder> = s.needs.iter().map(holder).collect();
+            let rounding = machine.pages.most(s.arrays);
+            holders.push(Holder::exact("page rounding", rounding));
             // A build maps no graph file.
             Stage::new(s.name, holders, threads.get(), 0)
         })
@@ -124,8 +152,9 @@ fn choose(
     }
 }
 
-/// The planner's holder of what the build declares.
-fn holder(n: &Need) -> Holder {
+/// The planner's holder of what the build declares. A holder of no bound that is not
+/// elastic grows with the nodes alone.
+fn holder(n: &BuildNeed) -> Holder {
     Holder {
         name: n.name,
         least: n.least,
@@ -134,42 +163,75 @@ fn holder(n: &Need) -> Holder {
         reclaimable: n.elastic,
         counted: false,
         each: None,
-        per_node: n.name == PER_NODE,
+        per_node: n.most.is_none() && !n.elastic,
     }
 }
 
-/// P-13: `plan` does not fit its budget. A build has no bound before its input is read:
-/// the way forward is the least it needs.
-fn refusal(plan: &BuildPlan) -> Refusal {
+/// P-13: `plan` does not fit its budget; `full` and `one` are the same build at its least
+/// on its threads and on one thread. A build has no bound before its input is read: the
+/// ways forward are the least it needs on one thread, with `--threads 1`, and on all its
+/// threads when the two round apart (P-14).
+fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
     let machine = plan.machine.memory.map(|m| m.total());
-    let needs = plan.peak_bytes();
-    let beyond_machine = machine.is_some_and(|m| needs > m);
-    let way = if beyond_machine {
-        let at_least = format!("a machine with at least {} of memory", typed(needs));
-        Way {
+    let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
+    let (all, least) = (full.peak_bytes(), one.peak_bytes());
+    let prefix = &plan.input.python;
+    let note = "the per-node state needs more, by the input";
+    let mut ways = Vec::new();
+    if !fits_machine(least) {
+        let at_least = format!("a machine with at least {} of memory", typed(least));
+        ways.push(Way {
             command: at_least.clone(),
             python: at_least,
             note: String::new(),
-            needs_bytes: Some(needs),
-        }
+            needs_bytes: Some(least),
+        });
+    } else if one.threads == plan.threads || (least > plan.budget && typed(least) == typed(all)) {
+        let threads = in_threads(plan.threads.get());
+        ways.push(budget_way(
+            prefix,
+            all,
+            &format!("the least it needs ({threads}); {note}"),
+        ));
     } else {
-        let note = format!(
-            "the least it needs ({}); the {PER_NODE} need more, by the input",
-            in_threads(plan.threads.get())
-        );
-        budget_way(&plan.input.python, needs, &note)
-    };
-    let parts = plan
+        // The build keeps the threads asked: one thread is a way of its own.
+        ways.push(if least <= plan.budget {
+            Way {
+                command: "--threads 1".to_owned(),
+                python: format!("{prefix}threads=1)"),
+                note: format!("the least it needs on 1 thread is {}; {note}", size(least)),
+                needs_bytes: Some(least),
+            }
+        } else {
+            let typed = typed(least);
+            Way {
+                command: format!("--memory {typed} --threads 1"),
+                python: format!("{prefix}memory=\"{typed}\", threads=1)"),
+                note: format!("the least it needs (1 thread); {note}"),
+                needs_bytes: Some(least),
+            }
+        });
+        if fits_machine(all) {
+            let threads = in_threads(plan.threads.get());
+            ways.push(budget_way(
+                prefix,
+                all,
+                &format!("the least for all {threads}"),
+            ));
+        }
+    }
+    let parts = full
         .stages
         .iter()
-        .find(|s| s.bytes == needs)
-        .map_or_else(String::new, |s| largest_parts(s, needs));
+        .find(|s| s.bytes == all)
+        .map_or_else(String::new, |s| largest_parts(s, all, true));
     let words = format!(
         "needs {} on {}: {parts}",
-        size(needs),
+        size(all),
         in_threads(plan.threads.get())
     );
     let mut why = format!("{INGEST} {words}.");
+    let beyond_machine = !fits_machine(least);
     match machine {
         Some(m) if beyond_machine => why.push_str(&format!(
             " The budget is {}, and this machine has {} of memory in all, so no budget \
@@ -185,7 +247,7 @@ fn refusal(plan: &BuildPlan) -> Refusal {
         message: "Not enough memory for this step.".to_owned(),
         why,
         shortfall: Some(Shortfall {
-            needs_bytes: needs,
+            needs_bytes: all,
             needs: words,
             on_disk: false,
             budget_bytes: plan.budget,
@@ -195,7 +257,7 @@ fn refusal(plan: &BuildPlan) -> Refusal {
             bytes_each: 0,
         }),
         machine_memory_bytes: machine,
-        ways_forward: vec![way],
+        ways_forward: ways,
         when: When::Before,
     }
 }
@@ -306,6 +368,12 @@ impl BuildPlan {
     #[must_use]
     pub fn scratch_bytes(&self) -> u64 {
         self.working.saturating_sub(self.resident())
+    }
+
+    /// The adjacency entries the build writes, as the sample gives them.
+    #[must_use]
+    pub fn entries(&self) -> u64 {
+        self.entries
     }
 
     /// The most the lists' records of the graph take (`record_bound`): a bound of the

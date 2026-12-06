@@ -18,8 +18,9 @@ use crate::render::{rough_size, size, typed};
 #[cfg(target_os = "linux")]
 const MEMORY_FILE_SYSTEMS: [u64; 2] = [0x0102_1994, 0x8584_58f6];
 /// The budget when the system reports no memory figure, for the commands that do not
-/// plan through the engine yet: `info`, `export` and `verify` (`f1-08-cli-planner`).
-/// `run` and `ingest` plan, and their default is then the least their plan needs.
+/// plan through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose
+/// least before its cut is not a budget it is known to work in (`f1-08-cli-planner`).
+/// `run` plans, and its default is then the smallest budget that fits.
 pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 
 /// The accountant of an operation under a budget of `bytes` on `threads` threads, with
@@ -49,6 +50,16 @@ pub(crate) struct Machine {
     pub(crate) cores: usize,
     pub(crate) hardware_threads: usize,
     pub(crate) memory: Option<SystemMemory>,
+}
+
+impl From<&everygraph_engine::planner::Machine> for Machine {
+    fn from(m: &everygraph_engine::planner::Machine) -> Self {
+        Self {
+            cores: m.cores.get(),
+            hardware_threads: m.hardware_threads.get(),
+            memory: m.memory,
+        }
+    }
 }
 
 impl Machine {

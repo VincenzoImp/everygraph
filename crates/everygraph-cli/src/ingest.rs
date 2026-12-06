@@ -148,7 +148,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
             .filter(|p| !p.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
     };
-    let plan = Plan::new(args, &reader, directed, &output, &root)?;
+    let machine = everygraph_host::machine(None);
+    let plan = Plan::new(args, &reader, &machine, directed, (&output, &root))?;
     if args.dry_run {
         return Ok(dry_run(args, &reader, &plan, &output));
     }

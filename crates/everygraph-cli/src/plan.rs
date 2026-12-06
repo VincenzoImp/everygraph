@@ -13,11 +13,10 @@ use everygraph_core::ByteSource;
 use everygraph_engine::planner::{self, BuildInput, BuildPlan, Origin, Request};
 use everygraph_ingest::build::{self, DirectedFrom, Duplicates, SelfLoops};
 use everygraph_ingest::text::{Compression, IdType, TextError, TextReader};
-use everygraph_io::FileSource;
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::{Disk, Machine, disk};
+use crate::machine::{Disk, Machine, UNKNOWN_FREE_BUDGET, disk};
 use crate::render::{Style, count, json_string, rough_count, rough_size, size, to_f64};
 
 /// A compressed edge list holds about this many times its size in text, in lines of
@@ -36,7 +35,7 @@ struct Sample {
     exact: bool,
 }
 
-fn sample(reader: &TextReader<FileSource>) -> Result<Sample, TextError> {
+fn sample<S: ByteSource + Sync>(reader: &TextReader<S>) -> Result<Sample, TextError> {
     let bytes = reader.source().len();
     let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
     match build::Sample::of(reader)? {
@@ -75,15 +74,15 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// The plan of `args` on `reader`, writing `output`, with scratch in `scratch_root`.
-    pub(crate) fn new(
+    /// The plan of `args` on `reader` on `machine`, writing `output`, with scratch in
+    /// `scratch_root`.
+    pub(crate) fn new<S: ByteSource + Sync>(
         args: &Args,
-        reader: &TextReader<FileSource>,
+        reader: &TextReader<S>,
+        machine: &planner::Machine,
         directed: (bool, DirectedFrom),
-        output: &Path,
-        scratch_root: &Path,
+        (output, scratch_root): (&Path, &Path),
     ) -> Result<Self, Failure> {
-        let machine = Machine::probe();
         let sample = sample(reader).map_err(|e| failure::text(&args.input, e))?;
         let graph = build::GraphOptions {
             directed: directed.0,
@@ -97,24 +96,28 @@ impl Plan {
                 crate::ingest::call(args).python.trim_end_matches(')')
             ),
         };
+        let asked = args.common.memory.as_ref();
+        let memory = match (asked, machine.memory) {
+            (Some((bytes, _)), _) => Some((*bytes, Origin::Argument)),
+            // Where the system reports no memory figure, the least of a build is not a
+            // budget it is known to work in before its cut: the command line keeps its
+            // own default there (`f1-08-cli-planner`).
+            (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
+            (None, Some(_)) => None,
+        };
         let request = Request {
-            memory: args
-                .common
-                .memory
-                .as_ref()
-                .map(|(bytes, _)| (*bytes, Origin::Argument)),
+            memory,
             threads: args.common.threads.map(|t| (t, Origin::Argument)),
             ..Request::default()
         };
-        let build = planner::build(&input, &everygraph_host::machine(None), &request)
-            .map_err(|r| failure::refused(&r))?;
+        let build = planner::build(&input, machine, &request).map_err(|r| failure::refused(&r))?;
         let text_bytes = match reader.layout().compression {
             Compression::None => reader.source().len(),
             _ => reader.source().len() * MODEL_COMPRESSION_RATIO,
         };
         Ok(Self {
             build,
-            machine,
+            machine: Machine::from(machine),
             sample,
             text_bytes,
             directed,
@@ -173,7 +176,7 @@ impl Plan {
     pub(crate) fn text(
         &self,
         args: &Args,
-        reader: &TextReader<FileSource>,
+        reader: &TextReader<impl ByteSource + Sync>,
         style: Style,
         block: bool,
     ) -> String {
@@ -309,7 +312,7 @@ impl Plan {
     pub(crate) fn document(
         &self,
         args: &Args,
-        reader: &TextReader<FileSource>,
+        reader: &TextReader<impl ByteSource + Sync>,
         refusal: Option<&Failure>,
     ) -> String {
         let layout = reader.layout();
@@ -424,7 +427,7 @@ impl Plan {
             phases = phases.join(","),
             peak = estimate_json(to_f64(self.build.reach_bytes()), "model"),
             scratch = estimate_json(to_f64(self.build.scratch_bytes()), "model"),
-            output_bytes = estimate_json(to_f64(self.build.output_bytes()), "model"),
+            output_bytes = output_json(self.build.output_bytes(), self.build.entries()),
             scratch_free = free_bytes(self.scratch),
             output_free = free_bytes(self.output_disk),
             scratch_path = json_string(&self.scratch_root.display().to_string()),
@@ -488,6 +491,14 @@ fn estimate_json(value: f64, basis: &str) -> String {
     format!("{{\"value\":{value},\"low\":{low},\"high\":{high},\"basis\":\"{basis}\"}}")
 }
 
+/// The `output_bytes` estimate of the plan document: at most the bound of the records of
+/// `entries` entries, the sample's (`record_bound`), and at least their control bytes and
+/// a byte each.
+fn output_json(bound: u64, entries: u64) -> String {
+    let low = entries.saturating_add(entries.div_ceil(4)).min(bound);
+    format!("{{\"value\":{bound},\"low\":{low},\"high\":{bound},\"basis\":\"sampled\"}}")
+}
+
 #[cfg(test)]
 mod tests {
     use everygraph_core::SystemMemory;
@@ -495,6 +506,46 @@ mod tests {
 
     use super::{free_bytes, machine_json};
     use crate::machine::{Disk, Machine};
+
+    /// Where the system reports no memory figure, `ingest` takes the command line's own
+    /// default, as `info`, `export` and `verify` do, until its cut decides the build
+    /// (`f1-08-cli-planner`): the least of its plan is not a budget it is known to work in
+    /// (review of #689, M1). With a figure, the default is the machine's.
+    #[test]
+    fn with_no_memory_figure_ingest_takes_the_command_lines_default() {
+        use std::ffi::OsString;
+        use std::path::Path;
+
+        use everygraph_core::MemorySource;
+        use everygraph_ingest::build::DirectedFrom;
+        use everygraph_ingest::text::{TextOptions, TextReader};
+
+        use super::Plan;
+        use crate::args::{Command, parse};
+        use crate::machine::UNKNOWN_FREE_BUDGET;
+
+        let text: Vec<u8> = (0..3_000_u64)
+            .flat_map(|i| format!("{i} {}\n", i + 1).into_bytes())
+            .collect();
+        let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
+        let words: Vec<OsString> = ["ingest", "e.txt"].iter().map(OsString::from).collect();
+        let Ok(Ok(Command::Ingest(args))) = parse(&words) else {
+            panic!("ingest parses");
+        };
+        let mut machine = everygraph_host::machine(None);
+        let plan = |machine: &_| {
+            let to = (Path::new("e.eg"), Path::new("."));
+            Plan::new(&args, &reader, machine, (false, DirectedFrom::Default), to).unwrap()
+        };
+        machine.memory = None;
+        let unknown = plan(&machine);
+        assert_eq!(unknown.budget(), UNKNOWN_FREE_BUDGET);
+        assert!(unknown.fits());
+        let memory = SystemMemory::new(64 << 30, 32 << 30, None, None);
+        machine.memory = Some(memory);
+        let known = plan(&machine);
+        assert_eq!(known.budget(), memory.default_budget(machine.cores.get()));
+    }
 
     #[test]
     fn a_value_the_platform_does_not_report_is_absent() {

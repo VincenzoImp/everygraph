@@ -187,6 +187,7 @@ pub use build::{
     Added, BuildOptions, Built, Collector, Distinct, InvalidKey, InvalidKeys, KeySource, Worker,
     build_dictionary,
 };
+pub(crate) use dict::resident_least;
 pub use dict::{Dictionary, SECTION_NAMES};
 pub use kind::{ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
 pub(crate) use scratch::{Buf, buf};

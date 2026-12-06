@@ -470,8 +470,8 @@ Rules for the lines:
     why on its `budget` line; a graph file's edges then stay on disk. A read, whose
     smallest budget is not known before its input is read, has no default there and
     asks for a budget (`eg.read`, until `f1-35-ingest-planner` decides a build at its
-    cut; the command line's `ingest` and `run` take the least their plan needs, and
-    `info`, `export` and `verify` take 8 GB until `f1-08-cli-planner`).
+    cut; the command line's `ingest`, `info`, `export` and `verify` take 8 GB until
+    `f1-08-cli-planner`, while `run` plans).
   - The `budget` line always says where the figure came from. This is the one setting a
     user may give; nothing else needs configuring.
 - **P-21** The budget bounds the process, and the ledger gets the budget less a

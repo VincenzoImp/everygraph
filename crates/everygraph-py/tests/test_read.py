@@ -277,6 +277,21 @@ def test_the_budget_refuses_before_any_work(tmp_path):
     assert eg.read(path, memory=way.needs_bytes, progress=False).num_edges == 1000
 
 
+def test_a_read_reports_the_peak_of_its_build(tmp_path):
+    # The build reserves from its own budget, admitted beside the read's (review of #689,
+    # M3). It holds a count and an index entry per node together, 16 bytes: the plan's
+    # least holder of its counting stage. The plan's least itself holds the memory outside
+    # the ledger too, which no ledger's peak counts.
+    nodes = 40_000
+    path = write_edges(tmp_path / "e.csv", [(i, i + nodes // 2) for i in range(nodes // 2)])
+    events = []
+    g = eg.read(path, out=tmp_path / "e.eg", memory="1GB", progress=events.append)
+    assert g.num_nodes == nodes
+    phases = [e for e in events if e["event"] == "phase"]
+    assert phases[-1]["peak_memory_bytes"] >= 16 * nodes, phases[-1]
+    assert g._info["peak_memory_bytes"] >= phases[-1]["peak_memory_bytes"]
+
+
 def test_a_stopped_call_ends_its_events_with_a_stop(tmp_path, validate):
     path = write_edges(tmp_path / "e.csv", [(1, 2), (2, 3)])
     events = []

@@ -324,15 +324,17 @@ fn times(h: &Holder) -> Option<String> {
 }
 
 /// What `needs` bytes are, in the words of P-13, when its largest stage is `stage`: the
-/// two largest holders of the stage with their counts, and the rest.
-pub(super) fn largest_parts(stage: &Stage, needs: u64) -> String {
-    let mut largest: Vec<&Holder> = stage
+/// two largest holders of the stage with their counts, with `outside` the memory outside
+/// the ledger, and the rest.
+pub(super) fn largest_parts(stage: &Stage, needs: u64, outside: bool) -> String {
+    let (reserve, ledger) = stage
         .holders
         .split_last()
-        .map(|(_, ledger)| ledger.iter().collect())
-        .unwrap_or_default();
+        .map_or((None, &[][..]), |(r, l)| (Some(r), l));
+    let mut largest: Vec<&Holder> = ledger.iter().collect();
     largest.sort_by_key(|h| std::cmp::Reverse(h.planned()));
     largest.truncate(2);
+    largest.extend(reserve.filter(|_| outside));
     let mut parts: Vec<String> = largest
         .iter()
         .map(|h| match times(h) {
@@ -646,8 +648,9 @@ impl Plan {
             }
             return text;
         }
-        self.peak_stage()
-            .map_or_else(String::new, |i| largest_parts(&self.stages[i], needs))
+        self.peak_stage().map_or_else(String::new, |i| {
+            largest_parts(&self.stages[i], needs, false)
+        })
     }
 
     fn steps(&self) -> Vec<Step> {
