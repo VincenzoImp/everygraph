@@ -418,12 +418,14 @@ const INGEST_PHASES: &[&str] = &["(before any reservation)"];
 
 /// The blocks being read are reserved (`build/rows.rs`, `InFlight`), and so is the
 /// dictionary's read buffer (`for_each_record_chunk`, `ids/build.rs`); what the counting
-/// allocator still finds in the ingest's phases is about 1 MiB before any reservation
-/// ([`INGEST_PHASES`]; 2^12 to 2^18 nodes, exploratory, the PR of issue #666).
-/// The same buffers are anonymous memory beyond the ledger's peak and heap the counting
-/// allocator finds beyond the ledger, so they bound both figures: at most 2.9 MiB beyond
-/// `reserve(4, 0, 0)` on `random` at 2^22 nodes in three nightly runs (CI runs
-/// 47523423506, 47529120248, 47535361279).
+/// allocator still finds in the ingest's phases is the plan's sample of the first block
+/// (`Sample::of`), before any reservation ([`INGEST_PHASES`]): the block's text, its rows
+/// parsed whole and a hash of each identifier, 15.7 MB on `sparse text ids` at 2^18 and
+/// 2^20 nodes, where the first block is a whole 4 MiB (exploratory, PR of slice 2b of
+/// #711). It is freed before the build begins, so the control group's anonymous memory
+/// holds what the allocator keeps of it: at most 2.9 MiB beyond `reserve(4, 0, 0)` on
+/// `random` at 2^22 nodes in three nightly runs (CI runs 47523423506, 47529120248,
+/// 47535361279).
 const INGEST_BOUND: u64 = 4 << 20;
 
 /// What the 16-thread ingests hold beyond `reserve(16, 0, 0)`, as the counting allocator

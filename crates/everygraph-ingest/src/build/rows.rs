@@ -13,8 +13,9 @@ use everygraph_core::{
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::columns::FromRow;
+use super::needs::Identifiers;
 use super::{BuildError, GraphOptions, ONE, Phase, Progress, SelfLoops, buffer};
-use crate::ids::{Buf, ColumnType, Dictionary, DictionaryError, Key, KeySource};
+use crate::ids::{Buf, Collected, ColumnType, Dictionary, DictionaryError, Key, KeySource};
 use crate::text::{Batch, BlockBuffers, IdType, Ids, OnInvalid, Tally, TextError, TextReader};
 
 /// The input as the dictionary reads it: the source and target keys of every row, in
@@ -81,6 +82,15 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
 
     fn end(&self) {
         self.in_flight.give_back();
+    }
+
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        let read = Identifiers {
+            keys: *keys,
+            rows: self.rows.load(Ordering::Relaxed),
+            available: self.in_flight.memory.available(),
+        };
+        Ok(self.progress.identifiers(&read)?)
     }
 
     fn read_chunk(

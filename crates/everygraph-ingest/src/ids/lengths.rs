@@ -2,7 +2,10 @@
 
 //! The lengths of a set of keys, as the model of the dictionary's passes takes them
 //! (`build::hashed_least`): their count and bytes by bit length, so that the bytes of
-//! the longest keys a pass can receive are bounded whatever their order.
+//! the longest keys a pass can receive are bounded whatever their order. A
+//! [`KeySketch`] gives them for the distinct keys of a whole input, as it is read.
+
+use everygraph_core::widen;
 
 use super::build::above;
 
@@ -158,6 +161,132 @@ impl KeyLengths {
     }
 }
 
+/// Keys a [`KeySketch`] keeps: the distinct keys of the smallest hashes.
+const SKETCH_KEYS: usize = 4096;
+/// The low bits of a sketch's entry that hold the key's length.
+const LENGTH: u64 = (1 << 17) - 1;
+/// What a [`KeySketch`] holds.
+pub(crate) const SKETCH_BYTES: u64 = (SKETCH_KEYS * 8) as u64;
+
+/// The distinct keys of an input as it is read, and their lengths: the
+/// [`SKETCH_KEYS`] keys of the smallest hashes (a "k minimum values" sketch, Bar-Yossef et
+/// al., 2002), each a hash with its length in its low bits, and the longest key of each
+/// bin. What it gives depends on the keys alone, not on how they are spread over the
+/// sketches merged, nor on their order: the same at any thread count and any budget.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeySketch {
+    /// Sorted, distinct, at most [`SKETCH_KEYS`].
+    entries: Vec<u64>,
+    longest: [u64; BINS],
+    /// The bins any key fell in, one bit each.
+    seen: u32,
+}
+
+impl KeySketch {
+    /// An empty sketch, with room for every entry it keeps.
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: Vec::with_capacity(SKETCH_KEYS),
+            ..Self::default()
+        }
+    }
+
+    /// The entries it has room for.
+    pub(crate) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
+    /// Counts a key of hash `hash` and `len` bytes.
+    pub(crate) fn add(&mut self, hash: u64, len: u64) {
+        let b = bin(len);
+        self.longest[b] = self.longest[b].max(len);
+        self.seen |= 1 << b;
+        let entry = hash & !LENGTH | len.min(LENGTH);
+        if self.entries.len() == SKETCH_KEYS && self.entries.last().is_some_and(|&l| entry >= l) {
+            return;
+        }
+        if let Err(at) = self.entries.binary_search(&entry) {
+            if self.entries.len() == SKETCH_KEYS {
+                self.entries.pop();
+            }
+            self.entries.insert(at, entry);
+        }
+    }
+
+    /// Counts the keys of `other` too, through `spare`, a buffer as large as a sketch.
+    pub(crate) fn merge(&mut self, other: &Self, spare: &mut Vec<u64>) {
+        spare.clear();
+        let (mut a, mut b) = (
+            self.entries.iter().peekable(),
+            other.entries.iter().peekable(),
+        );
+        while spare.len() < SKETCH_KEYS {
+            let next = match (a.peek(), b.peek()) {
+                (Some(&&x), Some(&&y)) if x <= y => {
+                    if x == y {
+                        b.next();
+                    }
+                    a.next();
+                    x
+                }
+                (_, Some(&&y)) => {
+                    b.next();
+                    y
+                }
+                (Some(&&x), None) => {
+                    a.next();
+                    x
+                }
+                (None, None) => break,
+            };
+            spare.push(next);
+        }
+        std::mem::swap(&mut self.entries, spare);
+        for (l, o) in self.longest.iter_mut().zip(other.longest) {
+            *l = (*l).max(o);
+        }
+        self.seen |= other.seen;
+    }
+
+    /// The distinct keys counted and their lengths: exact when the sketch kept all of
+    /// them; else a bound, four standard deviations above. The count then follows from
+    /// the largest hash kept, `(k + 4 √k + 4) · 2^64 / h_k`, and the keys of each bin
+    /// from those kept in it, four standard deviations above their share; their bytes
+    /// are as many keys of the mean length kept in the bin, at most of its longest key.
+    pub(crate) fn distinct(&self) -> (u64, KeyLengths) {
+        let mut kept = KeyLengths::default();
+        for &e in &self.entries {
+            kept.add(e & LENGTH);
+        }
+        let Some(&last) = self.entries.get(SKETCH_KEYS - 1) else {
+            return (widen(self.entries.len()), kept);
+        };
+        let k = widen(SKETCH_KEYS);
+        let keys =
+            u64::try_from((u128::from(above(k)) << 64) / u128::from((last & !LENGTH).max(1)))
+                .unwrap_or(u64::MAX);
+        let mut lengths = KeyLengths::default();
+        for (i, (b, k_bin)) in lengths.bins.iter_mut().zip(kept.bins).enumerate() {
+            if self.seen & (1 << i) == 0 {
+                continue;
+            }
+            let longest = self.longest[i];
+            let count = ratio(keys, above(k_bin.keys), k).min(keys);
+            let bytes = if k_bin.keys > 0 {
+                ratio(k_bin.bytes, count, k_bin.keys)
+            } else {
+                u64::MAX
+            };
+            *b = Bin {
+                keys: count,
+                bytes: bytes.min(count.saturating_mul(longest)),
+                longest,
+            };
+        }
+        (keys, lengths)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +313,65 @@ mod tests {
         // 8 × (1024 + 4 √1024 + 4), within the rounding of the deviation.
         assert!((8 * above(1 << 10)..8 * above(1 << 10) + 16).contains(&bytes));
         assert_eq!(lengths.share(1), (1 << 20, 8 << 20));
+    }
+
+    /// A hash for key `i`: the splitmix64 finalizer.
+    fn hash(i: u64) -> u64 {
+        let mut z = i.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A sketch bounds the distinct keys of any input and their lengths, whatever the
+    /// sketches its keys were spread over and however often each is seen: the count, the
+    /// keys of each bin and the bytes of the longest keys are at least the input's, and
+    /// exact while it keeps every key; the count is at most 15 % above. Inputs: a few
+    /// short keys; many, with a few hundred keys of 500 bytes among them, also first, the
+    /// order a phase-C bucket may take them in.
+    #[test]
+    fn a_sketch_bounds_the_distinct_keys_and_their_lengths() {
+        for (n, long) in [
+            (1_000, 0),
+            (4_096, 300),
+            (5_000, 300),
+            (60_000, 300),
+            (300_000, 700),
+        ] {
+            let len = |i: u64| if i < long { 500 } else { 6 + i % 9 };
+            let mut exact = KeyLengths::default();
+            for i in 0..n {
+                exact.add(len(i));
+            }
+            // Spread over four sketches, each key seen once or twice.
+            let mut parts = [(); 4].map(|()| KeySketch::new());
+            for i in (0..n).chain((0..n).step_by(3)) {
+                parts[usize::try_from(i * 7 % 4).unwrap()].add(hash(i), len(i));
+            }
+            let mut sketch = KeySketch::new();
+            let mut spare = Vec::with_capacity(SKETCH_KEYS);
+            for part in parts.iter().rev() {
+                sketch.merge(part, &mut spare);
+            }
+            let (keys, lengths) = sketch.distinct();
+            if n < widen(SKETCH_KEYS) {
+                assert_eq!((keys, lengths), (n, exact), "{n} keys");
+                continue;
+            }
+            assert!((n..=n + n * 15 / 100).contains(&keys), "{n} keys: {keys}");
+            for (b, e) in lengths.bins.iter().zip(&exact.bins) {
+                assert!(
+                    b.keys >= e.keys && b.longest == e.longest,
+                    "{n} keys: {b:?} {e:?}"
+                );
+            }
+            for m in [1, long, long + 1, n / 1_000, n / 10] {
+                assert!(
+                    lengths.longest(m) >= exact.longest(m),
+                    "{n} keys, {m} longest"
+                );
+            }
+        }
     }
 
     #[test]

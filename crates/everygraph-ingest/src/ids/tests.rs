@@ -1389,6 +1389,24 @@ fn a_dictionary_whose_long_keys_come_first_builds_in_its_least() {
     }
 }
 
+/// Keys whose hashes with seed 0 all fall in the first unit of phase B, far beyond its
+/// share, are hashed again with the next seed and build in the least the model names:
+/// 150,000 keys in 8 units. With the first seed alone the unit's table did not fit
+/// ("id dictionary distinct keys").
+#[test]
+fn keys_whose_hashes_fall_in_one_unit_build_in_their_least() {
+    let n = 150_000;
+    let bits = mphf::part_bits_for(n).min(hash::FINE_BITS);
+    assert_eq!(bits, 3);
+    let keys: Vec<In> = (0_u64..)
+        .map(|i| format!("k{i}"))
+        .filter(|k| hash::top_bits(hash::KeyHash::of(k.as_bytes(), 0).hi, bits) == 0)
+        .take(usize::try_from(n).unwrap())
+        .map(text)
+        .collect();
+    assert_eq!(builds_in_its_least(keys), Ok(()));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
     /// A dictionary builds in the least its model names (`build::hashed_least`,
