@@ -14,9 +14,10 @@ Checks:
   6. Every lab/... path cited in docs/adr/ exists in the repository. A path pinned to a
      commit (`REV:lab/...`, git's revision syntax, for deleted lab code) is checked at that
      commit when the clone has it.
-  7. No closed issue (plan/closed.json, written by `plan/board.py sync`) is cited in an
-     ADR's "Closed by" section, in the "Closed by" column of the index, or in the status
-     cell of a DESIGN.md decision row: those name the work still to do.
+  7. No closed issue is cited in an ADR's "Closed by" section, in the "Closed by" column
+     of the index, or in the status cell of a DESIGN.md decision row: those name the work
+     still to do. The closed issues come from GitHub (`gh issue list --state closed`);
+     when `gh` is offline or not logged in, this check is skipped with a notice.
   8. No DESIGN.md status cell calls an accepted ADR proposed: the row of ADR N (N <= 25),
      or a cell that links to or names the ADR, says "proposed" only while it is proposed.
 
@@ -154,11 +155,7 @@ def check(root):
             errors.append(f"{name}: #{n} is not an issue in plan/published.json")
 
     # 7. closed issues where the remaining work is named; 8. accepted ADRs still called proposed
-    closed_file = root / "plan" / "closed.json"
-    closed = set(json.loads(closed_file.read_text())) if closed_file.exists() else None
-    if closed is None:
-        errors.append("plan/closed.json is missing: run `python3 plan/board.py sync`")
-        closed = set()
+    closed = closed_issues(root)
     for m in re.finditer(r"^\| \[D(\d+)\]\(adr/[^)]+\) \|.*\| ([^|]*) \|$", design, re.M):
         k, cell = int(m.group(1)), m.group(2)
         pending_refs += [(f"DESIGN.md (status of D{k})", int(n)) for n in ISSUE_REF.findall(cell)]
@@ -170,7 +167,7 @@ def check(root):
                     errors.append(f"DESIGN.md: the status of D{k} says 'proposed', "
                                   f"but ADR {num:04d} is '{status}'")
     for name, n in pending_refs:
-        if n in closed:
+        if closed is not None and n in closed:
             errors.append(f"{name}: #{n} is closed; name the open issue that holds the rest")
 
     # 6. lab paths
@@ -191,6 +188,21 @@ def check(root):
                f"{len(index)} index entries, {len(issue_refs)} issue references, "
                f"{len(lab_paths)} lab paths")
     return errors, summary
+
+
+def closed_issues(root):
+    """The numbers of the closed GitHub issues, or None, with a notice, when `gh` cannot
+    list them (offline, or not logged in)."""
+    cmd = ["gh", "issue", "list", "--state", "closed", "--json", "number", "-L", "2000"]
+    try:
+        r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            return {i["number"] for i in json.loads(r.stdout)}
+        why = (r.stderr.strip().splitlines() or [f"exit status {r.returncode}"])[0]
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        why = str(e)
+    print(f"NOTICE: `gh issue list` failed ({why}); the checks of closed issues are skipped")
+    return None
 
 
 def main():

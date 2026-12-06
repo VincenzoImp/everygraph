@@ -20,7 +20,6 @@ class Repo:
     def __init__(self, path):
         self.root = pathlib.Path(path)
         self.write("plan/published.json", json.dumps({"a-done": 5, "b-open": 8, "c-open": 7}))
-        self.write("plan/closed.json", json.dumps([5]))
         self.write("plan/issues/a-done.md", "Was in `x.rs` l. 3.\n")
         self.write("plan/issues/b-open.md", "Open work.\n")
         self.write("crates/a/src/x.rs", 'fn f() { g("#1"); }\n')
@@ -33,7 +32,7 @@ class Repo:
     def errors(self, closes=""):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        return check_drift.check(self.root, closes, waiting={})[0]
+        return check_drift.check(self.root, closes, waiting={}, closed={5})[0]
 
 
 class Drift(unittest.TestCase):
@@ -71,6 +70,18 @@ class Drift(unittest.TestCase):
         self.repo.write("crates/a/src/y.rs", "// TODO(#7): grow the buffer\n")
         self.assertEqual(self.repo.errors(), [])
         self.assertFails("#7 is closed", closes="Fixes a bug.\n\nCloses #7")
+
+    def test_without_gh_the_issue_checks_are_skipped(self):
+        self.repo.write("crates/a/src/y.rs", "// TODO(#5): grow the buffer\n")
+        self.assertFails("#5 is closed")
+        real, check_drift.check_adrs.closed_issues = (check_drift.check_adrs.closed_issues,
+                                                      lambda root: None)
+        try:
+            errors, summary = check_drift.check(self.repo.root, waiting={})
+        finally:
+            check_drift.check_adrs.closed_issues = real
+        self.assertEqual(errors, [])
+        self.assertIn("gh offline", summary)
 
     def test_line_number_in_an_open_issue(self):
         for text in ["The loop (`crates/a/src/x.rs` l. 12–14).",

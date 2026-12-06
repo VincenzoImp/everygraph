@@ -210,7 +210,8 @@ The caches (`Swatinem/rust-cache`, sccache's entries in the GitHub Actions cache
 packages) are written by runs on `dev` and read by every branch. Third-party actions
 are pinned to a commit, with the version in a comment; workflows get `contents: read` and nothing
 else (the lint job and the mutants plan read Actions runs; each `issue` job reads
-Actions runs and writes issues; the fuzz `corpus` job pushes its branch).
+Actions runs and writes issues; the docs check reads issues; the fuzz `corpus` job
+pushes its branch).
 
 **A push to a pull request starts only `docs.yml`.** Run `tools/gate.sh`
 locally ("Checks") before you push.
