@@ -8,6 +8,8 @@
 
 use std::fmt::Write as _;
 
+use everygraph_ingest::build::{DirectedFrom, Duplicates, GraphOptions, SelfLoops};
+use everygraph_ingest::text::{IdType, Layout};
 use serde_json::Value;
 
 use crate::message::{Left, Way};
@@ -42,6 +44,71 @@ pub struct Input {
     pub self_loops: &'static str,
     /// Each column used, and its role.
     pub columns: Vec<(String, &'static str)>,
+    /// The columns of the header that are not used.
+    pub ignored: Vec<String>,
+}
+
+impl Input {
+    /// What a read of the file `name`, of `bytes`, understood: its layout, its `rows`
+    /// and whether they are exact, and the graph it makes, with where its direction came
+    /// from.
+    #[must_use]
+    pub fn of(
+        name: String,
+        bytes: u64,
+        layout: &Layout,
+        rows: (u64, bool),
+        graph: &GraphOptions,
+        from: DirectedFrom,
+    ) -> Self {
+        let kind = match layout.ids {
+            IdType::String => "text",
+            IdType::Hex => "hexadecimal integers",
+            _ => "integers",
+        };
+        let ids = match layout.ids_note() {
+            Some(note) => format!("{kind} ({note})"),
+            None => kind.to_owned(),
+        };
+        let direction = match (graph.directed, from) {
+            (true, DirectedFrom::ColumnNames) => "directed (from the column names)",
+            (false, DirectedFrom::Default) => "undirected (the column names give no direction)",
+            (true, _) => "directed",
+            (false, _) => "undirected",
+        };
+        let roles = [
+            ("source", Some(layout.source)),
+            ("target", Some(layout.target)),
+            ("weight", layout.weight),
+            ("time", layout.time),
+        ];
+        let used: Vec<usize> = roles.iter().filter_map(|&(_, at)| at).collect();
+        let ignored = (0..layout.header.as_ref().map_or(0, Vec::len))
+            .filter(|i| !used.contains(i))
+            .map(|i| layout.column_name(i))
+            .collect();
+        Self {
+            name,
+            bytes,
+            rows,
+            ids,
+            direction,
+            duplicates: match graph.duplicates {
+                Duplicates::Events => "kept as events",
+                Duplicates::Collapse => "collapsed",
+                Duplicates::Sum => "summed",
+            },
+            self_loops: match graph.self_loops {
+                SelfLoops::Drop => "dropped",
+                SelfLoops::Keep => "kept",
+            },
+            columns: roles
+                .iter()
+                .filter_map(|&(role, at)| Some((layout.column_name(at?), role)))
+                .collect(),
+            ignored,
+        }
+    }
 }
 
 /// One event of an operation, as the renderer reads it (§ 4.6).
@@ -190,11 +257,16 @@ fn input_text(out: &mut String, input: &Input, style: Style) {
         );
     }
     let arrow = style.arrow();
-    let columns: Vec<String> = input
+    let mut columns: Vec<String> = input
         .columns
         .iter()
         .map(|(name, role)| format!("{name} {arrow} {role}"))
         .collect();
+    match input.ignored.len() {
+        0 => {}
+        n @ 4.. => columns.push(format!("ignored: {n} columns")),
+        _ => columns.push(format!("ignored: {}", input.ignored.join(", "))),
+    }
     let _ = writeln!(out, "  {}   {}", style.dim("columns"), columns.join(dot));
 }
 
@@ -273,7 +345,8 @@ fn plan_text(out: &mut String, doc: &Value, long: bool, surface: Surface, style:
             "the {} free now is less than the process's reserve",
             rough_size(f)
         )),
-        None if from == "default" => {
+        // A read has no default there: it asks for a budget, or takes the command line's.
+        None if from == "default" && doc["operation"] != "ingest" => {
             Some("the smallest that fits: the system reports no memory figure".to_owned())
         }
         _ => None,
