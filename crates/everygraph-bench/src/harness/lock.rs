@@ -193,7 +193,11 @@ mod tests {
         let dir = TempDir::new("official-lock-death");
         let path = dir.path().join("official.lock");
         let Ok(mut child) = std::process::Command::new("sh")
-            .args(["-c", "exec 9>>\"$1\" && flock -w 60 9 && exec sleep 60", "sh"])
+            .args([
+                "-c",
+                "exec 9>>\"$1\" && flock -w 60 9 && exec sleep 60",
+                "sh",
+            ])
             .arg(&path)
             .spawn()
         else {
