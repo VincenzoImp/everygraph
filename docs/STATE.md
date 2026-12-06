@@ -25,16 +25,17 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at 804ee04a; it moves at the first green `dev` run. Red on `dev`: the explain
-  golden transcripts on macOS and Windows (#688, #682; fixer at work). The nightly no-OOM
-  job (#657) waits for its first green night.
-- #689 `f1-35-ingest-planner` (part 1 of 3 of the planner's slice 7): review fixes at work.
-- #690 `f2-12-dictionary-untracked-heap`: approved; merges once its nightly-sizes run
-  (47586336659) is green.
-- #687 `m4-10-per-region-jobs`: review fixes at work.
-- `f2-40-frontier-per-level-cost`: in development.
-- Next, by chain: the rest of slice 7 (f1-35 parts 2 and 3), then f1-36; the streams
-  chain from f2-16; the map chain after m4-10; f2-07 (registry entries for built kernels).
+- `main` is at f767a1cd (promoted). The nightly no-OOM job (#657) waits for its first
+  green night.
+- #695 + #697 `f2-40-frontier-per-level-cost`: review fixes at work; they merge after
+  their no-OOM run (47595849439).
+- #699 `m4-11-labelled-binning`: in review. Left on #182 for the coordinator's window:
+  the Friendster hash and layout groups.
+- `f1-35-ingest-planner` (part 2 of 3 of slice 7: the cut as the checkpoint): in
+  development. Part 1 merged as #689.
+- `f2-21` (cgroup monitor): in development.
+- Next, by chain: part 3 of slice 7, then f1-36; the streams chain from f2-16; the map
+  chain after m4-11; f2-07 (registry entries for built kernels).
 
 ## Waiting on the owner's hands
 
