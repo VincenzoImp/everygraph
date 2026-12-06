@@ -446,6 +446,8 @@ impl Marks {
             }
             for w in bits(word * 64, x) {
                 if below.is_empty() {
+                    #[cfg(test)]
+                    tests::VISITED.set(tests::VISITED.get() + 1);
                     f(w)?;
                 } else {
                     down(below, take, w, f)?;
@@ -811,9 +813,15 @@ impl<'g> NodeList<'g> {
 mod tests {
     //! Every `unsafe` block of the module, reached from safe code (and run under Miri).
 
+    use std::cell::Cell;
     use std::sync::atomic::Ordering::Relaxed;
 
     use super::*;
+
+    thread_local! {
+        /// The words of level 0 that `Marks::for_each_low` has visited on this thread.
+        pub(super) static VISITED: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn nodes_index_state_of_their_plan() {
@@ -922,19 +930,27 @@ mod tests {
         }
     }
 
-    /// `sparse` stops counting past `SPARSE_WORDS` marked words, and a set of more is
-    /// still listed and cleared whole.
+    /// `sparse` counts up to `SPARSE_WORDS` marked words and stops at the word of level 0
+    /// that holds one more, and a set of more is still listed and cleared whole.
     #[test]
     #[cfg_attr(miri, ignore = "a walk of thousands of words")]
     fn dense_marks_list_whole() {
         let memory = Memory::unlimited();
+        // Marked words 0 to `k - 1`, 64 to a word of level 0, in a set of 1,024 such words.
+        for k in [SPARSE_WORDS, SPARSE_WORDS + 1, 1 << 16] {
+            let marks = Marks::new(&memory, 1 << 16).unwrap();
+            (0..k).for_each(|w| marks.mark(w));
+            VISITED.set(0);
+            let sum = marks.sparse(|_| 1);
+            assert_eq!(sum, (k <= SPARSE_WORDS).then_some(k), "{k} words");
+            let visited = k.min(SPARSE_WORDS + 1).div_ceil(64);
+            assert_eq!(VISITED.get(), visited, "the walk stops: {k} words");
+        }
         let mut marks = Marks::new(&memory, 1 << 16).unwrap();
         for w in (0..1 << 16).step_by(7) {
             marks.mark(w);
         }
-        let walked = std::cell::Cell::new(0);
-        assert_eq!(marks.sparse(|_| walked.replace(walked.get() + 1)), None);
-        assert!(walked.get() <= SPARSE_WORDS, "the walk stops: {walked:?}");
+        assert_eq!(marks.sparse(|_| 1), None);
         let mut listed = 0;
         marks.for_each_marked(false, |w| {
             assert_eq!(w % 7, 0);
