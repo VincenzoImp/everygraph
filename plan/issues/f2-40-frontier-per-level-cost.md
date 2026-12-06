@@ -13,13 +13,16 @@ labels: type:feature, area:algorithms, P1, risk:medium, size:M
 
 **Also here: the task cut of node sets** (PR #662). Parallel passes over a node set cut one task per 2^18 nodes: 4 tasks on web-google, 12 on orkut. One task per 2^14 nodes gave SSSP on web-google at 16 threads 0.763 [0.596, 0.937] of the time of PR #662's branch, but on europe-osm, with about 3,000 mostly empty tasks per pass, the median was 1.18 of `main`'s (exploratory). Cutting tasks by marked words instead of node ranges serves both.
 
-**Acceptance criteria**
-- [ ] The per-level cost before and after on europe-osm and roadNet-CA (instructions per level), and the ratio to GAP, exploratory, with the commands
-- [ ] No loss on a social graph (orkut) and on a path; the same parents and distances at every thread count
-- [ ] The gap that remains has its cause recorded
-- [ ] A unit test of the marks alone at words 0, 1, 64, 65, 4096, 4097, 2^18, 2^18 + 1, 2^24, 2^24 + 1 and 2^26: the level lengths, the bytes `Counts::node_set` declares, the marked words listed, every level empty after `clear`
-- [ ] The claim rule of BFS is a small type tested without a race: a later smaller frontier node replaces the parent, and the node is closed at the next level; the race test stays as the end-to-end check
-- [ ] ADR 0014 states the measured cost of parents
+**Acceptance criteria** (the first six met in PRs #695 and #697)
+- [x] The per-level cost before and after on europe-osm and roadNet-CA (instructions per level), and the ratio to GAP, exploratory, with the commands
+- [x] No loss on a social graph (orkut) and on a path; the same parents and distances at every thread count
+- [x] The gap that remains has its cause recorded
+- [x] A unit test of the marks alone at words 0, 1, 64, 65, 4096, 4097, 2^18, 2^18 + 1, 2^24, 2^24 + 1 and 2^26: the level lengths, the bytes `Counts::node_set` declares, the marked words listed, every level empty after `clear`
+- [x] The claim rule of BFS is a small type tested without a race: a later smaller frontier node replaces the parent, and the node is closed at the next level; the race test stays as the end-to-end check
+- [x] ADR 0014 states the measured cost of parents
 - [ ] Parallel passes over a node set cut their tasks by marked words: SSSP on web-google at 16 threads and europe-osm, interleaved A/B, no loss on either
+- [ ] The frontier driver's per-list instructions come close to GAP's (about 280 a list on roadNet-CA against GAP's 73 after PRs #695 and #697), or the cause of the gap is recorded
+- [ ] One locked update per claimed node in BFS: a per-task buffer of claimed nodes, or the next set written without `fetch_or` returning the old word; interleaved A/B on roadNet-CA and orkut
+- [ ] `Frontier::rounds` (SSSP, k-core, SCC) on two node sets as `Traversal` does: no serial listing, and 4 bytes a node less; interleaved A/B, the same results at every thread count
 
 **Depends on** {{#f2-04-bfs-parents}}
