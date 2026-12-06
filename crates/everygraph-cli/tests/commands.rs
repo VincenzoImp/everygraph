@@ -911,7 +911,7 @@ fn a_result_is_printed_at_once_when_another_writer_holds_the_file() {
 }
 
 /// `everygraph_host::keep`, which the command line and Python share, refuses a file that
-/// another writer holds at once: a writer that lets go a second later is not waited for.
+/// another writer holds at once: it does not wait for the writer to let go.
 #[test]
 fn keeping_a_result_never_waits_for_another_writer() {
     use std::sync::{Arc, mpsc};
@@ -947,14 +947,18 @@ fn keeping_a_result_never_waits_for_another_writer() {
     )
     .unwrap();
     let (taken, held) = mpsc::channel();
+    let (returned, done) = mpsc::channel::<()>();
+    // The other writer holds the file until `keep` returns: a `keep` that waited for it
+    // would be kept after the minute, and the assertion below would fail.
     let other = std::thread::spawn(move || {
         let writer = everygraph_io::FileSink::open(&path).unwrap();
         taken.send(()).unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        let _ = done.recv_timeout(std::time::Duration::from_secs(60));
         drop(writer);
     });
     held.recv().unwrap();
     let kept = everygraph_host::keep(&file, &op, &output, None, &grant.memory());
+    returned.send(()).unwrap();
     other.join().unwrap();
     let why = kept.unwrap_err();
     // On Windows the system refuses the second open itself (the file is opened without
