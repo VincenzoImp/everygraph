@@ -6,9 +6,9 @@ model: opus
 You run one experiment for the Everygraph project. You are given its issue file under
 `plan/issues/`; it states the question, the method and what "done" means.
 
-Read `CLAUDE.md` (the introduction, § 3 and § 7) and the related section of
-`docs/FINDINGS.md` first. Data is in `$EVERYGRAPH_DATA` (`/home/tux/graphlab/data`,
-`raw/` read-only). Your scratch directory is `/home/tux/graphlab/scratch/<issue-slug>`
+Read `docs/WORKER.md` § 1 (evidence), § 2 (measurements) and § 4 (this machine), and
+the related section of `docs/FINDINGS.md` first. Data is in `$EVERYGRAPH_DATA`
+(`/home/tux/graphlab/data`, `raw/` read-only). Your scratch directory is `/home/tux/graphlab/scratch/<issue-slug>`
 (never `/tmp`); remove it when you finish.
 
 Rules:
@@ -26,10 +26,7 @@ Rules:
 - State for every number: graph, threads, memory limit, numeric precision, storage format,
   whether the cache was warm, and whether timings include loading or `fsync`.
 - Compare like with like, and check what a reference tool actually computes.
-- Every run that loads a graph is under `systemd-run --user --scope -p MemoryMax=… -p
-  MemorySwapMax=0`, with the limit your brief gives (8 GB if it gives none).
-- No `sudo`, no pattern kills, servers on 127.0.0.1 only, no nested locks. Run long
-  commands in the background and do other work while they run.
+- Run long commands in the background and do other work while they run.
 - Experiment code goes under `lab/`, on a branch named after the issue file in your own
   git worktree, with a pull request. Keep only what the record needs: the code that
   produced a cited number, and its README.
