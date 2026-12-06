@@ -272,13 +272,19 @@ fn parse(text: &str, path: &Path) -> io::Result<u64> {
 /// A field of `/proc/meminfo`, in bytes (the file gives kB).
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn meminfo_field(meminfo: &str, name: &str) -> io::Result<u64> {
+    kib_field(meminfo, "/proc/meminfo", name)
+}
+
+/// A field `name: N kB` of `text`, the contents of the file `file` of `/proc`, in bytes.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn kib_field(text: &str, file: &str, name: &str) -> io::Result<u64> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("/proc/meminfo: no readable {name} line"),
+            format!("{file}: no readable {name} line"),
         )
     };
-    let line = meminfo
+    let line = text
         .lines()
         .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))
         .ok_or_else(invalid)?;
@@ -290,6 +296,62 @@ fn meminfo_field(meminfo: &str, name: &str) -> io::Result<u64> {
         .parse()
         .map_err(|_| invalid())?;
     kib.checked_mul(1024).ok_or_else(invalid)
+}
+
+/// The most memory the process has held, as its operating system counts it: what a
+/// run writes in its record beside its ledger's peak (ADR 0030). It is not the same
+/// figure on every system, so it comes with its [`PeakKind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessPeak {
+    /// What is counted.
+    pub kind: PeakKind,
+    /// The peak, in bytes.
+    pub bytes: u64,
+}
+
+/// What a [`ProcessPeak`] counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeakKind {
+    /// The resident pages, those of mapped files included: `VmHWM` of
+    /// `/proc/self/status` on Linux, `resident_size_peak` of `task_info` on macOS.
+    Resident,
+    /// The commit charge, the private memory the system promised the process:
+    /// `PeakPagefileUsage` of `GetProcessMemoryInfo` on Windows, which a job object's
+    /// limit on each process bounds.
+    Commit,
+}
+
+impl PeakKind {
+    /// The name in a record: `peak resident` or `peak commit`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Resident => "peak resident",
+            Self::Commit => "peak commit",
+        }
+    }
+}
+
+/// The process's peak so far ([`ProcessPeak`]); `None` where the system does not say or
+/// the query fails.
+#[must_use]
+pub fn process_peak() -> Option<ProcessPeak> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let peak = read(Path::new("/proc/self/status"))
+        .and_then(|status| kib_field(&status, "/proc/self/status", "VmHWM"))
+        .map(|bytes| (PeakKind::Resident, bytes));
+    #[cfg(target_os = "macos")]
+    let peak = crate::sys::mach_peak_resident().map(|bytes| (PeakKind::Resident, bytes));
+    #[cfg(windows)]
+    let peak = crate::sys::windows_peak_commit().map(|bytes| (PeakKind::Commit, bytes));
+    #[cfg(not(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )))]
+    let peak: io::Result<(PeakKind, u64)> = Err(io::ErrorKind::Unsupported.into());
+    peak.ok().map(|(kind, bytes)| ProcessPeak { kind, bytes })
 }
 
 /// `statfs` types of the file systems held in memory (Linux `magic.h`: tmpfs, ramfs).

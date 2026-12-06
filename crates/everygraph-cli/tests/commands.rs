@@ -246,18 +246,31 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     assert!(measured["regime"].is_string(), "{measured}");
     assert!(measured["peak_memory_bytes"].as_u64().unwrap() > 0);
     assert!(measured["wall_ns"].as_u64().is_some());
+    // The process's own peak, as its system counts it, beside the ledger's.
+    let kind = if cfg!(windows) {
+        "peak commit"
+    } else {
+        "peak resident"
+    };
+    assert_eq!(measured["process_peak_kind"], kind, "{measured}");
+    assert!(measured["process_peak_bytes"].as_u64().unwrap() > 0);
     let out = run(&dir, &["run", "pagerank", "g.eg", "--json"]);
     let served = document(&out);
     schema::check("result", &served).unwrap();
     assert_eq!(served["cached"], true);
     assert_eq!(served["meta"]["cached"], true);
     assert_eq!(served["rows"], computed["rows"]);
-    // Read back from the file, the meta is the same but for `cached` (#248).
+    // Read back from the file, the meta is the same but for `cached` (#248) and the peak
+    // of the process that computed it, which the file does not keep.
     let without_cached = |d: &Value| {
         let mut meta = d["meta"].clone();
         meta.as_object_mut().unwrap().remove("cached");
+        let run = meta["run"].as_object_mut().unwrap();
+        run.remove("process_peak_bytes");
+        run.remove("process_peak_kind");
         meta
     };
+    assert!(served["meta"]["run"]["process_peak_bytes"].is_null());
     assert_eq!(without_cached(&served), without_cached(&computed));
     let verified = run(&dir, &["verify", "g.eg", "--deep"]);
     assert_eq!(verified.status.code(), Some(0), "{}", stdout(&verified));

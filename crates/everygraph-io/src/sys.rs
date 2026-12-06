@@ -17,8 +17,10 @@
 //! pointers to two local structures of the layout it is told, `mincore` the address
 //! of a live raw map, whose bytes nothing reads, and a local array of a byte per page,
 //! and `clock_gettime` a local `timespec`. The Windows calls of [`windows_memory`] and
-//! the macOS calls of [`mach_memory`] pass a pointer to a local structure of the size
-//! they are told, and `GetThreadTimes` pointers to four local `FILETIME`s.
+//! the macOS calls of [`mach_memory`] and the process's peaks of [`windows_peak_commit`]
+//! and [`mach_peak_resident`] pass a pointer to a local structure of the size they are
+//! told, and `GetThreadTimes` pointers to four local `FILETIME`s. `malloc_trim` takes an
+//! integer ([`trim_heap`]).
 //!
 //! Miri test: none possible. Miri cannot run foreign calls or map files, nor model the
 //! real hazard of a map, a writer outside the process (accepted in the review of PR
@@ -31,9 +33,10 @@
 //! `tests/container.rs` (the lock across processes,
 //! `a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9`, and a range
 //! map against another process's commits); and, on the macOS and Windows runners of
-//! `ci.yml`'s platforms job, `tests/memory_query.rs` (the figures against `sysctl` and
-//! `vm_stat`, and against `GlobalMemoryStatusEx`), `tests/commit_limit.rs` and
-//! `tests/job_memory_limit.rs`.
+//! `ci.yml`'s platforms job, `tests/memory_query.rs` (the process's peak against an array
+//! it wrote, the figures against `sysctl` and `vm_stat`, and against
+//! `GlobalMemoryStatusEx`), `tests/commit_limit.rs` and `tests/job_memory_limit.rs`.
+//! `malloc_trim` is reached by `everygraph-cli`'s runs, through the monitor.
 //!
 //! Platforms: Linux and Android bypass the page cache with `O_DIRECT`, macOS and iOS
 //! with `F_NOCACHE` (no `O_DIRECT` there), Windows with `FILE_FLAG_NO_BUFFERING`.
@@ -790,6 +793,30 @@ fn job_limit(
     (limit, left)
 }
 
+/// The most commit charge this process has held (`PeakPagefileUsage` of
+/// `GetProcessMemoryInfo`): the private memory Windows promised it, which a job's limit
+/// on each process bounds.
+#[cfg(windows)]
+pub(crate) fn windows_peak_commit() -> io::Result<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("a small structure"),
+        ..PROCESS_MEMORY_COUNTERS::default()
+    };
+    // SAFETY: no argument; the pseudo handle of the calling process needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    // SAFETY: a live process handle; `counters` is a live structure whose `cb` is its
+    // size, as passed.
+    if unsafe { K32GetProcessMemoryInfo(process, &mut counters, counters.cb) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(counters.PeakPagefileUsage as u64)
+}
+
 /// The virtual-memory counts of a Mach host, in pages (`vm_statistics64` of
 /// `mach/vm_statistics.h`, through its first revision: every macOS since 10.9 fills it,
 /// and a later system fills no more than the count it is given).
@@ -916,6 +943,83 @@ pub(crate) fn mach_memory() -> io::Result<everygraph_core::SystemMemory> {
     Ok(everygraph_core::SystemMemory::new(
         total, available, None, None,
     ))
+}
+
+/// The first revision of a task's virtual-memory counts (`task_vm_info` of
+/// `mach/task_info.h`, up to `phys_footprint`: `TASK_VM_INFO_REV0_COUNT`), in bytes.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+struct TaskVmInfo {
+    virtual_size: u64,
+    region_count: i32,
+    page_size: i32,
+    resident_size: u64,
+    resident_size_peak: u64,
+    device: u64,
+    device_peak: u64,
+    internal: u64,
+    internal_peak: u64,
+    external: u64,
+    external_peak: u64,
+    reusable: u64,
+    reusable_peak: u64,
+    purgeable_volatile_pmap: u64,
+    purgeable_volatile_resident: u64,
+    purgeable_volatile_virtual: u64,
+    compressed: u64,
+    compressed_peak: u64,
+    compressed_lifetime: u64,
+}
+
+// `TASK_VM_INFO_REV0_COUNT`: 36 integers of 4 bytes.
+#[cfg(target_os = "macos")]
+const _: () = assert!(size_of::<TaskVmInfo>() == 36 * 4);
+
+/// The most resident memory this process has held (`resident_size_peak` of
+/// `task_info(TASK_VM_INFO)`), pages of mapped files included.
+#[cfg(target_os = "macos")]
+pub(crate) fn mach_peak_resident() -> io::Result<u64> {
+    /// `TASK_VM_INFO` of `mach/task_info.h`.
+    const TASK_VM_INFO: u32 = 22;
+    unsafe extern "C" {
+        fn task_info(task: u32, flavor: u32, info: *mut i32, count: *mut u32) -> i32;
+    }
+    let mut info = TaskVmInfo::default();
+    let asked =
+        u32::try_from(size_of::<TaskVmInfo>() / size_of::<i32>()).expect("a small structure");
+    let mut count = asked;
+    // SAFETY: the task port of this process is a static of the C library, set before
+    // `main`; `info` is a live structure of `count` integers, which the call fills at
+    // most.
+    let read = unsafe {
+        task_info(
+            mach_task_self_,
+            TASK_VM_INFO,
+            (&raw mut info).cast(),
+            &raw mut count,
+        )
+    };
+    if read != 0 {
+        return Err(io::Error::other(format!("task_info: Mach error {read}")));
+    }
+    if count < asked {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("task_info: {count} of {asked} counts"),
+        ));
+    }
+    Ok(info.resident_size_peak)
+}
+
+/// Has glibc give back to the system the free memory of its heaps (`malloc_trim(0)`);
+/// elsewhere, and under Miri, nothing.
+pub(crate) fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu", not(miri)))]
+    // SAFETY: no pointer; glibc's own locks guard its arenas.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 #[cfg(test)]

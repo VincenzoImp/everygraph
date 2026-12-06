@@ -179,25 +179,16 @@ impl Shelf {
             .fetch_add(everygraph_core::widen(len), Ordering::Relaxed);
         true
     }
-}
 
-/// The kept blocks, and the bytes written to files and not yet on the drive
-/// ([`written`]): both are memory the process holds beside its ledger and can give back.
-impl Kept for Shelf {
-    fn bytes(&self) -> u64 {
-        self.bytes.load(Ordering::Relaxed) + written::unsynced()
-    }
-
-    fn give_back(&self, bytes: u64) {
+    /// Unmaps kept blocks, the largest first (the fewest maps to undo), until `bytes` are
+    /// unmapped or none is left; returns the bytes unmapped.
+    fn unmap(&self, bytes: u64) -> u64 {
         let mut given = 0;
         while given < bytes {
-            // The largest first: the fewest maps to undo.
             let block = {
                 let mut blocks = self.lock();
                 let Some((at, _)) = blocks.iter().enumerate().max_by_key(|(_, b)| b.len) else {
-                    // A writeback that fails here fails the next write of its file.
-                    let _ = written::give_back(bytes - given);
-                    return;
+                    break;
                 };
                 blocks.swap_remove(at)
             };
@@ -208,6 +199,23 @@ impl Kept for Shelf {
             unsafe { sys::unmap_block(block.start, block.len) };
             given += len;
         }
+        given
+    }
+}
+
+/// The kept blocks, and the bytes written to files and not yet on the drive
+/// ([`written`]): both are memory the process holds beside its ledger and can give back.
+impl Kept for Shelf {
+    fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed) + written::unsynced()
+    }
+
+    fn give_back(&self, bytes: u64) {
+        let given = self.unmap(bytes);
+        if given < bytes {
+            // A writeback that fails here fails the next write of its file.
+            let _ = written::give_back(bytes - given);
+        }
     }
 
     fn room(&self, bytes: u64) {
@@ -217,6 +225,18 @@ impl Kept for Shelf {
             bytes.saturating_sub(self.bytes.load(Ordering::Relaxed))
         });
     }
+}
+
+/// Bytes of the kept blocks alone: anonymous memory, unlike the written bytes that
+/// [`PAGES`] counts with them.
+pub(crate) fn kept_blocks() -> u64 {
+    SHELF.bytes.load(Ordering::Relaxed)
+}
+
+/// Unmaps every kept block, and returns their bytes. The written bytes stay: a
+/// writeback does not lower the process's anonymous memory.
+pub(crate) fn give_back_blocks() -> u64 {
+    SHELF.unmap(u64::MAX)
 }
 
 /// Whether a block of `layout` is mapped on its own.

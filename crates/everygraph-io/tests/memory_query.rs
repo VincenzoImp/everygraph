@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The memory query on the machine the test runs on, and the default budget from it
-//! (`docs/ux-contract.md` P-11). CI runs it on Linux, macOS and Windows runners; the
-//! Windows job objects with a memory limit are in `tests/commit_limit.rs` and
-//! `tests/job_memory_limit.rs`. On Windows the test reads the system's own figures
-//! with `unsafe` calls.
+//! (`docs/ux-contract.md` P-11), and the process's peak. CI runs it on Linux, macOS and
+//! Windows runners; the Windows job objects with a memory limit are in
+//! `tests/commit_limit.rs` and `tests/job_memory_limit.rs`. On Windows the test reads
+//! the system's own figures with `unsafe` calls.
 //!
 //! Why safe code is not enough: the oracle of the probe's Windows figures is
 //! `GlobalMemoryStatusEx` itself, a foreign call; the function `status` reads it into a
@@ -78,6 +78,32 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
         ranks.iter().copied().max(),
         len.checked_sub(1).map(|i| i as u64)
     );
+
+    // The process's peak, as the system counts it, holds the array it wrote: resident
+    // pages on Linux and macOS, commit charge on Windows. Once the array is freed and
+    // its block unmapped, the peak still holds it, and on Linux the process's anonymous
+    // memory no longer does: a current figure read as the peak would fail here.
+    let peak = everygraph_io::process_peak().expect("this platform reports its peak");
+    let kind = if cfg!(windows) {
+        everygraph_io::PeakKind::Commit
+    } else {
+        everygraph_io::PeakKind::Resident
+    };
+    assert_eq!(peak.kind, kind);
+    let bytes = (len * 8) as u64;
+    assert!(peak.bytes >= bytes, "{peak:?}, {len} words");
+    drop(ranks);
+    PAGES.give_back(u64::MAX);
+    // Linux reads its peak from counters that may lag by a batch per processor, so the
+    // peak is compared with the array, not with the peak read before.
+    let after = everygraph_io::process_peak().unwrap();
+    assert!(
+        after.bytes >= bytes,
+        "{after:?} after {peak:?}, {bytes} freed"
+    );
+    if let Some(anon) = everygraph_io::own_anon() {
+        assert!(anon < bytes, "{anon} anonymous bytes, {bytes} freed");
+    }
 }
 
 /// A platform with no memory query reports no figure, never a guess.

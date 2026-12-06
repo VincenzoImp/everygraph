@@ -24,6 +24,8 @@
 //! is not computed from it.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -49,6 +51,9 @@ pub struct MeasureOptions {
     pub timeout: Duration,
     /// A signal to send during the run (ux-contract C-4).
     pub interrupt: Option<Interrupt>,
+    /// A file to write the monitor's reading of the command's cgroup to at each sample
+    /// (`everygraph_io::Reading`), one JSON line each.
+    pub readings: Option<PathBuf>,
 }
 
 /// How the stop of an interrupted run went.
@@ -172,6 +177,27 @@ fn sample(cg: &Cgroup, peaks: &Mutex<Peaks>) {
         }
         p.last = Some((now, current));
     }
+}
+
+/// Writes the monitor's reading of the cgroup at `dir`, `after` the start, as one JSON
+/// line; a reading that fails writes nothing.
+fn write_reading(out: &mut impl std::io::Write, after: Duration, dir: &std::path::Path) {
+    let Ok(r) = everygraph_io::Reading::of(dir) else {
+        return;
+    };
+    let line = serde_json::json!({
+        "seconds": after.as_secs_f64(),
+        "current": r.current,
+        "anon": r.anon,
+        "pagetables": r.pagetables,
+        "kernel": r.kernel,
+        "shmem": r.shmem,
+        "refaults": r.refaults,
+        "major_faults": r.major_faults,
+        "some_us": r.some_us,
+        "full_us": r.full_us,
+    });
+    let _ignored = writeln!(out, "{line}");
 }
 
 /// Sends `sig` to every process of the cgroup but this one: what a terminal does to a
@@ -339,6 +365,12 @@ pub fn measure(host: &Host, opts: &MeasureOptions) -> Result<Measurement, String
 
     let peaks = Arc::new(Mutex::new(Peaks::default()));
     let stop = Arc::new(AtomicBool::new(false));
+    let mut readings = match &opts.readings {
+        Some(path) => Some(std::io::BufWriter::new(
+            std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )),
+        None => None,
+    };
     let sampler = {
         let (cg, peaks, stop, every) = (
             cg.clone(),
@@ -347,9 +379,16 @@ pub fn measure(host: &Host, opts: &MeasureOptions) -> Result<Measurement, String
             opts.sample_interval,
         );
         std::thread::spawn(move || {
+            let began = Instant::now();
             while !stop.load(Ordering::Relaxed) {
                 sample(&cg, &peaks);
+                if let Some(out) = &mut readings {
+                    write_reading(out, began.elapsed(), cg.dir());
+                }
                 std::thread::sleep(every);
+            }
+            if let Some(out) = &mut readings {
+                let _ignored = out.flush();
             }
         })
     };
