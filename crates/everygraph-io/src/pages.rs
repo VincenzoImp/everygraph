@@ -588,15 +588,16 @@ pub(crate) mod sys {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[cfg(unix)]
     use std::sync::atomic::AtomicBool;
 
-    /// Held by each test that maps blocks, so that the counts move only with its own.
+    /// Held by each test of the crate that maps blocks (here and in `heap`), so that
+    /// the counts move only with its own.
     static ALONE: Mutex<()> = Mutex::new(());
 
-    fn alone() -> MutexGuard<'static, ()> {
+    pub(crate) fn alone() -> MutexGuard<'static, ()> {
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -627,8 +628,7 @@ mod tests {
     /// While a kept block is unmapped, given back or cut to a request, the maps in use
     /// never count more than before or after: the block's bytes leave the kept count
     /// only once they have left the maps. The source of truth is the count when no unmap
-    /// runs. With the kept count lowered first, as in run 47673675906 of the no-OOM
-    /// job, the figure rose by the block's size.
+    /// runs.
     #[test]
     #[cfg(unix)]
     fn an_unmap_never_raises_the_maps_in_use() {
