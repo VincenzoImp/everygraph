@@ -1068,7 +1068,7 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
 /// more, and at that ledger the heap the build holds beyond what it reserved stays within
 /// the [`UNRESERVED`] bytes of [`every_reservation_of_a_build_covers_its_heap`] in every
 /// phase, while one byte less is refused at the cut. Where the build needs more before
-/// its cut (the dictionary, whose stage is the room it was built in), the ledger is the
+/// its cut (the dictionary), the ledger is the
 /// smallest from there that reaches the cut. Directed builds leave out the in-adjacency,
 /// whose transposition makes a cut of its own.
 #[test]

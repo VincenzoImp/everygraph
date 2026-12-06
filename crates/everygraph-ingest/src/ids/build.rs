@@ -46,6 +46,9 @@ const READ_WINDOW: usize = 256 << 10;
 /// with it a worker can always spill and go on, however the rest of the budget is
 /// shared out.
 const WORKER_BASE: u64 = TABLE_BASE + FLUSH_BYTES;
+/// What a phase-C bucket holds beside its write buffer, at most: its spill writer, its
+/// source, its splitter and its counts in the vectors of the passes.
+const BUCKET_SMALL: usize = 512;
 /// Most workers a collector makes.
 const MAX_WORKERS: u64 = 1024;
 
@@ -54,6 +57,143 @@ const MAX_WORKERS: u64 = 1024;
 pub(crate) fn worker_cap(available: u64) -> u64 {
     (available / (32 * WORKER_BASE)).clamp(1, MAX_WORKERS)
 }
+/// What [`build_dictionary`] needs at the least, beside the blocks it reads
+/// ([`working_least`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Working {
+    /// While the blocks are read: one worker's base, or the bitmap.
+    pub(crate) collecting: u64,
+    /// Once they are given back: the smallest room in which the passes that make the
+    /// dictionary of the keys collected all fit.
+    pub(crate) building: u64,
+}
+
+/// A count of keys that follows their hashes (the sample, a part, a unit, a bucket
+/// between two keys of the sample), whose mean is `mean`: four standard deviations above
+/// it, and below it.
+fn above(mean: u64) -> u64 {
+    mean + 4 * mean.isqrt() + 4
+}
+
+fn below(mean: u64) -> u64 {
+    mean.saturating_sub(4 * mean.isqrt() + 4)
+}
+
+/// The form of a dictionary, for [`working_least`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// A bitmap of integer keys from 0, the largest this.
+    Dense(u32),
+    /// A hash function in `2^bits` parts, when it is built; before, the parts its sample
+    /// gives.
+    Hashed(Option<u32>),
+}
+
+/// The parts the sample of `keys` keys gives a hash function, as part bits: at the least
+/// and at the most, its count four standard deviations above and below its mean.
+fn part_bits_range(keys: u64) -> (u32, u32) {
+    let parts = |sampled: u64| part_bits_for(sampled << SAMPLE_BITS);
+    (
+        parts(below(keys >> SAMPLE_BITS)),
+        parts(above(keys >> SAMPLE_BITS)),
+    )
+}
+
+/// The most the hash function of `keys` keys holds in `2^bits` parts, or in as many as
+/// its sample may give: the start of each part's slots and the parts.
+pub(crate) fn hashed_resident(keys: u64, bits: Option<u32>) -> u64 {
+    let parts = 1_u64 << bits.unwrap_or(part_bits_range(keys).1);
+    // Each part rounds its buckets and its slots up, and has its own header.
+    Part::bytes_for(u32::try_from(keys).unwrap_or(u32::MAX)) + parts * (Part::bytes_for(1) + 4)
+}
+
+/// What [`build_dictionary`] needs at the least for `keys` distinct keys of `key_bytes`
+/// bytes each on average, in the `form` given, by the sizes its passes take; counts that
+/// follow the keys' hashes are taken four standard deviations above their mean.
+pub(crate) fn working_least(keys: u64, key_bytes: u64, form: Form) -> Working {
+    let bits = match form {
+        Form::Dense(largest) => {
+            let held = DenseBits::bytes_through(largest);
+            return Working {
+                collecting: held + WORKER_BASE,
+                building: held + RankBitmap::bytes(DenseBits::words_through(largest)),
+            };
+        }
+        Form::Hashed(bits) => bits,
+    };
+    let fits = |room| hashed_needs(keys, key_bytes, room, bits) <= room;
+    let mut high = hashed_needs(keys, key_bytes, 0, bits).max(1);
+    while !fits(high) {
+        high = high.saturating_mul(2);
+    }
+    let mut low = 0;
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if fits(mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    Working {
+        collecting: WORKER_BASE,
+        building: high,
+    }
+}
+
+/// The most the hashed form of `keys` keys of `key_bytes` bytes each holds, pass by
+/// pass, once the keys are collected, when it starts with `room` bytes free, in `2^bits`
+/// parts or in as many as its sample may give: the sizes [`Collector::finish`] and
+/// [`Distinct::build`] take.
+fn hashed_needs(keys: u64, key_bytes: u64, room: u64, bits: Option<u32>) -> u64 {
+    let sampled = above(keys >> SAMPLE_BITS);
+    let sample = sample_bytes(index(sampled), index(sampled * key_bytes));
+    let finish = WORKER_BASE
+        + widen(READ_WINDOW)
+        + Table::bytes_for(sampled, sampled * key_bytes).1
+        + sample;
+    // Phase B: the parts of each unit solved, the keys sent to their buckets. The
+    // fewer parts a smaller sample gives make the larger units.
+    let estimate = sampled << SAMPLE_BITS;
+    let fewest = bits.unwrap_or(part_bits_range(keys).0);
+    let (parts, units) = (1_u64 << fewest, 1_u64 << fewest.min(FINE_BITS));
+    let per_unit = parts / units;
+    let task_bytes = (room.saturating_sub(sample) / 8).clamp(1 << 20, 1 << 30);
+    let record_c = 8 + 4 + 4 + 4 + key_bytes;
+    let buckets = (estimate * record_c * 3)
+        .div_ceil(task_bytes)
+        .clamp(1, sampled + 1);
+    let part_keys = above(keys / parts).min(keys);
+    let held = sample + buckets * widen(WRITE_BUFFER + BUCKET_SMALL) + hashed_resident(keys, bits);
+    let unit_keys = above(keys / units).min(keys);
+    let part_keys = u32::try_from(part_keys).unwrap_or(u32::MAX);
+    let header = widen(located_header(IdOrder::FirstAppearance, None));
+    let (table, growing) = Table::bytes_for(unit_keys, unit_keys * key_bytes);
+    let solved = unit_keys * 16
+        + per_unit * 24
+        + Part::solver_bytes(part_keys)
+        + per_unit * Part::bytes_for(part_keys)
+        + unit_keys * (header + key_bytes)
+        + (buckets + 1) * 32
+        + per_unit * 12;
+    let unit = (widen(READ_WINDOW) + growing).max(table + solved);
+    // Phase C: each bucket sorted, its ids given, its records sent to phase D's ranges.
+    let per_range = (task_bytes / 3 / (8 + key_bytes)).max(1 << 12);
+    let ranges = keys.div_ceil(per_range).max(1);
+    let writers = (ranges + 4) * widen(WRITE_BUFFER);
+    let bucket_keys = (above(sampled / buckets) << SAMPLE_BITS).min(keys);
+    let bucket = bucket_keys
+        * (header + key_bytes + widen(size_of::<Located<'_>>()) + key_bytes + 16)
+        + ranges * 32
+        + widen(MAX_KEY_BYTES)
+        + (1 << 12);
+    // Phase D: each range of records loaded and placed.
+    let range = above(keys / ranges) * (8 + key_bytes) * 3 + (1 << 16);
+    finish
+        .max(held + unit)
+        .max(held + writers + bucket.max(range))
+}
+
 /// Invalid keys kept as examples (the ones at the smallest positions).
 const MAX_EXAMPLES: usize = 16;
 /// Hash seeds tried before [`DictionaryError::NoHashFunction`].
@@ -974,6 +1114,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
             + size_of::<Sc::Source>()
             + size_of::<Splitter<'_>>()
             + 3 * 8;
+        debug_assert!(per_bucket <= WRITE_BUFFER + BUCKET_SMALL);
         let _bucket_buffers = Reservation::new(
             self.accountant,
             "id dictionary write buffers",
@@ -1015,8 +1156,11 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
             "id dictionary distinct keys",
             &unit_tasks,
             // A guess, the task reserves what it really needs as it goes: the unit's
-            // share of the sampled keys, at the memory per key the task needs.
-            |&u| unit_sampled[u] * (100 + 2 * avg_key) + (1 << 16),
+            // share of the sampled keys, at the memory per key the task needs, and no
+            // more than the budget has left, so that a lone task needs only what it uses.
+            |&u| {
+                (unit_sampled[u] * (100 + 2 * avg_key) + (1 << 16)).min(self.accountant.available())
+            },
             |&u, grant| self.unit_task(u, fine_per_unit, part_bits, unit_bits, &splitters, grant),
             |_, out: UnitOut<'a>| {
                 unit_base.push(u32::try_from(total).map_err(|_| super::too_many_nodes(total))?);
@@ -1487,23 +1631,34 @@ fn parse_located(
     Ok(items)
 }
 
-/// Reads `source` in pieces of `record` bytes (a few thousand at a time) and calls `f`
-/// with each piece's first record index and bytes. Holds a buffer of about 1 MiB, from
-/// `pages`.
+/// Reads `source` in pieces of `record` bytes (a few thousand at a time, at most 1 MiB)
+/// and calls `f` with each piece's first record index and bytes: from the source's own
+/// memory when it holds its bytes there, else through a buffer of one piece, reserved
+/// against `accountant` while it reads.
 pub(crate) fn for_each_record_chunk(
     source: &dyn ByteSource,
     record: usize,
-    pages: Pages,
+    accountant: &dyn MemoryAccountant,
     mut f: impl FnMut(u64, &[u8]) -> Result<(), DictionaryError>,
 ) -> Result<(), DictionaryError> {
-    let per_read = ((1 << 20) / record.max(1)).max(1);
-    let total = source.len() / widen(record.max(1));
-    let mut buf = filled(pages, per_read * record, 0_u8)?;
+    let record = record.max(1);
+    let total = source.len() / widen(record);
+    let per_read = index(total.min(widen(((1 << 20) / record).max(1))));
+    let held = source.as_slice();
+    let buffer = if held.is_some() { 0 } else { per_read * record };
+    let _buffer = Reservation::new(accountant, "id dictionary read buffer", widen(buffer))?;
+    let mut buf = filled(accountant.pages(), buffer, 0_u8)?;
     let mut i = 0_u64;
     while i < total {
         let count = index((total - i).min(widen(per_read)));
-        let bytes = &mut buf[..count * record];
-        source.read_at(i * widen(record), bytes)?;
+        let (at, len) = (i * widen(record), count * record);
+        let bytes = match held {
+            Some(all) => &all[index(at)..index(at) + len],
+            None => {
+                source.read_at(at, &mut buf[..len])?;
+                &buf[..len]
+            }
+        };
         f(i, bytes)?;
         i += widen(count);
     }

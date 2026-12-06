@@ -1342,3 +1342,37 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    /// A dictionary builds in the least its model names (`build::working_least`): text
+    /// keys of 1 to 15 bytes and sparse integers, hashed, up to 200,000 keys, and integers
+    /// in a bitmap; the source holds no block in the budget.
+    #[test]
+    fn a_dictionary_builds_in_the_least_its_model_names(
+        n in 1_u64..200_000,
+        form in 0_u8..3,
+        width in 1_usize..16,
+    ) {
+        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
+        let (column, keys): (ColumnType, Vec<In>) = match form {
+            0 => (ColumnType::Utf8, (0..2 * n).map(|i| text(format!("{:0>width$}", spread(i)))).collect()),
+            1 => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * 1_000_003)).collect()),
+            _ => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i))).collect()),
+        };
+        let source = Keys { column, keys, chunk: 4096 };
+        // Text of digits may be detected as integers, of 8 bytes once normalized.
+        let key_bytes = if form == 0 { u64::try_from(width.max(n.to_string().len()).max(8)).unwrap() } else { 8 };
+        let largest = (form == 2).then(|| u32::try_from(n - 1).unwrap());
+        let form = largest.map_or(build::Form::Hashed(None), build::Form::Dense);
+        let least = build::working_least(n, key_bytes, form);
+        let budget = Budget::new(least.collecting.max(least.building));
+        let options = BuildOptions {
+            max_keys: Some(2 * n),
+            dense: largest.is_some(),
+            ..BuildOptions::default()
+        };
+        let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+        prop_assert!(built.is_ok(), "{:?} in {:?}: {:?}", n, least, built.err());
+    }
+}

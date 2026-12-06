@@ -4,23 +4,18 @@
 //! itself applies: the holders the planner plans a build with
 //! (`everygraph_engine::planner::build`, `docs/ux-contract.md` § 3.6, `holders`).
 
-use std::cmp::Ordering;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
 use everygraph_core::{ByteSource, Rounding, widen};
 
 use super::columns::{FromRow, Tagged};
 use super::fill::SPILL_BUFFER;
-use super::layout::{Costs, Layout, Work};
+use super::layout::{Costs, Holders, Layout, Work};
 use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows};
 use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
-use crate::ids::{KeyKind, resident_least};
+use crate::ids::{KeyKind, Working, resident_least, working_for};
 use crate::text::{Ids, TextError, TextReader};
-
-/// The identifier dictionary's smallest working set: the table of its dense bitmap
-/// (65,536 segment slots) and one worker's base, rounded up.
-const DICTIONARY_BYTES: u64 = 2 << 20;
 
 /// The input as sampled before the build.
 #[derive(Clone, Copy, Debug)]
@@ -38,8 +33,14 @@ pub struct Sample {
     pub edge_columns: bool,
     /// Distinct identifiers in the rows sampled: no more than the input's.
     pub distinct: u64,
+    /// The input's distinct identifiers: [`distinct`](Self::distinct) when the rows
+    /// sampled are the whole input, else an estimate from them ([`estimate`]).
+    pub nodes: u64,
     /// The largest identifier sampled, when every one is an integer of at least 0.
     pub largest: Option<u64>,
+    /// Bytes of an identifier as text, on average over the rows sampled; for integers,
+    /// those of the largest.
+    pub key_bytes: u64,
 }
 
 impl Sample {
@@ -54,7 +55,9 @@ impl Sample {
             piece_rows: widen(reader.piece_rows()),
             edge_columns: layout.weight.is_some() || layout.time.is_some(),
             distinct: 0,
+            nodes: 0,
             largest: None,
+            key_bytes: 0,
         }
     }
 
@@ -76,56 +79,106 @@ impl Sample {
         let rows = widen(batch.len());
         // The block's own columns are sorted in place; text identifiers are counted by a
         // hash each, as many bytes as the column's own ends, and a collision only lowers
-        // the count. Nothing else is allocated beside the block.
-        let (distinct, largest) = match (&mut batch.source, &mut batch.target) {
+        // the counts. Nothing else is allocated beside the block.
+        let digits = |m: Option<u64>| m.map_or(1, |m| m.checked_ilog10().map_or(1, |l| l + 1));
+        let (distinct, largest, key_bytes) = match (&mut batch.source, &mut batch.target) {
             (Ids::Integer(s), Ids::Integer(t)) => {
-                let distinct = count_distinct(s, t);
-                (distinct, s.last().max(t.last()).copied())
+                let distinct = frequencies(s, t);
+                let largest = s.last().max(t.last()).copied();
+                (distinct, largest, u64::from(digits(largest)))
             }
             (Ids::Signed(s), Ids::Signed(t)) => {
-                let distinct = count_distinct(s, t);
+                let distinct = frequencies(s, t);
                 let least = s.first().min(t.first()).copied().unwrap_or(0);
+                let most = s.first().min(t.first()).map(|m| m.unsigned_abs());
                 let largest = s.last().max(t.last()).and_then(|&m| u64::try_from(m).ok());
-                (distinct, largest.filter(|_| least >= 0))
+                let bytes = 1 + u64::from(digits(most.max(largest)));
+                (distinct, largest.filter(|_| least >= 0), bytes)
             }
             (Ids::String(s), Ids::String(t)) => {
+                let bytes: usize = s.iter().chain(t.iter()).map(<[u8]>::len).sum();
+                let key_bytes = widen(bytes).div_ceil(widen(s.len() + t.len()).max(1));
                 let hasher = BuildHasherDefault::<DefaultHasher>::default();
                 let mut hashes: Vec<u64> = s
                     .iter()
                     .chain(t.iter())
                     .map(|k| hasher.hash_one(k))
                     .collect();
-                (count_distinct(&mut hashes, &mut Vec::new()), None)
+                (frequencies(&mut hashes, &mut []), None, key_bytes)
             }
-            _ => (0, None),
+            _ => (Frequencies::default(), None, 0),
         };
         let blocks = widen(blocks);
         Ok(Some(Self {
-            distinct: widen(distinct),
+            distinct: distinct.distinct,
+            nodes: estimate(2 * rows, 2 * rows * blocks, distinct),
             largest,
+            key_bytes,
             ..Self::new(reader, rows.saturating_mul(blocks), blocks)
         }))
     }
 }
 
-/// The distinct values of `a` and `b` together; sorts both.
-fn count_distinct<T: Ord>(a: &mut Vec<T>, b: &mut Vec<T>) -> usize {
-    for v in [&mut *a, &mut *b] {
-        v.sort_unstable();
-        v.dedup();
-    }
-    let (mut i, mut j, mut both) = (0, 0, 0);
-    while i < a.len() && j < b.len() {
-        match a[i].cmp(&b[j]) {
-            Ordering::Less => i += 1,
-            Ordering::Greater => j += 1,
-            Ordering::Equal => {
-                both += 1;
-                (i, j) = (i + 1, j + 1);
-            }
+/// How often the values of `a` and `b` together are seen: the distinct values, those seen
+/// once and those seen twice. Sorts both.
+fn frequencies<T: Ord>(a: &mut [T], b: &mut [T]) -> Frequencies {
+    a.sort_unstable();
+    b.sort_unstable();
+    let (a, b) = (&*a, &*b);
+    let (mut i, mut j) = (0, 0);
+    let mut seen = Frequencies::default();
+    while let Some(value) = match (a.get(i), b.get(j)) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    } {
+        let start = i + j;
+        while a.get(i) == Some(value) {
+            i += 1;
+        }
+        while b.get(j) == Some(value) {
+            j += 1;
+        }
+        seen.distinct += 1;
+        match i + j - start {
+            1 => seen.once += 1,
+            2 => seen.twice += 1,
+            _ => {}
         }
     }
-    a.len() + b.len() - both
+    seen
+}
+
+/// How often the values of a sample are seen ([`frequencies`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct Frequencies {
+    distinct: u64,
+    once: u64,
+    twice: u64,
+}
+
+/// The distinct values among `total` values, from a sample of `n` of them seen as
+/// `seen` says: Chao's estimate of the values they are drawn from,
+/// `S = d + f1 (f1 − 1) / (2 (f2 + 1))`, and the values expected among `total` draws
+/// from `S`, `S (1 − e^(−total / S))`; between those of the sample and `total`.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "an estimate, held between two counts"
+)]
+fn estimate(n: u64, total: u64, seen: Frequencies) -> u64 {
+    let Frequencies {
+        distinct,
+        once,
+        twice,
+    } = seen;
+    if n == 0 || n >= total {
+        return distinct;
+    }
+    let (d, f1, f2) = (distinct as f64, once as f64, twice as f64);
+    let from = d + f1 * (f1 - 1.0).max(0.0) / (2.0 * (f2 + 1.0));
+    let among = from * (1.0 - everygraph_core::math::exp(-(total as f64) / from));
+    (among as u64).clamp(distinct, total)
 }
 
 /// A holder of a build's memory, as the build reserves it.
@@ -278,7 +331,8 @@ impl Shape {
 
 /// What a build of `sample` with `options` holds within a ledger of `ledger` bytes,
 /// stage by stage (`docs/ux-contract.md` § 3.6), before its input is read:
-/// - `identifiers`: the dictionary's working set, given back once it is built;
+/// - `identifiers`: the blocks the dictionary reads and its working set, as its passes
+///   take it at the least (`ids::working_least`), given back once it is built;
 /// - `counting`: the items of each node counted;
 /// - `filling`: the counts given back for the index, the items sent to their buckets, in
 ///   memory or to spill files;
@@ -288,10 +342,10 @@ impl Shape {
 /// The built dictionary's resident part lives from the counts to the end, the index from
 /// the cut.
 /// The rows are kept mapped through the second pass when the ledger has room for them.
-/// The holders that grow with the nodes have no bound before the input is read, and at
-/// least the identifiers of the sample. The items are elastic: what the budget does not
-/// hold goes to spill files, whose rounds only the cut knows: before it, one spill
-/// file's buffer and each thread's batch. The in-adjacency of a directed graph is
+/// The holders that grow with the nodes have no bound before the input is read: they
+/// take the identifiers the sample gives ([`Sample::nodes`]). The items are elastic:
+/// what the budget does not hold goes to spill files, whose rounds only the cut knows:
+/// before it, one spill file's buffer and each thread's batch. The in-adjacency of a directed graph is
 /// counted in the entries only: its items (one per pair or per event) and the memory
 /// left to sort them are not known before the out-adjacency is built.
 #[must_use]
@@ -312,7 +366,7 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
         cache_rows: TUNING.cache_rows,
     };
     let (threads, directed) = (options.threads.get(), options.graph.directed);
-    let nodes = sample.distinct;
+    let nodes = sample.nodes;
     let integers = options.ids.kind != Some(KeyKind::Bytes);
     let largest = sample.largest.filter(|_| integers);
     // The sample is the input when it is the only block.
@@ -323,9 +377,13 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
     let index = BuildNeed::per_node(INDEX, nodes.saturating_mul(INDEX_BYTES));
     let beside = digests + resident + shape.reading(threads, sizes) + counts;
     let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
+    let read = shape.sets(threads).saturating_mul(shape.set(0));
+    // An integer key is 8 bytes once normalized; a text key at most its text.
+    let key_bytes = sample.key_bytes.max(if integers { 8 } else { 1 });
+    let built = working_for(nodes, key_bytes, largest, sample.blocks <= 1);
     let working = BuildNeed {
         name: RESIDENT,
-        least: DICTIONARY_BYTES,
+        least: built.collecting.max(built.building.saturating_sub(read)),
         most: None,
         elastic: true,
     };
@@ -335,7 +393,7 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
         threads,
         Through {
             digests,
-            read: shape.sets(threads).saturating_mul(shape.set(0)),
+            read,
             working,
             dictionary,
             mapped: [mapped; 2],
@@ -463,6 +521,8 @@ pub struct Cut<'a> {
     /// What the ledger held at the cut for the digests, the dictionary's resident part
     /// and the item counts; what was free; and the ledger in all.
     pub(super) held: Held,
+    /// What building the dictionary needed at the least.
+    pub(super) working: Working,
 }
 
 /// What a build does at its cut with the rows its counting pass mapped and kept
@@ -522,26 +582,19 @@ impl Cut<'_> {
     /// `ledger` bytes, stage by stage, as [`needs`](crate::build::needs()) but from what
     /// was counted: every holder is exact, and the cut of the items is the one the build
     /// makes in that ledger, with the spill buffers it reserves, once it has done with
-    /// the mapped rows what `rows` says. The dictionary's working set is the room it was
-    /// built in, the ledger less the digests: it splits its work by what that room
-    /// leaves, so it is known to work in it, also on fewer threads, but not in less.
-    ///
-    /// # Panics
-    ///
-    /// Never: the build made its own cut of these counts before it gave them, and a cut
-    /// fails only on counts, never on a budget.
+    /// the mapped rows what `rows` says. The dictionary's working set is the least its
+    /// passes need with the blocks it reads on `threads` threads, at most the room it was
+    /// built in, the ledger less the digests, where it is known to work.
     #[must_use]
     pub fn needs(&self, threads: usize, ledger: u64, rows: MappedRows) -> BuildNeeds {
         let (shape, sizes, held) = (&self.shape, self.sizes, self.held);
-        let counts = ItemCounts::bytes_for(u64::from(self.nodes), self.directed);
-        let beside = held.digests + held.dictionary + shape.reading(threads, sizes) + counts;
-        let counted = shape.mapped(sizes, ledger.saturating_sub(beside));
-        let mapped = match rows {
-            MappedRows::Keep => counted,
-            MappedRows::GiveBack => 0,
-        };
-        // The blocks the dictionary reads are given back before it builds its parts.
-        let working = held.ledger.saturating_sub(held.digests);
+        let counted = self.mapped(threads, ledger, MappedRows::Keep);
+        let mapped = self.mapped(threads, ledger, rows);
+        // The dictionary was built in the ledger less the digests: it works there, and
+        // in the least its passes need with the blocks it reads on these threads.
+        let read = shape.sets(threads).saturating_mul(shape.set(0));
+        let least = (read + self.working.collecting).max(self.working.building);
+        let working = least.min(held.ledger.saturating_sub(held.digests));
         let [identifiers, mut counting, mut filling, mut writing] = before(
             shape,
             sizes,
@@ -556,32 +609,10 @@ impl Cut<'_> {
         );
         let index = BuildNeed::exact(INDEX, INDEX_BYTES * u64::from(self.nodes));
         counting.needs.push(BuildNeed::exact(COUNTS, held.counts));
-        // The cut, in what the ledger has left once the item counts are given back.
+        let cut = self.holders(threads, ledger, mapped);
         let sets = shape.sets(threads);
         let pieces = shape.piece_rows * sizes.row;
-        let reading = ledger.saturating_sub(
-            held.digests + held.dictionary + index.least + mapped + shape.reading(threads, sizes),
-        );
         let pages = self.text_bytes + pieces + shape.rounding.most(2);
-        let work = Work {
-            reading,
-            after: reading + sets * pages + mapped,
-            batches: widen(threads) * sizes.batch,
-            lists: list_buffers(sizes.columns),
-            transposition: self.transposition,
-            rounding: shape.rounding,
-        };
-        let cut = Layout::cut(
-            self.counts.values().into_iter().flatten(),
-            self.nodes,
-            usize::try_from(shape.blocks).unwrap_or(usize::MAX),
-            work,
-            (self.events, sizes.costs),
-            &self.tuning,
-            threads,
-        )
-        .expect("the build made a cut of these counts")
-        .holders();
         filling.needs.extend([
             index,
             BuildNeed::exact(SPILLS, cut.spill),
@@ -612,6 +643,53 @@ impl Cut<'_> {
                 1
             }),
         }
+    }
+
+    /// The mapped rows the build holds on `threads` threads within a ledger of `ledger`
+    /// bytes from its cut on, once it has done with them what `rows` says.
+    pub(super) fn mapped(&self, threads: usize, ledger: u64, rows: MappedRows) -> u64 {
+        let (shape, held) = (&self.shape, self.held);
+        let counts = ItemCounts::bytes_for(u64::from(self.nodes), self.directed);
+        let beside = held.digests + held.dictionary + shape.reading(threads, self.sizes) + counts;
+        match rows {
+            MappedRows::Keep => shape.mapped(self.sizes, ledger.saturating_sub(beside)),
+            MappedRows::GiveBack => 0,
+        }
+    }
+
+    /// What the cut of the items holds that the build makes on `threads` threads within
+    /// a ledger of `ledger` bytes, with `mapped` bytes of rows kept: the cut in what the
+    /// ledger has left once the item counts are given back. The build made its own cut of
+    /// these counts before it gave them, and a cut fails only on counts, never on a
+    /// budget.
+    pub(super) fn holders(&self, threads: usize, ledger: u64, mapped: u64) -> Holders {
+        let (shape, sizes, held) = (&self.shape, self.sizes, self.held);
+        let sets = shape.sets(threads);
+        let pieces = shape.piece_rows * sizes.row;
+        let index = INDEX_BYTES * u64::from(self.nodes);
+        let reading = ledger.saturating_sub(
+            held.digests + held.dictionary + index + mapped + shape.reading(threads, sizes),
+        );
+        let pages = self.text_bytes + pieces + shape.rounding.most(2);
+        let work = Work {
+            reading,
+            after: reading + sets * pages + mapped,
+            batches: widen(threads) * sizes.batch,
+            lists: list_buffers(sizes.columns),
+            transposition: self.transposition,
+            rounding: shape.rounding,
+        };
+        Layout::cut(
+            self.counts.values().into_iter().flatten(),
+            self.nodes,
+            usize::try_from(shape.blocks).unwrap_or(usize::MAX),
+            work,
+            (self.events, sizes.costs),
+            &self.tuning,
+            threads,
+        )
+        .expect("the build made a cut of these counts")
+        .holders()
     }
 
     /// The items of every node together.

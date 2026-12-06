@@ -64,7 +64,9 @@ use everygraph_core::{
 };
 use everygraph_format::adjacency::{AdjacencyEvents, AdjacencyIndex, EncodeError, FormatError};
 use everygraph_format::columns::ColumnError;
-use everygraph_format::container::{Container, ContainerError, Entry, Kind, Provenance, Writer};
+use everygraph_format::container::{
+    Container, ContainerError, Entry, HASH_CHUNK, Kind, Provenance, Writer,
+};
 use everygraph_format::identity::{self, DigestError};
 
 use crate::ids::{
@@ -1090,6 +1092,7 @@ where
         dictionary,
         ledger: memory.available() + digests + dictionary,
         in_adjacency,
+        working: input.dictionary.working(),
     };
     let nodes = input.dictionary.len();
     let directed = cx.graph.directed;
@@ -1242,7 +1245,10 @@ pub fn check<S: ByteSource>(
 
 fn check_all<S: ByteSource>(source: S, memory: &Memory) -> Result<Checked, BuildError> {
     let file = Container::open(source)?;
-    file.verify_all()?;
+    {
+        let _buffer = memory.reserve("checking", MemoryKind::Anonymous, widen(HASH_CHUNK))?;
+        file.verify_all()?;
+    }
     let stray = file.entries().iter().any(|e| {
         (e.kind == Kind::ADJACENCY_EVENTS) != (&*e.name == OUT_EVENTS || &*e.name == IN_EVENTS)
     });

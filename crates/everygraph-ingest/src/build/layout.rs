@@ -77,7 +77,7 @@ pub(super) struct Work {
 
 /// What the cut holds beside what the build held before it, stage by stage (the
 /// holders of `needs::Cut`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Holders {
     /// While the items are read: the spill files' write buffers and each thread's batch,
     /// when a round spills.

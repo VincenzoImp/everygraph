@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use everygraph_core::le::{array, u32_at, u64_at};
 use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
 
-use super::build::for_each_record_chunk;
+use super::build::{Form, Working, for_each_record_chunk, hashed_resident, working_least};
 use super::dense::{DenseBits, RankBitmap};
 use super::hash::{KeyHash, index};
 use super::kind::{
@@ -406,11 +406,11 @@ impl<S> std::fmt::Debug for Dictionary<'_, S> {
 
 /// The least a dictionary holds in memory while it lives ([`Dictionary::resident_bytes`]),
 /// when it has at least `keys` keys, the largest of them `largest` if they are integers
-/// from 0, and no other keys if `all`. A hash function of `keys` keys holds at least one
-/// part of them; a rank bitmap spans the largest key, and is chosen by the dense rule
-/// only if the keys are integers.
+/// from 0, and no other keys if `all`: the hash function of `keys` keys
+/// ([`hashed_resident`]), or a rank bitmap, which spans the largest key and is chosen by
+/// the dense rule only if the keys are integers.
 pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 {
-    let hashed = Part::bytes_for(u32::try_from(keys).unwrap_or(u32::MAX)) + 4;
+    let hashed = hashed_resident(keys, None);
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
         return hashed;
     };
@@ -420,6 +420,28 @@ pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 
         (true, true) => dense,
         (true, false) => hashed,
         (false, _) => dense.min(hashed),
+    }
+}
+
+/// What building a dictionary of `keys` keys of `key_bytes` bytes each needs at the
+/// least ([`working_least`]), the largest of them `largest` if they are integers from 0,
+/// and no other keys if `all`. Integer keys are collected in a bitmap first: the dense
+/// form, where the dense rule keeps it; else the hashed form, built while the bitmap is
+/// still held.
+pub(crate) fn working_for(keys: u64, key_bytes: u64, largest: Option<u64>, all: bool) -> Working {
+    let hashed = working_least(keys, key_bytes, Form::Hashed(None));
+    let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
+        return hashed;
+    };
+    let dense = working_least(keys, key_bytes, Form::Dense(max));
+    if all && super::build::dense_enough(keys, Some(max)) {
+        return dense;
+    }
+    Working {
+        collecting: dense.collecting.max(hashed.collecting),
+        building: dense
+            .building
+            .max(DenseBits::bytes_through(max) + hashed.building),
     }
 }
 
@@ -561,7 +583,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                     RankBitmap::bytes(words_len),
                 )?;
                 let mut words = Vec::with_capacity(words_len);
-                for_each_record_chunk(source, 8, accountant.pages(), |_, bytes| {
+                for_each_record_chunk(source, 8, accountant, |_, bytes| {
                     words.extend(bytes.chunks_exact(8).map(|c| u64_at(c, 0)));
                     Ok(())
                 })?;
@@ -866,6 +888,38 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         })
     }
 
+    /// What building this dictionary needed at the least ([`working_least`]). Integer
+    /// keys in sorted order were collected in a bitmap first, held while a hash function
+    /// was built; read errors leave the bitmap at its most.
+    pub(crate) fn working(&self) -> Working {
+        let n = self.header.n;
+        let key_bytes = self.key_bytes().div_ceil(n.max(1));
+        if let Some(d) = &self.dense {
+            let largest = d.select(d.len().saturating_sub(1)).unwrap_or(0);
+            return working_least(n, key_bytes, Form::Dense(largest));
+        }
+        let hashed = working_least(n, key_bytes, Form::Hashed(Some(self.header.part_bits)));
+        let sorted =
+            self.header.kind == KeyKind::Integers && self.header.order == IdOrder::SortedKey;
+        if !sorted || n == 0 {
+            return hashed;
+        }
+        let mut last = Vec::new();
+        let largest = self
+            .normalized_key(
+                NodeId::new(u32::try_from(n - 1).unwrap_or(u32::MAX)),
+                &mut last,
+            )
+            .ok()
+            .and_then(|()| dense_index(self.header.column, &last))
+            .unwrap_or(u32::MAX);
+        let bits = DenseBits::bytes_through(largest);
+        Working {
+            collecting: hashed.collecting + bits,
+            building: hashed.building + bits,
+        }
+    }
+
     /// The bytes of every normalized key together, as the sections give them.
     pub(crate) fn key_bytes(&self) -> u64 {
         let n = self.header.n;
@@ -1047,18 +1101,18 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 seen[p / 64] |= 1 << (p % 64);
             }
         }
-        // Staging: a write buffer, a read buffer of about 1 MiB, a mapped chunk, and a
-        // 64 KiB buffer per scatter range (reserved by each scatter).
+        // Staging: a write buffer, a mapped chunk, and a 64 KiB buffer per scatter range
+        // (reserved by each scatter); the read buffer reserves itself.
         let _staging = Reservation::new(
             accountant,
             "id dictionary renumbering",
-            widen(2 * WRITE_BUFFER) + (3 << 20),
+            widen(2 * WRITE_BUFFER) + (2 << 20),
         )?;
         let task_bytes = (accountant.available() / 8).clamp(1 << 20, 1 << 30);
         let mut sections: [Option<Sc::Source>; 14] = Default::default();
         let copy = |src: &S| -> Result<Sc::Source, DictionaryError> {
             let mut s = Spill::new(scratch, "id dictionary section")?;
-            for_each_record_chunk(src, 1, accountant.pages(), |_, b| Ok(s.write(b)?))?;
+            for_each_record_chunk(src, 1, accountant, |_, b| Ok(s.write(b)?))?;
             Ok(s.seal(scratch)?)
         };
         // Old id -> u32 value, scattered to new ids: graph positions, ranks, slots.
@@ -1088,7 +1142,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 Ok(())
             };
             match source {
-                Some(src) => for_each_record_chunk(src, 4, accountant.pages(), |first, bytes| {
+                Some(src) => for_each_record_chunk(src, 4, accountant, |first, bytes| {
                     for (i, raw) in bytes.chunks_exact(4).enumerate() {
                         emit(first + widen(i), raw)?;
                     }
@@ -1112,7 +1166,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         // old id -> new id, applied to a stream of ids.
         let map_ids = |src: &S| -> Result<Sc::Source, DictionaryError> {
             let mut s = Spill::new(scratch, "id dictionary section")?;
-            for_each_record_chunk(src, 4, accountant.pages(), |_, bytes| {
+            for_each_record_chunk(src, 4, accountant, |_, bytes| {
                 let mut mapped = buf(accountant.pages(), bytes.len())?;
                 for c in bytes.chunks_exact(4) {
                     let old = self.checked_id(u32_at(c, 0))?;
@@ -1221,11 +1275,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                         let records = self.need(Sec::Records)?;
                         let mut s = Spill::new(scratch, "id dictionary section")?;
                         match width {
-                            Some(w) => for_each_record_chunk(
-                                records,
-                                w + 4,
-                                accountant.pages(),
-                                |_, bytes| {
+                            Some(w) => {
+                                for_each_record_chunk(records, w + 4, accountant, |_, bytes| {
                                     let mut chunk = buf(accountant.pages(), bytes.len())?;
                                     chunk.extend_from_slice(bytes);
                                     for rec in chunk.chunks_exact_mut(w + 4) {
@@ -1235,8 +1286,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                                         );
                                     }
                                     Ok(s.write(&chunk)?)
-                                },
-                            )?,
+                                })?;
+                            }
                             None => {
                                 let offsets = self.need(Sec::RecordOffsets)?;
                                 let mut rec = Vec::new();
