@@ -1378,7 +1378,8 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let unit_bits = part_bits.min(FINE_BITS);
         let units = 1_usize << unit_bits;
         let fine_per_unit = FINE >> unit_bits;
-        let mut unit_sampled = vec![0_u64; units];
+        // On the stack: nothing is reserved yet.
+        let mut unit_sampled = [0_u64; FINE];
         for (h, ..) in &self.sample.items {
             unit_sampled[top_bits(h.hi, unit_bits)] += 1 << SAMPLE_BITS;
         }
@@ -1389,7 +1390,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         // for the phases.
         let mean = sampled.div_ceil(widen(units));
         let share = (mean + 4 * ceil_sqrt(mean - mean / widen(units)) + 4) << SAMPLE_BITS;
-        if unit_sampled.iter().any(|&keys| keys > share) {
+        if unit_sampled[..units].iter().any(|&keys| keys > share) {
             return Err(DictionaryError::Uneven);
         }
         // Every phase splits its work into tasks of about this many bytes; the split

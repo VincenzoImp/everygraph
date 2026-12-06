@@ -167,8 +167,9 @@ const SKETCH_KEYS: usize = 4096;
 const SKETCH_PENDING: usize = 1024;
 /// The low bits of a sketch's entry that hold the key's length.
 const LENGTH: u64 = (1 << 17) - 1;
-/// What a [`KeySketch`] holds.
-pub(crate) const SKETCH_BYTES: u64 = ((SKETCH_KEYS + SKETCH_PENDING) * 8) as u64;
+/// What a [`KeySketch`] holds: its entries and the lengths of the keys read.
+pub(crate) const SKETCH_BYTES: u64 =
+    ((SKETCH_KEYS + SKETCH_PENDING) * 8 + size_of::<KeyLengths>()) as u64;
 
 /// The distinct keys of an input as it is read, and their lengths: the
 /// [`SKETCH_KEYS`] keys of the smallest hashes (a "k minimum values" sketch, Bar-Yossef et
@@ -189,8 +190,9 @@ pub(crate) struct KeySketch {
     entries: Vec<u64>,
     /// The entries kept, at the front.
     kept: usize,
-    /// Every key counted, as often as it was.
-    read: KeyLengths,
+    /// Every key counted, as often as it was; on the heap, so that a worker's state stays
+    /// small. None in an empty sketch, which counts nothing.
+    read: Option<Box<KeyLengths>>,
 }
 
 impl KeySketch {
@@ -198,7 +200,8 @@ impl KeySketch {
     pub(crate) fn new() -> Self {
         Self {
             entries: Vec::with_capacity(SKETCH_KEYS + SKETCH_PENDING),
-            ..Self::default()
+            kept: 0,
+            read: Some(Box::default()),
         }
     }
 
@@ -211,7 +214,9 @@ impl KeySketch {
     /// times whatever the order of the keys: entries taken wait until
     /// [`SKETCH_PENDING`] have come, then are sorted in.
     pub(crate) fn add(&mut self, hash: u64, len: u64) {
-        self.read.add(len);
+        if let Some(read) = &mut self.read {
+            read.add(len);
+        }
         let entry = hash & !LENGTH | len.min(LENGTH);
         let kept = &self.entries[..self.kept];
         if self.kept == SKETCH_KEYS && kept.last().is_some_and(|&l| entry >= l)
@@ -267,7 +272,9 @@ impl KeySketch {
         }
         std::mem::swap(&mut self.entries, spare);
         self.kept = self.entries.len();
-        self.read.merge(&other.read);
+        if let (Some(read), Some(other)) = (&mut self.read, &other.read) {
+            read.merge(other);
+        }
     }
 
     /// Whether it kept every distinct key counted: its figures are then exact.
@@ -278,7 +285,7 @@ impl KeySketch {
     /// Every key counted, as often as it was: a bound of the distinct keys and their
     /// lengths that holds whatever the keys.
     pub(crate) fn read(&self) -> KeyLengths {
-        self.read
+        self.read.as_deref().copied().unwrap_or_default()
     }
 
     /// The distinct keys counted and their lengths: exact when the sketch kept all of
@@ -289,6 +296,7 @@ impl KeySketch {
     /// deviations above, at most of its longest key. No figure is above the keys read.
     pub(crate) fn distinct(&self) -> (u64, KeyLengths) {
         debug_assert_eq!(self.kept, self.entries.len(), "a settled sketch");
+        let read = self.read();
         let mut kept = KeyLengths::default();
         for &e in &self.entries {
             kept.add(e & LENGTH);
@@ -300,13 +308,13 @@ impl KeySketch {
         let keys =
             u64::try_from((u128::from(above(k)) << 64) / u128::from((last & !LENGTH).max(1)))
                 .unwrap_or(u64::MAX)
-                .min(self.read.keys());
+                .min(read.keys());
         let mut lengths = KeyLengths::default();
         for (i, ((b, k_bin), read)) in lengths
             .bins
             .iter_mut()
             .zip(kept.bins)
-            .zip(self.read.bins)
+            .zip(read.bins)
             .enumerate()
         {
             if read.keys == 0 {
@@ -459,7 +467,12 @@ mod tests {
                 continue;
             }
             assert!((n..=n + n * 15 / 100).contains(&keys), "{n} keys: {keys}");
-            for ((b, e), r) in lengths.bins.iter().zip(&exact.bins).zip(&sketch.read.bins) {
+            for ((b, e), r) in lengths
+                .bins
+                .iter()
+                .zip(&exact.bins)
+                .zip(&sketch.read().bins)
+            {
                 assert!(
                     b.keys >= e.keys && b.longest == e.longest,
                     "{n} keys: {b:?} {e:?}"
@@ -490,8 +503,8 @@ mod tests {
         let (sketch, sampled) = sketched(150_000, short, |i| hash(i) >> 63 == 1);
         assert!(sketch.distinct().0 < 10_000);
         assert!(!sketch.agrees(&sampled, 1 << 10));
-        let len = |i: u64| if i % 6 == 0 { 1_000 } else { short(i) };
-        let hidden = |i: u64| i % 6 != 0 || hash(i) >> 59 != 0;
+        let len = |i: u64| if i.is_multiple_of(6) { 1_000 } else { short(i) };
+        let hidden = |i: u64| !i.is_multiple_of(6) || hash(i) >> 59 != 0;
         let (sketch, sampled) = sketched(300_000, len, hidden);
         assert!(sketch.distinct().1.bins[bin(1_000)].keys < 1_000);
         assert!(!sketch.agrees(&sampled, 1 << 10));

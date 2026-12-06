@@ -748,7 +748,7 @@ fn after_two(n: u64, len: impl Fn(u64) -> usize, keep: impl Fn(&[u8]) -> bool) -
 fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
     let hi = |key: &[u8], seed| key_hash(key, seed).0;
     let top = after_two(150_000, |_| 0, |k| hi(k, 0) >> 63 == 1);
-    let len = |i: u64| if i % 6 == 0 { 1_000 } else { 0 };
+    let len = |i: u64| if i.is_multiple_of(6) { 1_000 } else { 0 };
     let long_hidden = after_two(300_000, len, |k| k.len() < 1_000 || hi(k, 0) >> 59 != 0);
     let every_seed = after_two(
         400_000,
