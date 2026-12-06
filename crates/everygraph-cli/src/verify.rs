@@ -72,10 +72,20 @@ pub(crate) fn main(args: &Args) -> u8 {
 
 fn run(path: &Path, options: &Args) -> u8 {
     let shown = path.display().to_string();
-    // The structural check and the dictionary share the default budget (P-11).
-    let free = SystemMemoryProbe::new()
-        .probe()
-        .map_or(machine::UNKNOWN_FREE_BUDGET, |m| m.default_budget(1));
+    // The structural check and the dictionary share the budget of the process:
+    // `EVERYGRAPH_MEMORY`, else the default (P-11).
+    let given = match crate::args::environment() {
+        Ok(given) => given,
+        Err(failure) => return failure.report(options.json),
+    };
+    let free = given.map_or_else(
+        || {
+            SystemMemoryProbe::new()
+                .probe()
+                .map_or(machine::UNKNOWN_FREE_BUDGET, |m| m.default_budget(1))
+        },
+        |g| g.bytes,
+    );
     let memory = machine::memory(free, NonZeroUsize::MIN, machine::file_bytes(path));
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))

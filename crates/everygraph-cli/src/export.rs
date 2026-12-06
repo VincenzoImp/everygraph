@@ -59,7 +59,7 @@ pub(crate) struct Args {
     #[arg(long)]
     topology_only: bool,
     #[command(flatten)]
-    common: Common,
+    pub(crate) common: Common,
 }
 
 /// Runs the command; returns the exit status.

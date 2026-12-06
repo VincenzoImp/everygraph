@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check the structure of docs/api-sketch.md against the plan.
 
-usage: python3 docs/tools/check_api_sketch.py [FILE]   (from the repository root;
-                                                       FILE defaults to the sketch)
+usage: python3 docs/tools/check_api_sketch.py [FILE] [--usage JSON]
+       (from the repository root; FILE defaults to the sketch; JSON is the output of
+       `everygraph --json-usage`, which crates/everygraph-cli/tests/commands.rs passes)
 
   * there are ten stories, each with Python code, a command-line session
     and a line naming its issues;
@@ -20,7 +21,11 @@ usage: python3 docs/tools/check_api_sketch.py [FILE]   (from the repository root
     parameters, each of them a subject of the call (a name in SUBJECTS), and
     no two methods of one name take them in opposite orders;
   * every name of the stubs that the approved previews do not show is listed
-    in section 9 B or 9 C.
+    in section 9 B or 9 C;
+  * with --usage, the tables of section 6 and the command's operations agree:
+    the names of the row of `everygraph run` are its operations, and every
+    parameter and flag of an operation is named as `name=` and by its options
+    (`--max-iter`, and `--fast` for the opposite of a flag on by default).
 
 Exit status 0 when all hold. No third-party imports.
 """
@@ -103,7 +108,38 @@ def stub_items(stubs):
                     yield node.name, item.target.id, "attribute", item
 
 
-def main(doc):
+def usage_problems(usage, names):
+    """What section 6's tables, `names`, and the JSON usage of the command disagree on."""
+    problems = []
+    ops = [op["name"] for op in usage["operations"]]
+    row = [line for line in names.split("\n") if line.startswith("| `everygraph run` with ")]
+    listed = sorted({n for line in row for n in re.findall(r"`([a-z_]+)`", line.split("|")[1])})
+    if sorted(ops) != listed:
+        problems.append(f"section 6 lists the operations {listed}, the command {sorted(ops)}")
+
+    def spelled(op):
+        for p in op["params"]:
+            yield p["name"], p
+        for flag, flagged in op["flags"]:
+            yield flag, flagged
+            yield from spelled(flagged)
+
+    missing = set()
+    for op in usage["operations"]:
+        for name, form in spelled(op):
+            # A node every call gives is an argument on both surfaces (section 2.1).
+            if "argument" in form:
+                continue
+            words = [name + "="] + [form[k] for k in ("option", "off") if k in form]
+            for word in words:
+                if not re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", names):
+                    missing.add(f"{word} ({op['name']})")
+    if missing:
+        problems.append(f"in the JSON usage but not in section 6: {sorted(missing)}")
+    return problems
+
+
+def main(doc, usage=None):
     text = open(doc, encoding="utf-8").read()
     published = json.load(open("plan/published.json"))
     short = {m["title"]: m["title"].split(" · ")[0]
@@ -239,6 +275,8 @@ def main(doc):
             if not shown(name, previews) and not listed:
                 undecided.append((PREFIX.get(cls) or "") + name)
 
+    if usage is not None:
+        problems += usage_problems(usage, names)
     if missing:
         problems.append(f"in the stubs but not in section 6: {sorted(set(missing))}")
     if positional:
@@ -259,4 +297,10 @@ def main(doc):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else DOC))
+    args = sys.argv[1:]
+    usage = None
+    if "--usage" in args:
+        at = args.index("--usage")
+        usage = json.load(open(args[at + 1], encoding="utf-8"))
+        del args[at:at + 2]
+    sys.exit(main(args[0] if args else DOC, usage))

@@ -21,6 +21,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::null())
+        .env_remove("EVERYGRAPH_MEMORY")
         .output()
         .unwrap()
 }
@@ -104,7 +105,15 @@ fn ingest_writes_a_graph_and_says_so() {
     // With --json, standard output is one file document (S-2, G-20).
     let out = run(
         &dir,
-        &["ingest", "edges.txt", "--json", "--out", "again.eg"],
+        &[
+            "ingest",
+            "edges.txt",
+            "--json",
+            "--out",
+            "again.eg",
+            "--memory",
+            "256MB",
+        ],
     );
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -120,6 +129,21 @@ fn ingest_writes_a_graph_and_says_so() {
     assert_eq!(rows, sum);
     // What it wrote: the graph and the dictionary, per edge, and each phase's write rate.
     schema::check("file", &document).unwrap();
+    // What was measured of the build, as a result's `meta.run`: its budget's peak within
+    // the budget, and what the counted allocator held beyond the ledger.
+    let facts = &document["run"];
+    let peak = facts["peak_memory_bytes"].as_u64().unwrap();
+    assert!(peak > 0 && peak <= 256_000_000, "{facts}");
+    let reserved: u64 = facts["reserved_bytes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|b| b.as_u64().unwrap())
+        .max()
+        .unwrap();
+    assert!(reserved <= peak, "{facts}");
+    assert!(facts["untracked_peak_bytes"].is_u64(), "{facts}");
+    assert!(facts["threads"].as_u64().unwrap() >= 1, "{facts}");
     let written = &document["written"];
     let bytes = written["bytes"].as_u64().unwrap();
     let edges = counts["edges"].as_u64().unwrap();
@@ -303,6 +327,9 @@ fn invalid_rows_are_refused_with_their_lines() {
     only(&dir, &["edges.txt"]);
 }
 
+/// A file in the way is replaced only with `--overwrite`; a graph built from the same
+/// input, unchanged, with the same parameters is opened, not rebuilt
+/// (`docs/api-sketch.md` § 2.7, `docs/ux-contract.md` § 6.3).
 #[test]
 fn an_existing_file_is_replaced_only_when_asked() {
     let dir = dir("exists");
@@ -312,9 +339,54 @@ fn an_existing_file_is_replaced_only_when_asked() {
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert!(stderr(&out).contains("edges.eg exists and was not written by Everygraph."));
     assert_eq!(std::fs::read(dir.join("edges.eg")).unwrap(), b"mine");
+    let out = run(&dir, &["ingest", "edges.txt", "--overwrite", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let built: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(!graph_sections(&dir.join("edges.eg")).is_empty());
+    let bytes = std::fs::read(dir.join("edges.eg")).unwrap();
+
+    // The same command again opens the graph: the file is untouched.
+    for args in [
+        &["ingest", "edges.txt"][..],
+        &["ingest", "edges.txt", "--json"],
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(
+            stderr(&out),
+            "edges.eg is up to date with edges.txt: opened, not rebuilt.\n"
+        );
+        assert_eq!(std::fs::read(dir.join("edges.eg")).unwrap(), bytes);
+        if out.stdout.is_empty() {
+            continue;
+        }
+        let opened: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        schema::check("file", &opened).unwrap();
+        assert_eq!(opened["job"], built["job"]);
+        assert_eq!(opened["made"], built["made"]);
+        for count in ["nodes", "edges"] {
+            assert_eq!(opened["counts"][count], built["counts"][count], "{count}");
+        }
+        let kept = ["reading", "identifiers", "building", "checking"];
+        assert_eq!(opened["kept"], serde_json::json!(kept));
+        assert!(opened.get("run").is_none(), "nothing ran: {opened}");
+    }
+    only(&dir, &["edges.eg", "edges.txt"]);
+
+    // Other parameters, or a changed input, make another graph: refused, then rebuilt
+    // with --overwrite.
+    let collapse = ["ingest", "edges.txt", "--duplicates", "collapse"];
+    let out = run(&dir, &collapse);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("edges.eg exists and holds another graph."));
+    std::fs::write(dir.join("edges.txt"), edges(101)).unwrap();
+    let out = run(&dir, &["ingest", "edges.txt"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(std::fs::read(dir.join("edges.eg")).unwrap(), bytes);
     let out = run(&dir, &["ingest", "edges.txt", "--overwrite"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert!(!graph_sections(&dir.join("edges.eg")).is_empty());
+    assert!(stderr(&out).contains("ok edges.eg | "), "{}", stderr(&out));
+    assert_ne!(std::fs::read(dir.join("edges.eg")).unwrap(), bytes);
 }
 
 #[test]

@@ -10,14 +10,22 @@ pub mod schema;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-/// Runs the command in `dir` with standard input closed (S-4).
+/// Runs the command in `dir` with standard input closed (S-4), and no budget from the
+/// environment.
 pub fn run(dir: &Path, args: &[&str]) -> Output {
+    run_with(dir, args, &[])
+}
+
+/// The same, with the variables `env` set.
+pub fn run_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_everygraph"))
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::null())
         .env_remove("NO_COLOR")
+        .env_remove("EVERYGRAPH_MEMORY")
         .env("LANG", "C.UTF-8")
+        .envs(env.iter().copied())
         .output()
         .unwrap()
 }
