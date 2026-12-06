@@ -241,7 +241,7 @@ pub(crate) fn text(input: &Path, e: TextError) -> Failure {
         TextError::BeyondHeader { index, .. } => {
             let column = format!("column {}", index + 1);
             Failure::of(
-                message::unknown_column(&file, &e.to_string(), &column, None),
+                message::short_header(&file, &e.to_string(), &column),
                 INVALID,
             )
         }

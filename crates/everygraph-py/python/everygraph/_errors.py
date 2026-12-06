@@ -143,18 +143,21 @@ def _ways(document: Mapping[str, Any]) -> list[Way]:
     return [Way(w["command"], w["python"], w["note"], w.get("needs_bytes")) for w in document["ways_forward"]]
 
 
-def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> EverygraphError:
+def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> Exception:
     """The exception of a plan's refusal, from the engine's `fields`: its error document
     and, for a budget, what it needs in words, worded by the catalogue the command line
     shares (`InsufficientBudget` in the words of story 8, or `Unsupported`); `where`
-    names the graph, and `written` says that the call would have written a file."""
+    names the graph, and `written` says that the call would have written a file. A
+    budget above the machine (`UsageError`, P-16) is a `ValueError`."""
     document = json.loads(fields["document"])
+    if document.get("error") == "UsageError":
+        return usage(document)
     return native("Refusal", fields, operation, "", where, written=written,
                   machine_memory=document.get("machine_memory_bytes"))
 
 
 def native(cls: str, fields: Mapping[str, Any], operation: str, call: str, where: str = "this graph", *,
-           written: bool = False, machine_memory: int | None = None) -> EverygraphError:
+           written: bool = False, machine_memory: int | None = None) -> Exception:
     """The exception of an engine error `cls` with its `fields`, from the catalogue the
     command line shares, for the call `call` of `operation` on the graph `where`."""
     document = _native.message(cls, json.dumps(dict(fields)), operation, call, where, machine_memory)
@@ -162,16 +165,36 @@ def native(cls: str, fields: Mapping[str, Any], operation: str, call: str, where
 
 
 def usage(document: Mapping[str, Any]) -> ValueError:
-    """The `ValueError` of a budget above the machine (P-16), with its ways forward."""
-    return ValueError(text(document["message"], document["why"], _ways(document), False))
+    """The `ValueError` of a budget above the machine (P-16), with its ways forward; its
+    `document` is the error document that the `error` event carries."""
+    error = ValueError(text(document["message"], document.get("why"), _ways(document), False))
+    error.document = dict(document)  # type: ignore[attr-defined]
+    return error
+
+
+def to_dict(error: BaseException) -> dict[str, Any]:
+    """The error document of an exception that `from_plan` or `from_document` made."""
+    if isinstance(error, EverygraphError):
+        return error.to_dict()
+    return dict(getattr(error, "document", {"schema": 1, "error": type(error).__name__, "message": str(error)}))
 
 
 _KNOWN = {"schema", "error", "message", "why", "arithmetic", "ways_forward", "changed", "kept", "machine_memory_bytes"}
 
 
-def from_document(document: Mapping[str, Any], *, written: bool, machine_memory: int | None) -> EverygraphError:
-    """The exception of an error document (`docs/ux-contract.md` M-5)."""
-    cls = _CLASSES[document["error"]]
+def from_document(document: Mapping[str, Any], *, written: bool, machine_memory: int | None) -> Exception:
+    """The exception of an error document (`docs/ux-contract.md` M-5). `UsageError` is a
+    `ValueError` (P-16), `IoError` is Python's own `OSError` (`docs/api-sketch.md`
+    § 2.7), and a class this package does not know is an `EverygraphError`."""
+    name = document.get("error")
+    if name == "UsageError":
+        return usage(document)
+    if name == "IoError":
+        error = OSError(document["message"])
+        error.filename = document.get("path")
+        error.document = dict(document)  # type: ignore[attr-defined]
+        return error
+    cls = _CLASSES.get(name, EverygraphError)
     particular = {k: v for k, v in document.items() if k not in _KNOWN}
     return cls(document["message"], why=document.get("why"), arithmetic=document.get("arithmetic"),
                ways_forward=_ways(document), written=written, machine_memory_bytes=machine_memory, **particular)

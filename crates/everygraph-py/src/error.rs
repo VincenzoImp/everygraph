@@ -205,6 +205,7 @@ pub(crate) fn text(input: &Path, e: TextError) -> Fail {
             .text("reason", &e)
             .into(),
         TextError::BeyondHeader { index, .. } => Failure::new("InvalidInput")
+            .text("kind", "short header")
             .text("file", file)
             .text("column", format!("column {}", index + 1))
             .text("reason", &e)

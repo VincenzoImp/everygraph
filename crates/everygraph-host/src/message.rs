@@ -567,26 +567,23 @@ pub fn unsupported(
         .ways(ways)
 }
 
-/// A weight column that `operation` cannot read yet: the column `column`, named or
-/// declared by the graph; `call` is the call in Python.
+/// A weight column that `operation` cannot read yet on `graph`: the column `column`,
+/// named or declared by the graph; `call` is the call in Python.
 #[must_use]
-pub fn weight_unsupported(surface: Surface, operation: &str, column: &str, call: &Call) -> Message {
-    let reason = "the operations do not read weight columns yet";
-    Message::new(
-        "Unsupported",
-        format!(
-            "{} cannot use the weight column {column} yet.",
-            named(surface, operation)
-        ),
-    )
-    .why(vec![sentence(reason)])
-    .key("operation", operation)
-    .key("reason", reason)
-    .ways(vec![Way::new(
+pub fn weight_unsupported(
+    surface: Surface,
+    operation: &str,
+    graph: &str,
+    column: &str,
+    call: &Call,
+) -> Message {
+    let reason = format!("the operations do not read weight columns yet, and {column} is one");
+    let ways = vec![Way::new(
         "--no-weight",
         &call.with("weight=False"),
         "every connected pair counts 1",
-    )])
+    )];
+    unsupported(surface, operation, graph, &reason, ways)
 }
 
 /// What the words of a plan's refusal are made from, beyond its document.
@@ -706,6 +703,19 @@ pub fn process(surface: Surface, s: &Shortfall<'_>) -> Message {
             way.python = format!("{MEMORY_VARIABLE}={typed}");
         }
     }
+    // What is left of the budget says nothing here: nothing was spent before. What the
+    // reserve is for says why the budget must hold it (P-21). A default of 0 says its
+    // reason in the sentence instead (E11 of `design/preview/explain.md`).
+    if s.default.is_none() {
+        let reserve = "It is the process's reserve, held once beside every call: the \
+                       runtime's data, the main thread's stack and the allocator's first arena."
+            .to_owned();
+        match surface {
+            Surface::Command => message.why.truncate(1),
+            Surface::Python => message.why.clear(),
+        }
+        message.why.push(reserve);
+    }
     message.key("smallest_budget_bytes", smallest)
 }
 
@@ -744,7 +754,26 @@ pub fn unknown_column(file: &str, reason: &str, column: &str, header: Option<&st
                 .collect(),
         )
         .key("column", column)
-        .ways(vec![Way::phrase("name a column the header has", "")])
+        .ways(vec![match header {
+            Some(_) => Way::phrase("name a column the header has", ""),
+            // A file with no header is read by position.
+            None => Way::phrase(
+                "leave out the names: the first two columns are the source and target",
+                "",
+            ),
+        }])
+}
+
+/// A column `column` beyond the `header` columns of the input's header, asked for by
+/// position when no column was named.
+#[must_use]
+pub fn short_header(file: &str, reason: &str, column: &str) -> Message {
+    Message::new("InvalidInput", format!("Cannot read {file}: {reason}."))
+        .key("column", column)
+        .ways(vec![
+            Way::phrase("name the source and target columns the header has", ""),
+            again("correct the file"),
+        ])
 }
 
 /// An input that cannot be read for `reason`, which no other entry says.

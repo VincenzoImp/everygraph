@@ -347,6 +347,7 @@ fn call<S: ByteSource>(
             let message = message::weight_unsupported(
                 Surface::Command,
                 asked.name,
+                &path.display().to_string(),
                 column,
                 &message::Call::default(),
             );

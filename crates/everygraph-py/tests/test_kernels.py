@@ -231,6 +231,29 @@ def test_no_budget_on_the_machine_is_enough_when_the_engine_says_so(small):
         assert ("so no budget on it is enough" in text) == bool(beyond), text
 
 
+def test_a_refusal_of_any_class_becomes_its_exception_never_a_key_error():
+    """A plan's refusal that is a `UsageError` (P-16) is a `ValueError`, an `IoError` is
+    Python's own `OSError`, and a class the package does not know is an
+    `EverygraphError`; each keeps its error document for the `error` event."""
+    import json
+
+    from everygraph import _errors
+
+    usage = {"schema": 1, "error": "UsageError", "message": "A budget of 1 TB is more than this machine has.",
+             "why": "The machine has 8.0 GB.", "ways_forward": [], "changed": False}
+    refused = _errors.from_plan({"document": json.dumps(usage)}, "read", "n.txt")
+    assert type(refused) is ValueError and str(refused).startswith(usage["message"])
+    assert _errors.to_dict(refused)["error"] == "UsageError"
+    io = {"schema": 1, "error": "IoError", "message": "No such file: n.txt", "path": "n.txt",
+          "ways_forward": [], "changed": False}
+    os_error = _errors.from_document(io, written=False, machine_memory=None)
+    assert isinstance(os_error, OSError) and os_error.filename == "n.txt"
+    assert _errors.to_dict(os_error)["error"] == "IoError"
+    unknown = {**usage, "error": "SomethingNew", "message": "A new kind of failure."}
+    error = _errors.from_document(unknown, written=False, machine_memory=None)
+    assert type(error) is eg.EverygraphError and error.message == "A new kind of failure."
+
+
 def directed_graphs():
     """Small directed graphs with sinks, cycles, reciprocal pairs, repeated edges and a
     loop, seeded."""

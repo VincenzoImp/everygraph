@@ -88,6 +88,17 @@ fn messages() -> Vec<message::Message> {
         message::column_clash("t.csv", "edges", &call),
         message::unknown_node("zz", "g.eg", Some((2, 3))),
         message::unknown_column("t.csv", "it has no column named x", "x", Some("a, b")),
+        message::unknown_column(
+            "t.txt",
+            "it has no header, so there is no column named x",
+            "x",
+            None,
+        ),
+        message::short_header(
+            "t.csv",
+            "column 2 was asked for and the header has 1",
+            "column 2",
+        ),
         message::unreadable("t.csv", "it has no bytes"),
         message::busy(),
         message::internal("Cannot start the threads: no memory."),
@@ -106,7 +117,9 @@ fn messages() -> Vec<message::Message> {
             reason,
             ways,
         ));
-        out.push(message::weight_unsupported(surface, "pagerank", "w", &call));
+        out.push(message::weight_unsupported(
+            surface, "pagerank", "g.eg", "w", &call,
+        ));
         out.push(message::process(
             surface,
             &shortfall(Some(61_000_000_000), false),

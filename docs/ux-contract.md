@@ -2723,7 +2723,7 @@ Plain sentences with no symbol, each fixed:
 | 0 | Done. Includes a result cut short, and a dry run whose plan fits. |
 | 1 | Failed for a reason not listed below: an operating-system error reading or writing a file (`IoError`), an output file that may not be replaced (`OutputExists`), another run of the same job in progress or an internal error (`EverygraphError` with no more specific class). |
 | 2 | Usage: the command line could not be understood or cannot be honoured — an unknown command or option, a missing argument such as `--reveal` with `map --out` (`UsageError`), a budget larger than the machine's memory, a filter that does not parse (`InvalidExpression`), an operation the graph does not support (`Unsupported`). |
-| 3 | The input is not valid (`InvalidInput`): rows that cannot be read, or a weight column with negative, NaN or infinite values where an operation needs weights. |
+| 3 | The input is not valid (`InvalidInput`): rows that cannot be read, a column the input lacks, or a weight column with negative, NaN or infinite values where an operation needs weights. |
 | 4 | Refused before starting for lack of memory or disk (`InsufficientBudget`, `InsufficientDisk`), or the disk fills during a run (`InsufficientDisk`). Also a dry run whose plan does not fit. |
 | 5 | A graph or map file is damaged (`CorruptFile`), or `everygraph verify` found a problem. |
 | 6 | No such node: an identifier that is not in the graph or the view (`UnknownNode`; `design/DECISIONS.md`, "Exit status for 'no such node'"). |

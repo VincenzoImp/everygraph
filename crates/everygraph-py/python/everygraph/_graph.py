@@ -222,7 +222,7 @@ def read(
         if e.args[0] == "Refusal":
             refused = _errors.from_plan(e.args[1], "read", str(path), written=True)
             if events is not None:
-                events.error(refused.to_dict())
+                events.error(_errors.to_dict(refused))
             raise refused from None
         try:
             _errors.raise_native(e, "read", call, written=True, machine_memory=machine[0] if machine else None)
@@ -587,7 +587,7 @@ class Graph(Operations):
                                          machine_memory=machine[0] if machine else None)
                 except _errors.EverygraphError as raised:
                     refused = raised
-            events.error(refused.to_dict())
+            events.error(_errors.to_dict(refused))
             raise refused from None
         took = _clock() - began
         plan = Plan(info.pop("plan"), info.pop("plan_text"))

@@ -230,6 +230,9 @@ pub(crate) fn message(
         ("InvalidInput", Some("clash")) => {
             catalogue::column_clash(&text("file"), &text("column"), &call)
         }
+        ("InvalidInput", Some("short header")) => {
+            catalogue::short_header(&text("file"), &text("reason"), &text("column"))
+        }
         ("InvalidInput", _) if f["column"].is_string() => catalogue::unknown_column(
             &text("file"),
             &text("reason"),
@@ -238,7 +241,7 @@ pub(crate) fn message(
         ),
         ("InvalidInput", _) => catalogue::unreadable(&text("file"), &text("reason")),
         ("Unsupported", Some("weight")) => {
-            catalogue::weight_unsupported(Surface::Python, operation, &text("column"), &call)
+            catalogue::weight_unsupported(Surface::Python, operation, graph, &text("column"), &call)
         }
         ("Unsupported", _) => catalogue::unsupported(
             Surface::Python,
