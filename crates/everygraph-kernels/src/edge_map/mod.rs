@@ -785,11 +785,12 @@ fn cut_blocks(source: &impl Source) -> Vec<u32> {
     let entries = u128::from(source.entries()) * u128::from(block);
     let most = u64::try_from(entries.div_ceil(u128::from(n.max(1)))).unwrap_or(u64::MAX);
     let mut starts = vec![0];
-    let mut start = 0;
+    let (mut start, mut at) = (0, source.entry_offset(0));
     while start < n {
         let cap = start.saturating_add(block).min(n);
-        let limit = source.entry_offset(start).saturating_add(most);
-        start = if source.entry_offset(cap) <= limit {
+        let limit = at.saturating_add(most);
+        let to = source.entry_offset(cap);
+        start = if to <= limit {
             cap
         } else {
             // The first node after `start` whose offset is past `limit`, by bisection:
@@ -804,6 +805,11 @@ fn cut_blocks(source: &impl Source) -> Vec<u32> {
                 }
             }
             lo
+        };
+        at = if start == cap {
+            to
+        } else {
+            source.entry_offset(start)
         };
         starts.push(start);
     }
