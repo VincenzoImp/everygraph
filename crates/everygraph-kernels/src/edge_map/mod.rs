@@ -116,7 +116,7 @@
 //! The readers' buffers, the blocks' partial values, a frontier's runs and results, and
 //! the copies and parts of its long lists are reserved against the plan's [`Memory`], and
 //! a reader frees a buffer that a long list grew when it goes back to the pool. Some
-//! small allocations are not counted: the block and task lists (`O(n / block)`) and the pool
+//! small allocations are not counted: the task list (`O(n / block)`) and the pool
 //! itself (one entry per worker). The no-OOM suite (`everygraph-memtest`) checks that
 //! what is not counted does not grow with the graph.
 //!
@@ -727,11 +727,11 @@ pub struct Plan<'s, 'g, S: Source> {
     source: &'s S,
     brand: Brand<'g>,
     block: u32,
-    /// The first node of each reduction block, in order, and the node count.
-    blocks: Vec<u32>,
-    /// The first block of each parallel task, in order, and the block count: a task
-    /// holds whole blocks.
-    tasks: Vec<u32>,
+    /// The most entries of a reduction block before its last list.
+    block_entries: u64,
+    /// The first node and the first reduction block of each parallel task, in order,
+    /// then the node count and the block count: a task holds whole blocks.
+    tasks: Vec<(u32, u32)>,
     batch: usize,
     /// Lists per call of a reader, at most: a block, or a frontier run.
     lists: usize,
@@ -772,48 +772,46 @@ pub(crate) fn blocks(n: u32) -> u32 {
     (2 * n.div_ceil(block_nodes(n))).min(n)
 }
 
-/// The reduction blocks of `source`, as their first nodes and the node count: from each
-/// block's first node, it ends after [`block_nodes`] nodes, or after the node whose list
-/// takes it past the entries of that many nodes of average degree, whichever comes
-/// first. So a block of nodes of average degree holds them all, and a block of hubs ends
-/// early: no task holds more than about a block's share of the entries, but for one
-/// list. Counts of the index only, so the blocks are the same for every source of the
-/// graph.
-fn cut_blocks(source: &impl Source) -> Vec<u32> {
+/// The most entries of a reduction block of `source` before its last list: those of
+/// [`block_nodes`] nodes of average degree.
+fn block_entries(source: &impl Source) -> u64 {
     let n = source.nodes();
-    let block = block_nodes(n);
-    let entries = u128::from(source.entries()) * u128::from(block);
-    let most = u64::try_from(entries.div_ceil(u128::from(n.max(1)))).unwrap_or(u64::MAX);
-    let mut starts = vec![0];
-    let (mut start, mut at) = (0, source.entry_offset(0));
-    while start < n {
-        let cap = start.saturating_add(block).min(n);
-        let limit = at.saturating_add(most);
-        let to = source.entry_offset(cap);
-        start = if to <= limit {
-            cap
+    let entries = u128::from(source.entries()) * u128::from(block_nodes(n));
+    u64::try_from(entries.div_ceil(u128::from(n.max(1)))).unwrap_or(u64::MAX)
+}
+
+/// The end of the reduction block of `source` that starts at node `start`, whose list
+/// starts at entry `at`, and the entry the end's list starts at. The block ends after
+/// `block` nodes, or after the node whose list takes it past `most` entries, whichever
+/// comes first. So a block of nodes of average degree holds them all, and a block of
+/// hubs ends early. Counts of the index only: the blocks are the same for every source
+/// of the graph.
+fn block_end(source: &impl Source, block: u32, most: u64, start: u32, at: u64) -> (u32, u64) {
+    let cap = start.saturating_add(block).min(source.nodes());
+    let limit = at.saturating_add(most);
+    let to = source.entry_offset(cap);
+    if to <= limit {
+        return (cap, to);
+    }
+    // The first node after `start` whose list starts past `limit`, by bisection: offsets
+    // do not fall.
+    let (mut lo, mut hi) = (start + 1, cap);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if source.entry_offset(mid) > limit {
+            hi = mid;
         } else {
-            // The first node after `start` whose offset is past `limit`, by bisection:
-            // offsets do not fall.
-            let (mut lo, mut hi) = (start + 1, cap);
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                if source.entry_offset(mid) > limit {
-                    hi = mid;
-                } else {
-                    lo = mid + 1;
-                }
-            }
-            lo
-        };
-        at = if start == cap {
+            lo = mid + 1;
+        }
+    }
+    (
+        lo,
+        if lo == cap {
             to
         } else {
-            source.entry_offset(start)
-        };
-        starts.push(start);
-    }
-    starts
+            source.entry_offset(lo)
+        },
+    )
 }
 
 /// Takes a value from `pool`, or makes one.
@@ -985,27 +983,27 @@ impl<'s, S: Source> Plan<'s, '_, S> {
 
 impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     fn new(source: &'s S, memory: &Memory, settings: Settings) -> Self {
-        let block = block_nodes(source.nodes());
-        let blocks = cut_blocks(source);
-        let count = blocks.len() - 1;
+        let n = source.nodes();
+        let (block, most) = (block_nodes(n), block_entries(source));
         let mut tasks = Vec::new();
-        let mut b = 0;
-        while b < count {
-            tasks.push(u32::try_from(b).expect("blocks are nodes"));
-            let limit = source
-                .entry_offset(blocks[b])
-                .saturating_add(settings.chunk_entries.max(1));
-            b += 1;
-            while b < count && source.entry_offset(blocks[b]) < limit {
-                b += 1;
+        let (mut start, mut at, mut count) = (0, source.entry_offset(0), 0);
+        while start < n {
+            tasks.push((start, count));
+            let limit = at.saturating_add(settings.chunk_entries.max(1));
+            loop {
+                (start, at) = block_end(source, block, most, start, at);
+                count += 1;
+                if start == n || at >= limit {
+                    break;
+                }
             }
         }
-        tasks.push(u32::try_from(count).expect("blocks are nodes"));
+        tasks.push((n, count));
         Self {
             source,
             brand: Brand::default(),
             block,
-            blocks,
+            block_entries: most,
             tasks,
             batch: settings.batch_entries.max(1),
             lists: ix(block.into()).max(FRONTIER_GRAIN),
@@ -1036,9 +1034,9 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         self.block
     }
 
-    /// The first node of each reduction block, in order, and the node count.
-    pub(crate) fn block_starts(&self) -> &[u32] {
-        &self.blocks
+    /// The number of reduction blocks.
+    pub(crate) fn block_count(&self) -> u32 {
+        self.tasks.last().map_or(0, |t| t.1)
     }
 
     /// What the drivers and [`Lists::get`] handed to bodies so far (module
@@ -1168,7 +1166,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         O: Split,
         A: Reduce,
     {
-        let blocks = self.blocks.len() - 1;
+        let blocks = ix(self.block_count().into());
         // An accumulator can be large (two `ExactSum`s are 1.2 KB), and below 2^18
         // nodes a block is 64 of them.
         let _held = self.memory.reserve(
@@ -1180,10 +1178,9 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let mut pieces = Vec::new();
         let (mut out, mut rest) = (out, partials.as_mut_slice());
         for t in self.tasks.windows(2) {
-            let (first, end) = (ix(t[0].into()), ix(t[1].into()));
-            let r = self.blocks[first]..self.blocks[end];
+            let r = t[0].0..t[1].0;
             let (mine, others) = out.split_at(ix((r.end - r.start).into()));
-            let (sums, more) = rest.split_at_mut(end - first);
+            let (sums, more) = rest.split_at_mut(ix((t[1].1 - t[0].1).into()));
             pieces.push((r, Some(mine), sums, Ok(())));
             (out, rest) = (others, more);
         }
@@ -2123,11 +2120,22 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         })
     }
 
-    /// The reduction blocks of `task`, which starts and ends at blocks.
-    fn blocks(&self, task: Range<u32>) -> impl Iterator<Item = Range<u32>> + use<'_, S> {
-        let first = self.blocks.partition_point(|&s| s < task.start);
-        let last = self.blocks.partition_point(|&s| s < task.end);
-        self.blocks[first..=last].windows(2).map(|b| b[0]..b[1])
+    /// The reduction blocks of `nodes`, which start and end at blocks: all of them for
+    /// all the nodes. Found again on each call: a list of them would be memory that grows
+    /// with the graph.
+    pub(crate) fn blocks(
+        &self,
+        nodes: Range<u32>,
+    ) -> impl Iterator<Item = Range<u32>> + use<'s, S> {
+        let (source, block, most) = (self.source, self.block, self.block_entries);
+        let (mut start, mut at) = (nodes.start, source.entry_offset(nodes.start));
+        std::iter::from_fn(move || {
+            (start < nodes.end).then(|| {
+                let b = start;
+                (start, at) = block_end(source, block, most, start, at);
+                b..start
+            })
+        })
     }
 }
 

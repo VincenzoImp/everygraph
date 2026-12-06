@@ -52,7 +52,9 @@ fn tasks_are_whole_blocks_cut_by_entries() {
             .collect();
         let csr = Raw::new(&offsets, &targets).unwrap();
         let expected = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
-            plan.blocks.clone()
+            let blocks: Vec<u32> = plan.blocks(0..n).map(|b| b.start).chain([n]).collect();
+            assert_eq!(blocks.len() - 1, ix(plan.block_count().into()));
+            blocks
         });
         let b = ix(block_nodes(n).into());
         let most = (offsets[ix(n.into())] * b as u64).div_ceil(u64::from(n.max(1)));
@@ -83,15 +85,13 @@ fn tasks_are_whole_blocks_cut_by_entries() {
                 ..Settings::default()
             };
             Plan::with(&csr, &Memory::unlimited(), settings, |plan| {
-                assert_eq!(plan.blocks, expected, "n {n}");
-                assert_eq!(plan.tasks.first(), Some(&0));
-                assert_eq!(
-                    plan.tasks.last().map(|&b| ix(b.into())),
-                    Some(expected.len() - 1)
-                );
+                let count = u32::try_from(expected.len() - 1).unwrap();
+                assert_eq!(plan.tasks.first().map(|t| t.1), Some(0));
+                assert_eq!(plan.tasks.last(), Some(&(n, count)));
                 for t in plan.tasks.windows(2) {
-                    let (first, end) = (ix(t[0].into()), ix(t[1].into()));
+                    let (first, end) = (ix(t[0].1.into()), ix(t[1].1.into()));
                     assert!(first < end);
+                    assert_eq!((t[0].0, t[1].0), (expected[first], expected[end]));
                     let at = |b: usize| entries(expected[b]);
                     assert!(end - first == 1 || at(end - 1) - at(first) < chunk);
                     assert!(end == expected.len() - 1 || at(end) - at(first) >= chunk);
