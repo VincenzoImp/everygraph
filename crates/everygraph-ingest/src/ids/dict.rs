@@ -9,7 +9,8 @@ use everygraph_core::le::{array, u32_at, u64_at};
 use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
 
 use super::build::{
-    READ_PIECE, Working, bitmap_least, for_each_record_chunk, hashed_least, hashed_resident,
+    READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
+    hashed_resident,
 };
 use super::dense::{DenseBits, RankBitmap};
 use super::hash::{KeyHash, index};
@@ -438,7 +439,8 @@ pub(crate) fn bitmap_tried(largest: Option<u32>) -> u64 {
 
 /// What building a dictionary needs at the least ([`bitmap_least`], [`hashed_least`]),
 /// for keys of `lengths`, the largest `largest` if they are integers the bitmap holds,
-/// and no other keys if `all`. Integer keys are collected in a bitmap first: the dense
+/// and no other keys if `all`; the hashed form in `layout`, its keys counted wherever
+/// they may fall if `anywhere` ([`hashed_least`]). Integer keys are collected in a bitmap first: the dense
 /// form, where the dense rule keeps it; else the hashed form, built while the bitmap is
 /// still held. When a key the bitmap cannot hold ends it, having held `tried` bytes, it
 /// is given back before the hashed form is collected.
@@ -447,8 +449,10 @@ pub(crate) fn working_for(
     largest: Option<u64>,
     tried: u64,
     all: bool,
+    layout: Layout,
+    anywhere: bool,
 ) -> Working {
-    let hashed = hashed_least(lengths, None);
+    let hashed = hashed_least(lengths, Sampled::Unknown, layout, anywhere);
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
         return Working {
             collecting: hashed.collecting + tried,
@@ -924,7 +928,12 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 d.select(d.len().saturating_sub(1)).unwrap_or(0),
             ));
         }
-        let hashed = hashed_least(&self.lengths()?, Some(self.header.part_bits));
+        let hashed = hashed_least(
+            &self.lengths()?,
+            Sampled::Parts(self.header.part_bits),
+            self.header.layout,
+            false,
+        );
         let sorted =
             self.header.kind == KeyKind::Integers && self.header.order == IdOrder::SortedKey;
         if !sorted || n == 0 {

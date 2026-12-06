@@ -277,7 +277,7 @@ pub trait Progress: Sync {
     /// nothing yet that depends on them beyond what it held to collect them. Called once,
     /// during [`Phase::Identifiers`], before the dictionary is built; and once more, with
     /// figures that hold whatever the identifiers, when the dictionary then fails on its
-    /// budget after `read` gave a likelihood bound
+    /// budget after `read` gave figures that rest on the identifiers' hashes
     /// ([`crate::ids::Collected::likely`]): its refusal then ends the build in place of
     /// that failure.
     ///

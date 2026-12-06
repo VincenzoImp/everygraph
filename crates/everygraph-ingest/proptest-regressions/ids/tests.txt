@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 76c9d82a70a2a3dd5c3c73e6e42e0bfe9ee1ae8b3bb6d37963ed63b3d9706722 # shrinks to case = 6, edits = [(11, 138574994, 0, 1)]
+cc 05101841384a030fcf8dcf920d60b59e411a4aea28f6b518b2fe92e21de17cf0 # shrinks to n = 10955, form = 0, width = 13, long = 1740, layout = Split

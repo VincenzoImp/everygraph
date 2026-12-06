@@ -236,6 +236,9 @@ enum Built {
 enum At {
     /// Once its identifiers are read: it names the least that reaches its cut.
     Identifiers,
+    /// Once its dictionary failed on its budget, the identifiers read: planned again with
+    /// what holds whatever they are. Only identifiers chosen against the hash end here.
+    Replanned,
     /// Its cut, or the transposition's.
     Cut,
 }
@@ -316,7 +319,11 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
             let ways = &refusal.ways_forward;
             let identified = checkpoint.identified().is_some_and(|p| !p.fits());
             Built::AtCut {
-                at: if identified { At::Identifiers } else { At::Cut },
+                at: match (checkpoint.replanned(), identified) {
+                    (true, _) => At::Replanned,
+                    (false, true) => At::Identifiers,
+                    (false, false) => At::Cut,
+                },
                 needs: shortfall.needs_bytes,
                 exact: shortfall.smallest_budget_bytes == Some(shortfall.needs_bytes),
                 one: (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap()),
@@ -448,15 +455,24 @@ fn inputs() -> impl Strategy<Value = Case> {
         )
 }
 
-/// Checks that `built`, the build of `case` at `budget`, completed or was refused at a
-/// checkpoint.
-fn reaches_its_cut(case: &Case, budget: u64, built: &Built) -> Result<(), TestCaseError> {
+/// Whether `built` completed or was refused at a checkpoint, its dictionary not having
+/// failed on its budget: what a build of identifiers not chosen against the hash does.
+fn decided(built: &Built) -> bool {
     match built {
-        Built::Done(_) | Built::AtCut { .. } => Ok(()),
-        other => Err(TestCaseError::fail(format!(
-            "{case:?} at {budget}: {other:?}"
-        ))),
+        Built::Done(_) => true,
+        Built::AtCut { at, .. } => *at != At::Replanned,
+        Built::Before | Built::Failed { .. } => false,
     }
+}
+
+/// Checks that `built`, the build of `case` at `budget`, completed or was refused at a
+/// checkpoint ([`decided`]).
+fn reaches_its_cut(case: &Case, budget: u64, built: &Built) -> Result<(), TestCaseError> {
+    if decided(built) {
+        return Ok(());
+    }
+    let why = format!("{case:?} at {budget}: {built:?}");
+    Err(TestCaseError::fail(why))
 }
 
 /// Follows the refusals of the build of `case` from `budget`, where it is `built`, that
@@ -611,10 +627,7 @@ fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
         let (text, input) = c.input();
         let least = admitted_least(&input, c.cores);
         let at = gated(&text, c.block, &input, c.cores, least);
-        assert!(
-            matches!(at, Built::Done(_) | Built::AtCut { .. }),
-            "{c:?} at {least}: {at:?}"
-        );
+        assert!(decided(&at), "{c:?} at {least}: {at:?}");
     }
 }
 
@@ -688,28 +701,77 @@ fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_ar
     }
 }
 
-/// Builds of `text`, text identifiers read in blocks of `block` bytes on `cores` threads,
-/// from the least they are admitted in: each budget a checkpoint names is larger and is
-/// built in turn, and the last completes with the bytes of a build with no limit.
-fn completes_from_its_least(text: &[u8], block: usize, cores: usize) {
+/// The checkpoints that refuse the builds of `text`, text identifiers read in blocks of
+/// `block` bytes on `cores` threads, from the least they are admitted in: each budget a
+/// checkpoint names is larger and is built in turn, and the last completes with the bytes
+/// of a build with no limit.
+fn refused_from_its_least(text: &[u8], block: usize, cores: usize) -> Vec<At> {
     let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
     options.ids = options.ids.with_kind(KeyKind::Bytes);
     let input = input_of(text, block, options);
     let mut budget = admitted_least(&input, cores);
-    for _ in 0..4 {
+    let mut refused = Vec::new();
+    while refused.len() < 4 {
         match gated(text, block, &input, cores, budget) {
             Built::Done(bytes) => {
+                eprintln!("at {budget}: done");
                 assert!(
                     bytes == unlimited(text, block, &input, cores),
                     "at {budget}"
                 );
-                return;
+                return refused;
             }
-            Built::AtCut { needs, .. } if needs > budget => budget = needs,
+            Built::AtCut { at, needs, .. } if needs > budget => {
+                eprintln!("at {budget}: {at:?} names {needs}");
+                refused.push(at);
+                budget = needs;
+            }
             other => panic!("at {budget}: {other:?}"),
         }
     }
-    panic!("no budget named completes");
+    panic!("no budget named completes: {refused:?}");
+}
+
+/// Text of 300,000 identifiers `<prefix><i>`, one in 700 of them 60,000 bytes long (429):
+/// 100 short ones, then the long ones, then the rest, each in two rows.
+fn rare_long(prefix: &str) -> Vec<u8> {
+    let long = |i: &u64| i.is_multiple_of(700);
+    let all = 0..300_000_u64;
+    let short = all.clone().filter(|i| !long(i));
+    let order = (short.clone().take(100))
+        .chain(all.filter(long))
+        .chain(short.skip(100));
+    let keys: Vec<Vec<u8>> = order
+        .map(|i| {
+            let mut key = format!("{prefix}{i}").into_bytes();
+            if long(&i) {
+                key.resize(60_000, b'x');
+            }
+            key
+        })
+        .collect();
+    let mut text = Vec::new();
+    for pair in keys.windows(2) {
+        text.extend_from_slice(&pair.join(&b' '));
+        text.push(b'\n');
+    }
+    text
+}
+
+/// Identifiers not chosen against the hash complete at the budget named once they are
+/// read, and their dictionary never fails on its budget: a sketch of 4,096 identifiers
+/// keeps 6 of 429 long ones among 300,000 on average, and none with these prefixes (about one
+/// input in 350). The long ones come together in the identifiers' order, in one bucket
+/// of the dictionary's order, which holds them all: where a bin with none kept counts
+/// 4 in 4,096 of the identifiers, 317, the dictionary fails at the budget named
+/// ("57213970 bytes needed for id dictionary order bucket"). In blocks of 1 MiB on 2
+/// threads.
+#[test]
+fn long_identifiers_a_sketch_keeps_none_of_complete_at_the_budget_named() {
+    for prefix in ["n24_", "n468_"] {
+        let refused = refused_from_its_least(&rare_long(prefix), 1 << 20, 2);
+        assert_eq!(refused, [At::Identifiers], "{prefix}");
+    }
 }
 
 /// Text whose first block of 64 KiB names 2 identifiers (`a b` repeated), then the
@@ -733,17 +795,19 @@ fn after_two(n: u64, len: impl Fn(u64) -> usize, keep: impl Fn(&[u8]) -> bool) -
 }
 
 /// Identifiers chosen against the dictionary's hash with seed 0, whose first block names
-/// 2 (probes (a) and (b) of the review of PR #744, on 2 threads in blocks of 64 KiB):
-/// the sketch of the distinct identifiers is read again with the next seed, and every
-/// budget named completes. Before, the build was refused inside the dictionary's passes
-/// at the budget named once the identifiers were read: (a) 150,000 identifiers, those
-/// whose hash has its top bit set, which the sketch counted as 8,478 ("65536 bytes
-/// needed for id dictionary distinct keys but only 0 bytes"); (b) 300,000, one in six
-/// of 1,000 bytes and those whose hash is in the lowest 1/32 left out, so that no long
-/// one was in the sketch ("11229912 bytes needed for id dictionary write buffers").
-/// (c) 400,000, those whose hash has its top bit set with seeds 0 to 2: every seed
-/// disagrees, and the build is planned from the identifiers read and built with seed 3
-/// (with seed 2, all of them fell in one unit of phase B).
+/// 2, end in a refusal at a checkpoint, and each budget named completes (2 threads,
+/// blocks of 64 KiB). A sketch that disagrees with its sample is read again with the
+/// next seed, and the build is decided once its identifiers are read, as any other:
+/// (a) 150,000 identifiers, those whose hash has its top bit set, which the sketch
+/// counts as 8,478; (b) 300,000, one in six of 1,000 bytes and those whose hash is in
+/// the lowest 1/32 left out, so that no long one is in the sketch. (c) 400,000, those
+/// whose hash has its top bit set with seeds 0 to 2: every seed disagrees, and the build
+/// is planned from the identifiers read, wherever they fall, and built with seed 3.
+/// (d) 230,000 against both halves of the hash: of those whose hash is below 2^61 the
+/// first 6,000, of the others those the sample leaves out. The sketch counts a quarter
+/// of them and agrees with its sample; the dictionary then fails on its budget, and the
+/// build is planned again from the identifiers read, wherever they fall: the one refusal
+/// of that kind, and the budget it names completes.
 #[test]
 fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
     let hi = |key: &[u8], seed| key_hash(key, seed).0;
@@ -755,8 +819,28 @@ fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
         |_| 0,
         |k| (0..3).all(|seed| hi(k, seed) >> 63 == 1),
     );
-    for text in [top, long_hidden, every_seed] {
-        completes_from_its_least(&text, 64 << 10, 2);
+    let low = std::cell::Cell::new(0);
+    let both_halves = after_two(
+        230_000,
+        |_| 0,
+        |k| {
+            let (hi, lo) = key_hash(k, 0);
+            if hi >> 61 == 0 {
+                low.set(low.get() + 1);
+                low.get() <= 6_000
+            } else {
+                lo.trailing_zeros() < 10
+            }
+        },
+    );
+    let decided = [At::Identifiers];
+    for (text, refused) in [
+        (top, &decided[..]),
+        (long_hidden, &decided[..]),
+        (every_seed, &decided[..]),
+        (both_halves, &[At::Identifiers, At::Replanned][..]),
+    ] {
+        assert_eq!(refused_from_its_least(&text, 64 << 10, 2), refused);
     }
 }
 

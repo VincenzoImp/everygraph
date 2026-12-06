@@ -389,7 +389,7 @@ pub struct Identifiers {
 
 impl Identifiers {
     /// The input's distinct identifiers: exact, a likelihood bound four standard
-    /// deviations above, or the identifiers read ([`Collected::keys`]).
+    /// deviations above, or every identifier read ([`Collected::keys`]).
     #[must_use]
     pub fn nodes(&self) -> u64 {
         self.keys.keys()
@@ -492,7 +492,14 @@ fn staged(
         None => {
             let read = shape.sets(threads).saturating_mul(shape.set(0));
             let lengths = lengths(sample, options);
-            let built = working_for(&lengths, largest, tried, sample.blocks <= 1);
+            let built = working_for(
+                &lengths,
+                largest,
+                tried,
+                sample.blocks <= 1,
+                options.ids.layout,
+                false,
+            );
             (
                 read,
                 built.collecting.max(built.building.saturating_sub(read)),

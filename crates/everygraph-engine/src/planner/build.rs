@@ -11,10 +11,12 @@
 //! which its elastic holders (the dictionary, the items) use. Once it has read its input
 //! and collected its distinct identifiers, before it builds their dictionary, it is
 //! planned again with what the read found ([`BuildPlan::identified`]): it goes on with its
-//! claim whole, or it is refused there with the least that reaches its cut. The count
-//! found there may be a sketch's likelihood bound, which identifiers chosen against the
-//! hash can break: when the dictionary then fails on its budget, the build is planned
-//! again with what holds whatever the identifiers, and refused with that least. Its cut
+//! claim whole, or it is refused there with the least that reaches its cut. That plan
+//! rests on the identifiers' hashes: their count may be a sketch's likelihood bound, and
+//! the dictionary's passes take them where their hashes likely put them. Identifiers
+//! chosen against the hash can break it: when the dictionary then fails on its budget,
+//! the build is planned again with what holds whatever the identifiers, every one read
+//! wherever it falls, and refused with that least. Its cut
 //! is its checkpoint (P-22): there it has counted the input's distinct identifiers and
 //! the items of each node, and it is planned again with them ([`BuildPlan::counted`]): it
 //! goes on, its claim lowered to the plan of what it counted, or it is refused there with
@@ -580,7 +582,7 @@ pub struct Checkpoint<'a> {
     progress: &'a dyn Progress,
     identified: OnceLock<BuildPlan>,
     /// The plan with figures of the identifiers that hold whatever they are, made when
-    /// the build failed on its budget after `identified`, a sketch's.
+    /// the build failed on its budget after `identified`, which rests on their hashes.
     replanned: OnceLock<BuildPlan>,
     counted: OnceLock<BuildPlan>,
     transposed: OnceLock<BuildPlan>,
@@ -616,6 +618,14 @@ impl<'a> Checkpoint<'a> {
     #[must_use]
     pub fn identified(&self) -> Option<&BuildPlan> {
         self.replanned.get().or_else(|| self.identified.get())
+    }
+
+    /// Whether the build was planned again with what holds whatever its identifiers,
+    /// its dictionary having failed on its budget: only identifiers chosen against the
+    /// hash bring a build here.
+    #[must_use]
+    pub fn replanned(&self) -> bool {
+        self.replanned.get().is_some()
     }
 
     /// The plan of the build with what it counted, once it has reached its cut.

@@ -265,6 +265,10 @@ fn gated_with(
         .map(|(sink, _)| sink.into_inner())
     })
     .unwrap();
+    assert!(
+        !checkpoint.replanned(),
+        "at {budget}: the dictionary failed on its budget once the identifiers were read"
+    );
     match (built, checkpoint.refusal()) {
         (Ok(bytes), None) => Built::Done(bytes),
         (Err(_), Some(refusal)) => {

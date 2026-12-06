@@ -7,7 +7,7 @@
 
 use everygraph_core::widen;
 
-use super::build::{above, below, ceil_sqrt};
+use super::build::{above, below, ceil_sqrt, mean_at_most};
 
 /// A key of `len` bytes is counted in bin `bit length of len`: 0 to 17 (65,536 bytes).
 const BINS: usize = 18;
@@ -290,10 +290,13 @@ impl KeySketch {
 
     /// The distinct keys counted and their lengths: exact when the sketch kept all of
     /// them; else a likelihood bound, four standard deviations above. The count then
-    /// follows from the largest hash kept, `(k + 4 √k + 4) · 2^64 / h_k`, and the keys of
-    /// each bin from those kept in it, four standard deviations above their share; their
-    /// bytes are as many keys of the mean length kept in the bin, four standard
-    /// deviations above, at most of its longest key. No figure is above the keys read.
+    /// follows from the largest hash kept: the keys expected below it are at most the
+    /// mean that the `k` kept are four standard deviations below
+    /// ([`mean_at_most`]), `(k + 4 √(k + 4) + 8) · 2^64 / h_k`. The keys of each bin
+    /// take the same bound of those kept in it, as a share of the count: a bin with no
+    /// key kept may hold 16 keys in 4,096. Their bytes are as many keys of the mean
+    /// length kept in the bin, four standard deviations above, at most of its longest
+    /// key. No figure is above the keys read.
     pub(crate) fn distinct(&self) -> (u64, KeyLengths) {
         debug_assert_eq!(self.kept, self.entries.len(), "a settled sketch");
         let read = self.read();
@@ -305,10 +308,11 @@ impl KeySketch {
             return (widen(self.entries.len()), kept);
         };
         let k = widen(SKETCH_KEYS);
-        let keys =
-            u64::try_from((u128::from(above(k)) << 64) / u128::from((last & !LENGTH).max(1)))
-                .unwrap_or(u64::MAX)
-                .min(read.keys());
+        let keys = u64::try_from(
+            (u128::from(mean_at_most(k)) << 64) / u128::from((last & !LENGTH).max(1)),
+        )
+        .unwrap_or(u64::MAX)
+        .min(read.keys());
         let mut lengths = KeyLengths::default();
         for (i, ((b, k_bin), read)) in lengths
             .bins
@@ -320,7 +324,7 @@ impl KeySketch {
             if read.keys == 0 {
                 continue;
             }
-            let count = ratio(keys, above(k_bin.keys), k).min(read.keys);
+            let count = ratio(keys, mean_at_most(k_bin.keys), k).min(read.keys);
             // The mean length kept, four standard deviations above: the lengths of a bin
             // lie within its range.
             let range = read.longest.saturating_sub((1 << i) >> 1);
@@ -375,6 +379,7 @@ impl KeySketch {
 
 #[cfg(test)]
 mod tests {
+    use super::super::hash::KeyHash;
     use super::*;
 
     #[test]
@@ -495,8 +500,7 @@ mod tests {
     /// with the sample: keys whose hash has its top bit set (the hashes kept crowd
     /// above half the largest; the sample holds more keys than the count allows), and
     /// one key in six of 1,000 bytes, those whose hash is in the lowest 1/32 left out
-    /// (no long key is kept: the sample holds more of them than the sketch's bin). The
-    /// review of PR #744 found both against the dictionary's hash (probes (a), (b)).
+    /// (no long key is kept: the sample holds more of them than the sketch's bin).
     #[test]
     fn a_sketch_of_keys_chosen_against_its_hash_disagrees_with_its_sample() {
         let short = |i: u64| 6 + i % 9;
@@ -506,12 +510,54 @@ mod tests {
         let len = |i: u64| if i.is_multiple_of(6) { 1_000 } else { short(i) };
         let hidden = |i: u64| !i.is_multiple_of(6) || hash(i) >> 59 != 0;
         let (sketch, sampled) = sketched(300_000, len, hidden);
-        assert!(sketch.distinct().1.bins[bin(1_000)].keys < 1_000);
+        assert!(sketch.distinct().1.bins[bin(1_000)].keys < 2_000);
         assert!(!sketch.agrees(&sampled, 1 << 10));
     }
 
+    /// A sketch bounds a bin it keeps few keys of, or none, under the dictionary's hash:
+    /// 16,384 keys `n<p>_<i>`, 24 of them of 300 bytes, of which a sketch keeps 6 on
+    /// average, each read twice, under 3,000 prefixes `p`. Under every prefix the count
+    /// and each bin's keys and bytes are at least the input's; under some of them the
+    /// sketch keeps no long key, where a bound of 4 keys in 4,096 for such a bin counts
+    /// 17 of the 24.
+    #[test]
+    fn a_sketch_bounds_a_bin_it_keeps_no_key_of() {
+        use std::io::Write;
+        let (n, long) = (16_384_u64, 24);
+        let mut none = 0;
+        let mut key = Vec::new();
+        for prefix in 0..3_000 {
+            let mut sketch = KeySketch::new();
+            let mut exact = KeyLengths::default();
+            for i in 0..n {
+                key.clear();
+                write!(key, "n{prefix}_{i}").unwrap();
+                if i.is_multiple_of(n / long) {
+                    key.resize(300, b'x');
+                }
+                let (hash, len) = (KeyHash::of(&key, 0).hi, widen(key.len()));
+                sketch.add(hash, len);
+                sketch.add(hash, len);
+                exact.add(len);
+            }
+            sketch.settle();
+            let (keys, lengths) = sketch.distinct();
+            assert!(keys >= n, "prefix {prefix}: {keys}");
+            for (b, e) in lengths.bins.iter().zip(&exact.bins) {
+                assert!(
+                    b.keys >= e.keys && b.bytes >= e.bytes,
+                    "prefix {prefix}: {b:?} {e:?}"
+                );
+            }
+            none += u32::from(sketch.entries.iter().all(|e| e & LENGTH != 300));
+        }
+        assert!(none > 0);
+    }
+
     /// Counts that follow hashes are taken four standard deviations above and below
-    /// their mean at every mean, small ones too.
+    /// their mean at every mean, small ones too; and a mean is bounded from its count by
+    /// the mean that count is four standard deviations below: a count of none, which a
+    /// mean of 6 gives one time in 400, bounds the mean at 16.
     #[test]
     #[allow(clippy::cast_precision_loss, reason = "means below 2^20")]
     fn four_deviations_hold_at_small_means() {
@@ -522,8 +568,11 @@ mod tests {
                 below(mean) as f64 <= (mean as f64 - deviations).max(0.0),
                 "{mean}"
             );
+            let most = mean_at_most(mean) as f64;
+            assert!(most - 4.0 * most.sqrt() >= mean as f64, "{mean}");
         }
         assert_eq!(above(7), 7 + 4 * 3 + 4);
+        assert_eq!((mean_at_most(0), mean_at_most(5)), (16, 5 + 4 * 3 + 8));
     }
 
     #[test]
