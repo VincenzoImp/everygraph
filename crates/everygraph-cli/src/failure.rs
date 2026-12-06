@@ -9,13 +9,13 @@ use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
 use everygraph_engine::planner::Refusal;
-use everygraph_host::message::{Left, Message, Way};
+use everygraph_host::message::{self, Call, Left, Message, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Surface, render};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::render::{WIDTH, count, counted, rough_size, size, typed};
+use crate::render::WIDTH;
 
 /// Exit status 1: failed for a reason not listed below (§ 6.4).
 pub(crate) const FAILED: u8 = 1;
@@ -184,50 +184,20 @@ pub(crate) fn io(verb: &str, path: &Path, e: &io::Error) -> Failure {
 
 /// A graph file that is damaged or is not one.
 pub(crate) fn corrupt(path: &Path, what: &dyn std::fmt::Display) -> Failure {
-    Failure::new(
-        "CorruptFile",
-        format!("{} is damaged: {what}.", path.display()),
-        DAMAGED,
-    )
-    .ways(vec![(
-        format!("everygraph verify {}", path.display()),
-        "what is damaged".into(),
-    )])
-    .on_existing_file()
+    let path = path.display().to_string();
+    Failure::of(message::corrupt(&path, &what.to_string(), None), DAMAGED).on_existing_file()
 }
 
 /// An output in the way that `--overwrite` was not given for. `ours` says whether it
 /// is a graph file.
 pub(crate) fn output_exists(output: &Path, ours: bool) -> Failure {
-    let (holds, key) = if ours {
-        ("holds another graph", "other graph")
-    } else {
-        ("was not written by Everygraph", "not ours")
-    };
-    Failure::new(
-        "OutputExists",
-        format!("{} exists and {holds}.", output.display()),
-        FAILED,
-    )
-    .key("path", output.display().to_string())
-    .key("holds", key)
-    .ways(vec![
-        ("--out NEW".into(), "write it under another name".into()),
-        ("--overwrite".into(), "replace it".into()),
-    ])
+    let path = output.display().to_string();
+    Failure::of(message::output_exists(&path, ours, &Call::default()), FAILED)
 }
 
 /// An input that changed while it was read.
 pub(crate) fn changed(input: &Path) -> Failure {
-    Failure::new(
-        "InvalidInput",
-        format!("{} changed while it was read.", input.display()),
-        INVALID,
-    )
-    .ways(vec![(
-        "run the same command again once the file is complete".into(),
-        String::new(),
-    )])
+    Failure::of(message::changed(&input.display().to_string()), INVALID)
 }
 
 /// A failure of the text reader on `input`.
@@ -239,38 +209,19 @@ pub(crate) fn text(input: &Path, e: TextError) -> Failure {
                 .key("path", file)
         }
         TextError::InvalidRows(summary) => {
-            let mut why = Vec::new();
-            let mut problems = Vec::new();
-            for p in &summary.problems {
-                why.push(format!("{file}:{:<12}{p}", p.line));
-                why.push(format!("  {}", String::from_utf8_lossy(&p.excerpt)));
-                problems.push(json!({"file": file, "line": p.line, "problem": p.to_string()}));
-            }
-            let shown = u64::try_from(summary.problems.len()).unwrap_or(u64::MAX);
-            if summary.invalid_rows > shown {
-                why.push(format!("and {} more", count(summary.invalid_rows - shown)));
-            }
-            why.push(format!(
-                "The whole file was checked: {}, {} of them invalid.",
-                counted(summary.lines, "line", "lines"),
-                count(summary.invalid_rows)
-            ));
-            let fix = if summary.invalid_rows == 1 {
-                "correct that line, then run the same command again".to_owned()
-            } else {
-                format!(
-                    "correct those {} lines, then run the same command again",
-                    count(summary.invalid_rows)
-                )
-            };
-            let (invalid, lines) = (summary.invalid_rows, summary.lines);
-            let headline = format!("Cannot read {file}: {}.", TextError::InvalidRows(summary));
-            Failure::new("InvalidInput", headline, INVALID)
-                .why(why)
-                .key("problems", problems)
-                .key("invalid_rows", invalid)
-                .key("rows_checked", lines)
-                .ways(vec![(fix, String::new())])
+            let problems: Vec<Problem> = summary
+                .problems
+                .iter()
+                .map(|p| Problem {
+                    line: p.line,
+                    problem: p.to_string(),
+                    column: p.column.clone(),
+                    excerpt: String::from_utf8_lossy(&p.excerpt).into_owned(),
+                })
+                .collect();
+            let message =
+                message::invalid_rows(&file, &problems, summary.invalid_rows, summary.lines);
+            Failure::of(message, INVALID)
         }
         other @ (TextError::UnknownColumn { .. }
         | TextError::NoHeader { .. }
@@ -297,52 +248,17 @@ pub(crate) fn build(input: &Path, budget: u64, machine: Option<u64>, e: BuildErr
         BuildError::Budget(refused) => memory("The build", budget, machine, &refused),
         BuildError::InputChanged => changed(input),
         BuildError::InvalidKeys(keys) => {
-            let mut why: Vec<String> = keys
-                .first
-                .iter()
-                .map(|k| format!("{} does not fit the kind of the other identifiers", k.key))
-                .collect();
-            why.push(format!(
-                "{} in all.",
-                counted(keys.count, "identifier", "identifiers")
-            ));
-            Failure::new(
-                "InvalidInput",
-                format!(
-                    "Cannot read {}: some identifiers do not fit their column.",
-                    input.display()
-                ),
-                INVALID,
-            )
-            .why(why)
-            .ways(vec![(
-                "--ids string".into(),
-                "read every identifier as text".into(),
-            )])
+            let examples: Vec<String> = keys.first.iter().map(|k| k.key.clone()).collect();
+            let file = input.display().to_string();
+            let message = message::invalid_keys(&file, &examples, keys.count, &Call::default());
+            Failure::of(message, INVALID)
         }
         BuildError::Scratch(e) => io("write", Path::new("the scratch files"), &e),
         BuildError::ScratchRead(e) => io("read", Path::new("the scratch files"), &e),
-        BuildError::ColumnClash(name) => Failure::new(
-            "InvalidInput",
-            format!(
-                "Cannot read {}: two stored columns would be named {name}.",
-                input.display()
-            ),
-            INVALID,
-        )
-        .why(vec![
-            "With --duplicates sum the graph stores edges, first and last; a weight \
-             column of one of these names, or one column read as the weight and the time, \
-             would take the same name."
-                .to_owned(),
-        ])
-        .ways(vec![
-            ("rename the column in the header".into(), String::new()),
-            (
-                "--duplicates events".into(),
-                "keep each row as an event".into(),
-            ),
-        ]),
+        BuildError::ColumnClash(name) => {
+            let file = input.display().to_string();
+            Failure::of(message::column_clash(&file, &name, &Call::default()), INVALID)
+        }
         other => internal(&format!("The build failed: {other}.")),
     }
 }
@@ -357,52 +273,25 @@ pub(crate) fn internal(what: &str) -> Failure {
 
 /// A step that the budget cannot hold (P-13 to P-15). `what` is the subject of the
 /// first line of why: `The build needs …`, `pagerank needs …`.
-///
-/// A refused reservation does not give the smallest budget that would work: only that
-/// it is more than what was spent before this step and this step's need, so the
-/// document's `smallest_budget_bytes` is `null` and the way forward says "at least".
 pub(crate) fn memory(
     what: &str,
     budget: u64,
     machine: Option<u64>,
     refused: &InsufficientBudget,
 ) -> Failure {
-    let at_least = budget
-        .saturating_sub(refused.available)
-        .saturating_add(refused.needed);
-    let way = if machine.is_none_or(|m| at_least <= m) {
-        (
-            format!("--memory {}", typed(at_least)),
-            "at least this; the whole run may need more".to_owned(),
-        )
-    } else {
-        (
-            format!("a machine with at least {} of memory", rough_size(at_least)),
-            String::new(),
-        )
+    let shortfall = Shortfall {
+        subject: what,
+        step: refused.purpose,
+        needs: refused.needed,
+        available: refused.available,
+        budget,
+        machine,
+        scratch_in_memory: false,
+        held_elsewhere: None,
+        when: None,
     };
-    Failure::new(
-        "InsufficientBudget",
-        "Not enough memory for this step.".into(),
-        NO_MEMORY,
-    )
-    .why(vec![
-        format!(
-            "{what} needs {} for {}.",
-            size(refused.needed),
-            refused.purpose
-        ),
-        format!(
-            "The budget is {}, and {} of it was left.",
-            size(budget),
-            size(refused.available)
-        ),
-    ])
-    .key("step", refused.purpose)
-    .key("needs_bytes", refused.needed)
-    .key("budget_bytes", budget)
-    .key("smallest_budget_bytes", Value::Null)
-    .ways(vec![way])
+    let message = message::budget(Surface::Command, &shortfall, &Call::default());
+    Failure::of(message, NO_MEMORY)
 }
 
 /// The failure of an engine's refusal: its error document, with the exit status of its

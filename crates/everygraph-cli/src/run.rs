@@ -22,6 +22,8 @@ use everygraph_core::{Budget, ByteSource, Memory, MemoryError, untracked};
 use everygraph_engine::CallError;
 use everygraph_engine::planner::{self, Origin, Plan, Refusal, Request};
 use everygraph_engine::run::{self, Call, RunError, Table};
+use everygraph_host::message;
+use everygraph_host::render::Surface;
 use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_ingest::ids::{DictionaryError, Key};
@@ -238,12 +240,11 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         if plan.stored() {
             match everygraph_host::keep(&file, &op, &output, started_at, &grant.memory()) {
                 Ok(()) => stored_in = Some(args.graph.display().to_string()),
-                Err(why) => failure::warning(
-                    &format!("The result could not be kept in {}.", args.graph.display()),
-                    &why,
-                    &[],
-                    "It is in the output, and is computed again next time.",
-                ),
+                Err(why) => {
+                    let file = args.graph.display().to_string();
+                    let (message, continuing) = message::unkept(Surface::Command, &file, &why);
+                    failure::warning(&message, &why, &[], continuing);
+                }
             }
         }
     }
