@@ -271,10 +271,16 @@ def test_the_budget_refuses_before_any_work(tmp_path):
     # The build's estimate is not the exact smallest budget.
     assert e.value.smallest_budget_bytes is None
     assert not (tmp_path / "e.eg").exists()
-    way = e.value.ways_forward[0]
-    assert way.python.startswith("eg.read(") and "memory=" in way.python
-    assert way.needs_bytes > 10**6
-    assert eg.read(path, memory=way.needs_bytes, progress=False).num_edges == 1000
+    # The least on one thread first, then on all the threads when the two round apart
+    # (P-14); each way works.
+    *one, every = e.value.ways_forward
+    for way in e.value.ways_forward:
+        assert way.python.startswith("eg.read(") and "memory=" in way.python
+        assert way.needs_bytes > 10**6
+    for way in one:
+        assert way.python.endswith("threads=1)")
+        assert eg.read(path, memory=way.needs_bytes, threads=1, progress=False).num_edges == 1000
+    assert eg.read(path, memory=every.needs_bytes, progress=False).num_edges == 1000
 
 
 def test_a_read_reports_the_peak_of_its_build(tmp_path):
