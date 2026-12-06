@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The document checks: ADR headers and index, the drift checks (closed issues named in
-# code, line numbers in open issues, the module comment of each `unsafe` module), the API
-# sketch, graph semantics, the transcripts of the UX contract, the JSON Schemas of the UX contract
-# and the API sketch, the plan (`publish.py --dry-run`, offline), and the design system
-# (generated files match `tokens.css`, contrast and palette measured, no literal colours
-# in product stylesheets).
+# code, line numbers in open issues, the module comment of each `unsafe` module, the card
+# ids that documents cite), the API sketch, graph semantics, the transcripts of the UX
+# contract, the JSON Schemas of the UX contract and the API sketch, the plan
+# (`publish.py --dry-run`, offline), and the design system (generated files match
+# `tokens.css`, contrast and palette measured, no literal colours in product stylesheets).
 # Python standard library and the runner's Node only, except the schema check, which needs
 # `jsonschema`; about a minute. They run on every pull request and push to dev, including
 # documentation-only ones, which ci.yml skips. A push to dev is never cancelled.
