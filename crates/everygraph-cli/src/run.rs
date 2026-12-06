@@ -417,28 +417,7 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
 
 /// The failure of a plan's refusal, with its error document.
 fn refused(r: &Refusal) -> Failure {
-    let status = match r.error {
-        "InsufficientBudget" => failure::NO_MEMORY,
-        "UsageError" | "Unsupported" => failure::USAGE,
-        _ => failure::FAILED,
-    };
-    let mut failure = Failure::new(r.error, r.message.clone(), status)
-        .why(vec![r.why.clone()])
-        .ways(
-            r.ways_forward
-                .iter()
-                .map(|w| (w.command.clone(), w.note.clone()))
-                .collect(),
-        )
-        .on_existing_file();
-    if let Ok(Value::Object(document)) = serde_json::from_str::<Value>(&r.to_json()) {
-        for (key, value) in document {
-            if !matches!(key.as_str(), "schema" | "error" | "message" | "why") {
-                failure = failure.key(&key, value);
-            }
-        }
-    }
-    failure
+    failure::refused(r).on_existing_file()
 }
 
 /// The failure of a part of the graph that a call reads.

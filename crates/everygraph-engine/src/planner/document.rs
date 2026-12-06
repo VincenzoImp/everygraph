@@ -15,8 +15,8 @@ use everygraph_kernels::operation::{
 use everygraph_kernels::result::regime_name;
 
 use super::{
-    Band, Estimate, Holder, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Supply,
-    Tier, Way, When,
+    Band, Estimate, Holder, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall, Stage,
+    Supply, Tier, Way, When,
 };
 use crate::represent;
 
@@ -135,7 +135,7 @@ fn sets(p: &Param, value: &Arg) -> Option<String> {
 
 /// How the Python call of `call` starts, before its keywords: the parameters every call
 /// gives, by name, and the flags it sets, the entry's first.
-fn python(call: &Call) -> String {
+pub(super) fn python(call: &Call) -> String {
     let mut text = format!("g.{}(", call.name());
     if let Some(flag) = call.entry().flag {
         text.push_str(&format!("{flag}=True, "));
@@ -164,23 +164,31 @@ fn how_often(times: Times) -> String {
     }
 }
 
-fn budget_way(call: &Call, bytes: u64, note: &str) -> Way {
+/// The way forward of a budget of `bytes`, for a call whose Python form starts `prefix`
+/// (`g.pagerank(`).
+pub(super) fn budget_way(prefix: &str, bytes: u64, note: &str) -> Way {
     let typed = typed(bytes);
     Way {
         command: format!("--memory {typed}"),
-        python: format!("{}memory=\"{typed}\")", python(call)),
+        python: format!("{prefix}memory=\"{typed}\")"),
         note: note.to_owned(),
         needs_bytes: Some(bytes),
     }
 }
 
-/// P-16: a budget above the machine's memory in all, asked for a call that would run on
-/// `threads` threads.
-pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory, threads: usize) -> Refusal {
+/// P-16: a budget above the machine's memory in all, asked for `operation`, whose Python
+/// form starts `prefix`, that would run on `threads` threads.
+pub(super) fn too_much(
+    operation: &'static str,
+    prefix: &str,
+    bytes: u64,
+    memory: &SystemMemory,
+    threads: usize,
+) -> Refusal {
     let free = memory.available();
     Refusal {
         error: "UsageError",
-        operation: call.name(),
+        operation,
         message: "The memory budget is more than this machine has.".to_owned(),
         why: format!(
             "The budget asks for {}; this machine has {} of memory in all.",
@@ -190,7 +198,7 @@ pub(super) fn too_much(call: &Call, bytes: u64, memory: &SystemMemory, threads: 
         shortfall: None,
         machine_memory_bytes: Some(memory.total()),
         ways_forward: vec![
-            budget_way(call, free, "what is free now"),
+            budget_way(prefix, free, "what is free now"),
             Way {
                 command: "leave out --memory".to_owned(),
                 python: "leave out memory=".to_owned(),
@@ -296,7 +304,7 @@ fn instead(call: &Call, refused: &Unsupported) -> Way {
 }
 
 /// `n` threads, in words.
-fn threads(n: usize) -> String {
+pub(super) fn threads(n: usize) -> String {
     let unit = if n == 1 { "thread" } else { "threads" };
     format!("{n} {unit}")
 }
@@ -313,6 +321,35 @@ fn each(bytes: u64) -> String {
 /// The count behind a holder's figure, when it is one count times a size: `16 × 4.2 MB`.
 fn times(h: &Holder) -> Option<String> {
     h.each.map(|(n, b)| format!("{} × {}", count(n), each(b)))
+}
+
+/// What `needs` bytes are, in the words of P-13, when its largest stage is `stage`: the
+/// two largest holders of the stage with their counts, with `outside` the memory outside
+/// the ledger, and the rest.
+pub(super) fn largest_parts(stage: &Stage, needs: u64, outside: bool) -> String {
+    let (reserve, ledger) = stage
+        .holders
+        .split_last()
+        .map_or((None, &[][..]), |(r, l)| (Some(r), l));
+    let mut largest: Vec<&Holder> = ledger.iter().collect();
+    largest.sort_by_key(|h| std::cmp::Reverse(h.planned()));
+    largest.truncate(2);
+    largest.extend(reserve.filter(|_| outside));
+    let mut parts: Vec<String> = largest
+        .iter()
+        .map(|h| match times(h) {
+            Some(t) => format!("{} for the {} ({t})", size(h.planned()), h.name),
+            None => format!("{} for the {}", size(h.planned()), h.name),
+        })
+        .collect();
+    let rest = needs.saturating_sub(largest.iter().map(|h| h.planned()).sum());
+    if rest > 0 {
+        parts.push(format!("{} for the rest", size(rest)));
+    }
+    match parts.split_last() {
+        Some((last, first)) if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => parts.concat(),
+    }
 }
 
 /// P-13: the plan `full`, on the threads the call would take, does not fit its budget,
@@ -341,7 +378,7 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
     let mut ways = Vec::new();
     if !known {
         ways.push(budget_way(
-            call,
+            &python(call),
             smallest,
             &format!(
                 "the least it needs; the {} need more, by the graph",
@@ -357,13 +394,13 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
             needs_bytes: Some(smallest),
         });
     } else if typed(smallest) == typed(all) {
-        ways.push(budget_way(call, smallest, works));
+        ways.push(budget_way(&python(call), smallest, works));
     } else {
         let note = format!("{works} ({})", threads(least.threads.get()));
-        ways.push(budget_way(call, smallest, &note));
+        ways.push(budget_way(&python(call), smallest, &note));
         if fits_machine(all) {
             let note = format!("the budget for all {}", threads(full.threads.get()));
-            ways.push(budget_way(call, all, &note));
+            ways.push(budget_way(&python(call), all, &note));
         }
     }
     for p in call.entry().params {
@@ -611,28 +648,9 @@ impl Plan {
             }
             return text;
         }
-        let mut largest: Vec<&Holder> = self
-            .peak_stage()
-            .and_then(|i| self.stages[i].holders.split_last())
-            .map(|(_, ledger)| ledger.iter().collect())
-            .unwrap_or_default();
-        largest.sort_by_key(|h| std::cmp::Reverse(h.planned()));
-        largest.truncate(2);
-        let mut parts: Vec<String> = largest
-            .iter()
-            .map(|h| match times(h) {
-                Some(t) => format!("{} for the {} ({t})", size(h.planned()), h.name),
-                None => format!("{} for the {}", size(h.planned()), h.name),
-            })
-            .collect();
-        let rest = needs.saturating_sub(largest.iter().map(|h| h.planned()).sum());
-        if rest > 0 {
-            parts.push(format!("{} for the rest", size(rest)));
-        }
-        match parts.split_last() {
-            Some((last, first)) if !first.is_empty() => format!("{} and {last}", first.join(", ")),
-            _ => parts.concat(),
-        }
+        self.peak_stage().map_or_else(String::new, |i| {
+            largest_parts(&self.stages[i], needs, false)
+        })
     }
 
     fn steps(&self) -> Vec<Step> {

@@ -650,12 +650,12 @@ fn edge_list(build: &Build) -> String {
 
 /// Runs `build` under a ledger on a pool of its threads: returns the heap beyond the
 /// ledger by phase, and the purposes whose reservations the build's plan
-/// (`everygraph_ingest::build::estimate`) left out.
+/// (`everygraph_ingest::build::needs`) left out.
 fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<String>) {
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_format::container::Provenance;
     use everygraph_format::verify::{Depth, verify};
-    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample, Silent, estimate};
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample, Silent, needs};
     use everygraph_ingest::hooks::{BUILD_TUNING, build_tuned};
     use everygraph_ingest::text::{TextOptions, TextReader};
 
@@ -684,7 +684,14 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
             cache_rows: build.cache_rows,
             ..BUILD_TUNING
         };
-        let plan = estimate(&Sample::of(&reader).unwrap().unwrap(), &options, u64::MAX);
+        let needs = needs(&Sample::of(&reader).unwrap().unwrap(), &options, u64::MAX);
+        // The least of the plan: its largest stage, each holder at its least.
+        let least = needs
+            .stages
+            .iter()
+            .map(|s| s.needs.iter().map(|n| n.least).sum::<u64>())
+            .max()
+            .unwrap();
         let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
         let memory = Memory::from(ledger.clone());
         let sink = MemorySource::new(Vec::with_capacity(32 << 20));
@@ -713,13 +720,8 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
                 .map_or(0, |p| p.peak)
         };
         let planned = ["text blocks in flight", "block digests"];
-        let unplanned =
-            (planned.iter().map(|p| peak(p)).sum::<u64>() > plan.smallest_budget).then(|| {
-                format!(
-                    "{planned:?} above the plan's smallest budget {}",
-                    plan.smallest_budget
-                )
-            });
+        let unplanned = (planned.iter().map(|p| peak(p)).sum::<u64>() > least)
+            .then(|| format!("{planned:?} above the least of the plan, {least}"));
         (phases, unplanned.into_iter().collect())
     });
     measured.unwrap()

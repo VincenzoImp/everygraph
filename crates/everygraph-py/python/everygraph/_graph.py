@@ -209,6 +209,8 @@ def read(
                 on_event=events,
             )
     except _native.NativeError as e:
+        if e.args[0] == "Refusal":
+            raise _errors.from_plan(e.args[1], "read", str(path), written=True) from None
         _errors.raise_native(e, "read", call, written=True, machine_memory=machine[0] if machine else None)
         raise
     if "written" in info:

@@ -10,7 +10,8 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use everygraph_core::{Budget, ByteSource, InsufficientBudget, Memory, MemoryKind};
+use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
+use everygraph_engine::planner::{self, BuildInput, Origin, Request};
 use everygraph_format::container::{Input, Provenance};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
@@ -280,15 +281,20 @@ pub(crate) fn read<'py>(
     let run_on = Run {
         memory,
         budget: Arc::clone(&budget),
+        build: BuildPeak::default(),
         threads,
         temp_dir,
         overwrite,
     };
     let untracked = everygraph_core::untracked::Measure::start();
     let left = Mutex::new(None);
-    let made = run(py, threads, &budget, &on_event, |events| {
-        make(&ask, &run_on, events, &left)
-    });
+    let made = run(
+        py,
+        threads,
+        || run_on.peak(),
+        &on_event,
+        |events| make(&ask, &run_on, events, &left),
+    );
     let made = made.inspect_err(|_| {
         // A stop: the package's stop event and block name what it left (C-3).
         if let Some(left) = left.lock().unwrap_or_else(PoisonError::into_inner).take() {
@@ -314,19 +320,65 @@ pub(crate) fn read<'py>(
             info.set_item(key, value)?;
         }
     }
-    info.set_item("peak_memory_bytes", budget.peak())?;
+    info.set_item("peak_memory_bytes", run_on.peak())?;
     info.set_item("untracked_peak_bytes", untracked.peak())?;
     Ok((Graph(Arc::new(graph)), info))
 }
 
 /// How the build runs: these never change the graph.
 struct Run {
-    /// The budget asked for; the build's ledger is `budget`, this less the reserve.
+    /// The budget asked for; the read's ledger is `budget`, this less the reserve.
     memory: u64,
+    /// What the read holds beside the build: the plain copy of a compressed input in
+    /// scratch held in memory, and the graph it opens.
     budget: Arc<Budget>,
+    /// The build's own budget, which its admission takes from the process's ledger.
+    build: BuildPeak,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
     overwrite: bool,
+}
+
+impl Run {
+    /// The most bytes the read's budget or the build's has held.
+    fn peak(&self) -> u64 {
+        self.budget.peak().max(self.build.peak())
+    }
+}
+
+/// The peak of the build's budget: read from the budget while the build holds it, and
+/// kept once the build gives it back. The budget is never held beyond the build, so its
+/// claim on the process's ledger ends with the build.
+#[derive(Default)]
+struct BuildPeak(Mutex<(Option<Arc<Budget>>, u64)>);
+
+impl BuildPeak {
+    /// Reads the peak of `budget` until the guard it returns is dropped.
+    fn hold(&self, budget: &Arc<Budget>) -> Holding<'_> {
+        self.lock().0 = Some(Arc::clone(budget));
+        Holding(self)
+    }
+
+    fn peak(&self) -> u64 {
+        let (budget, kept) = &*self.lock();
+        budget.as_ref().map_or(*kept, |b| b.peak().max(*kept))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Option<Arc<Budget>>, u64)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Keeps the peak of the build's budget and lets the budget go.
+struct Holding<'a>(&'a BuildPeak);
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let (budget, kept) = &mut *self.0.lock();
+        if let Some(b) = budget.take() {
+            *kept = (*kept).max(b.peak());
+        }
+    }
 }
 
 /// The error that a stopped call carries: never shown, since the call raises what
@@ -425,7 +477,6 @@ fn make(
         ask,
         run,
         options: &options,
-        memory: &memory,
         job: &job,
         events,
         identity: &opened.identity,
@@ -490,7 +541,6 @@ struct Build<'a> {
     ask: &'a Ask,
     run: &'a Run,
     options: &'a BuildOptions,
-    memory: &'a Memory,
     job: &'a native::Job,
     events: &'a Events,
     identity: &'a Input,
@@ -498,8 +548,8 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
-    /// Refuses, before any work, a budget below the smallest the build can work in;
-    /// else builds the graph of the plain text `reader`, sampled as `sample`, into
+    /// Refuses, before any work, a budget below the least the build needs (its plan,
+    /// `planner::build`), else admits it and builds the graph of the plain text `reader`, sampled as `sample`, into
     /// `target`. A file takes its name only if the call was not stopped.
     fn build<S: ByteSource + Sync>(
         &self,
@@ -508,21 +558,32 @@ impl Build<'_> {
         target: Output<'_>,
     ) -> Result<(Written, Report), Fail> {
         let run = self.run;
-        let (limit, ledger) = (run.memory, run.budget.limit());
-        let mut options = *self.options;
-        options.threads = run.threads;
-        let estimate = build::estimate(sample, &options, ledger);
-        if ledger < estimate.smallest_budget {
-            let ledger = estimate.smallest_budget;
-            let smallest = ledger + everygraph_core::reserve(run.threads.get(), 0, ledger);
-            let refused = InsufficientBudget::new("the blocks read at once", smallest, limit);
-            let threads = u64::try_from(run.threads.get()).unwrap_or(u64::MAX);
-            return Err(error::budget(&refused, limit)
-                .count("threads", threads)
-                .into());
-        }
-        // The build fits its budget: a budget above the process's raises it (P-17).
-        graph::root().raise_to(limit);
+        let input = BuildInput {
+            sample: *sample,
+            options: *self.options,
+            python: format!("{}, ", self.ask.call.python.trim_end_matches(')')),
+        };
+        let request = Request {
+            memory: Some((run.memory, Origin::Argument)),
+            threads: Some((run.threads, Origin::Argument)),
+            ..Request::default()
+        };
+        let plan = planner::build(&input, &everygraph_host::machine(None), &request)
+            .map_err(|r| crate::kernels::refused(&r, 0))?;
+        // The build takes its budget from the process's ledger in one reservation (ADR
+        // 0031, "Promise 2"), and gives back the rest of it when it ends.
+        let elsewhere = graph::root()
+            .used()
+            .saturating_sub(everygraph_core::PROCESS_RESERVE);
+        let (plan, budget) = plan.admit(graph::root()).map_err(|p| {
+            crate::kernels::refused(
+                p.refusal().expect("a plan that was not admitted"),
+                elsewhere,
+            )
+        })?;
+        let _peak = run.build.hold(&budget);
+        let memory = Memory::from(budget);
+        let options = plan.options();
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: everygraph_host::now_ns(),
@@ -532,8 +593,8 @@ impl Build<'_> {
         let keep = || !self.events.stopped();
         let built = native::write(
             reader,
-            self.options,
-            self.memory,
+            options,
+            &memory,
             self.job.scratch(),
             self.job,
             target,
