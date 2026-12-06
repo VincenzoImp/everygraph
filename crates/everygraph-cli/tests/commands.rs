@@ -577,6 +577,13 @@ fn every_failure_has_its_exit_status_and_one_document() {
             "UsageError",
         ),
         (&["run", "degrees", "g.eg", "--json=yes"], 2, "UsageError"),
+        // A column the input lacks is invalid input, as in Python (`docs/api-sketch.md`
+        // § 2.7).
+        (
+            &["ingest", "d.csv", "--weight", "x", "--out", "x.eg"],
+            3,
+            "InvalidInput",
+        ),
     ];
     // The machine's memory is known where the probe is (Linux): a budget above it is a
     // usage error (P-16).
@@ -1598,4 +1605,41 @@ fn a_reader_that_closes_the_pipe_ends_the_command_quietly() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(out.stderr.is_empty(), "{}", stderr(&out));
+}
+
+/// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
+/// line on standard error, as Python does; a short one prints neither (P-3).
+#[test]
+fn a_long_run_prints_its_plan_block_first() {
+    let dir = graph("commands", "long");
+    let short = run(&dir, &["run", "pagerank", "g.eg", "--memory", "1GB"]);
+    assert_eq!(short.status.code(), Some(0), "{}", stderr(&short));
+    assert!(!stderr(&short).contains("  plan "), "{}", stderr(&short));
+    // A bound of 10^8 passes over the edges: long, though it converges at once.
+    let args = [
+        "run",
+        "pagerank",
+        "g.eg",
+        "--max-iter",
+        "100000000",
+        "--memory",
+        "1GB",
+    ];
+    let long = run(&dir, &args);
+    assert_eq!(long.status.code(), Some(0), "{}", stderr(&long));
+    let text = stderr(&long);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("g.eg"), "{text}");
+    let labels: Vec<&str> = lines[2..6].iter().map(|l| &l[..12]).collect();
+    assert_eq!(
+        labels,
+        [
+            "  machine   ",
+            "  budget    ",
+            "  plan      ",
+            "  needs     "
+        ],
+        "{text}"
+    );
+    assert!(lines[6].trim_start().starts_with("pagerank "), "{text}");
 }

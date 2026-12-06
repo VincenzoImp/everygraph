@@ -226,21 +226,26 @@ pub(crate) fn text(input: &Path, e: TextError) -> Failure {
                 message::invalid_rows(&file, &problems, summary.invalid_rows, summary.lines);
             Failure::of(message, INVALID)
         }
-        other @ (TextError::UnknownColumn { .. }
-        | TextError::NoHeader { .. }
-        | TextError::BeyondHeader { .. }) => {
-            Failure::new("UsageError", format!("Cannot read {file}: {other}."), USAGE)
-                .ways(vec![("everygraph ingest --help".into(), String::new())])
+        TextError::UnknownColumn {
+            ref name,
+            ref header,
+        } => {
+            let header = header.join(", ");
+            let message = message::unknown_column(&file, &e.to_string(), name, Some(&header));
+            Failure::of(message, INVALID)
         }
-        other => Failure::new(
-            "InvalidInput",
-            format!("Cannot read {file}: {other}."),
+        TextError::NoHeader { ref name } => Failure::of(
+            message::unknown_column(&file, &e.to_string(), name, None),
             INVALID,
-        )
-        .ways(vec![(
-            "correct the file, then run the same command again".into(),
-            String::new(),
-        )]),
+        ),
+        TextError::BeyondHeader { index, .. } => {
+            let column = format!("column {}", index + 1);
+            Failure::of(
+                message::short_header(&file, &e.to_string(), &column),
+                INVALID,
+            )
+        }
+        other => Failure::of(message::unreadable(&file, &other.to_string()), INVALID),
     }
 }
 
@@ -271,10 +276,7 @@ pub(crate) fn build(input: &Path, budget: u64, machine: Option<u64>, e: BuildErr
 
 /// An error of the engine that no other class describes.
 pub(crate) fn internal(what: &str) -> Failure {
-    Failure::new("EverygraphError", what.to_owned(), FAILED).ways(vec![(
-        "report it at https://github.com/VincenzoImp/everygraph/issues".into(),
-        String::new(),
-    )])
+    Failure::of(message::internal(what), FAILED)
 }
 
 /// A step that the budget cannot hold (P-13 to P-15). `what` is the subject of the
@@ -285,7 +287,11 @@ pub(crate) fn memory(
     machine: Option<u64>,
     refused: &InsufficientBudget,
 ) -> Failure {
-    shortfall(what, budget, machine, refused, None)
+    let shortfall = shortfall(what, budget, machine, refused, None);
+    Failure::of(
+        message::budget(Surface::Command, &shortfall, &Call::default()),
+        NO_MEMORY,
+    )
 }
 
 /// The process's own reserve that `budget` cannot hold (P-21); `default` says why the
@@ -296,17 +302,18 @@ pub(crate) fn process(
     refused: &InsufficientBudget,
     default: Option<&str>,
 ) -> Failure {
-    shortfall("Everygraph", budget, machine, refused, default)
+    let shortfall = shortfall("Everygraph", budget, machine, refused, default);
+    Failure::of(message::process(Surface::Command, &shortfall), NO_MEMORY)
 }
 
-fn shortfall(
-    what: &str,
+fn shortfall<'a>(
+    what: &'a str,
     budget: u64,
     machine: Option<u64>,
     refused: &InsufficientBudget,
-    default: Option<&str>,
-) -> Failure {
-    let shortfall = Shortfall {
+    default: Option<&'a str>,
+) -> Shortfall<'a> {
+    Shortfall {
         subject: what,
         step: refused.purpose,
         needs: refused.needed,
@@ -317,33 +324,28 @@ fn shortfall(
         held_elsewhere: None,
         when: None,
         default,
-    };
-    let message = message::budget(Surface::Command, &shortfall, &Call::default());
-    Failure::of(message, NO_MEMORY)
+    }
 }
 
-/// The failure of an engine's refusal: its error document, with the exit status of its
-/// error. A refusal of a call on a graph file says so with [`Failure::on_existing_file`].
-pub(crate) fn refused(r: &Refusal) -> Failure {
+/// The failure of an engine's refusal on `graph` (the input of a build), with the exit
+/// status of its error. A refusal of a call on a graph file says so with
+/// [`Failure::on_existing_file`].
+pub(crate) fn refused(r: &Refusal, graph: &Path) -> Failure {
     let status = match r.error {
         "InsufficientBudget" => NO_MEMORY,
         "UsageError" | "Unsupported" => USAGE,
         _ => FAILED,
     };
-    let mut failure = Failure::new(r.error, r.message.clone(), status)
-        .why(vec![r.why.clone()])
-        .ways(
-            r.ways_forward
-                .iter()
-                .map(|w| (w.command.clone(), w.note.clone()))
-                .collect(),
-        );
-    if let Ok(Value::Object(document)) = serde_json::from_str::<Value>(&r.to_json()) {
-        for (key, value) in document {
-            if !matches!(key.as_str(), "schema" | "error" | "message" | "why") {
-                failure = failure.key(&key, value);
-            }
-        }
-    }
-    failure
+    let document: Value = serde_json::from_str(&r.to_json()).unwrap_or_default();
+    let graph = graph.display().to_string();
+    let refused = message::Refused {
+        document: &document,
+        needs: r.shortfall.as_ref().map_or("", |s| s.needs.as_str()),
+        on_disk: r.shortfall.as_ref().is_some_and(|s| s.on_disk),
+        beyond_machine: r.shortfall.as_ref().is_some_and(|s| s.beyond_machine),
+        held_elsewhere: None,
+        operation: r.operation,
+        graph: &graph,
+    };
+    Failure::of(message::refused(Surface::Command, &refused), status)
 }

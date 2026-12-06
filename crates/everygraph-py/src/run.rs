@@ -36,6 +36,9 @@ const HARD_STOP: i32 = 130;
 /// One progress event of the engine.
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
+    /// The headline and summary of a read's input, as text (`docs/ux-contract.md` § 3.4):
+    /// printed with `progress=True`, never sent to a progress function.
+    Input(String),
     /// The plan document of the run, admitted or refused (`docs/ux-contract.md` G-16).
     Plan(String),
     /// A phase starts; its count, when known.
@@ -139,10 +142,10 @@ impl Stop {
 }
 
 /// Runs `work` on a pool of `threads` threads. `on_event(kind, phase, value, t, peak)`
-/// is called on this thread for each event, `kind` being `plan` (with the plan document
-/// in place of the phase), `begin`, `advance`, `end` or `kept`, `value` the count (or
-/// `None`), `t` the seconds since the start, `peak` what `peak` gives: the most bytes the
-/// work's budget has held.
+/// is called on this thread for each event, `kind` being `input` (with the summary's
+/// text in place of the phase), `plan` (with the plan document), `begin`, `advance`,
+/// `end` or `kept`, `value` the count (or `None`), `t` the seconds since the start,
+/// `peak` what `peak` gives: the most bytes the work's budget has held.
 ///
 /// # Errors
 ///
@@ -179,6 +182,7 @@ pub(crate) fn run<T: Send>(
                 Ok(Message::Event(event, t)) => {
                     if stop.first.is_none() {
                         let (kind, phase, value) = match &event {
+                            Event::Input(text) => ("input", text.as_str(), None),
                             Event::Plan(document) => ("plan", document.as_str(), None),
                             Event::Begin(p, total) => ("begin", *p, *total),
                             Event::Advance(p, done) => ("advance", *p, Some(*done)),

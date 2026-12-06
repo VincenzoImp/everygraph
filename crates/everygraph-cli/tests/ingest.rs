@@ -885,7 +885,8 @@ fn weight_and_time_columns_are_stored() {
     let out = run(&dir, &["run", "pagerank", "edges.eg"]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert!(
-        stderr(&out).contains("weight column amount") && stderr(&out).contains("--no-weight"),
+        stderr(&out).contains("weight columns yet, and amount is one")
+            && stderr(&out).contains("--no-weight"),
         "{}",
         stderr(&out)
     );

@@ -122,7 +122,8 @@ class CorruptFile(EverygraphError):
     cannot read."""
 
 
-_CLASSES = {cls.__name__: cls for cls in (EverygraphError, InsufficientBudget, InvalidInput, CorruptFile, OutputExists)}
+_CLASSES = {cls.__name__: cls for cls in (EverygraphError, InsufficientBudget, InsufficientDisk, InvalidInput,
+                                          InvalidExpression, UnknownNode, Unsupported, OutputExists, CorruptFile)}
 
 
 class TruncatedWarning(UserWarning):
@@ -142,75 +143,58 @@ def _ways(document: Mapping[str, Any]) -> list[Way]:
     return [Way(w["command"], w["python"], w["note"], w.get("needs_bytes")) for w in document["ways_forward"]]
 
 
-def _when(fields: Mapping[str, Any]) -> dict[str, str]:
-    """`when` of a refusal for memory, where it says: absent, it came before any work
-    (`docs/ux-contract.md` M-5)."""
-    return {"when": fields["when"]} if "when" in fields else {}
-
-
-def held_elsewhere(fields: Mapping[str, Any]) -> str | None:
-    """What the other graphs and calls of the process hold of its budget, when that took
-    the room a refused call needed (ADR 0031, "Promise 2")."""
-    held = fields.get("held_elsewhere_bytes", 0)
-    if not held:
-        return None
-    return (f"Other graphs and calls of this process hold {_native.size(held)} "
-            f"of its budget of {_native.size(fields['process_budget_bytes'])}.")
-
-
-def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> EverygraphError:
+def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> Exception:
     """The exception of a plan's refusal, from the engine's `fields`: its error document
-    and, for a budget, what it needs in words. `InsufficientBudget` in the words of
-    story 8, or `Unsupported`; `where` names the graph, and `written` says that the call
-    would have written a file."""
+    and, for a budget, what it needs in words, worded by the catalogue the command line
+    shares (`InsufficientBudget` in the words of story 8, or `Unsupported`); `where`
+    names the graph, and `written` says that the call would have written a file. A
+    budget above the machine (`UsageError`, P-16) is a `ValueError`."""
     document = json.loads(fields["document"])
-    machine = document.get("machine_memory_bytes")
-    common = {"ways_forward": _ways(document), "machine_memory_bytes": machine, "written": written}
-    if document["error"] == "InsufficientBudget":
-        arithmetic = document["arithmetic"]
-        # At a checkpoint the run has counted what it needs (P-22).
-        counted = document.get("when") == "checkpoint"
-        lead = f"{operation}() cannot go on: it" if counted else f"{operation}()"
-        message = f"{lead} {fields['needs']}; the budget is {_native.size(document['budget_bytes'])}."
-        after = []
-        if machine is not None and fields["beyond_machine"]:
-            after.append(f"This machine has {_native.size(machine)} of memory in all, so no budget on it is enough.")
-        if fields["on_disk"] and not counted:
-            after.append("The edges stay on disk either way.")
-        if elsewhere := held_elsewhere(fields):
-            after.append(elsewhere)
-        return InsufficientBudget(
-            message,
-            why=" ".join(after) or None,
-            arithmetic=arithmetic,
-            step=document["step"],
-            needs_bytes=document["needs_bytes"],
-            budget_bytes=document["budget_bytes"],
-            smallest_budget_bytes=document["smallest_budget_bytes"],
-            **_when(document),
-            **common,
-        )
-    reason = document.get("reason", document["why"])
-    return Unsupported(
-        f"{operation}() cannot be done on {where}.",
-        why=reason[:1].upper() + reason[1:] + ".",
-        operation=operation,
-        reason=reason,
-        **common,
-    )
+    if document.get("error") == "UsageError":
+        return usage(document)
+    return native("Refusal", fields, operation, "", where, written=written,
+                  machine_memory=document.get("machine_memory_bytes"))
+
+
+def native(cls: str, fields: Mapping[str, Any], operation: str, call: str, where: str = "this graph", *,
+           written: bool = False, machine_memory: int | None = None) -> Exception:
+    """The exception of an engine error `cls` with its `fields`, from the catalogue the
+    command line shares, for the call `call` of `operation` on the graph `where`."""
+    document = _native.message(cls, json.dumps(dict(fields)), operation, call, where, machine_memory)
+    return from_document(json.loads(document), written=written, machine_memory=machine_memory)
 
 
 def usage(document: Mapping[str, Any]) -> ValueError:
-    """The `ValueError` of a budget above the machine (P-16), with its ways forward."""
-    return ValueError(text(document["message"], document["why"], _ways(document), False))
+    """The `ValueError` of a budget above the machine (P-16), with its ways forward; its
+    `document` is the error document that the `error` event carries."""
+    error = ValueError(text(document["message"], document.get("why"), _ways(document), False))
+    error.document = dict(document)  # type: ignore[attr-defined]
+    return error
+
+
+def to_dict(error: BaseException) -> dict[str, Any]:
+    """The error document of an exception that `from_plan` or `from_document` made."""
+    if isinstance(error, EverygraphError):
+        return error.to_dict()
+    return dict(getattr(error, "document", {"schema": 1, "error": type(error).__name__, "message": str(error)}))
 
 
 _KNOWN = {"schema", "error", "message", "why", "arithmetic", "ways_forward", "changed", "kept", "machine_memory_bytes"}
 
 
-def from_document(document: Mapping[str, Any], *, written: bool, machine_memory: int | None) -> EverygraphError:
-    """The exception of an error document (`docs/ux-contract.md` M-5)."""
-    cls = _CLASSES[document["error"]]
+def from_document(document: Mapping[str, Any], *, written: bool, machine_memory: int | None) -> Exception:
+    """The exception of an error document (`docs/ux-contract.md` M-5). `UsageError` is a
+    `ValueError` (P-16), `IoError` is Python's own `OSError` (`docs/api-sketch.md`
+    § 2.7), and a class this package does not know is an `EverygraphError`."""
+    name = document.get("error")
+    if name == "UsageError":
+        return usage(document)
+    if name == "IoError":
+        error = OSError(document["message"])
+        error.filename = document.get("path")
+        error.document = dict(document)  # type: ignore[attr-defined]
+        return error
+    cls = _CLASSES.get(name, EverygraphError)
     particular = {k: v for k, v in document.items() if k not in _KNOWN}
     return cls(document["message"], why=document.get("why"), arithmetic=document.get("arithmetic"),
                ways_forward=_ways(document), written=written, machine_memory_bytes=machine_memory, **particular)
@@ -221,35 +205,16 @@ def raise_native(
     operation: str,
     call: str,
     *,
+    where: str = "this graph",
     written: bool = False,
     machine_memory: int | None = None,
 ) -> None:
-    """Raises the exception of a `NativeError(class, fields)` from `operation`, whose
-    ways forward are `call` with an argument changed (`g.pagerank()`)."""
+    """Raises the exception of a `NativeError(class, fields)` from `operation` on the
+    graph `where`, whose ways forward are `call` with an argument changed
+    (`g.pagerank()`)."""
     cls, fields = error.args
-    f = dict(fields)
-    common = {"written": written, "machine_memory_bytes": machine_memory}
     if cls == "UsageError":
-        raise usage(json.loads(f["document"])) from None
-    document = _native.message(cls, json.dumps(f), operation, call, machine_memory)
-    if document is not None:
-        # A file in the way of a read is left as it was: nothing was changed.
-        raise from_document(json.loads(document), written=written and cls != "OutputExists",
-                            machine_memory=machine_memory) from None
-    if cls == "InvalidInput":
-        what = f["reason"]
-        if "column" in f:
-            why = f"The header has: {f['header']}." if "header" in f else None
-            ways = [Way("name a column the header has", "name a column the header has")]
-            extra = {"column": f["column"]}
-        else:
-            why, ways, extra = None, [], {}
-        raise InvalidInput(f"Cannot read {f['file']}: {what}.", why=why, ways_forward=ways, **extra, **common) from None
-    if cls == "Unsupported":
-        raise Unsupported(
-            f"{f['operation']}() is not available here: {f['reason']}.",
-            operation=f["operation"],
-            reason=f["reason"],
-            **common,
-        ) from None
-    raise EverygraphError(f.get("message", str(fields)), **common) from None
+        raise usage(json.loads(fields["document"])) from None
+    # A file in the way of a read is left as it was: nothing was changed.
+    raise native(cls, fields, operation, call, where, written=written and cls != "OutputExists",
+                 machine_memory=machine_memory) from None
