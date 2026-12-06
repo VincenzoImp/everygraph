@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{Memory, NodeArray, par, usize_of};
 
-use crate::edge_map::{Error, Plan, Reduce, Source, Traversal, one_segment, one_segment_mut};
+use crate::edge_map::{
+    Error, Node, PerNode, Plan, Reduce, Source, Traversal, one_segment, one_segment_mut,
+};
 
 mod entry;
 pub(crate) use entry::ENTRY;
@@ -102,31 +104,54 @@ pub fn bfs<'g, S: Source>(
     let mut level = 0;
     while !walk.is_empty() && level < max_hops {
         level += 1;
-        // With parents, a node claimed in this step stays open, so that every frontier
-        // node with an edge to it offers itself, and the smallest stays: the parent does
-        // not depend on which claim landed first.
-        let open_from = if up.is_some() { level } else { UNREACHED };
-        walk.step(
-            |v| at[v].load(Relaxed) >= open_from,
-            |v, u| {
-                // Without parents, `open` has just seen `v` unreached.
-                let won = (up.is_none() || at[v].load(Relaxed) == UNREACHED)
-                    && at[v]
-                        .compare_exchange(UNREACHED, level, Relaxed, Relaxed)
-                        .is_ok();
-                if let Some(up) = &up {
-                    if up[v].load(Relaxed) > u.get() {
-                        up[v].fetch_min(u.get(), Relaxed);
-                    }
-                }
-                won
-            },
-        )?;
+        let rule = Claim { at, up, level };
+        walk.step(|v| rule.open(v), |v, u| rule.claim(v, u))?;
     }
     Ok(Hops {
         distance: depth,
         parent,
     })
+}
+
+/// The claim rule of one step of [`bfs`]: the step that reaches the nodes at distance
+/// `level`.
+#[derive(Clone, Copy)]
+struct Claim<'a, 'g> {
+    /// The distances.
+    at: PerNode<'a, 'g, AtomicU32>,
+    /// With parents: the parents.
+    up: Option<PerNode<'a, 'g, AtomicU32>>,
+    level: u32,
+}
+
+impl<'g> Claim<'_, 'g> {
+    /// Whether `v` may still be claimed: it is not reached, or, with parents, this step
+    /// reached it. So every frontier node with an edge to it offers itself, and the
+    /// smallest stays: the parent does not depend on which claim lands first.
+    fn open(&self, v: Node<'g>) -> bool {
+        let open_from = if self.up.is_some() {
+            self.level
+        } else {
+            UNREACHED
+        };
+        self.at[v].load(Relaxed) >= open_from
+    }
+
+    /// The frontier node `u` offers itself to the open node `v`: true for the one call
+    /// that reaches `v`. With parents, the parent of `v` becomes `u` if `u` is smaller.
+    fn claim(&self, v: Node<'g>, u: Node<'g>) -> bool {
+        // Without parents, `open` has just seen `v` unreached.
+        let won = (self.up.is_none() || self.at[v].load(Relaxed) == UNREACHED)
+            && self.at[v]
+                .compare_exchange(UNREACHED, self.level, Relaxed, Relaxed)
+                .is_ok();
+        if let Some(up) = &self.up {
+            if up[v].load(Relaxed) > u.get() {
+                up[v].fetch_min(u.get(), Relaxed);
+            }
+        }
+        won
+    }
 }
 
 /// `n` cells holding [`UNREACHED`], reserved against `memory`.
@@ -280,4 +305,49 @@ fn add_level(levels: &mut Vec<Vec<u64>>, d: usize, first: usize, counts: &[u64])
         l.extend(std::iter::repeat_n(0, first + counts.len() - l.len()));
     }
     l[first..first + counts.len()].copy_from_slice(counts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edge_map::{Raw, Settings};
+
+    /// The rule without a race: a later, smaller frontier node replaces the parent of a
+    /// node reached in the same step, a larger one does not, and the node is closed in
+    /// the next step. Without parents, the first claim closes the node.
+    #[test]
+    fn the_smallest_frontier_node_is_the_parent() {
+        let memory = Memory::unlimited();
+        let offsets = [0_u64; 11];
+        let csr = Raw::new(&offsets, &[]).unwrap();
+        Plan::with(&csr, &memory, Settings::default(), |plan| {
+            let node = |id| plan.node(id).unwrap();
+            let (v, w) = (node(5), node(6));
+            let at: Vec<AtomicU32> = (0..10).map(|_| AtomicU32::new(UNREACHED)).collect();
+            let up: Vec<AtomicU32> = (0..10).map(|_| AtomicU32::new(UNREACHED)).collect();
+            let (at, up) = (plan.per_node(&at).unwrap(), plan.per_node(&up).unwrap());
+            let step = |level| Claim {
+                at,
+                up: Some(up),
+                level,
+            };
+            assert!(step(2).open(v));
+            assert!(step(2).claim(v, node(7)));
+            assert_eq!((at[v].load(Relaxed), up[v].load(Relaxed)), (2, 7));
+            assert!(step(2).open(v));
+            assert!(!step(2).claim(v, node(3)));
+            assert!(!step(2).claim(v, node(4)));
+            assert_eq!((at[v].load(Relaxed), up[v].load(Relaxed)), (2, 3));
+            assert!(!step(3).open(v));
+
+            let hops = Claim {
+                at,
+                up: None,
+                level: 2,
+            };
+            assert!(hops.open(w) && hops.claim(w, node(7)));
+            assert!(!hops.open(w));
+            assert_eq!(at[w].load(Relaxed), 2);
+        });
+    }
 }

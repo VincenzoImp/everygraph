@@ -31,7 +31,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::ops::{Index, Range};
+use std::ops::{ControlFlow, Index, Range};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use everygraph_core::{Memory, NodeArray, SegVec, par};
@@ -313,6 +313,9 @@ impl<'g> NodeCells<'g> {
 /// frontier, the nodes found in a step, a view's mask. Listing it gives its nodes in
 /// increasing order, whatever order they were added in.
 ///
+/// Workers add nodes through `&self`; every pass that lists, clears or keeps nodes takes
+/// `&mut self`, so it sees every insert that finished before it.
+///
 /// The set has a bit per node, and marks that say which words of those bits may hold a
 /// node. Listing, clearing and the other passes visit only the marks and the marked
 /// words: on the calling thread while few words are marked, else in parallel. So a set
@@ -420,16 +423,21 @@ impl Marks {
         }
     }
 
-    /// Calls `f` with each word of level 0 that holds a mark, in increasing order: a walk
-    /// down from the top word that visits only the words with a bit. With `take`, it
-    /// empties the words of the levels above as it visits them.
-    fn for_each_low(&self, take: bool, mut f: impl FnMut(usize)) {
+    /// Calls `f` with each word of level 0 that holds a mark, in increasing order, until
+    /// `f` breaks: a walk down from the top word that visits only the words with a bit.
+    /// With `take`, it empties the words of the levels above as it visits them; a walk
+    /// that takes runs to its end.
+    fn for_each_low(
+        &self,
+        take: bool,
+        mut f: impl FnMut(usize) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         fn down(
             levels: &[NodeArray<AtomicU64>],
             take: bool,
             word: usize,
-            f: &mut impl FnMut(usize),
-        ) {
+            f: &mut impl FnMut(usize) -> ControlFlow<()>,
+        ) -> ControlFlow<()> {
             let (level, below) = levels.split_last().expect("a level");
             let cell = &level.as_slice().unwrap_or_default()[word];
             let x = cell.load(Ordering::Relaxed);
@@ -438,18 +446,23 @@ impl Marks {
             }
             for w in bits(word * 64, x) {
                 if below.is_empty() {
-                    f(w);
+                    #[cfg(test)]
+                    tests::VISITED.set(tests::VISITED.get() + 1);
+                    f(w)?;
                 } else {
-                    down(below, take, w, f);
+                    down(below, take, w, f)?;
                 }
             }
+            ControlFlow::Continue(())
         }
         let levels = self.levels();
         if levels.len() > 1 {
-            down(&levels[1..], take, 0, &mut f);
+            down(&levels[1..], take, 0, &mut f)
         } else if self.low().len() == 1 {
             // One level: its one word, which no level above marks.
-            f(0);
+            f(0)
+        } else {
+            ControlFlow::Continue(())
         }
     }
 
@@ -457,33 +470,40 @@ impl Marks {
     /// removes every mark as it goes.
     fn for_each_marked(&self, take: bool, mut f: impl FnMut(usize)) {
         let low = self.low();
-        self.for_each_low(take, |l| {
+        let _ = self.for_each_low(take, |l| {
             let x = low[l].load(Ordering::Relaxed);
             if take {
                 low[l].store(0, Ordering::Relaxed);
             }
             bits(l * 64, x).for_each(&mut f);
+            ControlFlow::Continue(())
         });
     }
 
     /// The sum of `weight` over the marked words, if at most [`SPARSE_WORDS`] are
-    /// marked.
+    /// marked. The walk stops once more are.
     fn sparse(&self, weight: impl Fn(usize) -> usize) -> Option<usize> {
         let (low, mut marked, mut sum) = (self.low(), 0, 0);
         self.for_each_low(false, |l| {
             let x = low[l].load(Ordering::Relaxed);
             marked += x.count_ones() as usize;
-            if marked <= SPARSE_WORDS {
-                sum += bits(l * 64, x).map(&weight).sum::<usize>();
+            if marked > SPARSE_WORDS {
+                return ControlFlow::Break(());
             }
-        });
-        (marked <= SPARSE_WORDS).then_some(sum)
+            sum += bits(l * 64, x).map(&weight).sum::<usize>();
+            ControlFlow::Continue(())
+        })
+        .is_continue()
+        .then_some(sum)
     }
 
     /// Removes every mark, visiting only the marked words of each level.
     fn clear(&mut self) {
         let low = self.low();
-        self.for_each_low(true, |l| low[l].store(0, Ordering::Relaxed));
+        let _ = self.for_each_low(true, |l| {
+            low[l].store(0, Ordering::Relaxed);
+            ControlFlow::Continue(())
+        });
     }
 }
 
@@ -546,8 +566,13 @@ impl<'g> NodeSet<'g> {
     /// Removes every node.
     pub fn clear(&mut self) {
         let words = &self.words;
-        self.fold_words((), |w| words[w].store(0, Ordering::Relaxed), |(), ()| ());
-        self.marks.clear();
+        if self.marks.sparse(|_| 0).is_some() {
+            self.marks
+                .for_each_marked(true, |w| words[w].store(0, Ordering::Relaxed));
+        } else {
+            self.dense_words((), |w| words[w].store(0, Ordering::Relaxed), |(), ()| ());
+            self.marks.clear();
+        }
     }
 
     /// The nodes of word `w`, whose bits are `x`.
@@ -577,6 +602,16 @@ impl<'g> NodeSet<'g> {
             self.marks.for_each_marked(false, |w| sum = add(sum, f(w)));
             return sum;
         }
+        self.dense_words(zero, f, add)
+    }
+
+    /// As [`fold_words`](Self::fold_words), in parallel.
+    fn dense_words<T: Copy + Send + Sync>(
+        &self,
+        zero: T,
+        f: impl Fn(usize) -> T + Sync,
+        add: impl Fn(T, T) -> T + Sync,
+    ) -> T {
         par::map_ranges(self.marks.low().len(), MARK_GRAIN, |r| {
             self.marks.marked(r).fold(zero, |a, w| add(a, f(w)))
         })
@@ -683,8 +718,8 @@ impl<'g> NodeSet<'g> {
                     }
                 }
             });
+            self.marks.clear();
         }
-        self.marks.clear();
         Ok(())
     }
 }
@@ -778,9 +813,15 @@ impl<'g> NodeList<'g> {
 mod tests {
     //! Every `unsafe` block of the module, reached from safe code (and run under Miri).
 
+    use std::cell::Cell;
     use std::sync::atomic::Ordering::Relaxed;
 
     use super::*;
+
+    thread_local! {
+        /// The words of level 0 that `Marks::for_each_low` has visited on this thread.
+        pub(super) static VISITED: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn nodes_index_state_of_their_plan() {
@@ -830,6 +871,94 @@ mod tests {
         assert_eq!(set.retain(|v| v.get() != 2), 2);
         assert!(set.contains(list[0]) && set.contains(nodes[1]) && !set.contains(list[2]));
         assert_eq!(set.retain(|_| false), 0);
+    }
+
+    /// The marks alone, at every depth from 1 to 5: the length of each level, the bytes
+    /// that `Counts::node_set` declares, the marked words listed in order, and no mark
+    /// left on any level after `clear`.
+    #[test]
+    #[cfg_attr(miri, ignore = "levels of up to 2^20 words")]
+    fn marks_at_every_depth() {
+        let memory = Memory::unlimited();
+        for (words, lens) in [
+            (0, &[0][..]),
+            (1, &[1]),
+            (64, &[1]),
+            (65, &[2, 1]),
+            (4096, &[64, 1]),
+            (4097, &[65, 2, 1]),
+            (1 << 18, &[4096, 64, 1]),
+            ((1 << 18) + 1, &[4097, 65, 2, 1]),
+            (1 << 24, &[1 << 18, 4096, 64, 1]),
+            ((1 << 24) + 1, &[(1 << 18) + 1, 4097, 65, 2, 1]),
+            (1 << 26, &[1 << 20, 1 << 14, 256, 4, 1]),
+        ] {
+            let mut marks = Marks::new(&memory, words).unwrap();
+            let got: Vec<usize> = marks.levels().iter().map(NodeArray::len).collect();
+            assert_eq!(got, lens, "{words} words");
+            let counts = crate::operation::Counts {
+                nodes: u32::try_from(64 * words as u64).unwrap_or(u32::MAX),
+                entries: 0,
+                max_degree: 0,
+                directed: false,
+                in_lists: false,
+                repeats: false,
+                workers: 1,
+            };
+            let bytes = 8 * (words + lens.iter().sum::<usize>()) as u64;
+            assert_eq!(counts.node_set(), bytes, "{words} words");
+            let mut marked: Vec<usize> = if words == 0 {
+                Vec::new()
+            } else {
+                vec![0, words / 3, words / 2 + 1, words - 1]
+            };
+            marked.retain(|&w| w < words);
+            marked.sort_unstable();
+            marked.dedup();
+            for &w in marked.iter().rev() {
+                marks.mark(w);
+                marks.mark(w);
+            }
+            let mut listed = Vec::new();
+            marks.for_each_marked(false, |w| listed.push(w));
+            assert_eq!(listed, marked, "{words} words");
+            assert_eq!(marks.sparse(|_| 1), Some(marked.len()));
+            marks.clear();
+            let clean = |l: &NodeArray<AtomicU64>| l.iter().all(|w| w.load(Relaxed) == 0);
+            assert!(marks.levels().iter().all(clean), "{words} words");
+            assert_eq!(marks.sparse(|_| 1), Some(0));
+        }
+    }
+
+    /// `sparse` counts up to `SPARSE_WORDS` marked words and stops at the word of level 0
+    /// that holds one more, and a set of more is still listed and cleared whole.
+    #[test]
+    #[cfg_attr(miri, ignore = "a walk of thousands of words")]
+    fn dense_marks_list_whole() {
+        let memory = Memory::unlimited();
+        // Marked words 0 to `k - 1`, 64 to a word of level 0, in a set of 1,024 such words.
+        for k in [SPARSE_WORDS, SPARSE_WORDS + 1, 1 << 16] {
+            let marks = Marks::new(&memory, 1 << 16).unwrap();
+            (0..k).for_each(|w| marks.mark(w));
+            VISITED.set(0);
+            let sum = marks.sparse(|_| 1);
+            assert_eq!(sum, (k <= SPARSE_WORDS).then_some(k), "{k} words");
+            let visited = k.min(SPARSE_WORDS + 1).div_ceil(64);
+            assert_eq!(VISITED.get(), visited, "the walk stops: {k} words");
+        }
+        let mut marks = Marks::new(&memory, 1 << 16).unwrap();
+        for w in (0..1 << 16).step_by(7) {
+            marks.mark(w);
+        }
+        assert_eq!(marks.sparse(|_| 1), None);
+        let mut listed = 0;
+        marks.for_each_marked(false, |w| {
+            assert_eq!(w % 7, 0);
+            listed += 1;
+        });
+        assert_eq!(listed, (1_usize << 16).div_ceil(7));
+        marks.clear();
+        assert_eq!(marks.sparse(|_| 1), Some(0));
     }
 
     /// Draining and clearing leave no mark on any level, so a set refilled in every
