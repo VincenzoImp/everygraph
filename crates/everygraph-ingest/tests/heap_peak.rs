@@ -22,7 +22,8 @@ use std::sync::Mutex;
 use everygraph_core::Budget;
 use everygraph_core::widen;
 use everygraph_ingest::ids::{
-    BuildOptions, ColumnType, Dictionary, IdOrder, Layout, build_dictionary,
+    BuildOptions, ColumnType, Dictionary, DictionaryError, IdOrder, Key, KeySource, Layout,
+    MAX_KEY_BYTES, build_dictionary,
 };
 use support::dictionary::{
     Files, Sealed, Synthetic, binary20, hex, short, sparse_int, splitmix, url,
@@ -199,6 +200,153 @@ fn the_heap_stays_within_the_budget() {
 #[ignore = "minutes in a release build: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored"]
 fn the_heap_stays_within_the_budget_at_large_sizes() {
     check(&cases(16));
+}
+
+/// Keys of 1 to 65,537 bytes, slices of one random text made before the measurement,
+/// so that the source allocates nothing: the longest is one byte above
+/// [`MAX_KEY_BYTES`], an invalid row.
+struct Long {
+    text: Vec<u8>,
+    n: u64,
+}
+
+impl Long {
+    fn new(n: u64) -> Self {
+        let text = (0..2 * widen(MAX_KEY_BYTES + 1))
+            .map(|i| splitmix(i).to_le_bytes()[0])
+            .collect();
+        Self { text, n }
+    }
+}
+
+impl KeySource for Long {
+    fn column(&self) -> ColumnType {
+        ColumnType::Binary
+    }
+    fn chunks(&self) -> usize {
+        usize::try_from(self.n.div_ceil(64)).unwrap()
+    }
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        let start = widen(chunk) * 64;
+        let longest = widen(MAX_KEY_BYTES + 1);
+        for j in start..(start + 64).min(self.n + self.n / 2) {
+            let i = splitmix(j) % self.n;
+            let at = usize::try_from(splitmix(2 * i) % longest).unwrap();
+            let len = usize::try_from(1 + splitmix(2 * i + 1) % longest).unwrap();
+            f(j, Key::Bytes(&self.text[at..at + len]))?;
+        }
+        Ok(())
+    }
+}
+
+/// Builds the dictionary of `source` under a counting ledger of `budget` bytes (the kind
+/// detected), then searches it by prefix and looks every key of the input up: returns
+/// the heap held beyond the ledger, by phase.
+fn untracked_in_dictionary(
+    source: &dyn KeySource,
+    layout: Layout,
+    budget: u64,
+) -> Vec<(&'static str, u64)> {
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-dictionary", std::process::id())),
+    );
+    let ledger = ledger::Ledger::new(Some(budget), everygraph_core::Pages::HEAP, None);
+    let options = BuildOptions::default().with_layout(layout);
+    counting::start();
+    let built = build_dictionary(source, &options, &ledger, &scratch).unwrap();
+    let dict = built.dictionary;
+    assert!(!dict.is_empty());
+    match dict.prefix_search(&[1], 4) {
+        Ok(_) | Err(DictionaryError::Unsupported(_)) => {}
+        Err(e) => panic!("{e}"),
+    }
+    for chunk in 0..source.chunks() {
+        source
+            .read_chunk(chunk, &mut |_, key| {
+                dict.lookup(key)?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let phases = counting::untracked_by_phase();
+    drop(dict);
+    assert_eq!(ledger.budget().used(), 0);
+    phases
+}
+
+/// Every reservation of a dictionary build covers its heap: the heap held beyond the
+/// ledger stays within a few KiB at every allocation, in every phase, on short keys
+/// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
+/// and on fixed-width keys; and so does the prefix index and the look-ups that follow.
+#[test]
+fn every_reservation_of_a_dictionary_covers_its_heap() {
+    /// The small vectors of the control flow: the runs and workers listed, the invalid
+    /// keys kept as examples (at most 10.6 KiB in these builds, exploratory, #445).
+    const UNRESERVED: u64 = 32 << 10;
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let source = |column, n: u64, make| -> Box<dyn KeySource> {
+        Box::new(Synthetic {
+            column,
+            n,
+            stream: n + n / 2,
+            make,
+        })
+    };
+    let (utf8, split, slot) = (ColumnType::Utf8, Layout::Split, Layout::SlotOrdered);
+    let cases = [
+        (
+            "short",
+            source(utf8, (1 << 20) + (1 << 16), short),
+            split,
+            48 << 20,
+        ),
+        ("long", Box::new(Long::new(600)), slot, 256 << 20),
+        ("url", source(utf8, 200_000, url), slot, 48 << 20),
+        ("hex", source(utf8, 200_000, hex), split, 16 << 20),
+        (
+            "sparse-int",
+            source(ColumnType::UInt { bits: 64 }, 200_000, sparse_int),
+            split,
+            16 << 20,
+        ),
+        (
+            "binary20",
+            source(ColumnType::FixedBinary { width: 20 }, 200_000, binary20),
+            slot,
+            16 << 20,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, source, layout, budget) in cases {
+        // On a pool whose threads have all started: a thread that starts during the
+        // measurement allocates its own state.
+        let threads = std::num::NonZeroUsize::new(4).unwrap();
+        let phases = everygraph_core::par::with_threads(threads, || {
+            warm_up(threads.get());
+            untracked_in_dictionary(source.as_ref(), layout, budget)
+        })
+        .unwrap();
+        #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
+        {
+            eprintln!("{name}: beyond the ledger by phase {phases:?}");
+        }
+        failures.extend(
+            phases
+                .iter()
+                .filter(|p| p.1 > UNRESERVED)
+                .map(|p| format!("{name}: {} B beyond the ledger in {:?}", p.1, p.0)),
+        );
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// Opens the sections of `built` again with a fresh ledger, then builds the prefix
@@ -509,7 +657,6 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
     use everygraph_format::verify::{Depth, verify};
     use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample, Silent, estimate};
     use everygraph_ingest::hooks::{BUILD_TUNING, build_tuned};
-    use everygraph_ingest::ids::KeyKind;
     use everygraph_ingest::text::{TextOptions, TextReader};
 
     let threads = std::num::NonZeroUsize::new(build.threads).unwrap();
@@ -530,14 +677,7 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
             duplicates: build.duplicates,
             ..GraphOptions::default()
         };
-        let mut options = BuildOptions::new(graph, threads);
-        // The kind given: the sample that detects it is held before any reservation
-        // (plan/issues/m3-28-ingest-first-pass.md), and would hide the bytes sought here.
-        options.ids.kind = Some(if build.text {
-            KeyKind::Bytes
-        } else {
-            KeyKind::Integers
-        });
+        let options = BuildOptions::new(graph, threads);
         let tuning = everygraph_ingest::hooks::BuildTuning {
             resident_items: build.resident_items,
             transpose_block: build.transpose_block,
