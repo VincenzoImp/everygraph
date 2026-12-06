@@ -25,6 +25,8 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 - [ ] The determinism grid ({{#m3-11-determinism-ci}}) picks up the entry: one hash at 1, 4 and 16 threads on every source.
 - [ ] `explain` for Leiden lists holders and bytes, the regime and the bounded sweeps; no seconds.
 - [ ] Stability of the map like for like (PR #687, FINDINGS § M1-05): with the same drop set, the lab Leiden of #225 against production Leiden, at T and at T+1; level T measured less stable than in #225 (lj 0.575 against 0.754, orkut 0.696 against 0.831, exploratory) and the levels below T less stable than T: each gap has its cause, or a fix
+- [ ] Leiden's plan is tight on the largest graphs: on Friendster the planner names 105 GB on 1 thread and 158 GB on 16 threads, against a measured reserved peak of 25.7 GB on 1 thread and 27.6 GB on 4 threads (`map_bench`, 2026-12-06, comment on #182). Each holder's `most` (quotient graphs 88.3 GB, community tables 16 × 3.5 GB, level state) within a small factor of what the run reserves, or the reason it cannot be
+- [ ] Leiden's per-thread community tables do not make the memory grow with the threads beyond what the speed needs: on Friendster 4 threads reserve 27.6 GB and 16 threads pass 44 GiB (killed at `MemoryMax=44G`, 2026-12-06); the plan picks the threads that fit, and the tables are shared or bounded
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
 
