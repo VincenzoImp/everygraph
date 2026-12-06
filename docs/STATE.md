@@ -39,7 +39,7 @@ this host; a mutant run on GitHub takes at most 6 shards.
   ADR 0031 amended again: the lower band edge is what the run holds until its
   checkpoint). Post-merge reviews: slice 3's fixes in a follow-up PR, slice 5's review
   running. Slice 6 (explain): the preview for the owner is being prepared. Slice 7
-  (ingest through the same planner): next, Fable high;
+  (ingest through the same planner): part 1 in review (#689);
 - #425 `f1-08-cli-planner` (the CLI from the registry, through plan and admit): in
   development;
 - #645 `f1-32-releases-after-frees` (early releases the counting allocator found in
@@ -59,7 +59,7 @@ newest green push run of `dev`.
 Every product merge goes through `tools/merge.sh N…`; direct commits to `dev` use
 `tools/merge.sh --lock -- git push origin dev`. The plan is in waves (#664): `later`
 issues are frozen, `plan/LATER.md` takes ideas. Next, beside the feature work: C, D, F,
-G of the directive. Subagents use Opus only (no Fable: the owner, 2026-12-05). The branches were renamed on GitHub after #671: `dev` is the default branch, `main` the verified one.
+G of the directive. Subagents: Opus medium or high by task; Fable for critical reviews and design, sparingly (the owner, 2026-12-06). The branches were renamed on GitHub after #671: `dev` is the default branch, `main` the verified one.
 
 The sweep of 2026-12-05 is merged (#653).
 
