@@ -9,22 +9,22 @@ fn build_input(rows: u64, nodes: u64, block: usize, directed: bool) -> (Vec<u8>,
 }
 
 /// How a build ends, run as the command line runs it: planned, admitted into a process
-/// ledger of its budget, and decided at its cut.
+/// ledger of its budget, and decided at its checkpoints.
 #[derive(Debug, PartialEq, Eq)]
 enum Built {
     /// It completed, with the graph's bytes.
     Done(Vec<u8>),
     /// Refused before any work.
     Before,
-    /// Refused at its cut.
+    /// Refused at a checkpoint: its cut, or the transposition's.
     AtCut(Named),
-    /// A reservation was refused before the cut, or after it before the transposition.
+    /// A reservation was refused before the cut.
     Failed(String),
-    /// A reservation was refused once the transposition had begun.
-    Transposing(String),
+    /// A reservation was refused past the cut.
+    Past(String),
 }
 
-/// What a refusal at the cut names.
+/// What a refusal at a checkpoint names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Named {
     /// The budget it names on the build's threads.
@@ -35,51 +35,24 @@ struct Named {
     one: Option<u64>,
 }
 
-/// The claim of a build, which notes when the transposition begins: it reserves the
-/// out-adjacency it reads.
-struct Noted {
-    claim: Arc<Budget>,
-    transposing: AtomicBool,
-}
-
-impl MemoryAccountant for Noted {
-    fn try_reserve(
-        &self,
-        purpose: &'static str,
-        kind: MemoryKind,
-        bytes: u64,
-    ) -> Result<(), InsufficientBudget> {
-        if purpose == "out-adjacency" {
-            self.transposing.store(true, Ordering::Relaxed);
-        }
-        self.claim.try_reserve(purpose, kind, bytes)
-    }
-
-    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
-        self.claim.release(purpose, kind, bytes);
-    }
-
-    fn available(&self) -> u64 {
-        self.claim.available()
-    }
-
-    fn pages(&self) -> Pages {
-        self.claim.pages()
-    }
-
-    fn trim_claim(&self, bytes: u64) {
-        self.claim.trim_claim(bytes);
-    }
-}
-
-/// The progress of a build that, once the build's claim is lowered at its cut, gives
-/// all the process's ledger has left to another call: the build then has only the plan
-/// of what it counted. At the cut it also calls `at_cut` with what was counted.
+/// The progress of a build that, each time the build's claim is lowered at a
+/// checkpoint, gives all the process's ledger has left to another call: the build then
+/// has only the plan of what it counted. At the cut it also calls `at_cut` with what was
+/// counted.
 struct Rival<'a> {
     checkpoint: &'a planner::Checkpoint<'a>,
     root: &'a Arc<Budget>,
     at_cut: &'a (dyn Fn(&everygraph_ingest::build::Cut<'_>) + Sync),
-    other: OnceLock<Budget>,
+    others: [OnceLock<Budget>; 2],
+}
+
+impl Rival<'_> {
+    /// Another call takes what the ledger has left after checkpoint `at`.
+    fn take(&self, at: usize) {
+        let left = self.root.available();
+        let other = Budget::within(self.root, left, left).expect("what the ledger has left");
+        assert!(self.others[at].set(other).is_ok(), "one checkpoint {at}");
+    }
 }
 
 impl everygraph_ingest::build::Progress for Rival<'_> {
@@ -89,10 +62,17 @@ impl everygraph_ingest::build::Progress for Rival<'_> {
     ) -> Result<everygraph_ingest::build::MappedRows, InsufficientBudget> {
         (self.at_cut)(cut);
         let rows = self.checkpoint.checkpoint(cut)?;
-        let left = self.root.available();
-        let other = Budget::within(self.root, left, left).expect("what the ledger has left");
-        assert!(self.other.set(other).is_ok(), "one cut");
+        self.take(0);
         Ok(rows)
+    }
+
+    fn transposition(
+        &self,
+        cut: &everygraph_ingest::build::Transposition<'_>,
+    ) -> Result<(), InsufficientBudget> {
+        self.checkpoint.transposition(cut)?;
+        self.take(1);
+        Ok(())
     }
 }
 
@@ -125,18 +105,14 @@ fn gated_with(
     }
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
-    let noted = Arc::new(Noted {
-        claim,
-        transposing: AtomicBool::new(false),
-    });
-    let memory = Memory::new(noted.clone());
+    let memory = Memory::from(claim);
     let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block);
     let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
     let rival = Rival {
         checkpoint: &checkpoint,
         root: &root,
         at_cut,
-        other: OnceLock::new(),
+        others: [OnceLock::new(), OnceLock::new()],
     };
     let built = par::with_threads(threads(cores), || {
         let sink = MemorySource::new(Vec::new());
@@ -167,12 +143,63 @@ fn gated_with(
             let one = (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap());
             Built::AtCut(Named { needs, exact, one })
         }
-        (Err(e), None) if noted.transposing.load(Ordering::Relaxed) => {
-            Built::Transposing(e.to_string())
-        }
+        (Err(e), None) if rival.others[0].get().is_some() => Built::Past(e.to_string()),
         (Err(e), None) => Built::Failed(e.to_string()),
         (Ok(_), Some(refusal)) => panic!("a build that completed was refused: {refusal:?}"),
     }
+}
+
+/// The bytes of the graph of `text` as `input` built on `cores` threads with no limit.
+fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec<u8> {
+    use everygraph_ingest::build::{Silent, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    use everygraph_ingest::text::TextOptions;
+    let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block);
+    let mut options = input.options;
+    options.threads = threads(cores);
+    par::with_threads(threads(cores), || {
+        build(
+            &reader.unwrap(),
+            &options,
+            &Memory::unlimited(),
+            &MemoryScratch,
+            MemorySource::new(Vec::new()),
+            &Silent,
+        )
+        .and_then(|u| u.commit(Provenance::default()))
+        .map(|(sink, _)| sink.into_inner())
+    })
+    .unwrap()
+    .unwrap()
+}
+
+/// The distinct identifiers of `text`.
+fn distinct(text: &[u8]) -> u64 {
+    let names: std::collections::HashSet<&[u8]> = text
+        .split(|&b| b == b'\n' || b == b' ')
+        .filter(|name| !name.is_empty())
+        .collect();
+    u64::try_from(names.len()).unwrap()
+}
+
+/// Whether `why` is the ledger's refusal, before the cut, of a holder that the input's
+/// distinct identifiers size: the dictionary's, the item counts, or the blocks the
+/// counting pass reads beside them.
+fn per_node(why: &str) -> bool {
+    const HOLDERS: [&str; 8] = [
+        "id dictionary distinct keys",
+        "id dictionary write buffers",
+        "id dictionary hash function",
+        "id dictionary order bucket",
+        "id dictionary renumbering",
+        "id dictionary dense bitmap",
+        "item counts",
+        "text blocks in flight",
+    ];
+    why.split_once(" bytes needed for ")
+        .and_then(|(_, rest)| rest.split_once(" but only "))
+        .is_some_and(|(purpose, _)| HOLDERS.contains(&purpose))
 }
 
 /// Cases of the build properties: a few on every pull request, more where
@@ -327,22 +354,21 @@ fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(build_cases(24)))]
 
-    /// A build admitted before any work is decided at its cut (P-22): there it completes,
-    /// or it is refused with `when: "checkpoint"` and a smallest budget S, the same at every
-    /// budget below S that reaches the cut. At S and at any larger budget it completes,
-    /// with the bytes of a build with no limit, in the plan of what it counted once another
-    /// call holds the rest of the process's ledger; the least it names on one thread
-    /// completes on one thread. At the cut, the plan of what was counted fits exactly the
-    /// budgets from S on: none below, every one above, also where the rows the counting
-    /// pass keeps mapped are kept at one budget and not at a smaller one (the larger
-    /// inputs). Below the smallest budget that reaches the cut it is refused before any
-    /// work, but where the sample has fewer identifiers than the input (several blocks, or
-    /// text identifiers whose dictionary the sample gives at its least), or in the
-    /// dictionary, a reservation before the cut may still be refused. With an
-    /// in-adjacency to follow, whose transposition makes a cut of its own, the refusal
-    /// names the least the out-adjacency needs and does not call it exact; at that least
-    /// the build gets past the first cut, and may fail only once the transposition has
-    /// begun.
+    /// A build admitted before any work is decided at its checkpoints (P-22): it
+    /// completes, or it is refused with `when: "checkpoint"` and a smallest budget S, the
+    /// same at every budget below S that reaches that checkpoint. At S and at any larger
+    /// budget it completes, with the bytes of a build with no limit, in the plan of what
+    /// it counted once another call holds the rest of the process's ledger; the least it
+    /// names on one thread completes on one thread. At the cut, the plan of what was
+    /// counted fits exactly the budgets from its smallest on: none below, every one
+    /// above, also where the rows the counting pass keeps mapped are kept at one budget
+    /// and not at a smaller one (the larger inputs). Below the smallest budget that
+    /// reaches the cut it is refused before any work, but where the input has several
+    /// blocks and the first has fewer identifiers than the input, where a holder those
+    /// identifiers size may still be refused before the cut. With an in-adjacency to
+    /// follow, whose transposition makes a cut of its own, the first cut names the least
+    /// the out-adjacency needs and does not call it exact; at that least the build
+    /// completes, or the transposition's cut refuses it with an exact S.
     #[test]
     fn a_build_is_decided_at_its_cut_with_the_exact_smallest_budget(
         rows in prop_oneof![3 => 1_u64..20_000, 1 => 40_000_u64..300_000],
@@ -353,20 +379,17 @@ proptest! {
         cores in 1_usize..9,
         (between, above) in (0_u64..1_000, 0_u64..(4 << 20)),
     ) {
-        use everygraph_ingest::build::{Silent, build};
-        use everygraph_ingest::hooks::open_with_chunk;
-        use everygraph_ingest::ids::MemoryScratch;
-        use everygraph_ingest::text::TextOptions;
         let (text, mut input) = build_keys(rows, nodes, block, directed, if text_keys { "n" } else { "" });
         input.options.in_adjacency = in_adjacency;
         let follows = directed && in_adjacency;
         let m = Machine { cores: threads(cores), ..machine() };
         let admitted = admitted_least(&input, cores);
         prop_assert_eq!(gated(&text, block, &input, cores, admitted - 1), Built::Before);
-        let undercounted = input.sample.blocks > 1 || text_keys;
+        let undercounted = input.sample.blocks > 1 && input.sample.nodes < distinct(&text);
         let mut reach = admitted;
-        // What the plan of what was counted says at the cut, budget by budget.
-        let swept: Mutex<Vec<(u64, bool)>> = Mutex::new(Vec::new());
+        // What the plan of what was counted says at the cut, budget by budget, and the
+        // smallest budget it fits.
+        let swept: Mutex<(Vec<(u64, bool)>, u64)> = Mutex::new((Vec::new(), 0));
         let named = loop {
             let sweep = |cut: &everygraph_ingest::build::Cut<'_>| {
                 let plan = planner::build(&input, &m, &request(reach, Force::default())).unwrap();
@@ -380,55 +403,59 @@ proptest! {
                 let mut points: Vec<u64> = (0..=128).map(|i| reach + (s + (4 << 20) - reach) * i / 128).collect();
                 points.extend([s - 1, s, s + 1]);
                 points.retain(|&b| b >= reach);
-                *swept.lock().unwrap() = points.into_iter().map(|b| (b, at(b))).collect();
+                *swept.lock().unwrap() = (points.into_iter().map(|b| (b, at(b))).collect(), s);
             };
             match gated_with(&text, block, &input, cores, reach, &sweep) {
                 Built::AtCut(named) => break Some(named),
                 Built::Done(..) => break None,
-                // Past the first cut, in the transposition, whose own cut is not planned.
-                Built::Transposing(..) if follows => break None,
-                Built::Transposing(e) => prop_assert!(false, "transposed without an in-adjacency: {}", e),
                 Built::Failed(e) => {
-                    let dictionary = e.contains("id dictionary");
-                    prop_assert!(undercounted || dictionary, "refused before the cut at {}: {}", reach, e);
+                    prop_assert!(undercounted && per_node(&e), "refused before the cut at {}: {}", reach, e);
                     reach += 1 << 16;
                 }
+                Built::Past(e) => prop_assert!(false, "refused past the cut at {}: {}", reach, e),
                 Built::Before => prop_assert!(false, "{} admitted, then not", reach),
             }
         };
-        let least = named.map_or(reach, |n| n.needs);
-        // The plan of what was counted fits from S on, and nowhere below that the build
-        // reaches its cut.
-        for &(b, fits) in swept.lock().unwrap().iter() {
-            prop_assert_eq!(fits, b >= least, "at {} the counted plan fits: {}; S = {}", b, fits, least);
+        // The plan of what was counted at the first cut fits from its smallest budget on,
+        // and nowhere below that the build reaches its cut. A refusal names it, but for
+        // the transposition's, which comes once the first cut fits.
+        let (points, first) = std::mem::take(&mut *swept.lock().unwrap());
+        for &(b, fits) in &points {
+            prop_assert_eq!(fits, b >= first, "at {} the counted plan fits: {}; S = {}", b, fits, first);
         }
-        if follows {
-            // The out-adjacency's least, not called exact; the transposition's own cut is
-            // not planned yet, and may still be refused once it has begun.
-            prop_assert!(named.is_none_or(|n| !n.exact), "{:?}", named);
-            let at = gated(&text, block, &input, cores, least);
-            prop_assert!(matches!(at, Built::Done(..) | Built::Transposing(..)), "at {}: {:?}", least, at);
-            return Ok(());
+        match named {
+            Some(n) if follows && n.exact => prop_assert!(first <= reach, "{} {}", first, reach),
+            Some(n) => prop_assert_eq!(n.needs, first),
+            None => prop_assert_eq!(first, reach),
         }
-        prop_assert!(named.is_none_or(|n| n.exact), "{:?}", named);
+        // The budgets from which the refusal that names S is made.
+        let (from, named) = match named {
+            Some(n) if !n.exact => {
+                prop_assert!(follows, "not exact without an in-adjacency: {:?}", n);
+                match gated(&text, block, &input, cores, n.needs) {
+                    Built::AtCut(then) => {
+                        prop_assert!(then.exact, "at {}: {:?}", n.needs, then);
+                        (n.needs, Some(then))
+                    }
+                    Built::Done(..) => (n.needs, None),
+                    other => return Err(TestCaseError::fail(format!("at {}: {other:?}", n.needs))),
+                }
+            }
+            named => (reach, named),
+        };
+        let least = named.map_or(from, |n| n.needs);
         let bytes = match gated(&text, block, &input, cores, least) {
             Built::Done(bytes) => bytes,
             other => return Err(TestCaseError::fail(format!("at {least}: {other:?}"))),
         };
-        let reader = open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block);
         let options = *planner::build(&input, &m, &request(least, Force::default())).unwrap().options();
-        let unlimited = par::with_threads(threads(cores), || {
-            build(&reader.unwrap(), &options, &Memory::unlimited(), &MemoryScratch, MemorySource::new(Vec::new()), &Silent)
-                .and_then(|u| u.commit(Provenance::default()))
-                .map(|(sink, _)| sink.into_inner())
-        }).unwrap().unwrap();
-        prop_assert!(bytes == unlimited, "the graph differs from the one built with no limit");
+        let with = BuildInput { options, ..input.clone() };
+        prop_assert!(bytes == unlimited(&text, block, &with, cores), "the graph differs from the one built with no limit");
         let larger = gated(&text, block, &input, cores, least + above);
         prop_assert!(matches!(larger, Built::Done(..)), "at {} + {}: {:?}", least, above, larger);
         if let Some(named) = named {
-            // The same S; the least on one thread rests on the dictionary's working set,
-            // which follows the budget.
-            for b in [least - 1, reach + (least - reach) * between / 1_000] {
+            // The same S at every budget below it that reaches its checkpoint.
+            for b in [least - 1, from + (least - from) * between / 1_000] {
                 let at = gated(&text, block, &input, cores, b);
                 prop_assert!(matches!(at, Built::AtCut(n) if n.needs == least && n.exact), "at {}: {:?}", b, at);
             }
@@ -609,17 +636,18 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
     }
 }
 
-/// A build of `input` on `cores` threads, from the smallest budget it is admitted in up
-/// to the first that reaches its cut: what its refusal there names, and that budget.
+/// A build of `input` on `cores` threads at the smallest budget it is admitted in, which
+/// reaches its cut: what a refusal at a checkpoint names, and that budget.
+///
+/// # Panics
+///
+/// The build is refused before its cut, or fails.
 fn first_cut(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> (Option<Named>, u64) {
-    let mut reach = admitted_least(input, cores);
-    loop {
-        match gated(text, block, input, cores, reach) {
-            Built::AtCut(named) => return (Some(named), reach),
-            Built::Done(..) | Built::Transposing(..) => return (None, reach),
-            Built::Failed(..) => reach += 1 << 16,
-            Built::Before => panic!("{reach} admitted, then not"),
-        }
+    let least = admitted_least(input, cores);
+    match gated(text, block, input, cores, least) {
+        Built::AtCut(named) => (Some(named), least),
+        Built::Done(..) => (None, least),
+        other => panic!("{cores} threads at the admitted least {least}: {other:?}"),
     }
 }
 
@@ -794,24 +822,92 @@ fn builds_complete_at_every_budget_from_their_least() {
     }
 }
 
-/// A directed build with its in-adjacency, the default, refused at its out-adjacency's
-/// cut names the least that the out-adjacency needs and does not call it the smallest
-/// budget: the transposition makes a cut of its own once the out-adjacency is written,
-/// and may fail at that budget in its spill buffers. At that least the build gets past
-/// the first cut. Its input, text identifiers in several blocks, is one whose cut
-/// refuses what was admitted.
+/// A directed build with its in-adjacency, the default, whose in-lists are far longer
+/// than its out-lists (2,000,000 rows from 1,000 nodes to node 0), is decided at the transposition's cut,
+/// its second checkpoint: refused at its first cut, it names the least the out-adjacency
+/// needs and does not call it exact; there the transposition's cut refuses it with an
+/// exact smallest budget S, also one byte below S, and S completes, on one thread and on
+/// several, with the bytes of a build with no limit. At S the claim is lowered to the
+/// plan of what the transposition counted.
 #[test]
-fn a_build_with_its_in_adjacency_names_no_exact_smallest_budget_at_its_first_cut() {
-    let block = 4096;
-    let (text, input) = build_keys(2000, 8000, block, true, "n");
-    assert!(input.options.in_adjacency);
-    let (named, _) = first_cut(&text, block, &input, 4);
-    let named = named.expect("refused at its cut");
-    assert!(!named.exact, "{named:?}");
-    let at = gated(&text, block, &input, 4, named.needs);
-    assert!(
-        matches!(at, Built::Done(..) | Built::Transposing(..)),
-        "at {}: {at:?}",
-        named.needs
-    );
+fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample, Silent, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    use everygraph_ingest::text::TextOptions;
+    let text: Vec<u8> = (0..2_000_000_u64)
+        .flat_map(|i| format!("{} 0\n", 1 + i % 1_000).into_bytes())
+        .collect();
+    let block = 1 << 20;
+    let reader =
+        open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block).unwrap();
+    let sample = Sample::of(&reader).unwrap().unwrap();
+    let graph = GraphOptions {
+        directed: true,
+        ..GraphOptions::default()
+    };
+    for cores in [1, 4] {
+        let input = BuildInput {
+            sample,
+            options: BuildOptions::new(graph, threads(1)),
+            python: "eg.read(\"e.txt\", ".to_owned(),
+        };
+        let (named, least) = first_cut(&text, block, &input, cores);
+        let then = match named {
+            Some(n) if !n.exact => gated(&text, block, &input, cores, n.needs),
+            _ => gated(&text, block, &input, cores, least),
+        };
+        let Built::AtCut(then) = then else {
+            let done = matches!(then, Built::Done(..));
+            panic!(
+                "{cores} threads: not refused at the transposition's cut: {named:?}, done {done}"
+            );
+        };
+        assert!(then.exact, "{cores} threads: {then:?}");
+        let below = gated(&text, block, &input, cores, then.needs - 1);
+        assert!(
+            matches!(below, Built::AtCut(n) if n.needs == then.needs && n.exact),
+            "{cores} threads: {below:?}"
+        );
+        let bytes = match gated(&text, block, &input, cores, then.needs) {
+            Built::Done(bytes) => bytes,
+            other => panic!("{cores} threads at {}: {other:?}", then.needs),
+        };
+        assert!(
+            bytes == unlimited(&text, block, &input, cores),
+            "{cores} threads"
+        );
+        if let Some(one) = then.one {
+            let alone = gated(&text, block, &input, 1, one);
+            assert!(
+                matches!(alone, Built::Done(..)),
+                "1 thread at {one}: {alone:?}"
+            );
+        }
+        // The claim, from the transposition's cut on.
+        let m = Machine {
+            cores: threads(cores),
+            ..machine()
+        };
+        let plan = planner::build(&input, &m, &request(then.needs, Force::default())).unwrap();
+        let root = planner::process_ledger(then.needs, Pages::HEAP).unwrap();
+        let (plan, claim) = plan.admit(&root).unwrap();
+        let memory = Memory::from(claim);
+        let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
+        par::with_threads(threads(cores), || {
+            build(
+                &reader,
+                plan.options(),
+                &memory,
+                &MemoryScratch,
+                MemorySource::new(Vec::new()),
+                &checkpoint,
+            )
+        })
+        .unwrap()
+        .unwrap();
+        let transposed = checkpoint.transposed().expect("the transposition's cut");
+        assert!(transposed.fits() && transposed.ahead_bytes() <= plan.budget());
+        assert_eq!(root.used(), transposed.ahead_bytes(), "{cores} threads");
+    }
 }

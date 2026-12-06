@@ -101,12 +101,6 @@ impl Counted {
 /// Bytes per node of an index being built (`IndexBuilder`): a degree and a record end.
 pub(super) const INDEX_BYTES: u64 = 4 + 8;
 
-/// The buffers of a cut that do not depend on its rounds, for items `T` and `columns`
-/// stored columns: each thread's batch of spilled items, and the [`list_buffers`].
-pub(super) fn fixed_bytes<T: Item>(threads: usize, tuning: &Tuning, columns: usize) -> u64 {
-    batch_bytes::<T>(threads, tuning) + list_buffers(columns)
-}
-
 /// Each of `threads` threads' batch of spilled items `T`, held while the items are read
 /// when a round spills.
 pub(super) fn batch_bytes<T: Item>(threads: usize, tuning: &Tuning) -> u64 {
@@ -123,7 +117,7 @@ pub(super) fn list_buffers(columns: usize) -> u64 {
 }
 
 /// `tuning` for items `T`: a segment of the bucket columns is one allocation.
-fn tuned<T: Item>(tuning: &Tuning) -> Tuning {
+pub(super) fn tuned<T: Item>(tuning: &Tuning) -> Tuning {
     let most_bits = (MAX_ALLOCATION_BYTES / widen(size_of::<T>())).ilog2();
     Tuning {
         segment_bits: tuning.segment_bits.min(most_bits),
@@ -149,34 +143,42 @@ pub(super) struct BeforeCut {
     pub(super) working: Working,
 }
 
-/// Passes 2 and 3: the items of each of `nodes` nodes counted, cut into buckets within
-/// the budget, and sent to them. With `ends`, the nodes items end at are marked too, for
-/// the isolates of a directed graph. `columns` is the number of columns stored beside
-/// the lists. With `before`, the cut is the build's checkpoint: what it counted goes to
-/// [`Progress::checkpoint`], which may refuse it before it holds anything more, or have
-/// it give back the rows the counting pass kept.
+/// Pass 2: the items of each of `nodes` nodes counted. With `ends`, the nodes items end
+/// at are marked too, for the isolates of a directed graph.
+pub(super) fn count<T: Item, I: Items<T>>(
+    items: &I,
+    nodes: u32,
+    ends: bool,
+    memory: &Memory,
+) -> Result<(ItemCounts, BlockCounts), BuildError> {
+    let counts = ItemCounts::new(memory, nodes, ends)?;
+    let pass = each_block(items.blocks(), |block| {
+        items.items(block, |u, v: T| {
+            counts.add(u);
+            if ends {
+                counts.target(v.target());
+            }
+        })
+    })?;
+    Ok((counts, pass))
+}
+
+/// Passes 2 and 3 of the out-adjacency: the items of each of `nodes` nodes counted
+/// ([`count`]), cut into buckets within the budget, and sent to them. `columns` is the
+/// number of columns stored beside the lists. The cut is the build's checkpoint: what it
+/// counted goes to [`Progress::checkpoint`], which may refuse it before it holds
+/// anything more, or have it give back the rows the counting pass kept.
 pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     items: &mut I,
     nodes: u32,
     ends: bool,
     (columns, transposition): (usize, Option<u64>),
-    before: Option<&BeforeCut>,
+    before: &BeforeCut,
     cx: &Context<'_, Sc>,
 ) -> Result<Filled<T, Sc::Source>, BuildError> {
     let (graph, memory) = (cx.graph, cx.memory);
     let tuning = &tuned::<T>(cx.tuning);
-    let counts = ItemCounts::new(memory, nodes, ends)?;
-    let pass = {
-        let items = &*items;
-        each_block(items.blocks(), |block| {
-            items.items(block, |u, v: T| {
-                counts.add(u);
-                if ends {
-                    counts.target(v.target());
-                }
-            })
-        })?
-    };
+    let (counts, pass) = count::<T, I>(items, nodes, ends, memory)?;
     let isolates = counts.isolates();
 
     // The index is made once the counts are given back, after the cut.
@@ -211,55 +213,67 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     };
     let room = memory.available() + counts.bytes();
     let mut layout = cut_in(items, room)?;
-    if let Some(before) = before {
-        let cut = Cut {
-            counts: &counts,
-            nodes,
-            shape: before.shape,
-            sizes: Sizes {
-                costs,
-                row: before.row,
-                batch: batch_bytes::<T>(1, tuning),
-                columns,
-            },
-            text_bytes: before.text_bytes,
-            events,
-            directed: graph.directed,
-            in_adjacency: before.in_adjacency,
-            transposition,
-            tuning: *tuning,
-            held: Held {
-                ledger: before.ledger,
-                digests: before.digests,
-                dictionary: before.dictionary,
-                counts: counts.bytes(),
-                available: memory.available(),
-            },
-            working: before.working,
-        };
-        let rows = cx.progress.checkpoint(&cut)?;
-        if rows == MappedRows::GiveBack {
-            let kept = items.held();
-            items.give_back_kept();
-            // The checkpoint may have lowered the claim to the plan: the cut is made in
-            // the room that plan counted, the rows given back added.
-            layout = cut_in(items, room + kept - items.held())?;
-        }
-        debug_assert_eq!(
-            layout.holders(),
-            cut.holders(
-                cx.threads,
-                before.ledger,
-                cut.mapped(cx.threads, before.ledger, rows)
-            ),
-            "the cut is the one its checkpoint planned"
-        );
+    let cut = Cut {
+        counts: &counts,
+        nodes,
+        shape: before.shape,
+        sizes: Sizes {
+            costs,
+            row: before.row,
+            batch: batch_bytes::<T>(1, tuning),
+            columns,
+        },
+        text_bytes: before.text_bytes,
+        events,
+        directed: graph.directed,
+        in_adjacency: before.in_adjacency,
+        transposition,
+        tuning: *tuning,
+        held: Held {
+            ledger: before.ledger,
+            digests: before.digests,
+            dictionary: before.dictionary,
+            counts: counts.bytes(),
+            available: memory.available(),
+        },
+        working: before.working,
+    };
+    let rows = cx.progress.checkpoint(&cut)?;
+    if rows == MappedRows::GiveBack {
+        let kept = items.held();
+        items.give_back_kept();
+        // The checkpoint may have lowered the claim to the plan: the cut is made in
+        // the room that plan counted, the rows given back added.
+        layout = cut_in(items, room + kept - items.held())?;
     }
+    debug_assert_eq!(
+        layout.holders(),
+        cut.holders(
+            cx.threads,
+            before.ledger,
+            cut.mapped(cx.threads, before.ledger, rows)
+        ),
+        "the cut is the one its checkpoint planned"
+    );
     let layout = layout.checked()?;
     drop(counts);
-    let index = IndexBuilder::new(memory, nodes)?;
+    fill_cut(items, layout, nodes, (pass, isolates), cx)
+}
 
-    let (resident, spills, spilled_bytes) = fill::fill(items, &layout, memory, cx.scratch, tuning)?;
+/// Pass 3: the items sent to the buckets of `layout`, in memory or to spill files, once
+/// their counts are given back, beside the index of `nodes` nodes being made. `pass` and
+/// `isolates` are what the counting pass found.
+pub(super) fn fill_cut<T: Item, I: Items<T>, Sc: Scratch>(
+    items: &I,
+    layout: Layout,
+    nodes: u32,
+    (pass, isolates): (BlockCounts, u64),
+    cx: &Context<'_, Sc>,
+) -> Result<Filled<T, Sc::Source>, BuildError> {
+    let tuning = &tuned::<T>(cx.tuning);
+    let index = IndexBuilder::new(cx.memory, nodes)?;
+    let (resident, spills, spilled_bytes) =
+        fill::fill(items, &layout, cx.memory, cx.scratch, tuning)?;
     Ok(Filled {
         layout,
         resident,

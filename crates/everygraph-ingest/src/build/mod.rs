@@ -81,7 +81,7 @@ pub use needs::{
     BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, MappedRows, Sample, needs, resident_bytes,
 };
 use rows::{InFlight, Rows, TextKeys};
-pub use transpose::add_in_adjacency;
+pub use transpose::{Transposition, add_in_adjacency};
 pub(crate) use tuning::{TUNING, Tuning};
 
 pub(crate) const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -283,6 +283,20 @@ pub trait Progress: Sync {
     fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
         let _ = cut;
         Ok(MappedRows::Keep)
+    }
+
+    /// The transposition that writes the in-adjacency of a directed graph is at its cut,
+    /// the build's second checkpoint: it has read the out-adjacency and counted what
+    /// `cut` gives, and holds nothing yet that depends on its budget beyond what it held
+    /// to count. Called once, during [`Phase::Building`], after [`checkpoint`](Self::checkpoint).
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the transposition does not fit the budget with what it
+    /// counted: the build ends with [`BuildError::Budget`], having reserved nothing more.
+    fn transposition(&self, cut: &Transposition<'_>) -> Result<(), InsufficientBudget> {
+        let _ = cut;
+        Ok(())
     }
 }
 
@@ -890,10 +904,14 @@ where
     let layout = reader.layout();
     let in_adjacency = graph.directed && options.in_adjacency;
     let out = (&columns[..], in_adjacency);
+    // The build's ledger in all: what is free, the digests and the dictionary's resident
+    // part.
+    let ledger =
+        memory.available() + keys.fingerprints.reserved_bytes() + dictionary.reserved_bytes();
     let (mut writer, out) = if layout.weight.is_none() && layout.time.is_none() {
-        out_lists::<u32, _, _, _, _>(&input, out, &cx, sink)?
+        out_lists::<u32, _, _, _, _>(&input, out, &cx, sink, ledger)?
     } else {
-        out_lists::<Tagged, _, _, _, _>(&input, out, &cx, sink)?
+        out_lists::<Tagged, _, _, _, _>(&input, out, &cx, sink, ledger)?
     };
     let OutLists {
         pass,
@@ -909,7 +927,7 @@ where
     } = out;
     let mut made = buckets;
     let in_lists = if in_adjacency {
-        let (transposed, in_lists) = transpose::transpose_into(&mut writer, &columns, &cx)?;
+        let (transposed, in_lists) = transpose::transpose_into(&mut writer, &columns, &cx, ledger)?;
         spilled_bytes += transposed.spilled_bytes;
         made += transposed.buckets;
         if !transposed.in_memory {
@@ -1063,12 +1081,13 @@ struct OutLists {
 }
 
 /// The out-adjacency of `input`, with items `T` and its `columns`, written into a new
-/// container in `sink`.
+/// container in `sink` by a build whose ledger is `ledger` bytes in all.
 fn out_lists<T, S, D, Sc, K>(
     input: &Input<'_, '_, S, D>,
     (columns, in_adjacency): (&[Out], bool),
     cx: &Context<'_, Sc>,
     sink: K,
+    ledger: u64,
 ) -> Result<(Writer<K>, OutLists), BuildError>
 where
     T: FromRow,
@@ -1097,7 +1116,7 @@ where
         text_bytes: widen(reader.text_bytes()),
         digests,
         dictionary,
-        ledger: memory.available() + digests + dictionary,
+        ledger,
         in_adjacency,
         working: input.dictionary.working()?,
     };
@@ -1120,7 +1139,7 @@ where
     )?;
     let transposition = (directed && in_adjacency).then_some(widen(columns.len()));
     let out = (columns.len(), transposition);
-    let filled = fill_lists(&mut rows, nodes, directed, out, Some(&before), cx)?;
+    let filled = fill_lists(&mut rows, nodes, directed, out, &before, cx)?;
     drop(rows);
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);
     let (regime, buckets) = (filled.layout().regime(), filled.layout().buckets());
@@ -1180,13 +1199,16 @@ pub fn parameters(graph: &GraphOptions, layout: &TextLayout) -> BTreeMap<String,
     .collect()
 }
 
-/// Copies the sections of the dictionary into the container, a reserved MiB at a time.
+/// What [`copy_dictionary`] reserves: a piece of a section.
+const DICTIONARY_COPY: usize = 64 << 10;
+
+/// Copies the sections of the dictionary into the container, a reserved piece at a time.
 fn copy_dictionary<D: ByteSource, K: ByteSink>(
     dictionary: &Dictionary<'_, D>,
     writer: &mut Writer<K>,
     memory: &Memory,
 ) -> Result<(), BuildError> {
-    const PIECE: usize = 64 << 10;
+    const PIECE: usize = DICTIONARY_COPY;
     let _reservation = memory.reserve("dictionary copy", MemoryKind::Anonymous, widen(PIECE))?;
     let mut buf = vec![0_u8; PIECE];
     for (name, source) in dictionary.sections() {

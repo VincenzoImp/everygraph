@@ -12,7 +12,11 @@
 //! (P-22): there it has counted the input's distinct identifiers and the items of each
 //! node, and it is planned again with them ([`BuildPlan::counted`]): it goes on, its
 //! claim lowered to the plan of what it counted, or it is refused there with the exact
-//! smallest budget ([`Checkpoint`]).
+//! smallest budget ([`Checkpoint`]). The transposition that writes the in-adjacency of a
+//! directed graph counts its own items once the out-adjacency is written: its cut is a
+//! second checkpoint ([`BuildPlan::transposed`]), where the claim is lowered or the build
+//! is refused with the exact smallest budget; until then the build keeps its claim, and a
+//! refusal at the first cut names the least the out-adjacency needs.
 //! Its plan document ([`BuildPlan::to_json`]) is the plan document of every call, with
 //! what [`BuildSite`] says of its input, its scratch and its output.
 
@@ -24,7 +28,7 @@ use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE, Stora
 use everygraph_format::adjacency::record_bound;
 use everygraph_ingest::build::{
     self, BuildNeed, BuildNeeds, BuildOptions, Cut, DirectedFrom, Duplicates, MappedRows, Phase,
-    Progress, Sample, SelfLoops,
+    Progress, Sample, SelfLoops, Transposition,
 };
 use everygraph_ingest::text::{Compression, IdType, Layout};
 use serde_json::{Value, json};
@@ -359,15 +363,20 @@ fn smallest(refused: u64, plan_at: &dyn Fn(u64) -> BuildPlan) -> BuildPlan {
     high
 }
 
-/// P-22: `plan`, the build with what it counted at its cut on its threads, does not fit
-/// its budget. `all` is the smallest budget at which it does, and `one` the same on one
-/// thread. The ways forward follow those of a refusal before any work, with the words of
-/// a checkpoint (P-14). The least on one thread is a budget that works but not the
-/// smallest where it rests on the room the dictionary was built in. With an in-adjacency
-/// to follow, whose transposition makes a cut of its own once the out-adjacency is
-/// written, these are the least the out-adjacency needs: the refusal does not call them
-/// exact, and names no smallest budget.
-fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan, exact: bool) -> Refusal {
+/// P-22: `plan`, the build with what it counted at a checkpoint on its threads, does not
+/// fit its budget. `all` is the smallest budget at which it does, and `one` the same on
+/// one thread, or a budget that works on one thread where `one_smallest` says it is not
+/// the smallest. The ways forward follow those of a refusal before any work, with the
+/// words of a checkpoint (P-14). Where `exact` is false, at the first cut of a build
+/// whose transposition makes a cut of its own once the out-adjacency is written, these
+/// are the least the out-adjacency needs: the refusal does not call them exact, and
+/// names no smallest budget.
+fn refused_at_cut(
+    plan: &BuildPlan,
+    all: &BuildPlan,
+    one: &BuildPlan,
+    (exact, one_smallest): (bool, bool),
+) -> Refusal {
     let machine = plan.machine.memory.map(|m| m.total());
     let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     let (smallest, least) = (all.budget, one.budget);
@@ -392,11 +401,7 @@ fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan, exact: boo
         };
         ways.push(budget_way(prefix, smallest, &words));
     } else {
-        // The dictionary's working set is known only in the room it was built in: where
-        // the least on one thread rests on it, that least is a budget that works, not
-        // the smallest.
-        let first = one.stages.first().map_or(0, |s| s.bytes);
-        let room = first == least && one.stages.iter().skip(1).all(|s| s.bytes < least);
+        let room = !one_smallest;
         ways.push(if least <= plan.budget {
             let words = match (exact, room) {
                 (false, _) => format!("the least it needs on 1 thread is {}; {note}", size(least)),
@@ -533,16 +538,18 @@ fn distinct(sample: &Sample) -> Value {
     json!({"value": value, "low": low, "high": high, "basis": "sampled"})
 }
 
-/// A build's progress through its checkpoint (P-22): the events of the caller's
+/// A build's progress through its checkpoints (P-22): the events of the caller's
 /// progress, and at the cut the plan of the build with what it counted
-/// ([`BuildPlan::counted`]). When that plan fits, the build's claim on the process's
-/// ledger is lowered to it; when it does not, the build ends there, and
-/// [`refusal`](Self::refusal) says why.
+/// ([`BuildPlan::counted`]), at the transposition's cut the plan of the transposition
+/// ([`BuildPlan::transposed`]). When that plan fits, the build's claim on the process's
+/// ledger is lowered to it (at the cut only when no transposition follows); when it does
+/// not, the build ends there, and [`refusal`](Self::refusal) says why.
 pub struct Checkpoint<'a> {
     plan: &'a BuildPlan,
     memory: &'a Memory,
     progress: &'a dyn Progress,
     counted: OnceLock<BuildPlan>,
+    transposed: OnceLock<BuildPlan>,
 }
 
 impl<'a> Checkpoint<'a> {
@@ -555,13 +562,15 @@ impl<'a> Checkpoint<'a> {
             memory,
             progress,
             counted: OnceLock::new(),
+            transposed: OnceLock::new(),
         }
     }
 
-    /// The refusal at the cut, when the build did not fit with what it counted.
+    /// The refusal at a checkpoint, when the build did not fit with what it counted.
     #[must_use]
     pub fn refusal(&self) -> Option<&Refusal> {
-        self.counted.get()?.refusal()
+        (self.transposed.get().and_then(BuildPlan::refusal))
+            .or_else(|| self.counted.get()?.refusal())
     }
 
     /// The plan of the build with what it counted, once it has reached its cut.
@@ -569,12 +578,22 @@ impl<'a> Checkpoint<'a> {
     pub fn counted(&self) -> Option<&BuildPlan> {
         self.counted.get()
     }
+
+    /// The plan of the transposition with what it counted, once it has reached its cut.
+    #[must_use]
+    pub fn transposed(&self) -> Option<&BuildPlan> {
+        self.transposed.get()
+    }
 }
 
 impl std::fmt::Debug for Checkpoint<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Checkpoint")
             .field("counted", &self.counted.get().map(BuildPlan::peak_bytes))
+            .field(
+                "transposed",
+                &self.transposed.get().map(BuildPlan::peak_bytes),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -616,21 +635,47 @@ impl Progress for Checkpoint<'_> {
             "the counting stage is what the ledger held at the cut"
         );
         if counted.fits() {
-            // The transposition that writes an in-adjacency cuts its items in what the
-            // budget leaves: its claim stays whole.
+            // The transposition that writes an in-adjacency is decided at its own cut:
+            // until then the claim stays whole.
             if !cut.in_adjacency() {
                 let claim = counted.ahead_bytes().saturating_sub(PROCESS_RESERVE);
                 self.memory.accountant().trim_claim(claim);
             }
             return Ok(counted.rows);
         }
+        Err(self.short(counted))
+    }
+
+    fn transposition(&self, cut: &Transposition<'_>) -> Result<(), InsufficientBudget> {
+        let transposed = self.transposed.get_or_init(|| self.plan.transposed(cut));
+        debug_assert_eq!(
+            everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
+                .checked_sub(cut.available()),
+            transposed.stages.get(1).map(|s| total(
+                s.holders
+                    .split_last()
+                    .map_or(&[][..], |(_, ledger)| ledger)
+                    .iter()
+                    .filter(|h| h.name != "page rounding")
+                    .map(|h| h.least)
+            )),
+            "the transposition's counting stage is what the ledger held at its cut"
+        );
+        if transposed.fits() {
+            let claim = transposed.ahead_bytes().saturating_sub(PROCESS_RESERVE);
+            self.memory.accountant().trim_claim(claim);
+            return Ok(());
+        }
+        Err(self.short(transposed))
+    }
+}
+
+impl Checkpoint<'_> {
+    /// The refusal of the build's ledger at a checkpoint whose plan, `plan`, does not fit.
+    fn short(&self, plan: &BuildPlan) -> InsufficientBudget {
         let available = self.memory.available();
-        let short = counted.peak_bytes().saturating_sub(counted.budget);
-        Err(InsufficientBudget::new(
-            INGEST,
-            available.saturating_add(short),
-            available,
-        ))
+        let short = plan.peak_bytes().saturating_sub(plan.budget);
+        InsufficientBudget::new(INGEST, available.saturating_add(short), available)
     }
 }
 
@@ -978,7 +1023,47 @@ impl BuildPlan {
                     smallest(first.saturating_sub(1), &|b| plan_at(NonZeroUsize::MIN, b))
                 }
             };
-            plan.refusal = Some(refused_at_cut(&plan, &all, &one, !cut.in_adjacency()));
+            // The dictionary's working set is known only in the room it was built in:
+            // where the least on one thread rests on it, that least is a budget that
+            // works, not the smallest.
+            let first = one.stages.first().map_or(0, |s| s.bytes);
+            let room = first == one.budget && one.stages.iter().skip(1).all(|s| s.bytes < first);
+            let exact = !cut.in_adjacency();
+            plan.refusal = Some(refused_at_cut(&plan, &all, &one, (exact, !room)));
+        }
+        plan
+    }
+
+    /// The same build at the cut of its transposition, its second checkpoint, where it has
+    /// read the out-adjacency and counted what `cut` gives: the transposition planned
+    /// again on the build's threads within its budget, every holder exact. It fits, or it
+    /// is the refusal at the checkpoint, with the exact smallest budget on its threads and
+    /// on one thread. The out-adjacency, which fit this budget, fits every larger one, and
+    /// on one thread it needs no more than on more: where the transposition fits this
+    /// budget on one thread, this budget is the way on one thread, not called the
+    /// smallest.
+    #[must_use]
+    pub fn transposed(&self, cut: &Transposition<'_>) -> Self {
+        let (input, machine, request) = (&self.input, &self.machine, &self.request);
+        let plan_at = |threads: NonZeroUsize, budget| {
+            let needs = |options: &BuildOptions, ledger| cut.needs(options.threads.get(), ledger);
+            planned(input, machine, request, budget, threads, &needs)
+        };
+        let mut plan = plan_at(self.threads, self.budget);
+        if plan.peak_bytes() > self.budget {
+            let all = smallest(self.budget, &|b| plan_at(self.threads, b));
+            let (one, one_smallest) = match self.threads {
+                NonZeroUsize::MIN => (all.clone(), true),
+                _ => {
+                    let alone = smallest(0, &|b| plan_at(NonZeroUsize::MIN, b));
+                    if alone.budget > self.budget {
+                        (alone, true)
+                    } else {
+                        (plan_at(NonZeroUsize::MIN, self.budget), false)
+                    }
+                }
+            };
+            plan.refusal = Some(refused_at_cut(&plan, &all, &one, (true, one_smallest)));
         }
         plan
     }

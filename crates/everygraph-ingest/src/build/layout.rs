@@ -227,18 +227,19 @@ impl Layout {
                 "an index or .events section larger than one buffer of this target",
             ));
         }
-        // The transposition parses the index and the `.events` section whole (three times
-        // each, `read_section`) and holds one block of out-lists in flight at least. That
-        // is one block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at
-        // most `BLOCK_NODES` lists, whose records take at most a byte per list beyond
-        // their bound.
+        // Until its own cut, its checkpoint, the transposition parses the index and the
+        // `.events` section whole (three times each, `read_section`) and counts its items
+        // (4 bytes a node) with one block of out-lists in flight at least. That is one
+        // block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at most
+        // `BLOCK_NODES` lists, whose records take at most a byte per list beyond their
+        // bound.
         let transposition = transposition.map_or(0, |columns| {
             let list = longest.iter().max().map_or(0, |&l| l.min(u64::from(nodes)));
             let entries = items.min(BLOCK_ENTRIES.max(list));
             let lists = u64::from(nodes).min(widen(BLOCK_NODES));
             let read = record_bound(entries) + lists;
-            let (block, _) = block_bytes(entries, lists, read, columns, rounding);
-            block + 3 * index + events_section / 2 * 3
+            let block = block_bytes(entries, lists, read, columns, rounding);
+            block + 3 * index + events_section / 2 * 3 + 4 * u64::from(nodes)
         });
         // A bucket spilled is loaded and finished after the reads, with nothing resident.
         let spilled_cost = |b: usize| {
@@ -251,7 +252,7 @@ impl Layout {
             ("the adjacency index", index),
             ("the .events section", events_section),
             ("the graph identity", identity),
-            ("out-lists in flight", transposition),
+            ("the in-lists counted", transposition),
         ];
         let mut refused = steps
             .iter()
@@ -372,6 +373,11 @@ impl Layout {
             windows,
             costs,
         })
+    }
+
+    /// Whether it found no step too large for its memory.
+    pub(super) fn fits(&self) -> bool {
+        self.refused.is_none()
     }
 
     /// This cut, unless it found a step too large for its memory.
