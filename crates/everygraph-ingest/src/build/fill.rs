@@ -28,7 +28,7 @@ use crate::ids::{Buf, Scratch};
 /// Write buffer in front of each spill file.
 pub(super) const SPILL_BUFFER: u64 = 64 << 10;
 /// What the spill files' buffers and each thread's batch of spilled items reserve.
-const SPILL_BUFFERS: &str = "spill buffers";
+pub(super) const SPILL_BUFFERS: &str = "spill buffers";
 /// Bytes of a chunk header.
 const CHUNK_HEADER: usize = 8;
 
@@ -50,15 +50,15 @@ pub(super) struct Spills<W: Write> {
 }
 
 impl<W: Write> Spills<W> {
+    /// The files of `rounds` spilled rounds, with the buffers `layout` counted for them
+    /// and for each thread's batch.
     fn create<Sc: Scratch<Writer = W>>(
         scratch: &Sc,
         memory: &Memory,
         rounds: usize,
-        threads: usize,
-        batch_bytes: u64,
+        layout: &Layout,
     ) -> Result<Self, BuildError> {
-        let per_thread = if rounds == 0 { 0 } else { batch_bytes };
-        let bytes = widen(rounds) * SPILL_BUFFER + widen(threads) * per_thread;
+        let bytes = layout.spill_bytes;
         let buffers = memory.reserve(SPILL_BUFFERS, MemoryKind::Anonymous, bytes)?;
         let files = (0..rounds)
             .map(|_| {
@@ -99,7 +99,6 @@ pub(super) fn fill<T: Item, I: Items<T>, Sc: Scratch>(
     memory: &Memory,
     scratch: &Sc,
     tuning: &Tuning,
-    threads: usize,
 ) -> Result<Filled<T, Sc::Source>, BuildError> {
     let resident = layout.resident();
     let spilled_rounds = layout.round_count() - layout.resident_rounds;
@@ -109,8 +108,7 @@ pub(super) fn fill<T: Item, I: Items<T>, Sc: Scratch>(
     let mut locals = SegVec::with_segment_bits(memory, "resident sources", tuning.segment_bits);
     locals.try_resize(items, 0)?;
     let batch_len = tuning.spill_batch;
-    let batch_bytes = widen(batch_len * size_of::<(u32, T)>());
-    let spills = Spills::create(scratch, memory, spilled_rounds, threads, batch_bytes)?;
+    let spills = Spills::create(scratch, memory, spilled_rounds, layout)?;
     let spill_bytes = Mutex::new(0_u64);
 
     // Items of spilled buckets, gathered per block and written in chunks.

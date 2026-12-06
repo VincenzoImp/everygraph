@@ -389,7 +389,7 @@ pub struct Dictionary<'a, S> {
     dense: Option<RankBitmap>,
     sections: [Option<S>; 14],
     accountant: &'a dyn MemoryAccountant,
-    _resident: Vec<Reservation<'a>>,
+    resident: Vec<Reservation<'a>>,
     prefix: OnceLock<PrefixIndex<'a>>,
 }
 
@@ -438,7 +438,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             dense,
             sections,
             accountant,
-            _resident: resident,
+            resident,
             prefix: OnceLock::new(),
         };
         d.validate()?;
@@ -722,6 +722,11 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
     #[must_use]
     pub fn layout(&self) -> Layout {
         self.header.layout
+    }
+
+    /// Bytes reserved for what it holds in memory.
+    pub(crate) fn reserved_bytes(&self) -> u64 {
+        self.resident.iter().map(Reservation::bytes).sum()
     }
 
     /// Bytes held in memory: the hash function, or the rank bitmap.

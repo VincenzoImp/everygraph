@@ -14,9 +14,9 @@ use everygraph_format::adjacency::{
 use everygraph_format::identity;
 
 use super::columns::Item;
-use super::fill::record;
+use super::fill::{SPILL_BUFFER, SPILL_BUFFERS, record};
 use super::transpose::block_bytes;
-use super::{BuildError, Regime, Tuning};
+use super::{BuildError, Regime, SLACK_SHIFT, Tuning};
 
 /// Bytes per item, which depend on what an item carries.
 #[derive(Clone, Copy, Debug)]
@@ -54,19 +54,42 @@ pub(super) fn finish_bytes(items: u64, nodes: u64, costs: Costs) -> u64 {
     items * costs.finish + items.div_ceil(4) + nodes * (4 + 4 + 4 + 8 + 1) + 64
 }
 
-/// The memory of the cut, less what is kept free of every plan.
+/// The memory of the cut: what is free when it is made, and what it keeps.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Work {
-    /// While the items are read and sent to their buckets.
+    /// Free while the items are read and sent to their buckets, once the item counts are
+    /// given back.
     pub(super) reading: u64,
-    /// After the reads, when the blocks they hold are given back: the rounds loaded from
-    /// spill files, the index, the `.events` section, the graph identity, and the
+    /// Free after the reads, when the blocks they hold are given back: the rounds loaded
+    /// from spill files, the index, the `.events` section, the graph identity, and the
     /// transposition that follows the out-adjacency.
     pub(super) after: u64,
+    /// Each thread's batch of spilled items, held while the items are read when a round
+    /// spills.
+    pub(super) batches: u64,
+    /// The buffers held while the lists are finished (`lists::list_buffers`).
+    pub(super) lists: u64,
     /// The columns the transposition reads, when the in-adjacency follows.
     pub(super) transposition: Option<u64>,
     /// How the budget's pages round a buffer.
     pub(super) rounding: Rounding,
+}
+
+/// What the cut holds beside what the build held before it, stage by stage (the
+/// holders of `needs::Cut`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Holders {
+    /// While the items are read: the spill files' write buffers and each thread's batch,
+    /// when a round spills.
+    pub(super) spill: u64,
+    /// While the items are read: the resident items and their scatter table.
+    pub(super) items: u64,
+    /// After the reads: the buffers of the lists.
+    pub(super) lists: u64,
+    /// After the reads: the most of the resident items with a round being finished, and
+    /// of the steps checked against [`Work::after`] with what the cut keeps free of
+    /// them, beyond the list buffers.
+    pub(super) finishing: u64,
 }
 
 /// The cut of the items.
@@ -82,8 +105,14 @@ pub(super) struct Layout {
     pub(super) resident_rounds: usize,
     /// Text blocks per block of the scatter.
     pub(super) group: usize,
-    /// The memory after the reads ([`Work::after`]).
+    /// The memory the steps after the reads are checked against: [`Work::after`] less
+    /// what is kept free and the list buffers.
     pub(super) after: u64,
+    /// What [`fill`](super::fill) reserves for the spill files and the batches.
+    pub(super) spill_bytes: u64,
+    /// What the cut holds, and what it found too large for its memory.
+    holders: Holders,
+    refused: Option<InsufficientBudget>,
     /// The first bucket of each window of `2^WINDOW_BITS` nodes.
     windows: Vec<u32>,
     /// Bytes per item.
@@ -94,16 +123,17 @@ const WINDOW_BITS: u32 = 16;
 
 impl Layout {
     /// Cuts `nodes` nodes with these item counts for `blocks` text blocks, within the
-    /// memory of `work` on `threads` threads. Every later step that could be refused
-    /// for memory is checked here, so that a refusal comes before any work.
+    /// memory of `work` on `threads` threads, and checks every later step that could be
+    /// refused for memory, so that a refusal comes before any work: the cut keeps the
+    /// first step too large for its memory ([`checked`](Self::checked)).
     ///
     /// # Errors
     ///
-    /// [`BuildError::Budget`] when the bucket of the largest list, the index, the
-    /// `.events` section or the graph identity cannot be made within `work.after`;
     /// [`BuildError::Memory`] when a node has more items than a segment of the bucket
-    /// columns holds (its list could not be lent as one slice).
-    pub(super) fn new(
+    /// columns holds (its list could not be lent as one slice);
+    /// [`BuildError::TooLarge`] for an index or `.events` section larger than one buffer
+    /// of this target.
+    pub(super) fn cut(
         counts: impl Iterator<Item = u32>,
         nodes: u32,
         blocks: usize,
@@ -112,13 +142,11 @@ impl Layout {
         tuning: &Tuning,
         threads: usize,
     ) -> Result<Self, BuildError> {
-        let Work {
-            reading: work,
-            after,
-            transposition,
-            rounding,
-        } = work;
-        let round_bytes = work / 4;
+        let kept = |room: u64| room - (room >> SLACK_SHIFT);
+        let after = kept(work.after).saturating_sub(work.lists);
+        let reading = kept(work.reading).saturating_sub(work.batches + work.lists);
+        let (transposition, rounding) = (work.transposition, work.rounding);
+        let round_bytes = reading / 4;
         let per_item = finish_bytes(1 << 20, 0, costs) >> 20;
         let round_items = (round_bytes / per_item.max(1)).max(MIN_BUCKET_ITEMS);
         // A bucket is lent as one slice of the bucket columns, so it is cut at a
@@ -211,32 +239,42 @@ impl Layout {
             let (block, _) = block_bytes(entries, lists, read, columns, rounding);
             block + 3 * index + events_section / 2 * 3
         });
-        // The largest bucket must be finished on its own, loaded from a spill: after the
-        // reads, with nothing resident.
-        let largest = (0..buckets)
-            .map(|b| {
-                let (items, nodes) = size(b);
-                costs.item * items + finish_bytes(items, nodes, costs)
-            })
-            .max()
-            .unwrap_or(0);
-        for (purpose, needed) in [
+        // A bucket spilled is loaded and finished after the reads, with nothing resident.
+        let spilled_cost = |b: usize| {
+            let (items, nodes) = size(b);
+            costs.item * items + finish_bytes(items, nodes, costs)
+        };
+        let largest = (0..buckets).map(spilled_cost).max().unwrap_or(0);
+        let steps = [
             ("the largest bucket of lists", largest),
             ("the adjacency index", index),
             ("the .events section", events_section),
             ("the graph identity", identity),
             ("out-lists in flight", transposition),
-        ] {
-            if needed > after {
-                return Err(BuildError::Budget(InsufficientBudget::new(
-                    purpose, needed, after,
-                )));
+        ];
+        let mut refused = steps
+            .iter()
+            .find(|&&(_, needed)| needed > after)
+            .map(|&(purpose, needed)| InsufficientBudget::new(purpose, needed, after));
+        // Spilled rounds, as many as the buckets from `from` on make when each is loaded
+        // and finished after the reads.
+        let spilled_rounds = |from: usize| {
+            let (mut rounds, mut in_round) = (0, 0);
+            for b in from..buckets {
+                let cost = spilled_cost(b);
+                if b == from || in_round + cost > after {
+                    (rounds, in_round) = (rounds + 1, 0);
+                }
+                in_round += cost;
             }
-        }
+            rounds
+        };
 
         // The longest prefix of buckets that fits in memory with its scatter table and
-        // one round of finishing.
-        let resident_limit = work.saturating_sub(round_bytes.max(largest));
+        // one round of finishing, beside a write buffer for each round that spills when
+        // nothing is resident: the rounds of a part of the buckets are no more.
+        let write_buffers = widen(spilled_rounds(0)) * SPILL_BUFFER;
+        let resident_limit = reading.saturating_sub(round_bytes.max(largest) + write_buffers);
         let mut resident = 0;
         while resident < buckets {
             let next = resident + 1;
@@ -250,13 +288,15 @@ impl Layout {
         }
 
         let mut rounds = vec![0];
-        let (mut in_round, mut round_start) = (0_u64, 0);
+        let (mut in_round, mut round_start, mut resident_round) = (0_u64, 0, 0);
         for b in 0..buckets {
             let (items, nodes) = size(b);
             let spilled = b >= resident;
-            let cost =
-                finish_bytes(items, nodes, costs) + if spilled { costs.item * items } else { 0 };
-            // A spilled round is loaded and finished after the reads, with nothing resident.
+            let cost = if spilled {
+                spilled_cost(b)
+            } else {
+                finish_bytes(items, nodes, costs)
+            };
             let limit = if spilled {
                 after
             } else {
@@ -268,11 +308,41 @@ impl Layout {
                 (round_start, in_round) = (b, 0);
             }
             in_round += cost;
+            if !spilled {
+                resident_round = resident_round.max(in_round);
+            }
         }
         if buckets > 0 {
             rounds.push(buckets);
         }
         let resident_rounds = rounds.partition_point(|&r| r < resident);
+        let spilled = rounds.len().saturating_sub(1) - resident_rounds;
+        debug_assert_eq!(spilled, spilled_rounds(resident));
+
+        let resident_items = costs.item * offsets[resident];
+        let items_bytes = match resident {
+            0 => 0,
+            _ => resident_items + scatter_table(blocks, resident).1,
+        };
+        let spill_bytes = match spilled {
+            0 => 0,
+            _ => widen(spilled) * SPILL_BUFFER + work.batches,
+        };
+        if spill_bytes + items_bytes > work.reading {
+            refused = refused.or(Some(InsufficientBudget::new(
+                SPILL_BUFFERS,
+                spill_bytes,
+                work.reading.saturating_sub(items_bytes),
+            )));
+        }
+        let step = steps.iter().map(|&(_, needed)| needed).max().unwrap_or(0);
+        let holders = Holders {
+            spill: spill_bytes,
+            items: items_bytes,
+            lists: work.lists,
+            finishing: (room_for(step + work.lists) - work.lists)
+                .max(resident_items + resident_round),
+        };
 
         let windows = (0..=(u64::from(nodes) >> WINDOW_BITS))
             .map(|w| {
@@ -286,6 +356,9 @@ impl Layout {
         Ok(Self {
             group: scatter_table(blocks, resident).0,
             after,
+            spill_bytes,
+            holders,
+            refused,
             starts,
             offsets,
             rounds,
@@ -293,6 +366,23 @@ impl Layout {
             windows,
             costs,
         })
+    }
+
+    /// This cut, unless it found a step too large for its memory.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::Budget`] for the first such step.
+    pub(super) fn checked(self) -> Result<Self, BuildError> {
+        match self.refused {
+            Some(refused) => Err(BuildError::Budget(refused)),
+            None => Ok(self),
+        }
+    }
+
+    /// What the cut holds beside what the build held before it.
+    pub(super) fn holders(&self) -> Holders {
+        self.holders
     }
 
     /// Number of buckets.
@@ -337,6 +427,18 @@ impl Layout {
             Regime::OnDisk
         }
     }
+}
+
+/// The least memory free of which what is kept free of every plan leaves `bytes`.
+fn room_for(bytes: u64) -> u64 {
+    let mut room = bytes.saturating_add(bytes / 15);
+    while room - (room >> SLACK_SHIFT) < bytes {
+        room += 1;
+    }
+    while room > 0 && (room - 1) - ((room - 1) >> SLACK_SHIFT) >= bytes {
+        room -= 1;
+    }
+    room
 }
 
 /// Text blocks per scatter block, and the bytes of the scatter table, for `buckets`

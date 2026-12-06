@@ -591,6 +591,7 @@ impl Build<'_> {
             ..Provenance::default()
         };
         let keep = || !self.events.stopped();
+        let checkpoint = planner::Checkpoint::new(&plan, &memory, self.events);
         let built = native::write(
             reader,
             options,
@@ -599,12 +600,18 @@ impl Build<'_> {
             self.job,
             target,
             provenance,
-            self.events,
+            &checkpoint,
             &keep,
         );
         built
             .map(|(written, report, _)| (written, report))
-            .map_err(|e| self.end(e))
+            .map_err(|e| match checkpoint.refusal() {
+                Some(refusal) => {
+                    let _ = self.job.fail(false);
+                    crate::kernels::refused(refusal, elsewhere).into()
+                }
+                None => self.end(e),
+            })
     }
 
     /// Ends the job after `e`: a stop keeps the finished phases for the same call

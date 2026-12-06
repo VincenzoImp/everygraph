@@ -18,8 +18,9 @@ use super::columns::{self, Item, Out, Stored};
 use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
 use super::layout::{Costs, Layout, Work};
+use super::needs::{Cut, Held, Shape, Sizes};
 use super::rows::{BlockCounts, ItemCounts, Items, each_block};
-use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, SLACK_SHIFT, Tuning, widen};
+use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, Tuning, widen};
 use crate::ids::Scratch;
 
 /// The section names of one adjacency, and the prefix of its column scopes.
@@ -97,21 +98,23 @@ impl Counted {
     }
 }
 
-/// Buffers of the spill files, the multiplicities, the column files and the
-/// statistics, held whatever the input, for items `T` and `columns` stored columns.
+/// Bytes per node of an index being built (`IndexBuilder`): a degree and a record end.
+pub(super) const INDEX_BYTES: u64 = 4 + 8;
+
+/// The buffers of a cut that do not depend on its rounds, for items `T` and `columns`
+/// stored columns: each thread's batch of spilled items, and the [`list_buffers`].
 pub(super) fn fixed_bytes<T: Item>(threads: usize, tuning: &Tuning, columns: usize) -> u64 {
-    spill_buffers::<T>(threads, tuning) + list_buffers(columns)
+    batch_bytes::<T>(threads, tuning) + list_buffers(columns)
 }
 
-/// The buffers of [`fixed_bytes`] held while the items are read: each thread's batch of
-/// spilled items, and the write buffers of eight spill files.
-pub(super) fn spill_buffers<T: Item>(threads: usize, tuning: &Tuning) -> u64 {
+/// Each of `threads` threads' batch of spilled items `T`, held while the items are read
+/// when a round spills.
+pub(super) fn batch_bytes<T: Item>(threads: usize, tuning: &Tuning) -> u64 {
     widen(threads) * widen(tuning.spill_batch) * widen(size_of::<(u32, T)>())
-        + 8 * fill::SPILL_BUFFER
 }
 
-/// The buffers of [`fixed_bytes`] still held after the items are read: the
-/// multiplicities, the column files, the statistics, and the reader of a spill file.
+/// The buffers held while the lists are finished: the multiplicities, the column files,
+/// the statistics, and the reader of a spill file.
 pub(super) fn list_buffers(columns: usize) -> u64 {
     widen(super::finish::MULTIPLICITY_BUFFER)
         + widen(columns * columns::COLUMN_BUFFER)
@@ -128,15 +131,31 @@ fn tuned<T: Item>(tuning: &Tuning) -> Tuning {
     }
 }
 
+/// What the build of the out-adjacency held before its cut, beside the item counts and
+/// the index, for its checkpoint ([`Progress::checkpoint`]).
+pub(super) struct BeforeCut {
+    pub(super) shape: Shape,
+    /// A mapped row.
+    pub(super) row: u64,
+    /// The text of a block in flight (`TextReader::text_bytes`).
+    pub(super) text_bytes: u64,
+    /// The digests and the dictionary's resident part.
+    pub(super) digests: u64,
+    pub(super) dictionary: u64,
+    pub(super) in_adjacency: bool,
+}
+
 /// Passes 2 and 3: the items of each of `nodes` nodes counted, cut into buckets within
 /// the budget, and sent to them. With `ends`, the nodes items end at are marked too, for
 /// the isolates of a directed graph. `columns` is the number of columns stored beside
-/// the lists.
+/// the lists. With `before`, the cut is the build's checkpoint: what it counted goes to
+/// [`Progress::checkpoint`], which may refuse it before it holds anything more.
 pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     items: &I,
     nodes: u32,
     ends: bool,
     (columns, transposition): (usize, Option<u64>),
+    before: Option<&BeforeCut>,
     cx: &Context<'_, Sc>,
 ) -> Result<Filled<T, Sc::Source>, BuildError> {
     let (graph, memory) = (cx.graph, cx.memory);
@@ -151,16 +170,17 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         })
     })?;
     let isolates = counts.isolates();
-    let index = IndexBuilder::new(memory, nodes)?;
 
+    // The index is made once the counts are given back, after the cut.
+    let index_bytes = INDEX_BYTES * u64::from(nodes);
     let events = graph.duplicates == Duplicates::Events;
-    let available = memory.available() + counts.bytes();
-    // What the reads hold is given back before the lists are finished.
-    let after = available.saturating_add(items.held());
+    let reading = (memory.available() + counts.bytes()).saturating_sub(index_bytes);
     let work = Work {
-        reading: (available - (available >> SLACK_SHIFT))
-            .saturating_sub(fixed_bytes::<T>(cx.threads, tuning, columns)),
-        after: (after - (after >> SLACK_SHIFT)).saturating_sub(list_buffers(columns)),
+        reading,
+        // What the reads hold is given back before the lists are finished.
+        after: reading.saturating_add(items.held()),
+        batches: batch_bytes::<T>(cx.threads, tuning),
+        lists: list_buffers(columns),
         transposition,
         rounding: memory.pages().rounding(),
     };
@@ -168,7 +188,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         .values()
         .ok_or(BuildError::TooLarge("a node with 2^32 items or more"))?;
     let costs = Costs::of::<T>(events, columns);
-    let layout = Layout::new(
+    let layout = Layout::cut(
         values,
         nodes,
         items.blocks(),
@@ -177,10 +197,37 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         tuning,
         cx.threads,
     )?;
+    if let Some(before) = before {
+        let cut = Cut {
+            counts: &counts,
+            nodes,
+            shape: before.shape,
+            sizes: Sizes {
+                costs,
+                row: before.row,
+                batch: batch_bytes::<T>(1, tuning),
+                columns,
+            },
+            text_bytes: before.text_bytes,
+            events,
+            directed: graph.directed,
+            in_adjacency: before.in_adjacency,
+            transposition,
+            tuning: *tuning,
+            held: Held {
+                digests: before.digests,
+                dictionary: before.dictionary,
+                counts: counts.bytes(),
+                available: memory.available(),
+            },
+        };
+        cx.progress.checkpoint(&cut)?;
+    }
+    let layout = layout.checked()?;
     drop(counts);
+    let index = IndexBuilder::new(memory, nodes)?;
 
-    let (resident, spills, spilled_bytes) =
-        fill::fill(items, &layout, memory, cx.scratch, tuning, cx.threads)?;
+    let (resident, spills, spilled_bytes) = fill::fill(items, &layout, memory, cx.scratch, tuning)?;
     Ok(Filled {
         layout,
         resident,

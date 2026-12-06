@@ -660,7 +660,14 @@ where
             (cx.threads, left),
             cx.tuning.transpose_block,
         )?;
-        fill_lists(&items, out.index.nodes(), false, (columns.len(), None), cx)?
+        fill_lists(
+            &items,
+            out.index.nodes(),
+            false,
+            (columns.len(), None),
+            None,
+            cx,
+        )?
     };
     let transposed = Transposed {
         spilled_bytes: filled.spilled_bytes,

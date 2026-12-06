@@ -210,6 +210,9 @@ fn a_budget_that_cannot_hold_the_build_is_refused_before_any_work() {
 /// P-14: a build refused on its threads names the least on one thread too, and a budget
 /// that holds that least but not the one of all its threads offers `--threads 1`, which
 /// completes (review of #689, M2: 250,000 rows `i i+1000000` at 50 MB on 8 threads).
+/// That budget reaches the build's cut, and is refused there (P-22): with
+/// `when: "checkpoint"`, the exact smallest budget, at which the build completes, and
+/// nothing written.
 #[test]
 fn a_refused_build_offers_one_thread_and_that_way_completes() {
     let dir = dir("one-thread");
@@ -248,9 +251,20 @@ fn a_refused_build_offers_one_thread_and_that_way_completes() {
     let between = format!("{}B", (one + all) / 2);
     let (out, document) = ingest(&between, "8");
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    schema::check("error", &document).unwrap_or_else(|e| panic!("{e}: {document}"));
+    assert_eq!(document["when"], "checkpoint", "{document}");
+    assert!(stderr(&out).contains("Not enough memory to go on."));
+    assert!(stderr(&out).trim_end().ends_with("Nothing was written."));
     let way = &document["ways_forward"][0];
     assert_eq!(way["command"], "--threads 1", "{document}");
-    assert_eq!(needs(way), one, "{document}");
+    only(&dir, &["a.txt"]);
+    let smallest = document["smallest_budget_bytes"].as_u64().unwrap();
+    let (out, document) = ingest(&format!("{}B", smallest - 1), "8");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(document["smallest_budget_bytes"], smallest, "{document}");
+    let (out, _) = ingest(&format!("{smallest}B"), "8");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    std::fs::remove_file(dir.join("a.eg")).unwrap();
     let (out, _) = ingest(&between, "1");
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     only(&dir, &["a.txt", "a.eg"]);

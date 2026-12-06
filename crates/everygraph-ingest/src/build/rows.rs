@@ -187,6 +187,11 @@ impl Fingerprints {
         self.0.len()
     }
 
+    /// Bytes they reserve.
+    pub(super) fn reserved_bytes(&self) -> u64 {
+        self.0.reserved_bytes()
+    }
+
     /// The digests, 8 bytes each, little-endian.
     pub(super) fn to_le_bytes(&self) -> Vec<u8> {
         self.0
@@ -313,18 +318,6 @@ pub(super) fn cache_bytes_per_row<T: FromRow>() -> u64 {
 /// Bytes the mapped rows of a piece of `reader` hold.
 pub(super) fn piece_bytes<S: ByteSource + Sync, T: FromRow>(reader: &TextReader<S>) -> u64 {
     widen(reader.piece_rows()).saturating_mul(cache_bytes_per_row::<T>())
-}
-
-/// What the blocks a pass reads at once hold: on each of `threads` threads (fewer if the
-/// input has fewer blocks), the buffers a block is read in, of `block_memory` bytes
-/// (`TextReader::block_memory`), and `piece_bytes` for the rows a piece maps to.
-pub(super) fn in_flight_bytes(
-    threads: usize,
-    blocks: usize,
-    block_memory: u64,
-    piece_bytes: u64,
-) -> u64 {
-    widen(threads.min(blocks)).saturating_mul(block_memory.saturating_add(piece_bytes))
 }
 
 /// The blocks a pass reads at once, each in buffers of its own (`TextReader::block_buffers`),

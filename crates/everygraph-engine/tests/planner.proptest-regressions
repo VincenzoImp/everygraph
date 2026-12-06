@@ -6,3 +6,6 @@
 # everyone who runs the test benefits from these saved cases.
 cc d5f3bfed9b5f1c04e85ec82532314d915b598a6c0faebd45be57997020d0a6f4 # shrinks to g = Graph { path: Some("graphs/counts.eg"), bytes: 1555380797955, nodes: 127253429, edges: 388749759417, entries: 388749759417, data_bytes: 777626772263, max_degree: 31318576, directed: false, repeats: false, kept: false, held: 127253429, opened: 0, inn: None, in_size: None, hints: Hints { largest_component: None, levels: None }, stored: None }, calls = [(Index(5674785493267285865), 4), (Index(1210567108760685605), 4)], share = 35
 cc 48d481063c5da8d8033885049a7f25ac923d50cfcd64aa04914ba35066c505e2 # shrinks to rows = 1, nodes = 1, block = 4096, directed = false, cores = 2, budget = 0
+cc d0d1476fa4a215a10915bc444e2d7030af0388470844ba39f7bd36d75b216722 # shrinks to rows = 1, nodes = 1, block = 4096, directed = false, cores = 13, budget = 46153810
+cc 77531ad2a32ece10b4d30d273d8a02dd004a70fda9cc01da2cadcbd4bf0aa8f7 # shrinks to rows = 12538, nodes = 23449, block = 4096, directed = false, text_keys = true, cores = 1, between = 0.0
+cc 562e3bbc590e9ca180a6fe1f8325690a1635a7f0326b018ba602cbd5eee8b34c # shrinks to rows = 403, nodes = 25918, block = 4096, directed = true, text_keys = false, cores = 4, between = 0.0

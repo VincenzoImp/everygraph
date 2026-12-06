@@ -307,3 +307,93 @@ fn a_failed_scratch_read_is_a_scratch_error() {
     assert!(scratch > 0, "no failed read ended in a scratch error");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A build refused at its cut (`docs/ux-contract.md` P-22) ends in a refusal for memory
+/// and leaves no trace: no scratch, no `.partial` file, the graph already at the output
+/// as it was, and every reservation given back. The refusal comes from the build's
+/// checkpoint, as the engine gives it when what the build counted does not fit.
+#[test]
+fn a_build_refused_at_its_cut_leaves_no_trace() {
+    use everygraph_core::{Budget, InsufficientBudget};
+    use everygraph_ingest::build::{Cut, Progress};
+
+    /// Refuses the build at its cut, once it has counted.
+    struct Refuse(std::sync::atomic::AtomicU32);
+
+    impl Progress for Refuse {
+        fn checkpoint(&self, cut: &Cut<'_>) -> Result<(), InsufficientBudget> {
+            self.0
+                .store(cut.nodes(), std::sync::atomic::Ordering::Relaxed);
+            Err(InsufficientBudget::new(
+                "ingest",
+                cut.available() + 1,
+                cut.available(),
+            ))
+        }
+    }
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("ingest-cut-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let output = root.join("g.eg");
+    let text = edges();
+    let (clean, _) = build(&text, &root, &output, Plan::NONE, false);
+    clean.unwrap();
+    let previous = std::fs::read(&output).unwrap();
+    let reader = TextReader::open(
+        everygraph_core::MemorySource::new(text.as_bytes()),
+        &TextOptions::default(),
+    )
+    .unwrap();
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(2).unwrap());
+    let spec = Spec {
+        operation: "ingest",
+        input: Input {
+            name: "cut".into(),
+            ..Input::default()
+        },
+        output: output.display().to_string(),
+        parameters: Default::default(),
+        call: Call::default(),
+        budget_bytes: 64 << 20,
+        threads: 2,
+    };
+    let job = Job::open_in(Disk, &root, &spec, &Silent).unwrap();
+    let ledger = Arc::new(Budget::new(64 << 20));
+    let memory = Memory::from(Arc::clone(&ledger));
+    let refuse = Refuse(0.into());
+    let outcome = native::write(
+        &reader,
+        &options,
+        &memory,
+        job.scratch(),
+        &job,
+        Output::File(&output),
+        Provenance::default(),
+        &refuse,
+        &|| true,
+    );
+    assert!(
+        matches!(outcome, Err(WriteError::Build(BuildError::Budget(_)))),
+        "{outcome:?}"
+    );
+    let nodes = everygraph_ingest::build::check(
+        FileSource::open(&output).unwrap(),
+        &Memory::unlimited(),
+        &Silent,
+    )
+    .unwrap()
+    .nodes;
+    assert_eq!(
+        refuse.0.into_inner(),
+        nodes,
+        "the cut counted every identifier"
+    );
+    let _ = job.fail(false);
+    drop(job);
+    assert_eq!(names(&root), ["g.eg"], "scratch or partial file left");
+    assert_eq!(std::fs::read(&output).unwrap(), previous);
+    assert_eq!(ledger.used(), 0, "a reservation was kept");
+    std::fs::remove_dir_all(&root).unwrap();
+}
