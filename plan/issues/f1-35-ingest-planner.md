@@ -20,13 +20,9 @@ Left to this slice by slice 3 (a sentence of {{#f1-07-planner-v2}} 3b, verbatim;
 **Acceptance criteria**
 - [ ] Ingest plans through the same stages and holders, basis `sampled`, with the cut as its checkpoint; `crates/everygraph-ingest/src/build/estimate.rs`'s and `crates/everygraph-cli/src/plan.rs`'s own planner, `Regime`, hand-written JSON, `OUTPUT_BYTES_PER_ENTRY` and `MODEL_COMPRESSION_RATIO` are deleted.
 - [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: the tests `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-engine/tests/planner.rs) run again (its ignore mark removed), and the Python tests check plans and events again (the early return in `validate`, crates/everygraph-py/tests/conftest.py, removed), and `AHEAD_OF_CODE` in crates/everygraph-cli/tests/support/schema.rs is empty.
-- [ ] `for_each_record_chunk` (`ids/build.rs`, called from `Dictionary::open_sections`) reserves its buffer, sized `min(1 MiB, section length)`; then `"id dictionary"` leaves memtest's `INGEST_PHASES` (PR #707)
-- [ ] Then the branch `f1-33-process-reserve` lands (`PROCESS_ITSELF` left out of the untracked ledger, so `untracked_peak_bytes` sees heap below the process reserve; test `everygraph-memtest/tests/reserve.rs`), and the CLI test `the_smallest_budget_holds_the_open_graph_and_the_printed_rows` is green: the about 100 KB left after the 1 MiB is found, or the slack is set from the allocator's resolution (PR #707, criterion 3 of {{#f1-33-nightly-no-oom-green}})
-- [ ] The reservations before the cut are planned from the read, not a sample: at the admitted least a build is never refused before its cut with its own message (a random sweep found 29 of 240 inputs: id dictionary distinct keys, its write buffers, item counts; and 4,000,000 rows on 4 threads at 48.5 MB, text blocks in flight), and the dictionary's working set has a model, not the 2 MiB estimate (review of PR 704)
-- [ ] The transposition's cut (in-adjacency of a directed graph) is a second checkpoint: its smallest budget is exact and works, and the claim is lowered there (PR 704: 4 of 41 budgets just above the least failed at "spill buffers")
-- [ ] After the rows are given back at the cut, the build cuts again in the room the plan counted, or a test pins plan and layout equal on that path (`lists.rs::fill_lists`, review round 2 of PR 704)
-- [ ] Test names and docs say what they check, not which review found it (`the_reviewed_builds_complete_where_they_went_wrong` and others); `Cut::needs` drops its "# Panics: Never" heading
 - [ ] Tier-2 review, and a second review by Fable at medium effort (risk:high)
+
+The build's own reservations that the reviews of PRs #704 and #707 found are {{#f1-39-ingest-holds-what-it-plans}}.
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6 (the plan and its holders, the machine-readable form) and P-22 (the checkpoint refusal); `docs/spec/eg-adjacency.md` for what the build writes.
 
