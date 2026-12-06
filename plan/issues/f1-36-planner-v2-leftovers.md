@@ -62,6 +62,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] Tier-2 review, and a second review by Fable at medium effort (risk:high)
 - P-5's disk checks for calls that write: moved to {{#f2-36-written-pages-leftovers}} (2026-12-06)
 - [ ] `docs/ux-contract.md` G-16 says that an operation that fails before it has a plan (an argument, the output in the way, rows that do not parse) emits only its `error` event, as calls and `eg.read` do (PR #712)
+- [ ] When the default budget is 0, the refusal offers no budget above what the container allows (a 19 MiB container was offered `--memory 100MB`, a usage error under P-16), and `explain` ends with `Nothing was changed.`, not `Nothing was written.` (found preparing PR #728)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 

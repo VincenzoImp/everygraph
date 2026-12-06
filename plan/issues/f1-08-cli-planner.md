@@ -35,6 +35,7 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - [ ] An input whose `NAME.eg` is up to date is opened, not refused or rebuilt: `everygraph ingest` prints the notice of `docs/ux-contract.md` § 6.3 (`transfers.eg is up to date with transfers.parquet: opened, not rebuilt.`) and exits 0, as Python's `eg.read` does (`docs/api-sketch.md` § 2.7); `--overwrite` rebuilds
 - [x] `--dry-run` and `explain` print the plan of {{#f1-34-explain}} (PR #654; the golden transcripts of PRs #673 and #674)
 - [x] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy; PR #654). The point queries' own claim arithmetic (`everygraph-query/src/graph.rs`, `admit`) is a box of {{#f2-07-expose-kernels}}.
+- [ ] The command line reads `EVERYGRAPH_MEMORY` as the budget's origin, and `docs/ux-contract.md` § 3.4 lists only origins the engine's `Origin` has (`(eg.config)` has none; found preparing PR #728)
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 

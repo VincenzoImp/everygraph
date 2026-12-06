@@ -17,9 +17,10 @@ labels: type:decision, area:engine, P1, risk:low, size:S
 **Design.** One preview page section under `design/preview/explain.md` with the alternatives, shown to the owner (CLAUDE.md § 8), then the text.
 
 **Acceptance criteria**
-- [ ] The preview section, seen by the owner, and its row in `design/DECISIONS.md`
+- [x] The preview section, seen by the owner, and its row in `design/DECISIONS.md` (PR #728, approved 2026-12-06)
 - [ ] Each case above prints its approved form, with a snapshot test
 - [ ] No line of `explain` passes 80 columns in the golden transcripts, or the contract says which may
 - [ ] The `plan` line's reason of a build says its cause: "build on disk — the graph is 0.3× the memory budget" is printed when the items go to disk because the other holders take the budget (review of PR #712)
+- [ ] The headline of `explain` shows the source as typed, not the node's number in the graph (`everygraph explain bfs ny.eg 1` prints `source 0`; found preparing PR #728)
 
 **Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}
