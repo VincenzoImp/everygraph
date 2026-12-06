@@ -40,7 +40,7 @@ Documents and code cite the findings below by label (A1, B2, N1, H7, …), so th
 are stable. The labels are this file's own, not DESIGN's D-numbers. Each item names a
 finding of the reports of 2026-11 and the rule, issue or text that holds it. Many of the
 issues named are closed: the rule then lives in the code, the specification or the ADR.
-The plan has no numeric targets (CLAUDE.md § 3): where an item names a reference value,
+The plan has no numeric targets (`docs/WORKER.md` § 1): where an item names a reference value,
 it is the like-for-like comparison to record, not a bar.
 
 ### A. Corrections (text only)

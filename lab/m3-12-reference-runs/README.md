@@ -5,10 +5,10 @@ tools — GAP, GBBS, ConnectIt, Parallel-KCore, PASGAL, the COST line, NetworKit
 python-igraph, GVE-Leiden — on the same graphs, inputs and thread counts?
 
 **There are no speed ratios between tools here.** Such a ratio is a result only from an
-official run on an idle machine, with intervals (CLAUDE.md § 3; #265): exploratory
+official run on an idle machine, with intervals (`docs/WORKER.md` § 1; #265): exploratory
 rounds on this shared machine changed the sign of one between rounds (#265 quotes it).
 The official orkut run is `bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`;
-[`bench/results/README.md`](../../bench/results/README.md) gives its times and ratios.
+`tables.py --best` gives its times and ratios.
 
 What this directory holds, all independent of the machine's load:
 
@@ -420,7 +420,7 @@ f2-01-read-mode-residency).
 
 - `tables.py`: the tables above, from `results/validation-*.json` and harness rows
   (`python3 tables.py results results/once.jsonl`; `--times` for official rows; `--best`
-  for the per-kernel table of `bench/results/README.md`; `--order` for the order check);
+  for the per-kernel comparison against the fastest validated tool; `--order` for the order check);
   `test_tables.py`: the rule that drops unvalidated rows, and the per-kernel table.
 - `results/`: the validation files and rows, the one-run pass (`once.jsonl`), the two
   A/B files.
