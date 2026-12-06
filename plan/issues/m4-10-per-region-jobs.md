@@ -11,7 +11,7 @@ Under the nesting constraint, the objective decomposes by region: modularity wit
 
 **Scope**
 Built by PR #285, not repeated here: one job per oversized region with its own visiting order and stopping test; regions below 2^22 entries batched, larger ones alone; results committed in region order; the full-degree objective inside a region.
-- [ ] Seed per region: seed = hash(seed, region id), so a region's sub-partition does not depend on the regions solved before it
+- [x] Seed per region: a region's sub-partition does not depend on the regions solved before it. Met by construction (PR #687): each region runs Leiden with the run's seed on its own renumbered subgraph; `hash(seed, region id)` would add the dependence, since region ids follow commit order (a mutant that mixes the region id into the seed fails `a_community_alone_gives_the_subtree_it_has_in_the_whole_map`).
 - [ ] CPM inside a region as an option, from {{#m4-02-weights-resolution}} (PR #294)
 
 **Acceptance**
