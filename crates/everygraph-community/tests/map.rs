@@ -824,19 +824,44 @@ fn the_same_input_gives_the_same_bytes_at_any_thread_count() {
     let (n, pairs) = nested(&[500, 520], &[8, 1, 0], 11);
     let lists = Lists::from_pairs(n, &pairs);
     let everything = vec![0; n as usize];
-    let o = MapOptions::default();
-    let bytes = |threads: usize| {
-        par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-            let (_, t) = tree(&lists, Some(&everything), &o);
-            assert!(t.shape.rounds > 1);
-            stored(&lists, &t, &o).0
-        })
-        .unwrap()
+    for region_objective in [Objective::Modularity, Objective::Cpm] {
+        let o = MapOptions {
+            region_objective,
+            ..MapOptions::default()
+        };
+        let bytes = |threads: usize| {
+            par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+                let (_, t) = tree(&lists, Some(&everything), &o);
+                assert!(t.shape.rounds > 1);
+                stored(&lists, &t, &o).0
+            })
+            .unwrap()
+        };
+        let one = bytes(1);
+        assert!(checked(&one).is_intact());
+        for t in [3, 8] {
+            assert!(bytes(t) == one, "{region_objective:?}, {t} threads");
+        }
+    }
+}
+
+#[test]
+fn a_partition_found_with_direction_gets_a_map() {
+    // The splits run on undirected induced subgraphs, so they drop `use_direction`.
+    let (n, pairs) = nested(&[100, 4], &[5, 1, 0], 5);
+    let lists = Lists::from_pairs(n, &pairs);
+    let leiden = Options {
+        use_direction: true,
+        ..Options::default()
     };
-    let one = bytes(1);
-    assert!(checked(&one).is_intact());
-    for t in [3, 8] {
-        assert!(bytes(t) == one, "{t} threads");
+    for region_objective in [Objective::Modularity, Objective::Cpm] {
+        let o = MapOptions {
+            leiden,
+            region_objective,
+            ..MapOptions::default()
+        };
+        let (_, t) = tree(&lists, Some(&vec![0; n as usize]), &o);
+        assert!(t.shape.rounds > 0, "{region_objective:?}");
     }
 }
 

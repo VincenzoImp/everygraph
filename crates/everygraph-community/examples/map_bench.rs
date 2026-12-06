@@ -163,7 +163,7 @@ fn store<S: Source>(
 }
 
 /// Writes the tree as the lab layout's hierarchy (`lab/e-map/gmap`, as
-/// `lab/m1-05-hierarchy-shaping/shape.py export` writes it): level `k` holds the regions
+/// `79446ebc88b2:lab/m1-05-hierarchy-shaping/shape.py export` writes it): level `k` holds the regions
 /// of height `k`, each repeated up to the level below its parent; `level_0.u32` maps the
 /// nodes, `level_k.u32` the units of level `k − 1`; `level_k.kind.u8` is 1 for a
 /// community or super region, 2 for an aggregate, 3 for a subcommunity; and
@@ -479,8 +479,10 @@ fn main() {
     if let Some(seed) = a.get("seed") {
         o.leiden.seed = seed.parse().expect("--seed");
     }
-    if a.get("region-objective").is_some_and(|x| x == "cpm") {
-        o.region_objective = Objective::Cpm;
+    match a.get("region-objective").map(String::as_str) {
+        None | Some("modularity") => {}
+        Some("cpm") => o.region_objective = Objective::Cpm,
+        Some(x) => panic!("--region-objective {x}: modularity or cpm"),
     }
     if let Some(f) = a.get("fan-out") {
         o.fan_out = 8..=f.parse().expect("--fan-out");
@@ -514,7 +516,11 @@ fn main() {
         let mut offsets = read_words(&graph.join("offsets.u64"), u64::from_le_bytes);
         let mut targets = read_words(&graph.join("targets.u32"), u32::from_le_bytes);
         if let Some(seed) = a.get("drop") {
-            let keep = a.get("keep").is_some_and(|k| k == "1");
+            let keep = match a.get("keep").map(String::as_str) {
+                None => false,
+                Some("1") => true,
+                Some(k) => panic!("--keep {k}: only 1"),
+            };
             let seed = seed.parse().expect("--drop");
             (offsets, targets) = drop_pairs(&offsets, &targets, seed, keep);
         }

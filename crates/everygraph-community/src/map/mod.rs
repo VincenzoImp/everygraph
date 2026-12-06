@@ -103,9 +103,12 @@ pub struct MapOptions {
     /// resolution 1 with the region's own null model. [`Objective::Modularity`], the
     /// default, is modularity on the region's subgraph. [`Objective::Cpm`] is the
     /// Constant Potts Model at the region's edge density, `γ = L / (n(n − 1)/2)` with
-    /// `L` its pairs, a kept loop once (`leidenalg`'s `RBERVertexPartition`): free of
-    /// the resolution limit (Traag, Van Dooren and Nesterov 2011), so the communities
-    /// it finds at `γ` do not depend on the size of the graph around them.
+    /// `L` its pairs, a kept loop once, and the penalty counts no pair of a node with
+    /// itself. On a region without loops this is `leidenalg`'s `RBERVertexPartition`;
+    /// with loops it is not, because `leidenalg` then adds a self-pair per node to both
+    /// the density and the penalty. CPM is free of the resolution limit (Traag, Van
+    /// Dooren and Nesterov 2011), so the communities it finds at `γ` do not depend on
+    /// the size of the graph around them.
     pub region_objective: Objective,
     /// Automatic by default.
     pub super_level: SuperLevel,
@@ -395,9 +398,11 @@ pub fn build<S: Source>(
         region[partition[v] as usize]
     })?;
     drop(region);
+    // A split runs on an undirected induced subgraph, so it has no direction to use.
     let sub = Options {
         objective: options.region_objective,
         resolution: 1.0,
+        use_direction: false,
         ..options.leiden
     };
     let rounds = split::split(

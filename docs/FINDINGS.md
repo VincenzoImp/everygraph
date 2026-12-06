@@ -1380,8 +1380,63 @@ another visiting order gives 0.80–1.0 on web-google and 0.64–0.97 on lj. lj'
 giant: 0.34 against 0.64. The regions of a round share Leiden's visiting order and its
 global stopping rules. The product solves each region as its own job: a region alone
 then gives the same subtree as in the whole map, on the five largest split communities
-of lj, web-google and roadnet-ca (exploratory-deterministic, the pull request that
-closes #181).
+of lj, web-google and roadnet-ca (exploratory-deterministic, PR #687).
+
+**Per-region jobs and CPM inside a region** (#181, PR #687; exploratory: shared machine,
+1-minute load 7–165; deterministic Leiden, one iteration, so counts, hashes and ARI do
+not depend on the load). Not like for like with the `rec` rows above: production Leiden
+instead of m102, another drop hash, and per-region jobs. `modularity` and `cpm` are the
+map's `region_objective`: modularity on the region's subgraph, or CPM at the region's
+edge density.
+- **Commands** (each under `systemd-run --user --scope -p MemoryMax=8G
+  -p MemorySwapMax=0`; `G` is `$EVERYGRAPH_DATA/csr/<graph>`):
+  - fan-out and hash: `map_bench --graph G --threads 16 [--region-objective cpm]`;
+  - independence: `map_bench --graph G --threads 16 [--region-objective cpm] --alone 5`;
+  - stability: `map_bench --graph G --threads 16 [--region-objective cpm] --labels L`
+    once, then `map_bench --graph G --threads 16 [--region-objective cpm] --drop S
+    --compare L` for `S` in 1–5, and `--drop 6 --keep 1 --compare L`.
+- **Independence:** all 30 subtrees (5 communities × 3 graphs × 2 objectives) are the
+  same alone and in the whole map, region by region (nodes, kind and parent).
+- **Hash** over parent, kind and leaf: the same at 1, 4 and 16 threads on web-google and
+  lj with both objectives.
+- **Fan-out** (16 threads):
+
+| graph | variant | regions | parents in 4–64 | median / max fan-out | under an aggregate | unsplit leaves (nodes) | Q drawn top |
+|---|---|---|---|---|---|---|---|
+| lj | #225 `rec` | — | 98.2% | 7 / 64 | 6.6% | — | 0.7423 |
+| lj | modularity | 238,194 | 98.4% | 7 / 64 | 3.0% | 107 (14,064) | 0.7508 |
+| lj | cpm | 990,772 | 99.5% | 26 / 64 | 28.9% | 3 (245) | 0.7508 |
+| orkut | #225 `rec` | — | 90.7% | 5 / 48 | 0% | — | — |
+| orkut | modularity | 159,629 | 92.5% | 6 / 47 | 0% | 101 (10,415) | 0.6802 |
+| orkut | cpm | 592,989 | 99.8% | 18 / 64 | 13.7% | 0 | 0.6802 |
+| web-google | #225 `rec` | — | 93.6% | 7 / 64 | 10.2% | — | 0.9666 |
+| web-google | modularity | 56,636 | 94.1% | 7 / 64 | 3.0% | 133 (17,451) | 0.9582 |
+| web-google | cpm | 119,600 | 99.6% | 15 / 64 | 9.0% | 5 (568) | 0.9582 |
+| roadnet-ca | #225 `rec` | — | 99.9% | 10 / 64 | 2.9% | — | 0.9812 |
+| roadnet-ca | modularity | 156,552 | 99.95% | 9 / 64 | 5.5% | 0 | 0.9802 |
+| roadnet-ca | cpm | 157,192 | 99.95% | 10 / 64 | 5.5% | 0 | — |
+
+- **Stability:** the protocol above (six perturbations, every map rebuilt, nodes without
+  a neighbour left out), ARI against the unperturbed map. Median (range); the `rec`
+  column is the lab's, not like for like:
+
+| graph | level | #225 `rec` | modularity | cpm |
+|---|---|---|---|---|
+| lj | T | 0.754 | 0.575 (0.513–0.612) | same T |
+| lj | T+1 | 0.437 | 0.377 (0.340–0.398) | 0.422 (0.339–0.517) |
+| orkut | T | 0.831 | 0.696 (0.504–0.721) | same T |
+| orkut | T+1 | 0.554 | 0.540 (0.472–0.595) | 0.585 (0.384–0.601) |
+
+- CPM's T+1 is more stable than modularity's on both graphs: T+1/T is 0.73 against 0.66
+  on lj and 0.84 against 0.78 on orkut. It costs about 4× the regions on lj and orkut
+  (2× on web-google), and more nodes under an aggregate: 28.9% against 3.0% on lj,
+  13.7% against 0% on orkut. The default stays modularity.
+- **Side finding:** level T is less stable here than in #225: lj 0.575 against 0.754,
+  orkut 0.696 against 0.831. The Leiden and the drop hash both differ from the lab's,
+  so the cause is not shown; a like-for-like check (the same drop set, m102 against
+  production) is needed.
+- Exploratory reserved peaks (Leiden, then the map, one budget): lj 0.79–1.02 GB, orkut
+  1.25–1.39 GB, about the same for both objectives.
 
 **A defect in the stopping test of the lab Leiden** (exploratory-deterministic;
 `stopfix.jsonl`).

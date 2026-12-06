@@ -121,8 +121,9 @@ exploratory-deterministic (shared machine, deterministic metrics) under
 ## What would change our mind
 
 - The levels below T stay less stable than the alternatives at the same fan-out with
-  per-region jobs (#181). Then the map takes another objective below T by default: the
-  Constant Potts Model, an option since #181, or a coarser null model.
+  per-region jobs (PR 687 of #181; FINDINGS § M1-05). Then the map takes another
+  objective below T by default: the Constant Potts Model, an option since #181, or a
+  coarser null model.
 - A graph where recursive sub-clustering cannot reach fan-out 4–64 for most parents.
 
 ## Original decision and evidence (2026-11-25)
