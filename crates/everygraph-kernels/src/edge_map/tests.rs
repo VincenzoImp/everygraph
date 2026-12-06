@@ -52,7 +52,7 @@ fn tasks_are_whole_blocks_cut_by_entries() {
             .collect();
         let csr = Raw::new(&offsets, &targets).unwrap();
         let expected = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
-            let blocks: Vec<u32> = plan.blocks(0..n).map(|b| b.start).chain([n]).collect();
+            let blocks = Vec::from(plan.block_starts().unwrap());
             assert_eq!(blocks.len() - 1, ix(plan.block_count().into()));
             blocks
         });

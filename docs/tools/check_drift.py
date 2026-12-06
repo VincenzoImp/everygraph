@@ -12,6 +12,10 @@ Checks:
      outside the repository (a cited paper's code) may keep its number.
   Checks 1 and 2 need the closed issues: when `gh` is offline or not logged in, they are
   skipped with a notice.
+  4. Every card id of the review of 2026-12 that a tracked text file cites names a card:
+     a word shaped like an id (`zheng-2015-flashgraph`: a name, a year, a word) is a
+     `## <id>` heading of some `docs/research/review-2026-12/*/cards.md`, unless
+     NOT_CARDS lists it; a link `cards.md#<id>` names a heading of the file it points to.
   3. Every Rust file outside lab/ that allows `unsafe_code` says in its module comment
      (`//!`) why safe code is not enough ("Why safe code is not enough" or "Why
      `unsafe`") and which Miri test reaches its `unsafe` code ("Miri test", or why none
@@ -28,6 +32,7 @@ Exit status 0 when every check passes, 1 otherwise.
 import argparse
 import json
 import pathlib
+import posixpath
 import re
 import subprocess
 import sys
@@ -53,6 +58,14 @@ BACKTICK = re.compile(r"`([^`]+)`")
 ALLOW_UNSAFE = re.compile(r"#!?\[\s*(?:allow|expect)\s*\([^)]*\bunsafe_code\b")
 UNSAFE_REASON = re.compile(r"Why (?:safe code is not enough|`unsafe`)")
 MIRI_TEST = re.compile(r"\bMiri test\b")
+REVIEW = "docs/research/review-2026-12"
+CARD_HEAD = re.compile(r"^## ([a-z0-9-]+)$", re.M)
+CARD_ID = re.compile(r"(?<![\w/.#-])[a-z][a-z0-9]*-(?:19|20)\d\d-[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+                     r"(?![\w-]|\.[a-z])")
+CARD_LINK = re.compile(r"\]\(((?:[\w.-]+/)*cards\.md)#([^)]+)\)")
+TEXT_EXT = {".md", ".py", ".rs", ".toml", ".yml", ".yaml", ".txt", ".sh", ".html", ".js", ".mjs"}
+# Words shaped like a card id that name something else.
+NOT_CARDS = {"sk-2005-sym": "a LAW graph", "gsh-2015-host": "a LAW graph"}
 
 
 def tracked(root):
@@ -155,13 +168,40 @@ def check_unsafe(root, files):
     return out
 
 
+def check_card_ids(root, files):
+    cards = {rel: set(CARD_HEAD.findall((root / rel).read_text(encoding="utf-8")))
+             for rel in files if rel.startswith(REVIEW + "/") and rel.endswith("/cards.md")}
+    ids = set().union(*cards.values())
+    out = []
+    for rel in files:
+        if pathlib.PurePath(rel).suffix not in TEXT_EXT:
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        for k, line in enumerate(text.splitlines(), 1):
+            if rel in cards and CARD_HEAD.fullmatch(line):
+                continue
+            for key in CARD_ID.findall(line):
+                if key not in ids and key not in NOT_CARDS:
+                    out.append((rel, k, key, f"cites '{key}', which is no card of the review "
+                                             f"of 2026-12 (a `## {key}` in a cards.md)"))
+            for target, key in CARD_LINK.findall(line):
+                path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
+                if key not in cards.get(path, ()):
+                    out.append((rel, k, key, f"links {target}#{key}, which is no heading "
+                                             f"of {path}"))
+    return out
+
+
 def check(root, closes="", waiting=WAITING, closed=None):
     """Errors and a summary. `closed` is the set of closed issues; None asks GitHub."""
     files = tracked(root)
     if closed is None:
         closed = check_adrs.closed_issues(root)
     published, closed, open_ = issue_sets(root, closes, closed)
-    findings = check_unsafe(root, files)
+    findings = check_unsafe(root, files) + check_card_ids(root, files)
     if closed is not None:
         findings = (check_code(root, files, closed, open_)
                     + check_issue_lines(root, files, published, closed) + findings)

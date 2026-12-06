@@ -5,7 +5,7 @@ the algorithm catalog. A proposal, not a decision (PROTOCOL.md). Files of the ar
 `frontier-sheets.md` (one sheet per kernel), `primitives.md` (primitive set, one contract
 with several strategies, smooth use of the budget), `portfolio.md` (ranked algorithms),
 `catalogs.md` (twelve catalogs checked), `counts/` (two load-independent counts),
-`cards/` (one per source), `queue.md`, `search-log.md`, `missing.md`, `references.bib`.
+`cards.md` (one section per source).
 
 ## 1. What is covered
 
@@ -15,7 +15,7 @@ with several strategies, smooth use of the budget), `portfolio.md` (ranked algor
   PKC (was: secondary), GoGraph's TKDE version (was: partial, arXiv); the first
   late-papers round read ParK in full (was: secondary) and the journal
   version of Δ-stepping; before the
-  continuation round of 2026-11-30: 99 cards, 55 full); see `cards/` and
+  continuation round of 2026-11-30: 99 cards, 55 full); see `cards.md` and
   the queue's `accepted` rows. Read depth is in each card; most full reads were done by
   reader agents and their decision-relevant numbers were re-checked by the area author
   where a card says so (GPOP, PCPM, propagation blocking, GraphIt, GAP's BFS code,

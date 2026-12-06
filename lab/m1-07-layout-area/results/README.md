@@ -119,9 +119,9 @@ The arithmetic of challenge 2 (`docs/research/sota-maps.md`) expected 3.6–6.9%
 for a node at depth 7–9 before packing loss. Measured with packing loss: 1.7–1.9% for node
 discs, 3.2–3.8% for finest regions.
 
-Images (600 px, nodes coloured by top region, bubble outlines): `img/hcls_lj.png`,
-`img/cells_lj.png`, `img/hcls_orkut.png`, `img/cells_orkut.png`, and a zoom into one lj
-region with cells, `img/cells_lj_zoom.png`. In the cells images, the black around node
+Images (600 px, nodes coloured by top region, bubble outlines) of both layouts on lj and
+orkut, and a zoom into one lj region with cells, are in git history
+(`02ef002c:lab/m1-07-layout-area/results/img/`). In the cells images, the black around node
 dots is the renderer drawing nodes at 0.55 of their radius, not unused area.
 
 ## 2. The four ADR 0017 measures, against DRGraph

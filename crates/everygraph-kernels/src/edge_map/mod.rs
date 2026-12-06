@@ -160,7 +160,7 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use everygraph_core::{
     ExactSum, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
@@ -243,8 +243,8 @@ const MAX_BLOCK: u32 = 4096;
 /// About this many full blocks per graph, between the two bounds.
 const BLOCKS: u32 = 4096;
 /// A reduction block ends early past the entries of this many full blocks of nodes of
-/// average degree. Higher ends fewer blocks early: each block costs offset reads, a seek
-/// of the source and a partial value. 4 keeps a block of hubs short on the graphs
+/// average degree. Higher ends fewer blocks early: each block costs its start, a seek of
+/// the source and a partial value. 4 keeps a block of hubs short on the graphs
 /// measured (#531).
 const HUB_BLOCKS: u32 = 4;
 
@@ -734,6 +734,9 @@ pub struct Plan<'s, 'g, S: Source> {
     block: u32,
     /// The most entries of a reduction block before its last list.
     block_entries: u64,
+    /// The first node of each reduction block, then the node count: made by the first
+    /// driver call, so that a call reads no offset to find its blocks.
+    starts: OnceLock<NodeArray<u32>>,
     /// The first node and the first reduction block of each parallel task, in order,
     /// then the node count and the block count: a task holds whole blocks.
     tasks: Vec<(u32, u32)>,
@@ -1015,6 +1018,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             brand: Brand::default(),
             block,
             block_entries: most,
+            starts: OnceLock::new(),
             tasks,
             batch: settings.batch_entries.max(1),
             lists: ix(block.into()).max(FRONTIER_GRAIN),
@@ -1171,12 +1175,13 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         &self,
         out: O,
         backward: bool,
-        task: impl Fn(Range<u32>, O, &mut [A]) -> Result<(), Error> + Sync,
+        task: impl Fn(&[u32], O, &mut [A]) -> Result<(), Error> + Sync,
     ) -> Result<A, Error>
     where
         O: Split,
         A: Reduce,
     {
+        let starts = self.block_starts()?;
         let blocks = ix(self.block_count().into());
         // An accumulator can be large (two `ExactSum`s are 1.2 KB), and a block holds at
         // most 64 nodes below 2^18 nodes, with at most `blocks(n)` blocks.
@@ -1189,10 +1194,10 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let mut pieces = Vec::new();
         let (mut out, mut rest) = (out, partials.as_mut_slice());
         for t in self.tasks.windows(2) {
-            let r = t[0].0..t[1].0;
-            let (mine, others) = out.split_at(ix((r.end - r.start).into()));
+            let (mine, others) = out.split_at(ix((t[1].0 - t[0].0).into()));
             let (sums, more) = rest.split_at_mut(ix((t[1].1 - t[0].1).into()));
-            pieces.push((r, Some(mine), sums, Ok(())));
+            let task = &starts[ix(t[0].1.into())..=ix(t[1].1.into())];
+            pieces.push((task, Some(mine), sums, Ok(())));
             (out, rest) = (others, more);
         }
         if backward {
@@ -1200,7 +1205,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         }
         par::for_each_chunk_mut(&mut pieces, NonZeroUsize::MIN, |_, chunk| {
             for (r, out, sums, result) in chunk.iter_mut() {
-                *result = task(r.clone(), out.take().expect("one call each"), sums);
+                *result = task(r, out.take().expect("one call each"), sums);
             }
         });
         if backward {
@@ -1284,13 +1289,14 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let scratch = Mutex::new(Vec::new());
         let stop = Stop::default();
         let backward = self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1 && self.alternate;
-        self.run(out, backward, |task, mut out, sums| {
+        self.run(out, backward, |starts, mut out, sums| {
+            let task = span(starts);
             let mut w = take(&scratch, &init);
             let result = self.with_slot(|Slot { reader, side }| {
                 self.source.begin_task(reader, task.clone());
                 let (mut lists, mut entries, mut work) = (0, 0, Work::default());
                 let mut failed = None;
-                for (b, sum) in self.blocks(task.clone()).zip(sums) {
+                for (b, sum) in ranges(starts).zip(sums) {
                     let mut acc = A::ZERO;
                     let filter = |v| {
                         // SAFETY: the source asks only about nodes of `b` (`Source`'s
@@ -1354,8 +1360,9 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         O: Split,
         A: Reduce,
     {
-        self.run(out, false, |task, mut out, sums| {
-            for (b, sum) in self.blocks(task.clone()).zip(sums) {
+        self.run(out, false, |starts, mut out, sums| {
+            let task = span(starts);
+            for (b, sum) in ranges(starts).zip(sums) {
                 let mut acc = A::ZERO;
                 self.source.degrees(b, |v, d| {
                     // SAFETY: `v` is in `b` (`Source`'s contract), within the nodes.
@@ -2067,11 +2074,12 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         A: Reduce,
     {
         let backward = self.scans.fetch_add(1, Ordering::Relaxed) % 2 == 1 && self.alternate;
-        self.run(out, backward, |task, mut out, sums| {
+        self.run(out, backward, |starts, mut out, sums| {
+            let task = span(starts);
             self.with_slot(|Slot { reader, side }| {
                 self.source.begin_task(reader, task.clone());
                 let (mut work, mut failed) = (Work::ZERO, None);
-                for (b, sum) in self.blocks(task.clone()).zip(sums) {
+                for (b, sum) in ranges(starts).zip(sums) {
                     let mut acc = A::ZERO;
                     let filter = |v| {
                         // SAFETY: the source asks only about nodes of `b` (`Source`'s
@@ -2131,23 +2139,37 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         })
     }
 
-    /// The reduction blocks of `nodes`, which start and end at blocks: all of them for
-    /// all the nodes. Found again on each call: a list of them would be memory that grows
-    /// with the graph.
-    pub(crate) fn blocks(
-        &self,
-        nodes: Range<u32>,
-    ) -> impl Iterator<Item = Range<u32>> + use<'s, S> {
-        let (source, block, most) = (self.source, self.block, self.block_entries);
-        let (mut start, mut at) = (nodes.start, source.entry_offset(nodes.start));
-        std::iter::from_fn(move || {
-            (start < nodes.end).then(|| {
-                let b = start;
-                (start, at) = block_end(source, block, most, start, at);
-                b..start
-            })
-        })
+    /// The first node of each reduction block, then the node count: `block_count() + 1`
+    /// values, found once per plan and held in its ledger until the plan ends.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Memory`] if they do not fit in the budget.
+    pub(crate) fn block_starts(&self) -> Result<&[u32], Error> {
+        if let Some(starts) = self.starts.get() {
+            return one_segment(starts);
+        }
+        let n = self.nodes();
+        let len = ix(self.block_count().into()) + 1;
+        let mut starts = NodeArray::try_from_fn(&self.memory, "edge-map block starts", len, |_| 0)?;
+        let (mut start, mut at) = (0, self.source.entry_offset(0));
+        for s in &mut one_segment_mut(&mut starts)?[1..] {
+            (start, at) = block_end(self.source, self.block, self.block_entries, start, at);
+            *s = start;
+        }
+        debug_assert_eq!(start, n, "the blocks cover the nodes");
+        one_segment(self.starts.get_or_init(|| starts))
     }
+}
+
+/// The nodes of the blocks that `starts` begins, which ends with the end of the last.
+fn span(starts: &[u32]) -> Range<u32> {
+    starts[0]..starts[starts.len() - 1]
+}
+
+/// The blocks that `starts` begins, which ends with the end of the last.
+fn ranges(starts: &[u32]) -> impl Iterator<Item = Range<u32>> + '_ {
+    starts.windows(2).map(|w| w[0]..w[1])
 }
 
 #[cfg(test)]

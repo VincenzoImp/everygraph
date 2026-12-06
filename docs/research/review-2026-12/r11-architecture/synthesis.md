@@ -42,7 +42,7 @@ Labels, as CLAUDE.md § 3 asks:
 - the `planner-kernels` rows of
   `bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl` (official).
 
-**Sources:** 52 cards in `cards/`.
+**Sources:** 52 cards in `cards.md`.
 - 15 from code or source documents: DuckDB (two), Velox, DataFusion (two), Polars (two),
   GBBS, Gunrock, NetworKit, LAGraph, Neo4j GDS, GDAL, Linux, Spark's documentation.
 - 35 from papers and one thesis. Read in full: 9 (Dageville 2002, Haritsa 2020, Raman

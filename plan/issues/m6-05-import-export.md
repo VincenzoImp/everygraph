@@ -8,7 +8,7 @@ labels: type:feature, area:interop, P1, risk:low, size:M, later
 **Context**
 - `everygraph export` already writes edges as Parquet, Arrow, CSV and JSON (`crates/everygraph-cli/src/export.rs`). There is no GraphML, GEXF or Matrix Market, and no `to_networkx` or `from_networkx` (audit `issues.md`, #85).
 - An inbound NetworkX converter for small graphs is missing (r12 T17); igraph has one (`antonov-2023-igraph`).
-- The coordinates and communities in GEXF/GraphML wait for the layout and moved to {{#f5-03-map-export-gephi}} (plan-diff § 1, M6).
+- The coordinates and communities in GEXF/GraphML wait for the layout and moved to {{#f5-03-map-export-gephi}} (plan-diff in git `02ef002c`, § 1, M6).
 - Kept loops follow `docs/spec/graph-semantics.md` § 6, § 10 item 9.
 
 **Design**

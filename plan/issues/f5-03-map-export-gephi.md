@@ -6,7 +6,7 @@ labels: type:feature, area:interop, P2, risk:low, size:S, later
 **Goal.** A user takes a small part of a big graph (a community, a view) to Gephi or another small-graph tool, with the positions and communities Everygraph computed, so the other tool opens it as a starting layout.
 
 **Context**
-- {{#m6-05-import-export}} owns the formats and the converters. Its coordinate part waits for the layout ({{#m5-01-layout}}), so the review split it out (plan-diff § 1, M6: "coordinates → after F4").
+- {{#m6-05-import-export}} owns the formats and the converters. Its coordinate part waits for the layout ({{#m5-01-layout}}), so the review split it out (plan-diff in git `02ef002c`, § 1, M6: "coordinates → after F4").
 - People arrive from Gephi and NetworkX when their graph gets too big, and go back with a small extract.
 
 **Design**
