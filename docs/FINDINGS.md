@@ -1443,13 +1443,13 @@ exploratory: shared machine, 1-minute load 23–75; deterministic Leiden, so cou
 hashes do not depend on the load). A region above the leaf size where Leiden finds one
 community is cut into bins: runs of a breadth-first order of its subgraph, at most 64
 nodes and 64 children each, of the subcommunity kind. Modularity inside regions,
-16 threads, `map_bench --graph G --threads 16`, under `MemoryMax=8G`; origin/dev
-(f767a1cd) against the branch.
+16 threads, `map_bench --graph G --threads 16`, under `MemoryMax=8G`; A/B without bins
+(f767a1cd) → with bins.
 - **Regions binned:** every unsplit leaf of the table above: lj 107 (14,064 nodes), orkut
-  101 (10,415), web-google 133 (17,451), roadnet-ca 0. The largest leaf is now 64 nodes
-  on all four; before, it was over 384 on lj.
+  101 (10,415), web-google 133 (17,451), roadnet-ca 0. The largest leaf with bins is 64
+  nodes on all four; without bins it is over 384 on lj.
 - **The lab layout** (`lab/e-map/gmap layout --hier DIR` on `map_bench --export DIR`)
-  derives 29 groups on lj before and 0 after.
+  derives 29 groups on lj without bins and 0 with bins.
 - **Cost:** lj 238,194 → 238,480 regions, orkut 159,629 → 159,858, web-google 56,636 →
   56,993. Parents with 4–64 children fall a little, because a bin parent of 65–192 nodes
   has 2 or 3 children: lj 98.39% → 98.06%, orkut 92.45% → 92.12%, web-google 94.10% →

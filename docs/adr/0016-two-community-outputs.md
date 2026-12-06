@@ -90,12 +90,14 @@ exploratory-deterministic (shared machine, deterministic metrics) under
   - Without that rule, a 1% drop on lj stops the plain solve one pass early. lj then needs
     82 instead of 49 communities to cover 90% of the nodes (Q 0.7450 instead of 0.7477;
     `stopfix.jsonl`). #57 carries the rule.
-- **Regions that cannot be split.** In the lab, star-shaped regions above 384 nodes stayed
-  single leaves: lj 3 leaves with 1,961 nodes, web-google 6 with 4,004, Friendster 8 with
-  4,242, and the lab layout drew them with 99 derived groups on Friendster. Production
-  cuts every such region into bins (#182), as ASK-GraphView falls back to its
-  contraction-based binning when its clusterer returns one cluster (§ 4.3, § 5.3). So no
-  leaf holds more than 64 nodes, and a layout has no group to invent.
+- **Regions that cannot be split.** In some regions above 64 nodes, typically stars,
+  Leiden finds one community. Each such region is cut into bins (#182), as ASK-GraphView
+  falls back to its contraction-based binning when its clusterer returns one cluster
+  (§ 4.3, § 5.3). So no leaf holds more than 64 nodes, and a layout has no group to
+  invent. A/B (exploratory, FINDINGS § M1-05): without bins, star-shaped leaves above 384
+  nodes remain (lj 3 with 1,961 nodes, web-google 6 with 4,004, Friendster 8 with 4,242)
+  and the lab layout derives 29 groups on lj and 99 on Friendster; with bins, the largest
+  leaf is 64 nodes and the lab layout derives 0 groups on lj.
 - **T's own instability.** The map inherits it: ARI 0.754 on lj and 0.831 on orkut under
   1% drops (deterministic Leiden, one iteration).
 - **The 2026-11-25 condition** ("finest level within one modularity point of the best

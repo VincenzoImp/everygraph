@@ -394,3 +394,45 @@ fn visit(memory: &Memory, offsets: &[u64], targets: &[u32]) -> Result<NodeArray<
     }
     Ok(order)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bins_keep_their_bounds_at_every_size() {
+        // Up to leaf · F² + 1, so k = leaf · F^j and the size above it are both cut.
+        let (leaf_max, fan_out) = (16_u32, 8_u32);
+        let memory = Memory::unlimited();
+        for k in leaf_max + 1..=leaf_max * fan_out * fan_out + 1 {
+            let mut tree = Tree::new(&memory, k).unwrap();
+            let mut leaf = vec![0; k as usize];
+            let run: Vec<u32> = (0..k).collect();
+            bin(&mut tree, &mut leaf, 0, &run, |i| i, (leaf_max, fan_out)).unwrap();
+            let r = tree.len() as usize;
+            let mut children = vec![0_u32; r];
+            let mut below = vec![0_u32; r];
+            let mut depth = vec![0_u32; r];
+            for x in 1..r {
+                let p = tree.parent[x] as usize;
+                children[p] += 1;
+                below[p] += tree.nodes[x];
+                depth[x] = depth[p] + 1;
+            }
+            // Every leaf at the least depth d with leaf · F^d ≥ k.
+            let d = (0..).find(|&d| leaf_max * fan_out.pow(d) >= k).unwrap();
+            for x in 0..r {
+                assert!(children[x] <= fan_out, "k {k}: region {x}");
+                if children[x] == 0 {
+                    assert!(tree.nodes[x] <= leaf_max, "k {k}: leaf {x}");
+                    assert_eq!(depth[x], d, "k {k}: leaf {x}");
+                } else {
+                    assert_eq!(below[x], tree.nodes[x], "k {k}: region {x}");
+                }
+            }
+            for &l in &leaf {
+                assert_eq!(children[l as usize], 0, "k {k}: a node in region {l}");
+            }
+        }
+    }
+}

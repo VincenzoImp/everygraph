@@ -902,25 +902,36 @@ fn stored_siblings(m: &StoredMap<'_, MemorySource<&[u8]>>) -> BTreeMap<(u32, u32
 fn the_same_input_gives_the_same_bytes_at_any_thread_count() {
     // One community of 4.5 M entries: a region solved alone, then many solved together.
     let (n, pairs) = nested(&[500, 520], &[8, 1, 0], 11);
-    let lists = Lists::from_pairs(n, &pairs);
+    let nested = Lists::from_pairs(n, &pairs);
     let everything = vec![0; n as usize];
-    for region_objective in [Objective::Modularity, Objective::Cpm] {
-        let o = MapOptions {
-            region_objective,
-            ..MapOptions::default()
-        };
-        let bytes = |threads: usize| {
-            par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-                let (_, t) = tree(&lists, Some(&everything), &o);
-                assert!(t.shape.rounds > 1);
-                stored(&lists, &t, &o).0
-            })
-            .unwrap()
-        };
-        let one = bytes(1);
-        assert!(checked(&one).is_intact());
-        for t in [3, 8] {
-            assert!(bytes(t) == one, "{region_objective:?}, {t} threads");
+    // A star that Leiden cannot split: bins.
+    let star = star_and_clique();
+    for (name, lists, partition) in [
+        ("nested", &nested, Some(&everything[..])),
+        ("star and clique", &star, None),
+    ] {
+        for region_objective in [Objective::Modularity, Objective::Cpm] {
+            let o = MapOptions {
+                region_objective,
+                ..MapOptions::default()
+            };
+            let bytes = |threads: usize| {
+                par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+                    let (_, t) = tree(lists, partition, &o);
+                    if partition.is_some() {
+                        assert!(t.shape.rounds > 1);
+                    } else if region_objective == Objective::Modularity {
+                        assert!(t.shape.binned.0 > 0);
+                    }
+                    stored(lists, &t, &o).0
+                })
+                .unwrap()
+            };
+            let one = bytes(1);
+            assert!(checked(&one).is_intact());
+            for t in [3, 8] {
+                assert!(bytes(t) == one, "{name}, {region_objective:?}, {t} threads");
+            }
         }
     }
 }
@@ -1139,6 +1150,20 @@ fn check_finds_a_stored_map_that_breaks_its_rules() {
         "{:?}",
         report.problems
     );
+    // The same under a version-1 record: version 1 had no bound on a leaf.
+    let old = key
+        .parameters()
+        .iter()
+        .filter(|(name, _)| !["deterministic", "graph", "version"].contains(&name.as_str()))
+        .fold(
+            ResultKey::new(key.graph(), map::OPERATION, 1, true).unwrap(),
+            |k, (name, value)| {
+                k.with(name, if name == "leaf" { "4" } else { value })
+                    .unwrap()
+            },
+        );
+    assert_eq!(key.parameters()["deterministic"], "true");
+    assert!(checked(&whole.written(&bytes, &old)).is_intact());
     for (forged, what) in forged_whole {
         let report = checked(&forged.written(&bytes, &key));
         assert!(

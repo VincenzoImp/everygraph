@@ -155,8 +155,8 @@ from the root; there is exactly one.
 `everygraph verify --deep` checks every stored map of the file's graph:
 
 1. The parents and the numbering are those above; no region has more than `fan_out`
-   children and no leaf more than `leaf` nodes (from the record); kind 0 is the root's
-   only.
+   children and, from version 2, no leaf more than `leaf` nodes (from the record);
+   kind 0 is the root's only.
 2. On every path from the root, a super region and a community follow no community, a
    subcommunity follows one, an aggregate follows anything; every leaf has a community
    on its path. `membership` names leaves only.
