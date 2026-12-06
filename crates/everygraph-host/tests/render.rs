@@ -6,7 +6,6 @@
 //! facts, each in its own form (M-1 – M-3).
 
 use everygraph_core::SystemMemory;
-use everygraph_engine::planner::Origin;
 use everygraph_host::message::{self, Call, Left, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Input, Made, Surface, render};
 use everygraph_host::text::Style;
@@ -68,7 +67,6 @@ fn messages() -> Vec<message::Message> {
     out.extend([
         message::budget_above_machine(
             "--memory 80GB",
-            Origin::Argument,
             80_000_000_000,
             61_000_000_000,
             16_000_000_000,
@@ -76,7 +74,6 @@ fn messages() -> Vec<message::Message> {
         ),
         message::budget_above_machine(
             "EVERYGRAPH_MEMORY=80GB",
-            Origin::Environment,
             80_000_000_000,
             61_000_000_000,
             16_000_000_000,
@@ -421,8 +418,8 @@ fn a_default_of_0_says_why_in_its_refusal() {
         text,
         "✗ Not enough memory for this step.
 
-  Everygraph needs 16.8 MB for the process itself. The default budget is 0 B:
-  the 19 MB free now is less than the process's reserve on 16 threads, 50.3 MB.
+  Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default
+  budget is 0 B: the 19 MB free now is less than the process's reserve.
 
   Ways forward:
     a machine with at least 100 MB of memory
@@ -446,48 +443,29 @@ Nothing was changed.
     assert!(text.contains("--memory 100MB "), "{text}");
 }
 
-/// P-16 for a budget from `EVERYGRAPH_MEMORY`: its ways change the variable, the same
-/// on both surfaces; one from `--memory` or `memory=` changes the argument.
+/// P-16 for a budget from `EVERYGRAPH_MEMORY` names the variable as it was set; its
+/// ways are those of `--memory` and `memory=`, which win over it.
 #[test]
-fn a_budget_above_the_machine_is_changed_where_it_was_given() {
-    let above = |given, from| {
-        message::budget_above_machine(
-            given,
-            from,
-            80_000_000_000,
-            61_000_000_000,
-            16_000_000_000,
-            8_000_000_000,
-        )
-    };
-    let variable = above("EVERYGRAPH_MEMORY=80GB", Origin::Environment);
-    let command = plain(&variable, Surface::Command, 80);
+fn a_budget_above_the_machine_names_the_variable() {
+    let variable = message::budget_above_machine(
+        "EVERYGRAPH_MEMORY=80GB",
+        80_000_000_000,
+        61_000_000_000,
+        16_000_000_000,
+        8_000_000_000,
+    );
     assert_eq!(
-        command,
+        plain(&variable, Surface::Command, 80),
         "✗ The memory budget is more than this machine has.
 
   EVERYGRAPH_MEMORY=80GB asks for 80.0 GB; this machine has 61 GB of memory in
   all.
 
   Ways forward:
-    EVERYGRAPH_MEMORY=16GB  what is free now
-    unset EVERYGRAPH_MEMORY  the default: 8.0 GB now
+    --memory 16GB           what is free now
+    leave out --memory      the default: 8.0 GB now
 
 Nothing was changed.
 "
-    );
-    let python = plain(&variable, Surface::Python, 80);
-    assert!(
-        python.contains("    EVERYGRAPH_MEMORY=16GB            what is free now"),
-        "{python}"
-    );
-    let argument = plain(
-        &above("--memory 80GB", Origin::Argument),
-        Surface::Command,
-        80,
-    );
-    assert!(
-        argument.contains("    leave out --memory      the default: 8.0 GB now"),
-        "{argument}"
     );
 }

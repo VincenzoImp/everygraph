@@ -6,7 +6,6 @@
 //! one place with its words on each surface.
 
 use everygraph_core::{SystemMemory, reserve};
-use everygraph_engine::planner::Origin;
 use serde_json::{Map, Value, json};
 
 use crate::render::Surface;
@@ -185,8 +184,9 @@ pub struct Shortfall<'a> {
     pub held_elsewhere: Option<(u64, u64)>,
     /// `checkpoint` when the run had started (P-22).
     pub when: Option<&'a str>,
-    /// Why the budget is the default's figure, when it is the default and that says why
-    /// it is too small ([`default_zero`]).
+    /// What the subject needs and why the default budget is 0, when the budget is the
+    /// default and that is why it is too small ([`default_zero`]): it stands in place
+    /// of the figures of `needs` and `budget`.
     pub default: Option<&'a str>,
 }
 
@@ -196,10 +196,11 @@ pub struct Shortfall<'a> {
 pub fn default_zero(memory: &SystemMemory, threads: usize) -> Option<String> {
     (memory.default_budget(threads) == 0).then(|| {
         format!(
-            "the {} free now is less than the process's reserve on {}, {}",
-            rough_size(memory.available()),
+            "{} for the process's reserve on {}. The default budget is 0 B: the {} free \
+             now is less than the process's reserve",
+            size(reserve(threads, 0, 0)),
             counted(threads as u64, "thread", "threads"),
-            size(reserve(threads, 0, 0))
+            rough_size(memory.available()),
         )
     })
 }
@@ -251,16 +252,13 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
         Surface::Command => (
             "Not enough memory for this step.".to_owned(),
             {
-                let needs = format!("{} needs {} for {}.", s.subject, size(s.needs), s.step);
-                // At a default that says why it is too small, the reason follows in the
-                // same sentence (E11 of `design/preview/explain.md`).
+                // At a default that says why it is too small, the reason stands in
+                // the sentence, with the one figure P-11's rule uses (E11 of
+                // `design/preview/explain.md`).
                 let (needs, budget) = match s.default {
-                    Some(why) => (
-                        format!("{needs} The default budget is {}: {why}.", size(s.budget)),
-                        None,
-                    ),
+                    Some(why) => (format!("{} needs {why}.", s.subject), None),
                     None => (
-                        needs,
+                        format!("{} needs {} for {}.", s.subject, size(s.needs), s.step),
                         Some(format!(
                             "The budget is {}, and {} of it was left.",
                             size(s.budget),
@@ -311,33 +309,16 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
 }
 
 /// A budget larger than the machine's memory in all (P-16), given as `given`
-/// (`--memory 80GB`, `memory='80GB'`, `EVERYGRAPH_MEMORY=80GB`) from `from`: a usage
-/// error before any plan. Its ways change the budget where it was given.
+/// (`--memory 80GB`, `memory='80GB'`, `EVERYGRAPH_MEMORY=80GB`): a usage error before
+/// any plan.
 #[must_use]
 pub fn budget_above_machine(
     given: &str,
-    from: Origin,
     bytes: u64,
     total: u64,
     free: u64,
     default: u64,
 ) -> Message {
-    let free = typed(free);
-    let default = format!("the default: {} now", size(default));
-    let ways = match from {
-        Origin::Environment => vec![
-            Way::phrase(&format!("{MEMORY_VARIABLE}={free}"), "what is free now"),
-            Way::phrase(&format!("unset {MEMORY_VARIABLE}"), &default),
-        ],
-        _ => vec![
-            Way::new(
-                &format!("--memory {free}"),
-                &format!("memory=\"{free}\""),
-                "what is free now",
-            ),
-            Way::new("leave out --memory", "leave out memory=", &default),
-        ],
-    };
     Message::new(
         "UsageError",
         "The memory budget is more than this machine has.",
@@ -347,7 +328,18 @@ pub fn budget_above_machine(
         size(bytes),
         rough_size(total)
     )])
-    .ways(ways)
+    .ways(vec![
+        Way::new(
+            &format!("--memory {}", typed(free)),
+            &format!("memory=\"{}\"", typed(free)),
+            "what is free now",
+        ),
+        Way::new(
+            "leave out --memory",
+            "leave out memory=",
+            &format!("the default: {} now", size(default)),
+        ),
+    ])
 }
 
 /// A file in the way of an output (M-5): a graph file (`ours`), or another file.

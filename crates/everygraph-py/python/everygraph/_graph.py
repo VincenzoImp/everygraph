@@ -80,10 +80,15 @@ def _parse_size(value: str | int, name: str = "memory") -> int:
 def _process() -> None:
     """Sets the budget of the process the first time a graph or a call needs it:
     `EVERYGRAPH_MEMORY`, else the default. Every graph and call of the process shares it;
-    a larger budget given to one raises it (ADR 0031, "Promise 2")."""
+    a larger budget given to one raises it (ADR 0031, "Promise 2"). A variable larger
+    than the machine is a `ValueError` before the budget is set (P-16)."""
     value = os.environ.get("EVERYGRAPH_MEMORY")
+    budget = _parse_size(value) if value else None
+    machine = _machine()
+    if budget is not None and machine is not None and budget > machine[0]:
+        raise _errors.usage(json.loads(_native.budget_above_machine(f"EVERYGRAPH_MEMORY={value}", budget, *machine)))
     try:
-        _native.process_budget(_parse_size(value) if value else None)
+        _native.process_budget(budget)
     except _native.NativeError as e:
         f = dict(e.args[1])
         smallest, budget = f["needs_bytes"], f["budget_bytes"]
@@ -105,7 +110,7 @@ def _memory(value: Size | None) -> tuple[int | None, str]:
     """The budget in bytes and where it came from: the argument, else
     `EVERYGRAPH_MEMORY`, else the default (`docs/ux-contract.md` P-11), which is `None`
     where the system reports no memory figure. A budget larger than the machine is a
-    `ValueError` (P-16), whose ways change the budget where it was given."""
+    `ValueError` (P-16)."""
     _process()
     machine = _machine()
     given, origin = f"memory={value!r}", "argument"
@@ -116,7 +121,7 @@ def _memory(value: Size | None) -> tuple[int | None, str]:
         return (machine[2] if machine else None), "default"
     budget = _parse_size(value)
     if machine is not None and budget > machine[0]:
-        raise _errors.usage(json.loads(_native.budget_above_machine(given, origin, budget, *machine)))
+        raise _errors.usage(json.loads(_native.budget_above_machine(given, budget, *machine)))
     return budget, origin
 
 

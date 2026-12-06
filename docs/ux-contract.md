@@ -247,10 +247,7 @@ In a terminal the space between a number and its unit is an ordinary space.
 - **P-16** A memory budget larger than the machine's memory in all (or than the
   container's limit, when that is lower) is refused before any work, as a usage error
   (exit status 2; in Python a `ValueError` with the same text): what was asked, what the
-  machine has, and the ways forward. It is never silently lowered. A budget from
-  `EVERYGRAPH_MEMORY` is changed there: `EVERYGRAPH_MEMORY=80GB asks for 80.0 GB; …`,
-  with the ways `EVERYGRAPH_MEMORY=16GB` (what is free now) and `unset
-  EVERYGRAPH_MEMORY` (the default).
+  machine has, and the ways forward. It is never silently lowered.
 - **P-17** A budget above what is free now but within the machine's memory is honoured.
   The plan says so on a second `budget` line (§ 3.4), because the system may have to
   swap or evict other programs' memory to give it.
@@ -468,9 +465,9 @@ Rules for the lines:
     off what is available is a *placeholder*, accepted only if the validation matrix
     (#426) finds that the default leaves the other processes enough. When less than the
     reserve is free, the default is 0 and the `budget` line says why; a refusal for the
-    process's own memory says it in its sentence: `Everygraph needs 16.8 MB for the
-    process itself. The default budget is 0 B: the 19 MB free now is less than the
-    process's reserve on 16 threads, 50.3 MB.` (E11 of `design/preview/explain.md`).
+    process's own memory says it in its sentence: `Everygraph needs 50.3 MB for the
+    process's reserve on 16 threads. The default budget is 0 B: the 19 MB free now is
+    less than the process's reserve.` (E11 of `design/preview/explain.md`).
   - Linux, macOS and Windows report these figures. On a system that reports none, the
     default is the smallest budget that fits the plan on its threads, and the plan says
     why on its `budget` line; a graph file's edges then stay on disk. A read, whose
