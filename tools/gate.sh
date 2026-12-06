@@ -94,6 +94,7 @@ s fast platforms clippy-windows cargo clippy --workspace --all-targets --target 
 
 s full gate gate-coverage python3 tools/check_gate_coverage.py
 s full gate merge-test tools/test_merge.sh
+s full gate start-test tools/test_start.sh
 s full docs docs-adrs python3 docs/tools/check_adrs.py
 s full docs docs-drift python3 docs/tools/check_drift.py
 s full docs docs-drift-tests python3 docs/tools/test_check_drift.py
