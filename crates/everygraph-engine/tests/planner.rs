@@ -2237,40 +2237,14 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
         ] {
             let plan = planner::plan(&op, &graph, &m, &request(budget, force)).unwrap();
             let doc = json(&plan.to_json());
-            check_schema("plan:1", &doc);
-            assert_eq!(doc["fits"], Value::Bool(plan.fits()));
-            // The holders of each stage add up to it, and the largest stage is the peak
-            // (§ 3.6).
-            let mut stages: BTreeMap<&str, (u64, Option<u64>)> = BTreeMap::new();
-            // Holders come stage by stage, and a stage's name is its own.
-            let mut order: Vec<&str> = doc["holders"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|h| h["stage"].as_str().unwrap())
-                .collect();
-            order.dedup();
-            let ran: Vec<&str> = plan.stages().iter().map(|s| s.name).collect();
-            assert_eq!(order, ran, "{doc}");
-            for h in doc["holders"].as_array().unwrap() {
-                let (least, most) = stages
-                    .entry(h["stage"].as_str().unwrap())
-                    .or_insert((0, Some(0)));
-                *least += h["least_bytes"].as_u64().unwrap();
-                *most = most.zip(h["most_bytes"].as_u64()).map(|(a, b)| a + b);
-            }
-            let peak = &doc["estimate"]["peak_memory_bytes"];
-            let low = stages.values().map(|s| s.0).max();
-            assert_eq!(low, peak["low"].as_u64(), "{doc}");
-            let high = stages.values().try_fold(0, |high, s| Some(high.max(s.1?)));
+            let high = holders_add_up(&doc, plan.stages(), plan.refusal(), plan.fits());
             assert_eq!(high, plan.high_bytes(), "{doc}");
             let value = plan.peak_bytes();
             let capped = high.unwrap_or(u64::MAX).min(budget).max(value);
-            assert_eq!(peak["high"], capped, "{doc}");
-            if let Some(r) = plan.refusal() {
-                check_schema("error:1", &json(&r.to_json()));
-                assert_eq!(doc["refusal"], json(&r.to_json()));
-            }
+            assert_eq!(
+                doc["estimate"]["peak_memory_bytes"]["high"], capped,
+                "{doc}"
+            );
             // The text form is the step table of `explain`.
             let text = plan.to_string();
             assert!(
@@ -2279,6 +2253,126 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
             );
         }
     }
+    // The plan of a build, admitted or refused before any work, on integer and text
+    // identifiers: its holders are its own, its basis is the sample's, and it reads no
+    // graph file.
+    for (directed, prefix, budget) in [
+        (false, "", 1 << 30),
+        (true, "n", 1 << 30),
+        (true, "", 40 << 20),
+        (false, "n", 1 << 20),
+    ] {
+        use everygraph_ingest::build::DirectedFrom;
+        use everygraph_ingest::hooks::open_with_chunk;
+        use everygraph_ingest::text::TextOptions;
+        let (text, input) = build_keys(5_000, 1_000, 4_096, directed, prefix);
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), 4_096).unwrap();
+        let site = planner::BuildSite {
+            python: "eg.read(\"e.txt\")",
+            command: "everygraph ingest e.txt",
+            input: std::path::Path::new("e.txt"),
+            input_bytes: text.len() as u64,
+            layout: reader.layout(),
+            kept: &[],
+            directed_from: DirectedFrom::Caller,
+            scratch: std::path::Path::new("."),
+            scratch_from: Origin::Default,
+            scratch_storage: Some(Storage {
+                memory_backed: false,
+                free_bytes: 1 << 40,
+            }),
+            output: Some(std::path::Path::new("e.eg")),
+            output_storage: None,
+        };
+        let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+        let doc = json(&plan.to_json(&site));
+        // The per-node state has no bound before the input is read. Admitted, the build
+        // holds its budget until its cut decides it; refused, it needs its largest stage
+        // at the least, which is above the budget.
+        let high = holders_add_up(&doc, plan.stages(), plan.refusal(), plan.fits());
+        assert_eq!(high, None, "{doc}");
+        let peak = &doc["estimate"]["peak_memory_bytes"];
+        let least = largest_stage(&doc);
+        if plan.fits() {
+            assert!(least <= budget, "{doc}");
+            assert_eq!(
+                (&peak["value"], &peak["high"]),
+                (&budget.into(), &budget.into())
+            );
+        } else {
+            assert!(least > budget, "{doc}");
+            assert_eq!(
+                (&peak["value"], &peak["high"]),
+                (&least.into(), &least.into())
+            );
+        }
+        for e in ["peak_memory_bytes", "scratch_bytes", "output_bytes"] {
+            assert_eq!(doc["estimate"][e]["basis"], "sampled", "{doc}");
+        }
+        let regime = &doc["regime"];
+        assert!(regime["read_mode"].is_null() && regime["read_mode_reason"].is_null());
+        assert_eq!(regime["resident_share"], 0);
+        assert_eq!(doc["detected"]["edges"]["directed"], directed);
+        let kind = if prefix.is_empty() { "integer" } else { "text" };
+        assert_eq!(doc["detected"]["ids"]["kind"], kind);
+        assert_eq!(doc["fits"], budget == 1 << 30, "{doc}");
+    }
+}
+
+/// The largest stage of the plan document `doc` at its least: its holders' least added up.
+fn largest_stage(doc: &Value) -> u64 {
+    let mut sums: BTreeMap<&str, u64> = BTreeMap::new();
+    for h in doc["holders"].as_array().unwrap() {
+        *sums.entry(h["stage"].as_str().unwrap()).or_default() +=
+            h["least_bytes"].as_u64().unwrap();
+    }
+    sums.into_values().max().unwrap_or(0)
+}
+
+/// Checks the plan document `doc` of a plan of `stages`, refused as `refusal`, against
+/// the closed plan schema and § 3.6: holders come stage by stage, each stage's name its
+/// own; the least of the peak is its largest stage at the least; a refusal is the error
+/// document. Returns the largest stage at the most, `None` without a bound.
+fn holders_add_up(
+    doc: &Value,
+    stages: &[Stage],
+    refusal: Option<&Refusal>,
+    fits: bool,
+) -> Option<u64> {
+    check_schema("plan:1", doc);
+    assert_eq!(doc["fits"], Value::Bool(fits));
+    let mut sums: BTreeMap<&str, (u64, Option<u64>)> = BTreeMap::new();
+    let mut order: Vec<&str> = doc["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["stage"].as_str().unwrap())
+        .collect();
+    order.dedup();
+    let ran: Vec<&str> = stages.iter().map(|s| s.name).collect();
+    assert_eq!(order, ran, "{doc}");
+    for h in doc["holders"].as_array().unwrap() {
+        let (least, most) = sums
+            .entry(h["stage"].as_str().unwrap())
+            .or_insert((0, Some(0)));
+        *least += h["least_bytes"].as_u64().unwrap();
+        *most = most.zip(h["most_bytes"].as_u64()).map(|(a, b)| a + b);
+    }
+    let low = sums.values().map(|s| s.0).max();
+    assert_eq!(
+        low,
+        doc["estimate"]["peak_memory_bytes"]["low"].as_u64(),
+        "{doc}"
+    );
+    match refusal {
+        Some(r) => {
+            check_schema("error:1", &json(&r.to_json()));
+            assert_eq!(doc["refusal"], json(&r.to_json()));
+        }
+        None => assert!(doc["refusal"].is_null()),
+    }
+    sums.values().try_fold(0, |high, s| Some(high.max(s.1?)))
 }
 
 #[test]
@@ -5710,8 +5804,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// A build is planned through the holders its own rules declare, stage by stage, each
-    /// with the reserve of the build's threads, on the threads asked; it is refused, before
-    /// any work, exactly when what it holds until its cut does not fit. The refusal names
+    /// with the reserve of the build's threads, on the threads asked, and with the rows
+    /// it maps only where it fits with them; it is refused, before any work, exactly when
+    /// a stage at its least, with no rows mapped, does not fit. The refusal names
     /// the least of the whole build on one
     /// thread, with `--threads 1` where the build would take more, and the least on all
     /// its threads when the two round apart (P-14); the plan of each way fits. The holders
@@ -5730,7 +5825,18 @@ proptest! {
         let m = Machine { cores: threads(cores), ..machine() };
         let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
         prop_assert_eq!(plan.threads().get(), cores);
-        let declared = needs(&input.sample, plan.options(), everygraph_core::ledger_within(budget, cores, 0));
+        // A stage's bytes: its holders, each at its least (the test's machine rounds no
+        // pages), and the reserve of the threads beside them.
+        let peak = |declared: &everygraph_ingest::build::BuildNeeds| {
+            declared.stages.iter().map(|s| {
+                let held: u64 = s.needs.iter().map(|n| n.least).sum();
+                held + reserve(cores, 0, held)
+            }).max().unwrap()
+        };
+        let kept = needs(&input.sample, plan.options(), everygraph_core::ledger_within(budget, cores, 0));
+        let given_back = needs(&input.sample, plan.options(), 0);
+        prop_assert_eq!(plan.fits(), peak(&given_back) <= budget);
+        let declared = if peak(&kept) <= budget { kept } else { given_back };
         let names: Vec<&str> = plan.stages().iter().map(|s| s.name).collect();
         prop_assert_eq!(names, vec!["identifiers", "counting", "filling", "writing"]);
         for (stage, need) in plan.stages().iter().zip(&declared.stages) {
@@ -5746,8 +5852,6 @@ proptest! {
         }
         prop_assert!(!plan.bounded());
         let least = plan.peak_bytes();
-        let to_cut = plan.stages()[..2].iter().map(|s| s.bytes).max().unwrap();
-        prop_assert_eq!(plan.fits(), to_cut <= budget);
         if !plan.fits() {
             let refusal = plan.refusal().unwrap();
             let doc = json(&refusal.to_json());
@@ -5780,6 +5884,38 @@ proptest! {
             prop_assert!(on(way, cores).fits());
         }
     }
+}
+
+/// D27, refined: a build whose stages after its cut do not fit at the least its sample
+/// allows is refused before any work, also where what it holds until its cut fits, since
+/// its cut would refuse it with all its input read. From that least on it is admitted, and
+/// holds its budget until its cut decides it: the budget is its peak's value and high
+/// end (P-7, as a call admitted to its checkpoint).
+#[test]
+fn a_build_its_cut_would_refuse_is_refused_before_any_work() {
+    // One block, whose index and spill buffers after the cut pass what the counting
+    // holds before it.
+    let (_, input) = build_input(100_000, 300_000, 4 << 20, false);
+    let least = admitted_least(&input, 1);
+    let m = Machine {
+        cores: threads(1),
+        ..machine()
+    };
+    let at = |budget| planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+    let below = at(least - 1);
+    let to_cut = below.stages()[..2].iter().map(|s| s.bytes).max().unwrap();
+    assert!(
+        to_cut < least - 1,
+        "what it holds until its cut fits: {to_cut} of {least}"
+    );
+    let refusal = json(&below.refusal().unwrap().to_json());
+    assert!(refusal.get("when").is_none(), "{refusal}");
+    assert_eq!(refusal["needs_bytes"], least);
+    let plan = at(least);
+    assert!(plan.fits());
+    let [peak, ..] = plan.estimates();
+    assert_eq!((peak.value, peak.high), (least, least));
+    assert!(peak.low <= least);
 }
 
 /// The smallest budget a build of `input` on `cores` threads is admitted in.
@@ -6155,11 +6291,13 @@ fn the_reviewed_builds_complete_where_they_went_wrong() {
 /// cut names the least that the out-adjacency needs and does not call it the smallest
 /// budget: the transposition makes a cut of its own once the out-adjacency is written
 /// (in the review of #704, 403 rows on 4 threads, refused at the cut with 27,365,105
-/// called exact, failed at that budget in the transposition's spill buffers).
+/// called exact, failed at that budget in the transposition's spill buffers). Its input
+/// has several blocks, so that its sample has fewer identifiers than the input and the
+/// cut refuses what was admitted.
 #[test]
 fn a_build_with_its_in_adjacency_names_no_exact_smallest_budget_at_its_first_cut() {
     let block = 4096;
-    let (text, input) = build_keys(403, 2000, block, true, "");
+    let (text, input) = build_keys(2000, 8000, block, true, "");
     assert!(input.options.in_adjacency);
     let (named, _) = first_cut(&text, block, &input, 4);
     let named = named.expect("refused at its cut");

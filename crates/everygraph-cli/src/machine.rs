@@ -14,9 +14,6 @@ use crate::args::Common;
 use crate::failure::{self, Failure};
 use crate::render::{rough_size, size, typed};
 
-/// `statfs` types of file systems held in memory (Linux `magic.h`).
-#[cfg(target_os = "linux")]
-const MEMORY_FILE_SYSTEMS: [u64; 2] = [0x0102_1994, 0x8584_58f6];
 /// The budget when the system reports no memory figure, for the commands that do not
 /// plan through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose
 /// least before its cut is not a budget it is known to work in (`f1-08-cli-planner`).
@@ -48,7 +45,6 @@ pub(crate) fn file_bytes(path: &Path) -> u64 {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Machine {
     pub(crate) cores: usize,
-    pub(crate) hardware_threads: usize,
     pub(crate) memory: Option<SystemMemory>,
 }
 
@@ -56,7 +52,6 @@ impl From<&everygraph_engine::planner::Machine> for Machine {
     fn from(m: &everygraph_engine::planner::Machine) -> Self {
         Self {
             cores: m.cores.get(),
-            hardware_threads: m.hardware_threads.get(),
             memory: m.memory,
         }
     }
@@ -64,10 +59,8 @@ impl From<&everygraph_engine::planner::Machine> for Machine {
 
 impl Machine {
     pub(crate) fn probe() -> Self {
-        let hardware_threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
         Self {
             cores: everygraph_io::physical_cores().get(),
-            hardware_threads,
             memory: SystemMemoryProbe::new().probe().ok(),
         }
     }
@@ -100,36 +93,6 @@ impl Machine {
         common
             .threads
             .unwrap_or(NonZeroUsize::new(self.cores).unwrap_or(NonZeroUsize::MIN))
-    }
-}
-
-/// Free space of the file system that holds a directory, and whether it is held in
-/// memory.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Disk {
-    pub(crate) free: u64,
-    pub(crate) memory_backed: bool,
-}
-
-/// The disk of `dir`; `None` where it cannot be known.
-pub(crate) fn disk(dir: &Path) -> Option<Disk> {
-    #[cfg(unix)]
-    {
-        let fs = rustix::fs::statvfs(dir).ok()?;
-        #[cfg(target_os = "linux")]
-        let memory_backed = rustix::fs::statfs(dir)
-            .is_ok_and(|s| MEMORY_FILE_SYSTEMS.contains(&u64::try_from(s.f_type).unwrap_or(0)));
-        #[cfg(not(target_os = "linux"))]
-        let memory_backed = false;
-        Some(Disk {
-            free: fs.f_bavail.saturating_mul(fs.f_frsize),
-            memory_backed,
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        None
     }
 }
 
@@ -170,7 +133,6 @@ mod tests {
     fn the_default_threads_are_the_physical_cores() {
         let machine = Machine {
             cores: 4,
-            hardware_threads: 8,
             memory: None,
         };
         assert_eq!(machine.threads(&Common::default()).get(), 4);
@@ -189,7 +151,6 @@ mod tests {
         let memory = SystemMemory::new(64 << 30, 20 << 30, None, None);
         let machine = Machine {
             cores: 4,
-            hardware_threads: 8,
             memory: Some(memory),
         };
         let default = machine.budget(&Common::default()).unwrap();
