@@ -275,7 +275,11 @@ pub trait Progress: Sync {
     /// The build has read its input and collected its distinct identifiers, its first
     /// checkpoint (`docs/ux-contract.md` P-22): it has found what `read` gives, and holds
     /// nothing yet that depends on them beyond what it held to collect them. Called once,
-    /// during [`Phase::Identifiers`], before the dictionary is built.
+    /// during [`Phase::Identifiers`], before the dictionary is built; and once more, with
+    /// figures that hold whatever the identifiers, when the dictionary then fails on its
+    /// budget after `read` gave a likelihood bound
+    /// ([`crate::ids::Collected::likely`]): its refusal then ends the build in place of
+    /// that failure.
     ///
     /// # Errors
     ///

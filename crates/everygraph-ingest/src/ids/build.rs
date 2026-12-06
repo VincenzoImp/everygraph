@@ -44,9 +44,10 @@ const FLUSH_BYTES: u64 = (2 * WRITE_BUFFER + (FINE + 1) * 8 + MAX_KEY_BYTES + 64
 /// memory a reader holds does not depend on how the keys were spread over runs.
 const READ_WINDOW: usize = 256 << 10;
 /// Memory each worker holds for the whole pass, reserved as the worker is made: with it
-/// a worker can always spill and go on, however the rest of the budget is shared out;
-/// and its sketch of the distinct keys.
-const WORKER_BASE: u64 = TABLE_BASE + FLUSH_BYTES + SKETCH_BYTES;
+/// a worker can always spill and go on, however the rest of the budget is shared out.
+const WORKER_BASE: u64 = TABLE_BASE + FLUSH_BYTES;
+/// What a worker of the hashed form holds: its base and its sketch of the distinct keys.
+const SKETCHED_BASE: u64 = WORKER_BASE + SKETCH_BYTES;
 /// What a phase-C bucket holds beside its write buffer, at most: its spill writer, its
 /// source, its splitter and its counts in the vectors of the passes.
 const BUCKET_SMALL: usize = 512;
@@ -58,7 +59,7 @@ const DISTINCT_KEYS: &str = "id dictionary distinct keys";
 /// How many workers a collector makes when `available` bytes of the budget are left:
 /// one per 32 bases, 1 to 1,024. A function of the budget alone, not of the threads.
 pub(crate) fn worker_cap(available: u64) -> u64 {
-    (available / (32 * WORKER_BASE)).clamp(1, MAX_WORKERS)
+    (available / (32 * SKETCHED_BASE)).clamp(1, MAX_WORKERS)
 }
 /// What [`build_dictionary`] needs at the least, beside the blocks it reads
 /// ([`bitmap_least`], [`hashed_least`]).
@@ -73,13 +74,18 @@ pub(crate) struct Working {
 
 /// A count of keys that follows their hashes (the sample, a part, a unit, a bucket
 /// between two keys of the sample), whose mean is `mean`: four standard deviations above
-/// it, and below it.
+/// it, and below it, the square root rounded up.
 pub(super) fn above(mean: u64) -> u64 {
-    mean + 4 * mean.isqrt() + 4
+    mean + 4 * ceil_sqrt(mean) + 4
 }
 
-fn below(mean: u64) -> u64 {
-    mean.saturating_sub(4 * mean.isqrt() + 4)
+pub(super) fn below(mean: u64) -> u64 {
+    mean.saturating_sub(4 * ceil_sqrt(mean) + 4)
+}
+
+pub(super) fn ceil_sqrt(x: u64) -> u64 {
+    let r = x.isqrt();
+    if r * r < x { r + 1 } else { r }
 }
 
 /// The parts the sample of `keys` keys gives a hash function, as part bits: at the least
@@ -130,7 +136,7 @@ pub(crate) fn hashed_least(lengths: &KeyLengths, bits: Option<u32>) -> Working {
         }
     }
     Working {
-        collecting: WORKER_BASE,
+        collecting: SKETCHED_BASE,
         building: high,
     }
 }
@@ -145,7 +151,7 @@ fn hashed_needs(lengths: &KeyLengths, room: u64, bits: Option<u32>) -> u64 {
     let (keys, key_bytes) = (lengths.keys(), lengths.mean());
     let (sampled, sampled_bytes) = lengths.share(1 << SAMPLE_BITS);
     let sample = sample_bytes(index(sampled), index(sampled_bytes));
-    let finish = WORKER_BASE
+    let finish = SKETCHED_BASE
         + SKETCH_BYTES
         + widen(READ_WINDOW)
         + Table::bytes_for(sampled, sampled_bytes).1
@@ -199,6 +205,9 @@ fn hashed_needs(lengths: &KeyLengths, room: u64, bits: Option<u32>) -> u64 {
 const MAX_EXAMPLES: usize = 16;
 /// Hash seeds tried before [`DictionaryError::NoHashFunction`].
 const MAX_SEEDS: u64 = 8;
+/// Seeds whose sketch of the distinct keys may disagree with their sample before the
+/// build is planned from every key read, with the next seed ([`build_dictionary`]).
+const SKETCH_SEEDS: u64 = 3;
 /// A dense integer dictionary is a bitmap of `max + 1` bits; it is used only when that
 /// is at most this many bits per key — 8 bytes, below the 12.3 bytes per key of the
 /// hashed form of 8-byte keys (key, slot to id, hash function).
@@ -297,7 +306,9 @@ pub trait KeySource: Sync {
     fn end(&self) {}
 
     /// Called once every chunk is read and its distinct keys are collected, before
-    /// their dictionary is built, with what the read found of them.
+    /// their dictionary is built, with what the read found of them. Called once more,
+    /// with what holds whatever the keys ([`Collected::sure`]), when the build then fails
+    /// on its budget after `keys` gave a sketch's likelihood bound.
     ///
     /// # Errors
     ///
@@ -430,7 +441,10 @@ pub fn build_dictionary<'a, Sc: Scratch>(
     let mut options = *options;
     options.kind = Some(kind);
     options.dense = options.dense && sample_dense;
-    let mut collected = false;
+    // What the source was told of the keys collected, and the seeds whose sketch
+    // disagreed with its sample.
+    let mut told: Option<Collected> = None;
+    let mut disagreed = 0;
     for _ in 0..=MAX_SEEDS {
         let collector = Collector::new(column, kind, &options, accountant, scratch)?;
         match collect(source, &collector) {
@@ -442,10 +456,33 @@ pub fn build_dictionary<'a, Sc: Scratch>(
             }
             Err(e) => return Err(e),
         }
-        let distinct = collector.finish()?;
-        if !collected {
-            source.collected(&distinct.collected())?;
-            collected = true;
+        let read = collector.read();
+        let distinct = match collector.finish() {
+            Ok(distinct) => distinct,
+            Err(e @ DictionaryError::Budget(_)) if told.is_none() && !options.dense => {
+                return Err(source
+                    .collected(&Collected::of_read(read))
+                    .err()
+                    .unwrap_or(e));
+            }
+            Err(e) => return Err(replanned(source, told.as_ref(), e)),
+        };
+        if told.is_none() {
+            let collected = distinct.collected();
+            let collected = if disagreed == SKETCH_SEEDS {
+                collected.sure()
+            } else if collected.agrees {
+                collected
+            } else {
+                // Keys chosen against this seed's hash: read again with the next one;
+                // after `SKETCH_SEEDS` such seeds, planned from every key read and
+                // built with a seed none of them is.
+                disagreed += 1;
+                options.hash_seed = options.hash_seed.wrapping_add(1);
+                continue;
+            };
+            source.collected(&collected)?;
+            told = Some(collected);
         }
         let invalid = distinct.invalid().clone();
         match distinct.build() {
@@ -462,10 +499,27 @@ pub fn build_dictionary<'a, Sc: Scratch>(
             ) => {
                 options.hash_seed = options.hash_seed.wrapping_add(1);
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(replanned(source, told.as_ref(), e)),
         }
     }
     Err(DictionaryError::NoHashFunction { seeds: MAX_SEEDS })
+}
+
+/// `failed`, an error of a build whose source was `told` of its keys collected. When the
+/// budget was refused and `told` held a sketch's likelihood bound, which keys chosen
+/// against the hash can break, the source is told again what holds whatever the keys:
+/// its refusal then stands in place of `failed`.
+fn replanned(
+    source: &dyn KeySource,
+    told: Option<&Collected>,
+    failed: DictionaryError,
+) -> DictionaryError {
+    match (&failed, told) {
+        (DictionaryError::Budget(_), Some(told)) if told.likely() => {
+            source.collected(&told.sure()).err().unwrap_or(failed)
+        }
+        _ => failed,
+    }
 }
 
 /// The kind of the column, from its first keys, and whether those keys allow the
@@ -552,7 +606,7 @@ struct Pool<'a> {
 /// each through a [`Worker`], spilling to the scratch whenever their tables reach the
 /// budget.
 ///
-/// At most `available budget / (32 × 312 KiB)` workers exist — one per 9.75 MiB, 1 to
+/// At most `available budget / (32 × 352 KiB)` workers exist — one per 11 MiB, 1 to
 /// 1,024. The first one's base is reserved when the collector is made, the others' are
 /// asked of the budget as threads need them, so a build fits a budget with one worker
 /// whatever the number of threads: a thread that finds every worker in use and no room
@@ -573,6 +627,8 @@ pub struct Collector<'a, Sc: Scratch> {
     pool: Mutex<Pool<'a>>,
     returned: Condvar,
     cap: u64,
+    /// What each worker holds for the whole pass: a bitmap's workers keep no sketch.
+    base: u64,
     dense: Option<DenseBits<'a>>,
     /// Keys at or above this end the bitmap ([`BuildOptions::max_keys`]).
     dense_limit: u64,
@@ -727,7 +783,12 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             None
         };
         let cap = worker_cap(accountant.available());
-        let first = Reservation::new(accountant, DISTINCT_KEYS, WORKER_BASE)?;
+        let base = if dense.is_some() {
+            WORKER_BASE
+        } else {
+            SKETCHED_BASE
+        };
+        let first = Reservation::new(accountant, DISTINCT_KEYS, base)?;
         Ok(Self {
             column,
             kind,
@@ -745,6 +806,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             }),
             returned: Condvar::new(),
             cap,
+            base,
             dense,
             dense_limit,
         })
@@ -775,14 +837,14 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 break first;
             }
             if pool.created < self.cap
-                && let Ok(base) = Reservation::new(self.accountant, DISTINCT_KEYS, WORKER_BASE)
+                && let Ok(base) = Reservation::new(self.accountant, DISTINCT_KEYS, self.base)
             {
                 pool.created += 1;
                 break base;
             }
             if nested {
                 drop(pool);
-                break Reservation::new(self.accountant, DISTINCT_KEYS, WORKER_BASE)?;
+                break Reservation::new(self.accountant, DISTINCT_KEYS, self.base)?;
             }
             pool = self
                 .returned
@@ -791,12 +853,15 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         };
         let mut base = base;
         let flush = base.split_off(FLUSH_BYTES);
-        let sketch = base.split_off(SKETCH_BYTES);
+        let sketch = match self.dense {
+            None => (KeySketch::new(), base.split_off(SKETCH_BYTES)),
+            Some(_) => (KeySketch::default(), base.split_off(0)),
+        };
         Ok(self.lend(WorkerState {
             table: Table::new(self.accountant.pages()),
             credit: Credit::from_reservation(base),
             _flush: flush,
-            sketch: (KeySketch::new(), sketch),
+            sketch,
             invalid: InvalidKeys::default(),
         }))
     }
@@ -807,6 +872,15 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             collector: self,
             state: Some(state),
         }
+    }
+
+    /// Every key the workers counted, as often as they did ([`KeySketch::read`]).
+    fn read(&self) -> KeyLengths {
+        let mut read = KeyLengths::default();
+        for st in &lock(&self.pool).idle {
+            read.merge(&st.sketch.0.read());
+        }
+        read
     }
 
     /// Spills `st`'s table as a run and empties it.
@@ -882,9 +956,10 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 let _spare =
                     Reservation::new(self.accountant, "id dictionary sample", SKETCH_BYTES)?;
                 let mut spare = Vec::with_capacity(sketch.0.capacity());
-                for st in states {
-                    sketch.0.merge(&st.sketch.0, &mut spare);
+                for mut st in states {
+                    sketch.0.merge(&mut st.sketch.0, &mut spare);
                 }
+                sketch.0.settle();
                 sketch
             }
             None => (
@@ -940,7 +1015,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             runs: std::mem::take(&mut *lock(&self.runs)),
             sample,
             _sample_memory: sample_memory,
-            sketch: Some(sketch),
+            sketch,
             dense: self.dense,
             invalid,
         })
@@ -1082,7 +1157,7 @@ pub struct Distinct<'a, Sc: Scratch> {
     sample: Sample,
     _sample_memory: Reservation<'a>,
     /// The sketch of the distinct keys and its memory, until the build begins.
-    sketch: Option<(KeySketch, Reservation<'a>)>,
+    sketch: (KeySketch, Reservation<'a>),
     dense: Option<DenseBits<'a>>,
     invalid: InvalidKeys,
 }
@@ -1103,6 +1178,12 @@ impl<Sc: Scratch> std::fmt::Debug for Distinct<'_, Sc> {
 pub struct Collected {
     keys: u64,
     lengths: KeyLengths,
+    /// Every key read, as often as it was: a bound that holds whatever the keys.
+    read: KeyLengths,
+    /// Whether `keys` and `lengths` are a sketch's likelihood bound.
+    likely: bool,
+    /// Whether the sketch agreed with the sample ([`KeySketch::agrees`]).
+    agrees: bool,
     form: Form,
 }
 
@@ -1112,26 +1193,70 @@ enum Form {
     /// Integer keys in the bitmap, the largest `largest`: kept as a rank bitmap where
     /// the dense rule keeps it, else hashed.
     Dense { largest: Option<u32> },
-    /// Hashed, in `2^bits` parts.
-    Hashed { bits: u32 },
+    /// Hashed, in `2^bits` parts, or in as many as its sample may give.
+    Hashed { bits: Option<u32> },
 }
 
 impl Collected {
+    /// The figures of the keys read, `read`, in the hashed form: what holds whatever
+    /// the keys when the sample was not made.
+    fn of_read(read: KeyLengths) -> Self {
+        Self {
+            keys: read.keys(),
+            lengths: read,
+            read,
+            likely: false,
+            agrees: true,
+            form: Form::Hashed { bits: None },
+        }
+    }
+
     /// The distinct keys: exact from the bitmap of integer keys, or while the sketch
-    /// keeps them all; else a bound, four standard deviations above.
+    /// keeps them all; else a likelihood bound, four standard deviations above for keys
+    /// chosen with no regard to the hash ([`likely`](Self::likely)).
     #[must_use]
     pub fn keys(&self) -> u64 {
         self.keys
     }
 
-    /// The keys of a hashed form counted as `keys` keys of `lengths`, which bound them
-    /// too: a bitmap's keys are exact.
+    /// Whether the figures are a sketch's likelihood bound, which keys chosen against
+    /// the hash can break; else they hold whatever the keys: exact, or those of every
+    /// key read.
+    #[must_use]
+    pub fn likely(&self) -> bool {
+        self.likely
+    }
+
+    /// The same keys counted by what holds whatever they are: every key read, as often
+    /// as it was. A bitmap's keys are exact.
+    #[must_use]
+    pub fn sure(&self) -> Self {
+        match self.form {
+            Form::Dense { .. } => *self,
+            Form::Hashed { .. } if !self.likely => *self,
+            Form::Hashed { .. } => Self {
+                keys: self.read.keys(),
+                lengths: self.read,
+                likely: false,
+                ..*self
+            },
+        }
+    }
+
+    /// The keys of a hashed form counted as `keys` keys of `lengths`, exact counts of
+    /// every key that bound them too; a sketch's exact figures may be lower. A bitmap's
+    /// keys are exact.
     pub(crate) fn with(&self, keys: u64, lengths: KeyLengths) -> Self {
         match self.form {
             Form::Dense { .. } => *self,
             Form::Hashed { .. } => Self {
-                keys: keys.min(self.keys),
+                keys: if self.likely {
+                    keys
+                } else {
+                    keys.min(self.keys)
+                },
                 lengths,
+                likely: false,
                 ..*self
             },
         }
@@ -1151,8 +1276,8 @@ impl Collected {
                 )
             }
             Form::Hashed { bits } => (
-                hashed_resident(keys, Some(bits)),
-                hashed_least(&self.lengths, Some(bits)).building,
+                hashed_resident(keys, bits),
+                hashed_least(&self.lengths, bits).building,
             ),
         }
     }
@@ -1193,27 +1318,36 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
     }
 
     /// What the read found of the distinct keys: their count and lengths, exact from
-    /// the bitmap of integer keys, else a bound from a sketch of the keys read, and the
-    /// form the dictionary takes.
+    /// the bitmap of integer keys, else from a sketch of the keys read, exact or a
+    /// likelihood bound, and the form the dictionary takes.
     #[must_use]
     pub fn collected(&self) -> Collected {
         if let Some(dense) = &self.dense {
             let (keys, largest) = dense.count_and_max();
+            let lengths = KeyLengths::uniform(keys, 8);
             return Collected {
                 keys,
-                lengths: KeyLengths::uniform(keys, 8),
+                lengths,
+                read: lengths,
+                likely: false,
+                agrees: true,
                 form: Form::Dense { largest },
             };
         }
-        let (keys, lengths) = self
-            .sketch
-            .as_ref()
-            .map_or_else(|| (0, KeyLengths::default()), |(s, _)| s.distinct());
+        let sketch = &self.sketch.0;
+        let (keys, lengths) = sketch.distinct();
+        let mut sampled = KeyLengths::default();
+        for item in &self.sample.items {
+            sampled.add(widen(item.3));
+        }
         let bits = part_bits_for(widen(self.sample.items.len()) << SAMPLE_BITS);
         Collected {
             keys,
             lengths,
-            form: Form::Hashed { bits },
+            read: sketch.read(),
+            likely: !sketch.kept_all(),
+            agrees: sketch.agrees(&sampled, 1 << SAMPLE_BITS),
+            form: Form::Hashed { bits: Some(bits) },
         }
     }
 
@@ -1227,7 +1361,8 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
     /// [`DictionaryError::Uneven`] if a unit holds far more than its share (retry with
     /// another seed in each case); budget, read and scratch errors.
     pub fn build(mut self) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
-        self.sketch = None;
+        self.sketch.0 = KeySketch::default();
+        self.sketch.1.shrink_to(0);
         if self.dense.is_some() {
             self.build_dense()
         } else {
@@ -1243,6 +1378,20 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let unit_bits = part_bits.min(FINE_BITS);
         let units = 1_usize << unit_bits;
         let fine_per_unit = FINE >> unit_bits;
+        let mut unit_sampled = vec![0_u64; units];
+        for (h, ..) in &self.sample.items {
+            unit_sampled[top_bits(h.hi, unit_bits)] += 1 << SAMPLE_BITS;
+        }
+        // A unit's keys follow their hashes, and the budget is planned for each unit's
+        // share four standard deviations above its mean: a sample that puts a unit four
+        // standard deviations above its share of the sample (a binomial count), as
+        // crafted keys can, is hashed again with the next seed, before anything is made
+        // for the phases.
+        let mean = sampled.div_ceil(widen(units));
+        let share = (mean + 4 * ceil_sqrt(mean - mean / widen(units)) + 4) << SAMPLE_BITS;
+        if unit_sampled.iter().any(|&keys| keys > share) {
+            return Err(DictionaryError::Uneven);
+        }
         // Every phase splits its work into tasks of about this many bytes; the split
         // follows the budget and never changes the result.
         let task_bytes = (self.accountant.available() / 8).clamp(1 << 20, 1 << 30);
@@ -1294,17 +1443,6 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
             .map(|_| Spill::new(self.scratch, "id dictionary order bucket"))
             .collect::<std::io::Result<Vec<_>>>()?;
         let mut bucket_counts = vec![0_u64; bucket_count];
-        let mut unit_sampled = vec![0_u64; units];
-        for (h, ..) in &self.sample.items {
-            unit_sampled[top_bits(h.hi, unit_bits)] += 1 << SAMPLE_BITS;
-        }
-        // A unit's keys follow their hashes, and the budget is planned for each unit's
-        // share four standard deviations above its mean: a sample that puts a unit far
-        // above that, as crafted keys can, is hashed again with the next seed.
-        let share = above(sampled.div_ceil(widen(units))) << SAMPLE_BITS;
-        if unit_sampled.iter().any(|&keys| keys > share) {
-            return Err(DictionaryError::Uneven);
-        }
         in_rounds(
             self.accountant,
             DISTINCT_KEYS,

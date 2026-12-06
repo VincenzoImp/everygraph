@@ -22,7 +22,7 @@ use everygraph_ingest::build::{
     BuildOptions, Cut, Duplicates, GraphOptions, Identifiers, MappedRows, Progress, Sample, Silent,
     Transposition, build, check,
 };
-use everygraph_ingest::hooks::open_with_chunk;
+use everygraph_ingest::hooks::{key_hash, open_with_chunk};
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
 use everygraph_ingest::text::{Header, TextOptions};
 use proptest::prelude::*;
@@ -185,13 +185,6 @@ impl Case {
             let line = format!("5000000000 1{}", columns(self.rows));
             text.extend_from_slice(line.as_bytes());
         }
-        let reader = open_with_chunk(
-            MemorySource::new(&text[..]),
-            &text_options(&text),
-            self.block,
-        )
-        .unwrap();
-        let sample = Sample::of(&reader).unwrap().unwrap();
         let graph = GraphOptions {
             directed: self.directed,
             duplicates: shape.duplicates,
@@ -202,12 +195,19 @@ impl Case {
         if matches!(self.names, Names::Text { .. }) {
             options.ids = options.ids.with_kind(KeyKind::Bytes);
         }
-        let input = BuildInput {
-            sample,
-            options,
-            python: "eg.read(\"e.txt\", ".to_owned(),
-        };
+        let input = input_of(&text, self.block, options);
         (text, input)
+    }
+}
+
+/// The input the planner reads of `text`, read in blocks of `block` bytes, built with
+/// `options`.
+fn input_of(text: &[u8], block: usize, options: BuildOptions) -> BuildInput {
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
+    BuildInput {
+        sample: Sample::of(&reader).unwrap().unwrap(),
+        options,
+        python: "eg.read(\"e.txt\", ".to_owned(),
     }
 }
 
@@ -685,6 +685,78 @@ fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_ar
             done == Built::Done(unlimited(&text, c.block, &input, c.cores)),
             "{c:?} at {budget}: {done:?}"
         );
+    }
+}
+
+/// Builds of `text`, text identifiers read in blocks of `block` bytes on `cores` threads,
+/// from the least they are admitted in: each budget a checkpoint names is larger and is
+/// built in turn, and the last completes with the bytes of a build with no limit.
+fn completes_from_its_least(text: &[u8], block: usize, cores: usize) {
+    let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
+    options.ids = options.ids.with_kind(KeyKind::Bytes);
+    let input = input_of(text, block, options);
+    let mut budget = admitted_least(&input, cores);
+    for _ in 0..4 {
+        match gated(text, block, &input, cores, budget) {
+            Built::Done(bytes) => {
+                assert!(
+                    bytes == unlimited(text, block, &input, cores),
+                    "at {budget}"
+                );
+                return;
+            }
+            Built::AtCut { needs, .. } if needs > budget => budget = needs,
+            other => panic!("at {budget}: {other:?}"),
+        }
+    }
+    panic!("no budget named completes");
+}
+
+/// Text whose first block of 64 KiB names 2 identifiers (`a b` repeated), then the
+/// identifiers `k<i>` of `0..n` that `keep` keeps, `len(i)` bytes long, in rows of two.
+fn after_two(n: u64, len: impl Fn(u64) -> usize, keep: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let mut text = b"a b\n".repeat(16 << 10);
+    let mut row = Vec::new();
+    for i in 0..n {
+        let mut key = format!("k{i}").into_bytes();
+        key.resize(len(i).max(key.len()), b'x');
+        if keep(&key) {
+            row.push(key);
+        }
+        if row.len() == 2 {
+            text.extend_from_slice(&row.join(&b' '));
+            text.push(b'\n');
+            row.clear();
+        }
+    }
+    text
+}
+
+/// Identifiers chosen against the dictionary's hash with seed 0, whose first block names
+/// 2 (probes (a) and (b) of the review of PR #744, on 2 threads in blocks of 64 KiB):
+/// the sketch of the distinct identifiers is read again with the next seed, and every
+/// budget named completes. Before, the build was refused inside the dictionary's passes
+/// at the budget named once the identifiers were read: (a) 150,000 identifiers, those
+/// whose hash has its top bit set, which the sketch counted as 8,478 ("65536 bytes
+/// needed for id dictionary distinct keys but only 0 bytes"); (b) 300,000, one in six
+/// of 1,000 bytes and those whose hash is in the lowest 1/32 left out, so that no long
+/// one was in the sketch ("11229912 bytes needed for id dictionary write buffers").
+/// (c) 400,000, those whose hash has its top bit set with seeds 0 to 2: every seed
+/// disagrees, and the build is planned from the identifiers read and built with seed 3
+/// (with seed 2, all of them fell in one unit of phase B).
+#[test]
+fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
+    let hi = |key: &[u8], seed| key_hash(key, seed).0;
+    let top = after_two(150_000, |_| 0, |k| hi(k, 0) >> 63 == 1);
+    let len = |i: u64| if i % 6 == 0 { 1_000 } else { 0 };
+    let long_hidden = after_two(300_000, len, |k| k.len() < 1_000 || hi(k, 0) >> 59 != 0);
+    let every_seed = after_two(
+        400_000,
+        |_| 0,
+        |k| (0..3).all(|seed| hi(k, seed) >> 63 == 1),
+    );
+    for text in [top, long_hidden, every_seed] {
+        completes_from_its_least(&text, 64 << 10, 2);
     }
 }
 

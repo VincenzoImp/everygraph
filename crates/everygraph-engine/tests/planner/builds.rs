@@ -963,6 +963,55 @@ fn builds_complete_at_every_budget_from_their_least() {
     }
 }
 
+/// A build whose first block names 2 identifiers, of an input that names 100,000, is
+/// decided once its identifiers are read, where its dictionary's passes bind: at the
+/// least it is admitted in, it is refused there with the least that reaches its cut; a
+/// byte below that least it is refused there again; at it, on 2 threads in blocks of
+/// 64 KiB, the build completes with the bytes of a build with no limit. Seeded bug: with
+/// the passes planned an eighth short from there (`building -= building / 8` in
+/// `Identifiers::needs`), the build fails inside them at the least named.
+#[test]
+fn a_build_whose_dictionary_binds_once_its_identifiers_are_read_completes_at_the_least_named() {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::KeyKind;
+    let (block, cores) = (64 << 10, 2);
+    let mut text = b"a b\n".repeat(block / 4);
+    for i in (0..100_000).step_by(2) {
+        text.extend_from_slice(format!("n{i} n{}\n", i + 1).as_bytes());
+    }
+    let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
+    let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
+    options.ids = options.ids.with_kind(KeyKind::Bytes);
+    let input = BuildInput {
+        sample: Sample::of(&reader.unwrap()).unwrap().unwrap(),
+        options,
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    let least = admitted_least(&input, cores);
+    let at = gated(&text, block, &input, cores, least);
+    let Built::AtCut(Named {
+        identifiers: true,
+        needs,
+        exact: false,
+        ..
+    }) = at
+    else {
+        panic!("at {least}: {at:?}");
+    };
+    let below = gated(&text, block, &input, cores, needs - 1);
+    assert!(
+        matches!(below, Built::AtCut(Named { identifiers: true, needs: n, .. }) if n == needs),
+        "at {}: {below:?}",
+        needs - 1
+    );
+    let done = gated(&text, block, &input, cores, needs);
+    assert!(
+        done == Built::Done(unlimited(&text, block, &input, cores)),
+        "at {needs}: {done:?}"
+    );
+}
+
 /// A directed build with its in-adjacency, the default, is decided at the transposition's
 /// cut, its second checkpoint: refused at its first cut, it names the least the
 /// out-adjacency needs and does not call it exact; there the transposition's cut refuses

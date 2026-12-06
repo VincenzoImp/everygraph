@@ -421,7 +421,7 @@ const INGEST_PHASES: &[&str] = &["(before any reservation)"];
 /// allocator still finds in the ingest's phases is the plan's sample of the first block
 /// (`Sample::of`), before any reservation ([`INGEST_PHASES`]): the block's text, its rows
 /// parsed whole and a hash of each identifier, 15.7 MB on `sparse text ids` at 2^18 and
-/// 2^20 nodes, where the first block is a whole 4 MiB (exploratory, PR of slice 2b of
+/// 2^20 nodes, where the first block is a whole 4 MiB (exploratory, PR #744, slice 2 of
 /// #711). It is freed before the build begins, so the control group's anonymous memory
 /// holds what the allocator keeps of it: at most 2.9 MiB beyond `reserve(4, 0, 0)` on
 /// `random` at 2^22 nodes in three nightly runs (CI runs 47523423506, 47529120248,

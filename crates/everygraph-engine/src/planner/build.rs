@@ -11,11 +11,14 @@
 //! which its elastic holders (the dictionary, the items) use. Once it has read its input
 //! and collected its distinct identifiers, before it builds their dictionary, it is
 //! planned again with what the read found ([`BuildPlan::identified`]): it goes on with its
-//! claim whole, or it is refused there with the least that reaches its cut. Its cut is
-//! its checkpoint (P-22): there it has counted the input's distinct identifiers and the
-//! items of each node, and it is planned again with them ([`BuildPlan::counted`]): it goes on, its
-//! claim lowered to the plan of what it counted, or it is refused there with the exact
-//! smallest budget ([`Checkpoint`]). The transposition that writes the in-adjacency of a
+//! claim whole, or it is refused there with the least that reaches its cut. The count
+//! found there may be a sketch's likelihood bound, which identifiers chosen against the
+//! hash can break: when the dictionary then fails on its budget, the build is planned
+//! again with what holds whatever the identifiers, and refused with that least. Its cut
+//! is its checkpoint (P-22): there it has counted the input's distinct identifiers and
+//! the items of each node, and it is planned again with them ([`BuildPlan::counted`]): it
+//! goes on, its claim lowered to the plan of what it counted, or it is refused there with
+//! the exact smallest budget ([`Checkpoint`]). The transposition that writes the in-adjacency of a
 //! directed graph counts its own items once the out-adjacency is written: its cut is a
 //! second checkpoint ([`BuildPlan::transposed`]), where the claim is lowered or the build
 //! is refused with the exact smallest budget; until then the build keeps its claim, and a
@@ -576,6 +579,9 @@ pub struct Checkpoint<'a> {
     memory: &'a Memory,
     progress: &'a dyn Progress,
     identified: OnceLock<BuildPlan>,
+    /// The plan with figures of the identifiers that hold whatever they are, made when
+    /// the build failed on its budget after `identified`, a sketch's.
+    replanned: OnceLock<BuildPlan>,
     counted: OnceLock<BuildPlan>,
     transposed: OnceLock<BuildPlan>,
 }
@@ -590,6 +596,7 @@ impl<'a> Checkpoint<'a> {
             memory,
             progress,
             identified: OnceLock::new(),
+            replanned: OnceLock::new(),
             counted: OnceLock::new(),
             transposed: OnceLock::new(),
         }
@@ -600,13 +607,15 @@ impl<'a> Checkpoint<'a> {
     pub fn refusal(&self) -> Option<&Refusal> {
         (self.transposed.get().and_then(BuildPlan::refusal))
             .or_else(|| self.counted.get()?.refusal())
-            .or_else(|| self.identified.get()?.refusal())
+            .or_else(|| self.identified()?.refusal())
     }
 
-    /// The plan of the build with what its read found, once it has read its input.
+    /// The plan of the build with what its read found, once it has read its input; when
+    /// its dictionary then failed on its budget, with what holds whatever the
+    /// identifiers.
     #[must_use]
     pub fn identified(&self) -> Option<&BuildPlan> {
-        self.identified.get()
+        self.replanned.get().or_else(|| self.identified.get())
     }
 
     /// The plan of the build with what it counted, once it has reached its cut.
@@ -628,6 +637,10 @@ impl std::fmt::Debug for Checkpoint<'_> {
             .field(
                 "identified",
                 &self.identified.get().map(BuildPlan::peak_bytes),
+            )
+            .field(
+                "replanned",
+                &self.replanned.get().map(BuildPlan::peak_bytes),
             )
             .field("counted", &self.counted.get().map(BuildPlan::peak_bytes))
             .field(
@@ -660,13 +673,21 @@ impl Progress for Checkpoint<'_> {
     }
 
     fn identifiers(&self, read: &Identifiers) -> Result<(), InsufficientBudget> {
-        let identified = self.identified.get_or_init(|| self.plan.identified(read));
-        debug_assert!(
-            everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
-                .saturating_sub(read.available())
-                <= identified.stages.first().map_or(0, Stage::least),
-            "what the ledger holds once the identifiers are collected is in its stage"
-        );
+        let mut first = false;
+        let mut identified = self.identified.get_or_init(|| {
+            first = true;
+            self.plan.identified(read)
+        });
+        if first {
+            debug_assert!(
+                everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
+                    .saturating_sub(read.available())
+                    <= identified.stages.first().map_or(0, Stage::least),
+                "what the ledger holds once the identifiers are collected is in its stage"
+            );
+        } else {
+            identified = self.replanned.get_or_init(|| self.plan.identified(read));
+        }
         if identified.fits() {
             return Ok(());
         }

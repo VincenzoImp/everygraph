@@ -171,7 +171,7 @@
 mod build;
 mod dense;
 mod dict;
-mod hash;
+pub(crate) mod hash;
 mod kind;
 mod lengths;
 mod mphf;

@@ -388,8 +388,8 @@ pub struct Identifiers {
 }
 
 impl Identifiers {
-    /// The input's distinct identifiers: exact, or a bound four standard deviations
-    /// above ([`Collected::keys`]).
+    /// The input's distinct identifiers: exact, a likelihood bound four standard
+    /// deviations above, or the identifiers read ([`Collected::keys`]).
     #[must_use]
     pub fn nodes(&self) -> u64 {
         self.keys.keys()

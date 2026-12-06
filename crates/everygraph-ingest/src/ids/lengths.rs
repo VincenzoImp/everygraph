@@ -7,7 +7,7 @@
 
 use everygraph_core::widen;
 
-use super::build::above;
+use super::build::{above, below, ceil_sqrt};
 
 /// A key of `len` bytes is counted in bin `bit length of len`: 0 to 17 (65,536 bytes).
 const BINS: usize = 18;
@@ -163,30 +163,41 @@ impl KeyLengths {
 
 /// Keys a [`KeySketch`] keeps: the distinct keys of the smallest hashes.
 const SKETCH_KEYS: usize = 4096;
+/// Entries a [`KeySketch`] takes before it sorts them in with the ones it keeps.
+const SKETCH_PENDING: usize = 1024;
 /// The low bits of a sketch's entry that hold the key's length.
 const LENGTH: u64 = (1 << 17) - 1;
 /// What a [`KeySketch`] holds.
-pub(crate) const SKETCH_BYTES: u64 = (SKETCH_KEYS * 8) as u64;
+pub(crate) const SKETCH_BYTES: u64 = ((SKETCH_KEYS + SKETCH_PENDING) * 8) as u64;
 
 /// The distinct keys of an input as it is read, and their lengths: the
 /// [`SKETCH_KEYS`] keys of the smallest hashes (a "k minimum values" sketch, Bar-Yossef et
-/// al., 2002), each a hash with its length in its low bits, and the longest key of each
-/// bin. What it gives depends on the keys alone, not on how they are spread over the
-/// sketches merged, nor on their order: the same at any thread count and any budget.
+/// al., 2002), each a hash with its length in its low bits, and the count, bytes and
+/// longest of every key read in each length bin. What it gives depends on the keys alone,
+/// not on how they are spread over the sketches merged, nor on their order: the same at
+/// any thread count and any budget.
+///
+/// Its figures beyond the keys it keeps are a likelihood bound: they hold four standard
+/// deviations above for keys whose hashes are independent of how they were chosen. Keys
+/// chosen against the hash can make them too low; [`agrees`](Self::agrees) checks them
+/// against an independent sample, and the keys read bound them whatever the keys
+/// ([`read`](Self::read)).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KeySketch {
-    /// Sorted, distinct, at most [`SKETCH_KEYS`].
+    /// The entries kept, sorted and distinct, at most [`SKETCH_KEYS`], then the ones taken
+    /// since, at most [`SKETCH_PENDING`].
     entries: Vec<u64>,
-    longest: [u64; BINS],
-    /// The bins any key fell in, one bit each.
-    seen: u32,
+    /// The entries kept, at the front.
+    kept: usize,
+    /// Every key counted, as often as it was.
+    read: KeyLengths,
 }
 
 impl KeySketch {
-    /// An empty sketch, with room for every entry it keeps.
+    /// An empty sketch, with room for every entry it takes.
     pub(crate) fn new() -> Self {
         Self {
-            entries: Vec::with_capacity(SKETCH_KEYS),
+            entries: Vec::with_capacity(SKETCH_KEYS + SKETCH_PENDING),
             ..Self::default()
         }
     }
@@ -196,25 +207,38 @@ impl KeySketch {
         self.entries.capacity()
     }
 
-    /// Counts a key of hash `hash` and `len` bytes.
+    /// Counts a key of hash `hash` and `len` bytes. An entry is moved a bounded number of
+    /// times whatever the order of the keys: entries taken wait until
+    /// [`SKETCH_PENDING`] have come, then are sorted in.
     pub(crate) fn add(&mut self, hash: u64, len: u64) {
-        let b = bin(len);
-        self.longest[b] = self.longest[b].max(len);
-        self.seen |= 1 << b;
+        self.read.add(len);
         let entry = hash & !LENGTH | len.min(LENGTH);
-        if self.entries.len() == SKETCH_KEYS && self.entries.last().is_some_and(|&l| entry >= l) {
+        let kept = &self.entries[..self.kept];
+        if self.kept == SKETCH_KEYS && kept.last().is_some_and(|&l| entry >= l)
+            || kept.binary_search(&entry).is_ok()
+        {
             return;
         }
-        if let Err(at) = self.entries.binary_search(&entry) {
-            if self.entries.len() == SKETCH_KEYS {
-                self.entries.pop();
-            }
-            self.entries.insert(at, entry);
+        self.entries.push(entry);
+        if self.entries.len() == SKETCH_KEYS + SKETCH_PENDING {
+            self.settle();
         }
     }
 
-    /// Counts the keys of `other` too, through `spare`, a buffer as large as a sketch.
-    pub(crate) fn merge(&mut self, other: &Self, spare: &mut Vec<u64>) {
+    /// Sorts the entries taken in with the ones kept: [`distinct`](Self::distinct) and
+    /// [`agrees`](Self::agrees) read a settled sketch.
+    pub(crate) fn settle(&mut self) {
+        self.entries.sort_unstable();
+        self.entries.dedup();
+        self.entries.truncate(SKETCH_KEYS);
+        self.kept = self.entries.len();
+    }
+
+    /// Counts the keys of `other` too, through `spare`, a buffer of [`SKETCH_KEYS`]
+    /// entries.
+    pub(crate) fn merge(&mut self, other: &mut Self, spare: &mut Vec<u64>) {
+        self.settle();
+        other.settle();
         spare.clear();
         let (mut a, mut b) = (
             self.entries.iter().peekable(),
@@ -242,18 +266,29 @@ impl KeySketch {
             spare.push(next);
         }
         std::mem::swap(&mut self.entries, spare);
-        for (l, o) in self.longest.iter_mut().zip(other.longest) {
-            *l = (*l).max(o);
-        }
-        self.seen |= other.seen;
+        self.kept = self.entries.len();
+        self.read.merge(&other.read);
+    }
+
+    /// Whether it kept every distinct key counted: its figures are then exact.
+    pub(crate) fn kept_all(&self) -> bool {
+        self.entries.len() < SKETCH_KEYS
+    }
+
+    /// Every key counted, as often as it was: a bound of the distinct keys and their
+    /// lengths that holds whatever the keys.
+    pub(crate) fn read(&self) -> KeyLengths {
+        self.read
     }
 
     /// The distinct keys counted and their lengths: exact when the sketch kept all of
-    /// them; else a bound, four standard deviations above. The count then follows from
-    /// the largest hash kept, `(k + 4 √k + 4) · 2^64 / h_k`, and the keys of each bin
-    /// from those kept in it, four standard deviations above their share; their bytes
-    /// are as many keys of the mean length kept in the bin, at most of its longest key.
+    /// them; else a likelihood bound, four standard deviations above. The count then
+    /// follows from the largest hash kept, `(k + 4 √k + 4) · 2^64 / h_k`, and the keys of
+    /// each bin from those kept in it, four standard deviations above their share; their
+    /// bytes are as many keys of the mean length kept in the bin, four standard
+    /// deviations above, at most of its longest key. No figure is above the keys read.
     pub(crate) fn distinct(&self) -> (u64, KeyLengths) {
+        debug_assert_eq!(self.kept, self.entries.len(), "a settled sketch");
         let mut kept = KeyLengths::default();
         for &e in &self.entries {
             kept.add(e & LENGTH);
@@ -264,26 +299,69 @@ impl KeySketch {
         let k = widen(SKETCH_KEYS);
         let keys =
             u64::try_from((u128::from(above(k)) << 64) / u128::from((last & !LENGTH).max(1)))
-                .unwrap_or(u64::MAX);
+                .unwrap_or(u64::MAX)
+                .min(self.read.keys());
         let mut lengths = KeyLengths::default();
-        for (i, (b, k_bin)) in lengths.bins.iter_mut().zip(kept.bins).enumerate() {
-            if self.seen & (1 << i) == 0 {
+        for (i, ((b, k_bin), read)) in lengths
+            .bins
+            .iter_mut()
+            .zip(kept.bins)
+            .zip(self.read.bins)
+            .enumerate()
+        {
+            if read.keys == 0 {
                 continue;
             }
-            let longest = self.longest[i];
-            let count = ratio(keys, above(k_bin.keys), k).min(keys);
+            let count = ratio(keys, above(k_bin.keys), k).min(read.keys);
+            // The mean length kept, four standard deviations above: the lengths of a bin
+            // lie within its range.
+            let range = read.longest.saturating_sub((1 << i) >> 1);
             let bytes = if k_bin.keys > 0 {
-                ratio(k_bin.bytes, count, k_bin.keys)
+                ratio(k_bin.bytes, count, k_bin.keys).saturating_add(ratio(
+                    count,
+                    2 * range,
+                    ceil_sqrt(k_bin.keys),
+                ))
             } else {
                 u64::MAX
             };
             *b = Bin {
                 keys: count,
-                bytes: bytes.min(count.saturating_mul(longest)),
-                longest,
+                bytes: bytes
+                    .min(count.saturating_mul(read.longest))
+                    .min(read.bytes),
+                longest: read.longest,
             };
         }
         (keys, lengths)
+    }
+
+    /// Whether the sketch agrees with `sampled`, the distinct keys whose hashes put them
+    /// in a share of `1 / d` independent of the sketch's hashes: the hashes it keeps
+    /// spread evenly below the largest, and the sample holds no more keys, nor keys or
+    /// bytes of any bin, than [`distinct`](Self::distinct) gives for its share, four
+    /// standard deviations above. Keys chosen so that the sketch counts too few fail it,
+    /// unless they are chosen against the sample's hashes too. A sketch that kept every
+    /// key agrees.
+    pub(crate) fn agrees(&self, sampled: &KeyLengths, d: u64) -> bool {
+        let (keys, lengths) = self.distinct();
+        let Some(&last) = self.entries.get(SKETCH_KEYS - 1) else {
+            return true;
+        };
+        // Below half the largest hash kept, half the others, as a binomial count.
+        let half = (last & !LENGTH) / 2;
+        let lower = widen(self.entries.partition_point(|&e| e & !LENGTH < half));
+        let mean = widen(SKETCH_KEYS - 1) / 2;
+        if !(below(mean)..=above(mean)).contains(&lower) || sampled.keys() > above(keys.div_ceil(d))
+        {
+            return false;
+        }
+        lengths.bins.iter().zip(&sampled.bins).all(|(b, s)| {
+            let mut one = KeyLengths::default();
+            one.bins[0] = *b;
+            let (keys, bytes) = one.share(d);
+            s.keys <= keys && s.bytes <= bytes
+        })
     }
 }
 
@@ -323,12 +401,41 @@ mod tests {
         z ^ (z >> 31)
     }
 
+    /// The sketch of the keys `0..n` of lengths `len`, as `keep` keeps them, spread over
+    /// four sketches, each key seen once or twice, one sketch taking its keys in
+    /// decreasing order of their hashes; and the lengths of the keys kept whose
+    /// independent hash puts them in a sample of 1 in 1,024.
+    fn sketched(
+        n: u64,
+        len: impl Fn(u64) -> u64,
+        keep: impl Fn(u64) -> bool,
+    ) -> (KeySketch, KeyLengths) {
+        let mut parts = [(); 4].map(|()| KeySketch::new());
+        let mut last: Vec<u64> = (0..n).filter(|&i| i % 4 == 3 && keep(i)).collect();
+        last.sort_unstable_by_key(|&i| std::cmp::Reverse(hash(i)));
+        let others = (0..n).chain((0..n).step_by(3)).filter(|i| i % 4 != 3);
+        for i in others.filter(|&i| keep(i)).chain(last) {
+            parts[usize::try_from(i % 4).unwrap()].add(hash(i), len(i));
+        }
+        let mut sketch = KeySketch::new();
+        let mut spare = Vec::with_capacity(SKETCH_KEYS);
+        for part in parts.iter_mut().rev() {
+            sketch.merge(part, &mut spare);
+        }
+        let mut sampled = KeyLengths::default();
+        for i in (0..n).filter(|&i| keep(i) && hash(!i).trailing_zeros() >= 10) {
+            sampled.add(len(i));
+        }
+        (sketch, sampled)
+    }
+
     /// A sketch bounds the distinct keys of any input and their lengths, whatever the
-    /// sketches its keys were spread over and however often each is seen: the count, the
-    /// keys of each bin and the bytes of the longest keys are at least the input's, and
-    /// exact while it keeps every key; the count is at most 15 % above. Inputs: a few
-    /// short keys; many, with a few hundred keys of 500 bytes among them, also first, the
-    /// order a phase-C bucket may take them in.
+    /// sketches its keys were spread over, however often each is seen and in whatever
+    /// order: the count, the keys of each bin and the bytes of the longest keys are at
+    /// least the input's, and exact while it keeps every key; the count is at most 15 %
+    /// above, and no figure is above the keys read. It agrees with an independent
+    /// sample. Inputs: a few short keys; many, with a few hundred keys of 500 bytes among
+    /// them, also first, the order a phase-C bucket may take them in.
     #[test]
     fn a_sketch_bounds_the_distinct_keys_and_their_lengths() {
         for (n, long) in [
@@ -343,26 +450,23 @@ mod tests {
             for i in 0..n {
                 exact.add(len(i));
             }
-            // Spread over four sketches, each key seen once or twice.
-            let mut parts = [(); 4].map(|()| KeySketch::new());
-            for i in (0..n).chain((0..n).step_by(3)) {
-                parts[usize::try_from(i * 7 % 4).unwrap()].add(hash(i), len(i));
-            }
-            let mut sketch = KeySketch::new();
-            let mut spare = Vec::with_capacity(SKETCH_KEYS);
-            for part in parts.iter().rev() {
-                sketch.merge(part, &mut spare);
-            }
+            let (sketch, sampled) = sketched(n, len, |_| true);
             let (keys, lengths) = sketch.distinct();
+            assert!(sketch.agrees(&sampled, 1 << 10), "{n} keys");
             if n < widen(SKETCH_KEYS) {
+                assert!(sketch.kept_all());
                 assert_eq!((keys, lengths), (n, exact), "{n} keys");
                 continue;
             }
             assert!((n..=n + n * 15 / 100).contains(&keys), "{n} keys: {keys}");
-            for (b, e) in lengths.bins.iter().zip(&exact.bins) {
+            for ((b, e), r) in lengths.bins.iter().zip(&exact.bins).zip(&sketch.read.bins) {
                 assert!(
                     b.keys >= e.keys && b.longest == e.longest,
                     "{n} keys: {b:?} {e:?}"
+                );
+                assert!(
+                    b.keys <= r.keys && b.bytes <= r.bytes,
+                    "{n} keys: {b:?} {r:?}"
                 );
             }
             for m in [1, long, long + 1, n / 1_000, n / 10] {
@@ -372,6 +476,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Keys chosen against the sketch's hash make it count too few, and it disagrees
+    /// with the sample: keys whose hash has its top bit set (the hashes kept crowd
+    /// above half the largest; the sample holds more keys than the count allows), and
+    /// one key in six of 1,000 bytes, those whose hash is in the lowest 1/32 left out
+    /// (no long key is kept: the sample holds more of them than the sketch's bin). The
+    /// review of PR #744 found both against the dictionary's hash (probes (a), (b)).
+    #[test]
+    fn a_sketch_of_keys_chosen_against_its_hash_disagrees_with_its_sample() {
+        let short = |i: u64| 6 + i % 9;
+        let (sketch, sampled) = sketched(150_000, short, |i| hash(i) >> 63 == 1);
+        assert!(sketch.distinct().0 < 10_000);
+        assert!(!sketch.agrees(&sampled, 1 << 10));
+        let len = |i: u64| if i % 6 == 0 { 1_000 } else { short(i) };
+        let hidden = |i: u64| i % 6 != 0 || hash(i) >> 59 != 0;
+        let (sketch, sampled) = sketched(300_000, len, hidden);
+        assert!(sketch.distinct().1.bins[bin(1_000)].keys < 1_000);
+        assert!(!sketch.agrees(&sampled, 1 << 10));
+    }
+
+    /// Counts that follow hashes are taken four standard deviations above and below
+    /// their mean at every mean, small ones too.
+    #[test]
+    #[allow(clippy::cast_precision_loss, reason = "means below 2^20")]
+    fn four_deviations_hold_at_small_means() {
+        for mean in 0_u64..1 << 20 {
+            let deviations = 4.0 * (mean as f64).sqrt() + 4.0;
+            assert!(above(mean) as f64 >= mean as f64 + deviations, "{mean}");
+            assert!(
+                below(mean) as f64 <= (mean as f64 - deviations).max(0.0),
+                "{mean}"
+            );
+        }
+        assert_eq!(above(7), 7 + 4 * 3 + 4);
     }
 
     #[test]

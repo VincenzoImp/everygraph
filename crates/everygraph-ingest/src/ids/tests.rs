@@ -1407,6 +1407,141 @@ fn keys_whose_hashes_fall_in_one_unit_build_in_their_least() {
     assert_eq!(builds_in_its_least(keys), Ok(()));
 }
 
+/// A source of keys that records what it is told of them once collected, and refuses
+/// its budget there when `refuse` says so.
+struct Told {
+    keys: Keys,
+    told: Mutex<Vec<Collected>>,
+    refuse: fn(&Collected) -> bool,
+}
+
+impl Told {
+    fn new(keys: Vec<In>, refuse: fn(&Collected) -> bool) -> Self {
+        Self {
+            keys: Keys {
+                column: ColumnType::Utf8,
+                keys,
+                chunk: 4096,
+            },
+            told: Mutex::new(Vec::new()),
+            refuse,
+        }
+    }
+
+    /// What it was told, as (keys, likely) pairs.
+    fn told(&self) -> Vec<(u64, bool)> {
+        let told = self.told.lock().unwrap();
+        told.iter().map(|c| (c.keys(), c.likely())).collect()
+    }
+}
+
+impl KeySource for Told {
+    fn column(&self) -> ColumnType {
+        self.keys.column()
+    }
+
+    fn chunks(&self) -> usize {
+        self.keys.chunks()
+    }
+
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        self.told.lock().unwrap().push(*keys);
+        if (self.refuse)(keys) {
+            return Err(DictionaryError::Budget(InsufficientBudget::new(
+                "told",
+                keys.keys(),
+                0,
+            )));
+        }
+        Ok(())
+    }
+
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        self.keys.read_chunk(chunk, f)
+    }
+}
+
+/// `n` text keys `k<i>` whose seed-0 hash `keep` accepts.
+fn crafted(n: usize, keep: impl Fn(hash::KeyHash) -> bool) -> Vec<In> {
+    (0_u64..)
+        .map(|i| format!("k{i}"))
+        .filter(|k| keep(hash::KeyHash::of(k.as_bytes(), 0)))
+        .take(n)
+        .map(text)
+        .collect()
+}
+
+/// A sketch whose keys were chosen against its hash disagrees with the sample, and the
+/// keys are read again with the next seed; when every seed of the sketch disagrees, the
+/// source is told what holds whatever the keys, the keys read, and the dictionary is
+/// built with the next seed. Keys whose seed-0 hash
+/// has its top bit set: the sketch counted 8,478 of 75,000 (probe (a) of the review of
+/// PR #744); with the top bit set for seeds 0 to 2 too, every seed disagrees. Each
+/// dictionary is built, and the source told once.
+#[test]
+fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
+    let n = 75_000;
+    let top = |h: u64| h >> 63 == 1;
+    let source = Told::new(crafted(n, |h| top(h.hi)), |_| false);
+    let options = BuildOptions::default().with_kind(KeyKind::Bytes);
+    let unlimited = Budget::unlimited();
+    let built = build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
+    assert_eq!(built.dictionary.len(), u32::try_from(n).unwrap());
+    let told = source.told();
+    let n = u64::try_from(n).unwrap();
+    assert!(
+        matches!(told[..], [(keys, true)] if (n..n + n * 15 / 100).contains(&keys)),
+        "{told:?}"
+    );
+    let every_seed = |k: &In| match k {
+        In::Bytes(b) => (0..3).all(|seed| top(hash::KeyHash::of(b, seed).hi)),
+        _ => false,
+    };
+    let keys: Vec<In> = crafted(4 * 15_000, |h| top(h.hi))
+        .into_iter()
+        .filter(every_seed)
+        .collect();
+    let read = u64::try_from(keys.len()).unwrap();
+    let source = Told::new(keys, |_| false);
+    build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
+    assert_eq!(source.told(), [(read, false)]);
+}
+
+/// Keys chosen against both halves of the seed-0 hash pass the sketch's checks with a
+/// count far too low: most have a hash above 2^61 and none of them is in the sample, a
+/// few thousand spread below it. In the least the sketch's count names the dictionary
+/// fails on its budget, and the source is told again what holds whatever the keys, the
+/// keys read: its refusal ends the build.
+#[test]
+fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
+    let (many, few) = (200_000, 6_000);
+    let low = |h: hash::KeyHash| h.hi >> 61 == 0;
+    let mut keys = crafted(many, |h| !low(h) && h.lo.trailing_zeros() < 10);
+    keys.extend(crafted(few, low));
+    let read = lengths_of(&keys).keys();
+    let options = BuildOptions::default().with_kind(KeyKind::Bytes);
+    let believed = Told::new(keys.clone(), |_| false);
+    build_dictionary(&believed, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
+    let sketch = *believed.told.lock().unwrap().first().unwrap();
+    assert!(
+        sketch.likely() && sketch.keys() < read / 2,
+        "{:?}",
+        believed.told()
+    );
+    let budget = Budget::new(sketch.needs().1);
+    let source = Told::new(keys, |c| !c.likely());
+    let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
+    assert!(
+        matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
+        "{failed:?}"
+    );
+    assert_eq!(source.told(), [(sketch.keys(), true), (read, false)]);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
     /// A dictionary builds in the least its model names (`build::hashed_least`,
