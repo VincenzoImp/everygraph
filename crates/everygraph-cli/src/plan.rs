@@ -64,6 +64,8 @@ impl Plan {
             ),
         };
         let asked = args.common.memory.as_ref();
+        let threads = args.common.threads.unwrap_or(machine.cores).get();
+        crate::machine::within(asked, machine.memory.as_ref(), threads)?;
         let memory = match (asked, machine.memory) {
             (Some(given), _) => Some((given.bytes, given.origin)),
             // Where the system reports no memory figure, the least of a build is not a

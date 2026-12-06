@@ -443,7 +443,7 @@ Rules for the lines:
 | `columns` | each used column `name → role` · `ignored:` the rest | `a → source · b → target` first when they were detected rather than given; more than three ignored columns are counted: `ignored: 12 columns` |
 | `machine` | physical cores · memory installed (free) · free disk where scratch and output go | `(8.0 GB allowed by the container)` in place of the free figure when a limit is lower; a figure the platform does not report is left out, never shown as 0 |
 | `budget` | size `memory` (where it came from) | `(default)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap`; at the default of a system that reports no memory figure (P-11), the second line `the smallest that fits: the system reports no memory figure`; at a default of 0 because less than the process's reserve is free (P-11), the second line `the 30 MB free now is less than the process's reserve` |
-| `plan` | regime `—` reason | § 3.2 |
+| `plan` | regime `—` reason | § 3.2; a line past 80 columns breaks between clauses, after a `,` or a `;`, and goes on under the value (E16, E17 of `design/preview/explain.md`) |
 | `needs` | `peak` memory · scratch, and `in` its root when that is not the default (`61 GB scratch in /data/tmp`) · `result` size; never a time (P-19) | `no scratch` when none; `result 1.7 GB in transfers.eg` when the result is stored inside the graph file |
 
 - **P-10** The summary states rules and estimates, never a count that needs the whole
@@ -464,7 +464,10 @@ Rules for the lines:
     the system's figure of what is available is an estimate. Taking only this reserve
     off what is available is a *placeholder*, accepted only if the validation matrix
     (#426) finds that the default leaves the other processes enough. When less than the
-    reserve is free, the default is 0 and the `budget` line says why.
+    reserve is free, the default is 0 and the `budget` line says why; a refusal for the
+    process's own memory says it in its sentence: `Everygraph needs 50.3 MB for the
+    process's reserve on 16 threads. The default budget is 0 B: the 19 MB free now is
+    less than the process's reserve.` (E11 of `design/preview/explain.md`).
   - Linux, macOS and Windows report these figures. On a system that reports none, the
     default is the smallest budget that fits the plan on its threads, and the plan says
     why on its `budget` line; a graph file's edges then stay on disk. A read, whose
@@ -2308,7 +2311,9 @@ Three patterns, and no others.
 - **M-2** Under `Ways forward:` each line is indented four spaces. An option of the same
   command is shown alone (`--memory 6GB`), with its consequence in a second column
   starting at column 29; a different command is shown in full; a way that is not a
-  command is a short phrase.
+  command is a short phrase. A consequence too long for its line breaks between
+  clauses, after a `,` or a `;`, when each clause fits, else between words, and goes on
+  under itself (E18 of `design/preview/explain.md`).
 - **M-3** In Python the same error is an exception. The class name stands where the
   headline stands, the ways forward are calls, and `str()` of the exception is the whole
   text, so a log or a traceback carries everything:
@@ -2553,7 +2558,7 @@ in `docs/api-sketch.md` § 2.7):
 | `OutputExists` | `FILE exists and holds another graph.` or `FILE exists and was not written by Everygraph.` |
 | `CorruptFile` | `FILE is damaged.` |
 | `IoError` (command line only; in Python the operating system's own `OSError` subclass — `FileNotFoundError`, `PermissionError`, … — with its own text) | `Cannot read FILE: REASON.` or `Cannot write FILE: REASON.`, the reason as the operating system gives it |
-| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16) |
+| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.` |
 | `EverygraphError` (no more specific class) | one sentence of what, for example `Another run of this job is in progress.` |
 
 **Worked example: invalid input rows.** Each problem is located as `file:line`, the line

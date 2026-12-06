@@ -80,10 +80,15 @@ def _parse_size(value: str | int, name: str = "memory") -> int:
 def _process() -> None:
     """Sets the budget of the process the first time a graph or a call needs it:
     `EVERYGRAPH_MEMORY`, else the default. Every graph and call of the process shares it;
-    a larger budget given to one raises it (ADR 0031, "Promise 2")."""
+    a larger budget given to one raises it (ADR 0031, "Promise 2"). A variable larger
+    than the machine is a `ValueError` before the budget is set (P-16)."""
     value = os.environ.get("EVERYGRAPH_MEMORY")
+    budget = _parse_size(value) if value else None
+    machine = _machine()
+    if budget is not None and machine is not None and budget > machine[0]:
+        raise _errors.usage(json.loads(_native.budget_above_machine(f"EVERYGRAPH_MEMORY={value}", budget, *machine)))
     try:
-        _native.process_budget(_parse_size(value) if value else None)
+        _native.process_budget(budget)
     except _native.NativeError as e:
         f = dict(e.args[1])
         smallest, budget = f["needs_bytes"], f["budget_bytes"]
@@ -101,21 +106,22 @@ def _process() -> None:
         ) from None
 
 
-def _memory(value: Size | None, given: str = "memory=") -> tuple[int | None, str]:
+def _memory(value: Size | None) -> tuple[int | None, str]:
     """The budget in bytes and where it came from: the argument, else
     `EVERYGRAPH_MEMORY`, else the default (`docs/ux-contract.md` P-11), which is `None`
     where the system reports no memory figure. A budget larger than the machine is a
     `ValueError` (P-16)."""
     _process()
     machine = _machine()
-    origin = given
+    given, origin = f"memory={value!r}", "argument"
     if value is None:
-        value, origin = os.environ.get("EVERYGRAPH_MEMORY"), "EVERYGRAPH_MEMORY"
+        value, origin = os.environ.get("EVERYGRAPH_MEMORY"), "environment"
+        given = f"EVERYGRAPH_MEMORY={value}"
     if value is None:
         return (machine[2] if machine else None), "default"
     budget = _parse_size(value)
     if machine is not None and budget > machine[0]:
-        raise _errors.usage(json.loads(_native.budget_above_machine(f"{given}{value!r}", budget, *machine)))
+        raise _errors.usage(json.loads(_native.budget_above_machine(given, budget, *machine)))
     return budget, origin
 
 
@@ -218,7 +224,7 @@ def read(
                 str(path),
                 **asked,
                 memory=budget,
-                memory_from={"memory=": "argument", "EVERYGRAPH_MEMORY": "environment"}.get(origin, "default"),
+                memory_from=origin,
                 threads=pool,
                 temp_dir=None if temp is None else str(temp),
                 temp_from=temp_from,
@@ -440,12 +446,17 @@ class Graph(Operations):
             )
         return [f for f in found if f is not None]
 
-    def _settings(self, memory: Size | None, threads: int | None, dry_run: bool) -> tuple[Any, ...]:
+    def _settings(self, memory: Size | None, threads: int | None, dry_run: bool,
+                  force: dict[str, Any] | None) -> tuple[Any, ...]:
         """How a call runs, as the planner takes it: the budget and the most threads,
         each from the argument, the value given when the graph was obtained, the
-        environment, or the planner's default, with where it came from (§ 2.4)."""
+        environment, or the planner's default, with where it came from (§ 2.4); and
+        the choices a test forces, each a field of the engine's `Force` by its name in
+        the plan (`_force={"regime": "streamed"}`)."""
         if not isinstance(dry_run, bool):
             raise TypeError("dry_run must be True or False")
+        if force is not None and not isinstance(force, dict):
+            raise TypeError("_force must be a dict of the choices to force")
 
         def pick(argument: Any, given: Any, variable: str, parse: Callable[[Any], int]) -> tuple[int | None, str]:
             for value, origin in ((argument, "argument"), (given, "graph"), (os.environ.get(variable), "environment")):
@@ -456,7 +467,8 @@ class Graph(Operations):
         _process()
         budget = pick(memory, self._memory, "EVERYGRAPH_MEMORY", _parse_size)
         pool = pick(threads, self._threads, "EVERYGRAPH_THREADS", _thread_count)
-        return (*budget, *pool, dry_run)
+        forced = None if force is None else {str(k): str(v) for k, v in force.items()}
+        return (*budget, *pool, dry_run, forced)
 
     def _meta(self, operation: str, parameters: dict[str, Any], took: float, peak: int, projection: bool = False,
               **more: Any) -> dict[str, Any]:
@@ -488,11 +500,12 @@ class Graph(Operations):
         run: tuple[Size | None, int | None, bool, ProgressArg],
         rows: list[int | None] | None = None,
         public: dict[str, Any] | None = None,
+        force: dict[str, Any] | None = None,
         **more: Any,
     ) -> Table | Plan:
         """Runs the operation `op` of the registry with `values`, its parameters and flags by
-        name (`_operations`), as `run` says. With `rows`, the rows of those dense ids.
-        `public` adds to the parameters the result records."""
+        name (`_operations`), as `run` says, with the choices `force` forces. With `rows`,
+        the rows of those dense ids. `public` adds to the parameters the result records."""
         name = op["name"]
         native: dict[str, Any] = {}
         parameters = dict(public or {})
@@ -504,7 +517,7 @@ class Graph(Operations):
             parameters[flag] = native[flag] = values[flag]
         memory, threads, dry_run, progress = run
         order = "in graph order" if op["domain"] == "nodes" else "in the order of the result"
-        return self._call(name, parameters, (memory, threads, dry_run), progress,
+        return self._call(name, parameters, (memory, threads, dry_run, force), progress,
                           lambda settings, events: self._native.run(name, native, settings, events, rows), order,
                           **more)
 
@@ -561,7 +574,7 @@ class Graph(Operations):
         self,
         operation: str,
         parameters: dict[str, Any],
-        run: tuple[Size | None, int | None, bool],
+        run: tuple[Size | None, int | None, bool, dict[str, Any] | None],
         progress: ProgressArg,
         native: Callable[[tuple[Any, ...], Progress], tuple[_native.Table | None, dict[str, Any]]],
         order: str,

@@ -210,6 +210,32 @@ def test_a_damaged_file_is_corrupt(tmp_path):
         eg.open(tmp_path / "text.eg")
 
 
+def test_a_refused_variable_leaves_the_process_budget_unset(tmp_path):
+    """`EVERYGRAPH_MEMORY` above the machine is refused before it becomes the process's
+    budget (P-16), so the process gets the default once the variable is fixed. A child
+    process, since the budget of this one is already set."""
+    import os
+    import subprocess
+    import sys
+
+    script = (
+        "import os, sys, everygraph as eg\n"
+        "from everygraph import _graph, _native\n"
+        "try:\n"
+        "    eg.read(sys.argv[1], progress=False)\n"
+        "except ValueError as e:\n"
+        "    assert 'more than this machine' in str(e), e\n"
+        "del os.environ['EVERYGRAPH_MEMORY']\n"
+        "print(_native.process_budget(None), _graph._machine()[2])\n"
+    )
+    path = write_edges(tmp_path / "e.csv", [(1, 2)])
+    env = {**os.environ, "EVERYGRAPH_MEMORY": "900TB"}
+    done = subprocess.run([sys.executable, "-c", script, str(path)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    budget, default = done.stdout.split()
+    assert budget != str(900 * 10**12) and abs(int(budget) - int(default)) < 1 << 30, done.stdout
+
+
 def test_system_errors_stay_python_errors(tmp_path):
     with pytest.raises(FileNotFoundError):
         eg.read(tmp_path / "missing.csv", progress=False)
@@ -217,14 +243,20 @@ def test_system_errors_stay_python_errors(tmp_path):
         eg.open(tmp_path / "missing.eg")
 
 
-def test_wrong_arguments_are_type_and_value_errors(tmp_path):
+def test_wrong_arguments_are_type_and_value_errors(tmp_path, monkeypatch):
     path = write_edges(tmp_path / "e.csv", [(1, 2)])
     with pytest.raises(ValueError, match="duplicates"):
         eg.read(path, duplicates="many", progress=False)
     with pytest.raises(ValueError, match="not a size"):
         eg.read(path, memory="lots", progress=False)
-    with pytest.raises(ValueError, match="more than this machine"):
+    with pytest.raises(ValueError, match="more than this machine") as above:
         eg.read(path, memory="1000TB", progress=False)
+    assert "memory='1000TB' asks for" in str(above.value) and "leave out memory=" in str(above.value)
+    monkeypatch.setenv("EVERYGRAPH_MEMORY", "1000TB")
+    with pytest.raises(ValueError, match="more than this machine") as above:
+        eg.read(path, progress=False)
+    assert "EVERYGRAPH_MEMORY=1000TB asks for" in str(above.value) and "leave out memory=" in str(above.value)
+    monkeypatch.delenv("EVERYGRAPH_MEMORY")
     with pytest.raises(ValueError, match="threads"):
         eg.read(path, threads=0, progress=False)
     with pytest.raises(TypeError):

@@ -162,6 +162,8 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     // The process's ledger: the budget asked for, or the default now, or none where the
     // system reports no memory figure (P-11).
     let cores = common.threads.unwrap_or(machine.cores).get();
+    crate::machine::within(common.memory.as_ref(), machine.memory.as_ref(), cores)
+        .map_err(Failure::on_existing_file)?;
     let process = common
         .memory
         .as_ref()
@@ -169,8 +171,13 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         .or_else(|| machine.memory.map(|m| m.default_budget(cores)))
         .unwrap_or(everygraph_host::NO_LIMIT);
     let total = machine.memory.map(|m| m.total());
-    let root = planner::process_ledger(process, everygraph_io::PAGES)
-        .map_err(|refused| failure::memory("Everygraph", process, total, &refused))?;
+    let root = planner::process_ledger(process, everygraph_io::PAGES).map_err(|refused| {
+        let default = (common.memory.is_none())
+            .then_some(machine.memory)
+            .flatten()
+            .and_then(|m| message::default_zero(&m, cores));
+        failure::process(process, total, &refused, default.as_deref()).on_existing_file()
+    })?;
     // The root holds the reserve itself: the process's part from the start, and each
     // call's part in its claim (`Plan::claim`), so the monitor adds none.
     let _monitor = everygraph_io::Monitor::start(Arc::clone(&root), 0, true);

@@ -170,6 +170,7 @@ pub(crate) fn message(
                 scratch_in_memory: !f["temp_dir"].is_null(),
                 held_elsewhere: held,
                 when: f["when"].as_str(),
+                default: None,
             };
             catalogue::budget(Surface::Python, &shortfall, &call)
         }
