@@ -18,4 +18,4 @@ labels: type:feature, area:engine, P2, risk:medium, size:S
 - [ ] The per-thread buffer is bounded by the part size, not the hub size; the plan no longer drops threads for hub buffers (a test on a graph with one hub at a small budget).
 - [ ] The readers' no-OOM test (`crates/everygraph-memtest/tests/readers.rs`) holds.
 
-**Depends on** {{#f1-04-source-seal}}, {{#f2-02-directed-streams}}
+**Depends on** {{#f1-04-source-seal}}

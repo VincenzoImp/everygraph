@@ -36,6 +36,7 @@ labels: type:feature, area:cli, P0, risk:low, size:M, later
 - [ ] The golden transcripts of `tests/golden/` cover `map`, `open` and `doctor` and pass `docs/tools/check_transcripts.py`.
 - [ ] `doctor` on Linux, macOS and Windows runners prints no 0 for an unknown value (test).
 - [ ] Completions and the man page are generated in the build and list every registry operation (test).
+- [ ] A toy operation registered in a test appears in the completions with no CLI code (a test). No approved design says how completions are asked for (a command, an option, a file installed): a preview or a row of `design/DECISIONS.md` comes first (moved from {{#f1-08-cli-planner}}, 2026-12-06).
 - [ ] The time and peak of the 1 M-edge `ingest && map` are recorded in the PR (exploratory).
 
 **Depends on** {{#f1-08-cli-planner}}, {{#m4-07-map-hierarchy}}, {{#m5-03-tile-builder}}, {{#m5-05-viewer-core}}, {{#m5-09-static-export}}

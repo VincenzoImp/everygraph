@@ -12,7 +12,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:L
 4. The edge-map framework has no driver that writes one output per entry, and gives no access to the in-lists inside a scan of the out-lists; the kernel made its own readers, which partly repeat the private `edge_map::view::by_chunks`.
 5. The oracle plug-in (`tests/oracle.rs`) and the LDBC test needed code for the kernel.
 6. The no-OOM suite (`everygraph-memtest`) keeps a hand-written list of kernels: triangles is not in it.
-7. The command line is hand-written ({{#f1-08-cli-planner}} derives it from the registry).
+7. The command line is derived from the registry (PR #654); what is left of it is in {{#f1-08-cli-planner}}.
 8. The generated Python stub is checked in.
 9. Documents restate the operation by hand: `docs/api-sketch.md`, the semantics specification, `oracle/README.md`, `bench/results/README.md`, the `eg-driver` subcommand and the bench specification.
 
@@ -21,9 +21,9 @@ labels: type:feature, area:engine, P1, risk:medium, size:L
 **Acceptance criteria**
 - [ ] A decision for each of the nine points, recorded in ADR 0032 (amended)
 - [ ] The no-OOM suite, the oracle harness and the determinism grid run every operation of the registry without a list of names: a test fails when an operation is registered and not covered
-- [ ] An entry can declare a derived representation that the session keeps and a second call reuses; triangles' forward lists use it
+- [ ] Triangles' forward lists are a derived representation that the session keeps and a second call reuses, declared by the entry (the declaration itself is {{#f2-30-representations-by-declaration}}'s)
 - [ ] An entry's work can declare stages; triangles' holders use them
 - [ ] A test adds a toy operation in a test crate with only a kernel function and an entry, and runs it through the planner, Python and the command line
 - [ ] The operation pages of the documents are generated from the registry, or a check fails when they differ
 
-**Depends on** {{#m3-08-triangles}}, {{#f1-08-cli-planner}}
+**Depends on** {{#m3-08-triangles}}, {{#f1-08-cli-planner}}, {{#f2-30-representations-by-declaration}}

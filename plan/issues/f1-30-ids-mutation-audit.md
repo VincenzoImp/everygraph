@@ -9,7 +9,7 @@ labels: type:infra, area:ingest, P1, risk:low, size:M
 
 **Also here.** The full mutant run of ingest that {{#f1-29-verifier-and-resume-checks-tested}} started (GitHub run 47537954389, 40 shards) was cancelled when PR #629 merged, because it held every runner of the repository: this issue runs it again at night, at most 6 shards at a time, and reads its `missed.txt` outside `ids/`, each survivor killed or explained (PR #604 explains most of ingest's).
 
-**Design.** `gh workflow run mutants.yml -f package=everygraph-ingest -f shards=16`, filtered to `ids/`. Property tests over every section offset and every release path, rather than one test per mutant (CLAUDE.md § 6, "Few strong tests").
+**Design.** `gh workflow run mutants.yml -f package=everygraph-ingest -f shards=16`, filtered to `ids/`. Property tests over every section offset and every release path, rather than one test per mutant (`docs/WORKER.md` § 3, "Few strong tests").
 
 **Acceptance criteria**
 - [ ] The `missed.txt` of `ids/` in the pull request; each survivor killed by a test or explained, and each reservation survivor says whether it reserves more or less

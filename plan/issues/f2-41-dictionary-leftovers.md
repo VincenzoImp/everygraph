@@ -14,7 +14,7 @@ labels: type:feature, area:ingest, P1, risk:medium, size:M
 **Design.** Cap the first task's guess at what is available, and measure the unit from the first task's real use; reserve the per-thread key buffers with the call's holders; reserve the spilled-runs list as it grows; amend ADR 0008.
 
 **Acceptance criteria**
-- [ ] The 600-key case runs at the smallest budget its plan names (64 MiB or less), and a property test over key lengths and sample sparsity finds no build refused at a budget its plan accepts
+- The 600-key case and its property test over key lengths and sample sparsity: moved to {{#f1-39-ingest-holds-what-it-plans}} (2026-12-06)
 - [ ] The counting-allocator test of a dictionary covers `verify --deep` and `renumber` within its slack
 - [ ] The spilled-runs list is reserved; a test with many spills shows it
 - [ ] ADR 0008 states the prefix index as built

@@ -12,7 +12,7 @@ labels: type:infra, area:engine, P2, risk:medium, size:S
 **Design.** The practice of the Rust standard library and `rayon`: a guard that restores the invariant on unwind, written next to each `unsafe` block, and the scalar path as the reference in equivalence tests.
 
 **Acceptance criteria**
-- [ ] A checklist in CONTRIBUTING.md (unwind, aliasing, initialization, bounds); every `unsafe` block in product crates has a `// SAFETY:` line that answers it, checked by a lint or a script in CI.
+- [ ] CONTRIBUTING.md rule 3 gains the checklist (unwind, aliasing, initialization, bounds). The `// SAFETY:` line is already enforced (`Cargo.toml`: `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` at `deny`).
 - [ ] A property test per SIMD routine compares it with the scalar path; it runs on the x86-64, arm64 Linux, macOS arm64 runners and on wasm32 in Node.
 - [ ] Miri runs the tests of the modules with `unsafe` nightly.
 

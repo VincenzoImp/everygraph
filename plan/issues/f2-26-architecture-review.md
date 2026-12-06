@@ -7,11 +7,9 @@ labels: type:decision, area:foundations, P0, risk:medium, size:L
 
 **Context.** The owner supplied a strategic handoff (`docs/research/handoff-2026-12/handoff.md`). It asks, among other things, whether the graph model, transformations, layouts, cartography, visualization and extension points can become more general: a common source graph with derived projections and provenance; layouts as artifacts separate from the graph, external coordinates included; cartography independent of the community-disc layout; several maps of one graph with shared identities; event-level semantics; typed (heterogeneous) graphs; dynamic updates with retraction; completeness metadata on maps. It is a set of hypotheses to check against the repository, not a backlog. It asks for one review at a checkpoint chosen from the dependencies, not an interruption of the current work.
 
-**Input.** {{#f2-39-one-declaration-per-operation}}: what the first new operation (triangles) had to touch outside its kernel and its entry.
-
 **Why here.** The review comes after F1's exit ({{#f1-12-close}}: the registry, the planner, the CLI and Python derived from the registry) and before the two decisions that become expensive to change: the `.eg` format freeze ({{#m2-36-format-freeze}}) and the `.egmap` freeze ({{#f4-01-egmap-freeze}}). Both depend on this issue. Work that is needed in every direction (memory, correctness, the planner, the kernels) continues meanwhile.
 
-**Input.** {{#f2-35-node-array-one-allocation}}: whether `NodeArray` keeps one shape on every target is part of what this review checks before the formats freeze.
+**Input.** {{#f2-39-one-declaration-per-operation}}: what the first new operation (triangles) had to touch outside its kernel and its entry. {{#f2-35-node-array-one-allocation}}: whether `NodeArray` keeps one shape on every target, checked before the formats freeze. The review waits for both.
 
 **Design.** One research pass with an Opus high synthesis and a Fable medium coherence check, as `docs/research/review-2026-12/` was done. Production practice first: how DuckDB, Polars, Neo4j GDS, Kuzu, graph-tool, Graphistry, deck.gl, Vega-Lite and kepler.gl separate storage, views, layout and rendering. Each proposal is checked against the existing ADRs (0007 container, 0032 registry, the `.egmap` specification, the selection model) and the non-goals of `docs/DESIGN.md`.
 
@@ -23,4 +21,4 @@ labels: type:decision, area:foundations, P0, risk:medium, size:L
 - [ ] The planner's records are ready to freeze (design review of the planner, `docs/research/planner-review-2026-12/review.md` § 2.8): ingest writes the longest in-list and the in-data bytes into `.stats`; a kept result's record can carry declared and measured bytes per holder and the measured counts (levels, communities, quotient entries per level); the plan and refusal schema has its final holder shape `{least, most, elastic}` with no closed `kind` enum, and a refusal's `when`. Each is checked, or the missing one is an issue that {{#m2-36-format-freeze}} depends on.
 - [ ] A short report for the owner, in Italian, of what changes and what it costs.
 
-**Depends on** {{#f1-12-close}}, {{#f1-29-verifier-and-resume-checks-tested}}
+**Depends on** {{#f1-12-close}}, {{#f1-29-verifier-and-resume-checks-tested}}, {{#f2-39-one-declaration-per-operation}}, {{#f2-35-node-array-one-allocation}}

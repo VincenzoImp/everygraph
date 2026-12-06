@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 **Goal.** Slice 7 of planner v2, split out of {{#f1-07-planner-v2}}: ingest plans through the same stages and holders as every call, with basis `sampled` and its cut as the checkpoint, and the engine owns admission for every caller. The second planner is deleted.
 
 **Context**
-- Ingest has a second planner: `crates/everygraph-ingest/src/build/estimate.rs` and `crates/everygraph-cli/src/plan.rs` (525 lines, its own `Regime`, hand-written JSON, the placeholders `OUTPUT_BYTES_PER_ENTRY = 3` and `MODEL_COMPRESSION_RATIO = 4`). Admission is in the engine (`Plan::admit`, slice 5); {{#f1-08-cli-planner}} calls it.
+- Ingest has a second planner: `crates/everygraph-cli/src/plan.rs` (`crates/everygraph-ingest/src/build/estimate.rs` went with PR #689) (525 lines, its own `Regime`, hand-written JSON, the placeholders `OUTPUT_BYTES_PER_ENTRY = 3` and `MODEL_COMPRESSION_RATIO = 4`). Admission is in the engine (`Plan::admit`, slice 5); {{#f1-08-cli-planner}} calls it.
 
 **Slice** (moved verbatim from {{#f1-07-planner-v2}}). Slice and step numbers below are those of {{#f1-07-planner-v2}}: slice 6 is {{#f1-34-explain}}, slice 7 is {{#f1-35-ingest-planner}}, and the leftovers of slices 2 to 5 are {{#f1-36-planner-v2-leftovers}}.
 7. *Ingest plans through the same stages and holders* (left): basis `sampled`, the cut as its checkpoint; the second planner (`crates/everygraph-ingest/src/build/estimate.rs`, `crates/everygraph-cli/src/plan.rs` with its `Regime`, hand-written JSON and placeholders) deleted; `holders` and `regime.resident_share` in the CLI's and Python's ingest plan, so `AHEAD_OF_CODE` is empty.
@@ -18,8 +18,8 @@ Left to this slice by slice 3 (a sentence of {{#f1-07-planner-v2}} 3b, verbatim;
 8. **Ingest** plans through the same stages and holders, with basis `sampled`, and its cut (where it has counted the input's distinct identifiers) is its checkpoint.
 
 **Acceptance criteria**
-- [ ] Ingest plans through the same stages and holders, basis `sampled`, with the cut as its checkpoint; `crates/everygraph-ingest/src/build/estimate.rs`'s and `crates/everygraph-cli/src/plan.rs`'s own planner, `Regime`, hand-written JSON, `OUTPUT_BYTES_PER_ENTRY` and `MODEL_COMPRESSION_RATIO` are deleted.
-- [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: the tests `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-engine/tests/planner.rs) run again (its ignore mark removed), and the Python tests check plans and events again (the early return in `validate`, crates/everygraph-py/tests/conftest.py, removed), and `AHEAD_OF_CODE` in crates/everygraph-cli/tests/support/schema.rs is empty.
+- [ ] Ingest plans through the same stages and holders, basis `sampled`, with the cut as its checkpoint (`build/estimate.rs` went with PR #689); `crates/everygraph-cli/src/plan.rs`'s own planner, `Regime`, hand-written JSON, `OUTPUT_BYTES_PER_ENTRY` and `MODEL_COMPRESSION_RATIO` are deleted.
+- [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-engine/tests/planner.rs) runs and the Python tests check plans and events (both already true), and `AHEAD_OF_CODE` in crates/everygraph-cli/tests/support/schema.rs is empty (PR #712 removes it).
 - [ ] Tier-2 review, and a second review by Fable at medium effort (risk:high)
 
 The build's own reservations that the reviews of PRs #704 and #707 found are {{#f1-39-ingest-holds-what-it-plans}}.
