@@ -30,7 +30,7 @@ blythe-1996-layout were read in full from the owner's downloads; both confirm ex
 of § 3 and change no takeaway. The CMV survey (Roberts 2007) was read in full under
 r4-maps, which owns coordinated views.
 
-The exact list is `queue.md` (accepted rows) and `references.bib`. Counts are taken from the cards' `read:` field. "Partial" means the main text was read and
+The exact list is the area's cards. Counts are taken from the cards' `read:` field. "Partial" means the main text was read and
 some sections or appendices were not; each card names them.
 
 **What could not be done.** The OpenAlex citation-graph pass (`citegraph/seeds.txt`, 28
