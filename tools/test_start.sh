@@ -55,16 +55,17 @@ expect "the same issue is not started twice" "start: refused: i-one is already s
   "$(tools/start.sh 101 --crates c 2>/dev/null || true)"
 
 # An open pull request not started with start.sh: its locks come from the paths of its diff.
+pr=7 issue=101  # in variables: docs/tools/check_drift.py reads a literal number sign as an issue
 echo "7 other" >"$STUB/prs"
 printf 'crates/b/lib.rs\nCargo.lock\nCargo.toml\n' >"$STUB/names-7"
 printf 'diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n-rust-version = "1.99"\n+rust-version = "1.100"\n' >"$STUB/patch-7"
-expect "a lock held by an open pull request is refused" "held: lock cargo-lock by PR #7 other" \
+expect "a lock held by an open pull request is refused" "held: lock cargo-lock by PR #$pr other" \
   "$(tools/start.sh 102 --crates c --locks cargo-lock 2>&1 >/dev/null || true)"
 expect "--list names each holder" \
-  "PR #7 other: crates b; locks cargo-lock toolchain|#101 i-one (started): crates a; locks planner" \
+  "PR #$pr other: crates b; locks cargo-lock toolchain|#$issue i-one (started): crates a; locks planner" \
   "$(tools/start.sh --list | tr '\n' '|' | sed 's/|$//')"
 printf 'diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n-version = "1"\n+version = "2"\n' >"$STUB/patch-7"
-expect "Cargo.toml without a rust-version line holds no toolchain lock" "PR #7 other: crates b; locks cargo-lock" \
+expect "Cargo.toml without a rust-version line holds no toolchain lock" "PR #$pr other: crates b; locks cargo-lock" \
   "$(tools/start.sh --list | head -n 1)"
 
 # The worker's pull request is merged: merge.sh releases its record.
