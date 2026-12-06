@@ -590,6 +590,7 @@ pub(crate) mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::sync::atomic::AtomicBool;
 
     /// Held by each test that maps blocks, so that the counts move only with its own.
@@ -599,11 +600,14 @@ mod tests {
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(unix)]
     static WATCHING: AtomicBool = AtomicBool::new(false);
+    #[cfg(unix)]
     static HIGHEST: AtomicU64 = AtomicU64::new(0);
 
     /// Called by `sys::unmap` before each `munmap`: what an allocation on another thread
     /// would count at that moment.
+    #[cfg(unix)]
     pub(super) fn unmapping() {
         if WATCHING.load(Ordering::Relaxed) {
             HIGHEST.fetch_max(maps_in_use(), Ordering::Relaxed);
@@ -611,6 +615,7 @@ mod tests {
     }
 
     /// The highest count of maps in use seen while `run` unmaps.
+    #[cfg(unix)]
     fn highest_while(run: impl FnOnce()) -> u64 {
         HIGHEST.store(0, Ordering::Relaxed);
         WATCHING.store(true, Ordering::Relaxed);
