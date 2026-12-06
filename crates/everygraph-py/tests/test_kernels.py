@@ -4,6 +4,7 @@ promise: one row per node in graph order, types, ties, zero copy."""
 
 from __future__ import annotations
 
+import json
 import random
 import re
 import sys
@@ -164,7 +165,7 @@ def test_a_kernel_that_does_not_fit_is_refused_with_the_smallest_budget(small, v
     # All it needs comes first, never less than the budget; then the state, its arithmetic.
     assert doc["needs_bytes"] == smallest > doc["budget_bytes"]
     # A small graph runs on one thread: what it needs is the smallest budget.
-    assert text.startswith(f"pagerank() needs {eg._text.size(smallest)} on 1 thread: ")
+    assert text.startswith(f"pagerank() needs {eg._native.size(smallest)} on 1 thread: ")
     assert f"for per-node state ({g.num_nodes:,} nodes × {doc['arithmetic']['bytes_each']} bytes)" in " ".join(text.split())
     flat = " ".join(text.split())
     assert "; the budget is 64 B. The edges stay on disk either way." in flat
@@ -196,13 +197,13 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     step = {"step": "pairs found", "needs_bytes": 4096, "available_bytes": 1024, "budget_bytes": 1 << 20}
     with pytest.raises(eg.InsufficientBudget) as e:
         _errors.raise_native(_native.NativeError("InsufficientBudget", {**step, "when": "checkpoint"}),
-                             "components", lambda kw: f"g.components({kw})")
+                             "components", "g.components()")
     doc = e.value.to_dict()
     validate(doc, "urn:everygraph:schema:error:1")
     assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)
     assert str(e.value).splitlines()[-1] == "Nothing was changed."
     document = {**g.explain("pagerank", memory=64).refusal, "when": "checkpoint"}
-    needs = f"needs {eg._text.size(document['smallest_budget_bytes'])}, now counted exactly"
+    needs = f"needs {eg._native.size(document['smallest_budget_bytes'])}, now counted exactly"
     fields = {"document": json.dumps(document), "needs": needs, "on_disk": 1, "beyond_machine": 0}
     counted = _errors.from_plan(fields, "pagerank", "this graph")
     validate(counted.to_dict(), "urn:everygraph:schema:error:1")
@@ -582,14 +583,14 @@ def test_a_long_call_prints_its_plan_block_first(small, monkeypatch, capsys):
     monkeypatch.setattr(_progress, "B_PLAN", 0)
     g.kcore(memory="2GB")
     lines = capsys.readouterr().err.splitlines()
-    assert lines[0] == f"the graph · {eg._text.size(g._native.bytes)} · {g.num_nodes:,} nodes · {g.num_edges:,} edges"
+    assert lines[0] == f"the graph · {eg._native.size(g._native.bytes)} · {g.num_nodes:,} nodes · {g.num_edges:,} edges"
     assert [line[:12] for line in lines[2:6]] == ["  machine   ", "  budget    ", "  plan      ", "  needs     "]
     assert lines[3] == "  budget    2.0 GB memory (memory=)"
     assert lines[4] == "  plan      in memory — the graph fits the memory budget"
 
 
 def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, validate):
-    from everygraph import _plan
+    from everygraph import _native
 
     _, path = small
     doc = eg.read(path, progress=False).explain("kcore", memory="2GB").to_dict()
@@ -601,12 +602,12 @@ def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, vali
     doc["output"].pop("free_bytes", None)
     doc["budget"]["above_free"] = False
     validate(doc, "urn:everygraph:schema:plan:1")
-    lines = _plan.block(doc).splitlines()
+    lines = _native.plan_text(json.dumps(doc), True).splitlines()
     assert lines[2] == f"  machine   {doc['machine']['cores']} cores", lines[2]
     assert lines[3:5] == ["  budget    2.0 GB memory (memory=)", lines[4]] and lines[4].startswith("  plan ")
     # There the default budget is the smallest that fits, and its line says why (P-11).
     doc["budget"]["memory_from"] = "default"
-    lines = _plan.block(doc).splitlines()
+    lines = _native.plan_text(json.dumps(doc), True).splitlines()
     assert lines[3:5] == ["  budget    2.0 GB memory (default)",
                           "            the smallest that fits: the system reports no memory figure"]
 
@@ -828,9 +829,9 @@ def test_graphs_and_calls_of_a_process_share_one_ledger(tmp_path, case):
     held = re.search(words, done.stdout)
     assert held, done.stdout
     # What the first call holds: its graph and its claim, shown rounded.
-    from everygraph import _text
+    from everygraph import _graph
 
-    assert _text.parse_size(held[1] + held[2]) >= call * 0.9, (held[0], call)
+    assert _graph._parse_size(held[1] + held[2]) >= call * 0.9, (held[0], call)
 
 
 def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):

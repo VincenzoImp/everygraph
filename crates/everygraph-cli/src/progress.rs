@@ -5,14 +5,14 @@
 //! `TERM=dumb` and `--progress=plain` also give (S-10). Nothing is redrawn.
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
+use everygraph_host::render::{Event, Made, Surface, render};
 use everygraph_ingest::build::{Phase, Progress};
 
-use std::path::Path;
-
-use crate::render::{Style, counted, duration};
+use crate::render::{Style, WIDTH, counted};
 
 /// An operation estimated to take at least this long prints its plan and progress
 /// (P-3, `T_PLAN`; placeholder). Without an estimate, a phase that took this long
@@ -22,16 +22,21 @@ pub(crate) const LONG_SECONDS: f64 = 5.0;
 /// The first line of the result block (G-11), on standard error: `✓`, the name of the
 /// file made, `facts`, and the time.
 pub(crate) fn made(path: &Path, facts: &[String], seconds: f64) {
-    let style = Style::stderr();
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let mut line = format!("{} {}", style.ok(), style.bold(&name));
-    for fact in facts.iter().chain([&duration(seconds)]) {
-        line.push_str(style.dot());
-        line.push_str(fact);
-    }
-    let _ = writeln!(io::stderr(), "{line}");
+    let made = Made {
+        name: path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        facts: facts.to_vec(),
+        seconds,
+        ..Made::default()
+    };
+    print(crate::render::stderr(), Event::Made(&made));
+}
+
+/// Prints the text of `event` on standard error, in `style`.
+pub(crate) fn print(style: Style, event: Event<'_>) {
+    let text = render(&[event], Surface::Command, style, WIDTH);
+    let _ = io::stderr().write_all(text.as_bytes());
 }
 
 /// The phase lines of one operation.
@@ -73,9 +78,18 @@ impl Lines {
     /// seconds.
     pub(crate) fn done(&self, name: &'static str, detail: &str) -> f64 {
         let seconds = self.seconds(name);
-        let line = self.style.phase_done(name, detail, seconds);
-        let _ = writeln!(io::stderr(), "{line}");
+        self.line(name, detail, Some(seconds));
         seconds
+    }
+
+    /// The line of phase `name`: done in `seconds`, or kept.
+    fn line(&self, name: &str, detail: &str, seconds: Option<f64>) {
+        let event = Event::Phase {
+            name,
+            detail,
+            seconds,
+        };
+        print(self.style, event);
     }
 
     /// Phase `name` ended with `detail`: prints its line if it was long (P-3), and
@@ -83,16 +97,14 @@ impl Lines {
     pub(crate) fn done_if_long(&self, name: &'static str, detail: &str) -> f64 {
         let seconds = self.seconds(name);
         if seconds >= LONG_SECONDS {
-            let line = self.style.phase_done(name, detail, seconds);
-            let _ = writeln!(io::stderr(), "{line}");
+            self.line(name, detail, Some(seconds));
         }
         seconds
     }
 
     /// Phase `name` was not run: its result exists (G-3).
     pub(crate) fn kept(&self, name: &'static str, detail: &str) {
-        let line = self.style.phase_kept(name, detail);
-        let _ = writeln!(io::stderr(), "{line}");
+        self.line(name, detail, None);
     }
 
     /// The time since phase `name` began, and its end.

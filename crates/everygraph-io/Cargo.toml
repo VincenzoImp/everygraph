@@ -52,6 +52,10 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process", "thread"] }
 
+# The free bytes of a directory's file system (`statvfs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
 [dev-dependencies]
 # The crate itself with its optional modules, so that a crate-only run (`cargo test -p
 # everygraph-io`, a mutation run) tests them too.

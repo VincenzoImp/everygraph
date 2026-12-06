@@ -15,7 +15,7 @@ use clap::error::{ContextKind, ErrorKind};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::failure::{Failure, usage};
-use crate::render::{Style, parse_size};
+use crate::render::parse_size;
 use crate::{compact, export, info, ingest, operations, run, verify};
 
 /// The command line.
@@ -167,11 +167,11 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Result<Command, u8>, Failure> {
             .ok_or_else(|| usage("everygraph needs a COMMAND.".into(), "")),
         Err(e) => match e.kind() {
             ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-                print!("{}", Style::stdout().symbols(&e.to_string()));
+                print!("{}", crate::render::stdout().symbols(&e.to_string()));
                 Ok(Err(0))
             }
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand if args.is_empty() => {
-                eprint!("{}", Style::stderr().symbols(&e.to_string()));
+                eprint!("{}", crate::render::stderr().symbols(&e.to_string()));
                 Ok(Err(2))
             }
             _ => Err(from_clap(&e, args)),

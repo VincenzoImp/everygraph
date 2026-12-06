@@ -38,19 +38,18 @@ fn affine_cores() -> Option<NonZeroUsize> {
 
 /// The storage that holds `dir`: whether it is memory-backed (as [`crate::memory_backed`]
 /// says) and the bytes free there. `None` where it cannot be read, and on platforms
-/// other than Linux.
+/// other than Linux and macOS.
 #[must_use]
 pub fn storage(dir: &Path) -> Option<Storage> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let fs = rustix::fs::statvfs(dir).ok()?;
-        let magic = crate::memory_probe::magic(dir)?;
         Some(Storage {
-            memory_backed: crate::memory_probe::MEMORY_FILE_SYSTEMS.contains(&magic),
+            memory_backed: crate::memory_backed(dir),
             free_bytes: fs.f_bavail.saturating_mul(fs.f_frsize),
         })
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = dir;
         None

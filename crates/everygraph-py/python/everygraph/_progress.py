@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from . import _plan, _text
+from . import _native
 
 B_PLAN = 1_000_000_000
 """An operation whose plan counts at least this many bytes of edges read is long: it
@@ -102,7 +102,7 @@ class Progress:
 
     def _detail(self, phase: str, made: int) -> str:
         one, many = _MADE.get(phase, ("", ""))
-        return _text.counted(made, one, many) if one else ""
+        return _native.counted(made, one, many) if one else ""
 
     def __call__(self, kind: str, phase: str, value: int | None, t: float, peak: int) -> None:
         self.t, self.peak = t, peak
@@ -113,9 +113,10 @@ class Progress:
             # A phase with no bound on its passes (a search) counts one pass over the edges.
             once = self.plan["regime"]["working_bytes"]
             work = sum(p["bytes_read"]["value"] if "bytes_read" in p else once for p in self.plan["phases"])
-            # The plan block of § 3.4 is of an operation on a graph; a read prints its own.
-            if self.printing and self.plan["graph"] is not None and work >= B_PLAN:
-                print(_plan.block(self.plan), file=sys.stderr, flush=True)
+            if self.printing and work >= B_PLAN:
+                text = _native.plan_text(phase, True)
+                # A read printed its headline and summary, and the empty line after them.
+                print(text.lstrip("\n"), file=sys.stderr, flush=True)
                 self.shown = True
         elif kind == "begin":
             if phase in self.started:
@@ -134,7 +135,7 @@ class Progress:
         elif kind == "kept":
             self.finished.append(phase)
             self._send(self._event(phase, "kept", 0, None))
-            self._line(phase, "kept")
+            self._line(phase, "", None)
         else:
             self._finish(phase, value or 0)
 
@@ -142,8 +143,7 @@ class Progress:
         self.current = None
         self.finished.append(phase)
         self._send(self._event(phase, "done", made, self._detail(phase, made)))
-        elapsed = _text.duration(max(self.t - self.started.get(phase, self.t), 0.0))
-        self._line(phase, elapsed, self._detail(phase, made))
+        self._line(phase, self._detail(phase, made), max(self.t - self.started.get(phase, self.t), 0.0))
 
     def result(self, output: dict[str, Any], counts: dict[str, int], took: float, peak: int,
                dropped: dict[str, int] | None = None, scratch: int = 0) -> None:
@@ -210,41 +210,21 @@ class Progress:
         if self.current is not None:
             self._send(self._event(self.current, "stopped", self.done.get(self.current, 0), None), quiet=True)
         discard = ([self.scratch["path"]] if self.scratch else []) + ([self.partial] if self.partial else [])
-        self._send(
-            {
-                **self._head("stopped"),
-                "stopped": {
-                    "reason": reason,
-                    "during": during,
-                    "fraction": None,
-                    "kept": self.kept,
-                    "dropped": [during],
-                    "scratch": self.scratch,
-                    "partial": self.partial,
-                    "written": [],
-                    "resume": {"python": call, "command": ""},
-                    "discard": discard,
-                },
-            },
-            quiet=True,
-        )
+        stopped = {
+            "reason": reason,
+            "during": during,
+            "fraction": None,
+            "kept": self.kept,
+            "dropped": [during],
+            "scratch": self.scratch,
+            "partial": self.partial,
+            "written": [],
+            "resume": {"python": call, "command": ""},
+            "discard": discard,
+        }
+        self._send({**self._head("stopped"), "stopped": stopped}, quiet=True)
         if self.printing:
-            first = ("Stopped at your request" if reason == "interrupt"
-                     else "Stopped by an exception") + f", during {during}."
-            kept = ", ".join(self.kept) or "nothing"
-            if self.scratch is not None:
-                kept += f" · {_text.size(self.scratch['bytes'])} of scratch in {self.scratch['path']}"
-            lines = [
-                first, "",
-                f"  kept      {kept}",
-                f"  dropped   {during} — that phase starts again from its beginning",
-                f"  written   {written}", "",
-                "  continue:  run the same call again",
-            ]
-            if discard:
-                what = [f"the directory {discard[0]}", *discard[1:]] if self.scratch else discard
-                lines.append(f"  discard:   delete {' and '.join(what)}")
-            print("\n".join(lines), file=sys.stderr, flush=True)
+            print(_native.stop_text(json.dumps(stopped), written), end="", file=sys.stderr, flush=True)
 
     def _send(self, event: dict[str, Any], quiet: bool = False) -> None:
         if self.sink is None:
@@ -257,10 +237,11 @@ class Progress:
         except Exception:  # noqa: BLE001 - the call is already stopping for another reason
             pass
 
-    def _line(self, phase: str, right: str, detail: str = "") -> None:
+    def _line(self, phase: str, detail: str, seconds: float | None) -> None:
+        """The line of a phase that ended in `seconds`, or was kept when `None`."""
         if not (self.printing and self.phase_lines):
             return
-        self.lines.append(f"  {phase:<13}{'█' * 16}  {detail:<32}  {right:>11}")
+        self.lines.append(_native.phase_line(phase, detail, seconds).rstrip("\n"))
         if self.t >= T_PLAN or self.shown:
             self.flush()
 

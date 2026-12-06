@@ -5,59 +5,31 @@
 //! plan document (§ 3.6). The plan, its regime and its document are the engine's
 //! (`everygraph_engine::planner::build`), through the build's own holders.
 
-use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Storage};
 use everygraph_engine::planner::{self, BuildInput, BuildPlan, BuildSite, Origin, Request};
-use everygraph_ingest::build::{self, DirectedFrom, Duplicates, SelfLoops};
-use everygraph_ingest::text::{Compression, IdType, TextError, TextReader};
+use everygraph_host::render::{Event, Input, Surface, render};
+use everygraph_ingest::build::{self, DirectedFrom, GraphOptions};
+use everygraph_ingest::text::{Compression, TextReader};
+use serde_json::Value;
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
 use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
-use crate::render::{Style, count, rough_count, rough_size, size};
+use crate::render::{Style, WIDTH};
 
-/// A compressed edge list holds about this many times its size in text, in lines of
-/// about this many bytes: placeholders until a compressed input is sampled before it is
-/// decompressed, which is the ingest crate's (`f1-35-ingest-planner`).
-const MODEL_COMPRESSION_RATIO: u64 = 4;
-const MODEL_LINE_BYTES: u64 = 15;
 /// An ingest that reads at least this many bytes of text is long and prints its plan
 /// (`docs/ux-contract.md` § 1, `B_PLAN`, and P-3; a placeholder).
 const LONG_BYTES: u64 = 1_000_000_000;
-
-/// What the start of the input says about its rows.
-struct Sample {
-    build: build::Sample,
-    exact: bool,
-}
-
-fn sample<S: ByteSource + Sync>(reader: &TextReader<S>) -> Result<Sample, TextError> {
-    let bytes = reader.source().len();
-    let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
-    match build::Sample::of(reader)? {
-        Some(sample) => Ok(Sample {
-            exact: sample.blocks <= 1,
-            build: sample,
-        }),
-        None => {
-            let rows = bytes * MODEL_COMPRESSION_RATIO / MODEL_LINE_BYTES;
-            let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
-            Ok(Sample {
-                build: build::Sample::new(reader, rows, blocks),
-                exact: false,
-            })
-        }
-    }
-}
 
 /// The plan of one ingest.
 pub(crate) struct Plan {
     pub(crate) build: BuildPlan,
     machine: Machine,
-    sample: Sample,
+    /// The build's sample, and whether its count of rows is exact.
+    sample: (build::Sample, bool),
     /// Bytes of text the build reads: the counted work of P-3.
     text_bytes: u64,
     directed: (bool, DirectedFrom),
@@ -77,14 +49,14 @@ impl Plan {
         directed: (bool, DirectedFrom),
         (output, scratch_root): (&Path, &Path),
     ) -> Result<Self, Failure> {
-        let sample = sample(reader).map_err(|e| failure::text(&args.input, e))?;
+        let sample = everygraph_host::sample(reader).map_err(|e| failure::text(&args.input, e))?;
         let graph = build::GraphOptions {
             directed: directed.0,
             self_loops: args.self_loops,
             duplicates: args.duplicates,
         };
         let input = BuildInput {
-            sample: sample.build,
+            sample: sample.0,
             options: build::BuildOptions::new(graph, NonZeroUsize::MIN),
             python: format!(
                 "{}, ",
@@ -108,7 +80,7 @@ impl Plan {
         let build = planner::build(&input, machine, &request).map_err(|r| failure::refused(&r))?;
         let text_bytes = match reader.layout().compression {
             Compression::None => reader.source().len(),
-            _ => reader.source().len() * MODEL_COMPRESSION_RATIO,
+            _ => reader.source().len() * everygraph_host::MODEL_COMPRESSION_RATIO,
         };
         Ok(Self {
             build,
@@ -156,134 +128,28 @@ impl Plan {
         style: Style,
         block: bool,
     ) -> String {
-        let dot = style.dot();
-        let layout = reader.layout();
         let name = args
             .input
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let rows = self.sample.build.rows;
-        let rows = if self.sample.exact {
-            format!("{} rows", count(rows))
-        } else {
-            format!("~{} rows", rough_count(rows))
+        let graph = GraphOptions {
+            directed: self.directed.0,
+            self_loops: args.self_loops,
+            duplicates: args.duplicates,
         };
-        let mut out = format!(
-            "{}{dot}{}{dot}{rows}\n\n",
-            style.bold(&name),
-            size(reader.source().len())
-        );
-        let ids = match (layout.ids, layout.ids_note()) {
-            (IdType::String, Some(note)) => format!("text ({note})"),
-            (IdType::String, None) => "text".to_owned(),
-            _ => "integers".to_owned(),
-        };
-        let _ = writeln!(out, "  {}       {ids}", style.dim("ids"));
-        let direction = match self.directed {
-            (true, DirectedFrom::ColumnNames) => "directed (from the column names)",
-            (false, DirectedFrom::Default) => "undirected (the column names give no direction)",
-            (true, _) => "directed",
-            (false, _) => "undirected",
-        };
-        let duplicates = match args.duplicates {
-            Duplicates::Events => "kept as events",
-            Duplicates::Collapse => "collapsed",
-            Duplicates::Sum => "summed",
-        };
-        let loops = match args.self_loops {
-            SelfLoops::Drop => "dropped",
-            SelfLoops::Keep => "kept",
-        };
-        let value = format!("{direction}{dot}duplicates {duplicates}{dot}self-loops {loops}");
-        if 12 + value.chars().count() <= 80 {
-            let _ = writeln!(out, "  {}     {value}", style.dim("edges"));
-        } else {
-            // A second line, aligned with the first value, when one does not fit.
-            let _ = writeln!(out, "  {}     {direction}", style.dim("edges"));
-            let _ = writeln!(
-                out,
-                "            duplicates {duplicates}{dot}self-loops {loops}"
-            );
+        let rows = (self.sample.0.rows, self.sample.1);
+        let bytes = reader.source().len();
+        let input = Input::of(name, bytes, reader.layout(), rows, &graph, self.directed.1);
+        let document: Value =
+            serde_json::from_str(&self.document(args, reader)).expect("the plan document is JSON");
+        let mut events = vec![Event::Input(&input)];
+        if block {
+            events.push(Event::Plan {
+                document: &document,
+                long: true,
+            });
         }
-        let arrow = style.arrow();
-        let roles = [
-            ("source", Some(layout.source)),
-            ("target", Some(layout.target)),
-            ("weight", layout.weight),
-            ("time", layout.time),
-        ];
-        let columns: Vec<String> = roles
-            .iter()
-            .filter_map(|&(role, at)| Some(format!("{} {arrow} {role}", layout.column_name(at?))))
-            .collect();
-        let _ = writeln!(out, "  {}   {}", style.dim("columns"), columns.join(dot));
-        if !block {
-            return out;
-        }
-        out.push('\n');
-        let memory = match self.machine.memory {
-            Some(m) => format!(
-                "{} RAM ({} free)",
-                rough_size(m.machine_total),
-                rough_size(m.available())
-            ),
-            None => "memory unknown".into(),
-        };
-        let disk = self.output_disk.as_ref().map_or_else(String::new, |d| {
-            format!("{dot}{} free", rough_size(d.free_bytes))
-        });
-        let _ = writeln!(
-            out,
-            "  {}   {} cores{dot}{memory}{disk}",
-            style.dim("machine"),
-            self.machine.cores
-        );
-        let from = if args.common.memory.is_some() {
-            "--memory"
-        } else {
-            "default"
-        };
-        let _ = writeln!(
-            out,
-            "  {}    {} memory ({from})",
-            style.dim("budget"),
-            size(self.budget())
-        );
-        if let Some(free) = self.machine.memory.map(|m| m.available()) {
-            if self.budget() > free {
-                let _ = writeln!(
-                    out,
-                    "            more than the {} free now: the system may swap",
-                    rough_size(free)
-                );
-            } else if self.budget() == 0 && args.common.memory.is_none() {
-                // P-11: the default is 0 when less than the process's reserve is free.
-                let _ = writeln!(
-                    out,
-                    "            the {} free now is less than the process's reserve",
-                    rough_size(free)
-                );
-            }
-        }
-        let _ = writeln!(
-            out,
-            "  {}      {}",
-            style.dim("plan"),
-            style.symbols(&self.build.regime_text())
-        );
-        let [peak, scratch, output] = self.build.estimates();
-        let scratch = match scratch.value {
-            0 => "no scratch".to_owned(),
-            bytes => format!("{} scratch", rough_size(bytes)),
-        };
-        let _ = writeln!(
-            out,
-            "  {}     peak {}{dot}{scratch}{dot}result {}",
-            style.dim("needs"),
-            rough_size(peak.value),
-            rough_size(output.value)
-        );
-        out
+        render(&events, Surface::Command, style, WIDTH)
     }
 
     /// The plan document (§ 3.6): the engine's, with the input, the scratch and the

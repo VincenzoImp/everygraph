@@ -2,7 +2,7 @@
 
 [package]
 name = "everygraph-host"
-description = "Everygraph on a host operating system: graph files opened for the engine's calls, the machine probed and results kept in files, as the command line and Python share them."
+description = "Everygraph on a host operating system: graph files opened for the engine's calls, the machine probed and results kept in files, and the text both print, as the command line and Python share them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ everygraph-format = { path = "../everygraph-format" }
 everygraph-ingest = { path = "../everygraph-ingest" }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [lints]
 workspace = true
