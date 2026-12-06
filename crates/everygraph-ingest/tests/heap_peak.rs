@@ -286,14 +286,13 @@ fn untracked_in_dictionary(
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
     /// The small vectors of the control flow: the runs and workers listed, the invalid
-    /// keys kept as examples.
+    /// keys kept as examples (at most 10.6 KiB in these builds, exploratory, #445).
     const UNRESERVED: u64 = 32 << 10;
 
     if cfg!(miri) {
         return;
     }
     let _measuring = MEASURING.lock().unwrap();
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
     let source = |column, n: u64, make| -> Box<dyn KeySource> {
         Box::new(Synthetic {
             column,
@@ -328,7 +327,14 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
     ];
     let mut failures = Vec::new();
     for (name, source, layout, budget) in cases {
-        let phases = untracked_in_dictionary(source.as_ref(), layout, budget);
+        // On a pool whose threads have all started: a thread that starts during the
+        // measurement allocates its own state.
+        let threads = std::num::NonZeroUsize::new(4).unwrap();
+        let phases = everygraph_core::par::with_threads(threads, || {
+            warm_up(threads.get());
+            untracked_in_dictionary(source.as_ref(), layout, budget)
+        })
+        .unwrap();
         #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
         {
             eprintln!("{name}: beyond the ledger by phase {phases:?}");
