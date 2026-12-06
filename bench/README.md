@@ -2,7 +2,7 @@
 
 Everything Everygraph says about speed and memory is measured here, with
 `everygraph-bench` (crate `crates/everygraph-bench`), on an idle machine
-(CLAUDE.md § 3). This file is the measurement protocol and the reference for the spec
+(docs/WORKER.md § 1). This file is the measurement protocol and the reference for the spec
 and result formats.
 
 | Path | What | In git |
@@ -106,7 +106,7 @@ failed self-test); 2 (usage); 3 (an official run refused to start).
 **Official and exploratory runs.** A run is exploratory unless `--official` is given.
 Issues close on exploratory evidence; official runs happen once per milestone, in one
 planned window, and before a number goes into README, DESIGN, a paper or a release
-(CLAUDE.md § 6). An official run, in this order:
+(docs/WORKER.md § 2). An official run, in this order:
 
 1. takes **the** lock, `/run/user/<uid>/everygraph-bench-official.lock`, without
    waiting, before any other check. It is the only lock in the harness and is taken in
@@ -232,7 +232,7 @@ B A A B and slow drift weighs on both alike. Every row records `seed`, `round` a
 warm-up fails leaves the later rounds. Interleaving changes the drive state and the
 cold copy each repetition starts from: a spec with cold-cache cases must opt in with
 `interleave = true`, and `interleave = false` forbids it (both refuse with exit 3).
-Interleave every A/B (CLAUDE.md § 6): put the two binaries or settings in a matrix
+Interleave every A/B (docs/WORKER.md § 2): put the two binaries or settings in a matrix
 variable and add `--compare-by VAR=BASELINE` to get the gate's verdicts after the run
 ([below](#the-regression-gate)).
 
@@ -556,7 +556,7 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   measurement level), with `--references`;
 - the default-budget cells and the slow-drive reads (limit against measured rate).
 
-Times are ratios inside one run; a matrix run is exploratory (CLAUDE.md § 3). A large
+Times are ratios inside one run; a matrix run is exploratory (docs/WORKER.md § 1). A large
 regret, a step or a gap is a finding with an issue and a named cause.
 
 Not built yet: the resident share's three ways (`f2-14-planner-adaptation`), a view against its parent, and
