@@ -25,20 +25,19 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at 216cf03b (#705). The nightly no-OOM job (#657) has failed three nights:
-  `f1-33-nightly-no-oom-green` (#666) is in development.
-- #704 `f1-35-ingest-planner` (part 2 of 3 of slice 7: the cut as the checkpoint): two
-  reviews (Opus, Fable) found four must-fixes (the budget predicate is not monotone; the
-  one-thread way on text ids; the claim trimmed below the finishing rounds; S named with
-  in-adjacency); a fixer is at work.
-- #706 `f2-40-frontier-per-level-cost` (next slice of #670: node-set passes by marked
-  words, `Frontier` on two sets): in review.
-- Left for the coordinator's window: the Friendster map run of #182 (hash at 1, 4 and 16
-  threads, `largest_leaf` 64, layout `"virtual": 0`), and the monitor's replay of the
-  tracer's Leiden-16G case (#566): the permission check refused it to a worker; the
-  owner decides.
-- Next, by chain: part 3 of slice 7, then f1-36; the streams chain from f2-16; f2-07
-  (registry entries for built kernels).
+- `main` is at 5f4494b7. The nightly no-OOM job (#657): the failures of 2026-12-03 to
+  2026-12-05 ran on an old commit; the next scheduled run is the first on a current one.
+- Slice 7 of the planner (#668): parts 1 and 2 merged (#689, #704). Left: part 3 (the
+  documents) and the boxes the reviews of #704 added (reservations before the cut from
+  the read, the transposition's cut as a second checkpoint).
+- #706 `f2-40-frontier-per-level-cost` (next slice of #670): review fixes in; a check of
+  them runs. Accepted trade-off: 0.76x at 16 threads, 1.05-1.08x at 1 thread (a box).
+- `tools/merge.sh` adds the oracle job when a batch changes a crate (#708).
+- Left for the coordinator's window: the Friendster map run of #182, and the monitor's
+  replay of the tracer's Leiden-16G case (#566; the permission check refused it to a
+  worker; the owner decides).
+- Next, by chain: part 3 of slice 7 and its boxes, then f1-36; the streams chain from
+  f2-16; f2-07 (registry entries for built kernels).
 
 ## Waiting on the owner's hands
 
